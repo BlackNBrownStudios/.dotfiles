@@ -159,14 +159,25 @@ load 'common'
   assert_called "ptask game --agent unstart gm-7"
   run "$AQ" gate --json outbox/blk
   assert_failure 3; assert_output --partial '"state":"pending"'
-  # Triage files the line as gm-9: the row waits on it instead. The row itself is never gated on itself.
+  # Triage files one line as gm-9 while another from blk still waits: the row waits on gm-9 beside the gate.
   waiting blk
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" outbox-filed blk game:gm-9 profile=p
+  assert_success; assert_output "game:gm-7 after/gm-9"
+  assert_called "--profile p ptask game --agent tag --add after/gm-9 gm-7"
+  refute grep -q 'remove outbox/blk' "$NOTES_FIXTURE/calls.log"
+  # The last line filed: the gate is swapped. The row itself is never gated on itself.
+  printf '{"inbox":{"lines":[]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" outbox-filed blk game:gm-9 profile=p
   assert_success; assert_output "game:gm-7 after/gm-9"
   assert_called "--profile p ptask game --agent tag --add after/gm-9 --remove outbox/blk gm-7"
   run "$AQ" outbox-filed blk game:gm-7
   assert_success; assert_output ""
+  # A #from tag that ends a sentence still names its writer.
+  waiting 'blk.'
+  run "$AQ" gate --json outbox/blk
+  assert_failure 3; assert_output --partial '"state":"pending"'
   # Dropped with no row, or filed and not yet moved: the line is gone and the gate reads dead, never clear.
   printf '{"inbox":{"lines":[]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" gate --json outbox/blk

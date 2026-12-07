@@ -208,7 +208,7 @@ link_item() {
 # move says so and never fails the filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
 regate_outbox() {
   local p="$1" slug id="$3" prof out
-  slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"
+  slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
   if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then

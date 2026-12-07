@@ -213,7 +213,7 @@ hold_for() {
 }
 
 # gate_queue_tag <board tag> -> sets GQ to the queue tags that gate means (space-separated); returns 1
-# when it is no gate. after/ has none: cmd_gate reads the board for it. An ask/<id> naming no option,
+# when it is no gate. after/ and outbox/ have none: cmd_gate reads the board for them. An ask/<id> naming no option,
 # on an ask that offers some, names them all (check_tags wants them named): any answer releases it.
 # A new kind also goes in notes-cli's GATE_KINDS (project_tasks/filing.rs), or `ptask edit --text` drops it.
 gate_queue_tag() {
@@ -343,7 +343,8 @@ rows_state_read() {
 }
 
 # gate [--json] (--all | <tag>...) -- each board gate tag clear, pending (why, in hold_for's words) or
-# dead (it can never clear: take it off the row, or settle what it names), and any other tag none.
+# dead (it can never clear: take it off the row, or settle what it names), and any other tag none. after/ and
+# outbox/<slug> (pending while a follow-up from that item waits in the outbox or an inbox, outbox_gate) are read by cmd_gate itself.
 # after/<row-id> is clear once that row closed done, dead once it was dropped or when no row has that
 # id, pending while it is open or the board cannot be read; a dup-closed row reads as the row it was
 # folded into. One `notes board --json --id` read (rows_state) and one rbw list serve every tag; --all
@@ -441,7 +442,7 @@ cmd_gate() {
 # (the board's `.inbox.lines`, the one count of what waits untriaged), lower-cased, one a line: the writer is the
 # queue item a session's follow-up came from. The state of an #outbox/<slug> gate.
 outbox_writers() {
-  jq -r '.inbox.lines[]? | .raw // "" | [scan("(?i)(?:^|[[:space:]])#from/([A-Za-z0-9._-]+)")[]] | .[] | ascii_downcase' <<<"$1" | sort -u
+  jq -r '.inbox.lines[]? | .raw // "" | [scan("(?i)(?:^|[[:space:]])#from/([A-Za-z0-9._-]+)")[]] | .[] | sub("[.-]+$"; "") | ascii_downcase' <<<"$1" | sort -u
 }
 
 # outbox_gate <tag> -> for an #outbox/<slug> gate, sets st and why (cmd_gate's locals, as is board, read here when not yet)
@@ -457,7 +458,7 @@ outbox_gate() {
 
 # cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
 # open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
-# #after/<id> in its place, so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# #after/<id> in its place (beside it while another line from <slug> still waits), so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
 # `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
 cmd_outbox_filed() {
   local usage="usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]"
@@ -467,13 +468,15 @@ cmd_outbox_filed() {
   [[ "$ref" == ?*:?* && "$slug" =~ ^[A-Za-z0-9._-]+$ ]] || die "$usage"
   command -v notes >/dev/null || die "outbox-filed: no notes on PATH"
   local board; board="$(notes ${prof:+--profile "$prof"} board --json 2>/dev/null)" && [ -n "$board" ] || die "outbox-filed: notes board --json failed"
+  # A line from <slug> that still waits keeps the gate: the row waits on it too, and on every row triage files from them.
+  local last=1; ! grep -qxF -- "${slug,,}" < <(outbox_writers "$board") || last=""
   while IFS=$'\t' read -r p l i rp; do
     [ -n "$i" ] && [ "$i" != "${ref#*:}" ] || continue
     local fl=(); [ "$l" = agent ] && fl=(--agent)
-    if notes ${rp:+--profile "$rp"} ptask "$p" "${fl[@]}" tag --add "after/${ref#*:}" --remove "outbox/$slug" "$i" >/dev/null 2>&1; then
+    if notes ${rp:+--profile "$rp"} ptask "$p" "${fl[@]}" tag --add "after/${ref#*:}" ${last:+--remove "outbox/$slug"} "$i" >/dev/null 2>&1; then
       printf '%s:%s after/%s\n' "$p" "$i" "${ref#*:}"
     else
-      echo "agent-queue: row $i on $p did not move from #outbox/$slug to #after/${ref#*:}: notes ${rp:+--profile $rp }ptask $p ${fl[*]} tag --add after/${ref#*:} --remove outbox/$slug $i" >&2; rc=1
+      echo "agent-queue: row $i on $p did not take #after/${ref#*:} for #outbox/$slug: notes ${rp:+--profile $rp }ptask $p ${fl[*]} tag --add after/${ref#*:} ${last:+--remove outbox/$slug }$i" >&2; rc=1
     fi
   done < <(jq -r --arg g "outbox/${slug,,}" "$ROW_TAGS_JQ"'.rows[]? | select((.state == "open" or .state == "doing") and .id != null)
     | select(row_tags | map(ascii_downcase) | index($g)) | "\(.project)\t\(.lane)\t\(.id)\t\(.profile // "")"' <<<"$board")

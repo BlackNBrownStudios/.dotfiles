@@ -52,6 +52,10 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   regate_outbox level '- [ ] #agent #from/menus feat(menu): menus #size/s' lv-9
   run cat "$LOG/aq"
   assert_output 'outbox-filed menus level:lv-9 profile=bnb'
+  : > "$LOG/aq"
+  regate_outbox level '- [ ] #agent #from/menus. feat(menu): menus' lv-9
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed menus level:lv-9 profile=bnb'
 }
 
 @test "a line with no #from writer or no row changes nothing, and a failed move never fails the filing (ar-7957)" {
