@@ -601,7 +601,7 @@ add_parse_args() {
       --epic) epic="${2:?}"; shift 2 ;;
       --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
-      --why) AQ_STORY_WHY="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
+      --why) story_why="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; shift 2 ;;
       --running) running=1; shift ;;
@@ -903,14 +903,14 @@ overlap_settle() {
 # cmd_add: one add, in the steps below. An add the board holds that already has its row (a board pull from
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
-  local -x AQ_STORY_WHY=""   # add --why, read by file_story on every route that files a row (add_story, add_board_hold, overflow_row)
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
+  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
+  local -x AQ_STORY_WHY="$story_why"   # add --why, read by file_story on every route that files a row (add_story, add_board_hold, overflow_row)
   after="$(word_list "$after")"
   priority="$(add_priority "$priority" "$priority_given$running$want$dry" "$planf" "$tags" "$from")" || exit 1
   # A session's --running add with no priority files its new story at normal, real work in its turn; a
