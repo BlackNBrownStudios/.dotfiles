@@ -146,6 +146,25 @@ EOS
   assert_line 'landed #42'
 }
 
+# ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
+@test "deploy: a step that leads with an at: tag is held until then, the tag on the item and out of its step (ar-8144)" {
+  local s1
+  s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-r
+  aq_add_stub
+  printf 'The change.\n\nAfter deploy: at:2026-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-12-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $s1: agent-usage burn --since 2026-12-09"
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 chore(deploy): agent-usage burn --since 2026-12-09 (left by o/r#42)"
+  # NEGATIVE CONTROL: a bare at:, a date with no time and a month agent-queue would refuse are no hold, so each line goes in whole and ungated, never lost
+  assert_line --index 1 --partial "--tags needs:cluster chore(deploy): at:  notes doctor (left by o/r#42)"
+  assert_line --index 2 --partial "--tags needs:cluster chore(deploy): at:2026-12-10 notes check (left by o/r#42)"
+  assert_line --index 3 --partial "--tags needs:cluster chore(deploy): at:2026-13-01T09:00 notes verify (left by o/r#42)"
+  # a time of day holds as well
+  assert_line --index 4 --partial "--tags needs:cluster at:18:30 chore(deploy): notes sync (left by o/r#42)"
+}
+
 # ar-5861: home-config merged 23 ansible role changes that reached no host until ConvergenceDrift fired on five.
 @test "after-merge: a step the repo's after-merge file names for a changed path is added once; one still queued carries the next merge (ar-5861)" {
   local step='apply ansible to the drifted hosts' sha s

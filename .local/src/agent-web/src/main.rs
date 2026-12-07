@@ -35,6 +35,7 @@ mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
+mod parked_asks;
 mod phone;
 mod pipelines;
 mod projects;
@@ -130,6 +131,8 @@ struct AppState {
     actions: feed::Cache,
     work: worklog::Cache,
     intake: intake::Cache,
+    /// Flow's inbox panel's read (`outbox::review`).
+    inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -161,7 +164,7 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The board (`notes board`) pushes no event, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
 const HOME_SECS: u64 = 30;
 /// The Watch tab's sources: the fleet state and shepherd log (`classify`), and asks.
 const WATCH_KINDS: [&str; 2] = ["watch", "asks"];
@@ -206,6 +209,7 @@ fn new_state(
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -232,15 +236,31 @@ fn main() -> Result<()> {
     heap::runtime()?.block_on(serve())
 }
 
+/// The most heap one command agent-web runs through `System` may take: `AGENT_WEB_CHILD_MEM_MB`
+/// when it is a whole number of at least `MIN_MB`, else `CHILD_MEM_MB`. The default sits above the
+/// largest reader seen (`fleet-bench kpi`, 1.7 GB resident on 2026-12-07) and under the unit's
+/// `MemoryMax`, so one runaway `jq` fails its own read.
+fn child_data_limit() -> u64 {
+    const CHILD_MEM_MB: u64 = 4096; // mechanism: default above the largest reader, see above
+    const MIN_MB: u64 = 256; // mechanism: under this no reader starts, so it is a typo, not a cap
+    let mb = std::env::var("AGENT_WEB_CHILD_MEM_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|mb| *mb >= MIN_MB)
+        .unwrap_or(CHILD_MEM_MB);
+    mb.saturating_mul(1 << 20)
+}
+
 async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
+    actions::cap_children(child_data_limit());
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
-    let sites = Arc::new(sites::Sites::from_env(oauth.scheme()));
+    let sites = Arc::new(sites::Sites::from_env(oauth.base()));
     sites.read().await;
     tokio::spawn(sites.clone().run());
     // Transcripts alone write about four events a second; a cache read less often than the
@@ -294,6 +314,7 @@ fn log_routes() -> Router<Shared> {
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
+        .route("/api/outbox/review", get(outbox::review))
 }
 
 /// Every route, behind the layers each one needs.
@@ -308,7 +329,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
         .route("/api/asks/answer", post(answer))
-        .route("/api/asks/parked", get(parked_asks))
+        .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
@@ -494,8 +515,8 @@ fn is_write(method: &Method, path: &str) -> bool {
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first
-/// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
-/// the write before its file event lands. A module with its own cache clears it in its handler
+/// paint's own caches are outdated before its file event lands: the page's next read answers at
+/// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
@@ -504,7 +525,9 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.live.clear();
         s.home.clear();
         s.watch.clear();
+        s.inbox.clear();
         projects::GATHERED.clear();
+        board::KEPT.clear();
     }
     res
 }
@@ -691,21 +714,6 @@ async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(failed)
-}
-
-/// The asks `set` names, from the one reader (`boards::ask_list`). A failed `agent-ask` is a 502
-/// the page says, never an empty list it would draw as nothing waiting.
-async fn read_asks(set: boards::AskSet) -> ApiResult<Json<Vec<boards::Ask>>> {
-    cache::off(move || boards::ask_list(&actions::System, set))
-        .await
-        .and_then(|r| r)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// The parked asks, for Home's Parked fold.
-async fn parked_asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Parked).await
 }
 
 #[derive(Deserialize)]
@@ -986,18 +994,20 @@ async fn home_read(s: &Shared) -> Result<Home, String> {
 async fn home_inputs(
     s: Shared,
 ) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
-    let (infra, queue, parts) = tokio::join!(
+    let (infra, queue, parts, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
-        s.home.get((), HomeParts::read)
+        s.home.get((), HomeParts::read),
+        board::kept()
     );
     let p = parts?;
+    let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
         let mut home = hub_core::home::build(
             Some(&p.state),
             Some(&queue),
-            Some(&p.board),
+            Some(&*feed),
             Some(&infra),
             hub_core::jobs::now(),
         );
@@ -1007,12 +1017,11 @@ async fn home_inputs(
     .await
 }
 
-/// Home's reads that no other tab keeps: the fleet state with its live asks, the board and the
-/// open proposals. `home_read` joins them with the queue and infra caches on each request, so
+/// Home's reads that no other tab keeps: the fleet state with its live asks and the open
+/// proposals. `home_read` joins them with the queue, infra and board caches on each request, so
 /// Home is as fresh as the freshest of them and never caches another cache.
 struct HomeParts {
     state: serde_json::Value,
-    board: Result<hub_core::tasks::Feed, String>,
     open: Result<Vec<hub_core::proposals::Proposal>, String>,
 }
 
@@ -1020,7 +1029,6 @@ impl HomeParts {
     fn read() -> Self {
         HomeParts {
             state: boards::state(&boards::fleet_state(), &actions::System),
-            board: hub_core::tasks::feed(&actions::System),
             open: hub_core::proposals::read(&actions::System),
         }
     }

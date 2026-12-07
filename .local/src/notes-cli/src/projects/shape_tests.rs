@@ -510,40 +510,25 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
         let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
         assert_eq!(derived_bump(&ix, (0, 3, 0)).0, want, "{rows}");
     }
-    // The release itself: #alpha is not refused, and no level takes the derived minor.
+    // The release itself: #alpha is not refused. With no level the version is numbered by its
+    // own epics: v0.3.0 holds the feature and is already the minor above nothing frozen, so it
+    // is cut as itself, names the feature, and opens v0.3.1, never v0.4.0.
     fs::write(dir.join("README.md"), sheet(feature)).unwrap();
-    // The closed feature that derived the minor comes back for `release` to name.
     let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
-    let (next, why) = next_version_of((0, 3, 0), &ix, None, None, false).unwrap();
-    assert_eq!(next, (0, 4, 0));
+    let (cut, why) = cut_version(&dir, &ix, (0, 3, 0));
+    assert_eq!(cut, (0, 3, 0));
     assert!(why.is_some_and(|t| t.contains("school days")));
     release(
         &s.p, &s.log, "demo", None, false, false, None, false, None, None,
     )
     .unwrap();
-    let after = fs::read_to_string(dir.join("README.md")).unwrap();
-    assert!(after.contains("Version: v0.4.0 #alpha"), "{after}");
-    // NEGATIVE CONTROL: a level given overrides the derived one.
-    fs::write(
-        dir.join("README.md"),
-        sheet(feature).replace("v0.3.0", "v0.4.0"),
-    )
-    .unwrap();
-    release(
-        &s.p,
-        &s.log,
-        "demo",
-        Some(Bump::Patch),
-        false,
-        false,
-        None,
-        false,
-        None,
-        None,
-    )
-    .unwrap();
-    let after = fs::read_to_string(dir.join("README.md")).unwrap();
-    assert!(after.contains("Version: v0.4.1 #alpha"), "{after}");
+    let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap_or_default();
+    assert!(
+        read("README.md").contains("Version: v0.3.1 #alpha"),
+        "{}",
+        read("README.md")
+    );
+    assert!(dir.join("versions/v0.3.0.md").exists());
     let _ = fs::remove_dir_all(&s.root);
 }
 
@@ -672,8 +657,8 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
         "the newest stamp wins"
     );
     assert_eq!(
-        (r.due_on.as_deref(), r.due, r.bump),
-        (Some("2026-11-08"), true, "patch")
+        (r.due_on.as_deref(), r.due, r.bump, r.cut.as_deref()),
+        (Some("2026-11-08"), true, "patch", Some("v0.2.1"))
     );
     assert!(!r.backlog, "one window behind is a cut");
     // an older note frozen before stamps, rewritten today: its mtime never outranks a stamp
@@ -1188,3 +1173,7 @@ fn unbriefed_reads_the_whole_block_and_only_the_rows_own_lines() {
     let red = "- [ ] chore(a): sentinel flipped red Tue, expected: up <!-- id:t-5 -->\n";
     assert_eq!(unbriefed_finding(red), None);
 }
+
+/// The renumber of an open version a feature closed in, split out of this file for its length.
+#[path = "renumber_tests.rs"]
+mod renumber_tests;

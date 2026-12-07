@@ -13,7 +13,7 @@ use axum::Json;
 use hub_core::session_actions::System;
 use hub_core::table::View;
 use hub_core::tasks::{self, Feed};
-use hub_core::{project_sprints, projects, sprint_page};
+use hub_core::{project_sprints, sprint_page};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -27,16 +27,31 @@ pub struct SprintsQuery {
     scope: String,
 }
 
-/// The windows in scope at `now`, soonest cut first, with the table's column heads; `queued`
-/// is each row's own flag, so a surface splits open from queued without reading `left`.
+/// `(key, head)` pairs as the `{key: head}` object a table's header is drawn from.
+fn heads<'a>(pairs: impl IntoIterator<Item = &'a (&'a str, &'a str)>) -> Value {
+    Value::Object(
+        pairs
+            .into_iter()
+            .map(|(k, h)| ((*k).to_string(), json!(h)))
+            .collect(),
+    )
+}
+
+/// The windows in scope at `now`, soonest cut first, with the column heads of every table the
+/// Sprints and Sprint tabs draw (the windows', Past's, Last score's, and By area across sprints'
+/// area column); `queued` is each row's own flag, so a surface splits open from queued without
+/// reading `left`.
 fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime) -> Value {
     let rows = f.sprint_rows(scope, now);
     let (kept, table) = View::new::<tasks::SprintRow>("", "", "", "").summary(&rows);
-    let heads: serde_json::Map<String, Value> = tasks::SPRINT_HEADS
-        .iter()
-        .map(|(k, h)| ((*k).to_string(), json!(h)))
-        .collect();
-    json!({ "rows": kept, "table": table, "heads": heads })
+    json!({
+        "rows": kept,
+        "table": table,
+        "heads": heads(&tasks::SPRINT_HEADS),
+        "past_heads": heads(&project_sprints::PAST_HEADS),
+        "last_heads": heads(&project_sprints::LAST_HEADS),
+        "group_head": sprint_page::GROUP_HEAD,
+    })
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<SprintsQuery>) -> ApiResult<Json<Value>> {
@@ -57,8 +72,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<SprintsQuery>) -> ApiR
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     if q.scope.is_empty() {
-        let cards = crate::projects::GATHERED
-            .get((), crate::cache::off(projects::gather))
+        let cards = crate::projects::kept()
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         out["last"] = json!(project_sprints::last_scores(&cards.cards));
@@ -115,21 +129,19 @@ pub struct PageQuery {
 }
 
 /// The page the rows are narrowed on: the header, the By area rollup of every row, then the rows
-/// the view keeps. `asked` echoes the version, so a late answer for another page is never drawn.
+/// the view keeps, with both tables' column heads. `asked` echoes the version, so a late answer
+/// for another page is never drawn.
 fn page_json(mut page: sprint_page::Page, q: &PageQuery) -> Value {
     let rows = std::mem::take(&mut page.rows);
     let view = View::new::<sprint_page::SprintRow>(&q.spq, &q.sps, &q.spsort, &q.spdir);
     let (kept, table) = view.summary(&rows);
-    let heads: serde_json::Map<String, Value> = sprint_page::area_heads(&page.state)
-        .into_iter()
-        .map(|(k, h)| (k.to_string(), json!(h)))
-        .collect();
     json!({
         "asked": q.version,
         "page": page,
         "rows": kept,
         "table": table,
-        "area_heads": heads,
+        "heads": heads(&sprint_page::ROW_HEADS),
+        "area_heads": heads(&sprint_page::area_heads(&page.state)),
     })
 }
 
@@ -211,6 +223,10 @@ mod tests {
         let none = shown(&Feed::default(), None, at(2));
         assert_eq!(none["rows"], json!([]), "no window, no row");
         assert_eq!(none["heads"]["finish"], "FINISH (7d rate)");
+        // Every sprint table's header words ride the read, so sprints.js types none (ui.md rule 15).
+        assert_eq!(none["past_heads"]["interrupted"], "INTERRUPTED");
+        assert_eq!(none["last_heads"]["line"], "SCORE");
+        assert_eq!(none["group_head"], "AREA");
         let all = shown(&windowed(), None, at(2));
         let row = &all["rows"][0];
         assert_eq!(
@@ -276,6 +292,11 @@ mod tests {
         );
         assert_eq!(out["table"]["total"], 2);
         assert_eq!(out["area_heads"]["pending"], "OPEN");
+        assert_eq!(
+            out["heads"]["group"], "AREA",
+            "the rows' heads are hub_core's"
+        );
+        assert_eq!(out["heads"]["interrupt"], "INTERRUPT");
         assert!(out["page"].get("rows").is_none() || out["page"]["rows"] == json!([]));
     }
 }

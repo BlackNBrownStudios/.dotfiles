@@ -167,16 +167,22 @@ shipped_at() { # $1=tag the app shipped; the sheet's open version is the same, s
 
 # -- the cadence cut of a project no tag ships --
 
-due() { # $1=due $2=backlog $3=bump: the project's `release` facts in `projects --stats --json`
+due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `projects --stats --json`
   git -C "$REPO" remote get-url origin >/dev/null 2>&1 || git -C "$REPO" remote add origin "$SANDBOX/origin.git"
-  printf '[{"profile":"personal","name":"demoapp","release":{"cadence_days":7,"last_cut":"2026-11-01","due_on":"2026-11-08","due":%s,"backlog":%s,"bump":"%s"}}]\n' \
-    "$1" "$2" "$3" > "$NOTES_FIXTURE/stats.json"
+  printf '[{"profile":"personal","name":"demoapp","release":{"cadence_days":7,"last_cut":"2026-11-01","due_on":"2026-11-08","due":%s,"backlog":%s,"bump":"%s","cut":"%s"}}]\n' \
+    "$1" "$2" "$3" "${4:-v1.0.0}" > "$NOTES_FIXTURE/stats.json"
 }
 
-@test "a sheet project past its cadence with closed rows is cut at the derived bump" {
-  due true false minor
+@test "a sheet project past its cadence with closed rows is cut at the number its own epics derive" {
+  # A feature closed in v1.0.0 numbers it v1.1.0, and the version after it opens as the patch.
+  due true false minor v1.1.0
   run "$WAVE_ROLL" --dry-run demoapp
-  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.0 (cadence 7d, minor'
+  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.1 (cadence 7d, minor, cut as v1.1.0'
+  # NEGATIVE CONTROL: a patch cut as its own number names no renumber.
+  due true false patch
+  run "$WAVE_ROLL" --dry-run demoapp
+  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.0.1 (cadence 7d, patch, carry'
+  due true false minor v1.1.0
   WAVE_ROLL_BIN="$REPO_ROOT/.local/bin/notes-roll" run "$WAVE_ROLL" demoapp
   assert_success
   # notes-roll with no level leaves the bump to notes, and carries the open rows

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # ci_runners.sh: the waybar CI chip. It renders `hub ci --json` .glance, the slot model
 # hub-core computes for every CI surface. What these pin: the bar is
-# `CI r:<running> q:<waiting>` behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
+# `CI r:<jobs running> q:<jobs waiting>` (never runs waiting, which miss every run with a job started) behind dim labels and nothing else; its class is ok whatever the glance alert or domain level says, since a
 # runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, then one row per machine (no CI POOL block) with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block) and the next waiting job that fits it (red past the load chip's HOT_RATIO), under it one line per
 # run there in words, the 1h and 5h pass rates in the head, the idle Forgejo pods, the RUNS WAITING table, the Unity pool and GitHub's own runners under the parts line, the pods waiting for room on a line, down and
@@ -293,16 +293,16 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   assert_equal "$(plain | sed -n 2p)" "2 jobs running, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
 }
 
-@test "the bar reads running and runs waiting, never the drain ETA (the hover has it, ar-6738 overflowed the bar)" {
-  glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 6600, "per_hour": 330, "why": null}}'
+@test "the bar reads jobs running and jobs waiting, never the drain ETA (the hover has it, ar-6738 overflowed the bar)" {
+  glance '{"busy": 41, "queued": 590, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 6600, "per_hour": 330, "why": null}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI r:41 q:32"
-  glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 1500, "per_hour": 330, "why": null}}'
+  assert_equal "$(bare)" "CI r:41 q:590"
+  glance '{"busy": 41, "queued": 590, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": 1500, "per_hour": 330, "why": null}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI r:41 q:32"
-  glance '{"busy": 41, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "no unity job done in 1h"}}'
+  assert_equal "$(bare)" "CI r:41 q:590"
+  glance '{"busy": 41, "queued": 590, "runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "no unity job done in 1h"}}'
   run "$MODULE"
-  assert_equal "$(bare)" "CI r:41 q:32"
+  assert_equal "$(bare)" "CI r:41 q:590"
 }
 
 @test "RUNS WAITING is one row per run, oldest first, its title cut, and a count of the rest" {

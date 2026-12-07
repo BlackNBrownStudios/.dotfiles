@@ -332,12 +332,34 @@ fn changelog_body(runner: &dyn Runner, q: &ChangelogQuery) -> Result<String, (St
     serde_json::to_string(&c).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+/// The changelog opened last, kept for its project and tag: a tag's changelog does not change,
+/// and a project's newest moves with a release snapshot (`outdate`, from the watcher).
+static CHANGELOG: ReadCache<String, CHANGELOG_SECS, (String, String)> = ReadCache::new("changelog");
+// mechanism: a backstop for a missed snapshot event; the event outdates it first
+const CHANGELOG_SECS: u64 = 300;
+
+/// release-state wrote a snapshot: the next changelog answers the kept one and reads behind it.
+pub fn outdate() {
+    CHANGELOG.outdate();
+}
+
 /// What `tag` of `project` shipped, with the tags to pick from (docs/operations/release-state.md).
+/// A refusal or failure is answered with its status and not kept.
 pub async fn changelog(UrlQuery(q): UrlQuery<ChangelogQuery>) -> Response {
-    match tokio::task::spawn_blocking(move || changelog_body(&System, &q)).await {
-        Ok(Ok(body)) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
-        Ok(Err(e)) => e.into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    let key = (q.project.clone(), q.tag.clone());
+    let read = async move {
+        match tokio::task::spawn_blocking(move || changelog_body(&System, &q)).await {
+            Ok(r) => r,
+            Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        }
+    };
+    match CHANGELOG.get(key, read).await {
+        Ok(body) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            String::clone(&body),
+        )
+            .into_response(),
+        Err(e) => e.into_response(),
     }
 }
 

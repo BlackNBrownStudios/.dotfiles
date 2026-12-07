@@ -3,11 +3,16 @@
 use super::*;
 
 /// `notes projects --version-of <name>` - print the version currently OPEN: what the
-/// project is working towards. NOT the last
-/// version shipped.
-pub fn show_version(p: &Profile, name: &str) -> Result<()> {
+/// project is working towards. NOT the last version shipped. With `--cut`, the number a
+/// release with no level cuts it as ([`cut_version`]).
+pub fn show_version(p: &Profile, name: &str, cut: bool) -> Result<()> {
     let dir = project_dir(p, name)?;
     if let Some(v) = open_version(&dir) {
+        let v = if cut {
+            cut_version(&dir, &crate::epics::Index::of(&dir, Some(v)), v).0
+        } else {
+            v
+        };
         println!("{}", fmt_version(v));
     }
     Ok(())
@@ -348,8 +353,11 @@ pub(crate) struct ReleaseDue {
     /// than one window of work, which a cadence cut would fold into one version, so
     /// `agentctl-wave-roll` runs `projects --backfill`, which splits it by week.
     pub backlog: bool,
-    /// The bump the cut takes, `minor` or `patch` ([`derived_bump`]).
+    /// Whether the cut is a `minor` or a `patch` ([`derived_bump`]).
     pub bump: &'static str,
+    /// The number the open version is cut as ([`cut_version`]): the minor above the last
+    /// frozen version when a feature closed in it, else the open version; `None` with none.
+    pub cut: Option<String>,
 }
 
 /// The day of `dir`'s last cut: the newest `rolled:` stamp across its `versions/` notes. Only
@@ -416,9 +424,11 @@ pub(super) fn release_due(
         .and_then(|c| crate::window::due_on(last, cadence_days, c, target))
         .filter(|_| by_cadence.is_some())
         .or(by_cadence);
-    let bump = match cur.map(|c| derived_bump(ix, c).0) {
-        Some(Bump::Minor) => "minor",
-        _ => "patch",
+    let cut = cur.map(|c| cut_version(dir, ix, c));
+    let bump = if cut.as_ref().is_some_and(|(_, feature)| feature.is_some()) {
+        "minor"
+    } else {
+        "patch"
     };
     // A project never cut has no due day, but its closed rows are a backlog: the backfill
     // dates them by week and stamps the cut the cadence then runs from.
@@ -436,6 +446,7 @@ pub(super) fn release_due(
         due,
         backlog,
         bump,
+        cut: cut.map(|(v, _)| fmt_version(v)),
     }
 }
 

@@ -28,12 +28,12 @@
 # no merge recorded takes its merge commit from its forge, and one not merged refuses before the merge, settle_prior;
 # a --partial landing passes one still open and leaves merged: empty for the final landing), board (the
 # item's row, whatever its origin: the story `agent-queue add` filed, the board row it was
-# promoted from, or the row its PR body's Task: line names when the item had none, done with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing), plan (--plan: the one "- [ ] <phase>"
+# promoted from, or the row its PR body's Task: line names when the item had none, done with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row notes refuses to close because it still has open children is un-started instead, and closes with them), plan (--plan: the one "- [ ] <phase>"
 # line becomes "- [x] <phase> (#<pr>)"; when that leaves no open phase, each row on the plan's `rows:` line
 # closes with the same proof). A row another open queue item names stays open for that item's landing (row_worker). After the merge, one "body:" line scores the PR body
 # against comms-standard (comms-lint --channel pr-body); it never fails the landing. Before that, a *.md or *.txt
 # file at the top of ~/.cache whose text is the merged body (the --body-file a session wrote) is deleted. Each "After deploy: <step>"
-# line of the body, a step that can run only once the change is live, is added as its own item (deploy_steps). One line per step.
+# line of the body, a step that can run only once the change is live, is added as its own item (deploy_steps). One line per step; a leading at:<time> holds it until then.
 # So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} step adds one item per role the merge changed, carrying the command the repo's .agent-land/role-targets prints for it (role_targets), or one item for all, and a queued item carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
 # The item is --item, else $AGENT_QUEUE_ITEM (set in a session fleet-dispatch started), else the
 # one this session added or claimed (`agent-queue mine`). No item, no landing: every merged PR
@@ -97,6 +97,8 @@ set -euo pipefail
 
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
+# shellcheck source=../agent-queue/lib/row-parent.sh
+. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children (agent-queue's, outside the block: not this tool's lib)
 
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$LAND_BIN/../lib/chain-event.sh}"
@@ -315,6 +317,15 @@ done
 [ -z "$verdict" ] || { [[ "$verdict" =~ ^(pass|fail)$ ]] && [ -n "$vnote" ]; } || die "--verdict takes pass or fail, with --note \"<what you checked, or the findings>\""
 [ -z "$vnote" ] || [ -n "$verdict" ] || die "--note goes with --verdict"
 [ "$outage" -eq 0 ] || [ -z "$verdict" ] || die "--outage merges past the gate from the human's session; a validate item's --verdict waits for the checks"
+# A fail verdict lands nothing, so the steps only a landing needs have nothing to protect on it: the plan
+# phase, the one-PR-per-repo gate (item_pr_gate, open item), settle_prior, split_gate, stamp_item and
+# link_task_row. A validate prompt's full landing flags tripped them on #4776 (ar-8034). A pass keeps them all.
+failing=0
+if [ "$verdict" = fail ]; then
+  failing=1
+  [ -z "$plan$phase" ] || echo "verdict: --plan and --phase are ignored on a fail verdict, which lands nothing" >&2
+  plan='' phase=''
+fi
 row=''
 if [ -z "$item" ]; then
   mine=0
@@ -457,6 +468,15 @@ if [ "$partial" -eq 1 ] && [ "$(jq -r .state <<<"$it")" = done ]; then
   die "--partial needs an open item; $item is already done"
 fi
 
+if [ "$failing" -eq 1 ] && [ "$(jq -r .state <<<"$it")" = done ]; then
+  die "--verdict fail needs an open item; $item is already done, so there is nothing to send back to the queue"
+fi
+
+if [ "$dry" -eq 1 ] && [ "$failing" -eq 1 ]; then
+  echo "verdict: gh api repos/<owner>/<repo>/statuses/<head> -X POST -f state=failure ..., then agent-queue move $item queued with the findings; nothing merges, and no plan, split or one-PR-per-repo gate runs"
+  exit 0
+fi
+
 if [ "$dry" -eq 1 ]; then
   # The real run's one-PR-per-repo gate, on the repo --repo, the Forgejo remote or origin names,
   # since a dry run reads no PR URL; with none of them it cannot tell the PR's repo and skips it.
@@ -519,7 +539,7 @@ it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
 own_item
-done_as=$(item_pr_gate) || exit $?
+[ "$failing" -eq 1 ] || done_as=$(item_pr_gate) || exit $?
 # settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its
 # merge commit before this one joins them. One recorded with none (its pr= set while it was open, or
 # merged outside agent-land) takes it from its forge (so_pr_view) into prior_oid; one not merged refuses here, before
@@ -528,15 +548,14 @@ done_as=$(item_pr_gate) || exit $?
 # both before either merges (move review, --pr-only), and refusing each landing for the other's merge
 # deadlocked them (ar-1267, seen on ar-314 2026-11-09).
 declare -A prior_oid=()
-[ -n "$done_as" ] || settle_prior
-[ -n "$done_as" ] || split_gate
+[ -n "$done_as" ] || [ "$failing" -eq 1 ] || settle_prior
+[ -n "$done_as" ] || [ "$failing" -eq 1 ] || split_gate
 
 # Before stamp_item, so a refused run leaves the PR untouched.
 if [ "$state" = MERGED ]; then own_merged; else own_head; fi
 # Past own_merged, a merged PR is this item's: what fails from here leaves only its record (fail).
 [ "$state" != MERGED ] || pr_landed=1
-stamp_item
-link_task_row
+[ "$failing" -eq 1 ] || { stamp_item; link_task_row; }
 
 if [ "$state" = MERGED ]; then
   [ -z "$verdict" ] || die "#$pr is merged already, so --verdict has nothing to gate"
@@ -714,6 +733,8 @@ elif [ "${#b[@]}" -gt 0 ]; then
       else
         echo "board: \"${b[-3]}\" is neither open nor done on $row_board ($(lastline "$out")), left as is"
       fi
+    elif row_parent_unstart "$item" "${b[-3]}" "$out" "${b[@]:0:${#b[@]}-4}"; then
+      :   # refused for open children: un-started, it closes with the last of them (ar-7955)
     else
       fail board "$(lastline "$out")"
     fi
