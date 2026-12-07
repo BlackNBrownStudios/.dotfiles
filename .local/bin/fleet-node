@@ -276,12 +276,12 @@ web_needs() {
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
 # reader so no second list of paths lives here; "|<line>" when a reader cannot say. Not a tab: read folds a
-# leading one, as IFS whitespace. Over ssh, PATH has no
-# ~/.local/bin, where model-lane is stowed (the private overlay).
+# leading one, as IFS whitespace. Over ssh, PATH has no ~/.local/bin, where model-lane and the settings
+# CLI it calls are stowed, so it runs with that dir first.
 lease_files() {
   local ml p harn="${HOME}/.config/agentctl/harnesses.json"
-  ml=$(command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
-  if p=$("$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
+  ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
+  if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
     printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
   else
     printf '|%s\n' "model-lane cannot say where its gateway key is ($ml key-file): stow the private overlay at main"
