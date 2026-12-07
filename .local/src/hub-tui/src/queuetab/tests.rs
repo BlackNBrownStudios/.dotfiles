@@ -201,15 +201,18 @@ fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
             .find(|n| n.key == k)
             .unwrap()
             .facts
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
             .join("|")
     };
     assert!(
-        facts("running").contains("To PR median 1h35m"),
+        facts("running").contains("To PR median: 1h35m"),
         "{}",
         facts("running")
     );
     assert!(
-        facts("queued").contains("Wait median 12m"),
+        facts("queued").contains("Wait median: 12m"),
         "{}",
         facts("queued")
     );
@@ -980,6 +983,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     only: if *k == "waiting" { "waiting" } else { "" },
                 }),
                 stop: None,
+                question: None,
                 facts: vec![],
                 problems_n: 0,
                 problems: vec![],

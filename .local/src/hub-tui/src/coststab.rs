@@ -944,7 +944,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
 /// The whole fleet's 24h figure, the first line of Spend's totals: `hub_core::fleet_cost`'s
 /// total, its measured and estimated parts and its age, or why there is none.
 fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
-    let title = Span::styled("FLEET 24H ", p.head());
+    let title = Span::styled(format!("{} ", hub_core::vocab::tile("fleet_24h")), p.head());
     if let Some(why) = &f.why {
         return Line::from(vec![title, Span::styled(why.clone(), p.warn())]);
     }

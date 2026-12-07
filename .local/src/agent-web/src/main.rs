@@ -130,6 +130,8 @@ struct AppState {
     actions: feed::Cache,
     work: worklog::Cache,
     intake: intake::Cache,
+    /// Flow's inbox panel's read (`outbox::review`).
+    inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -206,6 +208,7 @@ fn new_state(
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -232,9 +235,25 @@ fn main() -> Result<()> {
     heap::runtime()?.block_on(serve())
 }
 
+/// The most heap one command agent-web runs through `System` may take: `AGENT_WEB_CHILD_MEM_MB`
+/// when it is a whole number of at least `MIN_MB`, else `CHILD_MEM_MB`. The default sits above the
+/// largest reader seen (`fleet-bench kpi`, 1.7 GB resident on 2026-12-07) and under the unit's
+/// `MemoryMax`, so one runaway `jq` fails its own read.
+fn child_data_limit() -> u64 {
+    const CHILD_MEM_MB: u64 = 4096; // mechanism: default above the largest reader, see above
+    const MIN_MB: u64 = 256; // mechanism: under this no reader starts, so it is a typo, not a cap
+    let mb = std::env::var("AGENT_WEB_CHILD_MEM_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|mb| *mb >= MIN_MB)
+        .unwrap_or(CHILD_MEM_MB);
+    mb.saturating_mul(1 << 20)
+}
+
 async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
+    actions::cap_children(child_data_limit());
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
@@ -294,6 +313,7 @@ fn log_routes() -> Router<Shared> {
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
+        .route("/api/outbox/review", get(outbox::review))
 }
 
 /// Every route, behind the layers each one needs.
@@ -504,6 +524,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.live.clear();
         s.home.clear();
         s.watch.clear();
+        s.inbox.clear();
         projects::GATHERED.clear();
     }
     res

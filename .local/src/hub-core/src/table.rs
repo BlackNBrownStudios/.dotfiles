@@ -13,7 +13,7 @@
 //! that is not one of the table's columns is read as a bare word, so `http://x` still searches.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -579,7 +579,7 @@ pub fn links<R: Row>(rows: &[&R]) -> Vec<BTreeMap<&'static str, String>> {
     }
 }
 
-/// One table's view keys as a request names them (`q`, `s`, `sort`, `dir`), for a function that
+/// One table's view keys as a request names them (`q`, `s`, `sort`, `dir`, `pg`), for a function that
 /// builds a board holding a second table, which a surface reads under its own prefixed keys.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keys<'a> {
@@ -587,9 +587,28 @@ pub struct Keys<'a> {
     pub s: &'a str,
     pub sort: &'a str,
     pub dir: &'a str,
+    pub pg: &'a str,
 }
 
-impl Keys<'_> {
+impl<'a> Keys<'a> {
+    /// The keys of the table a page keeps under `pre` in its URL (table.js `pre`: `i` reads `iq`,
+    /// `is`, `isort`, `idir` and `ipg`), from the request's query; an absent key is blank.
+    pub fn of(query: &'a HashMap<String, String>, pre: &str) -> Keys<'a> {
+        let k = |n: &str| query.get(&format!("{pre}{n}")).map_or("", String::as_str);
+        Keys {
+            q: k("q"),
+            s: k("s"),
+            sort: k("sort"),
+            dir: k("dir"),
+            pg: k("pg"),
+        }
+    }
+
+    /// The page these keys ask for; blank or unreadable is the first.
+    pub fn page(&self) -> usize {
+        self.pg.parse().unwrap_or(1)
+    }
+
     /// The view of an `R` table these keys ask for ([`View::new`]).
     pub fn view<R: Row>(&self) -> View {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
@@ -884,6 +903,30 @@ mod tests {
         fn in_state(&self, s: &str) -> bool {
             (s == "live") == self.live
         }
+    }
+
+    #[test]
+    fn keys_read_one_tables_prefix_and_a_blank_page_is_the_first() {
+        let q: HashMap<String, String> = [
+            ("iq", "a:b"),
+            ("isort", "since"),
+            ("ipg", "3"),
+            ("q", "other"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let k = Keys::of(&q, "i");
+        assert_eq!(
+            (k.q, k.s, k.sort, k.dir, k.page()),
+            ("a:b", "", "since", "", 3)
+        );
+        assert_eq!(
+            Keys::of(&q, "").q,
+            "other",
+            "no prefix reads the plain keys"
+        );
+        assert_eq!(Keys::of(&q, "x").page(), 1);
     }
 
     #[test]
