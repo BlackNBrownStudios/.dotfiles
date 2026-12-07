@@ -1254,31 +1254,44 @@ pub fn fleet_state() -> Value {
 /// both call this, so the chip, the phone, the web tab and the TUI agree.
 pub fn gather() -> Projects {
     let runner = crate::session_actions::System;
-    let state = fleet_state();
     // The cards join only the queue's items, so its stats (about 0.9 s) are not read, and the
     // three reads run at once: the anchor's Stop hook waits on this (regen-anchor.sh).
-    let (items, feed, stats) = std::thread::scope(|s| {
-        let items = s.spawn(|| crate::queue::list(&runner, "all"));
+    let (gathered, feed) = std::thread::scope(|s| {
         let feed = s.spawn(|| crate::tasks::feed(&runner).ok());
-        let stats = stats(&runner);
+        let gathered = gather_read(&runner);
+        (
+            gathered,
+            feed.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
+        )
+    });
+    gathered(feed.as_ref())
+}
+
+/// As `gather`, over a board feed the caller keeps (agent-web's, read on its own bound), so the
+/// cards add no `notes board` read of their own.
+pub fn gather_with(feed: Option<&crate::tasks::Feed>) -> Projects {
+    gather_read(&crate::session_actions::System)(feed)
+}
+
+/// The queue items and project stats, read at once, and the build that joins a feed onto them.
+fn gather_read<R: Runner + Sync>(
+    runner: &R,
+) -> impl FnOnce(Option<&crate::tasks::Feed>) -> Projects {
+    let state = fleet_state();
+    let (items, stats) = std::thread::scope(|s| {
+        let items = s.spawn(|| crate::queue::list(runner, "all"));
+        let stats = stats(runner);
         (
             items
                 .join()
                 .unwrap_or_else(|p| std::panic::resume_unwind(p)),
-            feed.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
             stats,
         )
     });
     let queue = Queue::from_reads(items, Ok(Default::default()));
-    match stats {
+    move |feed| match stats {
         Ok(stats) => {
-            let mut p = build(
-                &stats,
-                feed.as_ref(),
-                &state,
-                Some(&queue),
-                chrono::Utc::now(),
-            );
+            let mut p = build(&stats, feed, &state, Some(&queue), chrono::Utc::now());
             let flows = crate::board_flow::read(
                 &crate::boards::daylog_dir(),
                 chrono::Local::now().date_naive(),

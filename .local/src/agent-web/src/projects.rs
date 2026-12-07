@@ -29,6 +29,21 @@ use crate::{bad, ApiResult};
 /// Home's cadence, answered stale and refreshed behind like every kept read.
 pub static GATHERED: ReadCache<Projects, 60> = ReadCache::new("projects");
 
+/// The kept gather, over the board feed Home keeps (`board::kept`), so it adds no `notes board`
+/// read of its own (1.3 s at load 30 on the lease holder, agent-web-bug-bash-1207).
+pub async fn kept() -> Result<std::sync::Arc<Projects>, String> {
+    GATHERED
+        .get((), async {
+            let feed = crate::board::kept().await.ok();
+            off(move || {
+                let feed = feed.as_deref().and_then(|f| f.as_ref().ok());
+                projects::gather_with(feed)
+            })
+            .await
+        })
+        .await
+}
+
 /// The cards the view keeps, in its order, with the controls that drew them. What no card
 /// claims and what failed are the whole tab's, so no view narrows them.
 fn shown(p: &Projects, q: &TableQuery) -> Value {
@@ -54,8 +69,7 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
 }
 
 pub async fn get(Query(q): Query<TableQuery>) -> ApiResult<Json<Value>> {
-    GATHERED
-        .get((), off(projects::gather))
+    kept()
         .await
         .map(|p| Json(shown(&p, &q)))
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))

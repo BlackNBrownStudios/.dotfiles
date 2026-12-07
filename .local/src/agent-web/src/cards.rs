@@ -35,7 +35,7 @@ pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
     let (home, feed, projects) = tokio::join!(
         crate::home_read(&s),
         crate::board::kept(),
-        crate::projects::GATHERED.get((), off(projects::gather)),
+        crate::projects::kept(),
     );
     let board = board(&feed);
     Json(
@@ -139,7 +139,7 @@ async fn grid(s: &Shared) -> Vec<Card> {
         s.alerts.read(&s.infra),
         crate::costs::read(),
         s.schedules.read(&s.alerts),
-        crate::projects::GATHERED.get((), off(projects::gather)),
+        crate::projects::kept(),
         crate::board::kept(),
     );
     let board = board(&feed);

@@ -13,7 +13,7 @@ use axum::Json;
 use hub_core::session_actions::System;
 use hub_core::table::View;
 use hub_core::tasks::{self, Feed};
-use hub_core::{project_sprints, projects, sprint_page};
+use hub_core::{project_sprints, sprint_page};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -57,8 +57,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<SprintsQuery>) -> ApiR
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     if q.scope.is_empty() {
-        let cards = crate::projects::GATHERED
-            .get((), crate::cache::off(projects::gather))
+        let cards = crate::projects::kept()
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         out["last"] = json!(project_sprints::last_scores(&cards.cards));
