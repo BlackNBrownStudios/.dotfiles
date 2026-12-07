@@ -630,18 +630,16 @@ item_rollout() {
 # canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
 # queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
 # agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
-# instead of sitting in the queue whole (the cap and the queue age count every queued item). They start
+# instead of sitting in the queue whole (the queue age counts every queued item). They start
 # in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
 # from falling behind. A Claude lane's canary of a project whose share is full would wait at the cap, so
 # the full projects go to the top-up as --off-claude <projects>: the Claude lanes skip those projects' tasks only
-# (the cap holds an item by its own project, share_held), and every other task and lane queues (ar-5406). Admission passes dispatch's canary pull, so the top-up asks
-# for at most the cap's headroom (queue_headroom), as the sprint and ask top-ups do: a canary the share
-# holds is not in `have`, but the cap counts it (queue-over-cap, ar-3659). Skipped in a dry run, at 0,
-# while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included, and at the
-# cap; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
+# (the cap holds an item by its own project, share_held), and every other task and lane queues (ar-5406). A canary the share
+# holds is not in `have`. Skipped in a dry run, at 0, and
+# while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
 # its ISO week for DISPATCH_CANARY_IDLE_MIN (canary_idle).
 canary_top_up() {
-  local live have want qroom max out rc=0 note='' FLOOR_WHY
+  local live have want out rc=0 note='' FLOOR_WHY
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
   # A canary the project share holds is not counted: it cannot start, so it keeps no lane busy.
   share_state
@@ -652,13 +650,10 @@ canary_top_up() {
   [ "$want" -gt 0 ] || return 0
   canary_idle && return 0
   floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
-  qroom=$(queue_headroom)
-  [ "$qroom" -gt 0 ] || { say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted): none queued, the queue is at its cap"; return 0; }
-  max=$want; [ "$max" -le "$qroom" ] || { max=$qroom; note=", $qroom under the cap"; }
   # A Claude lane's canary of a project whose share is full would wait in queued/ (SHARE_JQ), so the top-up leaves those projects out of its Claude lanes.
   local off=() full; full=$(jq -r '[.projects // {} | to_entries[] | select(.value.full) | .key] | join(",")' <<<"$SHARE_STATE" 2>/dev/null) || full=
   if [ -n "$full" ]; then off=(--off-claude "$full"); note+=", Claude lanes skip the full share of $full"; fi
-  out=$(fleet-triage canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
+  out=$(fleet-triage canary queue --max "$want" "${off[@]}" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"

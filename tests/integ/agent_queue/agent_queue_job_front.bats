@@ -12,15 +12,9 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
   export AGENTCTL_CONF_DIR="$SANDBOX/agents"
 }
 
-@test "a job item is written with its run:, light weight and mode, and the cap never holds it" {
+@test "a job item is written with its run:, light weight and mode" {
   job_runner_conf game-build
-  export AGENT_QUEUE_CAP=1
   unset AGENT_CALLER_FAKE # a hand caller goes through admission itself
-  run "$AQ" add --project game --slug one "feat(menu): one"
-  assert_success
-  # Negative control: the cap holds the next plain add.
-  run "$AQ" add --project game --slug two "feat(menu): two"
-  assert_failure 5
   run "$AQ" add --project game --mode job --run "game-build all beta" --tags "at:01:00" --slug nightly-build
   assert_success
   assert_output --partial "queued nightly-build"

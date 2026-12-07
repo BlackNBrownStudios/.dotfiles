@@ -205,7 +205,7 @@ cmd_run() {
       case "$ROW" in
         '') say "queued $id (score $score: ${stale}d stale, $c commits)" ;;
         -) say "$id: filed through the outbox, nothing queued and no row to watch: inbox-triage files it" ;;
-        *) say "$id: filed on its board as $ROW, nothing queued: only the board fills the queue, and dispatch pulls it under the cap" ;;
+        *) say "$id: filed on its board as $ROW, nothing queued: only the board fills the queue, and dispatch pulls it" ;;
       esac
       [ "$DRY" = 1 ] || jq -cn --arg f "$id" --argjson d "$today" --arg r "$ROW" \
         '{facet: $f, day: $d, date: (now | strftime("%Y-%m-%d"))} + (if ($r | contains(":")) then {row: $r} else {} end)' >> "$PICKS"

@@ -534,18 +534,10 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 4}]}]'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-4'
-  # a hand return keeps the slug spent (negative control); an item the queue cap bumped unrun is
-  # queued again, once (ar-5968)
+  # a returned item keeps the slug spent
   agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
-  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 5}]}]'
-  reconcile_epics
-  agent-queue return verify-gm-5-5 --why 'made room for high x: the queue is at its cap of 30' >/dev/null
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
-  reconcile_epics
-  reconcile_epics
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
 # died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).
@@ -572,10 +564,6 @@ died() {
   assert_failure
   assert_equal "$(jq -r '[.title, .from] | join("|")' <<<"$(agent-queue show verify-gm-5-3-t2 --json)")" 'check(epics): verify gm-5 ranked matches|auto:epics'
   # the same pass again adds nothing: the try is queued
-  reconcile_epics
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
-  # a try the cap bumped unrun is queued again under its own slug, not counted as a run
-  agent-queue return verify-gm-5-3-t2 --why 'made room for high x: the queue is at its cap of 30' >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
   # DISPATCH_FIX_TRIES (2) runs died: the slug is spent until the done count moves

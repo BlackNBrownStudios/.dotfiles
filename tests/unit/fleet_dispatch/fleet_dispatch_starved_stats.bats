@@ -392,11 +392,6 @@ load 'main'
   assert_output --partial '1 board row(s) a pass would pick'
   DISPATCH_LOW_WATER=0 run cmd_starved
   assert_success
-  # A water over the queue cap is held to the cap: a queue full at its cap is not short (2026-12-01: 500 under 30).
-  agent-queue add --project game --slug held-one "held one" >/dev/null
-  AGENT_QUEUE_CAP=1 DISPATCH_LOW_WATER=500 run cmd_starved
-  refute_output --partial 'under the low water'
-  agent-queue cancel held-one >/dev/null 2>&1 || rm -f "$AGENT_QUEUE_DIR"/queued/held-one*
   # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf -- '- %s started game-agent-1 on lab (run) for game: queue item x\n' "$(date -d '-90 min' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
@@ -419,10 +414,9 @@ load 'main'
   assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
   DISPATCH_LOW_WATER=1 run dispatch_stats
   assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
-  # A water over the queue cap reads as the cap, since admission holds every add past it (2026-12-01: 500 under 30).
-  export AGENT_QUEUE_CAP=1
+  # The water is DISPATCH_LOW_WATER as set, with no cap under it (2026-12-06).
   DISPATCH_LOW_WATER=500 run dispatch_stats
-  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":1,"under_low_water":0}'
+  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":500,"under_low_water":1}'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
