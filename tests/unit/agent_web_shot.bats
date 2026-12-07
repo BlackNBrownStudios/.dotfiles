@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agent-web-shot: which tabs --every-tab shoots, read from an app.js. tab_list is pure, so no
-# Firefox and no server: the app.js below is the shape assets.rs writes.
+# agent-web-shot: which tabs --every-tab shoots, read from an app.js, and which Firefox it starts.
+# tab_list and firefox_bin are pure, so no Firefox and no server: the app.js below is the shape assets.rs writes.
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -72,4 +72,34 @@ PY
   assert_line --index 0 "ops.localhost:8799 #infra/runs|ops.localhost_8799_infra_runs"
   assert_line --index 1 "ops.localhost:8800 #infra/runs|ops.localhost_8800_infra_runs"
   assert_line --index 2 "#infra/runs|infra_runs"
+}
+
+# firefox_bin on a PATH of stubs: a fleet node on Debian has only firefox-esr (ar-7862).
+ffbin() {
+  FIREFOX_BIN="${2:-}" PATH="$1" "$(command -v python3)" -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from marionette import firefox_bin
+print(firefox_bin("agent-web-shot"))
+PY
+}
+
+@test "agent-web-shot starts FIREFOX_BIN, else firefox, else firefox-esr, and with none says to install the fleet module (ar-7862)" {
+  d="$BATS_TEST_TMPDIR/bin"; mkdir -p "$d"
+  printf '#!/bin/sh\n' >"$d/firefox-esr"; chmod +x "$d/firefox-esr"
+  run ffbin "$d"
+  assert_success
+  assert_output "$d/firefox-esr"
+  cp "$d/firefox-esr" "$d/firefox"
+  run ffbin "$d"
+  assert_output "$d/firefox"
+  run ffbin "$d" "$d/firefox-esr"
+  assert_output "$d/firefox-esr"
+  run ffbin "$d" "$d/gone"
+  assert_failure
+  assert_output --partial "FIREFOX_BIN=$d/gone is not an executable"
+  rm "$d/firefox" "$d/firefox-esr"
+  run ffbin "$d"
+  assert_failure
+  assert_output --partial "no firefox or firefox-esr on PATH: install the fleet module"
 }
