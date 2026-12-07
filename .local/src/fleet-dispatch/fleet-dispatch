@@ -333,7 +333,7 @@ NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could
 # millions: due bucket, priority, fault, #requested, notes-cli Rank::key) and then such a row (pool_term, a
 # tie-breaker below every human rank and above age; with no pool idle it orders nothing), then the row's
 # feed rank (`frank`, the `rank` of
-# `notes board --json`: due date, priority, a fault first (notes-cli src/rank.rs FAULT_TYPE, FAULT_WHYS), #requested, then oldest, notes-cli src/rank.rs, so the
+# `notes board --json`: due date, priority, a fix row first, #requested, then oldest, notes-cli src/rank.rs, so the
 # order within a project is the board's own and dispatch derives none of it; a row the feed does not
 # rank goes after every ranked one), then worker order, then its kind (kinds.json `rank`: a bug
 # first), then stage.
