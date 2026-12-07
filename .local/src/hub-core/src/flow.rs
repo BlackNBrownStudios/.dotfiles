@@ -624,6 +624,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
             "intake" => facts.extend(cap_lines(s, &local_day(now))),
+            "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
     }
@@ -695,6 +696,61 @@ fn cap_lines(s: &Step, today: &str) -> Vec<String> {
         format!("Cap {day}: {} admitted, {} refused", c.admitted, c.refused),
         format!("By board, admitted/refused: {}", boards.join(", ")),
     ]
+}
+
+/// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, held and
+/// refused, when it last promoted and on which machine, the boards it took from, the queue against
+/// the low water that drives the top-up, and the top reasons it held or refused rows. An unread log
+/// says so, never a blank box.
+fn promote_lines(s: &Step) -> Vec<String> {
+    let dur = agent_core::fmt::age_min;
+    let Some(p) = s.promote_24h.as_ref() else {
+        return vec!["Promote counts: not read (the chain event log)".into()];
+    };
+    let mut lines = vec![if p.promoted + p.held + p.refused == 0 {
+        "Promoted 24h: none".to_string()
+    } else {
+        format!(
+            "Promoted 24h: {}, held {}, refused {}",
+            p.promoted, p.held, p.refused
+        )
+    }];
+    let on = p
+        .holder
+        .as_deref()
+        .map_or_else(String::new, |h| format!(" on {h}"));
+    match p.last_min {
+        Some(m) => lines.push(format!("Last promoted {} ago{on}", dur(m))),
+        None if !on.is_empty() => lines.push(format!("Promotes{on}")),
+        None => {}
+    }
+    if !p.by_board.is_empty() {
+        let boards: Vec<String> = p
+            .by_board
+            .iter()
+            .map(|b| format!("{} {}", b.project, b.n))
+            .collect();
+        lines.push(format!("By board: {}", boards.join(", ")));
+    }
+    lines.push(match (p.queued, p.low_water) {
+        (_, None) => "Low water: not read (settings dispatch.LOW_WATER)".into(),
+        (_, Some(0)) => "Low water 0: a pass fills only an empty queue".into(),
+        (Some(q), Some(lw)) if q < lw => {
+            format!("Queued {q}, under the low water {lw}: each pass tops it up from the board")
+        }
+        (Some(q), Some(lw)) => {
+            format!("Queued {q}, at or over the low water {lw}: no top-up until it drains")
+        }
+        (None, Some(lw)) => format!("Low water {lw}: a pass tops the queue up to it"),
+    });
+    lines.extend(p.why_top.iter().map(|w| {
+        let mut a = w.action.clone();
+        if let Some(c) = a.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        format!("{a} {}: {}", w.n, w.why)
+    }));
+    lines
 }
 
 /// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
