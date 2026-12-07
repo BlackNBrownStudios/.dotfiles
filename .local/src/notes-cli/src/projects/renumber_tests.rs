@@ -119,3 +119,19 @@ fn a_renumber_refuses_a_taken_number_a_folded_row_and_a_gated_release() {
     assert!(dir.join("sprints/v0.4.2.md").exists() && !dir.join("sprints/v0.5.0.md").exists());
     assert!(!dir.join("versions/v0.4.2.md").exists() && !dir.join("versions/v0.5.0.md").exists());
 }
+
+/// A renumber whose sheet write fails removes the copies it made and keeps the old files, so
+/// a re-run is not refused for a number its own failed run took.
+#[test]
+fn a_failed_renumber_leaves_nothing_at_the_new_number() {
+    let (_s, dir) = demo("partial", "v0.3.1", "v0.3.2", &feature(1));
+    fs::create_dir_all(dir.join("sprints")).unwrap();
+    fs::write(dir.join("sprints/v0.3.2.md"), "# demo v0.3.2 sprint\n").unwrap();
+    let content = read(&dir, "README.md");
+    let plan = || plan_renumber(&dir, "demo", &content, (0, 3, 2), (0, 4, 0));
+    // the sheet's write fails: its path is a directory
+    assert!(plan().unwrap().apply(&dir.join("sprints")).is_err());
+    assert!(!dir.join("sprints/v0.4.0.md").exists());
+    assert!(dir.join("sprints/v0.3.2.md").exists());
+    plan().unwrap();
+}

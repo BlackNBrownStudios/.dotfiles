@@ -136,8 +136,25 @@ fn folded(dir: &Path, content: &str, from: V, to: V) -> Option<String> {
 
 impl Renumber {
     /// Write it: each file copied to its new number with the number in its title changed,
-    /// then the sheet, then the old files removed, so a failure part way loses nothing.
+    /// then the sheet, then the old files removed, so a failure part way loses nothing. A
+    /// failure before the sheet is written removes the copies made, so a re-run is not refused
+    /// for a number its own failed run took.
     pub(super) fn apply(&self, sheet: &Path) -> Result<()> {
+        let mut copied = Vec::new();
+        if let Err(e) = self.copy_then_sheet(sheet, &mut copied) {
+            copied.iter().for_each(|d| _ = fs::remove_file(d));
+            return Err(e);
+        }
+        for (src, _) in &self.moves {
+            fs::remove_file(src)?;
+        }
+        let (from_s, to_s) = (fmt_version(self.from), fmt_version(self.to));
+        println!("renumbered {}: {from_s} -> {to_s}", self.name);
+        Ok(())
+    }
+
+    /// The copies and the sheet of [`Renumber::apply`], each copy pushed on `copied` once written.
+    fn copy_then_sheet<'a>(&'a self, sheet: &Path, copied: &mut Vec<&'a Path>) -> Result<()> {
         let (from_s, to_s) = (fmt_version(self.from), fmt_version(self.to));
         for (src, dest) in &self.moves {
             let body = fs::read_to_string(src)?;
@@ -147,12 +164,8 @@ impl Renumber {
                 .map(|w| if w == from_s { to_s.as_str() } else { w })
                 .collect();
             md::write_atomic(dest, &format!("{}\n{rest}", title.join(" ")))?;
+            copied.push(dest);
         }
-        md::write_atomic(sheet, &self.content)?;
-        for (src, _) in &self.moves {
-            fs::remove_file(src)?;
-        }
-        println!("renumbered {}: {from_s} -> {to_s}", self.name);
-        Ok(())
+        md::write_atomic(sheet, &self.content)
     }
 }

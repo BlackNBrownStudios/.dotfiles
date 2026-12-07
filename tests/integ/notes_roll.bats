@@ -217,6 +217,33 @@ LIB
   refute_output --partial 'projects --release demoapp'
 }
 
+@test "a no-level roll checks the tag of the number notes cuts, not the sheet's" {
+  # A feature closed in v1.13.2 makes notes cut it as v1.14.0, a version the v1.13.2 tag never
+  # shipped. Checking the sheet's number let that freeze through.
+  with_frozen
+  with_shipping_project demoapp v1.13.2 demoapp-v1.13.2
+  printf 'v1.14.0' > "$NOTES_FIXTURE/cut-of.demoapp"
+  run "$NOTES_ROLL" personal demoapp
+  assert_failure
+  assert_output --partial 'refusing to freeze v1.14.0'
+  assert_output --partial 'name the level (patch) to freeze it as v1.13.2'
+  run notes_calls
+  refute_output --partial 'projects --release demoapp'
+  # control: a level names the number, so the sheet's tagged v1.13.2 is what freezes
+  run "$NOTES_ROLL" personal demoapp patch
+  assert_success
+  run notes_calls
+  assert_output --partial 'projects --release demoapp --patch'
+}
+
+@test "a no-level roll passes when a tag ships the number notes cuts" {
+  with_frozen
+  with_shipping_project demoapp v1.13.2 demoapp-v1.13.2 demoapp-v1.14.0
+  printf 'v1.14.0' > "$NOTES_FIXTURE/cut-of.demoapp"
+  run "$NOTES_ROLL" personal demoapp
+  assert_success
+}
+
 @test "the newest tag being higher does not stand in for the one being rolled" {
   with_frozen
   with_shipping_project demoapp v1.13.0 demoapp-v1.14.0

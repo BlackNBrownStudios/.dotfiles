@@ -3,11 +3,15 @@
 use super::*;
 
 /// `notes projects --version-of <name>` - print the version currently OPEN: what the
-/// project is working towards. NOT the last
-/// version shipped.
-pub fn show_version(p: &Profile, name: &str) -> Result<()> {
+/// project is working towards. NOT the last version shipped. With `--cut`, the number a
+/// release with no level cuts it as ([`cut_version`]).
+pub fn show_version(p: &Profile, name: &str, cut: bool) -> Result<()> {
     let dir = project_dir(p, name)?;
     if let Some(v) = open_version(&dir) {
+        let v = match cut {
+            true => cut_version(&dir, &crate::epics::Index::of(&dir, Some(v)), v).0,
+            false => v,
+        };
         println!("{}", fmt_version(v));
     }
     Ok(())
