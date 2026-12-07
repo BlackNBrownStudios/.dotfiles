@@ -17,14 +17,6 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # The board's daily intake cap does hold that story row (agent-queue story_owed, #3975), and then nothing
 # is queued: the pass logs the held epics by reason once, and the next pass tries again. A gated board's
 # evidence gate admits the row from this runner alone (notes-gate-verify-check, ar-7586).
-# epic_homes -> {"<row code>": "<project>"} for every code the map names (project_codes, project_of_code):
-# the home project landed_epics prefers for an epic several rollups list.
-epic_homes() {
-  local c
-  for c in $(project_codes | tr '|' ' '); do printf '%s\t%s\n' "$c" "$(project_of_code "$c")"; done |
-    jq -Rn '[inputs | split("\t") | select(.[1] != "") | {key: .[0], value: .[1]}] | from_entries'
-}
-
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
   local board lib landed prof project id done_ title slug try out rc it why r
@@ -34,9 +26,9 @@ reconcile_epics() {
   lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
   # one line per epic, on its home project, however many rollups list it (landed_epics, ar-8037)
   landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") \
-    --slurpfile home <(epic_homes) "$lib"'
+    --slurpfile map <(cat "$DISPATCH_PROJECT_MAP" 2>/dev/null || echo '{}') "$lib"'
     ($b[0] | kidsof) as $kidsof
-    | [.[] | select(.automation != false)] | landed_epics($kidsof; $home[0])
+    | [.[] | select(.automation != false)] | landed_epics($kidsof; $map[0] | epic_homes)
     | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do
@@ -62,6 +54,9 @@ reconcile_epics() {
       why=$(sed -n 's/^agent-queue: no story row filed on [^:]*: //p' <<<"$out" | head -n 1)
       why=${why:-agent-queue printed no reason}
       held[$why]+="${held[$why]:+ }$id"; nheld[$why]=$(( ${nheld[$why]:-0} + 1 ))
+    elif [ "$rc" -eq "$AQ_EX_OWNED" ]; then
+      # a verify of this epic is still live on its row; a leaf landed since only renamed the slug (story_owner)
+      :
     elif [ "$rc" -ne "$AQ_EX_FINISHED" ]; then
       say "could not queue the verify of epic $id on $project: ${out##*$'\n'}"
     fi

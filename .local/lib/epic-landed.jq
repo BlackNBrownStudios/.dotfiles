@@ -10,6 +10,10 @@ def kidsof: map({p: .project, of: (.tags // [] | .[] | select(startswith("of/"))
 # epic_landed($kids; $project): leaves_landed, and no open row in another project ($kids, kidsof over
 # the open board) names the epic its parent; a project's rollup counts its own leaves alone
 def epic_landed($kids; $project): leaves_landed and (($kids[.id] // []) | all(. == $project));
+# epic_homes: the project map -> {<row code>: <project>}, the first tracker naming each code (as project_of_code
+# reads it), in one pass; the $home both callers give landed_epics
+def epic_homes: .trackers // {} | to_entries | reverse
+  | map(select(.value | objects | .code | strings) | {key: .value.code, value: .key}) | from_entries;
 # landed_epics($kids; $home): `notes projects --stats` projects -> one record per landed epic, however many
 # rollups list it: the playground's rollup lists each game epic it holds leaves of, so one epic read per
 # rollup queued two verify items on one story row (ar-8037, bar-93). Landed: epic_landed in some rollup,

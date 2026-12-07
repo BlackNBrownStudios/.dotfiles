@@ -831,7 +831,8 @@ add_story() {
   done <<<"$story"
   story="$kept_lines"
   story_refused "$story" "$slug" "$project"; [ -z "$story" ] || IFS=$'\t' read -r sboard sprof srow <<<"$story"
-  [ -z "$linked_row" ] || brief_to_row "$sboard" "$sprof" "$srow" "$text"
+  # A row another live item works is refused before its brief takes this add's lines; add_write checks again under the lock.
+  [ -z "$linked_row" ] || { story_owner "$slug" "$sboard" "$srow"; brief_to_row "$sboard" "$sprof" "$srow" "$text"; }
   # A --running add that named no priority records its row's (ar-4374: a default high made 167 of 641
   # high done items, 11-19..21, session records of normal rows).
   if [ -n "$running" ] && [ -n "$linked_row" ] && [ -z "$priority_given" ]; then
