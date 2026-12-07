@@ -1049,3 +1049,32 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.match(down, /<td class="muted" title="[^"]*no token[^"]*">not read<\/td>/);
   assert.doesNotMatch(down, /flags<\/a>/);
 });
+
+test("a refused board edit keeps its form open with what was typed; a done one closes it", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { closed: { ...rows[0], state: "done", id: "dm-7", actions: ["reopen"], raw: "- [x] fix(ui): fix the menu" } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  click("b-root", { reopen: "0" });
+  const typed = { dataset: { forminput: "0" }, value: "the PR was reverted" };
+  for (const f of box("b-root").on.input || []) f({ type: "input", target: typed });
+  formHolds({ forminput: typed.value });
+  const was = ctx.fetch;
+  ctx.fetch = async (u, o) => (o && o.method === "POST"
+    ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "no closed row dm-7" }
+    : was(u, o));
+  try {
+    click("b-root", { formgo: "0" });
+    await settle(); await settle();
+    vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.render();`, ctx);
+    let h = read().rows;
+    assert.match(h, /no closed row dm-7/, "the refusal is said");
+    assert.match(h, /<input data-forminput="0" value="the PR was reverted" placeholder="what made the close false/, "the form stays open with the words typed");
+  } finally { ctx.fetch = was; }
+  // NEGATIVE CONTROL: a write that went through closes the form.
+  click("b-root", { formgo: "0" });
+  await settle(); await settle();
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.render();`, ctx);
+  assert.doesNotMatch(read().rows, /data-forminput=/);
+  assert.equal(vm.runInContext("bst.form", ctx), null);
+});

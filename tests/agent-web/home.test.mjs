@@ -849,3 +849,18 @@ test("a failed chain read keeps the last strip up and says it is the last read",
   const calm = vm.runInContext(`hst.chainErr = null; chainHtml(input.chain)`, ctx);
   assert.ok(!calm.includes("showing the last read"));
 });
+
+test("a refused budget raise keeps its armed confirm and the dollars typed, and says why", async () => {
+  const was = ctx.fetch;
+  ctx.fetch = Object.assign(async (path, init) => (init?.body === undefined ? was(path, init)
+    : { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "budget-raise: over the cap" }), { cards: true });
+  try {
+    vm.runInContext("hst.act['budget:budget:claude-a'] = { usd: '2.50', ask: true }", ctx);
+    await vm.runInContext("runNeedAction('budget:budget:claude-a', 'budget', 'claude-a')", ctx);
+    const a = vm.runInContext("hst.act['budget:budget:claude-a']", ctx);
+    assert.match(a.err, /over the cap/);
+    assert.equal(a.busy, false);
+    assert.equal(a.ask, true, "the armed confirm stays, so Yes sends again");
+    assert.equal(a.usd, "2.50");
+  } finally { ctx.fetch = was; vm.runInContext("hst.act = {}", ctx); reads.length = 0; }
+});
