@@ -243,7 +243,11 @@ fn texts(p: &Phone, head: &str) -> Vec<String> {
 
 #[test]
 fn needs_count_the_rows_home_counts() {
-    let (s, q) = (state(), queue_of(vec![(State::Waiting, "w1")]));
+    let (s, mut q) = (state(), queue_of(vec![(State::Waiting, "w1")]));
+    // A report to read keeps it the human's with no live session (home's `stranded`).
+    q.items[0]
+        .extra
+        .insert("report".into(), json!("/r/report.md"));
     let inf = infra(vec![]);
     let p = phone(&s, Some(&q), Some(&inf));
     let home = home::build(Some(&s), Some(&q), None, Some(&inf), NOW);
