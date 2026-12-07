@@ -28,21 +28,23 @@ cap_fixture() {
 
 # moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route_rows takes it), `-` for none
 moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.project == "game") | "\(.key) \(.move // "-")"' | sort; }
+# gc2_sheet -- `<move> <rule> <rec>` row-state gives gc-2: its move, the sheet rule and the recommendation on its line
+gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.key == "gc-2") | "\(.move // "-") \(.rule // "-") \(.rec // "-")"'; }
 
 @test "row-state: a needs-person skip naming no capability is shaped; one naming physical goes to the sheet" {
   cap_fixture
   run moves
   assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
-  # negative control: the same verdict with its key removed is agent work, never the sheet (here no worker takes
-  # its #worker/razer tag, so row-state gives it no move at all)
+  # negative control: the same verdict with its key removed is agent work, never a capability line on the sheet (here
+  # no worker takes its #worker/razer tag, so it joins the sheet by rule nobody, recommended leave, ar-7864)
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run moves
-  assert_line 'gc-2 -'
-  # a verdict recorded before the field existed (no capability key) is agent work too, never the sheet (ar-7699)
+  run gc2_sheet
+  assert_output 'sheet nobody leave'
+  # a verdict recorded before the field existed (no capability key) is agent work too, never a capability line (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run moves
-  assert_line 'gc-2 -'
+  run gc2_sheet
+  assert_output 'sheet nobody leave'
   # route puts it on the decision sheet, recommended to the human lane with the person's step (plan naur P4); the
   # board is read from the rows from here on, so their gates show
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
