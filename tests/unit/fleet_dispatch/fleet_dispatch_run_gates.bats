@@ -119,10 +119,11 @@ load 'common'
   [ -z "$(qitem queued ga-3)" ] || fail "a plain row was promoted over the low water"
 }
 
-@test "committed rows: a release row the human asked for at a set time (#requested #at/) stays on the board, as its kind is off and no row starts a cut (ucp-2709 P15)" {
-  # The timed_ask path (ar-3582) let a #requested #at/ release row start a cut session; P15 took it
-  # out, so only cut.yml cuts. A plain check row with the same gate is the negative control.
+@test "committed rows: a timed row (#requested #at/) of a kind that is off stays on the board; its kind's switch holds it, not the gate" {
+  # The release kind is on by default (ar-7792: /release never cuts, the cut lanes do), so the switch is
+  # turned off in a sandbox copy. A plain check row with the same gate is the negative control.
   export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=1
+  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"; export DISPATCH_KINDS="$SANDBOX/kinds.json"
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] release(steam): the cut $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] check(game): re-measure at its hour $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-2 -->"
@@ -130,7 +131,7 @@ load 'common'
   agent-queue add --project game --slug r2 "r2"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  ! agent-queue show ga-1 >/dev/null 2>&1 || fail "a timed release row was promoted"
+  ! agent-queue show ga-1 >/dev/null 2>&1 || fail "a timed release row was promoted with its kind off"
   agent-queue show ga-2 >/dev/null 2>&1 || fail "the timed check row (negative control) was not promoted"
 }
 
