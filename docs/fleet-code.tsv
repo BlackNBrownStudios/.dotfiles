@@ -312,7 +312,6 @@ agent-land	worked_item	.local/src/agent-land/lib/gates.sh
 agent-land	review_verdict	.local/src/agent-land/lib/gates.sh
 agent-land	covers	.local/src/agent-land/lib/gates.sh
 agent-land	shape_gate	.local/src/agent-land/lib/gates.sh
-agent-land	json_watch	.local/src/agent-land/lib/gates.sh
 agent-land	watch_gate	.local/src/agent-land/lib/gates.sh
 agent-land	unlisted_repo	.local/src/agent-land/lib/gates.sh
 agent-land	split_gate	.local/src/agent-land/lib/gates.sh
@@ -1748,6 +1747,7 @@ fleet-sessions	prs_key	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	store_key	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	store_refresh	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	repo_prs	.local/src/fleet-sessions/lib/prs.sh
+fleet-sessions	prs_prefetch	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	prs_for	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_of	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_landing	.local/src/fleet-sessions/lib/prs.sh

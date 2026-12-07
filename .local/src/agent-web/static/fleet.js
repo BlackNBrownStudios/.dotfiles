@@ -98,9 +98,8 @@ function fleetBody(d) {
 }
 
 function fleetHead(d) {
-  const errs = [...(fst.err ? [fst.err] : []), ...(d.errors || [])];
   return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` + pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).join(" | ") || "-")}</div>`) +
-    (errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "") +
+    errPanels(d.errors) +
     (d.unled ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(d.unled)}</a></div>` : "");
 }
 
@@ -110,10 +109,10 @@ const verdictColor = (v) => VERDICT_COLOR[v] || "var(--c1)";
 function dispatchTiles(d) {
   const kinds = [...new Set([...Object.keys(d.counts_7d), ...Object.keys(d.counts_24h)])].sort();
   const floor = d.partial ? "+" : "";
-  const tiles = kinds.map((k) => tile(k.toUpperCase(), d.counts_24h[k] || 0, verdictColor(k), `${d.counts_7d[k] || 0}${floor} in 7d`)).join("") +
-    tile("STARTED", d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
-    tile("REAPED", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
-    tile("FILLED", d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
+  const tiles = kinds.map((k) => tile(k, d.counts_24h[k] || 0, verdictColor(k), `${d.counts_7d[k] || 0}${floor} in 7d`)).join("") +
+    tile("started", d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
+    tile("reaped", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
+    tile("filled", d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
   return `<div class="kb-tiles">${tiles}</div>`;
 }
 
@@ -136,11 +135,11 @@ const pageLink = (name, label) => name ? `<a href="${hrefTo("runner", name)}">${
 
 // judge-eval's numbers under the judge's current prompt; nothing is recounted here.
 function judgeTiles(j) {
-  const tiles = tile("AGREE", j.agree, "var(--b-done)", j.precision == null ? "none scored" : `${j.precision}% precision`) +
-    tile("DISAGREE", j.disagree, "var(--b-needs)", j.kappa == null ? "" : `kappa ${j.kappa}`) +
-    tile("DEFERRED", j.deferred, "var(--c-other)", "judge said: ask you") +
-    tile("PENDING", j.pending, "var(--b-stalled)", "judged, unanswered") +
-    tile("UNSCORED", j.unscored, "var(--c3)", "free text, no option named");
+  const tiles = tile("agree", j.agree, "var(--b-done)", j.precision == null ? "none scored" : `${j.precision}% precision`) +
+    tile("disagree", j.disagree, "var(--b-needs)", j.kappa == null ? "" : `kappa ${j.kappa}`) +
+    tile("deferred", j.deferred, "var(--c-other)", "judge said: ask you") +
+    tile("pending", j.pending, "var(--b-stalled)", "judged, unanswered") +
+    tile("unscored", j.unscored, "var(--c3)", "free text, no option named");
   return `<div class="muted">Under its current prompt, since it last changed; the 7d rates are a separate window.</div><div class="kb-tiles">${tiles}</div>`;
 }
 
@@ -212,7 +211,7 @@ function runnerExtras(x) {
     }
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
-      const tiles = kinds.map((k) => tile(k.toUpperCase(), x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
+      const tiles = kinds.map((k) => tile(k, x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
       const rows = firstRows(x.steps, rst.data.shown).map((t) => `<tr><td class="n">${when(t.ts)}</td><td>${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}</td><td class="muted">${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}</td><td class="muted">${esc(t.by || "-")}</td><td class="wrap">${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}</td><td class="wrap muted">${cut(t.why || "")}</td></tr>`).join("");
       return secHead("", "Intake") +
         (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") +
@@ -243,7 +242,7 @@ function renderRunner(el) {
   if (!r) { paint(el, `<div class="bhead"><span>${esc(runnerName())}</span>${back}</div>${readPanel(rst.err, "Loading...")}`, rst.folds); return; }
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
-  if (r.errors.length) h += `<div class="panel down">${r.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += errPanels(r.errors);
   if (r.description) h += `<div class="muted">${esc(r.description)}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
   const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
@@ -251,10 +250,10 @@ function renderRunner(el) {
   const state = r.state === "running" ? `since ${when(r.running_since)}` : r.enabled ? "" : "disabled in its conf";
   const detail = r.status.detail || "";
   h += `<div class="kb-tiles roomy">` +
-    tile("STATE", esc(pillWord(r.state)), r.state === "running" ? "var(--b-working)" : r.state === "off" ? "var(--b-parked)" : "var(--c1)", state) +
-    tile("NEXT", r.next ? when(r.next) : "-", "var(--c1)", r.next ? "" : "no timer, no retry") +
-    tile("RUNS 14D", r.runs_total, "var(--c1)", `${r.failed_total} failed`) +
-    tile("CALLS 24H", day.calls, day.errors ? "var(--b-needs)" : "var(--c1)", day.cost == null ? `${day.errors} errors` : `${day.errors} errors, ${usd(day.cost)}`) +
+    tile("state", esc(pillWord(r.state)), r.state === "running" ? "var(--b-working)" : r.state === "off" ? "var(--b-parked)" : "var(--c1)", state) +
+    tile("next", r.next ? when(r.next) : "-", "var(--c1)", r.next ? "" : "no timer, no retry") +
+    tile("runs 14d", r.runs_total, "var(--c1)", `${r.failed_total} failed`) +
+    tile("calls 24h", day.calls, day.errors ? "var(--b-needs)" : "var(--c1)", day.cost == null ? `${day.errors} errors` : `${day.errors} errors, ${usd(day.cost)}`) +
     `</div>`;
   if (detail) h += `<div>status: ${cut(detail, 160)}</div>`;
 

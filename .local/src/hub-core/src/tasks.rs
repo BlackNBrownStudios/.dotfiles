@@ -26,6 +26,9 @@ pub struct Project {
     pub project: String,
     pub dir: String,
     pub version: Option<String>,
+    /// Its maturity stage (notes-cli `projects::stage_of`); `None` with no stage tag, or from a
+    /// notes that predates it. A picker that files work leaves a `draft` out (stages.md).
+    pub stage: Option<String>,
     pub open: usize,
     /// The agent sheet's rows on its board, the AGENTS chip's (notes-cli
     /// `board::FeedRow::on_agent_board`): the tiers line's Today.
@@ -272,6 +275,17 @@ impl Row {
         words.join("  ")
     }
 
+    /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
+    /// started, never an epic nor held, or an agent row on the agent board (the AGENTS chip's rule).
+    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    pub fn on_board(&self) -> bool {
+        match self.lane.as_str() {
+            "human" => self.state != "done" && !self.is_epic() && !self.held(),
+            "agent" => self.state != "done" && !self.is_epic() && !self.held() && !self.parked,
+            _ => false,
+        }
+    }
+
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
@@ -486,8 +500,8 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human and agent sheets, never a Focus, closed or held row (an open
-/// row whose `#at/` date is ahead counts from that date). Home's Board
+/// or doing, on the human and agent sheets, never a Focus, closed or held row, an epic, nor a parked agent row (an open
+/// row whose `#at/` date is ahead counts from that date): `open == agent + human`. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
@@ -789,6 +803,13 @@ impl Feed {
     pub fn unheld_rows(&self) -> Vec<&Row> {
         let mut rows = self.open_rows(None);
         rows.retain(|r| !r.held());
+        rows
+    }
+
+    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
+    pub fn counted_rows(&self) -> Vec<&Row> {
+        let mut rows = self.open_rows(None);
+        rows.retain(|r| r.on_board());
         rows
     }
 

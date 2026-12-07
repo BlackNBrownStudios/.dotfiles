@@ -73,13 +73,13 @@ const briefing = {
   rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: TEXT[i + 3], details: [], fix: null })),
 };
 
-// A table's page size as agent-web pages it: its hub_core::layout PAGE_ROWS entry, read from layout.rs
-// so a change there moves the fixture.
+// A table's page size as agent-web pages it (hub_core::layout::page_rows): its PAGE_ROWS entry, else
+// FOLD_ROWS, read from layout.rs so a change there moves the fixture.
 const LAYOUT = readFileSync(new URL("../../../.local/src/hub-core/src/layout.rs", import.meta.url), "utf8");
+const FOLD_ROWS = Number(LAYOUT.match(/pub const FOLD_ROWS: usize = (\d+);/)[1]);
 export const pageRows = (section) => {
   const m = LAYOUT.match(new RegExp(`\\("${section}",\\s*(\\d+)\\)`));
-  if (!m) throw new Error(`hub-core layout.rs PAGE_ROWS has no ("${section}", N) entry`);
-  return Number(m[1]);
+  return m ? Number(m[1]) : FOLD_ROWS;
 };
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
 // The Flow tab's one table: the picked state's rows (hub_core::queue's /api/queue read), every
@@ -446,6 +446,12 @@ const stackPage = (rp) => {
   return { ...stackAll, ...skills, flows: paged(stackAll.flows, "flows"), agents: paged(stackAll.agents, "agents"), hooks: paged(stackAll.hooks, "hooks"), rules: paged(stackAll.rules, "rules", rp) };
 };
 const stack = stackPage(1);
+// What /api/stack/flow answers for each flow (agent-web src/stack.rs `flow`): the doc section
+// without its own heading (hub_core::stack::flow_section), long enough to need the reading width.
+const FLOW_DOC = `${TEXT[0]}\n\n### Changing it\n\n${TEXT[1]}\n\n| Step | Owner |\n| --- | --- |\n| ${SLUGS[0]} | \`${SLUGS[1]}\` |\n\n\`\`\`sh\n${SLUGS.join(" ")}\n\`\`\``;
+const STACK_FLOWS = Object.fromEntries(stackAll.flows.rows.map((f) => [`/api/stack/flow?name=${encodeURIComponent(f.flow)}`, { flow: f.flow, text: FLOW_DOC, picture: false }]));
+// The first flow row, which a check opens.
+export const STACK_FLOW = stackAll.flows.rows[0];
 // The rules the fixture holds, so a check can name the row a page starts on.
 export const STACK_RULE_ROWS = stackAll.rules.rows;
 
@@ -726,7 +732,7 @@ export const CARD_ORDER = ids("ORDER");
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const homeCards = CARD_ORDER.filter((t) => SECTION.get(t) === "work").map(byTab);
 export const FIXTURES = {
-  "/api/agents": [], "/api/asks/parked": [], "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { actions: [], accounts: [] },
+  "/api/agents": [], "/api/asks/parked": [], "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
   "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/queue": queue, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
@@ -735,5 +741,6 @@ export const FIXTURES = {
   "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
+  ...STACK_FLOWS,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };

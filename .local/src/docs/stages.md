@@ -13,7 +13,7 @@ The deploy pipeline is built at the dev -> alpha gate. An alpha project already 
 
 | Stage | Means | Who uses it | Where it runs | Registry channels | What the tooling does |
 | --- | --- | --- | --- | --- | --- |
-| `draft` | A concept with its type standard and target load named, already scaffolded on the shared stack | the human | CI only | none | Hidden behind `d` in the `Prefix+p` popup; fleet-dispatch takes only its `chore(stage)` row and the rows filed under it |
+| `draft` | A concept with its type standard and target load named, already scaffolded on the shared stack | the human | CI only | none | Hidden behind `d` in the `Prefix+p` popup and the `drafts` chip of the Projects table (agent-web, hub), and offered by no picker that files or queues work (New row, move, triage, queue); fleet-dispatch takes only its `chore(stage)` row and the rows filed under it |
 | `dev` | Built to its type standard, CI green, the core loop or flow being built | the human and agents | CI artifacts | none | fleet-dispatch starts agent sessions on its rows |
 | `alpha` | Works start to finish and deploys itself to a private target on every merge | the human and the team | home-k3s preview, Play internal, Steam `development`, TestFlight internal, Forgejo registry, Quest sideload | `alpha`, `preview`, `internal` | Releases on its cadence (see Versions) |
 | `beta` | Versioned releases to outside testers, rollback proven, load tested | testers | TestFlight external, Play closed, Steam `beta`, a public preview URL | `beta` | As alpha; STATUS goes STALE after 14 days |

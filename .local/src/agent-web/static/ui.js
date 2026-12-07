@@ -19,6 +19,9 @@ const shownFull = (x) => (x ? x.full || x.text : "");
 // `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
 // `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
 const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "source_rules": "#stack/rules?rs=mechanisms&rq=source%3A%3D{}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+// hub_core::home::Level::word by tone, in lower case: the word a health pill or chip says (Infra's overall pill,
+// its red CI chip, Alerts' health chips). Written by the same test as LINK_KINDS.
+const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };
 // A record's address (rule 8), as Link::href draws it: `hrefTo("runner", name)`. No page spells a
 // `#tab/...` string for a record; tests/agent-web/links.test.mjs fails on one.
 const hrefTo = (kind, id) => {
@@ -123,15 +126,7 @@ async function apiKept(path, key = path.split("?")[0]) {
 // "2m ago" for a kept answer's `at`.
 const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-// hub-core's action table (GET /api/action), read once a session: a page draws a row's button with
-// the row's own label and asks as many times as its `confirm` says (no, once, twice). A failed read
-// is tried again on the next ask.
-let actionRows = null, actionRead = null;
-const actionDef = (name) => actionRows?.find((r) => r.name === name);
-function actionTable() {
-  actionRead ||= api("/api/action").then((rows) => { actionRows = rows; return rows; }, (e) => { actionRead = null; throw e; });
-  return actionRead;
-}
+// A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
 const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // Run one row of the action table (POST /api/action/<name>, hub_core::action_table) with its params.
 // `ask` is the row's confirm: none, one prompt, [first, second] for a row that asks twice, or true
@@ -253,9 +248,9 @@ const kvLine = (k, v) => (v ? `<div class="cline"><b>${k}</b> ${v}</div>` : "");
 // A table cell that carries its column's label, so a phone stacks a row into labelled lines; `v` is HTML.
 const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${v}</td>`;
 // A headline number with its label, coloured by --c.
-// A tile with an href is a link to that page.
+// A tile with an href is a link to that page; the href is passed raw and escaped here.
 const tile = (l, v, c, sub, href) => {
-  const [open, close] = href ? [`<a class="kb-tile" href="${href}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
+  const [open, close] = href ? [`<a class="kb-tile" href="${esc(href)}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
   return `${open} style="--c:${c}"><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
@@ -286,8 +281,14 @@ const secOpen = (open, k) => !open || open[k] !== false;
 // A per-row detail starts shut; a section (`section` true) starts open, as secOpen says.
 const cfold = (k, summary, inner, open, section) =>
   fold("cfold", summary, inner, { k, open: section ? secOpen(open, k) : open && open[k] });
-// A page that has not drawn yet: the read's error (text) in a down panel, else the wait word (text).
-const readPanel = (err, wait) => `<div class="${err ? "panel down" : "empty"}">${esc(err || wait)}</div>`;
+// A page that has not drawn yet: the read's error (text) as an error card, else the wait word (text).
+const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
+// The errors an answer carries (its `errors`, a source that was not read), one error card each.
+const errCard = (e) => errPanel(e, { card: true });
+const errPanels = (errs) => (errs || []).filter(Boolean).map(errCard).join("");
+// A page drawn from its last good read whose re-read failed: says so and why (text), above what it
+// kept; nothing when the last read was good.
+const stalePanel = (err) => (err ? errPanel(`Last read kept, ${NOT_READ} again: ${err}`, { card: true }) : "");
 // A part of a tab that a phone folds to one line, so what needs attention comes first; a wider
 // screen always shows it and never sees the summary (app.css). summary is html and says the part's
 // state, because it is all a phone shows. PFOLD holds what was opened, so no tab keeps its own map.
@@ -336,7 +337,7 @@ const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 const toBottom = (el) => { el.scrollTop = el.scrollHeight; };
 
 // Replace a board's HTML without moving the reader. Three rules keep a board still:
-//  - the folds: each <details data-k> is remembered in the `open` map its root was painted with,
+//  - the folds: each fold with a data-k is remembered in the `open` map its root was painted with,
 //    by the one document-level toggle listener below, so a fold opened since the last paint is
 //    drawn open by the next build, on every tab, with no listener of its own;
 //  - unchanged html is not painted again, so the scroll, the folds and a draft in an input all stay;
@@ -352,6 +353,12 @@ const selectIn = (el) => {
   const a = typeof document !== "undefined" && document.activeElement;
   return a && a.tagName === "SELECT" && !PAINT_PICKED.has(a) && el.contains(a) ? a : null;
 };
+// The panels a shared table scrolls its rows in on a desk (app.css .tbl-body), by their body's id, in
+// el or el itself: paint keeps each one's place across a repaint, as it keeps el's own.
+function tblPanels(el) {
+  const bodies = [...(el.matches?.(".tbl-body") ? [el] : []), ...(el.querySelectorAll?.(".tbl-body") || [])];
+  return bodies.map((b) => [b.id, b.firstElementChild]).filter(([id, p]) => id && p?.classList?.contains("kb-scroll"));
+}
 function paint(el, html, open) {
   // A paint with no map leaves its root unregistered, so folds another tab's html drew there never reach a stale map.
   if (open) PAINT_OPEN.set(el, open); else PAINT_OPEN.delete(el);
@@ -361,10 +368,12 @@ function paint(el, html, open) {
   const last = PAINT_LAST.get(el);
   // The first node guards a root another writer replaced since: only this paint's own result is skipped.
   if (last && last.html === html && last.first === el.firstChild) return;
-  const y = el.scrollTop;
+  const y = el.scrollTop, rows = tblPanels(el).map(([id, p]) => [id, p.scrollTop]);
   if (map) el.querySelectorAll("details[data-k]").forEach((d) => { map[d.dataset.k] = d.open; });
   el.innerHTML = html;
   el.scrollTop = y;
+  const now = new Map(tblPanels(el));
+  for (const [id, top] of rows) if (top && now.has(id)) now.get(id).scrollTop = top;
   PAINT_LAST.set(el, { html, first: el.firstChild });
   stripInView(el);
 }

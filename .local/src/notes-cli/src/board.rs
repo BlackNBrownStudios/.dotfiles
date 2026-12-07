@@ -644,6 +644,9 @@ struct FeedProject {
     project: String,
     dir: String,
     version: Option<String>,
+    /// Its maturity stage, the sheet's `Version:` tag ([`crate::projects::stage_of`]); a picker
+    /// that files work leaves a `draft` out, whose rows dispatch never starts (stages.md).
+    stage: Option<String>,
     open: usize,
     /// The agent rows on the board ([`FeedRow::on_agent_board`]): the tiers line's Today.
     agent_open: usize,
@@ -680,7 +683,8 @@ struct FeedProject {
 
 /// The board's one count: every open task (open or doing) on the human and agent sheets of
 /// every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
-/// `#at/` date is ahead counts from that date). Home's Board card and the waybar
+/// `#at/` date is ahead counts from that date), nor a parked agent row: `open == agent + human`
+/// ([`FeedRow::on_board`]). Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from
 /// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
@@ -757,19 +761,13 @@ impl Totals {
         {
             t.sprint += s;
         }
-        for r in rows
-            .iter()
-            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic") && !r.held())
-        {
-            // A row held to a future `#at/` date is no open work until that date, on any lane: it
-            // is in the feed (the Held chip lists it) and in no count.
-            match r.lane {
-                "human" => {
-                    t.human += 1;
-                    t.profile(&r.profile).human += 1;
-                }
-                "agent" => {}
-                _ => continue,
+        // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
+        // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
+        // and in no count.
+        for r in rows.iter().filter(|r| r.on_board()) {
+            if r.lane == "human" {
+                t.human += 1;
+                t.profile(&r.profile).human += 1;
             }
             t.open += 1;
             t.doing += usize::from(r.state == "doing");
@@ -1179,8 +1177,7 @@ fn feed_for_dir(
     let mut rows = Vec::new();
     let mut version = None;
     let mut open = 0;
-    let mut inbox = 0;
-    let mut done_old = 0;
+    let (mut inbox, mut done_old) = (0, 0);
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
@@ -1235,6 +1232,7 @@ fn feed_for_dir(
         profile: profile.to_string(),
         project: project.to_string(),
         dir: dir.display().to_string(),
+        stage: crate::projects::stage_of(dir),
         version,
         open,
         agent_open,

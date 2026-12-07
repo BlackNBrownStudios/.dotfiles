@@ -905,14 +905,11 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty())
         .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
-    let errors: Vec<_> = k.errors.iter().cloned().chain(fc.why.clone()).collect();
-    if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
-    }
+    c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
         c.level = Level::Nodata;
-    } else if !k.errors.is_empty() && c.level == Level::Ok {
+    } else if !k.card_errors.is_empty() && c.level == Level::Ok {
         c.level = Level::Warn;
     }
     c.list(
@@ -923,6 +920,18 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
             .chain(top_session(k))
             .collect::<Vec<_>>(),
     )
+}
+
+/// What the Costs card names as unread: its own sources' errors (`card_errors`) and a fleet cost
+/// that could not be read. A `fleet-bench models` parse error belongs to the tab, not here.
+fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Option<String> {
+    let errors: Vec<_> = k
+        .card_errors
+        .iter()
+        .chain(&fc.why)
+        .map(String::as_str)
+        .collect();
+    (!errors.is_empty()).then(|| errors.join("; "))
 }
 
 /// The session that spent the most in the last 24h, from the live fleet-cost session rows: burn
@@ -1130,7 +1139,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.unheld_rows();
+    let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1162,7 +1171,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic or a row held to a later date; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )

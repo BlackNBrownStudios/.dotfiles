@@ -264,7 +264,8 @@ pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64>
 pub fn record(p: &Profile, ev: &Event) {
     let path = path(p);
     let res = (|| -> std::io::Result<()> {
-        if append(&path, ev)? > MAX_BYTES {
+        let _one_writer = lock(&path)?;
+        if append(&path, ev)? > MAX_BYTES || outlived(&path) {
             prune(&path, PRUNE_TO_BYTES)?;
         }
         Ok(())
@@ -317,6 +318,7 @@ fn lines_to_import<'a>(
 /// next read starts from, which the caller hands back to the worker's reader.
 pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String>)> {
     let path = path(p);
+    let _one_writer = lock(&path)?;
     let have_text = fs::read_to_string(&path).unwrap_or_default();
     let have: std::collections::HashSet<&str> = have_text.lines().collect();
     let (take, newest) = lines_to_import(&have, input);
@@ -367,6 +369,31 @@ fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Result<()> {
         .map(|(_, l)| format!("{l}\n"))
         .collect();
     crate::md::write_atomic(path, &kept).map_err(std::io::Error::other)
+}
+
+/// The lock every writer of the record holds: `record` and `import` around each append, and a prune
+/// around its read and rename, so a line appended between the two is never lost. The age prune
+/// ([`outlived`]) runs that rewrite daily on every machine, where the size one ran rarely (ar-7910).
+fn lock(path: &std::path::Path) -> std::io::Result<crate::md::FileLock> {
+    crate::md::lock_file(&path.with_extension("lock")).map_err(std::io::Error::other)
+}
+
+/// Whether the record's first line is more than a day past [`KEEP_DAYS`], so a prune runs about once
+/// a day on age as well as on size. A worker's own appends never reach [`MAX_BYTES`], so its record
+/// kept every day it ever wrote; once it took the fleet lease, the closes of its worker-era items,
+/// written on the old holder and pruned there, were never in it, and fleet-bench read each as chain
+/// drift for good: 27 on razer-laptop, from 11-18 on 2026-12-07 (ar-7910). After a prune the first
+/// line is the oldest, so it is the one to read.
+fn outlived(path: &std::path::Path) -> bool {
+    use std::io::BufRead;
+    let mut first = String::new();
+    fs::File::open(path)
+        .and_then(|f| std::io::BufReader::new(f).read_line(&mut first))
+        .is_ok_and(|_| {
+            stamp(&first).is_some_and(|t| {
+                t < chrono::Local::now().fixed_offset() - chrono::Duration::days(KEEP_DAYS + 1)
+            })
+        })
 }
 
 /// The `ts` a record line opens with (`{"ts":"<RFC 3339>",...`), any zone.
@@ -898,6 +925,45 @@ mod tests {
             fs::read_to_string(path(&p)).unwrap(),
             after,
             "under the target, nothing goes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_a_day_past_keep_days_is_pruned_on_its_next_append_however_small() {
+        let dir = std::env::temp_dir().join(format!("ingest-prune-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
+        let line = |days: i64, t: &str| {
+            let mut e = Event::new("item-moved", "ar", "review", t);
+            e.ts = (chrono::Local::now().fixed_offset() - chrono::Duration::hours(days * 24))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+            serde_json::to_string(&e).unwrap() + "\n"
+        };
+        // NEGATIVE CONTROL: a first line inside KEEP_DAYS and a day leaves a small record whole.
+        let young = line(KEEP_DAYS, "edge") + &line(1, "kept");
+        fs::write(path(&p), &young).unwrap();
+        assert!(!outlived(&path(&p)));
+        // A worker's record far under MAX_BYTES whose first line is 12 days old: a worker-era move
+        // whose close only the old lease holder wrote (ar-7910).
+        let old = line(12, "worker-era") + &line(1, "kept");
+        fs::write(path(&p), &old).unwrap();
+        assert!(outlived(&path(&p)));
+        record(&p, &Event::new("filed", "outbox", "nc", "new"));
+        let texts: Vec<String> = fs::read_to_string(path(&p))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Event>(l).unwrap().text)
+            .collect();
+        assert_eq!(
+            texts,
+            ["kept", "new"],
+            "the days past KEEP_DAYS go, the rest stays"
+        );
+        assert!(
+            !outlived(&path(&p)),
+            "a pruned record waits a day for the next"
         );
         let _ = fs::remove_dir_all(&dir);
     }

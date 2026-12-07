@@ -269,6 +269,7 @@ impl App {
                 }
             };
         self.inbox_opened();
+        self.gates_opened();
         took
     }
 
@@ -786,8 +787,9 @@ impl App {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            let costs =
-                s.spawn(|| hub_core::costs::read(runner, &hub_core::costs::Paths::from_env(), now));
+            let costs = s.spawn(|| {
+                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
+            });
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
             let schedules = s.spawn(move || {
                 let paths = hub_core::fleet::Paths::from_env();

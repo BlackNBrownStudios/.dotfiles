@@ -15,7 +15,6 @@ use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::projects::{Card, Projects};
-use hub_core::session_actions::System;
 use hub_core::table::View;
 use hub_core::{page, projects};
 use serde::Deserialize;
@@ -74,10 +73,9 @@ pub struct PrioBody {
 /// Set or clear one project's focus. The cards read it, so their read is dropped and the
 /// page's next read shows the write, and so does the Settings page's projects group.
 pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
-    let r = crate::queue::act(move || {
-        projects::set_prio(&System, &b.profile, &b.name, &b.prio, b.hours)
-    })
-    .await;
+    let r =
+        crate::queue::act(move |r| projects::set_prio(r, &b.profile, &b.name, &b.prio, b.hours))
+            .await;
     if r.is_ok() {
         GATHERED.clear();
         crate::settings::written();
