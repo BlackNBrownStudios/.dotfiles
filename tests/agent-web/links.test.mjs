@@ -88,10 +88,11 @@ test("static/*.js builds no record link by hand: hub_core::links serves it", () 
   assert.ok(Object.values(ALLOW).every((a) => /^keeps: /.test(a.by)), "every entry says why it stays");
 });
 
-// ui.js `hrefTo` and `withQuery` as the page runs them: the LINK_KINDS declaration (hub_core::links
-// written out) through the end of withQuery, evaluated alone.
+// ui.js `hrefTo` and `withQuery` as the page runs them: the empty-state words (TONE_WORD names
+// NO_DATA) through the end of withQuery, LINK_KINDS (hub_core::links written out) among them,
+// evaluated alone.
 const ui = readFileSync(new URL("ui.js", dir), "utf8");
-const run = (code) => vm.runInNewContext(`${ui.slice(ui.indexOf("const LINK_KINDS"), ui.indexOf("};", ui.indexOf("const withQuery")) + 2)}\n${code}`);
+const run = (code) => vm.runInNewContext(`${ui.slice(ui.indexOf("const NOT_READ"), ui.indexOf("};", ui.indexOf("const withQuery")) + 2)}\n${code}`);
 
 test("hrefTo draws the address hub_core::links does, one segment per id and a path per slash", () => {
   assert.equal(run('hrefTo("runner", "inbox-triage")'), "#sessions/runners/inbox-triage");
