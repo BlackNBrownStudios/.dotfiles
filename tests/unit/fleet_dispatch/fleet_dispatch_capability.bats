@@ -33,15 +33,16 @@ moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(
   cap_fixture
   run moves
   assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
-  # negative control: the same verdict with its key removed is agent work, so it is shaped
+  # negative control: the same verdict with its key removed is agent work, never the sheet (here no worker takes
+  # its #worker/razer tag, so row-state gives it no move at all)
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run moves
-  assert_line 'gc-2 shape'
-  # a verdict recorded before the field existed (no capability key) is shaped too, never the sheet (ar-7699)
+  assert_line 'gc-2 -'
+  # a verdict recorded before the field existed (no capability key) is agent work too, never the sheet (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run moves
-  assert_line 'gc-2 shape'
+  assert_line 'gc-2 -'
   # the row itself moves to the human lane, id kept, saying which step is the person's (ar-7495): no copy, no drop
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run cmd_route
