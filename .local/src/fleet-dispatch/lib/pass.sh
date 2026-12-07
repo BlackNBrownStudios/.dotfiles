@@ -257,9 +257,11 @@ beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
 # room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
-# (pass_wait), so a kick beside the pass runs no further round (ar-6548).
+# (pass_wait), so a kick beside the pass runs no further round (ar-6548). From here a kick stands down, so a
+# wake after this is the pass's to serve (wake_seen).
 beside_shut() {
   local fd rc=0
+  wake_seen
   [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
   exec {fd}>"$DIR/.beside"
   flock -n "$fd" || pass_wait "$fd" || rc=1
@@ -404,7 +406,6 @@ cmd_run() {
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
-  wake_seen   # from here a kick stands down: a wake after this is the pass's to serve (pass_wake_room, wake_replay)
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
@@ -485,7 +486,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1 WAKE_ROOM=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 WAKE_ROOM=0; pass_mark "queue (${STARTED:-0} started)"
+    HELD_FALLS_THROUGH=1; WAKE_ROOM=1 run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)

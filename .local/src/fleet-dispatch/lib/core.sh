@@ -497,7 +497,7 @@ main() {
   esac
   case "${1:-}" in
     run)
-      PASS_TIMES='' PASS_MARK=$SECONDS
+      local PASS_WAKE_SEEN=''; PASS_TIMES='' PASS_MARK=$SECONDS   # the pass's wake baseline (wake_seen), read past cmd_run
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
@@ -507,8 +507,7 @@ main() {
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
-      # Past its starts: a kick may start beside the rest of this pass (beside_open), and one wakes for the
-      # kicks that stood down while the window was shut (wake_replay), after the mark so it finds it open.
+      # Past its starts: a kick may start beside the rest of this pass (beside_open); wake_replay wakes one after the mark.
       local past=''
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1 && wake_replay; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
