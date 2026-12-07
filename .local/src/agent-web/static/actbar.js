@@ -25,7 +25,7 @@ function abLoad() {
     if (!Array.isArray(r)) throw new Error("the answer is not a list of rows");
     AB.rows = r; AB.err = null;
   }).catch((e) => { AB.err = e.message; })
-    .finally(() => { AB.loading = false; Object.keys(AB.bars).forEach(abRedraw); });
+    .finally(() => { AB.loading = false; abRedrawAll(); });
 }
 abLoad();
 
@@ -84,7 +84,11 @@ function abKeep(draw) {
 }
 
 function abRedraw(key) {
-  document.querySelectorAll("[data-abar]").forEach((el) => { if (el.dataset.abar === key) el.innerHTML = abInner(key); });
+  document.querySelectorAll(`[data-abar="${CSS.escape(key)}"]`).forEach((el) => { el.innerHTML = abInner(key); });
+}
+// Every bar on the page, in one scan: the rows' read (or its failure) changes all of them.
+function abRedrawAll() {
+  document.querySelectorAll("[data-abar]").forEach((el) => { el.innerHTML = abInner(el.dataset.abar); });
 }
 
 async function abRun(key) {
@@ -106,8 +110,10 @@ async function abRun(key) {
     delete AB.armed[key];
     delete AB.vals[key];
   } catch (e) {
-    // Refused: the confirm stays armed, both of its steps, with what was typed, for another try.
+    // Refused: the confirm stays armed with what was typed, for another try; a twice row asks its
+    // "Sure?" again before that try.
     AB.msg[key] = { text: `${what} failed. ${e.message}`, err: true };
+    if (AB.armed[key]) AB.armed[key].twice = false;
   }
   delete AB.busy[key];
   abRedraw(key);
@@ -117,7 +123,7 @@ async function abRun(key) {
 // A press on bar `key`: d is the button's dataset (abn picks a row, abgo is its Yes, abno Cancel,
 // abretry reads the rows again after a failed read).
 function abPress(key, d) {
-  if (d.abretry !== undefined) { abLoad(); Object.keys(AB.bars).forEach(abRedraw); return; }
+  if (d.abretry !== undefined) { abLoad(); abRedrawAll(); return; }
   // Cancel drops what was typed too, so it never lands in the next row armed here.
   if (d.abno !== undefined) { delete AB.armed[key]; delete AB.vals[key]; delete AB.msg[key]; }
   else if (d.abn) {

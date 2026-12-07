@@ -903,7 +903,7 @@ test("an opened waiting item draws its Needs you rows' answer cards, Answer and 
     assert.doesNotMatch(h, /Waiting on you/, "the card stands for the row, not a count beside it");
     // A session row draws the session's open dialog.
     run(`qst.need.w1 = { rows: [{ kind: "session", need: "turn", label: "Your turn", target: "lab:w-1" }] }`);
-    assert.match(draw(), /<div class="kb-card need k-turn" data-t="lab:w-1" data-kind="tool">/);
+    assert.match(draw(), /<div class="kb-card need k-turn" data-t="lab:w-1" data-kind="tool" data-dlg="tool:[0-9a-z]+">/);
     // NEGATIVE CONTROL: a failed read drops the cards (the ask may have closed), keeps the count
     // line and says so.
     run(`st.waiting = { count: 0, href: "#home" }`);
@@ -1016,17 +1016,23 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
   } finally { abReset(); }
 });
 
-test("a refused run keeps the armed confirm, its second step and the typed text, and says why", async () => {
+test("a refused run keeps the armed confirm and the typed text, says why, and a twice row asks Sure? again", async () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
   reply = (url) => { if (url.startsWith("/api/action/")) throw new Error("item-cancel refused"); return {}; };
   try {
     run(`actBar("item:c1", ["item-cancel"], { target: "c1" })`);
     run(`abPress("item:c1", { abn: "item-cancel" }); abPress("item:c1", { abgo: "" }); abPress("item:c1", { abgo: "" })`);
     await settle(); await settle();
-    assert.deepEqual(plainOf(run(`AB.armed["item:c1"]`)), { name: "item-cancel", twice: true }, "both steps kept: the next Yes posts again");
-    const h = run(`abInner("item:c1")`);
-    assert.match(h, /^<span class="capask">Sure\? Cancel\?/);
+    assert.deepEqual(plainOf(run(`AB.armed["item:c1"]`)), { name: "item-cancel", twice: false }, "armed, back at its first step");
+    let h = run(`abInner("item:c1")`);
+    assert.match(h, /^<span class="capask">Cancel\?/, "the danger row asks its Sure? again before the next try");
     assert.match(h, /Cancel \(c1\) failed\. [^<]*item-cancel refused/);
+    const before = posted.length;
+    run(`abPress("item:c1", { abgo: "" })`);
+    await settle();
+    assert.equal(posted.length, before, "NEGATIVE CONTROL: the first Yes after a refusal posts nothing");
+    h = run(`abInner("item:c1")`);
+    assert.match(h, /^<span class="capask">Sure\? Cancel\?/);
     run(`actBar("item:r2", ["item-return"], { target: "r2" }); abPress("item:r2", { abn: "item-return" }); AB.vals["item:r2"] = { why: "dup" }; abPress("item:r2", { abgo: "" })`);
     await settle(); await settle();
     assert.equal(run(`AB.vals["item:r2"].why`), "dup", "the typed why stays for the next try");

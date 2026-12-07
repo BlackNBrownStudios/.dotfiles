@@ -136,6 +136,10 @@ test("a due line's Skip bar is keyed by the line's key, so a check that moves it
   assert.equal(first, "due:nudge STALLED: hub/a:1 idle Nm");
   assert.equal(next, first, "the same due line keeps its bar");
   assert.match(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 41m"))})`), /idle 41m/, "the line drawn is the current one");
+  // Two lines can fold to one key: each keeps a bar of its own, the first under the plain key.
+  const two = [due("nudge STALLED: hub/a:1 idle 40m"), due("nudge STALLED: hub/a:1 idle 7m")];
+  const bars = JSON.parse(JSON.stringify(run(`(${JSON.stringify(two)}).map(dueRow)`).map(at)));
+  assert.deepEqual(bars, ["due:nudge STALLED: hub/a:1 idle Nm", "due:nudge STALLED: hub/a:1 idle Nm#2"]);
 });
 
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {

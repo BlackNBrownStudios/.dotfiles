@@ -425,6 +425,7 @@ function didLine(out) {
   return { text, href };
 }
 
+const ROW_GONE = /no open focus item matches/;
 // Runs a notes row of the action table with `params`, asking first when the row says to; then
 // reads the note again and says what it printed or why it refused. True when it ran.
 async function runAction(name, params) {
@@ -437,8 +438,9 @@ async function runAction(name, params) {
   try { res = await actRun(name, params, ask); } catch (e) { err = e.message; }
   fcs.busy = false;
   if (!res && !err) return false;
-  // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again.
-  fcs.undo = null; if (!err) fcs.menu = null;
+  // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,
+  // unless it says the row is gone (notes-cli focus_move.rs): then there is nothing to fix.
+  fcs.undo = null; if (!err || ROW_GONE.test(err)) fcs.menu = null;
   await refreshFocus();
   fcs.err = err; fcs.did = err ? null : didLine(res.output);
   redraw();

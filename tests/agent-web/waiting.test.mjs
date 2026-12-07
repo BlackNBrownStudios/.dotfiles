@@ -42,7 +42,7 @@ const askHtml = (a, agents = [], row = {}) => run("st.agents = input.agents; ask
 
 test("a session card leads with its kind, project and wait, then what the session is", () => {
   const html = sessionHtml(agent());
-  assert.match(html, /^<div class="kb-card need k-perm" data-t="lab:w-1" data-kind="tool">/);
+  assert.match(html, /^<div class="kb-card need k-perm" data-t="lab:w-1" data-kind="tool" data-dlg="tool:[0-9a-z]+">/);
   assert.match(html, /<div class="nband"><span class="nkind">Permission<\/span><span>p<\/span><span>5m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle" title="lab:w-1">Wire the join<\/div>/);
   assert.match(html, /<button class="btn sm" data-open>Open session<\/button>/);
@@ -269,9 +269,51 @@ test("a failed count read shows `?`, and the next good read shows the count", as
   }
 });
 
+test("a failed reply's closed dialog is forgotten once a key answers or another dialog is drawn, so the next reply closes it first", async () => {
+  const input = { value: "first", readOnly: false }, err = { textContent: "" };
+  const card = { dataset: { t: "lab:w-1", kind: "tool", dlg: "tool:abc" }, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [input],
+    querySelector: (q) => (q === "[data-free]" ? input : q === ".err" ? err : q === ".cstat" ? { innerHTML: "" } : null) };
+  const reply = { target: { dataset: { reply: "" }, closest: () => null } }, key = { target: { dataset: { k: "1" }, closest: () => null } };
+  const sent = [];
+  let failText = true;
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (path, o) => {
+    const b = JSON.parse(o.body);
+    sent.push(b.key || b.text);
+    if (b.text && failText) return { ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "tmux: no pane" };
+    return { ok: true, status: 204, headers: { get: () => "" } };
+  };
+  doc.querySelectorAll = () => [card];
+  Object.assign(ctx, { card, reply, key });
+  try {
+    // A key answers the dialog the failed reply's Escape left open since.
+    await vm.runInContext("answerCard(card, reply)", ctx);
+    assert.deepEqual(sent, ["Escape", "first"]);
+    failText = false;
+    await vm.runInContext("answerCard(card, key)", ctx);
+    input.value = "after the key";
+    await vm.runInContext("answerCard(card, reply)", ctx);
+    assert.deepEqual(sent.slice(2), ["1", "Escape", "after the key"], "the next dialog is closed first, not typed into");
+    // A redraw for another dialog drops the flag too.
+    failText = true; input.value = "second";
+    await vm.runInContext("answerCard(card, reply)", ctx);
+    assert.equal(vm.runInContext(`askst.escaped["lab:w-1"]`, ctx), "tool:abc");
+    vm.runInContext(`sessionCard({ target: "lab:w-1", question: { kind: "tool", text: "Run the other thing?" }, need: { kind: "perm", label: "" } })`, ctx);
+    assert.equal(vm.runInContext(`askst.escaped["lab:w-1"]`, ctx), undefined, "another dialog on the card: the closed one is forgotten");
+    // NEGATIVE CONTROL: a redraw of the same dialog keeps it, so its retry sends no second Escape.
+    vm.runInContext(`askst.escaped["lab:w-1"] = dialogId({ kind: "tool", text: "Run it?" })`, ctx);
+    vm.runInContext(`sessionCard({ target: "lab:w-1", question: { kind: "tool", text: "Run it?" }, need: { kind: "perm", label: "" } })`, ctx);
+    assert.equal(vm.runInContext(`askst.escaped["lab:w-1"]`, ctx), vm.runInContext(`dialogId({ kind: "tool", text: "Run it?" })`, ctx));
+  } finally {
+    vm.runInContext(`delete askst.escaped["lab:w-1"]`, ctx);
+    doc.querySelectorAll = () => [];
+    ctx.fetch = fetch0;
+  }
+});
+
 test("a reply to a dialog whose Escape went out but whose text failed says so, and the retry sends no second Escape", async () => {
   const input = { value: "use the other branch", readOnly: false }, err = { textContent: "" };
-  const card = { dataset: { t: "lab:w-1", kind: "tool" }, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [input],
+  const card = { dataset: { t: "lab:w-1", kind: "tool", dlg: "tool:abc" }, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [input],
     querySelector: (q) => (q === "[data-free]" ? input : q === ".err" ? err : q === ".cstat" ? { innerHTML: "" } : null) };
   const click = { target: { dataset: { reply: "" }, closest: () => null } };
   const sent = [];

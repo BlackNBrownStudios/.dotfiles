@@ -545,3 +545,15 @@ test("a refused row action keeps its menu open with what was typed in it; a done
   assert.doesNotMatch(box("d-note").innerHTML, /class="tmenu"/);
   run("fcs.err = null; fcs.menu = null; fcs.did = null");
 });
+
+test("a refusal that says the row is gone closes its menu, since there is nothing left to fix", async () => {
+  draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
+  ctx.confirm = () => true;
+  acting(400, "no open focus item matches 'fix the menu'");
+  ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "work" }] };
+  assert.equal(await run("runRowAction(input)"), false);
+  const h = box("d-note").innerHTML;
+  assert.doesNotMatch(h, /class="tmenu"/);
+  assert.match(h, /no open focus item matches/, "and says why");
+  run("fcs.err = null; fcs.menu = null; fcs.did = null");
+});
