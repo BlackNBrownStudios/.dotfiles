@@ -910,7 +910,9 @@ fleet-dispatch	on_workers	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	worker_records	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	worker_record_one	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	worker_wake	.local/src/fleet-dispatch/lib/restore.sh
-fleet-dispatch	worker_pull_live	.local/src/fleet-dispatch/lib/restore.sh
+fleet-dispatch	pull_live	.local/src/fleet-dispatch/lib/restore.sh
+fleet-dispatch	ingest_bytes	.local/src/fleet-dispatch/lib/restore.sh
+fleet-dispatch	pull_one	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	fans_out	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	cmd_record	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	record_here	.local/src/fleet-dispatch/lib/restore.sh
