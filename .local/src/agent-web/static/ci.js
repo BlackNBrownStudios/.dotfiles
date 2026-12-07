@@ -167,7 +167,7 @@ function runChanges(c) {
 function runTests(t) {
   if (t.note.text) return rsec("Tests", "", rnote(shownFull(t.note)));
   const bad = (t.failed || []).map((f) =>
-    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "NEW" : "failed"}</b> ` +
+    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "new" : "failed"}</b> ` +
     `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message ? `<div class="muted">${esc(f.message)}</div>` : ""}</div>`).join("");
   return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(shownFull(t.says))}</div>` + bad +
     (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(t.compared) + (t.errors || []).map((e) => rnote(e, "warn")).join(""));
@@ -542,7 +542,7 @@ function testsPicker(d) {
 // The tests over every lane, after the suites' state tiles; none before a run has results.
 const testsTiles = (d) => {
   const n = d.totals;
-  return (d.lanes || []).length && n && n.tests ? tile("TESTS", n.tests, n.failed ? "var(--b-needs)" : "var(--b-done)", `${n.failed} failed, ${n.skipped} skipped`) : "";
+  return (d.lanes || []).length && n && n.tests ? tile("tests", n.tests, n.failed ? "var(--b-needs)" : "var(--b-done)", `${n.failed} failed, ${n.skipped} skipped`) : "";
 };
 
 function testsHead(d) {

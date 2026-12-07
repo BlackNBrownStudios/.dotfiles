@@ -105,8 +105,8 @@ test("Log lists every answer verdict with why and what you did, under tiles the 
   assert.match(h, /class="cchip bad">b</);
   // The tiles are the server's counts over all 120 verdicts, and the head says the count.
   assert.match(h, /<div data-tbl="v"><div id="verd-tiles"><div class="kb-tiles stiles kb-scroll">/);
-  assert.match(h, /<button class="kb-tile" data-tone="bad" data-ts="wrong"><span class="tl">WRONG<\/span><span class="tv">7<\/span><\/button>/);
-  assert.match(h, /data-ts="would answer"><span class="tl">WOULD ANSWER<\/span><span class="tv">50<\/span>/);
+  assert.match(h, /<button class="kb-tile" data-tone="bad" data-ts="wrong"><span class="tl">wrong<\/span><span class="tv">7<\/span><\/button>/);
+  assert.match(h, /data-ts="would answer"><span class="tl">would answer<\/span><span class="tv">50<\/span>/);
   assert.match(h, /Answer judge <span class="n">120<\/span><\/h3>/);
   assert.match(h, /<input id="verd-q" data-tsearch/);
   assert.match(h, /class="tpager"[\s\S]*rows 1-3 of 120/, "the rows the server left out are on its other pages");
@@ -222,7 +222,7 @@ test("a held runner reads red and the held chip counts it", () => {
   ctx.renderRunners();
   const h = box.innerHTML;
   assert.match(h, /<td class="bad">held<\/td>/);
-  assert.match(h, /data-ts="held"><span class="tl">HELD<\/span><span class="tv">1</);
+  assert.match(h, /data-ts="held"><span class="tl">held<\/span><span class="tv">1</);
 });
 
 test("the header draws every hub-core column and the bar is the shared one, under the r prefix", () => {
@@ -248,7 +248,7 @@ test("KIND and FOR say what each row is and why it is deployed, under the lanes.
   assert.match(h, /<td class="muted">observe<\/td><td><a class="tl" href="#sessions\/runners\/ask-judge">ask-judge<\/a>/);
   assert.match(h, /<td><div class="c12" title="Starts a one-shot session per small agent row">Starts a one-shot session per small agent row<\/div><\/td>/);
   assert.match(h, /<td><div class="c12" title="no gateway route \(2 failed 24h\)">no gateway route \(2 failed 24h\)<\/div><\/td>/);
-  for (const k of ["lead", "observe"]) assert.match(h, new RegExp(`data-ts="${k}"><span class="tl">${k.toUpperCase()}</span><span class="tv">`));
+  for (const k of ["lead", "observe"]) assert.match(h, new RegExp(`data-ts="${k}"><span class="tl">${k}</span><span class="tv">`));
   vm.runInContext("fst", ctx).data = { ...fleetData, legend: [] };
   ctx.renderRunners();
   assert.match(box.innerHTML, /<div class="muted legend">-<\/div>/, "no lanes.tsv reads as -");
@@ -424,12 +424,12 @@ test("a runner page's All runners link carries the Runners view only", async () 
 test("a runner page draws its runs, status next, activity, 24h and 7d calls, extras and conf", async () => {
   const h = await openPage("inbox-triage", { "inbox-triage": runnerPage("inbox-triage") });
   assert.deepEqual(asked.filter((u) => u.includes("/runner")), ["/api/fleet/runner?name=inbox-triage"]);
-  assert.match(h, /<span class="tl">RUNS 14D<\/span><span class="tv">2<\/span><span class="ts1">1 failed<\/span>/);
+  assert.match(h, /<span class="tl">runs 14d<\/span><span class="tv">2<\/span><span class="ts1">1 failed<\/span>/);
   assert.match(h, /status: 3 filed; retry 14:20/);
   assert.match(h, /<td class="bad">FAILED<\/td>/);
   assert.match(h, /<td>7d<\/td><td class="n">30\+<\/td>/, "a partial week is a floor");
   assert.match(h, /Calls<\/h2><div class="cline warn">7d is a floor: the week starts past the tail read<\/div>/, "the floor is said once, under the head");
-  assert.match(h, /<span class="tl">FILED<\/span><span class="tv">5<\/span>/);
+  assert.match(h, /<span class="tl">filed<\/span><span class="tv">5<\/span>/);
   assert.match(h, /<td>filed <span class="muted">ar-9<\/span><\/td><td class="muted">inbox -&gt; board<\/td><td class="muted">inbox-triage<\/td>/, "an intake step names its id, route and writer");
   assert.match(h, /fix the thing<div class="muted">=&gt; fix the thing on the hub<\/div><\/td><td class="wrap muted">model: names the hub<\/td>/, "and the row it became and why");
   assert.match(h, /<td>API_TOKEN<\/td><td class="wrap muted">\(set\)<\/td>/);
@@ -521,18 +521,18 @@ test("an unknown runner shows the server's words, and a judge page carries the m
       { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: "before lane" }] };
   const h = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(h, /<h2 class="sec">Dispatch judge<\/h2>/);
-  assert.match(h, /<span class="tl">STARTED<\/span><span class="tv">2<\/span>/);
-  assert.match(h, /<span class="tl">FILLED<\/span><span class="tv">4<\/span>/);
+  assert.match(h, /<span class="tl">started<\/span><span class="tv">2<\/span>/);
+  assert.match(h, /<span class="tl">filled<\/span><span class="tv">4<\/span>/);
   assert.match(h, /clear and small/);
   // A human-lane skip shows its lane; a record from before lane reads "-".
   assert.match(h, /<td>human<\/td><td>fix the thing<\/td><td><span class="chip sm"[^>]*>skip<\/span><\/td><td class="n">2<\/td>/);
   assert.match(h, /<td>-<\/td><td>an old record<\/td><td><span class="chip sm"[^>]*>dispatch<\/span><\/td><td class="n">2<\/td>/);
   const j = await openPage("ask-judge", { "ask-judge": runnerPage("ask-judge", { extras: { kind: "ask-judge", judge } }) });
   assert.match(j, /<h2 class="sec">Answer judge<\/h2>/);
-  assert.match(j, /<span class="tl">AGREE<\/span>/);
+  assert.match(j, /<span class="tl">agree<\/span>/);
   assert.match(j, /land it\?/);
   // Its verdicts are the same table: tiles counted on the server, a tile a `v` key on Fleet's URL.
-  assert.match(j, /<div data-tbl="v"><div class="kb-tiles stiles kb-scroll">.*data-ts="passed"><span class="tl">PASSED<\/span><span class="tv">30<\/span>/);
+  assert.match(j, /<div data-tbl="v"><div class="kb-tiles stiles kb-scroll">.*data-ts="passed"><span class="tl">passed<\/span><span class="tv">30<\/span>/);
   // The server sent the first page; the rest are Log's, under the same answer filter.
   assert.match(j, /<\/div><div class="muted more"><a href="#log\/verdicts">all 120 on Log<\/a><\/div>/);
   assert.doesNotMatch(j, /data-more="verdicts"|older/);

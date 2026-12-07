@@ -15,7 +15,7 @@ const el = () => new Proxy({}, {
 });
 const boxes = {};
 const box = (id) => (boxes[id] ||= Object.assign(el(), {
-  innerHTML: "", scrollTop: 0, hidden: false, textContent: "", querySelectorAll: () => [],
+  innerHTML: "", scrollTop: 0, hidden: false, textContent: "", dataset: {}, querySelectorAll: () => [],
   on: {}, addEventListener(ev, f) { (this.on[ev] ||= []).push(f); },
 }));
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
@@ -118,7 +118,7 @@ test("the list is one table row per project with its counts, and the card's word
   assert.doesNotMatch(cards, /qstats|progress is the open version/, "the in-flight count is its state chip");
   assert.doesNotMatch(cards, /Board/, "every project's rows are the Board inner tab");
   assert.match(cards, /id="projects-tiles".*id="projects-q"/s);
-  assert.match(cards, />IN FLIGHT<.*>WAITING</s);
+  assert.match(cards, />in flight<.*>waiting</s);
   assert.doesNotMatch(cards, />ALL</, "no tile is every row");
   assert.match(cards, /data-tsort="project".*data-tsort="pace"[^>]*>pace\/wk<.*data-tsort="queued"/s);
   assert.match(cards, /<tr class="jr" tabindex="0" data-open="bnb\/demo"><td>demo<\/td><td><span class="cchip state warn">At risk<\/span><\/td><td>bnb<\/td><td>alpha<\/td><td>v0\.1\.0<\/td><td>focus<\/td><td>-<\/td><td class="n">2<\/td><td class="n warn">\+120<\/td><td class="n">1<\/td><td class="n warn">1<\/td><td class="n">1<\/td><td class="n">1<\/td><td class="n">1<\/td><td class="n">1<\/td><td class="n">1\/4<\/td><td class="n">4d<\/td><td class="n">4\.3<\/td><td class="n">1<\/td><td class="n">1<\/td><td class="n">2<\/td><td class="n">3<\/td><td class="n">30h<\/td><\/tr>/);
@@ -338,14 +338,51 @@ test("a row opens under itself with its actions, and a second click shuts it", a
   assert.doesNotMatch(read().rows, /bopen/);
 });
 
-// The values the opened row's form holds, by data attribute: board.js reads each with querySelector.
-function formHolds(vals) {
-  box("b-root").querySelector = (sel) => {
-    const k = Object.keys(vals).find((name) => sel.includes(`data-${name}=`));
-    return k ? { value: vals[k], focus() {} } : null;
-  };
+// ui.md rule 7: a create or edit form is a dialog. Each of a row's actions that asks for words
+// opens its own (b-<kind>), with the row's text in it; nothing is typed under the row.
+test("a row's done, drop, move, edit, priority and tags forms open in a dialog, never under the row", async () => {
+  await drawn(list(), "bnb/demo");
+  for (const [act, dlg, field] of [["done", "b-done", "b-done-in"], ["drop", "b-drop", "b-drop-in"], ["move", "b-move", "b-move-dest"],
+    ["edit", "b-edit", "b-edit-in"], ["prio", "b-priority", "b-priority-prio"], ["tag", "b-tag", "b-tag-in"]]) {
+    vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
+    click("b-root", {}, "0");
+    click("b-root", { [act]: "0" });
+    assert.doesNotMatch(read().rows, /data-form(input|go|prio|kind)=|data-edithow=|data-movedest=/, `${act}: no form under the row`);
+    assert.match(box(`${dlg}-body`).innerHTML, new RegExp(`id="${field}"`), `${act}: the dialog holds its fields`);
+    assert.match(box(`${dlg}-body`).innerHTML, /fix the menu/, `${act}: the dialog names the row`);
+  }
+});
+
+// A row action's dialog with these fields typed (by the id after the dialog's), then submitted.
+function submit(dlg, vals = {}) {
+  for (const [k, v] of Object.entries(vals)) box(`${dlg}-${k}`).value = v;
+  for (const f of box(`${dlg}-form`).on.submit || []) f({ type: "submit", preventDefault() {} });
 }
 const lastWrite = () => JSON.parse(ctx.sent.filter((s) => s.body).pop().body);
+
+test("a refusal that comes back after its dialog was closed is said under the head, and the close kept the write", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { closed: { ...rows[0], state: "done", id: "dm-7", actions: ["reopen"], raw: "- [x] fix(ui): fix the menu" } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  click("b-root", { reopen: "0" });
+  const was = ctx.fetch;
+  let answer, posts = 0;
+  ctx.fetch = (u, o) => (o && o.method === "POST" ? (posts++, new Promise((res) => { answer = res; })) : was(u, o));
+  try {
+    box("b-reopen-msg").textContent = "";
+    submit("b-reopen", { in: "the PR was reverted" });
+    await settle();
+    for (const f of box("b-reopen").on.close || []) f({ type: "close" });
+    assert.equal(vm.runInContext("bst.form", ctx), null, "Esc closed the dialog");
+    assert.equal(posts, 1, "the write was sent and is still in flight");
+    answer({ ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "no closed row dm-7" });
+    await settle(); await settle();
+    assert.equal(vm.runInContext("bst.bad", ctx), true);
+    assert.match(vm.runInContext("bst.msg", ctx), /no closed row dm-7/, "the refusal is said under the head");
+    assert.doesNotMatch(box("b-reopen-msg").textContent, /no closed row/, "not into the closed dialog");
+  } finally { ctx.fetch = was; }
+});
 
 test("a closed row with an id reopens by its id and why, and nothing else", async () => {
   await drawn(list(), "bnb/demo");
@@ -355,10 +392,9 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   assert.match(read().rows, /data-reopen="0">Reopen\.\.\./);
   assert.doesNotMatch(read().rows, /data-(edit|done|drop)=/, "a closed row only reopens");
   click("b-root", { reopen: "0" });
-  assert.match(read().rows, /placeholder="what made the close false/);
-  formHolds({ forminput: "the PR was reverted" });
+  assert.match(box("b-reopen-body").innerHTML, /<label>Why the close was false<input id="b-reopen-in" value="" placeholder="the PR was reverted"/);
   ctx.sent = [];
-  click("b-root", { formgo: "0" });
+  submit("b-reopen", { in: "the PR was reverted" });
   await settle(); await settle();
   assert.deepEqual(lastWrite(), { verb: "reopen", profile: "bnb", project: "demo", lane: "agent", raw: "- [x] fix(ui): fix the menu", id: "dm-7", why: "the PR was reverted" });
   ctx.input = { closed: { ...ctx.input.closed, actions: [] } };
@@ -372,18 +408,16 @@ test("an edit sends new text or words to add, and a detail line alone when the t
   vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
   click("b-root", { edit: "0" });
-  assert.match(read().rows, /data-edithow="0">.*Add to the end.*data-formdetail="0"/s);
-  formHolds({ edithow: "append", forminput: "today", formdetail: "see pr:4" });
+  assert.match(box("b-edit-body").innerHTML, /id="b-edit-how">.*Add to the end.*id="b-edit-detail"/s);
   ctx.sent = [];
-  click("b-root", { formgo: "0" });
+  submit("b-edit", { how: "append", in: "today", detail: "see pr:4" });
   await settle(); await settle();
   const target = { profile: "bnb", project: "demo", lane: "agent", raw: rows[0].raw };
   assert.deepEqual(lastWrite(), { verb: "edit", append: "today", detail: "see pr:4", ...target });
   vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
   click("b-root", { edit: "0" });
-  formHolds({ edithow: "text", forminput: rows[0].text, formdetail: "why: x" });
-  click("b-root", { formgo: "0" });
+  submit("b-edit", { how: "text", in: rows[0].text, detail: "why: x" });
   await settle(); await settle();
   assert.deepEqual(lastWrite(), { verb: "edit", text: "", detail: "why: x", ...target });
 });
@@ -749,7 +783,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, /^<div data-tbl="d"><div id="p-del-head"><h2 class="sec warn" id="sec-deliverables">Deliverables <span class="n">2<\/span><\/h2>/, "an epic behind hues the head");
   assert.match(await drawDeliv(deliv({ behind: 0 })), /<h2 class="sec" id="sec-deliverables">/, "the control: none behind, a plain head");
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
-  assert.match(html, />BEHIND<.*>ON TRACK<.*>VERIFY</s);
+  assert.match(html, />behind<.*>on track<.*>verify</s);
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
   assert.match(html, /home-config; percent is by size, then rows done\/all/);
   assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2 of 7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
@@ -1067,31 +1101,35 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.doesNotMatch(down, /flags<\/a>/);
 });
 
-test("a refused board edit keeps its form open with what was typed; a done one closes it", async () => {
+test("a refused board edit keeps its dialog open with what was typed; a done one closes it", async () => {
   await drawn(list(), "bnb/demo");
   ctx.input = { closed: { ...rows[0], state: "done", id: "dm-7", actions: ["reopen"], raw: "- [x] fix(ui): fix the menu" } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
   click("b-root", { reopen: "0" });
-  const typed = { dataset: { forminput: "0" }, value: "the PR was reverted" };
-  for (const f of box("b-root").on.input || []) f({ type: "input", target: typed });
-  formHolds({ forminput: typed.value });
+  const drawnBody = box("b-reopen-body").innerHTML;
   const was = ctx.fetch;
   ctx.fetch = async (u, o) => (o && o.method === "POST"
     ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "no closed row dm-7" }
     : was(u, o));
   try {
-    click("b-root", { formgo: "0" });
+    submit("b-reopen", { in: "the PR was reverted" });
     await settle(); await settle();
     vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.render();`, ctx);
-    let h = read().rows;
-    assert.match(h, /no closed row dm-7/, "the refusal is said");
-    assert.match(h, /<input data-forminput="0" value="the PR was reverted" placeholder="what made the close false/, "the form stays open with the words typed");
+    assert.match(box("b-reopen-msg").textContent, /no closed row dm-7/, "the refusal is said in the dialog");
+    assert.equal(box("b-reopen-body").innerHTML, drawnBody, "a re-read never draws the dialog's fields again");
+    assert.equal(box("b-reopen-in").value, "the PR was reverted", "the words typed stay");
+    assert.equal(vm.runInContext("bst.form && bst.form.kind", ctx), "reopen", "the dialog stays open");
   } finally { ctx.fetch = was; }
-  // NEGATIVE CONTROL: a write that went through closes the form.
-  click("b-root", { formgo: "0" });
+  // A missing why is said in the dialog and writes nothing.
+  ctx.sent = [];
+  submit("b-reopen", { in: " " });
+  await settle();
+  assert.match(box("b-reopen-msg").textContent, /Say what made the close false/);
+  assert.ok(!ctx.sent.some((x) => x.body), "nothing is written");
+  // NEGATIVE CONTROL: a write that went through closes it.
+  submit("b-reopen", { in: "the PR was reverted" });
   await settle(); await settle();
-  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.render();`, ctx);
-  assert.doesNotMatch(read().rows, /data-forminput=/);
   assert.equal(vm.runInContext("bst.form", ctx), null);
+  assert.doesNotMatch(read().rows, /data-form/, "no form is under the row");
 });
