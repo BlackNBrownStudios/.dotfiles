@@ -377,7 +377,9 @@ enum Cmd {
         #[arg(long, requires = "projects")]
         untyped: bool,
     },
-    /// What was written to which row, and by whom: today, or `--day` / `--days`
+    /// What was written to which row, and by whom: today, or `--day` / `--days`. This machine's
+    /// record plus the agent rows other hosts added or filed, from the synced intake ledger, which
+    /// keeps about a week: an older day shows this machine's rows only
     Log {
         /// One day, `YYYY-MM-DD`
         #[arg(long, conflicts_with = "days")]
@@ -531,6 +533,10 @@ struct ProjectsArgs {
     /// Print a project's current version
     #[arg(long, value_name = "NAME")]
     version_of: Option<String>,
+    /// With --version-of: the number a release with no level cuts it as, the minor above the
+    /// last frozen version when a feature closed in it (`notes-roll` checks its tag)
+    #[arg(long, requires = "version_of")]
+    cut: bool,
     /// Print a project's roadmap: the open version, then the releases rows are aimed at
     /// (TSV: `version<TAB>state<TAB>open<TAB>done<TAB>open_weight<TAB>done_weight<TAB>
     /// unsized_open`, both lanes' leaf rows; --json adds closes, scope growth and epics)

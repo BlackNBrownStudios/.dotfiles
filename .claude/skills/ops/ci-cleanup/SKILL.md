@@ -1,7 +1,7 @@
 ---
 name: ci-cleanup
 description: >-
-  CI by the numbers: why it is red across runs (was ci-failures), where its time goes (was ci-cost), and a whole cleanup pass. Use for "why is CI always red", "is this flaky", "why does CI take so long", "cut our CI time", "clean up CI", "CI pass N". One PR's reds: fix-ci.
+  CI by the numbers: why it is red across runs, where its time goes, a whole cleanup pass. Use for "why is CI always red", "is this flaky", "why does CI take so long", "cut our CI time", "clean up CI", "CI pass N". One PR's reds: fix-ci.
 metadata:
   category: ops
   tags: [ci, flaky, quarantine, testing, cost, failures, unity, playground]

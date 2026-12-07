@@ -2,6 +2,10 @@
 name: shell-test-harness
 description: >-
   Test a dotfiles shell or TUI surface: three-tier bats suite, a negative control, ui tier only in the container. Use for "add tests for X", "is X tested", "harness this", or before landing shell work.
+paths:
+  - "tests/**"
+  - "**/*.bats"
+  - "**/*.sh"
 metadata:
   category: authoring
   tags: [testing, shell, bats, dotfiles]

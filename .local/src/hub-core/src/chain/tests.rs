@@ -20,6 +20,7 @@ fn chain_of(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> 
             queue: q,
             sessions: &[],
             hosts: &[],
+            unheld: None,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -162,6 +163,7 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
             queue: &q,
             sessions: &[],
             hosts: &[],
+            unheld: None,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -184,18 +186,24 @@ fn sess(bucket: &str, pr: Option<&str>, ci: &str, task: &str) -> BarSession {
         pr: pr.map(Into::into),
         ci: ci.into(),
         runs_on: "opus".into(),
+        running: true,
         ..BarSession::default()
     }
 }
 
 /// The chain over the test queue with these sessions: one working, one stuck on a green PR, one
-/// working on a red PR, one parked.
+/// working on a red PR, one parked, and one working hand session on no running item.
 fn chain_with_sessions() -> Chain {
+    let hand = BarSession {
+        running: false,
+        ..sess("WORKING", None, "none", "hand")
+    };
     let sessions = [
         sess("WORKING", None, "none", "a"),
         sess("STALLED", Some("12"), "pass", "b"),
         sess("WORKING", Some("13"), "FAIL", "c"),
         sess("PARKED", None, "none", "parked"),
+        hand,
     ];
     let (q, st, ready) = (queue(), stages(), Ready::default());
     let read = Ok(Some(pipe(0.5)));
@@ -206,6 +214,7 @@ fn chain_with_sessions() -> Chain {
             queue: &q,
             sessions: &sessions,
             hosts: &[],
+            unheld: None,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -219,6 +228,8 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
     let c = chain_with_sessions();
     let run = node(&c, "running");
     assert_eq!(run.rows.iter().filter(|r| r.contains("parked")).count(), 0);
+    // Negative control: a working session on no running item is not this stage's work.
+    assert_eq!(run.rows.iter().filter(|r| r.contains("hand")).count(), 0);
     assert!(run.rows.iter().any(|r| r.starts_with("dotfiles a, ")));
     let ci = node(&c, "review");
     assert!(ci.rows[0].starts_with("PR #13 fail"), "{:?}", ci.rows);
@@ -265,7 +276,7 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
     assert!(c.nodes.iter().all(|n| n.summary.is_empty()));
     let host = BarHost {
         name: "razer-laptop".into(),
-        live: 1,
+        running: 1,
         models: vec![Count {
             name: "opus".into(),
             n: 1,
@@ -276,22 +287,39 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
     let (q, st, ready) = (queue(), stages(), Ready::default());
     let read = Ok(Some(pipe(0.5)));
     let hosts = [host];
-    let c = Chain::build(
-        &rail(&q, &read, &st),
-        &st,
-        &Feeds {
-            queue: &q,
-            sessions: &[],
-            hosts: &hosts,
-            ready: &ready,
-            candidates: &[],
-            merged: None,
-            now: NOW,
-        },
+    let with = |unheld: Option<usize>| {
+        Chain::build(
+            &rail(&q, &read, &st),
+            &st,
+            &Feeds {
+                queue: &q,
+                sessions: &[],
+                hosts: &hosts,
+                unheld,
+                ready: &ready,
+                candidates: &[],
+                merged: None,
+                now: NOW,
+            },
+        )
+    };
+    // A running item no session holds gets its own line, so the lines sum to the stage's count.
+    assert_eq!(
+        node(&with(Some(2)), "running").summary,
+        [
+            "razer-laptop 1 running, 14 free (opus 1)",
+            "2 running with no session"
+        ]
+    );
+    // Negative controls: none unheld, or the sessions not read, adds no line.
+    let c = with(Some(0));
+    assert_eq!(
+        node(&with(None), "running").summary,
+        node(&c, "running").summary
     );
     assert_eq!(
         node(&c, "running").summary,
-        ["razer-laptop 1 session, 14 free (opus 1)"]
+        ["razer-laptop 1 running, 14 free (opus 1)"]
     );
     assert!(c
         .nodes
@@ -345,6 +373,7 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
             queue: &q,
             sessions: &[],
             hosts: &[],
+            unheld: None,
             ready: &ready,
             candidates: &[],
             merged: None,
