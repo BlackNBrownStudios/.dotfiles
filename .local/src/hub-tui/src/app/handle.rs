@@ -649,7 +649,6 @@ impl App {
     /// The keys every tab shares: quit, tab moves, refresh, Grafana and scrolling.
     fn global_key(&mut self, k: KeyEvent) {
         let n = self.page.max(1);
-        let tabs = Tab::SHOWN.len();
         match k.code {
             KeyCode::Char('q') => self.quit = true,
             // Every tab's own Esc (a pane, filter, prompt or table) ran above and kept the key.
@@ -660,8 +659,9 @@ impl App {
                     self.go(t);
                 }
             }
-            KeyCode::Tab => self.go(Tab::SHOWN[(self.tab.index() + 1) % tabs]),
-            KeyCode::BackTab => self.go(Tab::SHOWN[(self.tab.index() + tabs - 1) % tabs]),
+            // Tab and Shift-Tab step through the tabs in layout order, the site roots off the bar too.
+            KeyCode::Tab => self.go(self.tab.step(false)),
+            KeyCode::BackTab => self.go(self.tab.step(true)),
             KeyCode::Char('r') => self.refresh_all(),
             KeyCode::Char('o') => {
                 let i = self.infra.as_ref();

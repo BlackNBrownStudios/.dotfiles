@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # claude-acct launch (lib/launch.sh): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
-# shard-seconds: 47 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 79 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 

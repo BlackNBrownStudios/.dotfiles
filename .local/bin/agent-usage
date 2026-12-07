@@ -12,7 +12,7 @@
 #   agent-usage fleet-cost [--days 1] [--before DATE] [--json]    the whole fleet's dollars: API cash and subscription burn
 #   agent-usage spend check <window> <max-usd>                    fleet spend over a window vs a ceiling (the claude-spend-* watches)
 #   agent-usage export check [<age>]                              every queue session past <age> (1h) exports telemetry (the queue-cost-export watch)
-#   agent-usage budget [--json] / budget check                     this month's cash per bill, split by project and lane; check = needs a look
+#   agent-usage budget [--json] [--write] / budget check           this month's cash per bill, split by project and lane; --write = keep it in the budget store (the fleet-budget runner); check = needs a look
 #   agent-usage langfuse --since T --until T | --key-file         tool latency, tool and gateway errors from Langfuse; its key file
 #
 # TWO SOURCES, AND THEY ARE NOT EQUIVALENT.
