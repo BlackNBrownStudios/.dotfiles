@@ -102,14 +102,16 @@ plan_phase_key() {
 
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
-# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand).
+# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
+# replays a landed phase's task word for word and owns no phase, so its task never names the plan.
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
-  | (((.plan // "") | split("/") | last) == $b) or ((.task // "") | contains("/" + $b));
+PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
+  def names_plan($p): ($p | split("/") | last) as $b
+  | (((.plan // "") | split("/") | last) == $b) or ((replay | not) and ((.task // "") | contains("/" + $b)));
   def holds_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
-    or ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
-         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0);'
+    or ((replay | not) and ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
+         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
 # names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan

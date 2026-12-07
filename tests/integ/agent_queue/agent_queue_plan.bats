@@ -424,6 +424,19 @@ EOF
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" | grep my-plan)" ]
 }
 
+@test "add --plan: a canary replaying a phase's task owns no phase of the plan, and an item by hand still does" {
+  plan_fixture
+  "$AQ" add --project game --slug canary-replay --from canary "Plan my-plan P1 ($SANDBOX/my-plan.md): Phase 1 of $SANDBOX/my-plan.md" >/dev/null
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
+  assert_success
+  refute_output --partial "already queued or filed"
+  # negative control: the same task queued by hand is an item of the plan
+  "$AQ" add --project game --slug by-hand "Phase 1 of $SANDBOX/my-plan.md" >/dev/null
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
+  assert_failure
+  assert_output --partial "already queued or filed: by-hand"
+}
+
 @test "add --plan resumes a chain an earlier add left part way, and still refuses a chain already whole" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   printf '# pp\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/pp.md"
