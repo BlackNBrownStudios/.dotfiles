@@ -18,7 +18,7 @@ desk parts                   # every slot's parts and units
 
 From the keyboard: Super+A, then d, then `c` waybar-classic, `m` waybar-modern, `n` noctalia, `d` dunst or `s` swaync. Super+A, then b, opens the bar's panels (see "Panel keys"). desk's answer comes back as a notification. `tests/unit/desk.bats` checks that every part has a key and each key runs the part its label names.
 
-The choice lives in `~/.local/state/desk/parts` and survives logout: `desk.service` (wanted by `graphical-session.target`) runs `desk start` at login. A slot with no line runs its first part, the default: noctalia for the bar (the human's pick after a day on each, ask 217GgJ, 2026-11-20) and dunst for the notifier. A fresh install gets both, since `packages.conf` installs every part.
+The choice lives in `~/.local/state/desk/parts` and survives logout: `desk.service` (wanted by `graphical-session.target`) runs `desk start` at login. A slot with no line runs its first part, the default: noctalia for the bar (the human's pick after a day on each, ask 217GgJ, 2026-11-20) and dunst for the notifier. A fresh install gets both, since `packages.conf` installs every part. <!-- skill-drift: ignore -->
 
 Scripts and binds never signal a part directly:
 
@@ -61,7 +61,7 @@ A page that names its fact (`agent-notify -d <key>` or `-i <id>`) is one card on
 | Symptom | Cause | Fix |
 |---|---|---|
 | No bar after login | `desk.service` failed (a part did not start) or the graphical session target was not reached | `systemctl --user status desk.service noctalia.service waybar.service`, then `desk start` |
-| No bar after a pull on a machine with no `~/.local/state/desk/parts` | the default bar became noctalia (2026-11-24), and this machine has not installed it | `sudo pacman -S noctalia` and `desk start`, or keep waybar with `desk use bar waybar-classic` |
+| No bar after a pull on a machine with no `~/.local/state/desk/parts` | the default bar became noctalia (2026-11-24), and this machine has not installed it | `sudo pacman -S noctalia` and `desk start`, or keep waybar with `desk use bar waybar-classic` <!-- skill-drift: ignore --> |
 | `desk use` says a part "needs X, which is not installed" | the part's package is missing | install it (`packages.conf` lists it), then rerun |
 | A chip does not refresh on a keybind | the chip has no `"signal"` key, so `desk signal` exits 2 | add `"signal": N` to the module in `config.base` |
 | swaync shows its default grey look | `~/.config/swaync/style.css` is not there: it is a gitignored render, which stow and `dotfiles-deploy` never link, so theme-switch links it when it writes it | `theme-switch "$(cat ~/.config/theme/current)" --only swaync` renders and links it |
@@ -69,7 +69,7 @@ A page that names its fact (`agent-notify -d <key>` or `-i <id>`) is one card on
 | The wrong notifier pops up after one crashed | both own `org.freedesktop.Notifications`, and D-Bus starts whichever it finds first | `desk start` brings back the recorded part, and Conflicts= stops the other |
 | Noctalia shows its own colours, not the theme's | `~/.config/noctalia/palettes/dotfiles.json` is missing, for the same reason | `theme-switch "$(cat ~/.config/theme/current)" --only noctalia` renders and links it |
 | A Noctalia chip reads `custom/<x> ?` in red | `desk chip custom/<x>` failed: the module is not in `config.base`, or desk is not on PATH at `~/.local/bin/desk` | run `desk chip custom/<x>` and fix what it says |
-| A change made in Noctalia's settings window does not show in `git -C ~/.dotfiles-private diff` | `~/.local/state/noctalia/settings.toml` is a plain file, not the stow link: it was deleted, so Noctalia wrote a fresh one | `dotfiles-deploy --apply` shows the diff, backs the plain file up under `~/.local/state/dotfiles-deploy/backup/` and puts the link back; copy any line you want to keep from the backup into the tracked file |
+| A change made in Noctalia's settings window does not show in `git -C ~/.dotfiles-private diff` | `~/.local/state/noctalia/settings.toml` is a plain file, not the stow link: it was deleted, so Noctalia wrote a fresh one | `dotfiles-deploy --apply` shows the diff, backs the plain file up under `~/.local/state/dotfiles-deploy/backup/` and puts the link back; copy any line you want to keep from the backup into the tracked file <!-- skill-drift: ignore --> |
 | A Noctalia chip does not refresh on a keybind | the chip polls or streams, so the signal is ignored, or the plugin is not loaded | `noctalia msg plugin dotfiles/chips:chip all refresh <N>` by hand; check `[plugins] enabled` in `config.toml` |
 | A chip's dropdown panel is see-through, tinted by the window behind it | the panel was set to `placement = "attached"`: an attached panel takes the bar's `background_opacity`, which is 0 on this clear bar | keep `placement = "floating"` in the plugin's `[[panel]]` (`plugin.toml`); floating panels are solid |
 | A chip's dropdown reads `custom/<x>: no detail yet` | the chip has not finished its first run since the plugin loaded, so it has not published its detail | wait for its next refresh, or `desk signal <x>`; `desk chip custom/<x> run \| jq .detail` shows what the panel will draw |

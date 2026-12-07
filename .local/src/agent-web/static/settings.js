@@ -8,7 +8,7 @@
 // asked. Each write posts /api/settings/set or /end, which audit it as agent-web; the server's own
 // words come back on a refusal. A standing override older than the page's stale days is flagged, and
 // Promote (the action table's `promote`) opens the PR that makes it the default.
-// Intake holds the gates on new agent rows: the daily and queue caps, and each project's own intake
+// Intake holds the gates on new agent rows: the daily cap and the admission window, and each project's own intake
 // and inbox beside the rows its cap admitted and refused today (`notes ingest cap`). The fleet switch
 // is the intake stage's hold (`agent-hold set intake`), set on Flow's intake connector.
 // Projects holds each project's dispatch, share and focus. A project switch

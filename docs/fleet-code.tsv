@@ -163,11 +163,7 @@ agent-queue	plan_lock_short	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_inboxed_short	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_add_waiting	.local/src/agent-queue/lib/plan.sh
 agent-queue	cmd_add_one	.local/src/agent-queue/lib/plan.sh
-agent-queue	admission_now	.local/src/agent-queue/lib/admission.sh
-agent-queue	admission_held	.local/src/agent-queue/lib/admission.sh
-agent-queue	make_room	.local/src/agent-queue/lib/admission.sh
 agent-queue	admission_since	.local/src/agent-queue/lib/admission.sh
-agent-queue	admit	.local/src/agent-queue/lib/admission.sh
 agent-queue	admission_log	.local/src/agent-queue/lib/admission.sh
 agent-queue	running_from	.local/src/agent-queue/lib/admission.sh
 agent-queue	pull_ok	.local/src/agent-queue/lib/admission.sh
@@ -178,7 +174,6 @@ agent-queue	overflow_row	.local/src/agent-queue/lib/admission.sh
 agent-queue	add_writes_work	.local/src/agent-queue/lib/admission.sh
 agent-queue	work_machine_guard	.local/src/agent-queue/lib/admission.sh
 agent-queue	add_board_hold	.local/src/agent-queue/lib/admission.sh
-agent-queue	add_cap_hold	.local/src/agent-queue/lib/admission.sh
 agent-queue	client_guard	.local/src/agent-queue/lib/admission.sh
 agent-queue	client_refuse	.local/src/agent-queue/lib/admission.sh
 agent-queue	client_set_guard	.local/src/agent-queue/lib/admission.sh
@@ -682,7 +677,6 @@ fleet-dispatch	item_size	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_pinned	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	runnable	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	queue_headroom	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	main	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier_set	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_kinds_load	.local/src/fleet-dispatch/lib/row-facts.sh

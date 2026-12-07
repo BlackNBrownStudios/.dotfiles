@@ -6,7 +6,7 @@ A Windows 11 guest on the workstation for Windows-only work apps, first of all B
 
 ```bash
 # Host side: packages, libvirtd, libvirt group, default NAT network, nodatacow image dir
-~/.local/src/installation_scripts/install.sh --only vm
+~/.dotfiles/.local/src/installation_scripts/install.sh --only vm
 # Log out and back in once so the libvirt group applies.
 
 # Download the Windows 11 x64 ISO from https://www.microsoft.com/software-download/windows11

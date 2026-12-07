@@ -97,7 +97,8 @@ stopped_line() {
 # and the last pass's outcome. A standing hold past that long trips it too, led by the Stopped line,
 # and the log's run start does not clear it then: a start ends the hold where it is written (agent-proof.sh,
 # settle), so a hold that stands has seen no start since its first BLOCKED pass. A deep queue the passes are moving is not starved, and neither is one
-# held on purpose (agent-hold), high items behind a fleet at its pace target, or the load gates, whose alarm is
+# held on purpose (agent-hold), items the project share cap holds while passes start others (starved_items),
+# high items behind a fleet at its pace target, or the load gates, whose alarm is
 # fleet-thermal: a busy machine is not a broken queue, and any other gate still trips. Neither a hold nor load
 # clears an urgent item from the human, which no limit may cut off. Only a run start counts: a hand start or a redispatch proves nothing
 # about the pass, and on 11-04 a hand start would have hidden a gate that stopped every pass for
@@ -106,7 +107,7 @@ stopped_line() {
 # queue, so it trips when rows wait unjudged and no pass has judged any that long, the human here or
 # away (the fill judges either way; a fleet at its pace target holds them).
 # (2026-11-05, while the human was away: 220 rows, no judge since 11-02, every pass stopped at held queue items.) And the
-# low water starves: runnable under the low water (low_water), rows a pass would pick, and no run start in
+# low water starves: runnable under the low water (DISPATCH_LOW_WATER), rows a pass would pick, and no run start in
 # twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling.
 cmd_starved() {
   local items board low last cut started why stopped dead dry queue qrc human mine
@@ -152,10 +153,7 @@ cmd_starved() {
   local TARGET TARGET_WHEN TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
   [ "$qrc" = 0 ] || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  items=$(jq -cs --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
-    | sort_by(.t) | .[] | . + {line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$queue") || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  [ -z "$items" ] || items=$(jq -r '.line + ")"' <<<"$items")
+  starved_items "$cut" "$queue" "$started" || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
@@ -205,6 +203,25 @@ cmd_starved() {
   return 1
 }
 
+# starved_items <cut epoch> <runnable queue> <last run start> -- sets the caller's `items` to the lines of the
+# urgent, high and run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
+starved_items() {
+  # An item the project share cap holds (share_held) waits on a cap the human set, a deliberate hold like
+  # agent-hold, so it is named and does not trip; the cap never holds the human's own urgent items or asks
+  # (share_exempt). 2026-11-26: queue-starved tripped every pass on ar-5935, held by agent-runtime's share (ar-7870).
+  # Only while a run started in the window: the cap lets a held item go when nothing else can start
+  # (pick_item), so one still waiting with no start is starved. The sprint slots load first, or a
+  # sprint item of a full project, which its slots pass (share_slotted), would read as held.
+  local shared st='{"projects":{}}'
+  if [ "$(date -d "${3:-@0}" +%s 2>/dev/null || echo 0)" -ge "$1" ]; then sprint_rows_ready; share_state; st=$SHARE_STATE; fi
+  items=$(jq -cs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson s "$st" "$ASK_JQ$SHARE_JQ"'
+    [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
+    | sort_by(.t) | .[] | . + {held: share_held($s), line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$2") || return 1
+  shared=$(jq -r 'select(.held) | "\(.slug) (\(.project))"' <<<"$items" | paste -sd, | sed 's/,/, /g')
+  [ -z "$shared" ] || echo "held by the project share cap, a deliberate hold, not starved: $shared"
+  [ -z "$items" ] || items=$(jq -r 'select(.held | not) | .line + ")"' <<<"$items")
+}
+
 # starved_side <stuck_rows lines> -> those rows under their header, and rc 1 when there are any:
 # what trips cmd_starved on a return nothing else trips.
 starved_side() {
@@ -236,12 +253,12 @@ stuck_rows() {
   return 0
 }
 
-# low_starved <cut epoch> -> a line when runnable is under the low water (low_water), no run pass has
+# low_starved <cut epoch> -> a line when runnable is under the low water (DISPATCH_LOW_WATER), no run pass has
 # started a queue item since <cut> (twice DISPATCH_STARVED_MIN), and the board has rows a pass would
 # pick: the top-up is not happening. Else nothing. Rows waiting on a judge are board_starved's.
 low_starved() {
-  local depth started n lw
-  depth=$(queue_depth); lw=$(low_water)
+  local depth started n lw=$DISPATCH_LOW_WATER
+  depth=$(queue_depth)
   [ "$depth" -lt "$lw" ] 2>/dev/null || return 0
   started=$(last_run_start)
   [ -z "$started" ] || [ "$(date -d "$started" +%s 2>/dev/null || echo 0)" -lt "$1" ] || return 0
@@ -881,7 +898,7 @@ dispatch_stats() {
     $4 == "started" && match($0, /queue item [^ ,]+/) { split(substr($0, RSTART, RLENGTH), w, " "); print "start", w[3], "-", "running" }' "$LOG" 2>/dev/null |
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
-      --argjson low "$(low_water)" \
+      --argjson low "$DISPATCH_LOW_WATER" \
       --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u

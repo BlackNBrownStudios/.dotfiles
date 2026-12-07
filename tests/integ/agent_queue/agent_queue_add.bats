@@ -215,23 +215,6 @@ load 'common'
   [ -z "$(item running red-a)" ]
 }
 
-@test "at the cap a red add whose cause: is owned returns nothing before it is refused" {
-  "$AQ" add --project game --from shepherd --slug a "a" >/dev/null
-  "$AQ" set a row=game:gm-a >/dev/null
-  pulled a
-  "$AQ" add --project game --from shepherd --tags "red cause:c0ffee12" --slug r1 "r1" >/dev/null
-  export AGENT_QUEUE_CAP=2
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority high --tags "red cause:c0ffee12" --slug r2 "r2"
-  assert_failure
-  assert_output --partial "cause:c0ffee12 is already owned by r1"
-  refute_output --partial "returned a"
-  [ -n "$(item queued a)" ] || fail "a refused add returned a"
-  # negative control: another cause makes room as before
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority high --tags "red cause:0ther123" --slug r3 "r3"
-  assert_success
-  assert_output --partial "returned a to its board row"
-}
-
 @test "the phases of one plan share its cause:, and an item outside the plan is refused" {
   story_notes
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/rc.md"

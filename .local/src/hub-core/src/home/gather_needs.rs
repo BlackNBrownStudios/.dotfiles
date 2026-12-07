@@ -14,13 +14,15 @@ use super::{
 use crate::boards;
 use crate::fleet::ts;
 use crate::infra::Infra;
-use crate::queue::{Item, State};
+use crate::queue::{Item, State, Wait};
 use crate::tasks::Feed;
 
-/// What `needs` reads once: the state's clock, its session rows, plan progress and live queue items.
+/// What `needs` reads once: the state's clock, its session rows (and whether it had any to read),
+/// plan progress and live queue items.
 pub(super) struct Ctx<'a> {
     now: Option<i64>,
     sessions: Vec<&'a Value>,
+    sessions_read: bool,
     phases: HashMap<String, boards::Phases>,
     items: Vec<&'a Item>,
 }
@@ -60,6 +62,7 @@ impl<'a> Ctx<'a> {
                 .as_array()
                 .map(|a| a.iter().collect())
                 .unwrap_or_default(),
+            sessions_read: state["sessions"].is_array(),
             phases: boards::phases(state),
             items,
         }
@@ -96,14 +99,38 @@ impl<'a> Ctx<'a> {
         slug.map_or(0, |slug| {
             self.items
                 .iter()
-                .filter(|i| {
-                    i.state == State::Queued
-                        && i.after
-                            .as_deref()
-                            .is_some_and(|a| a.split_whitespace().any(|s| s == slug))
-                })
+                .filter(|i| i.state == State::Queued && i.after_slugs().any(|s| s == slug))
                 .count() as u64
         })
+    }
+
+    /// Whether waiting item `i` waits on an `after:` item that has not finished: agent-queue's
+    /// `hold_for` holds while an after: slug is a live item, and every live item is in `items`.
+    fn after_held(&self, i: &Item) -> bool {
+        i.after_slugs().any(|a| {
+            self.items
+                .iter()
+                .any(|o| o.slug == a && o.state != State::Done)
+        })
+    }
+
+    /// Whether waiting item `i` is stranded: its session is no live row and it has no report for
+    /// the human to read. Called once no ask stands for it, so nothing the human does moves it;
+    /// fleet-dispatch's `settle_waiting_noask` requeues or parks such an item (waiting/ is the
+    /// human's only through a pending ask). Never when the state had no session rows to read.
+    fn stranded(&self, i: &Item) -> bool {
+        let live = |s: &str| {
+            self.sessions
+                .iter()
+                .any(|r| tmux_name(str_of(r, "target")) == tmux_name(s))
+        };
+        self.sessions_read
+            && i.waits_on() != Some(Wait::Report)
+            && !i
+                .session
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .is_some_and(live)
     }
 }
 
@@ -210,12 +237,12 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     out
 }
 
-/// The rows of the waiting queue items nothing shown stands for.
+/// The rows of the waiting queue items nothing shown stands for and that wait on the human: not on
+/// an unfinished `after:` item (`after_held`), and not stranded with nothing to move them (`stranded`).
 pub(super) fn queue_needs(ctx: &Ctx, claimed: &Claimed) -> Vec<Need> {
-    let waits = ctx
-        .items
-        .iter()
-        .filter(|i| waits_alone(i, &claimed.asked, &claimed.shown));
+    let waits = ctx.items.iter().filter(|i| {
+        waits_alone(i, &claimed.asked, &claimed.shown) && !ctx.after_held(i) && !ctx.stranded(i)
+    });
     waits
         .map(|i| {
             let target = i

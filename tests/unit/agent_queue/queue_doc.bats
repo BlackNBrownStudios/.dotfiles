@@ -45,31 +45,14 @@ doc_states() {
   assert_success
 }
 
-@test "Admission: every add source the cap never holds is a row of admission.json, and the section names that table" {
-  local srcs s row table="$PUB/tests/fixtures/admission/admission.json"
-  srcs=$(sed -nE 's/^ *([a-z:]+)\) ! admission_exempt (aq-cap-[a-z-]+) .*/\1 \2/p' "$PUB/.local/src/agent-queue/lib/add.sh")
-  [ -n "$srcs" ]
-  while read -r s row; do
-    jq -e --arg id "$row" --arg t "add --from $s" 'any(.exemptions[]; .id == $id and .trigger == $t)' "$table" >/dev/null \
-      || { echo "admission.json has no row $row for add --from $s"; return 1; }
-  done <<<"$srcs"
+@test "Admission: the section names admission.json, the table of every exemption" {
   grep -qF '`admission.json`' <<<"$(section Admission)" || { echo "QUEUE.md Admission does not name admission.json"; return 1; }
 }
 
-@test "Admission: the AGENT_QUEUE_PULL values the section names are the ones fleet-dispatch sets" {
-  local code
-  code=$(grep -ohE '(^|[ (])PULL=[a-z]+' "${FDS[@]}" | grep -oE '[a-z]+$' | sort -u)
-  [ -n "$code" ]
-  run diff <(section Admission | grep -oE 'AGENT_QUEUE_PULL=[a-z]+' | sed 's/.*=//' | sort -u) <(echo "$code")
-  assert_success
-}
-
-@test "Admission: the board-only exit is agent-queue's, and the cap the section names is the setting agent-queue reads" {
+@test "Admission: the board-only exit the section names is agent-queue's" {
   local body
   body=$(section Admission)
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^AQ_EX_HELD=([0-9]+)$/\1/p' "$AQ")" ]
-  grep -qF 'The cap is the setting `queue.cap`' <<<"$body"
-  grep -qF 'cap="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"' "$PUB/.local/src/agent-queue/lib/admission.sh"
 }
 
 @test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {

@@ -435,26 +435,6 @@ load 'common'
   assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 1'
 }
 
-# 2026-11-25: admission passes dispatch's canary pull, and five canaries on a full queue held queue-over-cap red (ar-3659).
-@test "canary top-up: it asks for no more than the admission cap's headroom, and none at the cap" {
-  project game beta "$SANDBOX/repos/game"
-  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 AGENT_QUEUE_CAP=2
-  fleet_state 8
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued for 2026w47'"
-  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 1'
-  assert_output --partial 'canary top-up (keep 3, 1 queued, 2 wanted, 1 under the cap): canary: 1 queued for 2026w47'
-  # At the cap: still one canary missing, and nothing is asked for.
-  rm "$SANDBOX/bench.calls"
-  agent-queue add --project game --slug ca2 --priority high --from canary --tags canary "check(canary): b 2026w47" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ ! -e "$SANDBOX/bench.calls" ] || fail "a full queue asked: $(cat "$SANDBOX/bench.calls")"
-  assert_output --partial 'canary top-up (keep 3, 2 queued, 1 wanted): none queued, the queue is at its cap'
-}
-
 # 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
 @test "canary top-up: a top-up that queued nothing is not asked again in its week for DISPATCH_CANARY_IDLE_MIN; a new week or the time passing asks again" {
   project game beta "$SANDBOX/repos/game"

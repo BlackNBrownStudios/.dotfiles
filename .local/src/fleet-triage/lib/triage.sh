@@ -403,9 +403,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # promote hold (TRIAGE_HOLD_CMD) or an unreadable queue queues nothing, TRIAGE_FIX_CAP bounds the day's other reds, an
 # item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
-# so the watches bound it, and fleet-dispatch widens its red floor by one for each. Outside
-# TRIAGE_FIX_CAP is not outside the queue cap: the promote runs under fleet-dispatch, a dispatch pull, so at the cap it makes
-# room or leaves its row on the board for a pass (agent-queue make_room, admit).
+# so the watches bound it, and fleet-dispatch widens its red floor by one for each.
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
 # promote that refuses is said with its reason (ar-4654).
 # A later try is tagged `retry:<earlier slugs>` so its session starts from what did not hold. Once its
