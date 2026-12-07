@@ -15,6 +15,7 @@
     "backups": {"writers": [], "holds": "one skills-migration backup made by hand"},
     "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet-bench/lib/canary.sh", ".local/src/fleet-bench/lib/canary-harvest.sh", ".local/src/fleet-bench/lib/findings.sh", ".local/src/fleet-bench/lib/forecast.sh", ".local/src/fleet-bench/lib/chain.sh", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index"], "holds": "fleet-bench samples, scores, canary rows and doctor record"},
     "boots": {"writer": ".local/bin/boot-cause", "holds": "each host's boot-cause records"},
+    "budget": {"writer": ".local/lib/agent-usage-budget.py", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
     "checkpoint.json": {"writers": [], "holds": "a legacy last_swept stamp"},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
