@@ -33,30 +33,30 @@ async fn bounded<T>(max: Duration, read: impl std::future::Future<Output = T>) -
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
 /// visitor after a restart is answered from memory. Which caches it fills, and why each other
 /// one may wait for its first open, is the test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
+///
+/// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take
+/// hundreds of MB to 1.7 GB, so started together they summed past 5 GB in agent-web's cgroup and
+/// the OOM killer took razer's agent-web on every restart (2026-12-06). A tab opened before its turn
+/// reads cold, as it would with no warm at all.
 pub(crate) async fn rest(s: Shared) {
-    let briefing = s.briefing.get(home_inputs(s.clone()));
-    let built = async { builds::current(s.queue.items().await).await };
-    let tests = async { suites::keep_newest(s.queue.items().await).await };
-    let _ = tokio::join!(
-        s.watch.get_if((), read_watch, |(_, keep)| *keep),
-        s.queue.recent(),
-        home_read(&s),
-        cards::read(&s),
-        briefing,
-        s.fleet.judge_eval(),
-        s.shepherd.stats(),
-        s.work.gathered(),
-        s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT),
-        feed::kept(&s, None),
-        epics::chains(),
-        outcomes::kept(),
-        s.stack.read(),
-        settings::read(),
-        settings::live_read(),
-        built,
-        tests,
-        infra::providers(),
-    );
+    let _ = s.watch.get_if((), read_watch, |(_, keep)| *keep).await;
+    let _ = s.queue.recent().await;
+    let _ = home_read(&s).await;
+    let _ = cards::read(&s).await;
+    let _ = s.briefing.get(home_inputs(s.clone())).await;
+    let _ = s.fleet.judge_eval().await;
+    let _ = s.shepherd.stats().await;
+    let _ = s.work.gathered().await;
+    let _ = s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT).await;
+    let _ = feed::kept(&s, None).await;
+    let _ = epics::chains().await;
+    let _ = outcomes::kept().await;
+    let _ = settings::read().await;
+    let _ = settings::live_read().await;
+    let _ = builds::current(s.queue.items().await).await;
+    let _ = suites::keep_newest(s.queue.items().await).await;
+    let _ = infra::providers().await;
+    let _ = s.stack.read().await;
 }
 
 #[cfg(test)]
