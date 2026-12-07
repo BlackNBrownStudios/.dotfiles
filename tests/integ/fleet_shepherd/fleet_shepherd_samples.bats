@@ -441,6 +441,8 @@ esac'
   assert_line 'pace: fleet: OVER 90% busy: ws, lap'
   assert_line 'pace: cap: lap NOT live'
   refute_line --partial 'cap: ws'
+  STUB_FLEET='fleet: no host over 90% busy (2 hosts; busiest ws 54%)\ncap: ws NOT deployed: drop-ins hold 2-15, agent_cpus is 2-11 (3 of 3 units outside)\n' run "$SH" due
+  assert_line 'pace: cap: ws NOT deployed'
 }
 
 @test "a resource hold or a desktop claim on a CLEAR machine is no pace decision; a load hold beside them is (ar-2605)" {

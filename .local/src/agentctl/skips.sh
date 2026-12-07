@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
 # passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
-# runners_held, _stage_held, the LIVENESS_* tunables and the systemd readers these call.
+# runners_held, _stage_held, the LIVENESS_* tunables (the three fault-count ones are set below) and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
 _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
@@ -68,4 +68,45 @@ _outcome_standing() {
     s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
     [[ "$s" =~ ^[0-9]+$ ]] || return 0
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
+}
+
+# Every per-runner liveness fault but an invalid conf, STALLED or FAILED and the skip streak pages only when
+# the same runner shows the same fault on this many liveness passes in a row (fault_streak in its state dir).
+# A run slow to start or a unit between restarts looks like one for a single 15-minute pass: ar-7120 counted
+# 6 urgent trips in 7 hours, each back to normal on the next pass.
+LIVENESS_FAULT_STREAK=2
+# A liveness run this soon after the one that last counted a fault is the same pass (a hand run), so it
+# adds nothing; the watch's passes are 15 minutes apart.
+LIVENESS_PASS_GAP_S=600
+# A count older than this is no longer "in a row" (the watch paused, the machine off): the fault starts again at one.
+LIVENESS_PASS_STALE_S=2700
+
+# _fault_load NAME - read NAME's fault_streak (a "<fault> <passes>" line) into FAULT_KEY, FAULT_N and
+# FAULT_T (its mtime, the last counted pass), then remove it. cmd_liveness calls this first for each
+# runner: a pass whose checks name no fault for it leaves the file gone, which is how the count clears.
+_fault_load() {
+    local f="$STATE_DIR/$1/fault_streak"
+    FAULT_KEY=""; FAULT_N=0; FAULT_T=0
+    [ -e "$f" ] || return 0
+    read -r FAULT_KEY FAULT_N < "$f" 2>/dev/null || :
+    [[ "$FAULT_N" =~ ^[0-9]+$ ]] || FAULT_N=0
+    FAULT_T=$(stat -c %Y "$f" 2>/dev/null) || FAULT_T=0
+    rm -f "$f" 2>/dev/null || :
+}
+
+# _fault NAME FAULT NOW FORMAT [ARG...] - count NAME's FAULT for this pass and, when it has stood for
+# LIVENESS_FAULT_STREAK passes in a row, print the FORMAT line and exit 0 (1: not yet).
+# A different fault, or a count older than LIVENESS_PASS_STALE_S, restarts the count at one; a run within
+# LIVENESS_PASS_GAP_S of the last counted pass is that pass again. A count that cannot be written stands: liveness fails closed.
+_fault() {
+    local f="$STATE_DIR/$1/fault_streak" n=1 t=$3
+    if [ "$FAULT_KEY" = "$2" ] && [ "$FAULT_N" -gt 0 ] && [ $(($3 - FAULT_T)) -le "$LIVENESS_PASS_STALE_S" ]; then
+        n=$FAULT_N; t=$FAULT_T
+        [ $(($3 - FAULT_T)) -ge "$LIVENESS_PASS_GAP_S" ] && { n=$((n + 1)); t=$3; }
+    fi
+    if mkdir -p "${f%/*}" 2>/dev/null && printf '%s %s\n' "$2" "$n" > "$f" 2>/dev/null && touch -d "@$t" "$f" 2>/dev/null; then
+        [ "$n" -ge "$LIVENESS_FAULT_STREAK" ] || return 1
+    fi
+    # shellcheck disable=SC2059
+    printf "$4\n" "${@:5}"
 }
