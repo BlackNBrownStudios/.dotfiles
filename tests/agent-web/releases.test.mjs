@@ -225,6 +225,18 @@ test("a page whose read is still on its way says reading, never another app's pa
   run("st.page = 'apps/binks'; relst.render()");
 });
 
+test("an app page whose first read failed says why, never that it shows the last read of another app", async () => {
+  await page();
+  run("st.page = 'apps/other'; relst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
+  const b = box.innerHTML;
+  assert.match(b, /Releases \/ other<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
+  assert.doesNotMatch(b, /Not read again|reading\.\.\./, "nothing of this app was ever read, and the read is not on its way");
+  // NEGATIVE CONTROL: the same failure over this app's own read keeps it and says so above it.
+  run("st.page = 'apps/binks'; relst.render()");
+  assert.match(box.innerHTML, /<div class="kb-card err">Not read again, showing the last read: Could not read releases \(HTTP 502\): gone<\/div>[\s\S]*binks-prod/);
+  run("relst.err = null; relst.render()");
+});
+
 test("reopening an app's page reads its changelog again, so a tag that landed meanwhile shows", async () => {
   await page();
   run("st.page = ''");
@@ -629,6 +641,23 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
   assert.match(b, /Timings against the older cut/);
   assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td><td class="n">12m <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/td><td class="n">3m<\/td>/, "a slower cut shows its change in red, a re-run says so");
+  relpage = {};
+});
+
+test("a release page whose first read failed says why, never that it shows the last read of another release", async () => {
+  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: "11-05", app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: "", workflows: [], cuts: [], prs_text: "", rows_text: "", note: { role: "note", text: "" } } };
+  await page(data(PAGE), "binks/2");
+  run("rlst.page = st.page");
+  await run("refreshRelease()");
+  await settled();
+  run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
+  const b = box.innerHTML;
+  assert.match(b, /Releases \/ binks \/ 3<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
+  assert.doesNotMatch(b, /Not read again/, "release 3 was never read");
+  // NEGATIVE CONTROL: the same failure over release 2's own read says it shows the last read.
+  run("st.page = 'apps/binks/2'; rlst.page = st.page; relst.render()");
+  assert.match(box.innerHTML, /<div class="kb-card err">Not read again, showing the last read: Could not read releases \(HTTP 502\): gone<\/div>/);
+  run("rlst.err = null");
   relpage = {};
 });
 
