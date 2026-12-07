@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """agent-web-shot: screenshot or time agent-web pages in a headless scratch Firefox over raw Marionette.
 
-usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
-       agent-web-shot [--base URL]... [--cookie NAME=VALUE] --time [--budget MS] (--every-tab | HASH...)
+usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
+       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] (--every-tab | HASH...)
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
 as DIR/<hash>-<width>[-<scheme>].png, the whole page, in the system color scheme or the --scheme
@@ -28,16 +28,29 @@ DIR/<host>_<port>_<hash>-<width>[-<scheme>].png. The four-host dev instance
 (.local/src/agent-web/README.md, "Several hosts on one dev instance") is
 `--base http://kblab.localhost:8799 --base http://work.localhost:8799 ...`.
 
+--login signs in to the live site as an agent, from any machine on the LAN: it reads the sign-in
+key on the host agent-web runs on (the `fleet-lease holder`, over ssh unless it is this machine),
+minting one there only when none exists, posts it to each base's /login/key for that host's own
+session, and on exit signs each session out and deletes the key only if it minted it. With no
+--base it shoots every host of the site list copy (~/.config/agent-web/sites.json). The agents'
+site is the `agents.` host, plural: `agent.` is no route, a 404 under Traefik's default cert.
+
 The browser is a scratch one from ../lib/marionette.py: a new profile under ~/.cache/agent-web-shot/,
 removed on exit, and only the Firefox it started is stopped.
 """
 import argparse
 import base64
+import contextlib
 import json
 import os
 import re
+import shlex
+import socket
+import subprocess
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from marionette import scratch_firefox  # noqa: E402
@@ -173,10 +186,106 @@ def open_page(m, base, h, label):
     return ms, False
 
 
+# --login: the sign-in key on the agent-web host. TAKE_KEY prints `existing <key>` or `minted
+# <key>`; `set -C` makes the mint fail when another run made the file first, so that run's key is
+# read, never overwritten (the vault copy of an existing key must keep matching). A key under 32
+# characters counts as none in agent-web (auth::usable_key), so it is refused, not replaced.
+# DROP_KEY reads the key on stdin, never argv, and deletes the file only while it still holds it.
+TAKE_KEY = r"""
+f="$HOME/.config/agent-web/login.key"
+if [ ! -s "$f" ]; then
+  mkdir -p "${f%/*}"
+  (umask 077; set -C; openssl rand -hex 24 >"$f") 2>/dev/null && { printf 'minted '; cat "$f"; exit 0; }
+fi
+k=$(tr -d '[:space:]' <"$f")
+[ "${#k}" -ge 32 ] || { echo "$f holds a key under 32 characters, which agent-web ignores" >&2; exit 3; }
+printf 'existing %s\n' "$k"
+"""
+DROP_KEY = r"""
+IFS= read -r k; f="$HOME/.config/agent-web/login.key"
+[ "$(tr -d '[:space:]' <"$f" 2>/dev/null)" = "$k" ] && rm -f "$f"
+exit 0
+"""
+SITES_COPY = os.path.expanduser("~/.config/agent-web/sites.json")
+
+
+def on_agent_web_host(script, stdin=""):
+    """Run a sh script on the host agent-web runs on, the fleet lease holder: here when it is this
+    machine, else over ssh. Returns its stdout; exits naming the host when it fails."""
+    host = subprocess.run(["fleet-lease", "holder"], capture_output=True, text=True).stdout.strip()
+    if not host:
+        sys.exit("agent-web-shot: --login: `fleet-lease holder` names no host, so agent-web's host is unknown")
+    here = host in (socket.gethostname(), socket.gethostname().split(".")[0])
+    argv = ["sh", "-c", script] if here else ["ssh", "-o", "BatchMode=yes", host, "sh -c " + shlex.quote(script)]
+    r = subprocess.run(argv, input=stdin, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"agent-web-shot: --login: on {host}: {r.stderr.strip() or f'exit {r.returncode}'}")
+    return r.stdout
+
+
+def site_bases(path=SITES_COPY):
+    """`https://<host>` for each site of the site list copy agent-web keeps (sites.rs)."""
+    try:
+        with open(path) as f:
+            return [f"https://{s['host']}" for s in json.load(f)["sites"]]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        sys.exit(f"agent-web-shot: --login with no --base reads {path}: {e}; name each --base")
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    """Answer a redirect as it is: the session cookie is on /login/key's own 303."""
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def post(url, origin, form=None, cookie=None):
+    """POST from `origin` (same_origin refuses a write from anywhere else): (status, headers)."""
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form or {}).encode(), headers={"Origin": origin})
+    if cookie:
+        req.add_header("Cookie", cookie)
+    try:
+        with urllib.request.build_opener(_Stay).open(req, timeout=20) as r:
+            return r.status, r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers
+
+
+def key_session(base, key, name):
+    """The session /login/key starts on base for the key, as `<name>=<id>`."""
+    status, headers = post(base + "/login/key", base, {"key": key, "next": "/"})
+    for c in headers.get_all("Set-Cookie") or []:
+        got, _, rest = c.partition("=")
+        if got.strip() == name and rest.split(";")[0]:
+            return f"{name}={rest.split(';')[0]}"
+    sys.exit(f"agent-web-shot: --login: {base}/login/key answered {status} with no session cookie")
+
+
+@contextlib.contextmanager
+def signed_in(bases, name, run=on_agent_web_host):
+    """{base: cookie} for each base, the session cookie `name` signed in with the agent-web host's
+    key; on exit each session is signed out and the key deleted if this run minted it."""
+    kind, _, key = run(TAKE_KEY).strip().partition(" ")
+    cookies = {}
+    try:
+        for b in bases:
+            cookies[b] = key_session(b, key, name)
+        yield cookies
+    finally:
+        for b, c in cookies.items():
+            try:
+                post(b + "/logout", b, cookie=c)
+            except OSError as e:
+                print(f"agent-web-shot: --login: could not sign out of {b}: {e}", file=sys.stderr)
+        if kind == "minted":
+            run(DROP_KEY, key + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", action="append", help="the site's origin; once per host (default http://127.0.0.1:8799)")
-    ap.add_argument("--cookie", default="__Host-agent_web=dev")
+    who = ap.add_mutually_exclusive_group()
+    who.add_argument("--cookie", default="__Host-agent_web=dev", help="a signed-in cookie; its name is the one --login signs in")
+    who.add_argument("--login", action="store_true", help="sign in to the live site with the agent-web host's key")
     ap.add_argument("--width", type=int, default=1400)
     ap.add_argument("--height", type=int, default=900)
     ap.add_argument("--scheme", choices=["light", "dark"])
@@ -194,14 +303,16 @@ def main():
         ap.error("name a HASH or --every-tab")
     if a.out:
         os.makedirs(a.out, exist_ok=True)
-    bases = [b.rstrip("/") for b in a.base or ["http://127.0.0.1:8799"]]
+    bases = [b.rstrip("/") for b in a.base or (site_bases() if a.login else ["http://127.0.0.1:8799"])]
     prefs = {}
     if a.scheme:  # what prefers-color-scheme reports to the page: 0 dark, 1 light
         prefs["layout.css.prefers-color-scheme.content-override"] = 0 if a.scheme == "dark" else 1
     over = []
-    with scratch_firefox("agent-web-shot", a.width, a.height, prefs, DRAW_TIMEOUT_MS) as m:
+    with contextlib.ExitStack() as stack:
+        cookies = stack.enter_context(signed_in(bases, a.cookie.split("=")[0])) if a.login else dict.fromkeys(bases, a.cookie)
+        m = stack.enter_context(scratch_firefox("agent-web-shot", a.width, a.height, prefs, DRAW_TIMEOUT_MS))
         for base in bases:
-            sign_in(m, base, a.cookie)
+            sign_in(m, base, cookies[base])
         pages = [(b, h) for b in bases for h in a.hashes]
         if a.every_tab:
             for base in bases:
