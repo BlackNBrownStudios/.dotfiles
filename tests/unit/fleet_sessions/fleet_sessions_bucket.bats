@@ -238,8 +238,10 @@ SH
   assert_success
   [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
   [ "$(fleet_live_count "$SANDBOX/state.json")" = 0 ]
-  # a later fact (a file left dirty) is not the one paged: the mark drops, and the session counts live again
+  # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
+  # paged: the mark drops, and the session counts live again
   echo draft > "$SANDBOX/wt/f"
+  panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
   run "$S" --json
   [ "$(jq -r .fact <<<"$output")" != "$fact" ]
   [ "$(jq -r .takeover_paged <<<"$output")" = false ]
