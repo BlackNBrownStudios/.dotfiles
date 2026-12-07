@@ -223,6 +223,7 @@ findings_open() {
   [ -s "$FINDINGS" ] && store=$FINDINGS
   last=$(cat "$FINDINGS_PASS" 2>/dev/null)
   if [ $((t - ${last:-0})) -gt "$(jq '.finding_clear_min * 60 | floor' <<<"$limits")" ]; then
+    # bounded: a number (epoch seconds, count or limit), not a collection
     finding_blind sampler "findings.last" "no evaluation since $(jq -rn --argjson e "${last:-0}" "$JQ_LIB"'$e | if . == 0 then "ever" else hm end'), so this list is not current" | finding_stamp "$t"
   fi
   jq -cn --argjson t "$t" --argjson l "$limits" --slurpfile f "$store" '
@@ -252,6 +253,7 @@ cmd_respond() {
     return 2
   fi
   mkdir -p "$DIR"
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --argjson t "$(now)" --arg f "$fact" --arg a "$actor" --arg x "$action" --arg r "$ref" \
     '{epoch: $t, fact: $f, actor: $a, action: $x, ref: $r}' >> "$RESPONSES"
 }
@@ -286,6 +288,7 @@ cmd_loop() {
   if [ "${1:-}" = --json ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   # The daily briefing's Needs you line: one sentence per dark episode still firing, nothing when none.
   if [ "${1:-}" = --firing ]; then
+    # bounded: a number (epoch seconds, count or limit), not a collection
     [ -z "$rows" ] || jq -rs --argjson t "$t" 'sort_by(.episode)[] | select(.dark and .open)
       | "Finding \(.fact) has been yours for \((($t - .human_at) / 60) | floor)m and still fires, with nothing done but a page. Run fleet-bench loop."' <<<"$rows"
     return 0

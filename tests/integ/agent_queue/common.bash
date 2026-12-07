@@ -47,6 +47,7 @@ mix_done() { # <day> <slug> <from> <task> [started]
     "$2" "$3" "$1" "$type" "$started" "$([ -n "${5:-}" ] && echo ok || echo cancelled)" "$1" "$4" > "$AGENT_QUEUE_DIR/done/$1/x-$2.md"
 }
 # The shipped classes without their min_live: these cases are about shares, and a class under its minimum goes first (the "min_live" cases write their own).
+# bounded: a test fixture, a handful of rows built by the test
 mix_classes() { jq --argjson on "$1" '.on = $on | del(.classes[].min_live)' "$REPO_ROOT/.config/fleet-dispatch/classes.json" > "$SANDBOX/classes.json"; }
 
 # A fake rbw for the gate tests: unlocked, list prints rbw.list, every call logged. Never the real one.

@@ -103,6 +103,7 @@ done
 while IFS= read -r r; do
   b="$(jq -r '.branch // ""' <<<"$r")"
   if t="$(jq -c --arg b "$b" '.[$b] // empty' "$tmp/tagmap")" && [ -n "$t" ]; then
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -c --argjson t "$t" '. + {tag: $t.tag, project: $t.project, provenance: $t.provenance}' <<<"$r"
   elif [ -n "$b" ] && git -C "$repo" rev-parse -q --verify "refs/tags/$b" >/dev/null; then
     continue

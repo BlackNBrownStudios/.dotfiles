@@ -333,11 +333,13 @@ pr_event() {
   pr=$(sed -n '/^pr=/{s///p;q;}' "$1")
   [[ "$pr" =~ ^(.+)#([0-9]+)$ ]] || { echo wait; return 0; }
   repo=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+  # bounded: a number (epoch seconds, count or limit), not a collection
   st=$(schedules-sync prs "$repo" 2>/dev/null | jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .state // empty' 2>/dev/null)
   case $st in
     MERGED) echo merged ;;
     CLOSED) echo closed ;;
     OPEN) st=$(schedules-sync prs "$repo" --state open --checks 2>/dev/null |
+                 # bounded: a number (epoch seconds, count or limit), not a collection
                  jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .ci // empty' 2>/dev/null)
           if [ "$st" = FAIL ]; then echo red; else echo wait; fi ;;
     *) echo wait ;;

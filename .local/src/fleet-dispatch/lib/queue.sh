@@ -4,6 +4,7 @@
 
 # runs_now <item json> -- the item is urgent or a fresh ask (ASK_JQ).
 runs_now() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -e --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ runs_now(\$now; \$h)" <<<"$1" >/dev/null 2>&1
 }
 
@@ -33,6 +34,7 @@ runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgen
 
 lane_cached() {
   awk -F'\t' -v d="$(date +%F)" -v s="$1" '$1 == d && $2 == s { print $3; exit }' "$LANE_CACHE" 2>/dev/null |
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
 }
 
@@ -432,6 +434,7 @@ preempt_pick() {
 # stopping there.
 preempt_items() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
+  # bounded: a number (epoch seconds, count or limit), not a collection
   next_items --points | jq -c --argjson max "$TARGET" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null

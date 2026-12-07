@@ -81,6 +81,7 @@ QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p park . P park
 # trail its pane by a moment. A worker's sessions come from the state document, a pass behind.
 prompt_rows() {
   {
+    # bounded: a number (epoch seconds, count or limit), not a collection
     agent-panel list --json 2>/dev/null | jq -r --argjson now "$(date +%s)" --arg done "${QUESTIONS_ANSWERED:-}" '
       select(.status == "waiting" and .target != $done)
       | [.target, (.cwd // ""), ((($now - (.idle_since // $now)) / 60 | floor | if . < 0 then 0 else . end)),

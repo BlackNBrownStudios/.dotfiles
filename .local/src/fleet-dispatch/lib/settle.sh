@@ -361,6 +361,7 @@ restoring() {
 cmd_row_tries() {
   [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <lane> <key> [<item>]"; return 2; }
   [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
     [inputs | fromjson? | objects | select(.project == $p and .lane == $l and .key == $k)
       | select(.verdict == "failed" or .verdict == "cleared")]
@@ -1033,6 +1034,7 @@ adopt_close_decision() {
   about="#${2##*#}([^0-9]|\$)${slug:+|(^|[^A-Za-z0-9_.-])$slug([^A-Za-z0-9_-]|\$)}"
   raw=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
     '{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson' 2>/dev/null) || return 2
+  # bounded: a number (epoch seconds, count or limit), not a collection
   text=$(jq -r --argjson w "$DISPATCH_CLOSE_COMMENT_S" '(.closedAt // empty | fromdateiso8601) as $c
     | [.comments[] | select(.createdAt) | {b: (.body // ""), d: ($c - (.createdAt | fromdateiso8601))} | select(.d >= 0 and .d <= $w)]
     | min_by(.d) // {} | .b // "" | gsub("<!--|-->"; " ") | gsub("[^ -~]"; " ") | gsub("\\s+"; " ")' <<<"$raw" 2>/dev/null) || return 2

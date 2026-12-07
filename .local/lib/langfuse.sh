@@ -17,6 +17,7 @@ LF_BATCH=100   # events per ingestion request
 lf_ingest() {
   local curl="$1" url="$2" key="$3" events="$4" work="$5" batch n=0 total rejected failed=""
   LF_SENT=0 LF_STATUS=""
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --argjson b "$LF_BATCH" '[inputs] | range(0; length; $b) as $i | {batch: .[$i:$i + $b]}' \
     < "$events" > "$work/lf.batches" || { echo "langfuse: could not batch the events" >&2; return 1; }
   while IFS= read -r batch; do

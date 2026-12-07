@@ -516,6 +516,7 @@ cmd_fat() {
   for f in "${files[@]}"; do
     [ -f "$f" ] || continue
     if [ "$json" = 1 ]; then
+      # bounded: a number (epoch seconds, count or limit), not a collection
       LC_ALL=C awk -v max="$max" -v sum=1 "$PARSE$FAT" "$f" | jq -Rc --arg f "$f" --argjson max "$max" \
         'split("\t") | map(tonumber) | {file: $f, max: $max, lessons: .[0], over: .[1], over_bytes: .[2], bytes: .[3]}'
     else

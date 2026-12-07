@@ -492,6 +492,7 @@ activity_line() {
   if [ "$d" != - ]; then
     [ "$head" != - ] || head="$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null || echo -)"
     if [ "$head" != - ] && runs="$(branch_runs "$d" "$br")"; then
+      # bounded: a number (epoch seconds, count or limit), not a collection
       ci="$(jq -r --arg h "$head" --argjson now "$now" '
         map(select(.headSha == $h))
         | (map(select(.status != "completed")) | sort_by(.createdAt)) as $open

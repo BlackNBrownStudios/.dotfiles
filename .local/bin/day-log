@@ -115,6 +115,7 @@ store_prs() {
   : > "$out.stale"
   [ -n "${DAYLOG_AUTHOR:=$(gh config get -h github.com user 2>/dev/null)}" ] || return 0   # whose PRs: the gh login
   "$SCHEDULES_SYNC" prs all "$@" > "$out.raw" 2> "$out.err" || rc=$?
+  # bounded: a number (epoch seconds, count or limit), not a collection
   { [ "$rc" = 0 ] || [ "$rc" = 1 ]; } && [ -s "$out.raw" ] && jq --arg a "${DAYLOG_AUTHOR,,}" --argjson from "$from" --argjson to "$to" '
     [.[] | select(.forge == "github" and ((.author // "") | ascii_downcase) == $a)
      | select($to == 0 or (((.merged_at // "") | fromdateiso8601? // -1) as $t | $t >= $from and $t < $to))
@@ -337,6 +338,7 @@ def recent($now; $days): .updated_at != null and ((.updated_at | fromdateiso8601
 markdown() {
   local week
   week=$("$SNAPSHOTS" agents --date "$(jq -r .date "$1")" 2>/dev/null) || week='{}'
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson now "$(now)" --argjson days "$DAYLOG_OPEN_DAYS" --argjson week "$week" "$JQ_VIEW"'
     spend as $u
     | "# Day log, \(.date)", "",

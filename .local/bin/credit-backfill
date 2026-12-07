@@ -95,6 +95,7 @@ pr_facts() {
   git -C "$CB_GIT" cat-file -e "$sha^{commit}" 2>/dev/null ||
     { echo "credit-backfill: $CB_GIT lacks #$2's merge commit ${sha:0:12}, so it is sized m: fetch it" >&2; return 0; }
   git -C "$CB_GIT" diff --numstat --no-renames "$sha^1" "$sha" 2>/dev/null |
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -cRn --argjson s "$S_MAX" --argjson m "$M_MAX" '[inputs | split("\t") | select(length == 3)] | select(length > 0)
       | (map((.[0] | tonumber? // 0) + (.[1] | tonumber? // 0)) | add) as $n
       | {files: map(.[2]), size: (if $n <= $s then "s" elif $n <= $m then "m" else "l" end)}'

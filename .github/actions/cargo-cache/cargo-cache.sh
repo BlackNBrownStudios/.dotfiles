@@ -136,6 +136,7 @@ cache_save() {
   size=$(stat -c %s "$tmp/layer.tgz")
   printf '{}' >"$tmp/config"
   tag="$(h16 "$RESTORE_KEYS")-$(date -u +%Y%m%dT%H%M%SZ)-$(h16 "$KEY")"
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -n --arg d "$digest" --argjson s "$size" --arg e "$EMPTY" '{
     schemaVersion: 2,
     mediaType: "application/vnd.oci.image.manifest.v1+json",

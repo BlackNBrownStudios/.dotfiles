@@ -90,6 +90,7 @@ if [ "$dropped" != '[]' ]; then
   moved="$(jq -c --argjson d "$dropped" '[.rows[] | select(.lane == "human" and .state == "open" and .id != null) as $r
       | $d[] | .id as $i | select($i != $r.id and .project == $r.project and (($r.raw // "") | contains("(agent row \($i))")))
       | {key: .id, value: $r}] | unique_by(.key) | from_entries' <<<"$board")"
+  # bounded: a number (epoch seconds, count or limit), not a collection
   found="$(jq -c --argjson m "$moved" '. + [$m[]]' <<<"$found")"
 fi
 # The row that owns $id's entries: {id, row, via, moved, named}, id the last one looked up, row its
@@ -99,6 +100,7 @@ fi
 # none is open), else, when no sheet has any row it names, to its sheet copy. An open copy wins over
 # a closed one: a reopened row's old close is still in its version note.
 resolve() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --argjson m "$moved" "$FWD"'
     . as $rows
     | def pick($i): first($rows[] | select(.id == $i and .state != "done")) // first($rows[] | select(.id == $i)) // null;

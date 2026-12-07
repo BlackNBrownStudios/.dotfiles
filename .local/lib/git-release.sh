@@ -472,6 +472,7 @@ git_open_prs() {
   [ -n "$repo" ] && [ -d "$repo/.git" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   name=$(origin_store_name "$repo") || return 0
+  # bounded: a number (epoch seconds, count or limit), not a collection
   { pr_store "$name" --state open 2>/dev/null || true; } \
     | jq -r --arg f "$filt" --argjson n "$limit" '[.[] | select(.draft | not) | select($f=="" or (.title|test($f))) | "#\(.number) \(.title)"] | .[:$n][]' 2>/dev/null || true
 }

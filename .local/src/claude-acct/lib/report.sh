@@ -73,10 +73,12 @@ allowance_text() {
 # first one is back on pace, at this burn and with every session stopped.
 fleet_line() {
     local j now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+    # bounded: a number (epoch seconds, count or limit), not a collection
     j=$(jq -sc --argjson now "$now" "$FLEET_JQ"' fleet($now)
         | {live, working, working_cost, rate, burn: (.burn // 0), keeps: (.keeps // 0), spare, runs_out, unread,
            burn_at: ([.rows[] | select(.on_pace_burn != null) | {name, t: .on_pace_burn}] | min_by(.t)),
            idle_at: ([.rows[] | select(.on_pace_idle != null) | {name, t: .on_pace_idle}] | min_by(.t))}' <<< "$1") || return 0
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -r --argjson now "$now" --arg allow "$(allowance_text)" '
         def at: if .t <= $now then "\(.name) now" else "\(.name) \(.t | strflocaltime("%a %H:%M"))" end;
         "fleet: \(.live) live (\(.working) working"
@@ -273,6 +275,7 @@ room_source() {
     rpd=$(jq -r '.rpd // empty' <<< "$row")
     if [[ -n "$model" && -n "$rpd" && "$kind" == litellm-* ]] && jq -e .room.ok <<< "$row" >/dev/null &&
         n=$(route_rpd "$model" "$rpd") && [[ -n "$n" ]]; then
+        # bounded: a number (epoch seconds, count or limit), not a collection
         row=$(jq -c --argjson n "$n" --arg m "$model" '.rpd_used = $n | if $n >= .rpd then .room += {ok: false, reason: "route_rpd",
             reasons: ((.room.reasons // []) + ["route_rpd"]),
             why: "\($n) requests on \($m) since 00:00 UTC, at its rpd of \(.rpd); it takes starts again after midnight UTC"} else . end' <<< "$row")
@@ -404,6 +407,7 @@ cmd_check() {
             # pool) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+            # bounded: a number (epoch seconds, count or limit), not a collection
             rows=$(all_json nospend | jq -sc --argjson now "$now" "$FLEET_JQ"' (fleet($now) | .runs_out) as $out
                 | {pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
                     over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}')
@@ -424,6 +428,7 @@ cmd_check() {
             hours=$(settings_get pace.UNDERUSE_HOURS); gap=$(settings_get pace.UNDERUSE_GAP_PCT)
             [[ -n "$hours" && -n "$gap" ]] || return 2
             shift
+            # bounded: a number (epoch seconds, count or limit), not a collection
             rows=$(all_json nospend | jq -s --argjson now "$now" --argjson hours "$hours" --argjson gap "$gap" --args '
                 ($ARGS.positional) as $want
                 | [.[] | select(.kind != "claude" and .paced and (($want == []) or (.name as $n | $want | index($n))))] as $rs

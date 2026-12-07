@@ -536,6 +536,8 @@ NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under it
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
 . "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
+# bounded: a number (epoch seconds, count or limit), not a collection
+# bounded: a number (epoch seconds, count or limit), not a collection
 CAL_ARGS=(--argjson minn "$BENCH_CAL_MIN_N" --argjson lo "$BENCH_CAL_MIN" --argjson hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb. JQ_LIB opens with fmt.sh JQ_EPOCH, the epoch of an ISO time with any offset.

@@ -264,6 +264,7 @@ cmd_vs() {
   b=$(baseline_pick "$label") || { say "no baseline $label: freeze one with fleet-bench forecast --baseline <label>"; return 1; }
   t=$(now)
   local v
+  # bounded: a number (epoch seconds, count or limit), not a collection
   v=$(progress_since "$(jq -r .made_epoch <<<"$b")" | jq -cs --slurpfile b <(printf '%s\n' "$b") --argjson t "$t" "$JQ_LIB"'vs($b[0]; $t)') || return 1
   if [ "$json" = 1 ]; then printf '%s\n' "$v"; return 0; fi
   jq -r "$JQ_LIB"'
@@ -286,6 +287,7 @@ new_forecast_scores() {
     ($d | map("\(.label) \(.made_epoch)")) as $done | .[] | select((.schedule // [] | length) > 0) | select(("\(.label) \(.made_epoch)") as $k | $done | index($k) | not)' "$FORECASTS")
   [ -n "$todo" ] || return 0
   min=$(jq -s 'map(.made_epoch) | min' <<<"$todo")
+  # bounded: a number (epoch seconds, count or limit), not a collection
   progress_since "$min" | jq -cs --slurpfile todo <(printf '%s\n' "$todo") --argjson t "$t" --argjson hz "$BENCH_FORECAST_HORIZON_H" "$JQ_LIB"'
     . as $p | $todo[] as $b | $p | forecast_score($b; $t; $hz)'
 }
@@ -415,6 +417,7 @@ epics_json() {
   fc=$(<"$PAR/fc")
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   # the big inputs go in as files: the projects alone are past the length of one argument
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile plans <(printf '%s\n' "$plans") \
      --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \

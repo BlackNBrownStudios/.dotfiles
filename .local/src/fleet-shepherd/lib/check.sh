@@ -187,6 +187,7 @@ overdue_due() {
 # line (ar-2525). A kept session is the human's, as in overdue_due. The line is keyed by its project
 # alone (due_key): a skip holds while the queue stays slow, not until the head waiter changes.
 landing_due() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson min "$FLEET_SHEPHERD_LANDING_WAIT_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
     [(.sessions // [])[] | select(.bucket != "PARKED" and .wait_min != null
                                   and (kept | not))]
@@ -213,6 +214,7 @@ landing_due() {
 # at #H, since its own landing cannot move until #H lets go. A kept session is the human's. Keyed by target and PR (due_key),
 # so the line holds while its place moves.
 critical_due() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson min "$FLEET_SHEPHERD_CRITICAL_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
     (.sessions // [])[] | select(.critical != null and .bucket != "PARKED" and (kept | not))
     | (.wait_min // .idle_min // 0) as $w | select($w >= $min)

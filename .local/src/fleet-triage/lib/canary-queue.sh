@@ -113,6 +113,7 @@ canary_known_load() {
   [ -z "${CANARY_KNOWN_ON:-}" ] || return 0
   local out
   out=$($BENCH_CANARY_QUEUE_CMD list --json --state all --since 10d 2>/dev/null) || return 1
+  # bounded: a number (epoch seconds, count or limit), not a collection
   CANARY_KNOWN=$(jq -rs --argjson r "$BENCH_CANARY_RETRIES" --arg own "$CANARY_SET_CANCEL" --arg rel "$CANARY_RELEASE_CANCEL" '
     def released: .status == "cancelled" and ((.cancel_why // "") | startswith($rel));
     def retryable: .status == "cancelled" and (released | not) and ((.cancelled_by // "") != "") and ((.cancel_why // "") | startswith($own) | not);

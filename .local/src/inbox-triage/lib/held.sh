@@ -91,6 +91,7 @@ record_seen() {
   since="$(for f in "$@"; do stat -c %Y "$(readlink -f "$f")" 2>/dev/null; done | sort -n | tail -1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" "$JQ_EPOCH"'
     def full: (.why // "") as $w
       | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h

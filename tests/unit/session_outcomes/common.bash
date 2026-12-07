@@ -100,6 +100,7 @@ EOF
   local s cost
   for s in a:1 b:3 c:2 d:0; do
     cost="${s#*:}" s="${s%:*}"
+    # bounded: a test fixture, a handful of rows built by the test
     jq -cn --arg s "$s" --arg t "$TR/$s.jsonl" --argjson u "$STOP" --argjson c "$cost" \
       '{session_id: ("sess-" + $s), project: "proj", transcript: $t, title: ("title " + $s),
         updated: $u, edits: 1, cost_usd: $c, tokens: {total: 100}}'
@@ -133,6 +134,7 @@ fj_setup() {
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"f3","name":"Bash","input":{"command":"curl -s https://git.example.test/api/v1/repos/o/audio/pulls/7 | jq -r .html_url"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f3","content":"https://git.example.test/o/audio/pulls/7"}]}}
 EOF
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --arg t "$TR/e.jsonl" --argjson u "$STOP" \
     '{session_id: "sess-e", project: "proj", transcript: $t, title: "title e", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
     >> "$SO_SESSIONS/proj/sessions.jsonl"

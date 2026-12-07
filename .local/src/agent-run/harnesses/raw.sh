@@ -105,6 +105,7 @@ raw_chat() {
   if [ -n "${AGENT_PROMPT:-}" ] && [ -z "${AGENT_PROMPT_RENDERED:-}" ]; then
     prompt_expand "$AGENT_PROMPT" >"$RAW_TMP/sys" || return 78
   fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -n --arg m "${LLM_MODEL:-}" --rawfile s "$RAW_TMP/sys" --rawfile u "$RAW_TMP/in" \
       --slurpfile h "${RAW_MESSAGES:-/dev/null}" --argjson rf "${RAW_RESPONSE_FORMAT:-null}" \
       --argjson mt "${AGENT_MAX_TOKENS:-1024}" --argjson t "${AGENT_TEMPERATURE:-0}" \

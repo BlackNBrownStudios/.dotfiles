@@ -285,6 +285,7 @@ pass() {
   intake_replayed "$all" "$board" || rc=1; all="$INTAKE_REST"
   while IFS=$'\x1f' read -r -d '' from raw text; do file_typed "$from" "$raw" "$text"; done < <(jq -j '.[] | select(.typed and (.session | not) and (.plan | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")
   size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
+  # bounded: a number (epoch seconds, count or limit), not a collection
   all="$(jq -c --argjson max "$size" '[.[] | select((.typed | not) or .session or .plan)] | {take: .[:$max], over: (.[$max:] | length)}' <<<"$all")" || { say "cannot take the sweep's batch"; proof_why "cannot take the sweep's batch"; return 1; }
   local over; over="$(jq .over <<<"$all")"
   [ "$over" -gt 0 ] && { KEPT=$((KEPT + over)); OVER=1; }

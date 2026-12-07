@@ -241,6 +241,7 @@ row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 # live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
 # malformed override row prints nothing, so every caller's "no workers" stop names it.
 workers() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   settings_json_overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
     | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
        (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null

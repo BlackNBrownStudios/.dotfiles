@@ -388,9 +388,11 @@ home() {
     f="$READY_DIR/$h"
     if [ "$h" = "$HOST" ]; then
       # This machine: only its own fresh record saying it may not hold the lease passes it over.
+      # bounded: a number (epoch seconds, count or limit), not a collection
       jq -e --arg h "$h" --argjson now "$now" --argjson fresh "$FLEET_READY_FRESH_S" \
         '.host == $h and $now - (.at // 0) <= $fresh and (.candidate != true or .ready != true)' "$f" >/dev/null 2>&1 ||
         { echo "$h"; return 0; }
+    # bounded: a number (epoch seconds, count or limit), not a collection
     elif jq -e --arg h "$h" --argjson now "$now" --argjson since "$since" --argjson fresh "$FLEET_READY_FRESH_S" \
       '.host == $h and .candidate == true and .ready == true and (.at | type) == "number"
         and .at > $since and $now - .at <= $fresh' "$f" >/dev/null 2>&1; then
@@ -510,6 +512,7 @@ peers_homes() {
     bad=1
     # Only a "not ready:" line already shows needs[0]; a stale or no-lease line shows none.
     from=0; [[ "$line" != "$h: not ready: "* ]] || from=1
+    # bounded: a number (epoch seconds, count or limit), not a collection
     [ ! -f "$READY_DIR/$h" ] || jq -r --argjson f "$from" '.needs[$f:][]? | "  " + .' "$READY_DIR/$h" 2>/dev/null || true
   done
   [ "$n" -gt 0 ] || { echo "fleet-lease names no lease homes"; return 1; }

@@ -66,6 +66,11 @@ lint_all() {
   assert_success
 }
 
+@test "a command split over backslash lines takes one marker above its first line" {
+  run lint_all chain $'# bounded: counts\njq -n \\\n  --argjson a "$a" \\\n  --argjson b "$b" .'
+  assert_success
+}
+
 @test "with --base only a line the tree adds is reported: a site already in the base passes, a new one fails" {
   local repo="$D/repo"
   git init -q "$repo"

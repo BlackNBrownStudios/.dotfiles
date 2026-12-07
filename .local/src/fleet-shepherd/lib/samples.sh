@@ -83,6 +83,7 @@ pr_park_sample() {
     else
       [ "$st" = left ] || pr_park_mark "$sid" "$ref" left "pr park: could not park $target on $ref ($slug): ${out##*: }"
     fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   done < <(jq -r --argjson idle "$FLEET_IDLE_CLOSE_MIN" "$KEPT_JQ$PR_PARK_JQ" "$STATE_FILE" 2>/dev/null)
 }
 
@@ -187,6 +188,7 @@ close_items_sample() {
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
     esac
+  # bounded: a number (epoch seconds, count or limit), not a collection
   done < <(jq -r --argjson idle "$FLEET_IDLE_CLOSE_MIN" '(.sessions // [])[]
     | select(.host == null and ((.close.items // []) | length) > 0 and .wake == null
         and ((if .bucket == "PARKED" then (.idle_min // 0) else ([.idle_min // 0, .age_min // 0] | min) end) >= $idle)

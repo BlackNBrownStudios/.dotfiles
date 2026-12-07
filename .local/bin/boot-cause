@@ -167,6 +167,7 @@ cmd_record() {
   # The newest sample from before this boot: the timer may have written this boot's first one already.
   # Used only when taken within SAMPLE_FRESH of the log's end; an older one is a gap, not evidence.
   local sample='null' sample_ac sample_pct sample_ups
+  # bounded: a number (epoch seconds, count or limit), not a collection
   sample=$(jq -c --argjson b "$boot_epoch" --argjson e "$last_epoch" --argjson f "$SAMPLE_FRESH" \
     'select(.epoch < $b and ($e - .epoch) <= $f)' "$STATE/samples.log" 2>/dev/null | tail -n1)
   [ -n "$sample" ] || sample='null'
@@ -213,6 +214,7 @@ cmd_record() {
     elif [ "${co_n:-null}" != null ] && [ "$co_n" -ge "$CO_MIN" ]; then
       cause=house-power-event confidence=medium
       evidence+=("$co_n other hosts booted within $((CO_WINDOW / 60)) min of this one")
+    # bounded: a number (epoch seconds, count or limit), not a collection
     elif jq -e --argjson h "$FLEET_HOT_TCTL" '(.cpu_temp_c // 0) >= $h' <<<"$sample" >/dev/null 2>&1; then
       cause=thermal-suspect confidence=medium
       evidence+=("last sample read the CPU at $(jq -r .cpu_temp_c <<<"$sample") C, at or over the $FLEET_HOT_TCTL C throttle point, with no other cause")
@@ -229,6 +231,7 @@ cmd_record() {
       evidence+=("last sample: $(jq -c 'del(.boot_id,.host)' <<<"$sample")")
     fi
     local peak
+    # bounded: a number (epoch seconds, count or limit), not a collection
     peak=$(jq -rs --argjson b "$boot_epoch" '[.[] | select(.epoch < $b)] | select(length > 0)
       | "peak over the last \(length) samples: load \(map(.load1 // 0) | max), CPU \(map(.cpu_temp_c // empty) | max // "unread") C"' \
       "$STATE/samples.log" 2>/dev/null)

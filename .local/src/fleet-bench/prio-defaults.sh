@@ -17,6 +17,7 @@
 # one pass. null when no pass wrote a tag. rc 1 when the record cannot be read.
 prio_origins() {
   [ -r "$BENCH_INGEST" ] || return 1
+  # bounded: a number (epoch seconds, count or limit), not a collection
   { grep -hE '"action":"(added|filed|rehomed|reopened)"|"by":"inbox-priority"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
       if $e.action == "tagged" and $e.by == "inbox-priority" then
@@ -45,6 +46,7 @@ prio_origins() {
 prio_defaults() {
   local origins
   origins=$(bench_read prio_origins) || origins=null
+  # bounded: a number (epoch seconds, count or limit), not a collection
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "${origins:-null}") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
     $o[0] as $o | ($o.pass // null) as $pass
     | select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))

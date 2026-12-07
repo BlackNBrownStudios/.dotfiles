@@ -109,6 +109,7 @@ board_tree() {
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$c/tree.feed" && [ -s "$c/tree.feed" ] \
     || { say "board: the board feed cannot be read"; return 1; }
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs . > "$c/tree.items" 2>/dev/null || { echo '[]' > "$c/tree.items"; warn "board: the queue cannot be read, so no row names its item"; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -rn --argjson t "$(now)" --slurpfile f "$c/tree.feed" --slurpfile i "$c/tree.items" "$JQ_LIB"'
     def prank: {urgent: 0, high: 1, normal: 2, low: 3}[.priority // ""] // 4;
     def order: [prank, (.id | capture("^(?<p>.*?)(?<n>[0-9]*)$") | .p, (.n | tonumber? // 0))];

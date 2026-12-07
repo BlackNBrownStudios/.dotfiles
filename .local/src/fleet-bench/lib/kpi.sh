@@ -110,6 +110,7 @@ kpi_tokens() {
 parity_kpi() {
   local min=10 rt; rt=$(run_type_jq) || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
+  # bounded: a number (epoch seconds, count or limit), not a collection
   models_json "$1" "" 2>/dev/null | jq -c --argjson min "${min:-10}" "$rt"'
     def share($r): [$r[] | .done] | add as $d | if ($d // 0) == 0 then null else 1 - (([$r[] | .landed] | add) / $d) end;
     (.models | map(select(.run_type == run_type_default))) as $c | share($c) as $cr
@@ -167,6 +168,7 @@ kpi_trend() {
 
 # kpi_table <kpi json> -> the markdown table kpi prints and the scorecard carries
 kpi_table() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson days "$BENCH_QUEUE_DAYS" '"| KPI | 7d | 28d | threshold | status |", "|---|---|---|---|---|",
     (to_entries[] | .value as $v
      | "| \(.key)\(if $v.now then " (now)" else "" end) | \($v["7d"] // "-")\(if $v.short_days != null and $v["7d"] != null then " (\($v.short_days)d of \($days))" else "" end) | \($v["28d"] // "-") | \(if $v.bound then "\($v.bound) \($v.threshold)" else "-" end) | \($v.status) |")' <<<"$1"
@@ -197,6 +199,7 @@ queue_stats() {
 
 # queue_line < stats: the window in one line (the briefing prints it as is)
 queue_line() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson days "$BENCH_QUEUE_DAYS" '
     def m($v): if $v == null then "-" elif $v >= 120 then "\($v / 60 | floor)h" else "\($v)m" end;
     ([.done[]] | add // 0) as $n
@@ -232,11 +235,13 @@ cmd_requests() {
   fi
   items=$(bench_read $BENCH_ITEMS_CMD) || { say "the agent queue is unreadable"; return 1; }
   # Done items go back to the oldest live chain as well as to T: an earlier phase holds its report.
+  # bounded: a number (epoch seconds, count or limit), not a collection
   first=$(jq -rs --argjson s "$since" '[$s] + [.[] | select(.priority == "urgent" and .after != null) | .queued | fromdateiso8601] | min' <<<"$items")
   done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
   [ -r "$STATE_FILE" ] && sessions=$(jq -c '.sessions // []' "$STATE_FILE")
   etas=$(live_now | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
     | {key: .target, value: (if .finished then "finished" else eta_cell end)}) | from_entries')
+  # bounded: a number (epoch seconds, count or limit), not a collection
   out=$(printf '%s\n%s\n' "$items" "$done_items" | jq -cs --argjson since "$since" \
     --slurpfile sessions <(printf '%s\n' "$sessions") --slurpfile etas <(printf '%s\n' "$etas") "$REQUESTS_JQ") || return 1
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; else jq -r "$JQ_LIB$REQUESTS_TEXT_JQ" <<<"$out"; fi
@@ -989,6 +994,7 @@ cmd_inflow() {
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$BENCH_READ_CACHE/inflow.board" && [ -s "$BENCH_READ_CACHE/inflow.board" ] \
     || { say "inflow: the board feed cannot be read"; return 1; }
   inflow_events "$project" > "$BENCH_READ_CACHE/inflow.events" || { say "inflow: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -rn --arg p "$project" --argjson days "$days" --argjson t "$(now)" --arg json "$json" \
     --slurpfile e "$BENCH_READ_CACHE/inflow.events" --slurpfile f "$BENCH_READ_CACHE/inflow.board" "$JQ_LIB"'
     def day: .[0:10];
@@ -1091,7 +1097,9 @@ cmd_churn() {
            admitted: (if $ch.cap_known then ($r.admitted // 0) else null end), refused: (if $ch.cap_known then ($r.refused // 0) else null end)})') || return 1
   if [ "$check" = 1 ]; then
     # nothing when it holds, the days that tripped it when it does; fewer complete days than CHURN_RUN_DAYS is no trip
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -e --argjson k "$CHURN_RUN_DAYS" '[.[] | select(.complete)] | .[-$k:] | (length < $k or any(.filed <= .closed))' <<<"$rows" >/dev/null && return 0
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -r --argjson k "$CHURN_RUN_DAYS" '[.[] | select(.complete)] | .[-$k:][] | "churn \(.date): filed \(.filed), closed \(.closed)"' <<<"$rows"
     echo "churn: filed exceeded closed $CHURN_RUN_DAYS days running"
     return 1
@@ -1111,6 +1119,7 @@ cmd_startup() {
   local lim='{}' json
   case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench startup [--json|--check]"; return 2 ;; esac
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+  # bounded: a number (epoch seconds, count or limit), not a collection
   json=$(jq -nc --argjson t "$(now)" --argjson lim "$lim" --slurpfile r <(startup_rows) "$JQ_LIB$STARTUP_JQ"'
     def p50(f): map(f | numbers) | median | if . == null then null else round end;
     def p50by(s): [s] | group_by(.key) | map({key: .[0].key, value: p50(.value)}) | from_entries;

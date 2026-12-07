@@ -84,6 +84,7 @@ lock_miss() {
         printf 'proc\t%s\t%s\t%s\n' "$f" "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" | cut -c1-300)"
       done
     done
+  # bounded: a number (epoch seconds, count or limit), not a collection
   } 2>/dev/null | jq -Rnc --arg ts "$(date -u -Is)" --arg mode "$([ "${2-}" = -s ] && echo shared || echo exclusive)" \
     --arg stage "$1" --argjson wait "$LOCK_WAIT" --arg cmd "$(tr '\0' ' ' < /proc/$$/cmdline | cut -c1-300)" \
     --arg caller "$(tr '\0' ' ' < /proc/$PPID/cmdline | cut -c1-300)" \

@@ -47,6 +47,7 @@ spend_by_session() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   local rows='(.by_session // []) | map({key: .sid, value: .usd}) | from_entries'
   if [ "$BENCH_WINDOW_H" = 24 ]; then
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -ce --argjson oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" "select((.as_of_epoch // 0) >= \$oldest) | $rows" \
       "$BENCH_FLEET_COST_FILE" 2>/dev/null
   else
@@ -217,6 +218,7 @@ forecast_section() {
     echo "- ? the forecast could not be made (fleet-bench forecast)"
   fi
   [ -s "$FORECASTS" ] || return 0
+  # bounded: a number (epoch seconds, count or limit), not a collection
   label=$(jq -rs --argjson t "$t" 'map(select(.made_epoch <= $t - 3600 and .made_epoch >= $t - 172800)) | last | .label // empty' "$FORECASTS")
   [ -n "$label" ] || return 0
   echo
@@ -260,6 +262,7 @@ epics_section() {
     echo "- ? the epics could not be read (fleet-bench epics)"
     return 0
   fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson t "$t" --argjson win "$BENCH_WINDOW_H" "$JQ_LIB"'
     (.projects | map(select(.accuracy.scored > 0 or ([.epics[] | select(.baseline != null)] | length) > 0))) as $ps
     | if ($ps | length) == 0 then "- no epic has a frozen ETA yet" else
@@ -350,6 +353,7 @@ bottleneck_check_stalled() {
   [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
   since=$((t - BENCH_WINDOW_H * 3600)); span="over the last ${BENCH_WINDOW_H}h"
   if [ "$FIX_SINCE" -gt "$since" ]; then since=$FIX_SINCE; span="since the fix at $(date -d "@$since" '+%F %H:%M')"; fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   out=$(bottleneck_data "$t" sessions "$since" | jq -r --argjson max "$max" --arg span "$span" "$JQ_LIB"'
     .rows[] | select(.key == "stalled") | select(.h > $max)
     | "\(.h * 100 | round / 100) session-hours stalled \($span), past \($max): \(.detail)"') || { say "bottleneck --check stalled: its source cannot be read"; return 2; }
@@ -365,6 +369,7 @@ bottleneck_check_pools() {
   max=$(bottleneck_bound pool_wait_hours_max) || { say "bottleneck --check pools: no pool_wait_hours_max in $KPI_THRESHOLDS"; return 2; }
   data=$(bottleneck_data "$t" pools) || { say "bottleneck --check pools: its source cannot be read"; return 2; }
   jq -e 'all(.rows[]; .h != null)' <<<"$data" >/dev/null || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   out=$(jq -r --argjson max "$max" "$JQ_LIB"'
     [.rows[] | select(.h > $max)] | sort_by(-.h)
     | if length == 0 then empty else
@@ -489,6 +494,7 @@ wakes_lines() {
   local w win="${BENCH_WINDOW_H}h"
   w=$($BENCH_WAKES_CMD --since "$win" --json 2>/dev/null) && jq -e .all <<<"$w" >/dev/null 2>&1 \
     || { echo "- calls per passing wake ($win): ? (\`agent-usage wakes\` unreadable)"; echo "- calls per wake, all ($win): ?"; return 0; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson target "$WAKE_CALLS_TARGET" --arg win "$win" '
     (.rows | map(select(.trigger == "background-task" and .verdict == "pass")) | first) as $p
     | (if $p == null then "- calls per passing wake (\($win)): - (no passing background-task wake)"

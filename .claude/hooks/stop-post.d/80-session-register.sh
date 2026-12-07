@@ -147,6 +147,7 @@ if [ -f "$REG" ]; then
     | $raw' "$REG" >> "$TMP" 2>/dev/null || { rm -f "$TMP"; exit 0; }
 fi
 
+# bounded: a number (epoch seconds, count or limit), not a collection
 jq -nc \
   --arg sid "$SID" \
   --arg project "$PROJECT_NAME" \

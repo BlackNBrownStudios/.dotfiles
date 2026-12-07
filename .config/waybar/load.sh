@@ -74,6 +74,7 @@ json="$(prom_q "{__name__=~\"cc:host_(load1|cores|cpu_busy_ratio|mem_used_ratio|
 # folds idle by CPU busy, which tops out at 1 and so never reaches the hot ratio; none sorts last.
 # host|load/cores|cpu|mem|temp|load level|temp hot|self|hot|idle, cells ready to print.
 # Not tab-separated: tab is IFS whitespace, so `read` would collapse an empty field.
+# bounded: a number (epoch seconds, count or limit), not a collection
 mapfile -t rows < <(jq -r --arg self "${CC_SELF:-}" --argjson ht "$HOT_TEMP" --argjson hr "$HOT_RATIO" --argjson ir "$IDLE_RATIO" '
   def f1: (. * 10 | round) as $n | "\($n / 10 | floor).\($n % 10)";
   def pct: if . == null then "-" else "\(. * 100 | round)%" end;

@@ -48,6 +48,7 @@ raw="$(timeout "$HUB_TIMEOUT" "$HUB" ci --json 2>"$err")" || {
 }
 jq -e '.glance' <<< "$raw" >/dev/null 2>&1 || prom_down "hub ci: no glance in its output"
 
+# bounded: a number (epoch seconds, count or limit), not a collection
 jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM" --arg lc "$(label_colour)" --argjson hot "$HOT_RATIO" '
   def esc: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
   def paint($c): "<span color='"'"'\($c)'"'"'>\(.)</span>";

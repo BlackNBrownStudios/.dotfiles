@@ -17,6 +17,7 @@ acct() {
   for spec in "$@"; do
     IFS=: read -r name reasons dir why <<<"$spec"
     rank=$((rank + 1))
+    # bounded: a test fixture, a handful of rows built by the test
     rows=$(jq -c --arg n "$name" --arg r "$reasons" --arg d "$dir" --arg w "$why" --argjson k "$rank" '
       ($r | split(",") | map(select(. != "ok"))) as $no
       | {pace: "1 point over its weekly pace", reserve: "90% of its week used, inside the last 15% kept for the human",
@@ -64,6 +65,7 @@ srcs() {
   local spec name reasons rank rows='[]'
   for spec in "$@"; do
     IFS=: read -r name reasons rank <<<"$spec"
+    # bounded: a test fixture, a handful of rows built by the test
     rows=$(jq -c --arg n "$name" --arg r "$reasons" --argjson k "$rank" '. + [{name: $n, kind: "x", state: "ok", rank: $k, live: 0,
       room: {ok: ($r == "ok"), reason: $r, reasons: (if $r == "ok" then [] else [$r] end),
              why: (if $r == "ok" then "it has room" else "inside its \($r)" end)}}]' <<<"$rows")
@@ -168,6 +170,7 @@ setup() {
 # `game` project class). A case that never calls it has no mix, so no floor.
 class_floors() {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson r "$1" --argjson c "$2" --argjson g "${3:-null}" '{on: true, window_days: 7, classes: [
     {name: "requested", share: 60, tags: ["requested"], min_live: $r},
     {name: "cleanup", share: 10, tags: ["cleanup"], min_live: $c},
@@ -414,6 +417,7 @@ sheet_answer() { sed -i "s/^status: .*/status: answered/; \$a answer: $2\nanswer
 # board_row <project> <lane> <id> <tags json> <details json> [rank] -- that fixture row as `notes board
 # --json` gives it (its raw line from rows.<project>.<lane>), with tags, details and its feed rank (null by default)
 board_row() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --arg p "$1" --arg l "$2" --arg i "$3" --argjson t "$4" --argjson d "$5" --argjson r "${6:-null}" \
     --arg raw "$(awk -F'\t' -v k="$3" '$1 == k { print $2; exit }' "$NOTES_FIXTURE/rows.$1.$2")" \
     '{profile: "bnb", project: $p, lane: $l, id: $i, state: "open", tags: $t, details: $d, raw: $raw, text: $raw, rank: $r}' \
@@ -445,6 +449,7 @@ line_of() {
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
 verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --arg p "$1" --arg l "$2" --arg k "$3" --arg v "$4" --arg s "${5:-S}" --argjson t "${6:-1}" \
     --arg sig "$(policy_sig)" --arg line "$(line_of "$1" "$2" "$3")" --arg a "${7-$3}" \
     '{project: $p, lane: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
@@ -488,6 +493,7 @@ board_workers() {
 }
 
 # c_area <key> <feed rank>: a candidate on project game
+# bounded: a test fixture, a handful of rows built by the test
 c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", lane: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
 
 # kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
@@ -539,6 +545,7 @@ red_held_machine() {
 }
 
 # finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now
+# bounded: a test fixture, a handful of rows built by the test
 finding() { jq -cn --arg r "$1" --arg s "$2" --argjson repos "${3:-null}" --arg b "${4:-}" --argjson e "$(date +%s)" '{rule: $r, scope: $s, repos: $repos, epoch: $e} + (if $b == "" then {} else {bind: $b} end)'; }
 # findings <row>... -- fleet-bench reports exactly those rows
 findings() { printf '%s\n' "$@" > "$SANDBOX/findings.out"; stub fleet-bench "cat '$SANDBOX/findings.out'"; }
@@ -572,6 +579,7 @@ held_game_app_row() {
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the pace target never counts.
 fleet_state() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --argjson n "$1" --argjson at "$(( $(date +%s) - ${2:-0} * 60 ))" \
     '{generated_epoch: $at, vocab: {finished: ["DONE", "LANDED"]},
       sessions: ([range($n) | {target: "hub/s:\(.)", bucket: "WORKING"}]
@@ -583,6 +591,7 @@ fleet_state() {
 # background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
 line_state() {
   fleet_state "$1"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -c --argjson q "$2" --arg p "$3" '.sessions += [range($q) | {target: "lab/q:\(.)", bucket: "WORKING", project: $p, open_job: "queue"}]' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
@@ -639,6 +648,7 @@ ledger() {
 approved_plan() {
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
   printf '# Plan\n\n## Phases\n\n%b\n' "${3:-- [x] one\n- [ ] two\n- [ ] three}" > "$SANDBOX/$1.md"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -nc --arg p "$SANDBOX/$1.md" --arg s "$2" --argjson e "$(date +%s)" \
     '{epoch: $e, plan: $p, project: "game", session: $s, cwd: "/x"}' >> "$PLAN_LEDGER"
 }
@@ -666,6 +676,7 @@ pr_lane_ready() {
 # row's text: a dispatch, the tier-3 gate's to take, or with fits false an unclear skip
 pr_lane_verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --arg p "${5:-agent-runtime}" --arg k "$1" --arg a "${2-$1}" --argjson fits "${3:-true}" --arg s "${4:-S}" --arg sig "$(policy_sig)" \
     --arg line "$(line_of "${5:-agent-runtime}" agent "$1")" \
     '{project: $p, lane: "agent", key: $k, verdict: (if $fits then "dispatch" else "skip" end), size: $s, tier: 3, area: $a,
@@ -768,6 +779,7 @@ codex_end_item() {
   CODEX_SESSIONS="$HOME/.codex/sessions"; CODEX_ROLLOUT_JQ="$HOME/.local/lib/codex-rollout.jq"
   jq -n '{harnesses: {codex: {source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --argjson e "$2" --arg first "$(date -u -d @1794200000 +%FT%T.000Z)" --arg last "$(date -u -d "@$((1794200000 + ${3:-60}))" +%FT%T.000Z)" \
     '{timestamp: $first, type: "event_msg", payload: {type: "task_started"}},
      {timestamp: $last, type: "event_msg", payload: {type: "token_count"}},
@@ -921,6 +933,7 @@ harness_ready() {
   game_ready
   printf 'sk-test\n' > "$SANDBOX/eval.key"
   printf 'sk-paid\n' > "$SANDBOX/paid.key"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson tui "$READY_TUI" --argjson none "$READY_NONE" --arg k "$SANDBOX/eval.key" --arg c "$SANDBOX/eval.json" --arg gk "$SANDBOX/paid.key" --arg gc "$SANDBOX/eval-paid.json" '{
     gateway: {url: "https://gw.test", key_file: $k},
     capabilities: {code_review: {why: "the red-fix gate needs /code-review"}, lane_sandbox: {mode: "lane-sandbox", why: "no launcher applies a lane profile"},

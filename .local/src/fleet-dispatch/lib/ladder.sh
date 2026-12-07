@@ -100,6 +100,7 @@ cmd_provider_holds() {
 provider_hold_scan() {
   local win now it slug src agent end ended hold file sessions reason key
   local -A seen=() keep=()
+  # bounded: a number (epoch seconds, count or limit), not a collection
   win=$(jq -r --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '[.harnesses[] | select(.source != null) | .provider_hold_min // $d] | max // empty' "$HARNESSES" 2>/dev/null) || return 0
   [[ "$win" =~ ^[0-9]+$ ]] || return 0
   now=$(date +%s)
@@ -120,6 +121,7 @@ provider_hold_scan() {
     if [ "$reason" != - ]; then end=$reason; else end=$(item_end "$it"); fi
     [ -n "$end" ] || continue   # unread: asked again next pass
     hold=0
+    # bounded: a number (epoch seconds, count or limit), not a collection
     [ "$end" != provider ] || hold=$(( ended + $(jq -r --arg h "$agent" --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '.harnesses[$h].provider_hold_min // $d' "$HARNESSES") * 60 ))
     keep[$key]="$src	$hold"
     [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
@@ -582,6 +584,7 @@ item_end() {
     claude) item_claude_end "$1" ;;
     codex)
       read -r _ f < <(item_rollout "$1") && [ -n "$f" ] || return 0
+      # bounded: a number (epoch seconds, count or limit), not a collection
       jq -rs --argjson timeout_s "${t:-0}" -f "$CODEX_ROLLOUT_JQ" "$f" 2>/dev/null ;;
   esac
 }

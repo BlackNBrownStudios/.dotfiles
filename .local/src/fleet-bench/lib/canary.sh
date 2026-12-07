@@ -214,6 +214,7 @@ canary_score() {
     { say "canary score: could not record $run in $CANARY"; return 1; }
   printf 'canary %s: %s (exit %s), log %s\n' "$id" "$verdict" "$rc" "$log"
   [ "$control" != true ] || [ "$pass" != false ] ||
+    # bounded: a number (epoch seconds, count or limit), not a collection
     say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then

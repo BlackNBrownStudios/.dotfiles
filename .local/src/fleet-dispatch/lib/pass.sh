@@ -85,6 +85,7 @@ pass_record() {
     *) gate=${PASS_GATE:-$(pass_gate "$2")} ;;
   esac
   mkdir -p "$dir" 2>/dev/null &&
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" \
       '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
   PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
@@ -272,6 +273,7 @@ beside_shut() {
 fresh_starts() {
   local since fresh
   since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
+  # bounded: a number (epoch seconds, count or limit), not a collection
   fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
     '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))

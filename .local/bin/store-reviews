@@ -100,6 +100,7 @@ steam() {
       *) row "$a" "$(http_why "$code" "$f")"; return ;;
     esac
     # Only the first page carries the lifetime summary.
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -e --argjson n "$n" '.success == 1 and ($n > 1 or (.query_summary.total_reviews | type == "number"))' "$f" >/dev/null 2>&1 \
       || { row "$a" "review answer has no query_summary"; return; }
     cur="$(jq -r --argjson since "$SINCE" --argjson per "$STEAM_PAGE" \
@@ -174,6 +175,7 @@ for s in steam play app_store; do
 done
 wait
 
+# bounded: a number (epoch seconds, count or limit), not a collection
 doc="$(cat "$TMP"/row.* 2>/dev/null | jq -sc --argjson now "$NOW" --argjson w "$WINDOW_DAYS" \
   '{generated_epoch: $now, window_days: $w, apps: sort_by(.project, .store)}')"
 

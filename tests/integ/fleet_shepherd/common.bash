@@ -83,12 +83,14 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 
 # doc <sessions-json> [main-json]: with the vocab fleet-sessions writes, whose `finished` the shepherd reads
 doc() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson s "$1" --argjson m "${2:-[]}" \
     '{schema:1, vocab:{buckets:["NEEDS","STALLED","DONE","LANDED","CHAT","WORKING","PARKED"], finished:["DONE","LANDED"],
       in_progress:["WORKING","NEEDS","STALLED"]}, sessions:$s, main:$m}' > "$FLEET_STATE_FILE"
 }
 
 row() { # target bucket nudged escalated [labels-json] [close verdict: default now for DONE, else keep]
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --arg t "$1" --arg b "$2" --argjson n "$3" --argjson e "$4" --argjson l "${5:-[]}" --arg v "${6:-}" \
     '{target:$t, bucket:$b, nudged:$n, escalated:$e, labels:$l, session_id:$t, fact:"f-\($t)", reason:"r-\($t)",
       close:{verdict:(if $v != "" then $v elif $b == "DONE" then "now" else "keep" end), why:"w"}}'
@@ -107,6 +109,7 @@ starts() { grep -cE 'new-window|respawn-pane' "$HOME/tmux.calls"; }
 # live <id> <status> [tmux field]: claude's session file for the pass, on a live pid (this test's).
 live() {
   mkdir -p "$HOME/.claude/sessions"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
 }
 
@@ -129,9 +132,11 @@ used() {
 ago() { echo $(( $(date +%s) - $1 * 60 )); }
 
 # chat <target> <nudged> <escalated> <idle_min> [age_min] [verdict]: a CHAT row, quiet for the lesser of the two, its close verdict keep unless named
+# bounded: a test fixture, a handful of rows built by the test
 chat() { row "$1" CHAT "$2" "$3" '[]' "${6:-keep}" | jq -c --argjson i "$4" --argjson a "${5:-5000}" '. + {idle_min:$i, age_min:$a}'; }
 
 # crow <sid> <bucket> <verdict> [extra json]: a session row close_sample reads, in pane %<sid> of server lab
+# bounded: a test fixture, a handful of rows built by the test
 crow() { jq -c -n --arg s "$1" --arg b "$2" --arg v "$3" --argjson x "${4:-{\}}" \
   '{session_id:$s, target:"lab/\($s):1", pane:"%\($s)", bucket:$b, nudged:false, escalated:false, labels:[],
     own_asks:0, fact:"\($b) f-\($s)", reason:"r-\($s)", close:{verdict:$v, why:"w"}} + $x'; }
@@ -150,11 +155,13 @@ prow() { jq -n --arg t "$1" --arg d "${2:-}" '{target:$t, bucket:"PARKED", nudge
 # activity the reason's first word, unless given) and its `fleet-bench eta --json` row
 phase() {
   local d="${5:-1/4}"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --arg s "$1" --arg r "$2" --arg b "${6:-WORKING}" --arg a "${7:-${2%% *}}" \
     --arg pr "${8:-}" --argjson w "${9:-$4}" \
     '{target:"t-\($s)", session_id:$s, bucket:$b, reason:$r, activity:$a, nudged:false,
     escalated:false, labels:[], next_phase:"P2 the thing", fact:"f", idle_min:0, active_min:$w,
     phases:[{state:"open", name:"P2 the held item"}], phase_runner:(if $pr == "" then null else $pr end)}' >> "$HOME/rows"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --arg s "$1" --argjson m "$3" --argjson a "$4" --argjson d "${d%/*}" --argjson n "${d#*/}" \
     '{target:"t-\($s)", session_id:$s, phases_done:$d, phases_total:$n, finished:false, phase_min:$m,
       phase_since_epoch:(now - $a * 60 - 30 | floor), phase_active_base:0, basis:"b"}' >> "$HOME/eta"
@@ -173,12 +180,14 @@ phases_doc() { doc "$(jq -s . "$HOME/rows")"; verdicts; }
 
 # idle <target> <pane> <idle_min> [escalated]: a row limit_due reads
 idle_row() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --arg t "$1" --arg p "$2" --argjson i "$3" --argjson e "${4:-false}" \
     '{target:$t, pane:$p, idle_min:$i, bucket:"WORKING", nudged:false, escalated:$e, labels:[]}'
 }
 
 # acct_row <target> <pane> <activity> <account> [labels-json]: a live session limit_due reads
 acct_row() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --arg t "$1" --arg p "$2" --arg a "$3" --arg c "$4" --argjson l "${5:-[]}" \
     '{target:$t, pane:$p, activity:$a, account:$c, idle_min:0, bucket:"WORKING", nudged:false, escalated:false, labels:$l}'
 }
@@ -187,6 +196,7 @@ acct_row() {
 # or not with those numbers beside it, alt with room and the pick (noroom: none either, no pick). limit_due reads the verdict,
 # so a number that disagrees with it moves nothing.
 accts() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -cn --argjson c "$1" --argjson w "$2" --argjson f "$3" --argjson ok "$([ "${4:-}" = noroom ] && echo false || echo true)" \
     --arg alt "$HOME/.claude-acct2" '
     {pick: (if $ok then "alt" else null end), why: (if $ok then null else "no account has room" end),

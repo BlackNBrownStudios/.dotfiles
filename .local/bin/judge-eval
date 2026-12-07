@@ -668,6 +668,7 @@ promote() {
   out="$(promote_json "$any")" || { say "could not read the sources or a bar"; return 1; }
   if [ "$ask" = 1 ]; then
     # The cells already asked: a promotion ask pending, or answered or closed inside the quiet window.
+    # bounded: a number (epoch seconds, count or limit), not a collection
     asked="$(judge_ask_docs "$ASKS_ROOT" | jq -r --argjson since "$(( $(date +%s) - PROMOTE_QUIET_DAYS * 86400 ))" "$JQ_EPOCH"'
       select((.task // "") | startswith("promote ask-judge cell "))
       | select(.status == "pending" or (([.answered_at, .closed_at] | map(epoch) | max) // 0) >= $since)

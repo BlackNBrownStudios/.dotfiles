@@ -428,6 +428,7 @@ if [ "$MODE" = overrides ]; then
              for s in "${!STATE[@]}"; do [ "${STATE[$s]}" = name-only ] && echo "$s"; done; } | sort -u)
   if [ "$DOCS_JSON" = 1 ]; then
     # Skill names are directory names with no spaces, so each list travels as one string.
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -cS --argjson d "$TOGGLE_DAYS" --argjson m "$TOGGLE_MAX" --arg h "${hide[*]}" --arg r "${restore[*]}" '
       ($h | split(" ") - [""]) as $h | ($r | split(" ") - [""]) as $r
       | {days: $d, max: $m, hide: $h, restore: $r, skillOverrides: (reduce $h[] as $s (del(.[$r[]]); .[$s] = "name-only"))}' <<<"$cur"

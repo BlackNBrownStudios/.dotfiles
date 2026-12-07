@@ -312,6 +312,7 @@ fleet_panel_publish() {
   local f ttl="$1"; f=$(fleet_panel_file)
   shift
   mkdir -p "${f%/*}" || return 1
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cs --argjson ttl "$ttl" '{at: (now | floor), ttl: $ttl, rows: map(if type == "object" then del(.wait) else . end), silent: $ARGS.positional}' --args "$@" > "$f.tmp.$$" &&
     mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; return 1; }
 }

@@ -898,6 +898,7 @@ refresh_snapshot() {
   local out="$STATE_DIR/.state.$$"
   # Files, never --argjson: the snapshot passed 128 KB on 2026-11-11, the kernel's cap on one
   # argument (MAX_ARG_STRLEN), and every refresh died with "Argument list too long".
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -n --slurpfile rows "$tmp/rows" --slurpfile releases "$tmp/rel" --slurpfile prev "$tmp/prev" --arg only "$only" --argjson now "$(now_epoch)" '
     $rows[0] as $rows | $releases[0] as $releases | $prev[0] as $prev
     | ($only | split(" ") | map(select(. != ""))) as $o
@@ -958,6 +959,7 @@ cmd_show() {
     jq --arg p "$proj" 'if $p == "" then . else .rows |= map(select(.project == $p)) end' "$STATE"
     return
   fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --argjson now "$(now_epoch)" '"refreshed \(.generated_at) (\((($now - .generated_epoch) / 60) | floor)m ago)"' "$STATE"
   jq -r --arg p "$proj" --argjson rank "$RANK" '
     # A blank says why: a pin nothing recorded yet, a live side nothing probes, a read that failed.

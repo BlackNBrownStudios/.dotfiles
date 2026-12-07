@@ -219,6 +219,7 @@ if store_tokens play "$RBW_PLAY" "$GCS_SCOPE" asc "$RBW_ASC"; then
 else
   sources="$(failed "App Store" proceeds "$STORE_WHY"; failed "Google Play" charged "$STORE_WHY"; failed Steam net "$STORE_WHY")"
 fi
+# bounded: a number (epoch seconds, count or limit), not a collection
 doc="$(jq -sc --arg d "$DAY" --argjson now "$(now_epoch)" '{date: $d, generated_epoch: $now, sources: .}' <<<"$sources")"
 
 # prom_lines <doc> <apps>: per product and store what its apps made on the day, in each currency

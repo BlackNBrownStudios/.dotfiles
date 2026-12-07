@@ -64,6 +64,7 @@ read -r turns compactions < <(jq -nrR 'reduce (inputs | fromjson? | select(.isSi
 
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
 max="${AGENT_HANDOFF_MAX:-}"; [[ "$max" =~ ^[0-9]+$ ]] || max=$(settings_get hook.long-session-handoff.MAX); [[ "$max" =~ ^[0-9]+$ ]] || exit 0
+# bounded: a number (epoch seconds, count or limit), not a collection
 jq -e --arg s "$sid" --argjson max "$max" '.state == "running"
   and ((.sessions // "") | split(" ") | index($s) != null)
   and (((.handoffs // "0") | tonumber? // 0) < $max)' <<<"$show" >/dev/null || { : >"$mark.told"; exit 0; }

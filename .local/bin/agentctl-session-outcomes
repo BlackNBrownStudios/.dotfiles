@@ -124,6 +124,7 @@ SO_ASKS="$(ask_root)" || exit 2  # the ask judge's verdicts
 # queue_index reads from: a session's item can close days before it ends, and a re-observation
 # (final, rework) comes weeks after. Unreadable: nothing, so the queue reads its default.
 queue_since() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -rs --argjson now "$NOW" '(map(.updated | numbers) | min // $now) - 7 * 86400 | strftime("%Y-%m-%d")' "$1" 2>/dev/null
 }
 
@@ -815,6 +816,7 @@ lf_push() {
   mark=""
   [ "$all" = --all ] || mark="$(cat "$mark_file" 2>/dev/null)"
   since=$((NOW - LF_TTL_DAYS * 86400))
+  # bounded: a number (epoch seconds, count or limit), not a collection
   so_latest "$OUT" | jq -c --arg m "$mark" --argjson since "$since" \
     'select(.observed > $m and .updated_epoch >= $since)' > "$work/lf.rows" || {
     echo "$NAME: langfuse: could not read $OUT" >&2
@@ -959,6 +961,7 @@ cmd_ran() {
     esac
   done
   [[ $days =~ ^[0-9]+$ && $top =~ ^[0-9]+$ ]] || { echo "$NAME ran: --days and -n take a number" >&2; return 2; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   so_latest "$OUT" | jq -rn --argjson now "$NOW" --argjson days "$days" --argjson top "$top" '
     [inputs
      | select(.runner != true and .updated_epoch >= $now - $days * 86400)
@@ -990,6 +993,7 @@ cmd_ended() {
   trap "rm -rf '$work'" EXIT
   if compgen -G "$SESSIONS/*/sessions.jsonl" >/dev/null; then
     cat "$SESSIONS"/*/sessions.jsonl
+  # bounded: a number (epoch seconds, count or limit), not a collection
   fi | jq -cnR --argjson since "$since" '
     [inputs | fromjson? | select(type == "object" and .session_id and (.updated | type) == "number" and .updated >= $since)]
     | group_by(.session_id) | map(max_by(.updated)) | .[]' > "$work/reg.jsonl" || return 1
@@ -1004,6 +1008,7 @@ cmd_ended() {
     { xargs -r -d '\n' grep -m1 -oH '"entrypoint": *"[^"]*"' 2>/dev/null || :; } |
     awk -F'"entrypoint"' '!seen[$1]++ && $2 ~ /"sdk-cli"/ { sub(/:$/, "", $1); print $1 }' |
     jq -R . | jq -s . > "$work/headless.json" || return 1
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --argjson since "$since" --slurpfile reg "$work/reg.jsonl" --slurpfile latest "$work/latest.jsonl" \
       --slurpfile headless "$work/headless.json" '
     ($latest | map({key: .session_id, value: .}) | from_entries) as $o
@@ -1103,6 +1108,7 @@ lesson_window() {
   local rows="$1" sig="$2" proj="$3" from="$4" to="$5" tr hits=0 list=()
   while IFS= read -r tr; do
     [ -f "$tr" ] && list+=("$tr")
+  # bounded: a number (epoch seconds, count or limit), not a collection
   done < <(jq -r --arg p "$proj" --argjson f "$from" --argjson t "$to" '
     select(.project == $p and .updated >= $f and .updated < $t) | .transcript // empty' "$rows")
   if [ "${#list[@]}" -gt 0 ]; then
@@ -1131,9 +1137,11 @@ lessons_refresh() {
       if [ "$w" = before ]; then from=$((day0 - days * 86400)) to=$day0
       else from=$((day0 + 86400)) to=$((day0 + 86400 + days * 86400)); fi
       [ "$NOW" -ge $((to + LESSON_LAG_DAYS * 86400)) ] || continue
+      # bounded: a number (epoch seconds, count or limit), not a collection
       jq -e --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" \
         'select(.sig == $s and .since == $d and .days == $n and .window == $w)' "$cache" >/dev/null 2>&1 && continue
       r=$(lesson_window "$rows" "$sig" "$proj" "$from" "$to") &&
+        # bounded: a number (epoch seconds, count or limit), not a collection
         jq -c --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" --arg p "$proj" --argjson at "$NOW" \
           '{sig: $s, since: $d, project: $p, days: $n, window: $w} + . + {at: $at}' <<<"$r" >> "$cache" ||
         { rm -f "$rows"; return 1; }

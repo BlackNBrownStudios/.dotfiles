@@ -45,6 +45,7 @@ STUB
 store_asc_key() {
   local extra="${2:-}"
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$SANDBOX/asc.pem" 2>/dev/null
+  # bounded: a test fixture, a handful of rows built by the test
   jq -nc --arg p "$(base64 -w0 < "$SANDBOX/asc.pem")" --argjson x "${extra:-{\}}" \
     '{key_id: "KID1", issuer_id: "ISS1", p8: $p} + $x' > "$SANDBOX/rbw/$1"
 }
@@ -54,6 +55,7 @@ store_asc_key() {
 store_play_key() {
   local extra="${2:-}"
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$SANDBOX/play.pem" 2>/dev/null
+  # bounded: a test fixture, a handful of rows built by the test
   jq -nc --rawfile k "$SANDBOX/play.pem" --argjson x "${extra:-{\}}" \
     '{client_email: "reader@acme.iam", private_key: $k} + $x' > "$SANDBOX/rbw/$1"
 }

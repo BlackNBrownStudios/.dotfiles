@@ -356,6 +356,7 @@ chip_run() {
 STREAM_RESTART_DEFAULT=5
 chip_stream() {
     local id="$1" conf="$2" wait_s pid rc
+    # bounded: a number (epoch seconds, count or limit), not a collection
     wait_s="$(jq -r --argjson d "$STREAM_RESTART_DEFAULT" '."restart-interval" // $d' <<<"$conf")"
     trap 'kill_tree $$; exit 0' TERM INT HUP
     while :; do

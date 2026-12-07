@@ -9,6 +9,7 @@
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
+  # bounded: a number (epoch seconds, count or limit), not a collection
   $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
@@ -24,6 +25,7 @@ new_estimates() {
   local t="$1" est="$ESTIMATES" sc="$SCORES"
   [ -s "$est" ] || est=/dev/null
   [ -s "$sc" ] || sc=/dev/null
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --argjson t "$t" --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" \
      "${CAL_ARGS[@]}" --slurpfile p <(progress_cat) --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
     ($p | group_by(.session_id) | map({key: .[0].session_id,

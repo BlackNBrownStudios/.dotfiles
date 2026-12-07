@@ -117,6 +117,7 @@ share_state() {
   [ -n "${DISPATCH_PROJECT_SHARE// }" ] || return 0
   s=$({ agent-queue list --json --state done --since "$(( (DISPATCH_PROJECT_SHARE_H + 23) / 24 ))d" &&
     agent-queue list --json --state active; } 2>/dev/null |
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -sc --argjson cut "$(( $(date +%s) - DISPATCH_PROJECT_SHARE_H * 3600 ))" --arg t "$DISPATCH_PROJECT_SHARE" "$SHARE_JQ"'
       [$t | splits("\\s+") | select(. != "") | split(":") | {key: .[0], value: (.[1] | tonumber)} | select(.value > 0)] as $caps
       | [.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $cut)] as $st
@@ -552,11 +553,13 @@ acct_room() {
     ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
   if floor_open || red_floor_open || human_floor_open || short_floor_open || chain_floor_open; then lift=true; fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   pick=$(jq -r --argjson lift "$lift" '[(.pick as $p | .accounts[] | select(.name == $p) | "0 \(.dir)"),
       (select($lift) | .accounts | sort_by(.rank)[] | select(.room.reasons == ["pace"]) | "1 \(.dir)")]
     | first // empty' <<<"$ACCT_ROWS")
   if [ -n "$pick" ]; then ACCT_PAST_PACE=${pick%% *} ACCT_DIR=${pick#* }; return 0; fi
   # With a floor open and an account past its pace, say why the floor did not lift it.
+  # bounded: a number (epoch seconds, count or limit), not a collection
   IFS=$'\x1f' read -r unread ACCT_WHY < <(jq -r --argjson lift "$lift" '
     [any(.accounts[]; .state == "unread"),
        (.why // "claude-acct gave no reason")

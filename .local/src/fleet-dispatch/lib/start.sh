@@ -343,6 +343,7 @@ start_log_lane() {
   # A trainee or direct run logs under lane trainee (one record per pair, which model-lane score and
   # its send-back read), with the class of the verdict that routed it when one did.
   elif [ -n "$5" ]; then
+    # bounded: a number (epoch seconds, count or limit), not a collection
     lane_log "$item" "$(item_headline "$it")" "$(jq -cn --argjson v "${verdict:-null}" --arg m "$model" '($v // {}) + {lane: "trainee", by: "rule", model: $m}')" "$model" "$harness"
   # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
   elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"

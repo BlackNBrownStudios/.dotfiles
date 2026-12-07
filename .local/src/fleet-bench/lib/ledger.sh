@@ -144,6 +144,7 @@ launches_unlisted() {
 # a field that cannot be read.
 board_reading() {
   bench_profile || { echo '? ?'; return; }
+  # bounded: a number (epoch seconds, count or limit), not a collection
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -er --arg p "$BENCH_PROFILE" --argjson days "$BOARD_SHIP_DAYS" "$JQ_LIB"'
     (.done // []) as $done
     | .rows | if type == "array" then . else error("no rows") end
@@ -240,6 +241,7 @@ ledger_proof() {
 ledger_asks() {
   local rows
   if rows=$(ask_rows 2>/dev/null); then
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -r --argjson d "$ASK_STALE_DAYS" '"asks_pending=\(length)", "asks_stale=\(map(select(.age_h > $d * 24)) | length)"' <<<"$rows"
   else
     echo "asks_pending=?"; echo "asks_stale=?"
@@ -277,6 +279,7 @@ ledger_local() {
     | if $n > 0 then .held / $n * 100 | round / 100 else "?" end' 2>/dev/null || echo '?')"
   # worktrees_held, worktrees_held_over_7d: trees held with nobody in them, and those idle past 7 days, from
   # the newest worktree-gc row; ? with no row, one older than WORKTREE_GC_STALE_H, or one dated in the future
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -nrR --argjson t "$t" --argjson h "$WORKTREE_GC_STALE_H" '
     ([inputs] | last // "" | try fromjson catch null) as $r
     | if ($r | type) == "object" and ($r.epoch | numbers) != null and $r.epoch > $t - $h * 3600 and $r.epoch <= $t + 3600

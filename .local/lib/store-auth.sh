@@ -103,6 +103,7 @@ store_google_token() {
   pem="$(secret_field "$raw" private_key)"
   [ -n "$email" ] && [ -n "$pem" ] || { STORE_WHY="rbw entry $entry is not a service account"; return 1; }
   now="$(now_epoch)"
+  # bounded: a number (epoch seconds, count or limit), not a collection
   claims="$(jq -nc --arg iss "$email" --arg scope "$scope" --argjson now "$now" \
     '{iss: $iss, scope: $scope, aud: "https://oauth2.googleapis.com/token", iat: $now, exp: ($now + 600)}')"
   assertion="$(jwt RS256 '{"alg":"RS256","typ":"JWT"}' "$claims" "$pem")"
@@ -123,6 +124,7 @@ store_asc_jwt() {
   pem="$(secret_field "$raw" p8 | base64 -d 2>/dev/null)"
   [ -n "$kid" ] && [ -n "$iss" ] && [ -n "$pem" ] || { STORE_WHY="rbw entry $entry needs key_id, issuer_id and p8"; return 1; }
   now="$(now_epoch)"
+  # bounded: a number (epoch seconds, count or limit), not a collection
   STORE_TOKEN="$(jwt ES256 "$(jq -nc --arg k "$kid" '{alg: "ES256", kid: $k, typ: "JWT"}')" \
     "$(jq -nc --arg i "$iss" --argjson now "$now" '{iss: $i, iat: $now, exp: ($now + 900), aud: "appstoreconnect-v1"}')" "$pem")"
   [ -n "$STORE_TOKEN" ] || { STORE_WHY="cannot sign with rbw entry $entry"; return 1; }

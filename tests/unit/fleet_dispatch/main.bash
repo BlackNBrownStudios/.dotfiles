@@ -28,6 +28,7 @@ skipv() {
   local ao=true cap=''
   [[ " design needs-person money prod-write compliance personal " != *" $2 "* ]] || { ao=false cap=physical; }
   verdict game agent "$1" skip
+  # bounded: a test fixture, a handful of rows built by the test
   jq -c --arg k "$1" --arg r "$2" --arg why "${3:-r}" --argjson c "${4:-true}" --argjson ao "${SKIPV_AO:-$ao}" --arg cap "${SKIPV_CAP-$cap}" \
     'if .key == $k then .rule = $r | .reason = $why | .clear = $c | .agent_only = $ao | .capability = $cap else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
@@ -95,6 +96,7 @@ picks_order() { DRY=1 JUDGE_RC='' fill_day 4 | grep -oE ': (ap|gm)-[0-9]+ \[' | 
 # minimum; app's reds and cleanup row are in other classes.
 short_game_classes() {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson m "$1" '{on: true, window_days: 7, classes: [
     {name: "bug", share: 15, tags: ["red"]},
     {name: "cleanup", share: 10, tags: ["cleanup"]},

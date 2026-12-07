@@ -55,6 +55,7 @@ progress_newest() {
 
 # progress_since <epoch>: the progress rows from an hour before it on, so a flow from that epoch
 # has the sample before it and the whole history is not slurped.
+# bounded: a number (epoch seconds, count or limit), not a collection
 progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' <(progress_cat "$(($1 - 3600))"); }
 
 # progress_append <rows>: seal the live file past BENCH_PROGRESS_SEAL_BYTES, then append the rows.

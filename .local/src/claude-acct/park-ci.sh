@@ -28,6 +28,7 @@ pr_open() {
     if ((rc != 0)) || [[ -z "$rows" ]]; then
         echo "claude-acct: $verb: cannot tell whether $1 is open: the PR store has no answer for $repo (schedules-sync prs)" >&2; return 1
     fi
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -e --argjson n "$n" --arg r "${repo,,}" 'any(.[]; .number == $n and ((.repo // "" | ascii_downcase) | (. == $r or endswith("/" + $r))))' <<< "$rows" > /dev/null ||
         { echo "claude-acct: $verb: $1 is not open in the PR store (closed, merged, absent, or its repo stale): there is nothing to wait on" >&2; return 1; }
 }

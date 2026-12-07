@@ -556,6 +556,7 @@ unplaced() {
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
     if ! jq -e --arg d "$dir" 'any(.[]; .repos | index($d))' <<<"$roster" >/dev/null; then
       why="no worker clones $dir"
+    # bounded: a number (epoch seconds, count or limit), not a collection
     elif ! jq -e --arg d "$dir" --argjson n "$need" 'any(.[]; (.repos | index($d)) and (.max_live | tonumber? // 0) >= $n)' <<<"$roster" >/dev/null; then
       why="no worker that clones it has a fleet_max_live of $need, the run units a heavy item holds"
     elif lacks=$(unplaced_lacking "$roster" "$dir") && [ -n "$lacks" ]; then

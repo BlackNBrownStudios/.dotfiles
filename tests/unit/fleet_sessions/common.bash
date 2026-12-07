@@ -309,6 +309,7 @@ forgejo_stale_fixture() {
 explain_state() {
   export FLEET_STATE_FILE="$SANDBOX/state.json" TZ=UTC
   STATE_FILE="$FLEET_STATE_FILE"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson e "$(( $(date +%s) - 180 ))" '{generated_epoch: $e, sessions: [{
     target: "lab/s1:1", bucket: "WORKING", session_id: "sid-1", branch: "feat/x", pr: "9", reason: "shell",
     age_min: 1440, idle_min: 12, phases_done: 2, phases_total: 5, next_phase: "Phase 3: board", topic: "the-topic",
@@ -390,6 +391,7 @@ verdict() {
 
 # list_doc <age seconds>: a state document of that age with a NIGHTLY row, a nudged and labelled session, two buckets.
 list_doc() {
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson t "$(( $(date +%s) - $1 ))" '{generated_epoch: $t,
     vocab: {buckets: ["NEEDS", "STALLED", "DONE", "LANDED", "CHAT", "WORKING", "PARKED"]},
     main: [{repo: "dots", reason: "main CI red", fact: "NIGHTLY main CI red", nudged: false}], shared: [],
@@ -443,9 +445,11 @@ fire_line() {   # <ts> <task id>
 # shapes Claude Code writes (probed 2026-11-20 for ar-3598): a tool_result line with its toolUseResult, the
 # assistant tool_use of ScheduleWakeup, the <task-notification> and the TaskStop result that end a Monitor.
 result_line() {   # <ts> <result text> <toolUseResult json>
+  # bounded: a test fixture, a handful of rows built by the test
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
 }
 wakeup_line() {   # <ts> <ScheduleWakeup input json>
+  # bounded: a test fixture, a handful of rows built by the test
   jq -nc --arg ts "$1" --argjson i "$2" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "w", name: "ScheduleWakeup", input: $i}]}}'
 }
 notice_line() {   # <ts> <task id> <status>

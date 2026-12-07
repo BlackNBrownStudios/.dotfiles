@@ -457,6 +457,7 @@ phase_after() {
     [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: is kept, as the markers of $plan do not parse: ${groups##*agent-queue: }" >&2
     return 1
   fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   want="$(jq -r --argjson n "$first" '. as $g
     | [range(length) | select(any($g[.].phases[]; . == $n))] | first
     | if . == null then "?" else . as $i | $g[$i].dep

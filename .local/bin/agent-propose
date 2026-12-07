@@ -122,6 +122,7 @@ cmd_list() {
   done
   case "$status" in open|asked|accepted|rejected|expired|all) ;; *) die "list: no status $status" ;; esac
   local rows
+  # bounded: a number (epoch seconds, count or limit), not a collection
   rows="$(records | jq -cs --arg st "$status" --arg s "$stream" --argjson w "$AP_W" "$AP_STATE$AP_DOES"'
     map(.status = state | select(($st == "all" or .status == $st) and ($s == "" or .stream == $s)) | .does = does)
     | sort_by(.created)')"
@@ -180,6 +181,7 @@ decide() { # <accepted|rejected|expired> [--by who] <id>
   lock
   # One past its window is already expired, but expire by hand may still record its fix (--by pr:N).
   # expire takes an open one only: an asked one waits on the human's answer to its ask.
+  # bounded: a number (epoch seconds, count or limit), not a collection
   if [ "$status" = expired ]; then st="$(jq -r .status "$f")"; else st="$(jq -r --argjson w "$AP_W" "$AP_STATE"'state' "$f")"; fi
   case "$status $st" in "expired open" | "accepted open" | "accepted asked" | "rejected open" | "rejected asked") ;;
     *) die "$id is already $st" ;; esac
@@ -231,7 +233,9 @@ sweep() {
   ts="$(now_utc)"
   cut="$(now_utc "-$AP_KEEP_DAYS days")"
   while IFS= read -r -d '' f; do
+    # bounded: a number (epoch seconds, count or limit), not a collection
     if jq -e --argjson w "$AP_W" "$AP_STATE"'.status == "open" and state == "expired"' "$f" >/dev/null; then
+      # bounded: a number (epoch seconds, count or limit), not a collection
       write "$(jq -r .id "$f")" "$(jq -c --arg t "$ts" --argjson w "$AP_W" \
         '.status = "expired" | .decided_by = "window" | .decided_at = $t
          | .result = "past the \(.stream) window of \($w[.stream]) days"' "$f")"
@@ -283,6 +287,7 @@ case "${1:-}" in
   add)    shift; cmd_add "$@" ;;
   list)   shift; cmd_list "$@" ;;
   show)   f="$(record "${2:-}")" || exit 1; jq . "$f" ;;
+  # bounded: a number (epoch seconds, count or limit), not a collection
   count)  records | jq -s --argjson w "$AP_W" "$AP_STATE"'map(select(state == "open")) | length' ;;
   accept) shift; decide accepted "$@" ;;
   reject) shift; decide rejected "$@" ;;

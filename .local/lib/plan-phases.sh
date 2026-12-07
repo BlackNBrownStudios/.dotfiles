@@ -192,6 +192,7 @@ plan_session_phases() {
   local tgt n
   IFS=$'\t' read -r tgt n < <(plan_pointer "$1") || true
   if [ -z "${tgt:-}" ]; then plan_phase_list "$1"; return; fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   plan_phase_list "$tgt" | jq -c --argjson n "$n" 'if $n < 1 then [] else [first(.[] | select(.n == $n)) // empty] end'
 }
 
@@ -501,6 +502,7 @@ _plans_loose() {
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
       | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
   fi
@@ -738,6 +740,7 @@ plans_orphaned() {
       [ "$mine" != "[]" ] || continue
     fi
     if [ -n "$mine" ]; then jq -c --argjson l "$mine" '. + {loose: $l}' <<<"$line"; else printf '%s\n' "$line"; fi
+  # bounded: a number (epoch seconds, count or limit), not a collection
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
     --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live

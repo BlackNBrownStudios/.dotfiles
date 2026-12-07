@@ -36,6 +36,7 @@ show() {
     else empty end'
 }
 
+# bounded: a number (epoch seconds, count or limit), not a collection
 jq -cn --argjson at "$(date +%s)" '{event: "start", at: $at}' > "$log" || exit 1
 # stderr goes to its own file and joins the log at the end: two writers on one file could split a long stdout line.
 err="$log.stderr"
@@ -45,5 +46,6 @@ trap : TERM INT HUP
 rc=${PIPESTATUS[0]}
 [ ! -s "$err" ] || jq -cR '{event: "stderr", text: .}' "$err" >> "$log"
 rm -f "$err"
+# bounded: a number (epoch seconds, count or limit), not a collection
 jq -cn --argjson rc "$rc" --argjson at "$(date +%s)" '{event: "exit", rc: $rc, at: $at}' >> "$log"
 exit "$rc"

@@ -20,6 +20,7 @@ share_history() {
 # keeps the free ones like an urgent one, so light work of a class over its minimum cannot starve it.
 min_live_classes() {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  # bounded: a test fixture, a handful of rows built by the test
   jq -n --argjson m "$1" '{on: true, window_days: 7, classes: [
     {name: "rest", share: 10, default: true},
     {name: "heavy-game", share: 10, tags: ["gamework"], min_live: $m}]}' > "$AGENT_QUEUE_CLASSES"

@@ -124,6 +124,7 @@ cmd_list() {
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
+        # bounded: a number (epoch seconds, count or limit), not a collection
         jq -Rn --argjson now "$NOW" --argjson stale "$SETTINGS_STALE_DAYS" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
             --arg group "$group" --rawfile rows <(live_rows) '
             def num: if . == "" then null else tonumber? // null end;
@@ -351,6 +352,7 @@ cmd_stale() {
 # json_value KEY VALUE OLD -> VALUE as compact JSON of KEY's type: a list as an array when OLD (the
 # JSON it replaces) is one, else as a string
 json_value() {
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -cn --arg v "$2" --arg t "${_ST_TYPE[$1]}" --argjson old "${3:-null}" '
         if $t | IN("int", "float", "bool") then $v | fromjson
         elif ($old | type) == "array" then $v | split(",") else $v end'

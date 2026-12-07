@@ -18,6 +18,7 @@ audit_append() {
   local log line
   log="${AGENT_AUDIT_LOG:-$(store_dir audit --write)/actions.jsonl}" || { echo "audit: $2 $3 not recorded: no audit store" >&2; return 0; }
   mkdir -p "$(dirname "$log")" 2>/dev/null
+  # bounded: a number (epoch seconds, count or limit), not a collection
   line=$(jq -nc --argjson at "$(date +%s)" --arg actor "$1" --arg action "$2" --arg target "$3" \
     --arg outcome "$4" --arg to "${5:-}" \
     'def clip: if length > 200 then .[:200] + "..." else . end;

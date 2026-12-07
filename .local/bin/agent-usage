@@ -325,6 +325,7 @@ cmd_rows() {
   local f="$SESS_ROOT/$project/sessions.jsonl"
   [ -f "$f" ] || return 0
 
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -rc --argjson since "$since" --argjson until "$ROW_UNTIL_MAX" "$ROW_JQ" "$f" 2>/dev/null \
   | sort -t"$TAB" -k2,2rn \
   | { [ "$limit" -gt 0 ] 2>/dev/null && head -n "$limit" || cat; }
@@ -364,6 +365,7 @@ cmd_rollup() {
     while IFS= read -r -d '' f; do
       [ -f "$f" ] || continue
       p="${f%/sessions.jsonl}"; p="${p##*/}"
+      # bounded: a number (epoch seconds, count or limit), not a collection
       jq -rc --argjson since "$since" --argjson until "$until" "$ROW_JQ" "$f" 2>/dev/null \
       | awk -F'\t' -v p="$p" '
           { n++; e += $3; c += $4; t += $6; if ($5 == "1") u++ }
@@ -471,6 +473,7 @@ cmd_backfill() {
       # rows backfill exists to repair, and every one of them was skipped. Measured when
       # this was found: 14 of 1068 rows carried a cost, and no amount of re-running
       # backfill could ever raise it.
+      # bounded: a number (epoch seconds, count or limit), not a collection
       skip="$(printf '%s' "$line" | jq -r --argjson since "$since" '
         if (.cost_usd != null) and has("title") then "1"
         elif ((.tokens.total // 0) > 0) and has("title") and ((.updated // 0) < $since) then "1"

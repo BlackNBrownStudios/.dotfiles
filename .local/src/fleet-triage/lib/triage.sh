@@ -374,6 +374,7 @@ cause_final() {
 # not holding got a fresh item every trip (fleet-liveness 12 and dotfiles-gate-budget 11 came-back fixes,
 # 2026-11-27, ar-6018).
 cause_backs() {
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -r --arg c " cause:$2 " --arg trip "$3" --argjson since "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" \
     "$JQ_LIB$CAUSE_JQ"'cause_items | map(((.finished | ep) // 0) as $f
       | select((.merged // "") != "" and (.pr // "") != "" and $f >= $since and $f < ($trip | tonumber)) | . + {f: $f})
@@ -464,6 +465,7 @@ triage_promote() {
       if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then
         backs=$(cause_backs "$items" "$cause" "$trip")
         if [ "$(grep -c . <<<"$backs")" -lt "$TRIAGE_CAUSE_BACKS" ]; then backs=''
+        # bounded: a number (epoch seconds, count or limit), not a collection
         elif jq -e --arg c " cause:$cause " --argjson after "$(( trip - TRIAGE_PROVES_MAX ))" "$JQ_LIB$CAUSE_JQ"'
             any(cause_items[]; tagged("cause") and ((.finished | ep) // 0) >= $after)' <<<"$items" >/dev/null; then
           # its cause item closed this trip or held under TRIAGE_PROVES_MAX before it: never a second, only the

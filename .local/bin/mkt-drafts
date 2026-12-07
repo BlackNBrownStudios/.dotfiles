@@ -91,6 +91,7 @@ plan_items() {
         tag="$(jq -r .tag <<<"$text")" at="$(jq -r '.at // 0' <<<"$text")"
         if [ "$at" -ge $(( now - RELEASE_DAYS * 86400 )) ]; then
           for c in $chans; do
+            # bounded: a number (epoch seconds, count or limit), not a collection
             emit "$prod" "$c" "release:$tag" "$tag shipped" \
               "$(jq -c --argjson m "$CONTEXT_MAX" '{tag, changelog: (.text | .[0:$m])}' <<<"$text")"
           done
@@ -103,6 +104,7 @@ plan_items() {
       key="week:$(date -u -d "$TODAY" +%G-W%V)"
       for c in $chans; do
         case " $WEEKLY_CHANNELS " in *" $c "*) ;; *) continue ;; esac
+        # bounded: a number (epoch seconds, count or limit), not a collection
         emit "$prod" "$c" "$key" "$(wc -l <<<"$prs") PRs merged in 7 days" \
           "$(jq -nc --arg t "$prs" --argjson m "$CONTEXT_MAX" '{merged_prs: ($t | .[0:$m])}')"
       done
@@ -116,6 +118,7 @@ plan_items() {
         emit "$prod" "$c" "event:$id" "$(jq -r .title <<<"$ev")" \
           "$(jq -c '{event: {title, start, end, notes}}' <<<"$ev")"
       done
+    # bounded: a number (epoch seconds, count or limit), not a collection
     done < <(jq -c --arg p "$prod" --arg t "$TODAY" --argjson n "$EVENT_DAYS" '
       .events // [] | .[] | select((.products // []) | index($p))
       | select(.end >= $t and ((.start | strptime("%Y-%m-%d") | mktime) - 86400 * $n) <= ($t | strptime("%Y-%m-%d") | mktime))' <<<"$cal")

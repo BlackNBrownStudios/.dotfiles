@@ -353,6 +353,8 @@ cmd_waybar() {
     text="? $STORAGE_ICON" cls=warning
   fi
   tip="<tt>$(cmd_overview pango full)</tt>"
+  # bounded: a number (epoch seconds, count or limit), not a collection
+  # bounded: a number (epoch seconds, count or limit), not a collection
   jq -cn --arg text "$text" --arg tooltip "$tip" --arg class "$cls" --argjson percentage "$pct" \
     '{text: $text, tooltip: $tooltip, class: $class, percentage: $percentage}'
 }

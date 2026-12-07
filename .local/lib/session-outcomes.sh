@@ -885,6 +885,7 @@ so_rework_fixes() {
         git -C "$dir" blame --root -s -l $ranges "$sha^" -- "$path" 2>/dev/null | awk '{ sub(/^\^/, "", $1); print $1 }'
       done | sort -u)
     [ -n "$intros" ] || continue
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -nc --arg fix "$sha" --argjson at "$at" --arg msg "$msg" --arg i "$intros" \
       '{fix: $fix, at: $at, msg: $msg, intros: ($i | split("\n") | map(select(length > 0 and . != $fix)))}'
   done
@@ -901,6 +902,7 @@ so_rework_index() {
   # An empty --stdin would log HEAD.
   [ -n "$shas" ] || { printf '{}\n'; return 0; }
   so_rework_commits "$dir" --no-walk=unsorted --stdin <<<"$shas" |
+    # bounded: a number (epoch seconds, count or limit), not a collection
     jq -cn --slurpfile fixes <(printf '%s\n' "$fixes") --argjson vd "$SO_REWORK_VERIFY_DAYS" '
       ([inputs] | INDEX(.sha)) as $c
       | [ $fixes[0][] | . as $f | .intros[] | ($c[.] // empty)
