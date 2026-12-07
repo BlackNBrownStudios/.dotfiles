@@ -1,14 +1,12 @@
 # shellcheck shell=bash
 # priority.sh - the --priority pass: priority_pass, priority_batch and the answer parser they share.
-# Sourced by agentctl-inbox-triage, whose board reads, ask, answered, budget seams and flags it uses.
+# Sourced by agentctl-inbox-triage, whose board reads, ask, answered, budget seams and flags it uses,
+# and reason_priority (held.sh).
 
 # One --priority answer line -> n, priority, why (the reason slug), split by US.
 # shellcheck disable=SC2016 # jq source, not shell
 PRIORITY_JQ='fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), ((.priority // "") | tostring), ((.why // "") | tostring)] | join("\u001f")'
-
-# reason_priority <slug>: the priority the reason gives, or nothing for a slug the list does not have.
-reason_priority() { awk -F'\t' -v s="$1" '$1 == s && $1 !~ /^#/ { print $2; exit }' "$REASONS_TSV"; }
 
 # reason_levels: {<priority>: "<slug>, <slug>"}, each priority's reasons in list order, for the listing.
 reason_levels() {

@@ -981,8 +981,11 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
         text: Vec<String>,
     },
-    /// Turn each list waiting in `## Inbox` into one line per ask. A triage sweep's first step
-    Split,
+    /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
+    /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
+    /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
+    /// each must pass the ready check, and the intake hold and cap pass them (`notes-cap-split`)
+    Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
     /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)

@@ -150,6 +150,28 @@ fn fill_the_day(h: &Home) {
     }
 }
 
+/// A fault happening now (`#why/` at urgent) is no new want: `notes-cap-urgent` passes it on a
+/// full day, where a high reason waits (the test above), ar-7823.
+#[test]
+fn an_urgent_red_files_on_a_full_day() {
+    let h = Home::new("gate-urgent");
+    h.gate();
+    fill_the_day(&h);
+    let o = add_as(
+        &h,
+        &[("AGENTCTL_NAME", "inbox-triage")],
+        &["--why", "outage"],
+        "fix(z5): the board is down #urgent #size/s",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(ids(&h.board()).len(), 11, "{}", h.board());
+}
+
 #[test]
 fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     let h = Home::new("gate-cap");
@@ -177,13 +199,6 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
             &[("AGENTCTL_NAME", "inbox-triage")],
             &["--why", "red-main"],
             "check(z4): main is red #high #size/s",
-        ),
-        // and an urgent red is held all the same
-        add_as(
-            &h,
-            &[("AGENTCTL_NAME", "inbox-triage")],
-            &["--why", "outage"],
-            "fix(z5): the board is down #urgent #size/s",
         ),
     ];
     for o in &held {
@@ -249,8 +264,8 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     ));
     ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
     assert_eq!(ids(&h.board()).len(), 14, "{}", h.board());
-    // The record counts the ten, and the four rows the cap turned away.
-    assert_eq!(h.cap_today(), (10, 4));
+    // The record counts the ten, and the three rows the cap turned away.
+    assert_eq!(h.cap_today(), (10, 3));
 }
 
 #[test]
