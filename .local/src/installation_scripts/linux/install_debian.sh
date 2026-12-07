@@ -409,6 +409,7 @@ install_all() {
     
     # Core installations
     step base       install_basics
+    step base       install_gitleaks_release
     step dev        install_tools
     step shell      install_terminal
     step base       install_runtime
