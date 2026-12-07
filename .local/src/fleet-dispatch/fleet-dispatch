@@ -628,8 +628,10 @@ LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
 # records it) holds at once. `error` records stay in, for the reader to skip or show. A `skip` whose `at`
 # is before $skip_cut (skip_cut: epoch seconds DISPATCH_SKIP_TTL_HOURS ago, "" when off) is no longer in
 # force, so the row is judged again: a skip waits on an event (a PR landing, a run, a date) that the row
-# text never records. The `exit` an old record carries (a retired stamp) is not read:
-# route_rows moves a row by its row_state, and a row on the board again is judged by its text and the TTL.
+# text never records. A human-lane skip holds past that cut: the row is already on the person's sheet, so
+# a fresh judgement could only cost a judge call every TTL (the retired `hold` exit did this through its stamp;
+# the `exit` an old record carries is not read). Only a skip expires by age: `failed` records count until a `cleared`
+# follows them (ask_failed_rows writes that with its ask), wherever the row moved in between.
 IN_FORCE_JQ="$JQ_EPOCH"'
   def in_force($tries; $skip_cut):
     to_entries as $e
@@ -639,7 +641,7 @@ IN_FORCE_JQ="$JQ_EPOCH"'
     | if ($n | length) > 0 and (($n | length) >= $tries or any($n[]; .value.hold == true)) then [$f[-1].value]
       else ([$f[] | .key] | max // -1) as $lf
         | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
-            | select(.value.verdict != "skip" or $skip_cut == "" or .value.at == null
+            | select(.value.verdict != "skip" or $skip_cut == "" or .value.lane == "human" or .value.at == null
                 or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
       end;'
 

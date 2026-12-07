@@ -178,7 +178,7 @@ J
   assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'kept=skip stale=unjudged'
 }
 
-@test "skip TTL: a skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one holds (ar-1282)" {
+@test "skip TTL: an agent-lane skip older than DISPATCH_SKIP_TTL_HOURS reads unjudged and is judged again, a newer one and a human-lane one hold (ar-1282)" {
   # 2026-11-30: 56 open rows sat on cached skips, one trader skip still read "today is 11-26".
   printf '%s\n' '- (stage-scope) the row is more than its project stage allows' >> "$DISPATCH_POLICY"
   project game alpha "$SANDBOX/repos/game"
@@ -195,6 +195,11 @@ J
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'old'
   DISPATCH_SKIP_TTL_HOURS=12 run cmd_suggest --json
   assert_equal "$(jq -r '"\(.key)=\(.verdict)"' <<<"$output" | paste -sd' ')" 'fresh=skip old=unjudged'
+  # a human-lane skip holds past the TTL: the row is already on the person's sheet, so judging it again buys nothing
+  jq -cn --arg at "$(date -d '-13 hours' '+%Y-%m-%dT%H:%M:%S%:z')" \
+    '{project: "game", lane: "human", key: "sheet", verdict: "skip", rule: "needs-person", reason: "a person signs", at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  DISPATCH_SKIP_TTL_HOURS=12 run latest_verdicts
+  assert_equal "$(jq -r '"\(.lane)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent/fresh,human/sheet'
   # 0 is off: both skips hold
   DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
   assert_equal "$output" ''
