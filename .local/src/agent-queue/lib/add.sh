@@ -601,7 +601,7 @@ add_parse_args() {
       --epic) epic="${2:?}"; shift 2 ;;
       --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
-      --why) export AQ_STORY_WHY="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
+      --why) AQ_STORY_WHY="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; shift 2 ;;
       --running) running=1; shift ;;
@@ -903,6 +903,7 @@ overlap_settle() {
 # cmd_add: one add, in the steps below. An add the board holds that already has its row (a board pull from
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
+  local -x AQ_STORY_WHY=""   # add --why, read by file_story on every route that files a row (add_story, add_board_hold, overflow_row)
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
