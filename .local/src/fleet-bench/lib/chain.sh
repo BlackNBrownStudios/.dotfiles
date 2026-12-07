@@ -691,11 +691,16 @@ pipeline_json() {
 # stage gets `cap_today`, today's local counts from `notes ingest cap` (BENCH_INTAKE_CMD, the reader the cap KPIs
 # use): {date, admitted, refused, rows: [{project, admitted, refused}]}, most refused first; null when unreadable.
 # Why: plan i-want-the-cleaneast-flickering-wave P4, which moves the cap counts from Settings to the Flow tab.
+# The promote stage gets `promote_24h`, from its own events over the last 24h: {promoted (events), held, refused
+# (distinct rows: a held row is written again on every pass while the hold is on), last_min, by_board: [{project, n}]
+# (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows), low_water
+# (dispatch.LOW_WATER, null when unread), queued (the queued step's wip), holder (the fleet lease holder now, which
+# runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 # The actions that end a wait at a dispatch gate: a start, a promotion, or the row or item leaving the queue.
 # A note on the row (item-set, tagged, edited) is not a move, so it leaves the wait open.
 PIPELINE_GATE_ENDS="skipped|started|running|item-added|item-claimed|promoted|item-moved|item-cancelled|requeued|unstarted|dropped|done|dup|merged|reaped|settled|rehomed"
 pipeline_gates() {
-  local t=$1 snap gates=null cap=null day
+  local t=$1 snap gates=null cap=null day promo=null lw holder
   snap=$(cat) || return 1
   day=$(date -d "@$t" +%F)
   [ -r "$BENCH_INGEST" ] && gates=$({ grep -hE "\"action\":\"($PIPELINE_GATE_ENDS)\"" "$BENCH_INGEST" || :; } \
@@ -715,8 +720,26 @@ pipeline_gates() {
       | map(select(.held > 0 or .ended_24h > 0)) | sort_by(-.held, -.ended_24h, .gate)') || gates=null
   cap=$($BENCH_INTAKE_CMD 2>/dev/null | jq -sce --arg d "$day" '[.[] | objects | select(.date == $d) | {project, admitted, refused}]
     | sort_by(-.refused, .project) | {date: $d, admitted: (map(.admitted) | add // 0), refused: (map(.refused) | add // 0), rows: .}') || cap=null
-  jq -c --argjson g "$gates" --argjson c "$cap" \
-    '.stages |= map(if .stage == "dispatch" then . + {gates: $g} elif .stage == "intake" then . + {cap_today: $c} else . end)' <<<"$snap"
+  lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -xE '0|[1-9][0-9]*') || lw=null
+  holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
+  # bounded: $t is an epoch and $lw a count or null
+  [ -r "$BENCH_INGEST" ] && promo=$({ grep -hF '"stage":"promote"' "$BENCH_INGEST" || :; } | jq -nRc --argjson t "$t" --argjson lw "$lw" --arg h "$holder" "$JQ_LIB"'
+      [inputs | fromjson? | objects | select(.stage == "promote") | . + {e: (.ts | epoch)}
+       | select(.e != null and .e <= $t and .e > $t - 86400)] as $ev
+      | ($ev | map(select(.action == "promoted"))) as $p
+      | {promoted: ($p | length),
+         held: ($ev | map(select(.action == "held") | .id) | unique | length),
+         refused: ($ev | map(select(.action == "refused") | .id) | unique | length),
+         last_min: ($p | map(.e) | max | if . == null then null else ($t - .) / 60 | floor end),
+         by_board: ($p | group_by(.from // "") | map({project: (.[0].from // ""), n: length}) | sort_by(-.n, .project) | .[:4]),
+         why_top: ($ev | map(select(.action != "promoted") | {action, why: ((.why // "unrecorded") | .[0:80]), id})
+           | group_by([.action, .why]) | map({action: .[0].action, why: .[0].why, n: (map(.id) | unique | length)}) | sort_by(-.n, .action, .why) | .[:3]),
+         low_water: $lw, holder: (if $h == "" then null else $h end)}') || promo=null
+  # bounded: one row per gate, one per project, and the promote block keeps its top 4 boards and top 3 reasons cut to 80 chars
+  jq -c --argjson g "$gates" --argjson c "$cap" --argjson p "$promo" \
+    '([.steps[]? | select(.step == "queued") | .wip][0]) as $q
+     | .stages |= map(if .stage == "dispatch" then . + {gates: $g} elif .stage == "intake" then . + {cap_today: $c}
+         elif .stage == "promote" then . + {promote_24h: (if $p == null then null else $p + {queued: $q} end)} else . end)' <<<"$snap"
 }
 
 # pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
@@ -789,6 +812,8 @@ cmd_pipeline() {
     (.exits | if . == null or . == {} then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
     (.stages[]? | select(.stage == "dispatch") | .gates | if . == null then "dispatch gates: the chain event log is unreadable" elif length == 0 then empty
       else "dispatch gates: \(map("\(.gate) \(.held) held\(if .held > 0 then " oldest \(.oldest_min | m)" else "" end)\(if .ended_24h > 0 then ", \(.ended_24h) waits ended 24h p50 \(.wait_p50_min | m) p90 \(.wait_p90_min | m)" else "" end)") | join("; "))" end),
+    (.stages[]? | select(.stage == "promote") | .promote_24h | if . == null then "promote 24h: the chain event log is unreadable"
+      else "promote 24h: \(.promoted) promoted, \(.held) held, \(.refused) refused\(if .last_min != null then ", last \(.last_min | m) ago" else "" end)\(if .holder then ", lease holder \(.holder)" else "" end); queued \(.queued | c) against a low water of \(.low_water | c)\(if (.why_top | length) > 0 then "; most: \(.why_top | map("\(.action) \(.n): \(.why)") | join("; "))" else "" end)" end),
     (.mix | if . == null then "mix: unreadable"
       else "mix (\(if .on then "on" else "off" end)), started in \(.window_days)d against share: \([.classes[] | "\(.name) \(.started) (\(.pct // 0)% of \(.share)%)"] | join(", "))",
         "starved: \(if (.starved | length) > 0 then "\(.starved | join(", ")), runnable and none started in \(.starve_days)d" else "none" end)" end)' <<<"$json"

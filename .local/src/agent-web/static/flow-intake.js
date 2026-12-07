@@ -11,7 +11,7 @@
 
 // An event that moves a line waits until the record goes quiet, then the hours are read once.
 const INTAKE_EVENT_IDLE_MS = 5000;
-const fin = { hours: null, err: null, built: false, timer: null };
+const fin = { hours: null, err: null, timer: null };
 
 // The hour's start as the browser's clock reads it (a zone off by half an hour shows :30).
 const intakeHourOf = (at) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -72,28 +72,18 @@ function intakePaint() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-const intakeHoursRead = coalesce(async () => {
-  try { fin.hours = await api("/api/log/intake/hours"); fin.err = null; } catch (e) { fin.err = e.message; }
-  intakePaint();
-});
+// The hours read again; Flow's reads (queue.js flowQ) take the answer and paint it.
+const intakeHoursRead = () => {
+  queryStale("/api/log/intake/hours");
+  return query("/api/log/intake/hours", { stale: 0 }).catch(() => null);
+};
 
-// queue.js calls these: html under the rail, show when intake is picked (both reads now), onEvent on
-// the kinds that move a line or a setting.
+// queue.js calls these: html under the rail (Flow's reads read the hours and the settings), onEvent
+// on the kinds that move a line (a read once quiet).
 const INTAKE = {
   html: () => `<div id="q-gates">${intakeInner()}</div>`,
-  show() {
-    if (!fin.built) {
-      fin.built = true;
-      $("flow").addEventListener("input", settingsOnEdit);
-      $("flow").addEventListener("change", settingsOnEdit);
-      $("flow").addEventListener("click", settingsOnClick);
-    }
-    settingsRefresh();
-    intakeHoursRead();
-  },
   onEvent(ev) {
-    if (ev.kind === "settings" || ev.kind === "resync") settingsRefresh();
-    if (ev.kind !== "outbox" && ev.kind !== "resync") return;
+    if (ev.kind !== "outbox") return;
     // A panel left meanwhile reads nothing.
     clearTimeout(fin.timer);
     fin.timer = setTimeout(() => { if (qIntakeShown()) intakeHoursRead(); }, INTAKE_EVENT_IDLE_MS);

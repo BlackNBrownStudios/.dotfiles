@@ -1,7 +1,7 @@
 ---
 name: coordinate
 description: >-
-  Keep this window open as a coordinator, watching every row, item and PR it filed until each is live and validated. Only on the human's words: /coordinate, "stay coordinator", "stay open until this lands". Never for critical work alone. Doing the work: one-shot.
+  Keep this window open as coordinator, watching every row, item and PR it filed until each is live and validated. Only on the human's words: /coordinate, "stay coordinator", "stay open until this lands". Never for critical work alone. Doing the work: one-shot.
 argument-hint: "[plan file, goal, or sprint <project>]"
 metadata:
   category: workstreams

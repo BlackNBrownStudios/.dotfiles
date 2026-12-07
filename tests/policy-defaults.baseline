@@ -259,8 +259,6 @@
 .local/src/fleet-bench/fleet-bench ASK_STALE_DAYS
 .local/src/fleet-bench/fleet-bench BENCH_BANDS_DAYS
 .local/src/fleet-bench/fleet-bench BENCH_BASIS_MIN_N
-.local/src/fleet-bench/fleet-bench BENCH_BUDGET_EVERY_MIN
-.local/src/fleet-bench/fleet-bench BENCH_BUDGET_TIMEOUT
 .local/src/fleet-bench/fleet-bench BENCH_CAL_MAX
 .local/src/fleet-bench/fleet-bench BENCH_CAL_MIN
 .local/src/fleet-bench/fleet-bench BENCH_CAL_MIN_N

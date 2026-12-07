@@ -1,7 +1,7 @@
 ---
 name: night-shift
 description: >-
-  Overnight observe-only check-ins: bedtime baseline, expiring Sentinel watches for what you name, a morning report. Use for "night shift", "watch things while I sleep", "make sure X goes through overnight". Standing watches: sentinel.
+  Overnight observe-only check-ins: bedtime baseline, expiring Sentinel watches, a morning report. Use for "night shift", "watch things while I sleep", "make sure X goes through overnight". Standing watches: sentinel.
 metadata:
   category: monitoring
   tags: [monitoring, overnight, observe-only, sentinel]
