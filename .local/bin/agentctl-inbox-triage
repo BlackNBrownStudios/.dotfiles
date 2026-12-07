@@ -91,6 +91,8 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
 TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
+# shellcheck source=../src/inbox-triage/lib/maps.sh
+. "$TRIAGE_LIB/maps.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/ask.sh
 . "$TRIAGE_LIB/ask.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/route.sh
@@ -220,13 +222,12 @@ json_join() { printf '%s\n%s\n' "$1" "$2" | jq -cs '.[0] + .[1]'; }
 
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
-  local ob board all seen near rc=0 mrc p lines joined from raw text size r details off
+  local ob board all rc=0 mrc p lines joined from raw text size r details off
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
   cap_load
   local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
-  seen="$(jq -c .seen <<<"$rec")" near="$(jq -c .near <<<"$rec")"
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
   # outbox record (an answer that could not be applied records `left` after it, which the seen map
@@ -235,47 +236,46 @@ pass() {
   local asked='{}'
   [ -s "$RECORD" ] && asked="$(jq -cn '[inputs | select(.from == "outbox")] | group_by(.text)
     | map(select(last.action == "asked") | {key: .[0].text, value: true}) | from_entries' "$RECORD" 2>/dev/null || echo '{}')"
-  asked="$(jq -c --argjson d "$DEFERRED" '. + ($d | map({key: ., value: true}) | from_entries)' <<<"$asked")"
+  maps_write "$rec" "$asked" || return 1   # the maps go to jq by file (lib/maps.sh)
   # A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox, and goes no further.
   while IFS=$'\x1f' read -r -d '' look raw question text details; do
     ask_line "$look" "$raw" "$question" "$text" "$details"; mrc=$?
     [ "$mrc" = 0 ] || [ "$mrc" = "$EX_BUDGET" ] || rc=1
     [ "$BUDGET_STOP" = 1 ] && break
-  done < <(jq -j --argjson seen "$seen" --arg only "$ONLY" ".[] | select(.look and \$only == \"\") | {from: \"outbox\", look, raw, question, text, details} | $fresh
+  done < <(maps_jq -j --arg only "$ONLY" ".[] | select(.look and \$only == \"\") | {from: \"outbox\", look, raw, question, text, details} | $fresh
     | .look, \"\u001f\", .raw, \"\u001f\", .question, \"\u001f\", .text, \"\u001f\", ((.details // []) | map(\"  \" + .) | join(\"\\n\")), \"\u0000\"" <<<"$ob")
   ob="$(jq -c '[.[] | select(.look | not)]' <<<"$ob")"
   # A `#p:` line that names a project exactly moves with no model and is triaged from that inbox.
   # One that names none (a typo, a short name) is not refused: it goes to the model with the word
   # as a hint, like a line with no tag.
-  local missed='[]'
   while IFS=$'\x1f' read -r -d '' p raw text; do
     move_out "$p" "$raw" "$text" "#p: tag" tagged; mrc=$?
     if [ "$mrc" = "$EX_NO_PROJECT" ]; then
       say "outbox: #p:$p names no project, left for the model: $raw"
-      missed="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$missed")"
+      missed_add "$raw"
     elif [ "$mrc" != 0 ]; then rc=1; fi
-  done < <(jq -j --argjson seen "$seen" --arg only "$ONLY" ".[] | select(.project and (\$only == \"\" or .project == \$only))
+  done < <(maps_jq -j --arg only "$ONLY" ".[] | select(.project and (\$only == \"\" or .project == \$only))
     | {from: \"outbox\", raw, text, project} | $fresh | .project, \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
-  asks_out "$seen" "$missed" "$asked" "$fresh" || rc=1   # a line naming asks of one project (lib/ask.sh)
+  asks_out "$fresh" || rc=1   # a line naming asks of one project (lib/ask.sh)
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   off="$(inbox_off)" || return 1
   # A `<id>: <words>` line answers its open row, with no model.
   [ -z "$ONLY" ] && while IFS=$'\x1f' read -r -d '' p raw text; do
     answer "$p" "$raw" "$text" "$board" || rc=1
-  done < <(jq -j --argjson seen "$seen" --arg re "$ID_LINE_RE" --argjson missed "$missed" ".[] | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re)))
+  done < <(maps_jq -j --arg re "$ID_LINE_RE" ".[] | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re)))
     | {from: \"outbox\", raw, text} | $fresh | (.text | capture(\$re).id), \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
   all='[]'
-  [ -z "$ONLY" ] && all="$(jq -c --arg re "$ID_LINE_RE" --argjson missed "$missed" --argjson asked "$asked" --argjson near "$near" '[.[]
+  [ -z "$ONLY" ] && all="$(maps_jq -c --arg re "$ID_LINE_RE" '[.[]
     | select(((.project | not) or (.raw as $r | $missed | index($r) != null)) and (.text | test($re) | not) and ($asked[.text] | not))
-    | {from: "outbox", raw, text, details, typed: false, hint: (.project // ""), near: ($near[.text] // [] | unique)}]' <<<"$ob")"
+    | {from: "outbox", raw, text, details, typed: false, hint: (.project // ""), near: ($near[.text] // [] | unique)}]' <<<"$ob")" || { maps_failed "the outbox lines"; return 1; }
   while IFS= read -r p; do
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(project_inbox "$p")" || { rc=1; continue; }
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
-  all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")"
+  all="$(maps_jq -c --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { maps_failed "the sweep's lines"; return 1; }
 
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
@@ -342,6 +342,7 @@ sweep() {
     [ "$DRY$APPLY" != 00 ] || [ "$BUDGET_STOP" = 1 ] && break
     [ "$OVER" = 0 ] && [ "$(flag_state)" = "$before" ] && break
   done
+  maps_close
   [ "$CAPPED" = 0 ] || rc=1
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
   SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, held $HELD, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
