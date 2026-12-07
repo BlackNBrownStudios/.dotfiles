@@ -81,14 +81,16 @@ step() {
 }
 
 # lint: the changed shell files, by the list lint.sh itself uses; a changed .bats file or lint
-# harness file runs the house rules that read the tree with no shell file named.
+# harness file runs the house rules that read the tree with no shell file named. LINT_BASE is the merge base
+# with main: lint.sh would read a merge of main into the branch as CI's PR merge commit and diff against its
+# first parent, so every line main brought in read as added.
 if ! listed=$(tests/lint-files.sh); then
   echo "pre-push: tests/lint-files.sh failed; the shell files cannot be listed" >&2
   rc=1
 fi
 mapfile -t shell < <(comm -12 <(printf '%s\n' "$changed") <(sort -u <<<"$listed"))
 if [ "${#shell[@]}" -gt 0 ] || grep -qE '\.bats$|^tests/lint' <<<"$changed"; then
-  step lint env LINT_REQUIRE_SHELLCHECK=1 tests/lint.sh --only "${shell[@]}"
+  step lint env LINT_REQUIRE_SHELLCHECK=1 LINT_BASE="${shape_base:-}" tests/lint.sh --only "${shell[@]}"
 fi
 
 # shape: the lint job's shape-grow step (no long function or file grows, no copy is added), offline: the

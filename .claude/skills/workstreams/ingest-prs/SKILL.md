@@ -1,7 +1,7 @@
 ---
 name: ingest-prs
 description: >-
-  Triage and land the open PR queue (define every PR first, then act), or fan a dirty working tree into scoped PRs (was ingest-worktree). Use for "what are all these open PRs", "drain the PR queue", "land the worktree", "get my hanging changes in".
+  Triage and land the open PR queue (define every PR first, then act), or fan a dirty working tree into scoped PRs. Use for "what are all these open PRs", "drain the PR queue", "land the worktree", "get my hanging changes in".
 metadata:
   category: workstreams
   tags: [git, pull-requests, triage]

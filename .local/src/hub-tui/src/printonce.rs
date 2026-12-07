@@ -161,10 +161,11 @@ fn once_flow(a: &mut App, section: Option<String>) {
         let r = hub_core::intake_review::read(&hub_core::session_actions::System);
         a.qv.read_inbox(r);
     }
-    // `--tab 'flow gates'` opens the intake panel, so it prints the read, never `reading`.
-    if a.qv.gates_open {
+    // `--tab 'flow gates'` and `'flow controls'` open the intake and dispatch panels, so they print
+    // the read, never `reading`.
+    if let Some(link) = a.qv.gates_open {
         let sys = hub_core::session_actions::System;
-        a.qv.gates = Some(crate::flowgates::read(&sys, hub_core::jobs::now()));
+        a.qv.gates = Some(crate::flowgates::read(&sys, link, hub_core::jobs::now()));
     }
     // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
     a.infra = Some(hub_core::infra::Infra {
