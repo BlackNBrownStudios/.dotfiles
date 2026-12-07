@@ -142,24 +142,24 @@ load 'common'
   assert_output f
 }
 
-@test "ahead counts 0 for a squash whose base changed the file before it and the same line after it (ar-7881)" {
+@test "ahead counts 0 for a squash whose base changed the next line before it and the same line after it (ar-7881)" {
   # 2026-11-28 agent-7 and agent-16: #3887 changed .local/bin/fleet-bench after the branch's commit and before squash
   # #3895, so no base commit ever gave the file HEAD's blob and the row read STALLED "1 file(s) not on the default branch".
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
   local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) squash
-  # put <line>=<text>...: f is the lines 1 to 12, each named one replaced, far enough apart that no hunk shares context
+  # put <line>=<text>...: f is the lines 1 to 12, each named one replaced
   put() { seq 12 | awk -v s="$*" 'BEGIN { n = split(s, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); r[kv[1]] = kv[2] } }
     { print (NR in r) ? r[NR] : $0 }' > "$SANDBOX/wt/f"; "${g[@]}" add f; }
   put; "${g[@]}" commit -q -m init
   "${g[@]}" push -q origin HEAD:main 2>/dev/null
   "${g[@]}" checkout -q -b feat/x
   put 2=b; "${g[@]}" commit -q -m 'feat f'
-  # main changes line 11, squash-merges the branch on top, then changes the branch's line again
+  # main changes line 3, inside the branch hunk's context, squash-merges the branch on top, then changes its line again
   "${g[@]}" checkout -q -b base origin/main 2>/dev/null
-  put 11=x; "${g[@]}" commit -q -m 'main line 11'
-  put 2=b 11=x; "${g[@]}" commit -q -m 'feat f (#9)'; squash="$("${g[@]}" rev-parse HEAD)"
-  put 2=c 11=x; "${g[@]}" commit -q -m 'main line 2'
+  put 3=x; "${g[@]}" commit -q -m 'main line 3'
+  put 2=b 3=x; "${g[@]}" commit -q -m 'feat f (#9)'; squash="$("${g[@]}" rev-parse HEAD)"
+  put 2=c 3=x; "${g[@]}" commit -q -m 'main line 2'
   "${g[@]}" push -q origin base:main 2>/dev/null
   "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
   run ahead_paths "$SANDBOX/wt" "$squash"
@@ -172,7 +172,7 @@ load 'common'
   run ahead_paths "$SANDBOX/wt" reverted
   assert_output f
   # negative control: branch work past what the squash carried still counts
-  put 2=b 6=y; "${g[@]}" commit -q -m 'feat f again'
+  put 2=b 9=y; "${g[@]}" commit -q -m 'feat f again'
   run ahead_paths "$SANDBOX/wt" origin/main
   assert_output f
 }

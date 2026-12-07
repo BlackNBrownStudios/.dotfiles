@@ -54,12 +54,14 @@ ahead_paths() {
 }
 
 # not_landed <dir> <base> <merge bases> <paths, one per line>: the paths whose HEAD content the base has
-# not kept, one per line. A path is landed when a base commit the branch lacks (HEAD..base, a merge by
-# its first-parent diff) gave it HEAD's mode and blob or pin, so a squash the base then moved past counts 0, or
-# when HEAD moved a submodule pin forward from every merge base's to a commit the base's pin descends
-# from (checked only where the submodule is checked out), or when a base commit carries the branch's change to
-# that file by patch-id (patch_landed). Either way the base tip must differ from
-# every merge base there: a base that reverted the path holds none of the branch's work. Only the paths
+# not kept, one per line. A path is landed when the base tip differs from every merge base there (a base
+# that reverted the path holds none of the branch's work) and one of these holds:
+#   - a base commit the branch lacks (HEAD..base, a merge by its first-parent diff) gave it HEAD's mode and
+#     blob or pin, so a squash the base then moved past counts 0;
+#   - a submodule pin (G below): HEAD moved it forward from every merge base's to a commit the base's pin
+#     descends from (checked only where the submodule is checked out);
+#   - a file (F below): a base commit carries the branch's change to it by patch-id (patch_landed).
+# Only the paths
 # that differ from the base tip and every merge base get here, so the walk is bounded by them. A path
 # git quotes (core.quotePath) matches no pathspec and still counts, as diff --name-only named it.
 not_landed() {
@@ -90,6 +92,7 @@ not_landed() {
     $1 == "M" && $3 == "" { for (p in want) if (sha(tip[p]) == sha(mbe[p])) reverted[p] = 1; delete mbe; nmb++; next }
     $1 == "M" { mbe[$3] = $2; next }
     { want[$2] = 1; order[++n] = $2 }
+    # Each path left: R the base reverted (counts), G a submodule pin, F a file, as "<kind>\t<pin or ->\t<path>".
     END {
       if (!nmb) for (p in want) reverted[p] = 1
       for (i = 1; i <= n; i++) {
@@ -109,25 +112,26 @@ not_landed() {
         done <<<"$mbs"
         [ "$fwd" = 0 ] || continue
       fi
-      [ "$kind" != F ] || ! patch_landed "$top" "$base" "$mbs" "$p" || continue
+      if [ "$kind" = F ] && patch_landed "$top" "$base" "$mbs" "$p"; then continue; fi
       printf '%s\n' "$p"
     done
 }
 
 # patch_landed <top> <base> <merge bases> <path>: exit 0 when a first-parent commit in HEAD..<base> carries the
 # branch's own change to <path> (its diff from a merge base, by git patch-id --stable) and no newer one there carries
-# it reversed. A squash whose base had changed the file elsewhere since the branch point gave it no blob HEAD has
+# it reversed. Diffs are taken with no context (-U0), so a base edit next to the branch's hunk still matches; one to
+# the same line before the squash does not, and the path counts. A squash whose base had changed the file elsewhere since the branch point gave it no blob HEAD has
 # (2026-11-28 agent-7 and agent-16: #3887 moved .local/bin/fleet-bench before squash #3895, ar-7881).
 patch_landed() {
   local top="$1" base="$2" p="$4" mb fwd rev
-  local -a g=(git -C "$top" --literal-pathspecs)
+  local -a g=(git -C "$top" --literal-pathspecs) o=(-U0 --binary --no-renames --no-ext-diff --no-textconv --no-color)
   while read -r mb; do
-    fwd="$("${g[@]}" diff --binary --no-renames "$mb" HEAD -- "$p" 2>/dev/null | git -C "$top" patch-id --stable | cut -d' ' -f1)"
+    fwd="$("${g[@]}" diff "${o[@]}" "$mb" HEAD -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1)"
     [ -n "$fwd" ] || continue
-    rev="$("${g[@]}" diff --binary --no-renames HEAD "$mb" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable | cut -d' ' -f1)"
+    rev="$("${g[@]}" diff "${o[@]}" HEAD "$mb" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1)"
     # git log lists newest first: a reversal seen before the change means the base took it back out.
-    "${g[@]}" log -p --binary --no-renames --diff-merges=first-parent --format='commit %H' "HEAD..$base" -- "$p" 2>/dev/null \
-      | git -C "$top" patch-id --stable \
+    "${g[@]}" log -p "${o[@]}" --diff-merges=first-parent --format='commit %H' "HEAD..$base" -- "$p" 2>/dev/null \
+      | git -C "$top" patch-id --stable 2>/dev/null \
       | awk -v f="$fwd" -v r="$rev" '$1 == r { exit 1 } $1 == f { found = 1; exit } END { exit !found }' && return 0
   done <<<"$3"
   return 1
