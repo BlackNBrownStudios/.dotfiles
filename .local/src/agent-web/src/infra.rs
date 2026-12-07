@@ -247,6 +247,9 @@ fn page_json(p: &MachinePage, q: &ViewQuery) -> String {
             page_shown(&p.alerts, q, alerts),
         ],
         |o| {
+            // Whether any sensor runs hot, over the whole list: the rows sent are its view's page.
+            let hot = live.devices.iter().any(|d| d.in_state("hot"));
+            o.insert("sensors_hot".into(), hot.into());
             if let Some(h) = o.get_mut("history").and_then(Value::as_object_mut) {
                 h.remove("down");
             }
@@ -439,6 +442,28 @@ mod tests {
         assert_eq!(v["tables"]["sessions"]["rows"][0]["project"], "dotfiles");
         assert_eq!(v["tables"]["pods"]["rows"][0]["pod"], "frigate-0");
         assert!(v["tables"]["devices"]["rows"].is_array());
+    }
+
+    #[test]
+    fn a_hot_sensor_warns_whatever_its_list_shows() {
+        let dev = |name: &str, c: f64| hub_core::host_now::Device {
+            device: name.into(),
+            hottest: Some(c),
+            ..Default::default()
+        };
+        let p = MachinePage {
+            live: Some(hub_core::host_now::HostNow {
+                devices: vec![dev("cpu", 96.0), dev("gpu", 52.0)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let v: Value = serde_json::from_str(&page_json(&p, &view(&[("hdq", "gpu")]))).unwrap();
+        assert_eq!(v["tables"]["devices"]["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            v["sensors_hot"], true,
+            "a search hiding the hot sensor keeps the warning"
+        );
     }
 
     /// The view keys of a request as a map.

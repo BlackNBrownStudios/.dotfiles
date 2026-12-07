@@ -405,7 +405,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
   const processes = tbl([{ name: "Unity", image: "", cpu: 3.5, mem: 8e9, count: 2 }], ["name", "cpu", "mem", "count"]);
   const sessions = tbl([{ project: "dotfiles", item: "ar-4859", cpu: 1.5, mem: 2e9, tests: "bats 1.20" }], ["project", "item", "cpu", "mem", "tests"]);
   const hours = [{ at: 1700000000, cpu: 0.5, pools: {}, seen: 1, temp: 97 }, { at: 1700003600, cpu: null, pools: {}, seen: 0, temp: null }];
-  const d = machinePage({ machine: {}, history: { step: 120, readings: 1, hours, down: [] },
+  const d = machinePage({ machine: {}, history: { step: 120, readings: 1, hours, down: [] }, sensors_hot: true,
     live: { services: ["nfs-server", "tailscaled"], processes_total: 612, inventory: true, unread: {} },
     tables: { slots: tbl([], ["slot"]), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables({ devices, pods, containers, processes, sessions }) } });
   const h = drawPage("machines/workstation", d);
@@ -415,6 +415,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
   assert.match(unread, /Downtime<\/h3><div class="empty">not read: Loki answer 503<\/div>/);
   assert.doesNotMatch(unread, /No downtime record/);
   assert.match(h, /<h3 class="sec warn">Sensors <span class="n">2<\/span>/, "a sensor at 85C or more makes the heading amber");
+  assert.match(drawPage("machines/workstation", { ...d, sensors_hot: false }), /<h3 class="sec">Sensors <span class="n">2<\/span>/, "the server's verdict, not the rows on show");
   assert.match(h, /<td class="n warn">96C<\/td>/);
   assert.match(h, /Tctl 96C  Tccd1 91C/);
   assert.match(h, /edge 52C  fan1 616rpm/);
@@ -472,6 +473,8 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
+  const paged = { ...waiting, table: { ...waiting.table, total: 60, shown: 60, pager: { page: 1, pages: 2, per: 50 } } };
+  assert.match(drawPool("unity", poolPage({ tables: { machines, waiting: paged } })), /Waiting <span class="n">60 workflows<\/span>/, "a paged list's jobs are not all sent, so none is counted");
   assert.match(h, /<div data-tbl="om">[\s\S]*<div data-tbl="ow">/, "its machines and waiting are shared tables under their own o keys");
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
 });

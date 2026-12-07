@@ -272,7 +272,8 @@ function runnersSection(ci) {
 // jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when no filter hides a group.
 function waitingCount(t) {
   const rows = t?.rows || [], groups = t?.table ? tblCount(t.table) : rows.length;
-  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || t.table.shown === t.table.total;
+  // The jobs are summed over the rows sent, so only a whole unpaged list says them.
+  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || (t.table.shown === t.table.total && !t.table.pager);
   const g = `${groups} workflow${(t?.table ? t.table.total : rows.length) === 1 ? "" : "s"}`;
   return all && rows.length ? `${g}, ${jobs} job${jobs === 1 ? "" : "s"}` : g;
 }
@@ -517,7 +518,8 @@ function liveBody(d) {
 function machineBody(d) {
   const colors = poolColors(d);
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  const hot = d.tables.devices.rows.some((r) => r.hottest >= HOT_C);
+  // Over every sensor, not the rows a search or a page leaves (infra.rs page_json).
+  const hot = d.sensors_hot;
   h += secHead("", "Sensors", pageN(d, "devices"), hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageList(d, "machines", "devices"));
   // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
   h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageList(d, "machines", "slots");
