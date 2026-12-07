@@ -250,9 +250,50 @@ sheet_rejoin() {
   fi
 }
 
-settle_answered_gates() {
-  local board prof p id t g aid ask st ans who why rsn to how rc i skip pick sheet
+# settle_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
+# no decision sheet, its gate still dead: a skip drops the row, any other answer puts it on the sheet.
+settle_answer() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans who why skip pick i
   local -a os ns
+  ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
+  skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
+  # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
+  # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
+  # "run it, do not cancel the deploy" is no skip.
+  pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
+  if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
+    IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
+    IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"
+    for i in "${!os[@]}"; do
+      [ "${os[i],,}" = "${pick,,}" ] && [ -n "${ns[i]:-}" ] || continue
+      [ "${ans,,}" != "${pick,,}" ] || ans="$ans: ${ns[i]}"
+      grep -Eiq "^[[:space:]]*$SETTLE_SKIP_RE" <<<"${ns[i]}" && skip=1
+      break
+    done
+  fi
+  # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
+  ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
+  who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
+  why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
+  if [ -n "$skip" ]; then
+    if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+      logline "dropped $p row $id: $why"
+    else
+      say "settle_answered_gates: could not drop $p row $id ($why)"
+    fi
+    return 0
+  fi
+  # Any other answer is no start and no drop: the row joins its board's decision sheet, recommended leave, its
+  # dead gate off in the same write, so the human decides it with the rest (plan naur P4: no unfile on an answer).
+  if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
+    logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
+  else
+    say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"
+  fi
+}
+
+settle_answered_gates() {
+  local board prof p id t g aid ask st rsn to how rc sheet
   local -A sheet_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
@@ -292,42 +333,8 @@ settle_answered_gates() {
       else
         [ "$st" = answered ] || continue
       fi
-      [ -z "$sheet" ] || { settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"; continue 2; }
-      ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
-      skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
-      # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
-      # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
-      # "run it, do not cancel the deploy" is no skip.
-      pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
-      if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
-        IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
-        IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"
-        for i in "${!os[@]}"; do
-          [ "${os[i],,}" = "${pick,,}" ] && [ -n "${ns[i]:-}" ] || continue
-          [ "${ans,,}" != "${pick,,}" ] || ans="$ans: ${ns[i]}"
-          grep -Eiq "^[[:space:]]*$SETTLE_SKIP_RE" <<<"${ns[i]}" && skip=1
-          break
-        done
-      fi
-      # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
-      ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
-      who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
-      why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
-      if [ -n "$skip" ]; then
-        if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
-          logline "dropped $p row $id: $why"
-        else
-          say "settle_answered_gates: could not drop $p row $id ($why)"
-        fi
-        continue 2
-      fi
-      # Any other answer is no start and no drop: the row joins its board's decision sheet, recommended leave, its
-      # dead gate off in the same write, so the human decides it with the rest (plan naur P4: no unfile on an answer).
-      if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
-        logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
-      else
-        say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"
-      fi
+      if [ -n "$sheet" ]; then settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"
+      else settle_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
       continue 2
     done
   # Open rows only: a started row's item already passed its gates. A unit separator, not a tab: read
