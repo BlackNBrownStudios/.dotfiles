@@ -35,3 +35,10 @@ setup() {
   pass_done 0 3 inbox-priority 'priority: tagged 3'
   assert_equal "$(cat "$LOG/proof")" "$NAME WORKED priority: tagged 3"
 }
+
+@test "rows done before the lane was switched off mid-pass still report WORKED" {
+  settings_runner_enabled() { printf no; }
+  run pass_done "$EX_BUDGET" 40 inbox-priority 'priority: tagged 40'
+  assert_equal "$status" "$EX_BUDGET"
+  assert_equal "$(cat "$LOG/proof")" "$NAME WORKED priority: tagged 40"
+}

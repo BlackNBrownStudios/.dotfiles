@@ -473,17 +473,21 @@ watch() {
 }
 
 # pass_done <rc> <done count> <runner> <summary>: a --backlog pass's end: its summary said and, outside a
-# dry run, its verdict reported (NOOP, WORKED, BLOCKED at its budget or with <runner> off, FAILED). Returns <rc>.
+# dry run, its verdict reported (NOOP, WORKED, BLOCKED at its budget, FAILED); a pass that did nothing
+# because <runner> is not enabled reports none. Returns <rc>.
 pass_done() {
   local verdict=NOOP summary="$4"
   say "$summary"
   [ "$DRY" = 1 ] && return "$1"
   [ "$2" -gt 0 ] && verdict=WORKED
   if [ "$1" = "$EX_BUDGET" ]; then
-    # A pass whose lane is switched off made no call, by the human's switch: it reports no outcome,
-    # since one lands under inbox-triage and intake-stuck reads it as the sweep's (ar-7203).
-    [ "$(stop_word "$3")" = off ] && { say "$3 is switched off (agentctl enable $3): the pass made no call"; return "$1"; }
-    verdict=BLOCKED; summary="budget: $summary"
+    # A pass whose lane is not enabled did nothing, by the human's switch: it reports no outcome, since
+    # one lands under inbox-triage and intake-stuck reads it as the sweep's (ar-7203). The switch is read
+    # again here, after the call; a flip in between is rare and costs one report. Rows done before a
+    # mid-pass switch-off still report WORKED.
+    if [ "$(stop_word "$3")" = off ]; then
+      [ "$2" -gt 0 ] || { say "the pass made no call: runner.$3.ENABLED is not yes"; return "$1"; }
+    else verdict=BLOCKED; summary="budget: $summary"; fi
   fi
   [ "$1" = 1 ] && verdict=FAILED
   proof_report "$NAME" "$verdict" "$summary"
