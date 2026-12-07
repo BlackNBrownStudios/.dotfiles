@@ -352,7 +352,7 @@ fn archive_moves_done_rows_to_the_versions_note_the_proof_is_in() {
     let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
     assert_eq!(
             board,
-            "# demo - agent board\nVersion: v0.0.1\n\n## Tasks\n### Board\n- [ ] open row #high\n- [ ] open parent\n  - [x] a done subtask stays with its parent\n- [ ] \n\n---\n### Done\n"
+            "# demo - agent board\nVersion: v0.0.1\n\n## Tasks\n### Board\n- [ ] open row #high\n- [ ] open parent\n  - [x] a done subtask stays with its parent\n\n---\n### Done\n"
         );
     let note = fs::read_to_string(dir.join("agent/versions/v0.3.0.md")).unwrap();
     assert!(
@@ -776,7 +776,7 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
     assert_eq!(
             unstamped(&board, &["dm-2", "dm-4"]),
-            "# demo - agent board\n\n## Tasks\n### Board\n- [ ] fix(d): wrong #size/m <!-- id:dm-4 -->\n  goal: g\n  check: c\n  - a detail under it\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s <!-- id:dm-2 -->\n  goal: g\n  check: c\n- [ ] \n\n---\n### Done\n"
+            "# demo - agent board\n\n## Tasks\n### Board\n- [ ] fix(d): wrong #size/m <!-- id:dm-4 -->\n  goal: g\n  check: c\n  - a detail under it\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s <!-- id:dm-2 -->\n  goal: g\n  check: c\n\n---\n### Done\n"
         );
     let note = fs::read_to_string(dir.join("agent/versions/v0.1.0.md")).unwrap();
     assert_eq!(
