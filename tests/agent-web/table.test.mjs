@@ -261,6 +261,30 @@ test("static/*.js hand-writes no table.tbl: tblTable and tblPanel draw every one
   assert.ok(Object.values(TBL_ALLOW).every((a) => /^waits: /.test(a.by)), "every entry names why its conversion waits");
 });
 
+test("an open session's action buttons are one fold, and a confirm or a result stays outside it", () => {
+  const acts = { hidden: true, innerHTML: "" }, real = doc.getElementById;
+  doc.getElementById = (id) => (id === "acts" ? acts : real(id));
+  const target = { name: "target", kind: "target", required: true };
+  ctx.__rows0 = run("AB.rows");
+  ctx.__rows = [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false, confirm: "once", on: "session", params: [target] },
+    { name: "stop", label: "Stop session", describe: "end it", danger: true, confirm: "twice", on: "session", params: [target] }];
+  try {
+    run(`AB.rows = __rows; st.accounts = []; st.sel = { target: "t1", account: "a", parked: true, actions: ["interrupt", "stop"] }; renderActs()`);
+    assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:t1"><button class="btn sm" data-abn="interrupt"[^>]*>Interrupt<\/button> <button class="btn sm danger" data-abn="stop"[^>]*>Stop session<\/button><\/span><\/div><\/details>$/, "the buttons are one fold");
+    run(`abPress("session:t1", { abn: "interrupt" })`);
+    assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
+    assert.match(acts.innerHTML, /Interrupt\? This will send Escape\..*data-abgo/s, "the confirm's words come from the server's row");
+    run(`abPress("session:t1", { abno: "" }); abPress("session:t1", { abn: "stop" })`);
+    assert.match(acts.innerHTML, /class="btn sm danger" data-abgo/, "a danger is the server's flag, not a list in the page");
+    run(`delete AB.armed["session:t1"]; AB.msg["session:t1"] = { text: "done" }; renderActs()`);
+    assert.match(acts.innerHTML, /^<div class="actrow"><span class="abar" data-abar="session:t1">.*<div class="msg">done<\/div><\/span><\/div>$/s, "a result stays outside the fold");
+  } finally {
+    run(`delete AB.msg["session:t1"]; delete AB.armed["session:t1"]; AB.rows = __rows0; st.sel = null`);
+    delete ctx.__rows; delete ctx.__rows0;
+    doc.getElementById = real;
+  }
+});
+
 test("a table with no lead keeps its columns", () => {
   const row = trOf(cells(2)), t = tableOf(["", ""], [row]);
   ctx.subject = t;

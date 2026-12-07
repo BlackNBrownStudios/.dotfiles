@@ -247,10 +247,12 @@ fn session_def(a: Action) -> Def {
         label: a.label(),
         describe: a.describe(),
         danger: a.danger(),
-        confirm: match a {
-            Action::ApprovePlan => Confirm::No,
-            _ if a.danger() => Confirm::Twice,
-            _ => Confirm::Once,
+        // Every session row asks; a page arms it before it posts (approve-plan included: one
+        // click must not approve a plan nobody read).
+        confirm: if a.danger() {
+            Confirm::Twice
+        } else {
+            Confirm::Once
         },
         on: Record::Session,
         noun: "session",
@@ -1015,7 +1017,7 @@ mod tests {
             .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
-        assert_eq!(confirm("approve-plan"), Confirm::No);
+        assert_eq!(confirm("approve-plan"), Confirm::Once);
         assert_eq!(confirm("park"), Confirm::Once);
         assert_eq!(confirm("stop"), Confirm::Twice);
         assert_eq!(confirm("cancel"), Confirm::Twice);

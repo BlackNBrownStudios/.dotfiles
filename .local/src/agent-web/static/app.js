@@ -31,38 +31,14 @@ const refreshAgents = coalesce(async () => {
   }
 });
 
-// Approve a session's open plan dialog (the action table's approve-plan, which asks nothing) from
-// a Waiting card or a Queue row.
+// Approve a session's open plan dialog from a Waiting card or a Queue row: the action table's
+// approve-plan on the shared action bar, which asks once. The bar is keyed by the session, so every
+// surface that draws it (Home, the pinned card, a Queue item) shows the same confirm, run and result.
 function approveButtons(a) {
   if (!a || !(a.actions || []).includes("approve-plan")) return "";
-  const t = esc(a.target), err = st.approveErr[a.target] ? errPanel(st.approveErr[a.target], { tag: "span" }) : "";
-  // A sent approval draws busy on every surface (Home, the pinned card, a Queue item) until the
-  // session list says the dialog is gone, so a slow approve never reads as a dead click.
-  if (askst.sending[`ses:${a.target}`]) return `<button class="btn sm primary" disabled><span class="spin"></span>Approving...</button>`;
-  return err + `<button class="btn sm primary" data-approve="${t}">Approve plan</button>`;
+  return actBar(`approve:${a.target}`, ["approve-plan"], { target: a.target }, refreshAgents);
 }
-function rerenderApprove() {
-  sst.render();
-  if (st.tab === "home") renderHome();
-  if (st.tab === "flow") qst.render();
-}
-document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-approve]");
-  if (!b) return;
-  e.stopPropagation();
-  const t = b.dataset.approve, key = `ses:${t}`;
-  if (askst.sending[key]) return;
-  delete st.approveErr[t];
-  askst.sending[key] = "the plan approval";
-  rerenderApprove();
-  try { await actRun("approve-plan", { target: t }); await refreshAgents(); }
-  catch (x) { st.approveErr[t] = x.message; }
-  delete askst.sending[key];
-  rerenderApprove();
-}, true);
 
-// Why the last Approve plan failed, by session target, shown beside its button.
-st.approveErr = {};
 // The accounts a move can pick (hub-core session_actions::options).
 st.accounts = [];
 api("/api/session-options").then((o) => { st.accounts = o.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
@@ -75,13 +51,18 @@ if (typeof matchMedia === "function") matchMedia(PHONE_WIDTH).addEventListener("
 // (actbar.js), which asks as each row's confirm says and posts /api/action/<name> with only the
 // params the row declares. The server lists the rows that apply now (a parked session offers
 // only unpark); a nudge needs the shepherd's state row, and the command says so when there is none.
+// Move is offered only when there is another account to move to. The buttons fold on a phone; an
+// armed confirm or a result is drawn outside the fold, so a redraw never folds it away, and the bar
+// draws through here (opts.draw) so a press or the rows' first read redraws the whole part.
 function renderActs() {
   const a = st.sel, box = $("acts");
   if (!a) { box.hidden = true; return; }
-  box.hidden = false;
-  const names = (a.actions || []).concat(a.parked ? [] : ["shepherd-say"]);
-  const bar = names.length ? actBar(`session:${a.target}`, names, { target: a.target }, refreshAgents, { pick: { account: st.accounts.filter((n) => n !== a.account) } }) : "";
-  abKeep(() => { box.innerHTML = bar && pfold("acts", "Actions", `<div class="actrow">${bar}</div>`); });
+  const key = `session:${a.target}`, others = st.accounts.filter((n) => n !== a.account);
+  const names = (a.actions || []).filter((n) => n !== "move" || others.length).concat(a.parked ? [] : ["shepherd-say"]);
+  const bar = actBar(key, names, { target: a.target }, refreshAgents, { pick: { account: others }, draw: renderActs });
+  const shown = abInner(key) !== "", row = `<div class="actrow">${bar}</div>`;
+  box.hidden = !shown;
+  abKeep(() => { box.innerHTML = !shown ? "" : AB.armed[key] || AB.msg[key] ? row : pfold("acts", "Actions", row); });
 }
 
 function renderHead() {

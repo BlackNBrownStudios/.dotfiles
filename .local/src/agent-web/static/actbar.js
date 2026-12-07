@@ -10,8 +10,9 @@
 // what re-reads the record once a run ends. opts.ask is the confirm's words in place of the row's
 // own; opts.label a button's in place of its row's; opts.on keeps only the rows on that record
 // (a page that names a state's rows before they are read); opts.pick a param's choices, drawn as a
-// select in place of its input (a move's accounts). A row's other params are inputs while it is
-// armed. The bar keeps its state by key, so a page that redraws it mid-confirm keeps the confirm.
+// select in place of its input (a move's accounts); opts.draw the page's own redraw of the part
+// holding the bar, run in place of redrawing the bar alone (a part drawn differently while armed).
+// A row's other params are inputs while it is armed. The bar keeps its state by key, so a page that redraws it mid-confirm keeps the confirm.
 
 const AB = { rows: null, loading: false, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
 // The rows, read once; a failed read (a restart, a 401 before sign-in) is read again by the next
@@ -65,10 +66,13 @@ function abKeep(draw) {
   draw();
   if (!at) return;
   const again = document.querySelector(`[data-abar="${CSS.escape(at.key)}"] [data-abin="${CSS.escape(at.p)}"]`);
-  if (again) { again.focus(); again.setSelectionRange(at.s, at.s); }
+  // A select (opts.pick) has no caret to put back.
+  if (again) { again.focus(); if (typeof again.setSelectionRange === "function") again.setSelectionRange(at.s, at.s); }
 }
 
 function abRedraw(key) {
+  const draw = AB.bars[key] && AB.bars[key].opts.draw;
+  if (draw) { draw(); return; }
   document.querySelectorAll(`[data-abar="${CSS.escape(key)}"]`).forEach((el) => { el.innerHTML = abInner(key); });
 }
 

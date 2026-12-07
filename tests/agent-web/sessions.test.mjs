@@ -132,7 +132,7 @@ test("an open session's rows run on /api/action with the table's confirm and onl
   for (let i = 0; i < 20 && run("AB.loading"); i++) await new Promise((r) => setImmediate(r));
   setup();
   const on = (name, label, confirm, danger, more = []) => ({ name, label, describe: `${name} it`, danger, confirm, on: "session", params: [{ name: "target", kind: "target", required: true }, ...more] });
-  run(`AB.rows = AB.rows.concat(__d)`, [on("park", "Park", "once", false), on("stop", "Stop session", "twice", true), on("approve-plan", "Approve plan", "no", false),
+  run(`AB.rows = AB.rows.concat(__d)`, [on("park", "Park", "once", false), on("stop", "Stop session", "twice", true), on("approve-plan", "Approve plan", "once", false),
     on("move", "Move", "once", false, [{ name: "account", kind: "word", required: true }])]);
   const sent = [];
   run(`var __sent = __d; api = async (p, o) => { if (p.startsWith("/api/action/")) __sent.push([p, o && o.body]); return p === "/api/action" ? AB.rows : p === "/api/agents" ? [] : { output: "" }; }`, sent);
@@ -140,18 +140,24 @@ test("an open session's rows run on /api/action with the table's confirm and onl
   try {
     run(`st.accounts = ["a", "bnb"]; st.sel = __d; renderActs()`, { target: "lab/x:1", account: "a", actions: ["park", "stop", "approve-plan", "move"] });
     const key = "session:lab/x:1", press = (d) => run(`abPress(__d.k, __d.d)`, { k: key, d });
-    assert.match(boxes.acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:lab\/x:1"><button class="btn sm" data-abn="park"/, "the session's rows are one action bar in one fold");
+    const acts = () => boxes.acts.innerHTML;
+    assert.match(acts(), /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:lab\/x:1"><button class="btn sm" data-abn="park"/, "the session's rows are one action bar in one fold");
     press({ abn: "park" });
     assert.equal(sent.length, 0, "a once row arms");
+    assert.match(acts(), /^<div class="actrow"><span class="abar" data-abar="session:lab\/x:1"><span class="capask">Park\? This will park it\./, "the press redraws the part: an armed confirm is never folded away");
     press({ abgo: "" });
     await new Promise((r) => setImmediate(r));
+    assert.match(acts(), /^<div class="actrow">.*<div class="msg">Park \(lab\/x:1\): done\./s, "a result stays outside the fold");
     press({ abn: "stop" }); press({ abgo: "" });
     assert.equal(sent.length, 1, "a twice row's first Yes only asks again");
     press({ abgo: "" });
     await new Promise((r) => setImmediate(r));
     press({ abn: "approve-plan" });
     await new Promise((r) => setImmediate(r));
-    assert.equal(sent.length, 3, "a row that asks nothing runs on the press");
+    assert.equal(sent.length, 2, "approve-plan arms its confirm, so one click approves no plan");
+    assert.match(acts(), /Approve plan\? This will approve-plan it\./);
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
     press({ abn: "move" });
     assert.match(run(`abInner(__d)`, key), /<select class="abin" data-abin="account"><option value="">account<\/option><option>bnb<\/option><\/select>/, "a move picks from the other accounts");
     run(`AB.vals[__d] = { account: "bnb" }`, key);
@@ -159,7 +165,45 @@ test("an open session's rows run on /api/action with the table's confirm and onl
     await new Promise((r) => setImmediate(r));
     const body = (o) => JSON.stringify({ confirm: true, target: "lab/x:1", ...o });
     assert.deepEqual(plain(sent), [["/api/action/park", body()], ["/api/action/stop", body()], ["/api/action/approve-plan", body()], ["/api/action/move", body({ account: "bnb" })]]);
+
+    // Move is offered only when there is another account to move to.
+    run(`delete AB.msg[__d]; st.accounts = ["a"]; renderActs()`, key);
+    assert.match(acts(), /data-abn="park"/);
+    assert.doesNotMatch(acts(), /data-abn="move"/, "no other account: no Move");
+    // NEGATIVE CONTROL: with another account, the same session offers Move.
+    run(`st.accounts = ["a", "bnb"]; renderActs()`);
+    assert.match(acts(), /data-abn="move"/);
+
+    // A session none of whose rows are read draws no empty Actions fold.
+    run(`st.sel = __d; renderActs()`, { target: "lab/y:1", account: "a", parked: true, actions: ["unpark"] });
+    assert.equal(acts(), "");
+    assert.equal(boxes.acts.hidden, true);
   } finally { delete ctx.CSS; run(`st.sel = null`); }
+});
+
+test("a redraw while a move's account select has focus keeps the focus and sets no caret", () => {
+  setup();
+  const key = "session:lab/x:1";
+  let focused = 0;
+  // A select has no selectionStart and no setSelectionRange (a plain object, not the stub proxy).
+  const select = { dataset: { abin: "account" }, closest: () => ({ dataset: { abar: key } }), focus() { focused++; } };
+  const q0 = doc.querySelector;
+  ctx.CSS = { escape: (x) => x };
+  doc.activeElement = select;
+  doc.querySelector = () => select;
+  try {
+    let drawn = 0;
+    ctx.__draw = () => { drawn++; };
+    vm.runInContext("abKeep(__draw)", ctx);
+    assert.equal(drawn, 1);
+    assert.equal(focused, 1, "the select has the focus again");
+    // NEGATIVE CONTROL: a text input gets its caret back.
+    let caret = null;
+    const input = { ...select, selectionStart: 3, setSelectionRange(a) { caret = a; } };
+    doc.activeElement = input; doc.querySelector = () => input;
+    vm.runInContext("abKeep(__draw)", ctx);
+    assert.equal(caret, 3);
+  } finally { delete doc.activeElement; doc.querySelector = q0; delete ctx.CSS; delete ctx.__draw; }
 });
 
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
