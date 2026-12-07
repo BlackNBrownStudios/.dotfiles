@@ -252,7 +252,7 @@ async function parkAsk(id, unpark) {
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
   // The row leaves the page now; the read refreshAsks starts below says the rest.
-  if (pkd.data) { pkd.data.rows = pkd.data.rows.filter((a) => a.id !== id); pkd.data.table.total--; pkd.data.table.shown--; }
+  if (pkd.data?.rows.some((a) => a.id === id)) { pkd.data.rows = pkd.data.rows.filter((a) => a.id !== id); pkd.data.table.total--; pkd.data.table.shown--; }
   drawAsks();
   refreshAsks();
   if (typeof refreshHome === "function") refreshHome();
@@ -267,7 +267,7 @@ const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question
 const pkd = tblTab({
   tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: "/api/asks/parked", hint: "search, or project:dotfiles",
   open: () => askst.open, wrap: (h) => `<div data-tbl="${PARKED_PRE}">${h}</div>`,
-  render: () => { if (!pkd.repaint()) renderHome(); },
+  render: () => { if (st.tab === "home" && !pkd.repaint()) renderHome(); },
   body: (t) => parkedBody(t.data),
 });
 
