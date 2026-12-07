@@ -2,7 +2,7 @@
 # fleet-dispatch, item tiers, the policy, the gate, the judge and next_items, and how sprint, requested and idle rows rank.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 51 (estimated from the 162 s its source file measured over 102 tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 205 (measured in PR run 47908558082, when main's table did not list it; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 

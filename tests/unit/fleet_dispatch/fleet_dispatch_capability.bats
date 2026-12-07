@@ -3,7 +3,7 @@
 # only when its verdict names the person's part (`capability`), and an answered human row moves back to the agent board.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 12 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 84 (measured in PR run 47908558082, when main's table did not list it; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
