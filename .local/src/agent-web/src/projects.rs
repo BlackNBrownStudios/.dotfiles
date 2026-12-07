@@ -106,7 +106,7 @@ pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
 static PAGES: LazyLock<Mutex<HashMap<String, Arc<ReadCache<page::Page, 600>>>>> =
     LazyLock::new(Mutex::default);
 
-fn kept(name: &str) -> Arc<ReadCache<page::Page, 600>> {
+fn page_cache(name: &str) -> Arc<ReadCache<page::Page, 600>> {
     let mut m = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     m.entry(name.to_string())
         .or_insert_with(|| Arc::new(ReadCache::new("project-page")))
@@ -116,7 +116,7 @@ fn kept(name: &str) -> Arc<ReadCache<page::Page, 600>> {
 /// One project's page: the kept read when it is for `name`, else a fresh one.
 pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
     let key = name.to_string();
-    kept(name)
+    page_cache(name)
         .get((), async move {
             let chains = tokio::spawn(crate::epics::chains());
             // Overview's count includes the departments' needs, as the TUI's does: the Coverage
@@ -147,7 +147,7 @@ pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
 /// before the page's own reads so the two run side by side. A page is opened to read the project
 /// as it is now, so it drops this project's kept read and keeps the fresh one for its lists.
 pub async fn page(Path(name): Path<String>) -> ApiResult<Json<Value>> {
-    kept(&name).clear();
+    page_cache(&name).clear();
     let p = read(&name).await?;
     Ok(Json(page::to_json(&p)))
 }

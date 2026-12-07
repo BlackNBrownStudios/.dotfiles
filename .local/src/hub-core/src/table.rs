@@ -457,10 +457,9 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
     ];
-    rows.into_iter()
-        .chain(cuts)
-        .chain(crate::project_lists::phone_tables())
-        .collect()
+    let mut all: Vec<_> = rows.into_iter().chain(cuts).collect();
+    all.extend(crate::project_lists::phone_tables());
+    all
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
