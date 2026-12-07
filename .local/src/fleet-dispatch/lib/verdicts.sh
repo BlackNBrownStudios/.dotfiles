@@ -324,7 +324,7 @@ cmd_route() {
 exits_pass() {
   pass_mark exits
   row_state_write || return 0
-  stage_held promote >/dev/null || route_rows "$ROW_STATE"
+  stage_held promote >/dev/null || { route_rows "$ROW_STATE"; inbox_plan_items; }
 }
 
 # route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record

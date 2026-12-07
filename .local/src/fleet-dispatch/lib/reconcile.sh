@@ -669,6 +669,64 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
+# The Inbox lines of one project (`ptask inbox --json` on stdin) that need shaping before any board takes them: size L
+# or XL, or #plan (the door check refuses both, notes-cli ready.rs). A line the person typed #plan on with no #go is
+# theirs to review (inbox-plan holds it in a plan-mode session), so it is left.
+# shellcheck disable=SC2016 # jq source, not shell
+INBOX_SHAPE_JQ='.[]? | select(.text | test("(^|\\s)#(size/x?l|plan)(\\s|$)"; "i"))
+  | select(((.text | test("(^|\\s)#plan(\\s|$)"; "i")) and (.text | test("(^|\\s)#from/\\S") | not)
+      and (.text | test("(^|\\s)#go(\\s|$)"; "i") | not)) | not)
+  | {profile: $prof, project: $p, text, details: (.details // [])}'
+
+# inbox_plan_items -- each size L or #plan line in a project's `## Inbox` (INBOX_SHAPE_JQ) gets an `agent-queue add --plan`
+# item in the pass that sees it, the intake hold or not (plan mighty-dawn P17; QUEUE.md "Board contract", shaping):
+# a one-phase plan, ~/.agent/plans/<project>/inbox-shape-<key>.md, whose session plans the line in S or M phases,
+# queues that plan and takes the line off the Inbox. <key> hashes the project and the line's words, and the item is the
+# plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or closed, gets none, and agent-queue refuses a plan
+# whose phase an item holds or landed. An add that fails is logged and tried again next pass.
+inbox_plan_items() {
+  local board lines prof p text key slug plan out rc n=0
+  board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
+  lines=$(while IFS=$'\x1f' read -r prof p; do
+      np "$prof" ptask "$p" inbox --json </dev/null 2>/dev/null | jq -c --arg prof "$prof" --arg p "$p" "$INBOX_SHAPE_JQ" 2>/dev/null
+    done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    prof=$(jq -r .profile <<<"$line") p=$(jq -r .project <<<"$line") text=$(jq -r .text <<<"$line")
+    key=$(printf '%s\t%s' "$p" "$text" | sha1sum | cut -c1-10)
+    slug="inbox-shape-$key"
+    ! agent-queue show "$slug-p1" --json </dev/null >/dev/null 2>&1 || continue
+    plan="$HOME/.agent/plans/$p/$slug.md"
+    mkdir -p "${plan%/*}" && inbox_shape_plan "$line" > "$plan" || { say "inbox plan: could not write $plan"; continue; }
+    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$p" --slug "$slug" --from auto:inbox-shape </dev/null 2>&1); rc=$?
+    if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
+      logline "inbox plan: queued $slug-p1 for the $p Inbox line: ${text:0:120}"; n=$((n + 1))
+    else
+      logline "inbox plan: $p Inbox line not queued (${out##*$'\n'}): ${text:0:120}"
+    fi
+  done <<<"$lines"
+  [ "$n" = 0 ] || say "queued a shaping item for $n size L or #plan Inbox line(s)"
+  return 0
+}
+
+# inbox_shape_plan <line json> -> the one-phase plan inbox_plan_items queues for an Inbox line: the line, its details,
+# and what its session does (write a plan of S or M phases, queue it, and take the line off the Inbox into its row).
+inbox_shape_plan() {
+  jq -r "$INBOX_SHAPE_PLAN_JQ" <<<"$1"
+}
+# shellcheck disable=SC2016 # jq source, not shell
+IFS= read -r -d '' INBOX_SHAPE_PLAN_JQ <<'JQ' || true
+(if .profile == "" then "" else " --profile \(.profile)" end) as $pf
+| (if (.text | test("(^|\\s)#plan(\\s|$)"; "i")) then "#plan" else "size L" end) as $why
+| "# Shape the \(.project) Inbox line: \(.text[0:80])\n",
+  "fleet-dispatch filed this (inbox_plan_items, plan mighty-dawn P17): the line below waits in the \(.project) `## Inbox` as \($why), so the board door refuses it as one row (QUEUE.md \"Board contract\", shaping). The intake hold does not stop this item.\n",
+  "Line: \(.text)\n",
+  (if (.details | length) > 0 then "Details:\n" + (.details | map("- " + .) | join("\n")) + "\n" else empty end),
+  "What the phase does: read the line, its epic (`#of/`) and the code it names, then write a plan for the work at ~/.agent/plans/\(.project)/<slug>.md that meets ~/.local/src/docs/planning.md, every phase #size/s or #size/m (plan-standard.sh refuses an L phase), with an `epic:` line naming the epic when the line has one, and queue it: `agent-queue add --plan <that plan> --project \(.project)`. Then take the line off the Inbox into its first phase row: `notes\($pf) ptask \(.project) file --lane agent --dup <that row id> -- \"<words of the line>\"`. A line that is not agent work, or that its words cannot plan, stays in the Inbox: say why in this plan's Results. The phase is board work with no PR: tick it with the new plan's path, and close this item with `agent-queue move \"$AGENT_QUEUE_ITEM\" done`.\n",
+  "## Phases\n",
+  "- [ ] P1 shape the \(.project) Inbox line into a plan of S or M phases and queue it #size/s"
+JQ
+
 # epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
 # item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
