@@ -97,7 +97,8 @@ stopped_line() {
 # and the last pass's outcome. A standing hold past that long trips it too, led by the Stopped line,
 # and the log's run start does not clear it then: a start ends the hold where it is written (agent-proof.sh,
 # settle), so a hold that stands has seen no start since its first BLOCKED pass. A deep queue the passes are moving is not starved, and neither is one
-# held on purpose (agent-hold), high items behind a fleet at its pace target, or the load gates, whose alarm is
+# held on purpose (agent-hold), items the project share cap holds while passes start others (starved_items),
+# high items behind a fleet at its pace target, or the load gates, whose alarm is
 # fleet-thermal: a busy machine is not a broken queue, and any other gate still trips. Neither a hold nor load
 # clears an urgent item from the human, which no limit may cut off. Only a run start counts: a hand start or a redispatch proves nothing
 # about the pass, and on 11-04 a hand start would have hidden a gate that stopped every pass for
@@ -152,7 +153,7 @@ cmd_starved() {
   local TARGET TARGET_WHEN TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
   [ "$qrc" = 0 ] || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  starved_items "$cut" "$queue" || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
+  starved_items "$cut" "$queue" "$started" || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
@@ -202,15 +203,18 @@ cmd_starved() {
   return 1
 }
 
-# starved_items <cut epoch> <runnable queue> -- sets the caller's `items` to the lines of the urgent, high and
-# run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
+# starved_items <cut epoch> <runnable queue> <last run start> -- sets the caller's `items` to the lines of the
+# urgent, high and run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
 starved_items() {
   # An item the project share cap holds (share_held) waits on a cap the human set, a deliberate hold like
   # agent-hold, so it is named and does not trip; the cap never holds the human's own urgent items or asks
   # (share_exempt). 2026-11-26: queue-starved tripped every pass on ar-5935, held by agent-runtime's share (ar-7870).
-  local shared
-  share_state
-  items=$(jq -cs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson s "$SHARE_STATE" "$ASK_JQ$SHARE_JQ"'
+  # Only while a run started in the window: the cap lets a held item go when nothing else can start
+  # (pick_item), so one still waiting with no start is starved. The sprint slots load first, or a
+  # sprint item of a full project, which its slots pass (share_slotted), would read as held.
+  local shared st='{"projects":{}}'
+  if [ "$(date -d "${3:-@0}" +%s 2>/dev/null || echo 0)" -ge "$1" ]; then sprint_rows_ready; share_state; st=$SHARE_STATE; fi
+  items=$(jq -cs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson s "$st" "$ASK_JQ$SHARE_JQ"'
     [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
     | sort_by(.t) | .[] | . + {held: share_held($s), line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$2") || return 1
   shared=$(jq -r 'select(.held) | "\(.slug) (\(.project))"' <<<"$items" | paste -sd, | sed 's/,/, /g')
