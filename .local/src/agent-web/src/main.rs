@@ -1101,6 +1101,9 @@ async fn releases_app(
     Query(q): Query<infra::ViewQuery>,
 ) -> ApiResult<Response> {
     let app = q.get("app").cloned().unwrap_or_default();
+    if app.is_empty() {
+        return Err(bad(StatusCode::BAD_REQUEST, "an app is required"));
+    }
     let json = releases::app_page(s.apps.app(app).await?, &q);
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }

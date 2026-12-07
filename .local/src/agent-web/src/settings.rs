@@ -210,8 +210,7 @@ async fn releases() -> ApiResult<hub_core::releases::Releases> {
 
 /// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
 /// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
-/// did not read.
-/// The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
+/// did not read. The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
 /// page's `rf` keys ask for, so each app keeps its rollout and commit and no `items`.
 pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Json<Value>> {
     let app = q.get("app").map_or("", String::as_str);

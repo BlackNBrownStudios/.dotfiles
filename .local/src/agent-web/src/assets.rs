@@ -466,6 +466,21 @@ mod tests {
     }
 
     #[test]
+    fn the_release_lists_prefixes_are_the_servers() {
+        // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
+        // under releases::TABLES', so the two are one map.
+        let js = include_str!("../static/releases.js");
+        let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
+        let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
+        let pairs: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(pairs, crate::releases::TABLES);
+    }
+
+    #[test]
     fn the_release_lists_headers_are_hub_cores_columns() {
         // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
         use hub_core::table::Row;

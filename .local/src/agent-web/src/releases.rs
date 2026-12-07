@@ -79,7 +79,8 @@ pub fn table_of<R: Row + Serialize>(rows: &[R], q: &ViewQuery, name: &str) -> Va
     let pre = TABLES
         .iter()
         .find(|(n, _)| *n == name)
-        .map_or("", |(_, p)| *p);
+        .map(|(_, p)| *p)
+        .expect("a releases table is one of TABLES");
     let keys = Keys::of(q, pre);
     let (mut kept, mut table) = keys.view::<R>().summary(rows);
     let per = hub_core::layout::page_rows(&format!("releases/{name}"));

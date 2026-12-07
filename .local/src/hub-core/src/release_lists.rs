@@ -48,14 +48,6 @@ impl Row for Release {
         }
     }
 
-    /// `status:` takes the tab's word or the collector's (`status:unknown` and `status:"not read"`).
-    fn vals(&self, col: &str) -> Vec<Val> {
-        match col {
-            "status" => vec![Val::word(&self.status_text), Val::word(&self.status)],
-            c => vec![self.val(c)],
-        }
-    }
-
     fn in_state(&self, state: &str) -> bool {
         match state {
             "attention" => !self.status_level.calm(),
