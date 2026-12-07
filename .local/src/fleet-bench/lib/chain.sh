@@ -689,12 +689,10 @@ pipeline_gates() {
              | if $g != null and .open.gate == $g then .
                else (if .open then .spans += [.open + {end: $x.e}] else . end) | .open = (if $g then {gate: $g, since: $x.e} else null end) end)
          | .spans + (if .open then [.open] else [] end) | .[]]
-      | group_by(.gate) | map({gate: .[0].gate,
-          held: map(select(.end == null)) | length,
-          oldest_min: (map(select(.end == null) | ($t - .since) / 60 | floor) | max),
-          ended_24h: (map(select(.end != null and .end > $t - 86400)) | length),
-          wait_p50_min: (map(select(.end != null and .end > $t - 86400) | (.end - .since) / 60 | floor) | pct(0.5)),
-          wait_p90_min: (map(select(.end != null and .end > $t - 86400) | (.end - .since) / 60 | floor) | pct(0.9))})
+      | group_by(.gate) | map([.[0].gate, map(select(.end == null) | ($t - .since) / 60 | floor),
+          map(select(.end != null and .end > $t - 86400) | (.end - .since) / 60 | floor)] as [$g, $open, $w]
+        | {gate: $g, held: ($open | length), oldest_min: ($open | max), ended_24h: ($w | length),
+           wait_p50_min: ($w | pct(0.5)), wait_p90_min: ($w | pct(0.9))})
       | map(select(.held > 0 or .ended_24h > 0)) | sort_by(-.held, -.ended_24h, .gate)') || gates=null
   cap=$($BENCH_INTAKE_CMD 2>/dev/null | jq -sce --arg d "$day" '[.[] | objects | select(.date == $d) | {project, admitted, refused}]
     | sort_by(-.refused, .project) | {date: $d, admitted: (map(.admitted) | add // 0), refused: (map(.refused) | add // 0), rows: .}') || cap=null

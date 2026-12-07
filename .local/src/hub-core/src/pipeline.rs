@@ -55,14 +55,6 @@ pub struct GateWait {
     pub wait_p90_min: Option<f64>,
 }
 
-/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapRow {
-    pub project: String,
-    pub admitted: u64,
-    pub refused: u64,
-}
-
 /// Today's intake cap counts (`notes ingest cap`, read by fleet-bench), every board the cap touched,
 /// the most refused first.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
@@ -71,7 +63,8 @@ pub struct CapToday {
     pub date: String,
     pub admitted: u64,
     pub refused: u64,
-    pub rows: Vec<CapRow>,
+    /// Each board's line, as `notes ingest cap --json` prints it less its date and cap.
+    pub rows: Vec<crate::intake::Cap>,
 }
 
 /// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.

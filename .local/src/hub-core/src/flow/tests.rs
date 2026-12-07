@@ -1258,11 +1258,12 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
 /// P4: the intake link carries today's cap counts, which Settings used to show.
 #[test]
 fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
-    use crate::pipeline::{CapRow, CapToday};
-    let row = |project: &str, admitted, refused| CapRow {
+    use crate::pipeline::CapToday;
+    let row = |project: &str, admitted, refused| crate::intake::Cap {
         project: project.into(),
         admitted,
         refused,
+        ..Default::default()
     };
     let cap = CapToday {
         date: "2026-12-07".into(),

@@ -31,8 +31,9 @@ pub(crate) const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
 /// The runners that work the intake share this prefix (`inbox-triage`, `inbox-plan`, ...).
 const RUNNER_PREFIX: &str = "inbox-";
 
-/// One board's cap line as `notes ingest cap --json` prints it.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// One board's cap line as `notes ingest cap --json` prints it; the pipeline snapshot's `cap_today`
+/// rows too (`pipeline::CapToday`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Cap {
     pub date: String,
