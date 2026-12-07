@@ -515,8 +515,8 @@ fn is_write(method: &Method, path: &str) -> bool {
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first
-/// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
-/// the write before its file event lands. A module with its own cache clears it in its handler
+/// paint's own caches are outdated before its file event lands: the page's next read answers at
+/// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
