@@ -429,7 +429,9 @@ fn num(v: Option<f64>) -> Cell {
 /// One row per machine that reports its cores (`hub_core::workload::HostSpace`): its cores, what
 /// is free, a column per owner class headed by `Space::labels` (a slot no class fills is not
 /// drawn), free memory and disk of the total and a runaway owner, amber where hub-core marks it.
-/// Narrowing keeps the machine, what is free, a runaway, memory and the busiest classes longest.
+/// Narrowing keeps the machine, what is free, a runaway, memory and other longest, then the
+/// busiest classes: other is ahead of every class because it is the cores no owner claims and the
+/// only trace of the classes folded past the cap.
 fn space(d: &Draw, sp: &workload::Space) -> Vec<Line<'static>> {
     let p = d.p;
     let cols = HostSpace::COLUMNS;
@@ -442,19 +444,20 @@ fn space(d: &Draw, sp: &workload::Space) -> Vec<Line<'static>> {
         })
         .collect();
     let at = |k: &str| cols.iter().position(|c| *c == k).unwrap_or(0);
-    let mut keep: Vec<usize> = ["machine", "free", "runaway", "mem"].map(at).to_vec();
+    let shown = |ks: &[&str]| -> Vec<usize> {
+        ks.iter()
+            .filter(|k| sp.labels.contains_key(*k))
+            .map(|k| at(k))
+            .collect()
+    };
+    let mut keep = shown(&["machine", "free", "runaway", "mem", "other"]);
     keep.extend(
         cols.iter()
             .enumerate()
             .filter(|(_, k)| k.starts_with('c') && k.len() == 2 && sp.labels.contains_key(*k))
             .map(|(i, _)| i),
     );
-    keep.extend(
-        ["other", "cores", "disk"]
-            .into_iter()
-            .filter(|k| sp.labels.contains_key(k))
-            .map(at),
-    );
+    keep.extend(shown(&["cores", "disk"]));
     d.table(
         "BY MACHINE".into(),
         &sp.rows(),
