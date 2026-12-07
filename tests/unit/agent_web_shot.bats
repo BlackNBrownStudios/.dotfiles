@@ -133,7 +133,7 @@ nav https://site.example/#releases/apps
 
 # --login's key on the agent-web host, run here with HOME a scratch dir: no ssh, no server.
 keys() {
-  HOME="$BATS_TEST_TMPDIR/home" python3 -I - "$BIN" "$@" <<'PY'
+  HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config" python3 -I - "$BIN" "$@" <<'PY'
 import importlib.machinery, importlib.util, subprocess, sys
 loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -185,15 +185,17 @@ post https://b.example/logout https://b.example c-https://b.example"
   assert_equal "$(cat "$BATS_TEST_TMPDIR/home/.config/agent-web/login.key")" short
 }
 
-@test "agent-web-shot --login with no --base shoots every host of the site list copy" {
-  printf '{"sites":[{"id":"kblab","host":"site.example"},{"id":"agents","host":"agents.site.example"}]}' >"$BATS_TEST_TMPDIR/sites.json"
-  run python3 -I - "$BIN" "$BATS_TEST_TMPDIR/sites.json" <<'PY'
+@test "agent-web-shot --login with no --base shoots every host of the site list agent-web keeps on its own host" {
+  run python3 -I - "$BIN" <<'PY'
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
 spec = importlib.util.spec_from_loader(loader.name, loader)
 shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
-print(*shot.site_bases(sys.argv[2]))
-shot.site_bases(sys.argv[2] + ".gone")
+def host(script, stdin=""):
+    assert "sites.json" in script, script
+    return '{"sites":[{"id":"kblab","host":"site.example"},{"id":"agents","host":"agents.site.example"}]}'
+print(*shot.site_bases(host))
+shot.site_bases(lambda script, stdin="": "not json")
 PY
   assert_failure
   assert_line --index 0 "https://site.example https://agents.site.example"

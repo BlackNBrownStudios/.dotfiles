@@ -192,27 +192,32 @@ def open_page(m, base, h, label):
 # characters counts as none in agent-web (auth::usable_key), so it is refused, not replaced.
 # DROP_KEY reads the key on stdin, never argv, and deletes the file only while it still holds it.
 TAKE_KEY = r"""
-f="$HOME/.config/agent-web/login.key"
+f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/login.key"
 if [ ! -s "$f" ]; then
+  k=$(openssl rand -hex 24) || exit 4
   mkdir -p "${f%/*}"
-  (umask 077; set -C; openssl rand -hex 24 >"$f") 2>/dev/null && { printf 'minted '; cat "$f"; exit 0; }
+  (umask 077; set -C; printf '%s\n' "$k" >"$f") 2>/dev/null && { printf 'minted %s\n' "$k"; exit 0; }
 fi
 k=$(tr -d '[:space:]' <"$f")
 [ "${#k}" -ge 32 ] || { echo "$f holds a key under 32 characters, which agent-web ignores" >&2; exit 3; }
 printf 'existing %s\n' "$k"
 """
 DROP_KEY = r"""
-IFS= read -r k; f="$HOME/.config/agent-web/login.key"
+IFS= read -r k; f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/login.key"
 [ "$(tr -d '[:space:]' <"$f" 2>/dev/null)" = "$k" ] && rm -f "$f"
 exit 0
 """
-SITES_COPY = os.path.expanduser("~/.config/agent-web/sites.json")
+# The site list copy agent-web keeps on its own host (sites.rs), read there, not here.
+SITES_COPY = 'cat "${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/sites.json"'
 
 
 def on_agent_web_host(script, stdin=""):
     """Run a sh script on the host agent-web runs on, the fleet lease holder: here when it is this
     machine, else over ssh. Returns its stdout; exits naming the host when it fails."""
-    host = subprocess.run(["fleet-lease", "holder"], capture_output=True, text=True).stdout.strip()
+    try:
+        host = subprocess.run(["fleet-lease", "holder"], capture_output=True, text=True).stdout.strip()
+    except OSError as e:
+        sys.exit(f"agent-web-shot: --login: cannot run fleet-lease to find agent-web's host: {e}")
     if not host:
         sys.exit("agent-web-shot: --login: `fleet-lease holder` names no host, so agent-web's host is unknown")
     here = host in (socket.gethostname(), socket.gethostname().split(".")[0])
@@ -223,13 +228,12 @@ def on_agent_web_host(script, stdin=""):
     return r.stdout
 
 
-def site_bases(path=SITES_COPY):
-    """`https://<host>` for each site of the site list copy agent-web keeps (sites.rs)."""
+def site_bases(run=on_agent_web_host):
+    """`https://<host>` for each site of the site list copy agent-web keeps on its host."""
     try:
-        with open(path) as f:
-            return [f"https://{s['host']}" for s in json.load(f)["sites"]]
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        sys.exit(f"agent-web-shot: --login with no --base reads {path}: {e}; name each --base")
+        return [f"https://{s['host']}" for s in json.loads(run(SITES_COPY))["sites"]]
+    except (ValueError, KeyError, TypeError) as e:
+        sys.exit(f"agent-web-shot: --login could not read agent-web's site list: {e}; name each --base")
 
 
 class _Stay(urllib.request.HTTPRedirectHandler):
@@ -252,12 +256,16 @@ def post(url, origin, form=None, cookie=None):
 
 def key_session(base, key, name):
     """The session /login/key starts on base for the key, as `<name>=<id>`."""
-    status, headers = post(base + "/login/key", base, {"key": key, "next": "/"})
+    try:
+        status, headers = post(base + "/login/key", base, {"key": key, "next": "/"})
+    except OSError as e:
+        sys.exit(f"agent-web-shot: --login: {base}/login/key: {e}")
     for c in headers.get_all("Set-Cookie") or []:
         got, _, rest = c.partition("=")
         if got.strip() == name and rest.split(";")[0]:
             return f"{name}={rest.split(';')[0]}"
-    sys.exit(f"agent-web-shot: --login: {base}/login/key answered {status} with no session cookie")
+    sys.exit(f"agent-web-shot: --login: {base}/login/key answered {status} with no session cookie"
+             " (a 403 or 404 mid-run: another --login run may have deleted the key it minted)")
 
 
 @contextlib.contextmanager
@@ -277,7 +285,10 @@ def signed_in(bases, name, run=on_agent_web_host):
             except OSError as e:
                 print(f"agent-web-shot: --login: could not sign out of {b}: {e}", file=sys.stderr)
         if kind == "minted":
-            run(DROP_KEY, key + "\n")
+            try:
+                run(DROP_KEY, key + "\n")
+            except SystemExit as e:  # the shots are saved: say the key was left, do not fail the run
+                print(f"{e} (the login.key this run minted is still there: delete it)", file=sys.stderr)
 
 
 def main():
