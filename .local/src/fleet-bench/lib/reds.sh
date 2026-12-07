@@ -409,9 +409,13 @@ hold_reds() {
   return "$unread"
 }
 
-# reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable
+# reds_items <now> -> the red and cleanup queue items of the last REDS_DAYS as one array, the only
+# ones reds_json and its readers look at; rc 1 when unreadable. The rest are kept out as the lines
+# stream: 4k items (9 MB) were slurped and parsed again by five jq passes on every read, 195 of
+# them red, and agent-web re-runs this on each queue write (agent-web-bug-bash-1207).
 reds_items() {
-  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(($1 - REDS_DAYS * 86400))" +%F)" 2>/dev/null | jq -cs .
+  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(($1 - REDS_DAYS * 86400))" +%F)" 2>/dev/null |
+    jq -cn "$JQ_LIB"'[inputs | select(tagged("red") or tagged("cleanup"))]'
 }
 
 # reds_live <hold_reds records> -> the row key of each thing red right now, one a line: every triage
