@@ -552,8 +552,6 @@
 .local/src/hub-core/src/flake.rs KEEP_FLIPS
 .local/src/hub-core/src/flake.rs WILSON_Z
 .local/src/hub-core/src/flake_read.rs FLAKE_STALE_SECS
-.local/src/hub-core/src/flake_watch.rs FRESH_SECS
-.local/src/hub-core/src/flake_watch.rs MAX_ROWS
 .local/src/hub-core/src/flake_watch.rs TOP_FLIPPERS
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
