@@ -804,7 +804,8 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let r = build(Some(&queue()), Some(p), &stages());
     let n = link_at(&r, "promote");
     assert_eq!(n.count, Some(12));
-    assert!(n.facts.is_empty());
+    // A stage with no promote block says its counts were not read, never a blank box.
+    assert_eq!(n.facts, ["Promote counts: not read (the chain event log)"]);
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
@@ -816,7 +817,11 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
     let r = build(Some(&queue()), Some(p), &stages());
-    assert!(link_at(&r, "promote").facts.is_empty());
+    let facts = &link_at(&r, "promote").facts;
+    assert!(
+        !facts.iter().any(|f| f.to_lowercase().contains("cap")),
+        "{facts:?}"
+    );
     assert_eq!(
         link_at(&r, "intake").count,
         None,
