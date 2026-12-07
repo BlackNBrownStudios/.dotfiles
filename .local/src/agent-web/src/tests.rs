@@ -248,6 +248,52 @@ fn only_a_dir_directly_under_projects_is_a_new_project() {
     assert!(!is_new_project(&modify, &projects.join("-new"), projects));
 }
 
+/// A queue move is several file events; the pages and the caches of its kind hear it once.
+#[test]
+fn a_burst_of_file_events_goes_out_once_per_kind() {
+    let t0 = tokio::time::Instant::now();
+    let mut b = Burst::default();
+    assert!(b.due.is_none(), "nothing gathered, nothing due");
+    for (i, m) in ["queue", "queue", "asks", "queue", "asks"]
+        .iter()
+        .enumerate()
+    {
+        b.push(
+            format!(r#"{{"kind":"{m}"}}"#),
+            t0 + Duration::from_millis(i as u64 * 100),
+        );
+    }
+    assert_eq!(
+        b.due,
+        Some(t0 + BURST),
+        "the window opens at the first and does not move"
+    );
+    assert_eq!(b.take(), [r#"{"kind":"queue"}"#, r#"{"kind":"asks"}"#]);
+    assert!(b.due.is_none() && b.take().is_empty(), "sent once");
+}
+
+/// A file event between tries does not push the retry back: the deadline is set once.
+#[tokio::test(start_paused = true)]
+async fn a_watch_retry_keeps_its_deadline_through_events() {
+    let mut r = Retry::default();
+    assert_eq!(r.due(false), None, "nothing failing, nothing due");
+    let first = r.due(true).unwrap();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_eq!(
+        r.due(true),
+        Some(first),
+        "an event meanwhile keeps the deadline"
+    );
+    tokio::time::advance(WATCH_RETRY_FIRST).await;
+    r.fired(false);
+    let now = tokio::time::Instant::now();
+    assert_eq!(
+        r.due(true),
+        Some(now + WATCH_RETRY_FIRST * 2),
+        "a failed try doubles"
+    );
+}
+
 /// A path that cannot be watched comes back as failed and does not stop the others; the
 /// pages hear about the failed set once, and again only when it changes.
 #[tokio::test]

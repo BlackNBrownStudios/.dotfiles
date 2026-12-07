@@ -19,9 +19,14 @@ const box = (id) => (boxes[id] ||= Object.assign(el(), {
   on: {}, addEventListener(ev, f) { (this.on[ev] ||= []).push(f); },
 }));
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
   URLSearchParams,
+  // A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   document: doc,
   window: { addEventListener() {} },
   // A path in `answers` gets that body (a string is a 502 with it as the text, an Error is a
@@ -37,7 +42,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -135,6 +140,7 @@ test("the list's view goes to the server, and a view that keeps nothing says so"
   ctx.sent = [];
   const target = { dataset: { tsearch: "" }, value: "stage:beta" };
   for (const f of box("p-cards").on.input) f({ type: "input", target });
+  typed();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=stage%3Abeta");
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/projects?q=stage%3Abeta"));
@@ -164,9 +170,11 @@ test("with a project open every card is read, and an answer for a list no longer
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/projects"), "the query is the rows'");
   assert.ok(!ctx.sent.some((s) => s.u.startsWith("/api/projects?")));
+  // A search's answer that lands once a project opened is not the open project's list; that
+  // project's own read fails here, so nothing else replaces what is on screen.
   draw(list([card({ name: "kept" })]));
-  ctx.answers = { "/api/projects": list([card({ name: "stale" })]) };
-  vm.runInContext(`refreshProjects(); st.arg = "bnb/demo";`, ctx);
+  ctx.answers = { "/api/projects?q=menu": list([card({ name: "stale" })]), "/api/projects": new Error("held") };
+  vm.runInContext(`st.views.projects = "q=menu"; refreshProjects(); st.arg = "bnb/demo";`, ctx);
   await settle(); await settle();
   assert.equal(vm.runInContext(`pst.data.cards[0].name`, ctx), "kept");
 });
@@ -653,7 +661,7 @@ test("the epics chip lists epics with their open and done rows as a link to thos
 });
 
 test("the strip is the list, Board and Deliverables; a count is a total once read, never amber", async () => {
-  vm.runInContext(`pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
+  vm.runInContext(`QUERY.delete("/api/projects"); pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
   draw(list());
   const strip = () => box("p-strip").innerHTML;
   assert.match(strip(), /data-itab="list" class="on"[^>]*>Projects<.*data-itab="all" class=""[^>]*>Board<.*data-itab="deliverables" class=""[^>]*>Deliverables</s);
@@ -803,6 +811,7 @@ test("the Deliverables view keys are d-prefixed, so the project list keeps the p
   ctx.sent = [];
   const target = { dataset: { tsearch: "" }, value: "sys:ui", closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "d" } } : null) };
   for (const f of box("p-deliv").on.input) f({ type: "input", target });
+  typed();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "dq=sys%3Aui");
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/deliverables?dq=sys%3Aui"));

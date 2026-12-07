@@ -122,8 +122,8 @@ struct AppState {
     /// The paths agent-web could not watch, so changes there reach no page until a retry works.
     watch_off: WatchOff,
     infra: infra::Cache,
-    machines: infra::Pages,
-    pools: infra::Pages,
+    machines: infra::Pages<hub_core::machine_page::MachinePage>,
+    pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
     apps: infra::Pages,
     alerts: alerts::Cache,
@@ -515,8 +515,8 @@ fn is_write(method: &Method, path: &str) -> bool {
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first
-/// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
-/// the write before its file event lands. A module with its own cache clears it in its handler
+/// paint's own caches are outdated before its file event lands: the page's next read answers at
+/// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
@@ -1087,6 +1087,9 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
+    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One machine's page, read only when `#infra/machines/<host>` opens. An unknown name is a 404.
@@ -1094,7 +1097,7 @@ async fn infra_machine(
     State(s): State<Shared>,
     Query(q): Query<MachineQuery>,
 ) -> ApiResult<Response> {
-    let json = s.machines.machine(s.clone(), q.host).await?;
+    let json = s.machines.machine(s.clone(), q.host, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1112,11 +1115,14 @@ async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> Api
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
+    /// Its tables' view keys (`infra::POOL_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One pool's page, read only when `#infra/pools/<pool>` opens. An unknown name is a 404.
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
-    let json = s.pools.pool(s.clone(), q.name).await?;
+    let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 

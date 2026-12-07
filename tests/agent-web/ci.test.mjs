@@ -47,7 +47,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => (url.startsWith("/api/builds/joblog") ? "job 5 log: boom" : "FAIL: step 3 exited 1") };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js", "ci.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
 const NOW = () => Math.round(Date.now() / 1e3);
@@ -713,8 +713,12 @@ test("the Pipelines table filters under its own l keys, apart from the Pools tab
   showPipes();
   run("st.views.infra = 'pq=pool&lq=repo%3Aplay&ls=red'");
   assert.equal(run("tblParams(st.views.infra, PIP_PRE).toString()"), "lq=repo%3Aplay&ls=red");
-  const pre = Object.values(run("INFRA_TABLES")).concat([run("RUNS_PRE"), run("PIP_PRE"), run("TESTS_PRE"), run("QTN_PRE")]);
+  const pre = [...Object.values(run("INFRA_TABLES")), ...Object.values(run("MACHINE_TABLES")), ...Object.values(run("POOL_TABLES")),
+    run("PROV_PRE"), run("RUNS_PRE"), run("PIP_PRE"), run("TESTS_PRE"), run("QTN_PRE"), run("CASES_PRE"), run("FLK_PRE"), ""];
   assert.equal(new Set(pre).size, pre.length, `every Infra table has its own view-key prefix: ${pre}`);
+  // Jobs keeps the plain keys (""), so no prefix's keys may be another's: "h" + "sq" would read "hs" + "q".
+  const keys = pre.flatMap((p) => ["q", "s", "sort", "dir", "pg"].map((k) => p + k));
+  assert.equal(new Set(keys).size, keys.length, `no two Infra tables share a view key: ${keys}`);
   run("st.views.infra = ''");
 });
 
