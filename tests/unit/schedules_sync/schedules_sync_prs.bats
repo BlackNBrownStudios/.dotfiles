@@ -177,6 +177,23 @@ label = "ubuntu-*"'
   [ "$(jq -c '[.[].number] | sort' <<<"$output")" = '[4,5]' ]
 }
 
+@test "PR store: a failed read fails the pass only once the store's last sync is past 30 minutes (ar-3605)" {
+  fj_list o/fj
+  fj_page | fj_serve 1
+  run "$SUBJECT"
+  assert_success
+  touch "$FJD/$(key "$(fj_pulls o/fj 1)").403"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success  # the runs synced and the store is 10 minutes old: a missed pass
+  assert_output --partial 'PRs of fj.test/o/fj:'
+  run jq -c '.repos["fj.test/o/fj"] | [.synced_at, (.error != null)]' "$PRS/sync.json"
+  assert_output '["2025-11-06T12:00:00Z",true]'
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  assert_failure 1
+  run jq -r '.repos["forgejo:o/fj"].synced_at' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output 2025-11-06T12:40:00Z  # the runs are fresh: the PR store alone failed it
+}
+
 @test "PR store, forgejo: a pull mirror with PRs off is synced with none, not stale; another 404 stays an error" {
   fj_list o/fj o/gone
   fj_page | fj_serve 1
