@@ -121,7 +121,7 @@ contract_board() {
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[12,25,25,["cap","key","live","move","owner","profile","project","rule","state","why"]]'
+    '[12,25,25,["cap","key","live","move","owner","profile","project","rec","rule","state","why"]]'
 }
 
 # 2026-12-06 (plan why-is-rest-of-floating-cascade P7, ar-7854): row-state read 13 rows ready while fill promoted none, since
