@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, State, Stats};
+use crate::reading::NOT_READ;
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::vocab::Level;
@@ -691,7 +692,10 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
     let dur = agent_core::fmt::age_min;
     let opt = |m: Option<f64>| m.map_or("-".to_string(), dur);
     let Some(gates) = s.gates.as_deref() else {
-        return vec![fact("Gate waits", "not read (the chain event log)")];
+        return vec![fact(
+            "Gate waits",
+            format!("{NOT_READ} (the chain event log)"),
+        )];
     };
     let held: Vec<String> = gates
         .iter()
@@ -724,7 +728,7 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
 /// nothing, an unread count says so, and a snapshot from before `today` (local) names its day.
 fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
     let Some(c) = s.cap_today.as_ref() else {
-        return vec![fact("Cap today", "not read (notes ingest cap)")];
+        return vec![fact("Cap today", format!("{NOT_READ} (notes ingest cap)"))];
     };
     if c.rows.is_empty() {
         return vec![];
