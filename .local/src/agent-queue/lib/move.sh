@@ -85,7 +85,7 @@ watch_close_check() {
 # moment ago never undoes a move made since (a requeue, the session's own close).
 cmd_move() {
   local slug="${1:?usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--if state]}" to="${2:?usage: agent-queue move <slug> <state>}"
-  local status="" end="" cause="" expect="" why="" ask="" f from dest run tags
+  local status="" end="" cause="" expect="" why="" ask="" as="" f from dest run tags
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -94,9 +94,8 @@ cmd_move() {
       --if) expect="${2:?--if needs a state}"; shift 2 ;;
       --cause) cause="${2:?--cause needs a cause}"; shift 2
         case " $MOVE_CAUSES " in *" $cause "*) ;; *) die "--cause is one of $MOVE_CAUSES (lib/end-reasons.sh), not $cause" ;; esac ;;
-      --why) why="${2:?--why needs a reason}"; shift 2 ;;
-      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
-      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--ask id] [--if state]" ;;
+      --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
+      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate] [--ask id] [--if state]" ;;
     esac
   done
   case "$to" in queued | running | waiting | review | done) ;; *) die "state is queued, running, waiting, review or done, not $to" ;; esac
@@ -104,8 +103,8 @@ cmd_move() {
   if [ "$to" = "done" ]; then
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
-  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why"
-  elif [ -n "$why$ask" ]; then die "--why and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
+  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
+  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
@@ -169,7 +168,7 @@ cmd_move() {
     review) fm_set "$f" review "$(now_utc)" ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
     done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
-      [ "$status" != cancelled ] || cancel_stamp "$f" "$why"
+      [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"

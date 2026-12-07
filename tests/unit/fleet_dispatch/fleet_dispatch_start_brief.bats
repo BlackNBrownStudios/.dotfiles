@@ -78,6 +78,32 @@ load 'common'
   refute_output --partial 'dropped'
 }
 
+# ar-7884: ar-3360 and ar-3430 were cancelled by their sessions as a duplicate and as done, and reap
+# un-started their rows, back to Next up.
+@test "a board item a session cancelled as a duplicate drops its row with the cancel_why; a plain cancel hands it back" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
+  # NEGATIVE CONTROL: a cancel with no --as is a run's end, so the row goes back to be judged again.
+  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel gm-1 --why "duplicate of gm-0"
+  run cmd_reap
+  assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "plain cancel did not un-start the row"
+  # The same cancel said as a duplicate drops it with the why, and records no failure.
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
+  sed -i '/^cancel_why: /a cancel_as: duplicate' "$f"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/calls.log"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: duplicate of gm-0)'
+  grep -qF -- 'dropped: duplicate of gm-0' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a duplicate was recorded failed"
+  run cmd_reap
+  refute_output --partial 'dropped'
+}
+
 @test "an answered ask drops the row too, but a return that names an ask, or an ask mentioned mid-why, hands it back" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill

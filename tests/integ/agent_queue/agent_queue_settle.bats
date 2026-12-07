@@ -53,6 +53,32 @@ load 'common'
   [ -n "$ev" ] && [ "$ev" -lt "$kill" ]
 }
 
+# ar-7884: ar-3360 and ar-3430 were cancelled as a duplicate and as done, and reap handed their rows back.
+@test "cancel --as done or duplicate records cancel_as:, needs a why, and takes no other value" {
+  "$AQ" add --project game --from shepherd --slug d1 "d1"
+  "$AQ" add --project game --from shepherd --slug d2 "d2"
+  "$AQ" add --project game --from shepherd --slug d3 "d3"
+  run "$AQ" cancel d1 --as gone --why "x"
+  assert_failure; assert_output --partial "is done or duplicate, not gone"
+  run "$AQ" cancel d1 --as duplicate
+  assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
+  [ -n "$(item queued d1)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d1 --as duplicate --why "duplicate of d2"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-d1.md)"
+  [ "$(field "$f" cancel_as)" = duplicate ]
+  [ "$(field "$f" cancel_why)" = "duplicate of d2" ]
+  # move done --status cancelled takes it too; a plain cancel records none, and no other move takes it
+  run "$AQ" move d2 running --as done
+  assert_failure; assert_output --partial "and --ask record a cancel"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move d2 done --status cancelled --as done --why "landed by #12"
+  assert_success
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d2.md)" cancel_as)" = done ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d3 --why "blocked"
+  assert_success
+  [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d3.md)" cancel_as)" ]
+}
+
 # 2026-11-12: two cleanup sessions cancelled 425 items and the items said only "cancelled".
 @test "cancel from a session needs --why, and records who and why on the item and in the event" {
   "$AQ" add --project game --from shepherd --slug w1 "w1"
@@ -102,7 +128,7 @@ load 'common'
   [ "$(field "$f" cancelled_by)" = sess-9 ]
   [ "$(field "$f" cancel_why)" = gone ]
   run "$AQ" move m2 done --status failed --why "x"
-  assert_failure; assert_output --partial "--why and --ask record a cancel"
+  assert_failure; assert_output --partial "--why, --as and --ask record a cancel"
   # a failed close from a session still needs no reason
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m2 done --status failed
   assert_success

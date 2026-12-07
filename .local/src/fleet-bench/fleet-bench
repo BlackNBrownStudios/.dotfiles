@@ -708,7 +708,7 @@ def phase_minutes:
   | .starts as $s
   | [range(1; $s | length) | ($s[.].epoch - $s[. - 1].epoch) / 60 / ($s[.].to - $s[.].from)];
 def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;
-# live rows (latest_live) in -> each session with phases left and a measured pace, every open
+# live rows (live_now: no phase history, so neither phase_since_epoch nor phase_active_base) in -> each session with phases left and a measured pace, every open
 # phase given a p50 end (phase_s of its estimate) and a slow end (phase_raw_s x $slow, the
 # last window scored ratio), in plan order. A session past its ETA has its current phase due
 # now and the rest after it. $names maps session_id to the open phase names of its plan.
