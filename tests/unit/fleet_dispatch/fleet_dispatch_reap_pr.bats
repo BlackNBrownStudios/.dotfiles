@@ -597,9 +597,11 @@ OUT
   pr_item OPEN
   run cmd_reap
   stub agent-hold '[ "$2" != intake ] || { echo "held: intake since 2026-12-05T11:22 by human: board cleanup"; exit 1; }'
+  : > "$NOTES_FIXTURE/calls.log"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; out+=$output$'\n'; done
   assert_equal "$(grep -c 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)' <<<"$out")" 1
   refute grep -q 'held: intake' <<<"$out"
+  assert_equal "$(grep -c 'ptask game --agent add ' "$NOTES_FIXTURE/calls.log")" 1   # the board was asked once, not parked
   run cmd_stopped
   refute_output --partial 'Stalled since'
   printf '6\ngame is paused for intake\n' > "$NOTES_FIXTURE/refuse.game"
