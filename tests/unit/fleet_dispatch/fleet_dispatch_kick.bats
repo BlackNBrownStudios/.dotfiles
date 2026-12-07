@@ -97,6 +97,26 @@ bats_require_minimum_version 1.5.0
   [ ! -e "$FLEET_DISPATCH_DIR/.beside-open" ] || fail "the pass left its window open"
 }
 
+# ar-7894: a close during a pass's starts woke a kick that stood down ("a pass is in its start phase"), and
+# the pass had read its room before the close, so nothing read it until the next writer or pass.
+@test "a wake that lands during a pass's starts starts a kick once the pass opens its window again (ar-7894)" {
+  two_items
+  mkdir -p "$FLEET_DISPATCH_DIR"; echo "1 item-added before" > "$FLEET_DISPATCH_DIR/.wake"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run   # negative control: no wake during the starts
+  assert_success
+  assert_called 'wt new'
+  ! grep -q 'start --no-block agentctl@fleet-dispatch-kick' "$NOTES_FIXTURE/calls.log" || fail "a pass with no wake in its starts started a kick"
+  agent-queue add --project game --slug fix-more "fix more"
+  # The start writes a wake, as a close landing during the pass's starts would.
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; touch -d "+1 second" "$FLEET_DISPATCH_DIR/.wake"; echo "game-agent-1"'
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called 'wt new'
+  assert_output --partial 'dispatch_kick_start: a wake landed while this pass was starting (1 item-added before)'
+  grep -q 'systemctl --user start --no-block agentctl@fleet-dispatch-kick.service' "$NOTES_FIXTURE/calls.log" || fail "the pass did not start a kick for the wake: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
 @test "a pass whose window a kick still holds past KICK_WAIT_S starts nothing (ar-6547)" {
   two_items
   export KICK_WAIT_S=0
@@ -312,25 +332,61 @@ running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c
   refute_output --partial 'round 2: gates'   # the gates are read once a kick (ar-7539)
   assert_output --partial ' item-moved closed-mid-round]'
   refute_output --partial 'round 3: '
-  refute_output --partial 'unserved'
+  refute_output --partial 'rounds used up'
   assert_equal "$(running_n)" 2
   assert_equal "$(queued_n)" 3
-  # Negative control: a pass waiting on the lock reads the queue next, so the kick runs no round 2 and says so.
+  # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so.
   # The kick is the waiting pid here, exec'd under the mark, so the mark names a live fleet-dispatch.
   rm -f "$SANDBOX/hold.done"
   KICK_STARTS=1 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
-  assert_output --partial 'a pass waits on the lock: the pass reads the queue next'
+  assert_output --partial 'a pass waits on the lock: the next kick starts beside the pass'
+  # The wake it leaves is not noted as read, so the unit's stop starts the next kick for it (ar-7894).
+  [ "$(cut -d' ' -f2- "$FLEET_DISPATCH_DIR/.wake-read")" != "$(stat -c %y "$FLEET_DISPATCH_DIR/.wake")" ] || fail "the exit line noted the wake it left as read"
   refute_output --partial 'round 2: '
   assert_equal "$(running_n)" 3
   rm -f "$FLEET_DISPATCH_DIR/.pass-wait"
-  # A wake that moves every round runs out the rounds, and the last line names it unserved.
+  # A wake that moves every round runs out the rounds, and the last line says the next kick reads it.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$(date +%s%N) item-moved again\" > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
   KICK_STARTS=1 KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  assert_output --partial 'kick: unserved, a wake landed during its last round (KICK_ROUNDS=2)'
+  assert_output --partial 'kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=2)'
+  # The wake it leaves is not noted as read, so the unit's stop starts the next kick for it (ar-7894).
+  [ "$(cut -d' ' -f2- "$FLEET_DISPATCH_DIR/.wake-read")" != "$(stat -c %y "$FLEET_DISPATCH_DIR/.wake")" ] || fail "the exit line noted the wake it left as read"
   assert_equal "$(running_n)" 5
   assert_equal "$(queued_n)" 0
+}
+
+# ar-7894: fleet-dispatch-kick.path drops a .wake write that lands while the kick unit is active, so a wake after
+# the kick's last check (a pass waiting on the lock, its rounds used up) waited for the next writer or pass: 7
+# closes on 2026-12-06. The kick notes what it read; the unit's ExecStopPost (dispatch_rewake) starts it again.
+@test "a kick notes the wake it read, and its stop starts the next kick only for a wake it never read (ar-7894)" {
+  game_ready
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  mkdir -p "$FLEET_DISPATCH_DIR"; echo "1 item-moved first" > "$FLEET_DISPATCH_DIR/.wake"
+  INVOCATION_ID=run1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial '[wake 1 item-moved first]'
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/.wake-read")" "run1 $(stat -c %y "$FLEET_DISPATCH_DIR/.wake")"
+  rewake() { INVOCATION_ID=$1 bash -c '. "$1/.local/lib/dispatch-wake.sh"; dispatch_rewake' _ "$REPO_ROOT"; }
+  # Negative control: nothing moved since the read, so the stop starts nothing.
+  run rewake run1
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "rewaked with no new wake: $(cat "$NOTES_FIXTURE/systemctl.log")"
+  # A close lands after the read: the stop queues the next kick, without waiting on it.
+  touch -d '+1 second' "$FLEET_DISPATCH_DIR/.wake"
+  run rewake run1
+  assert_success
+  assert_output --partial 'dispatch_kick_start: the kick stopped before it read the wake (1 item-moved first); starting a kick'
+  assert_equal "$(cat "$NOTES_FIXTURE/systemctl.log")" "--user start --no-block agentctl@fleet-dispatch-kick.service"
+  # Negative controls: a run that read no wake (an ExecCondition skip, a crash) and a run outside systemd never
+  # rewake, so a kick that cannot read cannot start itself in a loop.
+  rm -f "$NOTES_FIXTURE/systemctl.log"
+  run rewake run2
+  assert_success
+  run rewake ''
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "a run that read nothing rewaked: $(cat "$NOTES_FIXTURE/systemctl.log")"
 }
 
 # ar-7539: a kick cost about a core. Each round asked every worker for its kit and harnesses again (about 3 s a

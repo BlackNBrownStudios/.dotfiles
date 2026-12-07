@@ -180,21 +180,23 @@ cmd_kick() {
   # unit is active and does not look again when it stops (PathChanged=, unlike PathExists=, is an edge). So a
   # wake that moved during a round gets one more round, KICK_ROUNDS at most, each capped at KICK_STARTS. With
   # the cap counted over the whole kick, a capped kick broke off unread: on 2026-11-28, 20 closes landed during
-  # one and no kick read them for minutes (ar-6548). A pass waiting on the lock reads the queue next, so it ends
-  # the rounds and the wake is its.
+  # one and no kick read them for minutes (ar-6548). A pass waiting on the lock ends the rounds, so it waits one
+  # round at most. A wake the rounds leave unread (that pass, the last round, a write after the last check) is
+  # the unit's ExecStopPost's: dispatch_rewake starts the next kick once this one stops (ar-7894).
   local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 ))
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   for ((round = 0; round < rounds; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
+    dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
     kick_wake_moved || break
     if pass_waiting; then
-      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass reads the queue next"
+      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the next kick starts beside the pass"
       break
     fi
   done
   if [ "$round" -ge "$rounds" ]; then
-    kick_wake; settle "${SETTLED:-NOOP}" "kick: unserved, a wake landed during its last round (KICK_ROUNDS=$rounds); the next wake or the timed pass reads it"
+    kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
@@ -205,7 +207,8 @@ cmd_kick() {
 # kick_wake -- the wake this kick's next queue read serves: KICK_SEEN is the wake file's mtime (kick_wake_moved:
 # a later write moves it) and KICK_WAKE its words, `<epoch> <why>` (dispatch_wake), which settle puts on every
 # kick outcome line. A close no kick line names a wake at or after is one no kick read; one a line names and
-# that started nothing says why there (ar-6548).
+# that started nothing says why there (ar-6548). Only a round notes it read (dispatch_wake_note): a stand-down
+# or an exit line names the wake it leaves, and the unit's stop starts the next kick for it (dispatch_rewake).
 kick_wake() {
   KICK_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null)
   KICK_WAKE=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
@@ -252,16 +255,27 @@ beside_open() {
 # beside_mark -- open the window (beside_open) for this pass. Writing it needs no .beside: it only lets a kick in.
 beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 
+# beside_reopen -- open the window again past the pass's starts (beside_mark), and start a kick when .wake moved
+# while it was shut: a kick woken then stood down ("a pass is in its start phase") and the pass's room was read
+# before the write, so nothing read that wake until the next writer or pass (ar-7894).
+beside_reopen() {
+  beside_mark || return 1
+  [ -n "${PASS_WAKE_SEEN+x}" ] && [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$PASS_WAKE_SEEN" ] || return 0
+  dispatch_kick_start "a wake landed while this pass was starting"
+}
+
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
 # room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
-# (pass_wait), so a kick beside the pass runs no further round (ar-6548).
+# (pass_wait), so a kick beside the pass runs no further round (ar-6548). The .wake mtime at the shut is
+# PASS_WAKE_SEEN, which beside_reopen compares.
 beside_shut() {
   local fd rc=0
   [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
   exec {fd}>"$DIR/.beside"
   flock -n "$fd" || pass_wait "$fd" || rc=1
   rm -f "$DIR/.beside-open"
+  PASS_WAKE_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null)
   exec {fd}>&-
   return "$rc"
 }
