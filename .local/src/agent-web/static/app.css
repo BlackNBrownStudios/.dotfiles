@@ -116,7 +116,6 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 .kb-card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
 .kb-card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
 .kb-card .q.planq { max-height: 24em; overflow-y: auto; font-size: var(--fs-md); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
-.planpeek { flex-basis: 100%; margin: 4px 0; font-size: var(--fs-sm); background: var(--fill); padding: 6px 8px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
 .kb-card .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .kb-card input { flex: 1; min-width: 140px; font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
 /* Board tabs */
@@ -494,9 +493,20 @@ span.warn { color: var(--b-stalled); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: 6px 10px 10px; }
 .tbl tr.wdet .tbl { margin-top: 6px; }
-/* Schedules: an open row reads at the box's width, however far the table is scrolled. */
+/* Schedules and Stack (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
 .sched { container-type: inline-size; }
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
+/* An opened Stack flow (stack.js flowHead): its identity and facts as a head, the doc under it at a reading width. */
+.fhead { margin: 2px 0 10px; }
+.ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ftitle h3.sec { margin: 0; }
+.fhead .fq { margin: 2px 0 6px; }
+.fhead dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
+.fhead dt { color: var(--muted); } .fhead dd { margin: 0; overflow-wrap: anywhere; }
+.flowdoc > .err { margin: 0 0 6px; }
+.flowdoc .md { max-width: 80ch; }
+.flowdoc .md p, .flowdoc .md ul, .flowdoc .md ol { margin-bottom: 10px; }
+.flowdoc .md h3 { font-size: var(--fs-md); font-weight: 600; margin: 14px 0 6px; color: var(--ink); }
 .flowpic { display: block; max-width: 100%; height: auto; margin-top: 8px; border-radius: var(--radius); }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone

@@ -75,9 +75,8 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx};
 use hub_core::home::{Home, Need};
-use hub_core::session_actions::{self as actions, Action};
+use hub_core::session_actions as actions;
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
 use hub_core::{boards, transcript};
@@ -281,6 +280,7 @@ fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
+        .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/outbox/review", get(outbox::review))
 }
 
@@ -291,7 +291,6 @@ fn router(state: Shared) -> Router {
         .route("/api/transcript", get(transcript_page))
         .route("/api/screen", get(screen))
         .route("/api/send", post(send))
-        .route("/api/session/{target}/{action}", post(session_action))
         .route("/api/session-options", get(session_options))
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
@@ -617,45 +616,8 @@ async fn screen(Query(q): Query<TargetQuery>) -> ApiResult<String> {
         .map_err(|e| pane_err(live.host.as_deref(), e))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ActionBody {
-    /// The account a move resumes on.
-    #[serde(default)]
-    account: String,
-}
-
-/// Run one session action. `hub_core::session_actions` checks the target against the live and
-/// parked sessions and the account against the accounts file, then runs the command that owns
-/// the action (claude-acct, agent-queue, tmux); its stderr comes back as the error.
-async fn session_action(
-    State(s): State<Shared>,
-    UrlPath((target, action)): UrlPath<(String, String)>,
-    Json(b): Json<ActionBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let act = Action::parse(&action)
-        .ok_or_else(|| bad(StatusCode::BAD_REQUEST, format!("no action {action}")))?;
-    let out = tokio::task::spawn_blocking(move || {
-        let def = action_table::find(act.name()).ok_or("no such action")?;
-        let params = Args::from([
-            ("target".to_string(), target),
-            ("account".to_string(), b.account),
-        ]);
-        // The page confirmed with the prompt the table words.
-        action_table::run(&def, &params, true, &Ctx::new(&actions::System))
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    // A cancel or a stop changes a queue item, and the sidebar joins the Queue cache's items.
-    s.queue.clear();
-    Ok(Json(
-        serde_json::json!({ "action": act.name(), "output": out }),
-    ))
-}
-
-/// What the page's buttons and confirms say for each action, and the account names a move can
-/// pick (`hub_core::session_actions::options`).
+/// The account names a move can pick (`hub_core::session_actions::options`); the session rows
+/// themselves are the action table's, run through `POST /api/action/{name}`.
 async fn session_options() -> Json<actions::Options> {
     Json(actions::options())
 }

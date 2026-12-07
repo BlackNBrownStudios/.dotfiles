@@ -508,6 +508,8 @@ pub enum Msg {
     QueueActed(Result<String, String>),
     /// The Flow tab's inbox read (`hub_core::intake_review`).
     Inbox(Box<hub_core::intake_review::Review>),
+    /// The Flow tab's intake panel read (`flowgates::read`).
+    Gates(Box<crate::flowgates::Gates>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.

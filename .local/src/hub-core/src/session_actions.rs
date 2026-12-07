@@ -98,20 +98,10 @@ impl Action {
     }
 }
 
-/// One action as a page words it: its button, its confirm and whether it is a danger.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Described {
-    pub name: &'static str,
-    pub label: &'static str,
-    pub describe: &'static str,
-    pub danger: bool,
-}
-
-/// What a page needs to draw the actions and a move's choice: every action worded once, and the
-/// account names a move can pick (claude-acct's accounts file).
+/// What a page needs beside the action table's session rows: the account names a move can pick
+/// (claude-acct's accounts file).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Options {
-    pub actions: Vec<Described>,
     pub accounts: Vec<String>,
 }
 
@@ -119,18 +109,9 @@ fn account_names() -> Vec<String> {
     account::load().into_iter().map(|a| a.name).collect()
 }
 
-/// The [`Options`] both surfaces draw from.
+/// The [`Options`] the web page's move draws from.
 pub fn options() -> Options {
     Options {
-        actions: Action::ALL
-            .into_iter()
-            .map(|a| Described {
-                name: a.name(),
-                label: a.label(),
-                describe: a.describe(),
-                danger: a.danger(),
-            })
-            .collect(),
         accounts: account_names(),
     }
 }
