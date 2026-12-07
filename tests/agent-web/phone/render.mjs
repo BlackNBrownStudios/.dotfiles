@@ -31,7 +31,7 @@
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
 // --control it forces one card per row and the unpacked grid, and fails unless both are reported.
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
-// its panel, which stays under one screen, and its head stays at the panel's top once scrolled; --control takes the
+// its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
 // The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
@@ -342,11 +342,17 @@ async function panelCheck(browser, page0, css) {
       const p = document.querySelector(box), head = p.querySelector("th[data-role]");
       p.scrollTop = p.scrollHeight;
       const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
-      return { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
+      p.scrollTop = 200;
+      const body = p.parentNode;
+      paint(body, body.innerHTML + "<!-- repaint -->");
+      return { ...seen, kept: body.firstElementChild.scrollTop };
     }, box);
     if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
     if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
     else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled, not pinned`);
+    if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
   }
@@ -841,7 +847,7 @@ async function main() {
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned`);
+  else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   const flowErrors = [...phoneFlowErrors, ...deskFlowErrors];
   if (!control && flowErrors.length) fail.push(`opened flow check, ${flowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`flow ok: an opened Stack flow draws its head (name, question, state, facts) inside the screen at ${VIEWPORT.width}px and ${WIDE.width}px, the doc's heading is not repeated, nothing runs sideways`);
