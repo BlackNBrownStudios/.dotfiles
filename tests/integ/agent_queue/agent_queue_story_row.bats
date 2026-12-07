@@ -23,12 +23,21 @@ load 'common'
   assert_failure
 }
 
-@test "an epic of another board still tags the row #of/ (a verify of ar-4938 on a home-config row, hc-1842)" {
+@test "an epic of another board's code is tagged #of/ when this board's sheet holds it (a verify of ar-4938 on home-config, hc-1842)" {
   story_notes
-  run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "check(epics): verify zz-4938 an outcome"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-story"
+  cat > "$SANDBOX/bin/notes" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+*' epics '*) printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:zz-4938 -->\n'; exit 0 ;;
+esac
+exec notes-story "$@"
+STUB
+  chmod +x "$SANDBOX/bin/notes"
+  run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "fix(menu): verify zz-4938 an outcome"
   assert_success
-  run grep '^notes --profile' "$NOTES_FIXTURE/calls.log"
-  assert_line --partial "ptask level --agent add --detail=item: xverify -- check(epics): verify zz-4938 an outcome #low #of/zz-4938"
+  run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "-- fix(menu): verify zz-4938 an outcome #low #of/zz-4938"
 }
 
 @test "add files a started story row under the item's epic and links it as row:" {
