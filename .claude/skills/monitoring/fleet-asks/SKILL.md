@@ -1,7 +1,7 @@
 ---
 name: fleet-asks
 description: >-
-  File, read, unstick and review agent asks and proposals (agent-ask, agent-propose, the judge). Use for "post an ask", "review pending asks", "go over the suggestions", "answer went nowhere", "stuck ask", "ask-filed blocked my turn". Wait counts: fleet-bench.
+  File, read, unstick and review agent asks and proposals (agent-ask, agent-propose, park, the judge, ask-resume). Use for "post an ask", "review pending asks", "go over the suggestions", "answer went nowhere", "stuck ask", "ask-filed blocked my turn". Wait counts: fleet-bench.
 metadata:
   category: monitoring
   tags: [agent-ask, asks, agent-propose, proposals, judge, resume, stop-hook]
