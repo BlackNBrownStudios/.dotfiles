@@ -479,21 +479,22 @@ ask_decisions() {
   return 0
 }
 
-# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one for a watch whose red came back
-# after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
-# now (fleet-triage triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
-# probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
-# cannot read still gets the task, pointing at fleet-bench reds.
+# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
+# trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
+# probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
 cause_line() {
-  local c q w out fixes probe
+  local c q t w out fixes probe
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
-  w=$(key_watch "$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')") || w=
+  t=$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')
+  if [[ "$t" == 'check(alert): '* ]]; then w=$t; else w=$(key_watch "$t") || w=; fi
   out=$([ -z "$c" ] || [ -z "$q" ] || fleet-triage triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
-  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
+  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage queues one final root-cause item that starts from what this one found, said on its note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):

@@ -39,6 +39,29 @@ load 'common'
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
 }
 
+# 2026-12-07: fleet-bottleneck read 9 "fixed" merges in 7 days, each green at the read and red again a day later.
+@test "reds: a merged fix its red was queued again after came back, red now or not; the loops head the text" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch loop OK -100 normal; watch once OK -100 normal
+  red_item a done 'check(watch): loop tripped since 2026-11-01, expected: loop' -90000 -86400 r#1 sha1
+  red_item b done 'check(watch): loop tripped since 2026-11-01, expected: loop' -50000 -40000 r#2 sha2
+  red_item c done 'check(watch): loop tripped since 2026-11-01, expected: loop' -7200 -3600 r#3 sha3
+  red_item d done 'check(watch): once tripped since 2026-11-01, expected: once' -7200 -3600 r#4 sha4
+  for w in loop once; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
+  run "$SUBJECT" reds --json
+  assert_success
+  run jq -rs 'map("\(.slug) \(.outcome)") | .[]' <<<"$output"
+  assert_output "$(printf '%s\n' 'a came back' 'b came back' 'c fixed' 'd fixed')"
+  run "$SUBJECT" reds
+  assert_line 'looping (queued again after 2 or more closes): watch loop 3'
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
+  # NEGATIVE CONTROL: two closes followed by a later item are no loop under a bar of three
+  TRIAGE_CAUSE_BACKS=3 run "$SUBJECT" reds
+  refute_line --partial 'looping'
+}
+
 @test "reds: a fix in hand names its session and is due at the p90 of the window's merged fix times" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
