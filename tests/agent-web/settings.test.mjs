@@ -480,10 +480,11 @@ test("a red watch takes a quarantine with a span and a reason, and a quarantined
   // Negative control: a refusal stays under the watches, and the form stays open with its words.
   showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
   click({ qopen: "disk" });
-  answer = () => refuse("say what the red waits on");
+  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "flaky" } });
+  answer = () => refuse("no watch named disk");
   lclick("quarantine", "disk");
   await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /say what the red waits on/);
+  assert.match(box.innerHTML, /no watch named disk/);
   assert.equal(run("slive.qopen"), "disk");
 });
 
@@ -570,4 +571,16 @@ test("Renew lease asks, runs the action table's renew and shows what fleet-lease
   assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
   assert.match(box.innerHTML, /held by this machine<br>until 05:10/);
   answer = () => done;
+});
+
+test("a quarantine with no reason typed posts nothing and says so under the watches, the form open", async () => {
+  const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
+  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
+  click({ qopen: "disk" });
+  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "   " } });
+  lclick("quarantine", "disk");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted(), [], "a blank reason is not sent");
+  assert.match(box.innerHTML, /id="live-msg-watch">Say what the red waits on\./);
+  assert.equal(run("slive.qopen"), "disk", "the form stays open");
 });
