@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch inbox_plan_items (plan mighty-dawn P17): a size L or #plan line in a project's `## Inbox` gets an
-# `agent-queue add --plan` item in the pass that sees it, a one-phase shaping plan under ~/.agent/plans/<project>/;
+# `agent-queue add --plan` item in the pass that sees it, a one-phase shaping plan in the project's directory of the plans store;
 # a line that already has one gets none, and a person's own #plan line (no #from/, no #go) is theirs to review.
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 6 (estimated: three tests, each one or two inbox_plan_items calls over a stub board)
