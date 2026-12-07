@@ -48,7 +48,7 @@ hold_reason() {
 
 # after_status <slug> -> sets AST to what an `after:` waits on: empty while the slug has a live item
 # (queued, running or waiting), else its latest done status. A re-queued slug is work again, whatever
-# done/ holds. A listing answers from its index (index_load, which picks the latest done item as
+# done/ holds. A listing answers from its index (index_load and done_side, which picks the latest done item as
 # latest_done does); a lone check asks the store.
 after_status() {
   AST=""
@@ -135,13 +135,13 @@ review_stack() {
 # HOLD_STACK to "<slug>=<PR>" for each after: slug that is live with an open PR, when the item waiting
 # is a plan phase or validate item (stacked: no hold, stack_dependent). <file> is that item, which also names the human's
 # work in a dead hold; <item file> names it for the stack check alone.
+# review_stack answers only for a validate item, so only one forks it: asked of each, the fork cost a listing 1-2 ms
+# an item (ar-7868).
 # gate: aq-hold-for
 hold_for() {
-  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" hold_why
+  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" hold_why stack=""
   local -a afters
-  HOLD="" HOLD_DEAD="" HOLD_STACK=""
-  # review_stack answers only for a validate item: asked of each, its fork cost a listing 1-2 ms an item (ar-7868).
-  [[ " $tags " != *" validate "* ]] || HOLD_STACK="$(review_stack "$dep" "$tags" "$after")"
+  [[ " $tags " != *" validate "* ]] || stack="$(review_stack "$dep" "$tags" "$after")"; HOLD="" HOLD_DEAD="" HOLD_STACK="$stack"
   # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
   # since it never releases. A validate item stacked on the PR it reviews (review_stack) waits on none.
   read -ra afters <<<"$after"; [ -z "$HOLD_STACK" ] || afters=()

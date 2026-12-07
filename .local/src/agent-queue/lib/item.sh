@@ -288,19 +288,11 @@ done_side() {
   done <<<"$out"
 }
 
-index_rows() { # <queue_index output>
-  local f m slug fin st after tags project mode phases w key
-  local -A latest=()
-  while IFS=$'\x1f' read -r f m slug fin st after tags project mode phases w _; do
+index_rows() { # <queue_index active output>
+  local f slug after tags project mode phases w
+  while IFS=$'\x1f' read -r f _ slug _ _ after tags project mode phases w _; do
     [ -n "$f" ] || continue
-    if [ -n "$slug" ]; then
-      case "$f" in
-        "$AQ_DIR"/done/*)
-          key="$fin"$'\t'"$m"$'\t'"$f"
-          [[ "$key" < "${latest[$slug]-}" ]] || { latest[$slug]="$key"; QI_ST[$slug]="$st"; QI_FIN[$slug]="$fin"; } ;;
-        *) QI_LIVE[$slug]=1 ;;
-      esac
-    fi
+    [ -z "$slug" ] || QI_LIVE[$slug]=1
     [ -z "$after" ] || QI_AFTER[$f]="$after"
     [ -z "$tags" ] || QI_TAGS[$f]="$tags"
     [ -n "$w" ] || QI_WMETA[$f]="$project"$'\x1f'"$mode"$'\x1f'"$phases"
