@@ -645,6 +645,13 @@ impl crate::table::Row for SprintRow {
             _ => Val::None,
         }
     }
+    /// A version sorts by its release number, so v0.10 comes after v0.9.
+    fn rank(&self, col: &str) -> crate::table::Val {
+        match col {
+            "version" => crate::table::Val::Text(release_order(&self.version)),
+            _ => self.val(col),
+        }
+    }
     fn in_state(&self, s: &str) -> bool {
         match s {
             "open" => !self.queued,

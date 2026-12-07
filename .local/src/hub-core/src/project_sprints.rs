@@ -115,6 +115,13 @@ impl Row for Past {
             _ => Val::None,
         }
     }
+    /// A version sorts by its release number, so v0.10 comes after v0.9.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "version" => Val::Text(crate::tasks::release_order(&self.version)),
+            _ => self.val(col),
+        }
+    }
     /// The score line is searched too: it is what the window delivered, in words.
     fn text(&self) -> String {
         [
@@ -170,6 +177,13 @@ impl Row for LastScore {
             "version" => Val::word(&self.version),
             "line" => Val::word(&self.line),
             _ => Val::None,
+        }
+    }
+    /// A version sorts by its release number, so v0.10 comes after v0.9.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "version" => Val::Text(crate::tasks::release_order(&self.version)),
+            _ => self.val(col),
         }
     }
     fn in_state(&self, _: &str) -> bool {
@@ -283,6 +297,15 @@ mod tests {
             versions(View::new::<Past>("carried", "", "", "")),
             ["v0.5.3"]
         );
+    }
+
+    #[test]
+    fn the_past_table_sorts_versions_by_release_number() {
+        use crate::table::View;
+        let rows = [window("v0.9.0", None, ""), window("v0.10.0", None, "")];
+        let (kept, _) = View::new::<Past>("", "", "version", "asc").summary(&rows);
+        let order: Vec<&str> = kept.iter().map(|p| p.version.as_str()).collect();
+        assert_eq!(order, ["v0.9.0", "v0.10.0"]);
     }
 
     #[test]

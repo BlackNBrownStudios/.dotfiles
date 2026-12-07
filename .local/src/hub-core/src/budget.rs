@@ -143,8 +143,8 @@ pub struct Budget {
     pub needs: Vec<String>,
     pub groups: Vec<Group>,
     /// The web's bills table: every group's bills in reading order under one view (`view`), and
-    /// its summary. Empty until a surface asks for a view; the TUI draws `groups`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// its summary. Empty until a surface asks for a view, and sent even then, so a view that
+    /// keeps no bill still has its list; the TUI draws `groups`.
     pub rows: Vec<Bill>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<Summary>,
