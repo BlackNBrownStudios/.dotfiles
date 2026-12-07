@@ -616,11 +616,12 @@ const cands = (o = {}) => ({
 test("the inbox's panel is the waiting lines with their triage, and no queue table", () => {
   load(data, {}, "");
   try {
-    run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ runner_on: true, projects: [], errors: [], inboxes: [], lines: [{ from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false }] })}`);
+    run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ runner_on: true, projects: [], errors: [], inboxes: [], live: [], rows: [{ from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false }],
+      table: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: ["line", "project", "source"].map((k) => col(k)) } })}`);
     const h = draw();
     assert.match(h, /<h3 class="sec">inbox <span class="n">1<\/span><\/h3>/);
     assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the inbox");
-    assert.match(h, /<div id="q-inbox">.*<td>human<\/td>/s);
+    assert.match(h, /<div id="q-inbox">.*id="qi-q" data-tsearch.*<td>human<\/td>/s, "the inbox is the shared table, with its search");
     run("qfl.node = 'queued'");
     assert.doesNotMatch(draw(), /q-inbox/, "the control: another pick draws no inbox panel");
   } finally { run("qfl.node = null; tri.data = null"); }

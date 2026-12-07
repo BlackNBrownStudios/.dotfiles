@@ -4,28 +4,40 @@
 //! lines since the page last read comes back as 409 with the current doc for the page to merge.
 //! `GET /api/outbox/review` is Flow's inbox panel (`#flow/inbox`, `hub_core::intake_review`):
 //! every line waiting in the outbox and the projects' inboxes, with its source, age, why held and
-//! triage's kept answer. Its buttons are action-table rows (`POST /api/action/intake-*`,
-//! `outbox-move`, `outbox-drop`, `inbox-drop`); this file writes nothing for them.
+//! triage's kept answer, as a table on the shared table (`hub_core::table`, view keys under the
+//! `i` prefix). The read is kept in an event cache, so a keystroke in the search re-reads nothing.
+//! Its buttons are action-table rows (`POST /api/action/intake-*`, `outbox-move`, `outbox-drop`,
+//! `inbox-drop`); this file writes nothing for them, and `wrote` (main.rs) drops the cache after one.
 
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get as read;
 use axum::{Json, Router};
-use hub_core::intake_review;
+use hub_core::intake_review::{self, Line, Review};
 use hub_core::outbox::{self, View};
 use hub_core::session_actions::System;
+use hub_core::table;
 use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::broadcast;
 
-use crate::{bad, cli, ApiResult};
+use crate::cache::EventCache;
+use crate::{bad, cli, ApiResult, Shared};
+
+/// The kinds that move a waiting line or a switch: the outbox doc and the chain event log, and
+/// a project's `#inbox/off`.
+const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
+/// The backstop for a change no event names (a sweep's kept answers), should none arrive.
+const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
 
 /// The most text the page may save; the outbox holds asks waiting a sweep, not documents.
 const MAX_TEXT: usize = 64 * 1024;
 
-/// The outbox's routes: the doc and its save, and Flow's inbox panel's read.
+/// The outbox's routes: the doc and its save. Flow's inbox panel's read (`review`) needs the
+/// shared state for its cache, so main.rs routes it.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    Router::new()
-        .route("/api/outbox", read(get).put(save))
-        .route("/api/outbox/review", read(review))
+    Router::new().route("/api/outbox", read(get).put(save))
 }
 
 pub async fn get() -> ApiResult<Json<View>> {
@@ -37,11 +49,76 @@ pub async fn get() -> ApiResult<Json<View>> {
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-pub async fn review() -> ApiResult<Json<intake_review::Review>> {
-    tokio::task::spawn_blocking(|| intake_review::read(&System))
+/// The last review read, outdated by `REVIEW_KINDS` and cleared after a write through this server.
+pub struct ReviewCache(EventCache<Review, REVIEW_FOR_SECS>);
+
+impl ReviewCache {
+    pub fn new(events: broadcast::Receiver<String>) -> Self {
+        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox"))
+    }
+
+    pub fn clear(&self) {
+        self.0.clear();
+    }
+}
+
+/// The inbox table's view keys, under its `i` prefix (table.js), the same in the URL and here.
+#[derive(Deserialize, Default)]
+pub struct Q {
+    #[serde(default)]
+    iq: String,
+    #[serde(default)]
+    is: String,
+    #[serde(default)]
+    isort: String,
+    #[serde(default)]
+    idir: String,
+    #[serde(default)]
+    ipg: String,
+}
+
+/// The panel's head (runner, projects to move to, the inbox switches, errors), the page of rows
+/// the view keeps with its summary, and `live`: every line's kept-answer hash, filtered or not,
+/// which the page's approvals are pruned against.
+fn shown(r: &Review, q: &Q) -> Value {
+    let view = table::View::new::<Line>(&q.iq, &q.is, &q.isort, &q.idir);
+    let (mut rows, mut t) = view.summary(&r.lines);
+    table::page(
+        &mut rows,
+        &mut t,
+        q.ipg.parse().unwrap_or(1),
+        hub_core::layout::page_rows("flow/inbox"),
+    );
+    let live: Vec<&str> = r
+        .lines
+        .iter()
+        .filter(|l| !l.off)
+        .filter_map(|l| l.hash.as_deref())
+        .collect();
+    json!({
+        "rows": rows,
+        "table": t,
+        "live": live,
+        "runner_on": r.runner_on,
+        "projects": r.projects,
+        "inboxes": r.inboxes,
+        "errors": r.errors,
+    })
+}
+
+pub async fn review(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
+    let r = s
+        .inbox
+        .0
+        .get_if((), || intake_review::read(&System), |r| r.errors.is_empty())
         .await
-        .map(Json)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        .unwrap_or_else(|e| {
+            std::sync::Arc::new(Review {
+                errors: vec![e],
+                ..Review::default()
+            })
+        });
+    Json(shown(&r, &q))
 }
 
 #[derive(Deserialize)]
@@ -79,5 +156,52 @@ pub async fn save(Json(b): Json<Body>) -> Response {
     {
         Ok(o) => cli::respond(o),
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(from: &str, text: &str, hash: Option<&str>) -> Line {
+        Line {
+            from: from.into(),
+            lane: (from != "outbox").then(|| "human".into()),
+            raw: format!("- {text}"),
+            text: text.into(),
+            source: "human",
+            since: None,
+            held: None,
+            hash: hash.map(Into::into),
+            says: None,
+            off: false,
+        }
+    }
+
+    #[test]
+    fn the_inbox_view_narrows_the_rows_and_keeps_every_live_hash() {
+        let r = Review {
+            lines: vec![
+                line("outbox", "a capture", None),
+                line("dotfiles", "fix the chip", Some("a1")),
+                line("game", "a game line", Some("b2")),
+            ],
+            ..Review::default()
+        };
+        let q = Q {
+            iq: "project:dotfiles".into(),
+            ..Q::default()
+        };
+        let v = shown(&r, &q);
+        let rows = v["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["from"], "dotfiles");
+        assert_eq!(v["table"]["total"], 3);
+        assert_eq!(v["table"]["shown"], 1);
+        assert_eq!(
+            v["live"],
+            json!(["a1", "b2"]),
+            "approvals prune against every line, not the page"
+        );
     }
 }

@@ -532,3 +532,69 @@ test("an empty view names the chip and search that hide its rows, and its button
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
   assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
 });
+
+// One table: every list of records is a tblTab (search, key:value filters, facets, sort, tiles, pager,
+// the view in the URL). A tblRec, or a tblPanel or tblTable whose head is not tblHead over a served
+// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). OFF_TABLE_ALLOW is
+// today's count per file, and it may only shrink: each phase of the plan
+// why-the-fruck-ddi-tidy-star converts its lists and lowers or deletes its entries. A file not in it
+// draws no list off the shared table.
+const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
+const OFF_TABLE_ALLOW = {
+  "alerts.js": { n: 2, why: P(8) },
+  "ci.js": { n: 4, why: P(8) },
+  "costs.js": { n: 6, why: P(7) },
+  "departments.js": { n: 3, why: P(4) },
+  "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
+  "home.js": { n: 1, why: P(3) },
+  "infra.js": { n: 4, why: P(6) },
+  "log.js": { n: 1, why: P(2) },
+  "outbox.js": { n: 2, why: P(2) },
+  "overview.js": { n: 1, why: P(8) },
+  "projects.js": { n: 7, why: P(4) },
+  "releases.js": { n: 9, why: P(5) },
+  "reports.js": { n: 1, why: P(2) },
+  "settings-live.js": { n: 2, why: P(8) },
+  "settings.js": { n: 4, why: P(8) },
+  "sprints.js": { n: 5, why: P(7) },
+  "waiting.js": { n: 1, why: P(3) },
+  "watch.js": { n: 3, why: `${P(3)} friction, ${P(8)} PRs and blockers` },
+};
+const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
+// The first argument of a call, up to its top-level comma or close.
+const firstArg = (s) => { let d = 0, i = 0; for (; i < s.length; i++) { const c = s[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) { if (!d) break; d--; } else if (c === "," && !d) break; } return s.slice(0, i); };
+const offTable = (text) => {
+  const lines = text.split("\n");
+  return lines.flatMap((l, i) => {
+    if (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l)) return [];
+    return Array.from(l.matchAll(OFF_CALL)).filter((m) => m[1] === "tblRec" || !/\btblHead\(/.test(firstArg(lines.slice(i, i + 3).join(" ").slice(m.index + m[0].length)))).map(() => i + 1);
+  });
+};
+
+test("the off-table sweep counts tblRec and a bare-headed tblPanel or tblTable, not one over tblHead, and skips comments", () => {
+  const src = [
+    "const a = tblRec(rows, \"x\", COLS);",
+    "// tblRec(rows) in a comment",
+    "const b = tblPanel(tblHead(t, COLS), rows) + tblPanel(`<tr><th>a</th></tr>`, rows);",
+    "const c = tblPanel(on() ? tblHead(t, A) : tblHead(t, B), rows);",
+    "const d = tblTable(head, rows, \"rdjobs\");",
+  ].join("\n");
+  assert.deepEqual(offTable(src), [1, 3, 5], "a conditional tblHead head is on the table; a literal or variable head is not");
+});
+
+test("every list of records is the shared table: the off-table count per file only falls", () => {
+  const bad = [], got = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js") && f !== "table.js")) {
+    const s = offTable(readFileSync(new URL(f, dir), "utf8"));
+    if (s.length) got[f] = s;
+  }
+  for (const [f, lines] of Object.entries(got)) {
+    const a = OFF_TABLE_ALLOW[f];
+    if (!a) bad.push(`${f}: ${lines.length} list(s) off the shared table at ${lines.join(",")}, none allowed`);
+    else if (lines.length > a.n) bad.push(`${f}: ${lines.length} lists off the shared table, ${a.n} allowed (lines ${lines.join(",")})`);
+    else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, OFF_TABLE_ALLOW says ${a.n}: lower it, the list only shrinks`);
+  }
+  for (const f of Object.keys(OFF_TABLE_ALLOW)) if (!(f in got)) bad.push(`${f}: no list off the shared table left: delete its entry`);
+  assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
+  assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
+});

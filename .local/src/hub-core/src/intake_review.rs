@@ -19,6 +19,8 @@ use crate::intake::{json, run, RUNNERS};
 use crate::intake_trace::{self, DAYS_MAX};
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
+use crate::table::{Row, Val};
+use crate::vocab::Level;
 
 /// The triager, whose verbs the review rows run and whose report the view reads.
 pub const TRIAGE: &str = "agentctl-inbox-triage";
@@ -124,6 +126,69 @@ pub struct Review {
     /// Each project inbox with its `#inbox/off` switch.
     pub inboxes: Vec<Inbox>,
     pub errors: Vec<String>,
+}
+
+/// Flow's inbox is a table on the shared table (docs/dashboards.md rule 7): a line's state is
+/// `off` when no sweep reads it, `held` when triage left it, `proposed` once a dry run kept an
+/// answer, else `waiting`. `since` is when it came in, so its sort is the line's age.
+impl Row for Line {
+    const COLUMNS: &'static [&'static str] = &[
+        "line", "project", "lane", "source", "since", "held", "answer",
+    ];
+    const STATES: &'static [&'static str] = &["all", "waiting", "proposed", "held", "off"];
+    const FACETS: &'static [&'static str] = &["project", "source", "lane"];
+    const HIDE_EMPTY: bool = true;
+    const PIN: &'static str = "hash";
+    const LEAD: &'static str = "line";
+    const GLANCE: &'static [&'static str] = &["project", "since"];
+    const LEGEND: &'static [(&'static str, &'static str)] = &[
+        ("waiting", "no triage answer kept yet: Propose keeps one"),
+        (
+            "proposed",
+            "a dry run kept an answer: approve and Apply files it",
+        ),
+        ("held", "triage left it, and says why"),
+        (
+            "off",
+            "no sweep reads it: its inbox is off, or it waits on an agent sheet",
+        ),
+    ];
+    const TONES: &'static [(&'static str, Level)] =
+        &[("held", Level::Warn), ("off", Level::Neutral)];
+
+    fn val(&self, col: &str) -> Val {
+        let opt = |s: &Option<String>| s.as_deref().map_or(Val::None, Val::word);
+        match col {
+            "line" => Val::word(&self.text),
+            "project" => Val::word(&self.from),
+            "lane" => opt(&self.lane),
+            "source" => Val::word(self.source),
+            "since" => self.since.map(|t| t as f64).into(),
+            "held" => opt(&self.held),
+            "answer" => opt(&self.says),
+            "hash" => opt(&self.hash),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        self.state() == state
+    }
+}
+
+impl Line {
+    /// The one state chip the line is under (`Row::STATES` past `all`).
+    pub fn state(&self) -> &'static str {
+        if self.off {
+            "off"
+        } else if self.held.is_some() {
+            "held"
+        } else if self.hash.is_some() {
+            "proposed"
+        } else {
+            "waiting"
+        }
+    }
 }
 
 /// The projects at `inbox off` in `notes projects --switches` (`<project> TAB <switch> TAB <value>`).
@@ -514,5 +579,78 @@ mod tests {
             "only the switched-off game, on each of its profiles: {:?}",
             r.inboxes
         );
+    }
+
+    fn row(
+        from: &str,
+        text: &str,
+        source: &'static str,
+        hash: Option<&str>,
+        held: Option<&str>,
+        off: bool,
+    ) -> Line {
+        Line {
+            from: from.into(),
+            lane: (from != OUTBOX).then(|| "human".into()),
+            raw: format!("- {text}"),
+            text: text.into(),
+            source,
+            since: None,
+            held: held.map(Into::into),
+            hash: hash.map(Into::into),
+            says: hash.map(|_| format!("file {text} as a fix row")),
+            off,
+        }
+    }
+
+    #[test]
+    fn the_inbox_filters_by_facet_state_and_kept_answer() {
+        use crate::table::View;
+        let rows = vec![
+            row("outbox", "fix the waybar chip", "human", None, None, false),
+            row(
+                "dotfiles",
+                "red on the gate",
+                "red",
+                Some("a1"),
+                None,
+                false,
+            ),
+            row(
+                "dotfiles",
+                "a held one",
+                "follow-up",
+                Some("b2"),
+                Some("near-dup of ar-1"),
+                false,
+            ),
+            row(
+                "game",
+                "switched off",
+                "capture",
+                None,
+                Some("inbox off"),
+                true,
+            ),
+        ];
+        let n = |q: &str, st: &str| View::new::<Line>(q, st, "", "").apply(&rows).len();
+        assert_eq!(n("", ""), 4);
+        assert_eq!(n("project:dotfiles", ""), 2);
+        assert_eq!(
+            n("source:red source:human", ""),
+            2,
+            "a repeated key is any of them"
+        );
+        assert_eq!(n("-project:outbox", ""), 3);
+        assert_eq!(n("", "waiting"), 1);
+        assert_eq!(n("", "proposed"), 1);
+        assert_eq!(n("", "held"), 1, "a held line with a kept answer is held");
+        assert_eq!(n("", "off"), 1);
+        assert_eq!(
+            n("\"fix row\"", ""),
+            2,
+            "a bare word finds a line by its kept answer"
+        );
+        assert_eq!(n("near-dup", ""), 1, "and by why it is held");
     }
 }

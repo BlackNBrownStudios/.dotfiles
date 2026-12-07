@@ -563,6 +563,7 @@ pub const FOLD_ROWS: usize = 50;
 ///   sections: Needs you and Stuck page at 8 and Running, On a PR and Up next at 6, so the fixture's
 ///   36 rows (6, 5, 9, 8, 8) draw under the 2,700 px budget (10 and 8 drew 2,781 px, 2026-11-24) and
 ///   a live queue's first screen holds Needs you and Stuck. Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
+/// - Flow's inbox lines are two lines a row (the line and its kept answer) under a row of buttons: 30.
 /// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
 /// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;
 ///   an opened suite's tests page as its suites.
@@ -580,6 +581,7 @@ pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("sessions/sessions", 20),
     ("flow/state", 8),
     ("candidates", 30),
+    ("flow/inbox", 30),
     ("jobs", 200),
     ("runs", 100),
     ("tests", 100),
