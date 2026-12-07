@@ -363,8 +363,8 @@ CLOSE_JQ='
       elif (.bucket == "WORKING" or (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on")))) # step:working
         and ($me | not) then {verdict: "keep", why: "working"}
       elif $unlanded then {verdict: "keep", why: "land it: \($unlanded)", left: $unlanded} # step:unlanded
-      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet)" else empty end),
-          ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items} # step:only-item
+      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet)" else empty end), # step:only-item
+          ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items}
       elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
       elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled
       elif ($me | not) and $quiet < $idle_close then {verdict: "after", why: "quiet \($quiet)m of \($idle_close)m"} # step:quiet
