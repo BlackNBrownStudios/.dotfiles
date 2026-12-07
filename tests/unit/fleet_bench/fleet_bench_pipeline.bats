@@ -304,54 +304,42 @@ bats_require_minimum_version 1.5.0
   refute_output --partial 'loops 24h'
 }
 
-# pipeline_flow_fixture: pipeline_fixture plus the admission cap and the class mix, canned in $ADM
-# and $MIX (agent-queue admission --json, agent-queue mix --json), both inside their bounds.
+# pipeline_flow_fixture: pipeline_fixture plus the class mix, canned in $MIX (agent-queue mix --json),
+# inside its bounds.
 pipeline_flow_fixture() {
   pipeline_fixture
-  ADM="$SANDBOX/adm.json" MIX="$SANDBOX/mix.json"
-  echo '{"on":true,"runnable":40,"limit":50,"held_7d":3,"admits":true}' > "$ADM"
+  MIX="$SANDBOX/mix.json"
   jq -cn '{on: false, window_days: 7, starve_days: 3, starved: [], classes: [
     {name: "bug", share: 20, runnable: 2, started: 3, recent: 1, pct: 30},
     {name: "requested", share: 40, runnable: 5, started: 7, recent: 2, pct: 70},
     {name: "research", share: 10, runnable: 0, started: 0, recent: 0, pct: 0}]}' > "$MIX"
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ADM" > "$SANDBOX/bin/adm-stub"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$MIX" > "$SANDBOX/bin/mix-stub"
-  chmod +x "$SANDBOX/bin/adm-stub" "$SANDBOX/bin/mix-stub"
-  export BENCH_ADMISSION_CMD=adm-stub BENCH_MIX_CMD=mix-stub
+  chmod +x "$SANDBOX/bin/mix-stub"
+  export BENCH_MIX_CMD=mix-stub
 }
 
-@test "pipeline: shows the cap and each class's starts against its share, and --check cap, age and mix pass inside their bounds (plan P4)" {
+@test "pipeline: shows each class's starts against its share, and --check age and mix pass inside their bounds (plan P4)" {
   pipeline_flow_fixture
   run "$SUBJECT" pipeline
   assert_success
-  assert_line 'cap: 40 runnable against a cap of 50'
+  refute_line --partial 'cap:'
   assert_line 'mix (off), started in 7d against share: bug 3 (30% of 20%), requested 7 (70% of 40%), research 0 (0% of 10%)'
   assert_line 'starved: none'
   run "$SUBJECT" pipeline --json
-  [ "$(jq -c '[.admission.limit, (.mix.classes | length)]' <<<"$output")" = '[50,3]' ]
-  for c in cap age mix; do
+  [ "$(jq -c '[has("admission"), (.mix.classes | length)]' <<<"$output")" = '[false,3]' ]
+  for c in age mix; do
     run "$SUBJECT" pipeline --check "$c"
     assert_success
     assert_output ''
   done
 }
 
-@test "pipeline --check: runnable over the cap, queued age past its bound and a starved class each trip their own check; an unreadable source exits 2" {
+@test "pipeline --check: queued age past its bound and a starved class each trip their own check; an unreadable source exits 2, and cap is no check" {
   # NEGATIVE CONTROL: the same fixture, each source pushed past its bound in turn
   pipeline_flow_fixture
-  echo '{"on":true,"runnable":53,"limit":50,"held_7d":3,"admits":false}' > "$ADM"
+  # the queue cap is gone, so cap is an unknown check (usage, exit 2), never a pass
   run "$SUBJECT" pipeline --check cap
-  assert_failure 1
-  assert_output 'runnable 53 is over the cap of 50'
-  run "$SUBJECT" pipeline
-  assert_line 'cap: 53 runnable against a cap of 50, over by 3'
-  # at the cap is the cap holding, not a bypass; a cap that is off never trips
-  echo '{"on":true,"runnable":50,"limit":50}' > "$ADM"
-  run "$SUBJECT" pipeline --check cap
-  assert_success
-  echo '{"on":false,"runnable":90,"limit":0}' > "$ADM"
-  run "$SUBJECT" pipeline --check cap
-  assert_success
+  assert_failure 2
   run "$SUBJECT" pipeline --check age
   assert_success
   echo step_age_p90_queued_max=60 >> "$KPI_THRESHOLDS"
@@ -373,14 +361,11 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --check mix
   assert_failure 1
   assert_output 'starved: bug, research (runnable, none started in 3d)'
-  export BENCH_ADMISSION_CMD=false BENCH_MIX_CMD=false
-  run "$SUBJECT" pipeline --check cap
-  assert_failure 2
+  export BENCH_MIX_CMD=false
   run "$SUBJECT" pipeline --check mix
   assert_failure 2
   run "$SUBJECT" pipeline
   assert_success
-  assert_line 'cap: unreadable'
   assert_line 'mix: unreadable'
   run "$SUBJECT" pipeline --check
   assert_failure 2
@@ -593,33 +578,25 @@ pipeline_flow_fixture() {
   [ "${#why}" -gt 160 ]
 }
 
-@test "pipeline: the promote stage scores the items the queue cap held in 24h, and a step or stage with no bound reads -, never ok (ar-4985, P5)" {
+@test "pipeline: a step or stage with no bound or no measure reads -, never ok, and promote measures nothing since the queue cap went (ar-4985, ar-7863, P5)" {
   pipeline_fixture
-  export BENCH_ADMISSION_CMD="echo {\"held_7d\":5,\"day\":{\"held\":2,\"why\":{\"cap\":2}}}"
   run "$SUBJECT" pipeline --json
   assert_success
   json=$output
   run jq -c '(.steps[] | select(.step == "done" or .step == "inbox") | [.step, .measure, .measure_bound, .score, .verdict]),
     (.stages[] | [.stage, .from, .to, .measure, .measure_bound, .score, .verdict])' <<<"$json"
   assert_output "$(printf '%s\n' '["inbox",null,null,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,null,null,"-"]' \
-    '["promote","backlog","queued",2,null,null,"-"]' '["dispatch","queued","running",null,null,null,"-"]' '["land","review","done",null,null,null,"-"]')"
+    '["promote","backlog","queued",null,null,null,"-"]' '["dispatch","queued","running",null,null,null,"-"]' '["land","review","done",null,null,null,"-"]')"
   run jq -c '.stages[] | select(.stage == "promote") | .why' <<<"$json"
-  assert_output '[{"reason":"cap","n":2}]'
-  # the old key bounds nothing: the promote stage reads promote_held_24h_max alone
-  echo admission_held_24h_max=4 >> "$KPI_THRESHOLDS"
-  run "$SUBJECT" pipeline --json
-  run jq -c '.stages[] | select(.stage == "promote") | [.score, .verdict]' <<<"$output"
-  assert_output '[null,"-"]'
-  # NEGATIVE CONTROL: with a bound, the same count scores against it and reads ok
-  echo promote_held_24h_max=4 >> "$KPI_THRESHOLDS"
-  run "$SUBJECT" pipeline --json
-  run jq -c '.stages[] | select(.stage == "promote") | [.score, .verdict]' <<<"$output"
-  assert_output '[0.5,"ok"]'
-  # past it, the headline names the stage
+  assert_output '[]'
+  # NEGATIVE CONTROL: the retired bound scores nothing, so it cannot put promote in the headline
   echo promote_held_24h_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" pipeline --json
-  run jq -c '.headline | [.step, .verdict, .text]' <<<"$output"
-  assert_output '["promote","over","promote, 2 rows the queue cap held in 24h (200% of 1): cap (2)."]'
+  json=$output
+  run jq -c '.stages[] | select(.stage == "promote") | [.score, .verdict]' <<<"$json"
+  assert_output '[null,"-"]'
+  run jq -r '.headline.step // "none"' <<<"$json"
+  refute_output promote
 }
 
 @test "pipeline: the steps are the stage registry's states and the stages its stages, in its order (P5)" {
@@ -739,8 +716,7 @@ SH
 
 @test "pipeline: the gauges carry WIP, the age ratio, moves and drift per step, and WIP and score per stage that counts one" {
   pipeline_fixture
-  export BENCH_ADMISSION_CMD="echo {\"day\":{\"held\":2,\"why\":{\"cap\":2}}}"
-  echo promote_held_24h_max=4 >> "$KPI_THRESHOLDS"
+  jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
   source "$SUBJECT"
   run bench_prom "$T0" "$(pipeline_json "$T0")"
   assert_success
@@ -750,8 +726,9 @@ SH
   assert_line 'agent_chain_moves{step="inbox",dir="in"} 2'
   assert_line 'agent_chain_drift 0'
   assert_line 'agent_chain_inbox_drift 0'
-  assert_line 'agent_chain_wip{stage="promote"} 2'
-  assert_line 'agent_chain_score{stage="promote"} 0.5'
+  assert_line 'agent_chain_wip{stage="dispatch"} 5'
+  assert_line 'agent_chain_score{stage="dispatch"} 0'
+  refute_output --partial 'stage="promote"'
   refute_output --regexp 'step="(admission|dispatch|promote)"'
   refute_output --regexp '^agent_chain_(age_minutes|dwell_minutes)'
   assert_line 'agent_bench_kpi{kpi="step_age_p90_queued",window="7d"} 120'

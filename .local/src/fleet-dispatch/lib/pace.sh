@@ -421,19 +421,18 @@ sync_sprint_tags() {
 # the sprint floor take them ahead of the queued items off the sprint. The low-water fill reads the board only
 # after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows that
 # turned dispatchable could wait behind queued off-sprint low items, and an urgent one the sprint floor never
-# saw (ar-3816). <room> is the pass's room: it queues up to that or low_water, whichever is more,
-# as the low-water fill does, under the queue cap. Nothing to do with no unstarted open sprint row
-# (SPRINT_PROJECT), at the queue cap, or in a dry run: a gate stops the floor's start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
+# saw (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
+# as the low-water fill does. Nothing to do with no unstarted open sprint row
+# (SPRINT_PROJECT) or in a dry run: a gate stops the floor's start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
 # pass's own fill still judges every new row; a judge that fails here fails rc 1 with SPRINT_JUDGE_RC and
 # SPRINT_JUDGE_WHY set, which cmd_run makes the pass's, so the pass calls a failing judge once.
 sprint_top_up() {
-  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   sprint_rows_ready
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
-  want=$(low_water); [ "${1:-0}" -le "$want" ] || want=$1
-  qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
+  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
   [ "$want" -gt 0 ] || return 0
   if ! fill_day "$want" sprint; then
     SPRINT_JUDGE_RC=$JUDGE_RC SPRINT_JUDGE_WHY=$JUDGE_WHY
@@ -487,16 +486,14 @@ ask_rows_load() {
 # the human floor and the preempt only ever saw a QUEUED fresh ask, and the board fill does not run at a full
 # target or past a gate, so a row asked today sat as a row until the pace cleared (ar-3471, as sprint_top_up
 # for ar-3816). It only queues: what starts is the human floor's and the preempt's, past the same gates.
-# Nothing to do with no fresh ask row, at the queue cap, or in a dry run: a gate stops the floor's start,
+# Nothing to do with no fresh ask row or in a dry run: a gate stops the floor's start,
 # never the queueing. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
 # a judge that fails rc 1 with ASK_JUDGE_RC and ASK_JUDGE_WHY set, which cmd_run makes the pass's.
 ask_top_up() {
-  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   ask_rows_load
   want=${#ASK_ROW[@]}
-  [ "$want" -gt 0 ] || return 0
-  qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
   if ! fill_day "$want" ask; then
     ASK_JUDGE_RC=$JUDGE_RC ASK_JUDGE_WHY=$JUDGE_WHY

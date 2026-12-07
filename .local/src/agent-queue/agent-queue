@@ -38,7 +38,6 @@
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
-#       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
 #   add --plan <plan.md> [--dry-run | --check] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--repeat]
 #       one oneshot item per unchecked `## Phases` line, each after the one before, unless its line says
 #       `(independent)` (after --after alone) or `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
@@ -46,8 +45,9 @@
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
 #       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
-#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id> | --quote <words>] | bump <slug> <priority>
+#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>] | bump <slug> <priority>
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
+#       cancel --as done (other work did it) or --as duplicate records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
 #       board row, from a session or script only with --ask <id>, an answered ask naming the item; the ask joins cancel_why:
 #       cancel also takes --quote '<the human's words>' instead: words typed in this attended session in the last hour
@@ -90,7 +90,7 @@
 #       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
 #       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
 #       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
-#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--ask <id>] [--if <state>]
+#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
 #       set title= retitles an item, a done one too, on one line as add --title writes it
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
@@ -126,9 +126,7 @@
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
-#   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
-#   trim                  over the cap, returns the last-ranked runnable items that may go back to their board rows until
-#                         the queue is at it (fleet-dispatch, once a pass); silent at or under the cap. See cmd_trim.
+#   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -194,7 +192,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/settings.sh
-. "$AQ_BIN/../lib/settings.sh"   # settings_get (aq_cap: queue.cap), settings_json_overlay (class_cfg: classes.on)
+. "$AQ_BIN/../lib/settings.sh"   # settings_get (aq_held_days: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -317,24 +315,10 @@ AQ_TWIN_SIG=USR1
 # again (id-like-to-setup-abundant-seahor-p8).
 AQ_EX_FINISHED=4
 
-# Admission: the queue holds at most the cap's items (aq_cap) that can start now; one held on its after: or tags waits in
-# queued/ uncounted until that clears (admission_now). The board is the ranked backlog, the queue the
-# ready buffer dispatch pulls from, so an add over the cap leaves its board row un-started with its
-# rank and its whole brief, and dispatch promotes it as the queue drains. A hold writes no item, logs
-# one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
-# Only the board's pull and the human add at all (pull_ok, below); of those, never held: --running, a
-# hand start (fleet-dispatch start by the human), a held add (it counts once its hold clears), dispatch's trainee, canary
-# and auto:epics verify adds (its board fill stops at the cap, queue_headroom), agent-land's
-# auto:validate add (one per critical PR head, which no merge passes without), its merge-owed steps
-# (kind land: an after-merge step, one per step while one is queued, and an After deploy:
-# line, one per line a merged PR's body names), a --plan (an approved
-# plan) and the pull of a phase it filed on its board row (plan_phase_task), cap 0. Urgent and `red`
-# respect the cap too (the human, 2026-11-18): at it, make_room first returns the last-ranked board pull
-# (from: board:) to its row, so they go in without the queue growing, and with none to return they are held;
-# so does pull-after's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after).
-# The cap is the setting queue.cap (aq_cap): its registry row holds the default, `settings set queue.cap N` changes
-# it live, and AGENT_QUEUE_CAP still wins for a test or a hand run. Why the number, and when to revisit it: its
-# provisional rules.jsonl row (`fleet-bench rules`).
+# Admission: only the board's pull and the human add at all (pull_ok); any other add files its board row
+# and dispatch promotes it. The queue has no cap: starts are bounded by the pace target, load and account room
+# (fleet-dispatch), never by a count of queued items (the human, 2026-12-06, ar-7863). A board hold writes no
+# item, logs one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
 AQ_EX_HELD=5
 # An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
@@ -363,10 +347,8 @@ AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 # plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each
 # phase's brief ("Phase N of the plan <path>", "Phases N and M ..."), naming a plan file that exists,
 # which a phase it filed on its board row behind #after/ still carries when fleet-dispatch pull-after
-# pulls that row. The cap never holds a --plan's phases, nor this pull: held, a phase on the
-# backlog tier (retired, ar-4626) was never pulled again, since a pass skipped that tier and a pass's fill stops at the cap
-# (2026-11-18: six plan phases sat behind closed rows, chain-after-stuck). add_plan writes the path
-# through realpath, so it is absolute; the test files its brief through add_plan itself.
+# pulls that row. add_plan writes the path through realpath, so it is absolute; the test files its brief
+# through add_plan itself.
 PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\.md):'
 
 # A board row waits on its gate tags before it has an item (fleet-dispatch promotes it once `gate` says
@@ -744,7 +726,7 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | trim | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

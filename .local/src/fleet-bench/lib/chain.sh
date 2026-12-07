@@ -405,12 +405,10 @@ chain_local() {
 # chain_routes -> routes_unresolved
 chain_routes() { echo "routes_unresolved=$(triage_coverage | grep -c .)"; }
 
-# chain_queue <now> -> wants_unstamped and admission_held
+# chain_queue <now> -> wants_unstamped
 chain_queue() {
-  local t=$1 wants held
+  local t=$1 wants
   if wants=$(wants_stats "$t"); then jq -r '"wants_unstamped=\(if .total == 0 then 0 else (.unstamped / .total * 1000 | round) / 1000 end)"' <<<"$wants"; else echo "wants_unstamped=?"; fi
-  held=$(bench_read $BENCH_ADMISSION_CMD 2>/dev/null | jq -er '.held_7d | numbers' 2>/dev/null) || held='?'
-  echo "admission_held=$held"
 }
 
 # chain_pipeline <now> -> chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (pipeline_json).
@@ -555,9 +553,7 @@ pipeline_feed() {
 # gate that holds; dispatch only). The intake stage reads its runner's agent-proof state (intake_passes): it is stopped
 # while the runner's standing hold stands, measures the minutes it has stood against intake_stopped_max, and its why is
 # how the runner's passes ended over 24h. The measure is the age p90 against step_age_p90_<step>_max in
-# kpi-thresholds (an empty step measures 0), for the promote stage the items the queue cap (admission, a gate
-# promote folds in) held in 24h (agent-queue admission --json day) against promote_held_24h_max, and for the
-# dispatch stage the minutes the runner's hold has stood
+# kpi-thresholds (an empty step measures 0), and for the dispatch stage the minutes the runner's hold has stood
 # (`fleet-dispatch stopped`, which reads the live hold; none is 0) against DISPATCH_STARVED_MIN. Dispatch is stopped when
 # `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first (the largest score of them first),
 # then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
@@ -566,7 +562,7 @@ pipeline_feed() {
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
-  local t=$1 items fin board feed backlog rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
+  local t=$1 items fin board feed backlog rec inbox stop hr ing acts intake verdicts lim='{}' ev=null prof='' reg
   reg=$(pipeline_registry) || return 1
   stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
@@ -574,7 +570,6 @@ pipeline_json() {
   mapfile -t feed < <(pipeline_feed); board=${feed[0]} inbox=${feed[1]} backlog=${feed[2]}
   rec=$($BENCH_STEPS_CMD 2>/dev/null | jq -ce 'select(.steps | arrays)') || rec=null
   verdicts=$(bench_read $BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
-  adm=$(bench_read $BENCH_ADMISSION_CMD 2>/dev/null | jq -ce '.day | objects') || adm=null
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
   hr=null; [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && { hr=$(jq -ce 'objects' "$BENCH_HEADROOM" 2>/dev/null) || hr=null; }
   # Reads of the records that already exist: the intake and land-failed events and the dispatch
@@ -591,7 +586,7 @@ pipeline_json() {
      --arg prof "$prof" --argjson ev "$ev" --argjson in "$intake" \
      --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") --slurpfile n <(printf '%s' "$backlog") \
      --slurpfile b <(printf '%s' "$board") --slurpfile r <(printf '%s' "$rec") --slurpfile v <(printf '%s' "${verdicts:-null}") \
-     --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile q <(printf '%s' "${adm:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
+     --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
     def ts_epoch: strings | epoch // empty;   # fmt.sh epoch, and nothing for a missing or unreadable time
     def mins: ($t - .) / 60 | floor;
     def pct($p): sort | if length == 0 then null else .[([length * $p / 100 | ceil, 1] | max) - 1] end;
@@ -599,7 +594,7 @@ pipeline_json() {
     # that pass_record in fleet-dispatch wrote (a failed start has the gate "a start failed").
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
       else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
-    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $n[0] as $n | $v[0] as $v | $q[0] as $q
+    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $n[0] as $n | $v[0] as $v
     | ($g[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)}) end) as $g
     | ($p[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)} | select(.e > $t - 86400)) end) as $p
     | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | ts_epoch | mins)} end;
@@ -616,7 +611,6 @@ pipeline_json() {
                  else ($v // [] | map(select(.lane == "agent")) | map({key: "\(.project):\(.key)", value: .}) | from_entries) as $vk
                    | $open | {n: $n, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
                        why: (if $v == null then null else map($vk["\(.project):\(.id)"] | if . then "\(.verdict): \(.rule)" else "no verdict yet" end) | tally end)} end),
-       promote: (if $q == null then null else {n: $q.held, ages: [], why: ($q.why | to_entries | map({reason: .key, n: .value}) | top)} end),
        queued: (held("queued"; "ready") | if . == null then . else . + {why: ($a | map(select(.state == "queued")
                   | .hold // .outside_hold // "" | if . == "" then "runnable" else capture("^(hold:)?(?<k>[^ :(]+)").k // "held" end) | tally)} end),
        dispatch: (if $hr == null then null
@@ -631,8 +625,7 @@ pipeline_json() {
     | ($r.steps // [] | INDEX(.step)) as $flow
     | def row($s; $kind): $now[$s] as $w | ($flow[$s] // {}) as $f
        | (($lim["step_age_p90_\($s)_max"] | numbers) // null) as $bound | ($w.ages // [] | pct(90)) as $p90
-       | (if $s == "promote" then {m: $w.n, b: (($lim.promote_held_24h_max | numbers) // null)}
-          elif $s == "dispatch" then {m: $held_min, b: $hr.starved_min}
+       | (if $s == "dispatch" then {m: $held_min, b: $hr.starved_min}
           elif $s == "intake" then {m: $in.stopped_min, b: (($lim.intake_stopped_max | numbers) // null)}
           else {m: ($p90 // (if $w.n == 0 then 0 else null end)), b: $bound} end) as $mb
        | (if $mb.m == null or $mb.b == null or $mb.b <= 0 then null else $mb.m / $mb.b * 100 | round / 100 end) as $score
@@ -660,11 +653,10 @@ pipeline_json() {
        doors_24h: $ev.doors, out_24h: $ev.out, loops: $ev.loops, exits: $ev.exits,
        bottleneck: ($rows | map(select((.ratio // 0) > 1)) | max_by(.ratio) | if . then {step, age_p90_min, bound, ratio} else null end),
        headline: ($worst | if . == null then null else
-         .id as $id | (if .score == null then "" else " (\(.score * 100 | round)% of \(.measure_bound | if $id == "promote" then . else mdur end))" end) as $of
+         (if .score == null then "" else " (\(.score * 100 | round)% of \(.measure_bound | mdur))" end) as $of
          | (if .id == "dispatch" then (if .measure == null then "stopped"
                                          elif .verdict == "stopped" then "stopped \(.measure | mdur)"
                                          else "held \(.measure | mdur)" end) + $of
-            elif .id == "promote" then "\(.measure) rows the queue cap held in 24h\($of)"
             elif .id == "intake" then "stopped \(.measure | mdur)\($of)"
             else "age p90 \(.measure | mdur)\($of)" end) as $m
          | (.held // (.why | map(select(.reason != "runnable")) | first | if . then "\(.reason) (\(.n))" else null end)) as $y
@@ -672,19 +664,16 @@ pipeline_json() {
        steps: $rows, stages: $stages}'
 }
 
-# pipeline_check <cap|age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: runnable items over
-# the admission cap (the adds it exempts, urgent, red, board pulls and plans, can
-# carry it past), the queued step's age p90 past its bound (an empty step passes), or, while the mix
+# pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
+# step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
 # which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max, or an active item no session owns (ownerless, the
 # ownerless_running KPI, which reap flags). Exit 2 when
-# its source cannot be read. cap, age, mix and owner are each one Sentinel watch (queue-over-cap, queue-age, queue-class-starved, queue-ownerless, chain-lag,
+# its source cannot be read. age, mix, owner and chain-lag are each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, chain-lag,
 # in ~/.agent/watches), so one that stays red masks no other.
 pipeline_check() {
   local out
   case "$1" in
-    cap) out=$($BENCH_ADMISSION_CMD 2>/dev/null | jq -er 'select(.runnable | numbers)
-           | if .on and .runnable > .limit then "runnable \(.runnable) is over the cap of \(.limit)" else "" end') ;;
     age) out=$(pipeline_json "$(now)" | jq -er '.steps[] | select(.step == "queued")
            | if (.age_p90_min | type) == "number" and (.bound | type) == "number" and .age_p90_min > .bound
              then "queued age p90 \(.age_p90_min)m is past its bound of \(.bound)m" else "" end') ;;
@@ -701,26 +690,25 @@ pipeline_check() {
         | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)
            | "\(.key) p90 \(.value.p90)m over \(.value.n) handoffs"]
         | if length == 0 then "" else "chain handoff over 24h is past its bound of \($b)m: \(join(", "))" end') ;;
-    *) say "usage: fleet-bench pipeline --check cap|age|mix|held|owner|chain-lag"; return 2 ;;
+    *) say "usage: fleet-bench pipeline --check age|mix|held|owner|chain-lag"; return 2 ;;
   esac || { say "pipeline --check $1: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-# pipeline [--json | --check cap|age|mix|held|owner|chain-lag] -- pipeline_json with the admission cap and the class mix
+# pipeline [--json | --check age|mix|held|owner|chain-lag] -- pipeline_json with the class mix
 # (agent-queue mix), or a table of it with the bottleneck, the steps taking in more than they let out
-# over 24h, the drift, the doors and the out line, the cap and each class's starts against its share;
+# over 24h, the drift, the doors and the out line, and each class's starts against its share;
 # --check is pipeline_check.
 cmd_pipeline() {
-  local json adm mix
+  local json mix
   case "${1:-}" in
     ""|--json) ;;
     --check) pipeline_check "${2:-}"; return ;;
-    *) say "usage: fleet-bench pipeline [--json | --check cap|age|mix|held|owner|chain-lag]"; return 2 ;;
+    *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]"; return 2 ;;
   esac
   json=$(pipeline_json "$(now)") || return 1
-  adm=$(bench_read $BENCH_ADMISSION_CMD 2>/dev/null | jq -ce 'objects') || adm=null
   mix=$($BENCH_MIX_CMD 2>/dev/null | jq -ce 'objects') || mix=null
-  json=$(jq -c --argjson a "$adm" --argjson m "$mix" '. + {admission: $a, mix: $m}' <<<"$json")
+  json=$(jq -c --argjson m "$mix" '. + {mix: $m}' <<<"$json")
   [ "${1:-}" = --json ] && { printf '%s\n' "$json"; return 0; }
   jq -r 'def m: if . == null then "-" elif . >= 1440 then "\(. / 144 | round / 10)d" elif . >= 60 then "\(. / 6 | round / 10)h" else "\(.)m" end;
     def c: if . == null then "-" else tostring end;
@@ -744,8 +732,6 @@ cmd_pipeline() {
       else "out 24h: merged \(.merged), done \(.done), dup \(.dup), moved \(.moved), dropped \(.dropped)" end),
     (.loops | if . == null or . == {} then empty else "loops 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
     (.exits | if . == null or . == {} then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
-    (.admission | if . == null then "cap: unreadable" elif .on | not then "cap: off, \(.runnable) runnable"
-      else "cap: \(.runnable) runnable against a cap of \(.limit)\(if .runnable > .limit then ", over by \(.runnable - .limit)" else "" end)" end),
     (.mix | if . == null then "mix: unreadable"
       else "mix (\(if .on then "on" else "off" end)), started in \(.window_days)d against share: \([.classes[] | "\(.name) \(.started) (\(.pct // 0)% of \(.share)%)"] | join(", "))",
         "starved: \(if (.starved | length) > 0 then "\(.starved | join(", ")), runnable and none started in \(.starve_days)d" else "none" end)" end)' <<<"$json"

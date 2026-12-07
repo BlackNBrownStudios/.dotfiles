@@ -91,6 +91,36 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_output ''
 }
 
+@test "a project-name.sh that does not load is said on stderr, not read as a machine with no fleet (ar-7882)" {
+  unset FLEET_INVENTORY FLEET_HOSTS_JSON
+  unset -f project_repo_path
+  PROJECT_NAME_LIB="$SANDBOX/gone.sh" run --separate-stderr fleet_hosts
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"fleet-hosts: cannot load project_repo_path from $SANDBOX/gone.sh, so the fleet roster reads as empty"* ]]
+  # One that loads but defines no project_repo_path is the same fault.
+  : > "$SANDBOX/stale.sh"
+  PROJECT_NAME_LIB="$SANDBOX/stale.sh" run --separate-stderr fleet_hosts
+  assert_output ''
+  [[ "$stderr" == *"cannot load project_repo_path from $SANDBOX/stale.sh"* ]]
+  # A map that names no home-config checkout is a machine with no fleet: nothing on stderr.
+  project_repo_path() { :; }
+  unset FLEET_HOSTS_JSON
+  run --separate-stderr fleet_hosts
+  assert_success
+  assert_output ''
+  assert_equal "$stderr" ''
+}
+
+@test "sourced from a shell that is not bash, the library refuses to load and names fleet-host-run (ar-7882)" {
+  # dash on the CI runner, zsh (Claude's Bash tool here) where there is no dash.
+  local sh; for sh in dash zsh ''; do command -v "$sh" >/dev/null && break; done
+  [ -n "$sh" ] || skip "neither dash nor zsh on this runner"
+  run --separate-stderr "$sh" -c '. "$1" && echo loaded; type fleet_hosts >/dev/null 2>&1 && echo defined || echo absent' "$sh" "$FLEET_HOSTS_LIB"
+  assert_output 'absent'
+  [[ "$stderr" == *"fleet-hosts.sh: a bash library, sourced from another shell; run fleet-host-run"* ]]
+}
+
 @test "fleet_host_run quotes each argument once, keeps no stdin, and passes the command's exit back" {
   echo 3 > "$NOTES_FIXTURE/ssh.rc"
   run fleet_host_run hp-victus printf '%s\n' 'a b' "it's"

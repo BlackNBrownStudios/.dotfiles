@@ -677,6 +677,42 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
 }
 
+@test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
+  # 2026-11-29 06:55: parks moved dotfiles-agent-29, -55 and platform-agent-3 to STALLED for about an hour, so they
+  # counted in the fleet-bottleneck KPI (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
+  landed_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/demo"
+  echo wip > "$SANDBOX/wt/notes.txt"
+  git -C "$SANDBOX/wt" add notes.txt
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q -m 'more work'
+  # negative control: no ask, a commit after the merged PR left idle an hour is STALLED
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  # its own ask, parked until a later date: still its ask, and the reason says parked
+  printf 'id: Pk1\nstatus: pending\nsession: s1\nclaude_session: sid-9\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/Pk1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r .reason <<<"$output")" = "1 pending ask(s) parked for the human's later step" ]
+  [ "$(jq -r .asks <<<"$output")" = 1 ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Pk1' ]
+  [ "$(jq -r .parked_asks <<<"$output")" = 1 ]
+  # negative control: the same ask unparked is a plain pending ask
+  sed -i '/^parked_until: /d' "$ASK_ROOT/demo/Pk1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s)' ]
+  [ "$(jq -r .parked_asks <<<"$output")" = 0 ]
+  # one parked and one not: the human owes an answer now, so the reason is a plain pending one
+  printf 'id: Pk2\nstatus: pending\nsession: s1\nclaude_session: sid-9\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/Pk2.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = '2 pending ask(s)' ]
+  # answered, both: the unlanded commit is STALLED again
+  sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/demo/Pk1.md" "$ASK_ROOT/demo/Pk2.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+}
+
 @test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over leaves only a joiner its ask (ar-5878)" {
   # 2026-12-02: razer ucp-3993 joined Qk1a5F (agent-ask attach_session), which home-config-agent-2 posted and its queued
   # item held through ask:Qk1a5F=ssh+token; the ar-764 hand-over took the ask from every waiter, so it read STALLED 4.5h.
