@@ -905,14 +905,20 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty())
         .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
-    let errors: Vec<_> = k.errors.iter().cloned().chain(fc.why.clone()).collect();
+    // Only the card's own sources: a `fleet-bench models` parse error belongs to the tab.
+    let errors: Vec<_> = k
+        .card_errors
+        .iter()
+        .cloned()
+        .chain(fc.why.clone())
+        .collect();
     if !errors.is_empty() {
         c.error = Some(errors.join("; "));
     }
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
         c.level = Level::Nodata;
-    } else if !k.errors.is_empty() && c.level == Level::Ok {
+    } else if !k.card_errors.is_empty() && c.level == Level::Ok {
         c.level = Level::Warn;
     }
     c.list(

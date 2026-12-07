@@ -45,6 +45,56 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
 }
 
 #[test]
+fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
+    use std::cell::RefCell;
+    struct Spy(RefCell<Vec<String>>);
+    impl Runner for Spy {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.borrow_mut().push(argv.join(" "));
+            Err("not here".into())
+        }
+    }
+    let d = std::env::temp_dir().join(format!("hub-costs-card-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let paths = Paths {
+        calls: d.join("calls.jsonl"),
+        tokens: d.clone(),
+        dispatch_log: d.join("log.md"),
+        headroom: d.join("headroom.json"),
+        fleet_cost: d.join("fleet-cost.json"),
+        budget: d.join("budget.json"),
+        gateway: d.join("gateway.json"),
+    };
+    let spy = Spy(RefCell::default());
+    let c = read_card(&spy, &paths, NOW);
+    let ran = spy.0.borrow();
+    assert!(ran.iter().all(|a| !a.starts_with("fleet-bench")), "{ran:?}");
+    assert!(
+        c.errors.iter().all(|e| !e.starts_with("fleet-bench")),
+        "{:?}",
+        c.errors
+    );
+    // Every error the card read raised is a card error, and the files only the tab draws are not
+    // read: calls.jsonl is missing here and names nothing.
+    assert_eq!(c.errors, c.card_errors);
+    assert!(c.errors.iter().all(|e| !e.contains("calls.jsonl")));
+    // Negative control: the full read names the missing calls ledger, and fleet-bench's failure,
+    // under `errors` only.
+    let full = read(&spy, &paths, NOW);
+    assert!(full
+        .errors
+        .iter()
+        .any(|e| e.starts_with("fleet-bench models")));
+    assert!(full.errors.iter().any(|e| e.contains("calls.jsonl")));
+    assert!(full
+        .card_errors
+        .iter()
+        .all(|e| !e.starts_with("fleet-bench")));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn the_amber_sections_are_the_ones_that_need_a_look() {
     let amber_of = |c: &Costs| {
         board(
