@@ -165,10 +165,11 @@ jobs:
       # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
       # three tries of PR #4389: 7 pool shards at 1.3-2x their predicted seconds and 17 hosted at 0.6x held less
       # than the pick's 17333 s inside the cap. 32 shards put the pick's load on 25 hosted and 7 pool.
-      # unit 32 -> 40 (2026-12-07): with CI_POOL_SHARDS 24 a 205-file pick, 20024 s predicted, ran 23 of its
+      # unit 32 -> 48 (2026-12-07): with CI_POOL_SHARDS 24 a 205-file pick, 20024 s predicted, ran 23 of its
       # 32 unit shards on the pool at 399 s each, and PR #4915's two tries cut 8 and 5 of them at the cap
-      # (measured 532-692 s of bats in the cut ones that reported). 40 makes 17 of them hosted, so a pool shard holds about 270 s.
-      FAST_SHARDS: unit=40 integ=6 editors=2
+      # (measured 532-692 s of bats in the cut ones that reported). 40 still cut one pool shard (run 47930902910);
+      # replaying that run's 556-file pick at 48 puts 25 shards hosted and the heaviest pool shard at 480 measured s.
+      FAST_SHARDS: unit=48 integ=6 editors=2
       # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')) && '1' || '' }}
