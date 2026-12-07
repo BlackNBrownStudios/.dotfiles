@@ -23,7 +23,7 @@ agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
 agent-queue	store_hook	.local/src/agent-queue/lib/core.sh
-agent-queue	store_fresh	.local/src/agent-queue/lib/core.sh
+agent-queue	fresh_item	.local/src/agent-queue/lib/core.sh
 agent-queue	lock	.local/src/agent-queue/lib/item.sh
 agent-queue	lock_read	.local/src/agent-queue/lib/item.sh
 agent-queue	unlock	.local/src/agent-queue/lib/item.sh

@@ -95,7 +95,7 @@ cmd_show() {
   # 2026-12-06, ar-8035). Only a miss reads origin, so the status readers' polls stay local.
   if [ -z "$f" ]; then
     unlock_read
-    store_fresh "$slug"
+    fresh_item "$slug"
     lock_read
     f="$(find_item "$slug" any)"
   fi

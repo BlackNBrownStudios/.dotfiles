@@ -714,12 +714,12 @@ aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
 trap 'exit 1' "$AQ_TWIN_SIG"
-# A transition reads origin's copy of its item first (store_fresh). Decided on a clone a sync interval
+# A transition reads origin's copy of its item first (fresh_item). Decided on a clone a sync interval
 # behind, a start, claim or close of an item another host had already moved went to lost/ and tripped
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  claim | cancel | return | move | requeue | handoff | start | reopen) store_fresh "${2:-}" ;;
+  claim | cancel | return | move | requeue | handoff | start | reopen) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
