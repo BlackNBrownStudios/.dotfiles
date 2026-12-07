@@ -538,19 +538,43 @@ pub(crate) fn log_events(
             (e, r, on.map(|d| (d, d)))
         }
         None => {
-            let n = days.unwrap_or(1).max(1);
+            // `--days 0` or less reads nothing, as it always has.
+            let n = days.unwrap_or(1);
             let (e, r) = read_since(p, n);
-            (e, r, Some((today - chrono::Duration::days(n - 1), today)))
+            let span = (n >= 1).then(|| (today - chrono::Duration::days(n - 1), today));
+            (e, r, span)
         }
     };
     if let Some((from, to)) = span {
         let more = crate::gate::ledger_elsewhere(p, from, to);
         if !more.is_empty() {
             events.extend(more);
-            events.sort_by_cached_key(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok());
+            by_time(&mut events);
         }
     }
     (events, rejects)
+}
+
+/// Every intake record of `day` the fleet holds: this machine's, plus the rows other hosts' gates
+/// admitted ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
+pub fn fleet_day(p: &Profile, day: &str) -> Vec<Event> {
+    log_events(p, Some(day), None).0
+}
+
+/// Oldest first, stable: a stamp that does not read takes the one before it, so a malformed line
+/// stays beside its neighbours instead of jumping to the top.
+fn by_time(events: &mut Vec<Event>) {
+    let mut last = None;
+    let mut keyed: Vec<_> = std::mem::take(events)
+        .into_iter()
+        .map(|e| {
+            let at = chrono::DateTime::parse_from_rfc3339(&e.ts).ok().or(last);
+            last = at;
+            (at, e)
+        })
+        .collect();
+    keyed.sort_by_key(|(at, _)| *at);
+    events.extend(keyed.into_iter().map(|(_, e)| e));
 }
 
 /// `notes log`: the events of `day`, or of the last `days`, today when neither is given.

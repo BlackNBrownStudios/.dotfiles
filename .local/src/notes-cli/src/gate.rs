@@ -1044,6 +1044,10 @@ mod tests {
             "{texts:?}"
         );
         assert!(texts.iter().any(|t| t.contains("theirs")), "{texts:?}");
+        // `--days 0` still reads nothing, theirs included; the daily note reads the same day.
+        assert!(ingest::log_events(&p, None, Some(0)).0.is_empty());
+        let day = ingest::fleet_day(&p, &today.to_string());
+        assert!(day.iter().any(|e| e.text.contains("theirs")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

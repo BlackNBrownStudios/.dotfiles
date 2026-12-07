@@ -953,7 +953,8 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
     let today_date = Local::now().date_naive();
     let today = today_date.format("%Y-%m-%d").to_string();
     // The queue, dispatch and land steps share the record but are not intake.
-    let mut events = crate::ingest::on_day(p, &today);
+    // Other hosts' admissions too (razer-laptop runs inbox-triage), as `notes log` shows them.
+    let mut events = crate::ingest::fleet_day(p, &today);
     events.retain(crate::ingest::Event::is_intake);
     let sheets = inbox_sheets(dirs);
     let links: InboxLinks = sheets

@@ -377,7 +377,9 @@ enum Cmd {
         #[arg(long, requires = "projects")]
         untyped: bool,
     },
-    /// What was written to which row, and by whom: today, or `--day` / `--days`
+    /// What was written to which row, and by whom: today, or `--day` / `--days`. This machine's
+    /// record plus the agent rows other hosts' gates admitted, from the synced intake ledger, which
+    /// keeps about a week: an older day shows this machine's rows only
     Log {
         /// One day, `YYYY-MM-DD`
         #[arg(long, conflicts_with = "days")]
