@@ -661,7 +661,46 @@ pipeline_json() {
             else "age p90 \(.measure | mdur)\($of)" end) as $m
          | (.held // (.why | map(select(.reason != "runnable")) | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step: .id, verdict, score, text: "\(.id), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
-       steps: $rows, stages: $stages}'
+       steps: $rows, stages: $stages}' | pipeline_gates "$t"
+}
+
+# pipeline_gates <now> < snapshot -> the snapshot with two counts on its stages, both read from the store that owns
+# them. The dispatch stage gets `gates`, the work dispatch passed over, by gate. A row's or item's wait at a gate
+# runs from its dispatch `skipped` event (`--why "gate=<id>..."`, written when the gate changes) to its next
+# `skipped` at another gate or its next move, any action in PIPELINE_GATE_ENDS. An item's events
+# join its row's through the event that names both (item-added, promoted). Each gate gets
+# {gate, held, oldest_min, ended_24h, wait_p50_min, wait_p90_min}: held counts the waits still open, oldest_min is
+# the longest of those, and the percentiles cover the waits that ended in the last 24h. The list is sorted by held,
+# then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read. The intake
+# stage gets `cap_today`, today's local counts from `notes ingest cap` (BENCH_INTAKE_CMD, the reader the cap KPIs
+# use): {date, admitted, refused, rows: [{project, admitted, refused}]}, most refused first; null when unreadable.
+# Why: plan i-want-the-cleaneast-flickering-wave P4, which moves the cap counts from Settings to the Flow tab.
+# The actions that end a wait at a dispatch gate: a start, a promotion, or the row or item leaving the queue.
+# A note on the row (item-set, tagged, edited) is not a move, so it leaves the wait open.
+PIPELINE_GATE_ENDS="skipped|started|running|item-added|item-claimed|promoted|item-moved|item-cancelled|requeued|unstarted|dropped|done|dup|merged|reaped|settled|rehomed"
+pipeline_gates() {
+  local t=$1 snap gates=null cap=null day
+  snap=$(cat) || return 1
+  day=$(date -d "@$t" +%F)
+  [ -r "$BENCH_INGEST" ] && gates=$({ grep -hE "\"action\":\"($PIPELINE_GATE_ENDS)\"" "$BENCH_INGEST" || :; } \
+    | jq -nRc --argjson t "$t" "$JQ_LIB"'
+      [inputs | fromjson? | objects] | map(select((.id or .item) and (.action != "skipped" or .stage == "dispatch")) | . + {e: (.ts | epoch)} | select(.e != null and .e <= $t)) | sort_by(.e) as $ev
+      | ([$ev[] | select(.id and .item) | {key: .item, value: .id}] | from_entries) as $row
+      | [$ev | group_by(.id // $row[.item // ""] // .item)[]
+         | reduce .[] as $x ({open: null, spans: []};
+             (if $x.action == "skipped" then ($x.why // "" | capture("^gate=(?<g>[^ ]+)").g? // "unrecorded") else null end) as $g
+             | if $g != null and .open.gate == $g then .
+               else (if .open then .spans += [.open + {end: $x.e}] else . end) | .open = (if $g then {gate: $g, since: $x.e} else null end) end)
+         | .spans + (if .open then [.open] else [] end) | .[]]
+      | group_by(.gate) | map([.[0].gate, map(select(.end == null) | ($t - .since) / 60 | floor),
+          map(select(.end != null and .end > $t - 86400) | (.end - .since) / 60 | floor)] as [$g, $open, $w]
+        | {gate: $g, held: ($open | length), oldest_min: ($open | max), ended_24h: ($w | length),
+           wait_p50_min: ($w | pct(0.5)), wait_p90_min: ($w | pct(0.9))})
+      | map(select(.held > 0 or .ended_24h > 0)) | sort_by(-.held, -.ended_24h, .gate)') || gates=null
+  cap=$($BENCH_INTAKE_CMD 2>/dev/null | jq -sce --arg d "$day" '[.[] | objects | select(.date == $d) | {project, admitted, refused}]
+    | sort_by(-.refused, .project) | {date: $d, admitted: (map(.admitted) | add // 0), refused: (map(.refused) | add // 0), rows: .}') || cap=null
+  jq -c --argjson g "$gates" --argjson c "$cap" \
+    '.stages |= map(if .stage == "dispatch" then . + {gates: $g} elif .stage == "intake" then . + {cap_today: $c} else . end)' <<<"$snap"
 }
 
 # pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
@@ -732,6 +771,8 @@ cmd_pipeline() {
       else "out 24h: merged \(.merged), done \(.done), dup \(.dup), moved \(.moved), dropped \(.dropped)" end),
     (.loops | if . == null or . == {} then empty else "loops 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
     (.exits | if . == null or . == {} then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
+    (.stages[]? | select(.stage == "dispatch") | .gates | if . == null then "dispatch gates: the chain event log is unreadable" elif length == 0 then empty
+      else "dispatch gates: \(map("\(.gate) \(.held) held\(if .held > 0 then " oldest \(.oldest_min | m)" else "" end)\(if .ended_24h > 0 then ", \(.ended_24h) waits ended 24h p50 \(.wait_p50_min | m) p90 \(.wait_p90_min | m)" else "" end)") | join("; "))" end),
     (.mix | if . == null then "mix: unreadable"
       else "mix (\(if .on then "on" else "off" end)), started in \(.window_days)d against share: \([.classes[] | "\(.name) \(.started) (\(.pct // 0)% of \(.share)%)"] | join(", "))",
         "starved: \(if (.starved | length) > 0 then "\(.starved | join(", ")), runnable and none started in \(.starve_days)d" else "none" end)" end)' <<<"$json"
