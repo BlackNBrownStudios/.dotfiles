@@ -132,14 +132,21 @@ fn has_phrase(words: &[&str], phrase: &str) -> bool {
     })
 }
 
-/// Why `words` name a security fault or broken behaviour, which needs no number, or `None`.
+/// Why `words` name a security fault or broken behaviour, which needs no number, or `None`. A row
+/// typed as new work (`feat`, `chore`, `docs`, `style`) names no fault: `feat(sessions): a watch for
+/// stuck panes` is a feature, and the intake gate admits what this returns.
 fn fault_now(words: &[&str]) -> Option<&'static str> {
+    if words
+        .first()
+        .is_some_and(|w| ["feat", "chore", "docs", "style"].contains(w))
+    {
+        return None;
+    }
     let any = |list: &[&str]| list.iter().any(|p| has_phrase(words, p));
-    let stem = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
-    if any(&VULN) || (any(&SECRET) && stem(&EXPOSED)) {
+    if any(&VULN) || (any(&SECRET) && any(&EXPOSED)) {
         return Some("fixes a security fault");
     }
-    if any(&BROKEN) || stem(&BROKEN_STEMS) {
+    if any(&BROKEN) {
         return Some("fixes broken behaviour");
     }
     None
@@ -147,7 +154,8 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
 
 // A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
 // logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
-// next to the way it got out, so `a token count chip` stays a nicety.
+// next to the way it got out, so `a token count chip` stays a nicety. Every list is whole words
+// (a plural counts as the word), so `broker` and `printer` are no fault.
 const SECRET: [&str; 8] = [
     "token",
     "bearer",
@@ -158,23 +166,30 @@ const SECRET: [&str; 8] = [
     "private key",
     "session cookie",
 ];
-const EXPOSED: [&str; 11] = [
+const EXPOSED: [&str; 17] = [
     "leak",
-    "expos",
+    "leaked",
+    "leaking",
+    "exposed",
+    "exposure",
     "logged",
     "logging",
-    "logs",
+    "log",
     "plaintext",
-    "unredact",
-    "unencrypt",
+    "unredacted",
+    "unencrypted",
+    "hardcoded",
     "committed",
     "print",
+    "printed",
+    "printing",
     "served",
 ];
-const VULN: [&str; 10] = [
+const VULN: [&str; 12] = [
     "auth bypass",
     "bypasses auth",
     "authentication bypass",
+    "unauthenticated",
     "sql injection",
     "command injection",
     "xss",
@@ -182,15 +197,32 @@ const VULN: [&str; 10] = [
     "ssrf",
     "path traversal",
     "privilege escalation",
+    "cve",
 ];
 // Behaviour broken now, said as such. `breaks`, `logs twice` and `restarts` are left out: the
 // intake gate's negative controls are rows like those that block nobody.
-const BROKEN: [&str; 14] = [
-    "fails",
+const BROKEN: [&str; 31] = [
+    "fail",
     "failed",
     "failing",
-    "hangs",
+    "failure",
+    "hang",
+    "hung",
     "stuck",
+    "broke",
+    "broken",
+    "crash",
+    "crashes",
+    "crashed",
+    "crashing",
+    "panic",
+    "panicked",
+    "exception",
+    "corrupt",
+    "corrupted",
+    "corruption",
+    "deadlock",
+    "deadlocked",
     "regressed",
     "unusable",
     "data loss",
@@ -198,10 +230,10 @@ const BROKEN: [&str; 14] = [
     "does not work",
     "doesn t work",
     "not working",
+    "isn t working",
     "no longer works",
     "is down",
 ];
-const BROKEN_STEMS: [&str; 5] = ["broke", "crash", "panic", "corrupt", "deadlock"];
 
 /// Append `- <text>` to `file` in `dir`, the header first when the file is new. `Ok(false)`
 /// when the line is already there, so a retried write adds nothing. Any `file` but
@@ -447,6 +479,11 @@ mod tests {
             ("the export crashes on an empty board", "broken"),
             ("saving a note fails and loses data", "broken"),
             ("the hub is down after a reload", "broken"),
+            ("login failure on mobile Safari", "broken"),
+            (
+                "fix(hub): the session cookie is hardcoded in the page",
+                "security",
+            ),
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -474,6 +511,10 @@ mod tests {
             "a show password toggle on the login form",
             "the menu logs twice",
             "a reaped item restarts",
+            "add a message broker adapter",
+            "a token printer preview",
+            "feat(sessions): a watch for stuck panes",
+            "error message wording",
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -481,7 +522,7 @@ mod tests {
                 "{text}"
             );
         }
-        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 11);
+        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 15);
         let _ = fs::remove_dir_all(&root);
     }
 
