@@ -446,6 +446,12 @@ const stackPage = (rp) => {
   return { ...stackAll, ...skills, flows: paged(stackAll.flows, "flows"), agents: paged(stackAll.agents, "agents"), hooks: paged(stackAll.hooks, "hooks"), rules: paged(stackAll.rules, "rules", rp) };
 };
 const stack = stackPage(1);
+// What /api/stack/flow answers for each flow (agent-web src/stack.rs `flow`): the doc section
+// without its own heading (hub_core::stack::flow_section), long enough to need the reading width.
+const FLOW_DOC = `${TEXT[0]}\n\n### Changing it\n\n${TEXT[1]}\n\n| Step | Owner |\n| --- | --- |\n| ${SLUGS[0]} | \`${SLUGS[1]}\` |\n\n\`\`\`sh\n${SLUGS.join(" ")}\n\`\`\``;
+const STACK_FLOWS = Object.fromEntries(stackAll.flows.rows.map((f) => [`/api/stack/flow?name=${encodeURIComponent(f.flow)}`, { flow: f.flow, text: FLOW_DOC, picture: false }]));
+// The first flow row, which a check opens.
+export const STACK_FLOW = stackAll.flows.rows[0];
 // The rules the fixture holds, so a check can name the row a page starts on.
 export const STACK_RULE_ROWS = stackAll.rules.rows;
 
@@ -735,5 +741,6 @@ export const FIXTURES = {
   "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
+  ...STACK_FLOWS,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };

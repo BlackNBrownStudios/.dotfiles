@@ -120,11 +120,20 @@ function flowRow(r) {
     `${stackCell((r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none", r.checked?.length ? "muted" : "warn")}${stackCell(r.state, levelClass(r.level))}</tr>`;
   return open ? row + flowDetail(r) : row;
 }
+// An opened flow: the head reads the row the table shows (name, state, question, then the
+// name/value facts); the doc section below keeps its own subheadings but not the doc's heading
+// for the flow, which hub_core::stack::flow_section drops. A broken flow's `why` lines are error panels.
+function flowHead(r) {
+  const checked = (r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none";
+  return `<div class="fhead"><div class="ftitle">${secHead("", r.flow, null, r.level, "h3")}${statePill(r.state, r.level)}</div>` +
+    (r.question ? `<div class="muted fq">${esc(r.question)}</div>` : "") +
+    facts([["Defined in", (r.source || "").replace(/^~\//, "")], ["Checked by", checked], ["Picture", (r.picture || "").split("/").pop()]]) + `</div>`;
+}
 function flowDetail(r) {
-  const d = flowDocs[r.flow], why = (r.why || []).map((w) => `<div class="bad">${esc(w)}</div>`).join("");
+  const d = flowDocs[r.flow], why = (r.why || []).map((w) => errPanel(w)).join("");
   const body = !d ? `<div class="muted">Reading ${esc(r.source)}...</div>` : d.err ? `<div class="panel down">${esc(d.err)}</div>`
     : `<div class="md">${md(d.text)}</div>${d.picture ? `<img class="flowpic" alt="${esc(r.flow)}" src="/api/stack/flow.svg?name=${encodeURIComponent(r.flow)}">` : ""}`;
-  return `<tr class="wdet"><td colspan="${Object.keys(FLOW_COLS).length}"><div class="sdet">${why}${body}</div></td></tr>`;
+  return `<tr class="wdet"><td colspan="${Object.keys(FLOW_COLS).length}"><div class="sdet">${flowHead(r)}${why}${body}</div></td></tr>`;
 }
 async function flowLoad(name) {
   try { flowDocs[name] = await api(`/api/stack/flow?name=${encodeURIComponent(name)}`); }

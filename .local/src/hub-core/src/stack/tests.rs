@@ -192,12 +192,13 @@ fn flows_are_the_architecture_table_each_checked_against_its_paths() {
     );
     assert_eq!(
             flow_section(close).unwrap(),
-            "## Close verdict\n\nOne chain.\n\n```sh\n# not a heading\n```\n\n### Changing it\n\nRun the diff.",
-            "a fenced # and a deeper heading stay in, the image line goes, the next ## ends it"
+            "One chain.\n\n```sh\n# not a heading\n```\n\n### Changing it\n\nRun the diff.",
+            "the section's own heading is dropped (the page head names the flow); a fenced # and a deeper heading stay in, the image line goes, the next ## ends it"
         );
     assert_eq!(
         flow_section(&s.flows[1]).unwrap(),
-        "## The chain: `a` -> b\n\nA then B."
+        "A then B.",
+        "a doc heading with code in it is dropped too"
     );
     assert_eq!(
         close.val("source"),
