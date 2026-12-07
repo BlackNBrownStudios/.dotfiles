@@ -202,7 +202,7 @@ async function load() {
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
   try { page = await api(`/api/transcript?t=${encodeURIComponent(a.target)}`); }
-  catch (e) { if (still()) $("scroll").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
   if (!still()) return;
   st.start = page.start; st.end = page.end;
   convoReset();
@@ -737,9 +737,11 @@ function connect() {
   // again, as after a drop, rather than throw and miss it without a word.
   es.onmessage = (m) => {
     let ev;
-    try { ev = JSON.parse(m.data); } catch (e) { conn.lost = e.message; catchUp(dispatch({ kind: "resync" })); return; }
+    try { ev = JSON.parse(m.data); } catch (e) { ev = { lost: e.message }; }
     if (ev.kind === "live") { showLive(ev); return; }
     if (document.hidden) { behind = true; return; }
+    // A frame that did not parse: say so, and read everything again in place of what it carried.
+    if (ev.lost) { conn.lost = ev.lost; catchUp(dispatch({ kind: "resync" })); return; }
     dispatch(ev);
   };
 }

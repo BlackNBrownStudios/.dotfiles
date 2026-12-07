@@ -98,6 +98,20 @@ test("a frame that is not JSON throws nothing: the line says an update was not r
   assert.equal(pill.hidden, true, "caught up, nothing left to say");
 });
 
+test("a bad frame in a hidden tab only marks it behind, like a good one; it catches up when it comes back", async () => {
+  const es = streams.at(-1);
+  doc.hidden = true;
+  agentsRead = null;
+  es.onmessage({ data: "{not json" });
+  assert.equal(pill.hidden, true, "nothing said to a tab nobody looks at");
+  assert.equal(agentsRead, null, "and nothing read");
+  doc.hidden = false;
+  heard.visibilitychange.forEach((f) => f());
+  assert.equal(pill.innerHTML, "catching up");
+  await land();
+  assert.equal(pill.hidden, true);
+});
+
 test("paths the server cannot watch still say so, below a drop", async () => {
   const es = streams.at(-1);
   es.onmessage({ data: JSON.stringify({ kind: "live", off: ["/a"] }) });

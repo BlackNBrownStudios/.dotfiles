@@ -408,6 +408,23 @@ const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", que
 const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: "queued", done: "0/1" });
 const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS, ...o });
 
+test("a failed re-read of the sprints keeps the windows and says above them that they were not read", async () => {
+  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], { last: [] }) };
+  vm.runInContext(`sprst.data = null; st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
+  await settle(); await settle();
+  ctx.answers["/api/sprints"] = "notes down";
+  vm.runInContext("refreshSprints();", ctx);
+  await settle(); await settle();
+  const html = box("p-sprints").innerHTML;
+  assert.match(html, /^<div class="kb-card err">Not read again, showing the last read: Could not read sprints \(HTTP 502\): notes down/);
+  assert.match(html, /v0\.3\.0/, "the windows last read stay");
+  // NEGATIVE CONTROL: a good read takes the line off.
+  ctx.answers["/api/sprints"] = sprAnswer([sprRow({})], { last: [] });
+  vm.runInContext("refreshSprints();", ctx);
+  await settle(); await settle();
+  assert.doesNotMatch(box("p-sprints").innerHTML, /Not read again/);
+});
+
 test("Board shows rows only: the windows are the Sprints tab's", async () => {
   await onBoard("q=water");
   vm.runInContext(`bst.feed = { ...bst.feed, sprints: ${JSON.stringify(sprAnswer([sprRow({})]))} }; bst.render();`, ctx);

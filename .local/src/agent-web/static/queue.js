@@ -407,15 +407,15 @@ function qFields() {
   const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
   return `<label>Task<textarea id="q-task" placeholder="The whole task, as you would type it to a session (Ctrl+Enter adds it)" autofocus>${esc(d.task)}</textarea></label>` +
     `<div class="kb-dlg-row">` +
-    `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select>${qProjectsErr()}</label>` +
+    `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select></label>` +
     `<label>Start<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select></label>` +
-    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
+    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` + qProjectsErr() +
     `<label>Tags<input id="q-tags" placeholder="ui, at:02:30" value="${esc(d.tags)}" autocomplete="off"></label>` +
     `<label>After<input id="q-after" placeholder="ar-7149, fix-x" value="${esc(d.after)}" autocomplete="off"></label>` +
     `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time. After holds it until each named item or row closed ok. A row already on the board is queued with its Start, not here.</div>`;
 }
 
-// The projects' failed read, in the dialog under their select; the next show of Flow reads again.
+// The projects' failed read, in the dialog under the row that holds their select; the next show of Flow reads again.
 const qProjectsErr = () => (qst.projectsErr ? errPanel(`Projects ${NOT_READ}: ${qst.projectsErr}`) : "");
 
 // Mount the dialog once, and draw its fields again when the project list changes, never while it

@@ -20,14 +20,17 @@ const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, b
 // capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can disagree. A failed
 // read (a restart, a 401 before sign-in) says so on every bar with a Retry (abErr), and is read
 // again by the next bar drawn, so bars come back with the page's next refresh. The promise never
-// throws: it gives the rows, or null with the reason in AB.err.
+// throws: it gives the rows, or null with the reason in AB.err. The bars redraw off a branch of it,
+// so a throw in a redraw is its own error in the console, never this promise's.
 function abLoad() {
   if (AB.rows) return Promise.resolve(AB.rows);
-  AB.read ||= api("/api/action").then((r) => {
+  if (AB.read) return AB.read;
+  AB.read = api("/api/action").then((r) => {
     if (!Array.isArray(r)) throw new Error("the answer is not a list of rows");
     AB.rows = r; AB.err = null;
   }).catch((e) => { AB.err = e.message; })
-    .then(() => { AB.read = null; abRedrawAll(); return AB.rows; });
+    .then(() => { AB.read = null; return AB.rows; });
+  AB.read.then(abRedrawAll);
   return AB.read;
 }
 abLoad();

@@ -92,9 +92,10 @@ const chTable = (rows) => `<div class="kb-scroll">${tblTable(CH_HEAD, rows.map(c
 function appPage(d) {
   const name = relApp(), view = st.views.releases;
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
-  const down = (d ? stalePanel(relst.err) : errPanels([relst.err])) + errPanels(d?.errors);
-  // A read asked for another app (or none) is still the old page's: wait for this one's.
-  if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">reading...</div>`;
+  // A read asked for another app (or none) is still the old page's: wait for this one's, or say why
+  // it failed. Only this app's own read is "the last read" a failure keeps.
+  if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>` + (relst.err ? errPanels([relst.err]) : `<div class="empty">reading...</div>`);
+  const down = stalePanel(relst.err) + errPanels(d.errors);
   const a = d.app;
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
@@ -529,9 +530,10 @@ function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
   const back = p?.app_href ? `<a class="btn sm" href="${esc(p.app_href)}">${esc(app)}</a>` : "";
   const head = (inner) => `<div class="bhead"><span>Releases / ${esc(app)} / ${inner}</span>${back}</div>`;
-  const down = (p ? stalePanel(rlst.err) : errPanels([rlst.err])) + errPanels(d?.errors);
-  // The server echoes the version it was asked for, so an answer for another page is never drawn.
-  if (!p || d.asked !== ver) return head(esc(ver)) + down + (rlst.err ? "" : `<div class="empty">reading...</div>`);
+  // The server echoes the version it was asked for, so an answer for another page is never drawn,
+  // nor kept as this page's last read.
+  if (!p || d.asked !== ver) return head(esc(ver)) + (rlst.err ? errPanels([rlst.err]) : `<div class="empty">reading...</div>`);
+  const down = stalePanel(rlst.err) + errPanels(d.errors);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
   const up = p.version_href ? `<div class="cline"><a href="${esc(p.version_href)}">every app's cut of ${esc(p.version)}, and its rows</a></div>` : "";
   return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p);

@@ -79,11 +79,12 @@ const refreshSprints = coalesce(async () => {
       sprst.data = got; sprst.scope = scope; sprst.err = null;
       if (!scope) pCountSet("sprints", got.rows.length);
     }
-  } catch (e) { if (scope === sprScope()) { sprst.err = e.message; sprst.data = null; } }
+  } catch (e) { if (scope === sprScope()) sprst.err = e.message; }
   if (st.tab === "projects") renderProjects();
 });
 
-// What the pane draws is the read for its own scope; another's is stale and waits for the next.
+// What the pane draws is the read for its own scope; another's is stale and waits for the next. A
+// failed re-read keeps this scope's last read, and the pane says so above it (stalePanel).
 const sprData = () => (sprst.data && sprst.scope === sprScope() ? sprst.data : null);
 
 // By area across sprints reads every window, so it is its own read (/api/sprints/across) and the

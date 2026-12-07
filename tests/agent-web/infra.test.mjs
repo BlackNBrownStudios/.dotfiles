@@ -126,7 +126,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   Object.assign(ist, { open: {} });
   const h = section(ci);
   assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
-  assert.match(h, /<div class="kb-card err">HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
+  assert.match(h, /<div class="pr"><span class="chip sm" style="--c:var\(--b-needs\)">RED<\/span><span class="pt">HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
   assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
@@ -137,7 +137,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
   Object.assign(ist, { open: {} });
   const job = { pool: "personal", hosted: true, needs: ["ubuntu-24.04"], missing: [], stuck: false };
   const h = section({ ...ci, red: [], queue: [queued(job)] });
-  assert.ok(!h.includes('class="kb-card err"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /<td class="wrap">GitHub<\/td>/);
   assert.ok(!h.includes(">nobody<"));
   // Negative control: the same kind and labels off GitHub's runners is nobody's.
@@ -148,7 +148,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
 test("CI runners: a queued job some host can take names it, and is not red", () => {
   Object.assign(ist, { open: {} });
   const h = section({ ...ci, red: [], queue: [queued({ can: [{ host: "razer", state: "idle" }], missing: [], stuck: false })] });
-  assert.ok(!h.includes('class="kb-card err"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /razer <span class="muted">idle<\/span>/);
 });
 

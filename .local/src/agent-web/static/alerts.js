@@ -66,12 +66,12 @@ const HEALTH_WORD = { bad: "RED", warn: "WARN", ok: "OK", neutral: NO_DATA.toUpp
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
-// The inner tabs, the tab's level, then each source it could not read. When it was read is a fact
-// in Health's box.
+// The inner tabs, the tab's level, then each source it could not read, the action table included
+// (every Recheck, Resolve and Flush button needs it). When it was read is a fact in Health's box.
 function alertsHead(d) {
   const tone = d.tone || "neutral";
   let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_SAYS[tone]), tone);
-  html += errPanels(d.errors);
+  html += abErr() + errPanels(d.errors);
   const chips = d.health || [];
   const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
@@ -258,7 +258,7 @@ function alWatchForm(name) {
 
 // Sentinel as a whole, over the Watches table.
 function alertsSentinel() {
-  if (!abRow("sentinel-run")) return abErr();
+  if (!abRow("sentinel-run")) return "";
   return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
     alActMsg("recheck", "") + alActMsg("sentinel-run", "") +
     `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel. Quarantine is on Settings, beside each watch's pause.</div></div>`;

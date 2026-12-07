@@ -433,7 +433,7 @@ function pSprint(c, pg) {
   const open = d.rows.filter((r) => !r.queued), queued = d.rows.filter((r) => r.queued);
   const none = (what) => `<div class="kb-card muted">${what}</div>`;
   const past = pg ? pg.sprint_past : null;
-  return secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
+  return stalePanel(sprst.err) + secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
     secHead("p-sprint-queued", "Queued", queued.length) + (queued.length ? sprTable(d, queued) : none("No window is queued.")) +
     secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`) +
     secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(sprAcrossData());
@@ -646,7 +646,7 @@ function renderProjects() {
   if (!pst.open) {
     const top = pOn = pTab();
     if (top === "all") renderBoard();
-    if (top === "sprints") paint($("p-sprints"), sprData() ? sprAll(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
+    if (top === "sprints") paint($("p-sprints"), sprData() ? stalePanel(sprst.err) + sprAll(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
     else if (top === "coverage") covst.render();
     else if (top === "ladder") { ladst.render(); reqst.render(); }

@@ -250,8 +250,10 @@ function runnersSection(ci) {
   // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
   const g = ci.glance, head = g ? `<div class="cline">${esc(g.head)}</div>` : "";
   let html = secHead("ci", "Runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
-  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces.
-  return html + errPanels(ci.red) + INFRA_T.runners.html();
+  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
+  // is a live fault, a RED row, never the look of a failed read.
+  if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">RED</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
+  return html + INFRA_T.runners.html();
 }
 // A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the
 // jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when no filter hides a group.

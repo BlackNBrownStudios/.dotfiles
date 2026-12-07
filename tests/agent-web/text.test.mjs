@@ -22,6 +22,8 @@ const SHAPES = {
   err: [/class=["'][^"']*\berr\b/g, "errPanel"],
   // The old error block: a panel with the down border, one per tab (ui.md rule 16, finding 21).
   down: [/\bpanel down\b/g, "errPanel (readPanel before a first read, stalePanel over a kept one)"],
+  // A list of errors mapped by hand, which drifted to a card-less look in triage.js: errPanels.
+  errlist: [/\.map\(\(?\w+\)?\s*=>\s*errPanel\(/g, "errPanels"],
   fold: [/<details[\s>]/g, "fold"],
 };
 
@@ -52,11 +54,11 @@ test("agent-web's scripts hold no hand-built list, error block or fold", () => {
   assert.deepEqual(verdict(files()), []);
 });
 
-test("negative control: a list, an error block, a down panel and a fold added to a script are refused", () => {
+test("negative control: a list, an error block, a down panel, a hand-mapped error list and a fold added to a script are refused", () => {
   const real = files();
-  const edited = { ...real, "queue.js": real["queue.js"] + '\nconst x = `<ul><li>${a}</li></ul><div class="err">${e}</div><details><summary>s</summary></details><div class="panel down">${e}</div>`;\n' };
+  const edited = { ...real, "queue.js": real["queue.js"] + '\nconst x = `<ul><li>${a}</li></ul><div class="err">${e}</div><details><summary>s</summary></details><div class="panel down">${e}</div>${errs.map((e) => errPanel(e)).join("")}`;\n' };
   const bad = verdict(edited);
-  assert.equal(bad.length, 4, bad.join("\n"));
+  assert.equal(bad.length, 5, bad.join("\n"));
   assert.ok(bad.every((b) => b.startsWith("queue.js")));
 });
 

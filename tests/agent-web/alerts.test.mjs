@@ -421,3 +421,17 @@ test("Resolve with no PR typed neither asks nor posts: it says what to give and 
   assert.deepEqual(posted, [["/api/action/resolve", { target: "disk", pr: "o/r#7", confirm: true }]]);
   run("AB.rows = null; alAct.open = ''; alAct.pr = ''");
 });
+
+test("a failed read of the action table says so once in the head, where every button needs it; a good read takes it off", () => {
+  const mine = [alert("playground-nightly")];
+  run("AB.rows = null; AB.err = 'Could not read action (HTTP 502): gone'");
+  const h = show(data({ firing: mine, rows: mine }));
+  assert.equal((h.match(/Actions not read: Could not read action \(HTTP 502\): gone/g) || []).length, 1, "said once, never per row");
+  assert.match(h.slice(0, h.indexOf('<div id="al-stale">')), /Actions not read/, "in the head, seen on every inner tab, not only over Watches");
+  assert.doesNotMatch(h, /data-act="recheck"/, "no button without its row");
+  // NEGATIVE CONTROL: with the rows read, nothing is said.
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("AB.rows = actionRowsSet; AB.err = null");
+  assert.doesNotMatch(show(data({ firing: mine, rows: mine })), /Actions not read/);
+  run("AB.rows = null");
+});
