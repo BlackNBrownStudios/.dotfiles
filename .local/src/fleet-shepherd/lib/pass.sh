@@ -599,27 +599,6 @@ cmd_run() {
   [ -z "$sv" ]
 }
 
-# open: the pane of the pass running now, wherever it is; with none, the pass window, else the
-# pass session. It never starts or resumes a session: a key that did made a second shepherd on
-# 2026-11-05.
-cmd_open() {
-  local id="" pane="" place t
-  { read -r id _ _ pane; } 2>/dev/null < "$PASS" || true
-  if [ -n "$id" ] && place="$(pass_place "$id" "$pane")"; then
-    t="$(cut -f2,3 --output-delimiter=: <<<"$place")"
-  else
-    tmux -L "$SERVER" has-session -t "=$SESSION" 2>/dev/null || die "no pass running (fleet-shepherd passes)"
-    t="$SESSION:"
-    ! tmux -L "$SERVER" list-windows -t "=$SESSION" -F '#{window_name}' 2>/dev/null | grep -qxF "$WINDOW" ||
-      t="$SESSION:$WINDOW"
-  fi
-  if [ -n "${TMUX:-}" ] && command -v agent-panel >/dev/null 2>&1; then
-    agent-panel jump "$SERVER/$t"
-  else
-    exec tmux -L "$SERVER" attach -t "=$t"
-  fi
-}
-
 # passes [n]: the pass running now, then the last n scored, newest first.
 cmd_passes() {
   local id start n

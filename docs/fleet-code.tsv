@@ -1290,7 +1290,6 @@ fleet-shepherd	hand_due	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	run_locked	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	close_early	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_run	.local/src/fleet-shepherd/lib/pass.sh
-fleet-shepherd	cmd_open	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_passes	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	lines	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	shepherd_stats	.local/src/fleet-shepherd/lib/pass.sh
