@@ -309,7 +309,7 @@ JQ_EVAL="$JQ_EPOCH"'
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
    # dispatch skip that moves its row to the sheet of a person corrects the lane the writer chose, not the filing; the skip itself
    # is a call of the dispatch lane, scored by its false defers (ar-5230: 52 of 90 inbox-triage misses in a week).
-   # Only the triager files session lines; skip_move reads the why skip_exits writes on an unfile (fleet-dispatch verdicts.sh exit_why), and "never starts it" on older drops.
+   # Only the triager files session lines; skip_move reads the why the retired fleet-dispatch skip exits wrote on an unfile ("dispatch skipped it"), and "never starts it" on older drops; route_rows drops no row, so the ledger holds only past ones.
    | def session_line: (.text // "") | test("(^|\\s)#agent(\\s|$)") and test("(^|\\s)#from/\\S");
    def skip_move: .action == "dropped" and (.by // "") == "fleet-dispatch" and ((.why // "") | test("dispatch (skipped|never starts) it"));
    def untouched($src): . as $f | ($src == "triage-untouched" and ($f | session_line)) as $sl

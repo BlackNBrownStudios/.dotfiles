@@ -22,53 +22,51 @@ cap_fixture() {
   skipv gc-2 needs-person
   SKIPV_AO=true skipv gc-3 needs-person
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  stub agentctl 'exit 0'
+  kpi_bar 0
 }
 
-@test "skip_exits: a needs-person skip naming no capability takes the inbox exit; one naming physical takes the sheet" {
+# moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route_rows takes it), `-` for none
+moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.project == "game") | "\(.key) \(.move // "-")"' | sort; }
+
+@test "row-state: a needs-person skip naming no capability is shaped; one naming physical goes to the sheet" {
   cap_fixture
-  run skip_exits --dry-run
-  assert_success
-  assert_output 'inbox	game	gc-1	needs-person
-sheet	game	gc-2	needs-person
-inbox	game	gc-3	needs-person
-exits: inbox 2 sheet 1'
-  # negative control: the same verdict with its key removed is agent work, so it goes to the Inbox
+  run moves
+  assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
+  # negative control: the same verdict with its key removed is agent work, so it is shaped
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run skip_exits --dry-run
-  assert_line 'inbox	game	gc-2	needs-person'
-  # a verdict recorded before the field existed (no capability key) goes to the Inbox, so the planner reads it again (ar-7699)
+  run moves
+  assert_line 'gc-2 shape'
+  # a verdict recorded before the field existed (no capability key) is shaped too, never the sheet (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run skip_exits --dry-run
-  assert_line 'inbox	game	gc-2	needs-person'
+  run moves
+  assert_line 'gc-2 shape'
   # the row itself moves to the human lane, id kept, saying which step is the person's (ar-7495): no copy, no drop
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  skip_exits
+  run cmd_route
+  assert_success
   grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
   # its #worker/ tag comes off on the human lane, after the move, so a refused move leaves the agent row as it was
   run grep -nE 'ptask game (lane human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
   [[ ${lines[0]} == *'lane human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
   grep -q 'id:gc-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gc-2 not on the human lane"
-  run grep -E 'ptask game (add|--agent drop)' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask game (add|--agent drop|--agent unfile)' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
-@test "skip_exits: a needs-person skip naming a decision class takes the sheet like an act key, and no skip posts an ask (2026-12-06)" {
+@test "row-state: a needs-person skip naming a decision class goes to the sheet like an act key, and route posts no ask (2026-12-06)" {
   cap_fixture
   row game agent gc-4 "- [ ] check(game): run it gc-4 #low $T <!-- id:gc-4 -->"; board_row game agent gc-4 '[]' '[]'
   SKIPV_CAP=taste skipv gc-1 needs-person 'how the menu should feel'
   SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
-  run skip_exits --dry-run
-  assert_success
-  assert_output 'sheet	game	gc-1	needs-person
-sheet	game	gc-2	needs-person
-inbox	game	gc-3	needs-person
-sheet	game	gc-4	needs-person
-exits: inbox 1 sheet 3'
+  run moves
+  assert_output $'gc-1 sheet\ngc-2 sheet\ngc-3 shape\ngc-4 sheet'
   : > "$NOTES_FIXTURE/calls.log"
-  skip_exits
+  run cmd_route
+  assert_success
   run grep '^agent-ask' "$NOTES_FIXTURE/calls.log"
   assert_failure
   grep -qF 'ptask game lane human --detail capability: taste gc-1' "$NOTES_FIXTURE/calls.log" ||
@@ -176,7 +174,7 @@ approved_fixture() {
   grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a taste skip with an answered ask was not moved: $output"
 }
 
-@test "skip_exits: a release is no person's act (ar-7792): no shipped rule or key names one; a money skip naming pay and a compliance skip still take the sheet" {
+@test "row-state: a release is no person's act (ar-7792): no shipped rule or key names one; a money skip naming pay and a compliance skip still go to the sheet" {
   # the shipped policy and capabilities.md: CD ships a release, so neither has a release rule or key
   run judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md"
   assert_line money
@@ -186,7 +184,7 @@ approved_fixture() {
   refute_line release-button
   run grep -n 'release-button' "$REPO_ROOT/.config/fleet-dispatch/policy.md"
   assert_failure   # the judge is never told the retired key exists
-  # every rule the human exit lists is a rule the shipped policy has, so a renamed rule cannot drop its skips
+  # every rule the sheet move reads is a rule the shipped policy has, so a renamed rule cannot drop its skips
   local r rules
   rules=$(judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md")
   for r in $DISPATCH_HUMAN_RULES; do grep -qx "$r" <<<"$rules" || fail "DISPATCH_HUMAN_RULES lists $r, which policy.md has no rule for"; done
@@ -197,13 +195,11 @@ approved_fixture() {
   for k in gm-1 gm-2 gm-3; do row game agent "$k" "- [ ] feat(game): ship it $k $T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'; done
   SKIPV_CAP=pay skipv gm-1 money
   skipv gm-2 compliance
-  # a money skip naming no person (a release read as a payment) is agent work: the Inbox, never the sheet
+  # a money skip naming no person (a release read as a payment) is agent work: shaped, never the sheet
   SKIPV_CAP='' skipv gm-3 money
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
-  run skip_exits --dry-run
-  assert_success
-  assert_output 'sheet	game	gm-1	money
-sheet	game	gm-2	compliance
-inbox	game	gm-3	money
-exits: inbox 1 sheet 2'
+  stub agentctl 'exit 0'
+  kpi_bar 0
+  run moves
+  assert_output $'gm-1 sheet\ngm-2 sheet\ngm-3 shape'
 }

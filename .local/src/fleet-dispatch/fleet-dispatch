@@ -8,7 +8,6 @@
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
-#   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's old exit: the Inbox, the human sheet, a gate or its item (skip_exits; no pass runs it, route took its place); --dry-run lists them
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
@@ -184,7 +183,7 @@ esac
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet when the judge names the person's capability, else reads shaping (skip_move)
-: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): such a skip takes the sheet (skip_exit_pick)
+: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): such a skip takes the sheet (row-state skip_move)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
@@ -206,7 +205,7 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/fleet-state-doc.sh
 . "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
-. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
+. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
@@ -455,11 +454,11 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
   or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
-# the one writer of its lane, so no exit here moves or drops it (skip_exits; ar-6265).
+# the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # (on any board but KPI_BOARD, whose reds are triage_queued)
-# reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
+# reads past it (row-state gives a keyed triage row no move at all). One that picks then passes over
 # (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
 def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);
 # red_unclear($c): red_skip of a candidate whose tier is no higher than that of the row, a dispatch were
@@ -629,23 +628,18 @@ LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
 # records it) holds at once. `error` records stay in, for the reader to skip or show. A `skip` whose `at`
 # is before $skip_cut (skip_cut: epoch seconds DISPATCH_SKIP_TTL_HOURS ago, "" when off) is no longer in
 # force, so the row is judged again: a skip waits on an event (a PR landing, a run, a date) that the row
-# text never records. A skip skip_exits stamped with an exit that leaves the row where it is, gated (an
-# #after/ or #pr/ gate, an ask, a link to its item) or a human-lane hold, holds past that cut, since it stops
-# a second exit copy. An agent-lane exit that took the row off the board (MOVED_EXITS: the human sheet, the
-# Inbox) or parked it (the retired hold, plan and improve exits) ends that record and every one before it,
-# failures too: a row on the board again (reopened, or moved back) is judged afresh, never held by its past.
-MOVED_EXITS='"sheet", "inbox", "hold", "plan", "improve"'
+# text never records. The `exit` an old record carries (a retired stamp) is not read:
+# route_rows moves a row by its row_state, and a row on the board again is judged by its text and the TTL.
 IN_FORCE_JQ="$JQ_EPOCH"'
   def in_force($tries; $skip_cut):
     to_entries as $e
-    | ([$e[] | select(.value.lane == "agent" and ((.value.exit // "") | IN('"$MOVED_EXITS"'))) | .key] | max // -1) as $mv
-    | ([$e[] | select(.value.verdict == "cleared") | .key] + [$mv] | max) as $c
-    | [$e[] | select(.value.verdict == "failed" and .key > $mv)] as $f
+    | ([$e[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
+    | [$e[] | select(.value.verdict == "failed")] as $f
     | [$f[] | select(.key > $c)] as $n
     | if ($n | length) > 0 and (($n | length) >= $tries or any($n[]; .value.hold == true)) then [$f[-1].value]
-      else ([$f[] | .key] + [$mv] | max) as $lf
+      else ([$f[] | .key] | max // -1) as $lf
         | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
-            | select(.value.verdict != "skip" or $skip_cut == "" or .value.exit != null or .value.at == null
+            | select(.value.verdict != "skip" or $skip_cut == "" or .value.at == null
                 or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
       end;'
 

@@ -49,7 +49,7 @@ SW
   assert_output --partial "a dispatch.TARGET_PRESENT row in $SETTINGS_OVERRIDES"
 }
 
-@test "a live kinds.<kind>.enabled setting turns a kind off or on over kinds.json, for fill and skip_exits alike" {
+@test "a live kinds.<kind>.enabled setting turns a kind off or on over kinds.json, for fill and row-state alike" {
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
   KINDS_LOADED=0
   load_kinds

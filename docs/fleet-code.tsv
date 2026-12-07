@@ -743,16 +743,10 @@ fleet-dispatch	judge	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_ask	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_schema	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	capability_names	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	sheet_detail_lines	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_missing	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	size_back	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	verdict_errors	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	exits_eligible	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	exits_size_state	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	human_merge_set	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	skip_exits	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	skip_exit_pick	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	waits_gate	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	cmd_suggest	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	candidates_write	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	latest_verdicts	.local/src/fleet-dispatch/lib/verdicts.sh
