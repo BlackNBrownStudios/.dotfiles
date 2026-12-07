@@ -710,8 +710,8 @@ cmd_trainee_pool() {
     | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
       | {name: (if $s == "" then null else $s end), slots: ($r.max_live // null), basis: ($r.max_live_basis // null),
          busy: ($r.live // null),
-         room: (if $held[$s] then false else ($r.room.ok // null) end),
-         why: ($held[$s] // $r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
+         room: (if $r.room.ok == true and $held[$s] then false else $r.room.ok end),
+         why: ((if $r.room.ok == true then $held[$s] else null end) // $r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
   if [ "${1:-}" = --json ]; then

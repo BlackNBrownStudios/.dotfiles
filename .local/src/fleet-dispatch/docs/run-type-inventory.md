@@ -26,7 +26,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
 | `.local/src/fleet-dispatch/canary-return.sh` | `canary_return` | branch | sends a canary item its pinned source holds back to its lane | item_match | ar-3981 |
-| `.local/src/fleet-dispatch/canary-return.sh` | `source_held_why` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
+| `.local/src/fleet-dispatch/canary-return.sh` | `route_held_why` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
 | `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ and its share defs, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `cmd_adopt_prs` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `own_parked_pr` | branch | reads the item's trainee field; a tier-3 land owner item is reset to agent claude | default | keep |
@@ -60,6 +60,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_back` | branch | a ladder run sent back goes to claude | default | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_counts` | branch | counts a harness's trainee and direct runs | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_open_why` | branch | a ladder opens only when lanes.yaml lists trainee candidates | item_match | keep |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_route_why` | branch | a harness is shut while a route of one of its lanes.yaml trainee models is refused | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_row_why` | branch | a canary, verify, validate or review item never takes a ladder run | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `live_canaries` | branch | selects the live items whose from is canary | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason | ar-3981 |

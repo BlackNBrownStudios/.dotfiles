@@ -342,4 +342,9 @@ load 'fleet_dispatch_run_trainee'
   assert_success
   assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .why, .next[0].from]' <<<"$output")" \
     '[false,"the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h",null]'
+  # A source shut for its own reason keeps that why; the route's shows only on a source with room.
+  srcs go:max_live:0.1 codex:ok:5
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .why]' <<<"$output")" '[false,"inside its max_live"]'
 }
