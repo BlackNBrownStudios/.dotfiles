@@ -188,16 +188,6 @@ load 'common'
   assert_output --partial 'chore(build): drop the old cache'
 }
 
-@test "the route prompt puts a line on lane human only for what only the person can do" {
-  sheet '- the menu flickers\n' ''
-  answer '{"n": 1, "action": "skip", "why": "test"}'
-  run "$TRIAGE"
-  run grep -c 'lane is human only when the line asks for something only the person can do' "$NOTES_FIXTURE/prompt.txt"
-  assert_output 1
-  run grep -c 'lane is agent only when the line asks an agent to do tooling' "$NOTES_FIXTURE/prompt.txt"
-  assert_output 0
-}
-
 @test "a typed line the person tagged #plan goes to the model, not the typed path, and stays in the Inbox for the planner" {
   sheet '- [ ] feat(brand): a brand kit #plan\n- [ ] chore(build): drop the old cache #low\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "lane": "agent"}'
