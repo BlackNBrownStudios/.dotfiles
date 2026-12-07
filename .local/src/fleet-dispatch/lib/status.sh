@@ -199,8 +199,7 @@ cmd_starved() {
   fi
   [ -z "$board" ] || echo "$board"
   [ -z "$low" ] || echo "$low"
-  [ -z "$started" ] || started=$(date -d "@$started" '+%Y-%m-%d %H:%M')
-  echo "last run start: ${started:-none in the record}; last pass: ${last:-none recorded}"
+  echo "last run start: $(if [ -n "$started" ]; then date -d "@$started" '+%Y-%m-%d %H:%M'; else echo none in the record; fi); last pass: ${last:-none recorded}"
   return 1
 }
 
@@ -938,6 +937,19 @@ kick_lag() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310).
+# hour_events <now> -> the hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and
+# starts from the chain record, one "move|start <slug> <from> <to>" line each; a record it cannot read is none.
+hour_events() {
+  notes log --from "$(date -d '-1 hour' --iso-8601=seconds)" --json 2>/dev/null |
+    # bounded: one epoch second
+    jq -r --argjson since "$(( $1 - 3600 ))" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
+      | if .stage == "queue" and .action == "item-moved" and ((.by // "") | startswith("fleet-dispatch"))
+          and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")
+        then "move \(.item // .id) \(.why | split(" ")[0]) \(.why | split(" ")[2])"
+        elif .stage == "dispatch" and .action == "started" and .item != null then "start \(.item) - running"
+        else empty end' 2>/dev/null || :
+}
+
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
 # the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
@@ -970,16 +982,7 @@ dispatch_stats() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     pass=$(stat -c %Y "$(proof_state_dir)/fleet-dispatch/last-outcome" 2>/dev/null || echo null)
-  # The hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and starts, from the chain
-  # record; one it cannot read counts none and fails nothing else here.
-  ev=$(notes log --from "$(date -d '-1 hour' --iso-8601=seconds)" --json 2>/dev/null |
-    # bounded: one epoch second
-    jq -r --argjson since "$(( now - 3600 ))" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
-      | if .stage == "queue" and .action == "item-moved" and ((.by // "") | startswith("fleet-dispatch"))
-          and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")
-        then "move \(.item // .id) \(.why | split(" ")[0]) \(.why | split(" ")[2])"
-        elif .stage == "dispatch" and .action == "started" and .item != null then "start \(.item) - running"
-        else empty end' 2>/dev/null) || :
+  ev=$(hour_events "$now")
   printf '%s\n' "$ev" |
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
