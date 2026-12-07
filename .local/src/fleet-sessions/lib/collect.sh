@@ -182,6 +182,7 @@ collect_asks() {
     asks=0; [ -n "$askids" ] && asks="$(tr ',' '\n' <<<"$askids" | wc -l)"
     item="moved:${item#*:}"; item="${item%% *} handed off its doc ${hdoc##*/} and ask $hask"
   fi
+  parkn="$(parked_of "$askids")"
 }
 
 # collect_item: the queue item's board row and starter, the session's carried asks, and a done item's merged PRs.
@@ -368,6 +369,11 @@ collect_bucket() {
   fi
   bucket="$(session_bucket "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
             "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" "$cron" - "$carried" "${detached:+${wake/#-/$detached}}")"
+  # Every ask it waits on is parked: the human's later step, still NEEDS, never STALLED (ar-7872). The reason
+  # keeps "pending ask", so the close flow and ask_wait read it as an ask; "parked" keeps the shepherd's nudge off.
+  if [ "$asks" -gt 0 ] && [ "${parkn:-0}" -ge "$asks" ]; then
+    bucket="${bucket/" pending ask(s)"/" pending ask(s) parked for the human's later step"}"
+  fi
   fin=0; session_finished "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
            "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" && fin=1
   # An idle session whose transcript ends on its own stop line is stopped (stopped_bucket); a finished one is left to DONE.
@@ -440,7 +446,7 @@ collect() {
           work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait
     prof fields collect_fields
     prof waits collect_waits
-    local solo item
+    local solo item parkn=0
     prof asks collect_asks
     # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
     # islugs keeps every item running here (own:a,b), the JSON's item.also.
