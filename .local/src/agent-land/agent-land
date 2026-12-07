@@ -28,7 +28,7 @@
 # no merge recorded takes its merge commit from its forge, and one not merged refuses before the merge, settle_prior;
 # a --partial landing passes one still open and leaves merged: empty for the final landing), board (the
 # item's row, whatever its origin: the story `agent-queue add` filed, the board row it was
-# promoted from, or the row its PR body's Task: line names when the item had none, done with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing), plan (--plan: the one "- [ ] <phase>"
+# promoted from, or the row its PR body's Task: line names when the item had none, done with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row notes refuses to close because it still has open children is un-started instead, and closes with them), plan (--plan: the one "- [ ] <phase>"
 # line becomes "- [x] <phase> (#<pr>)"; when that leaves no open phase, each row on the plan's `rows:` line
 # closes with the same proof). A row another open queue item names stays open for that item's landing (row_worker). After the merge, one "body:" line scores the PR body
 # against comms-standard (comms-lint --channel pr-body); it never fails the landing. Before that, a *.md or *.txt
@@ -91,6 +91,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/item.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/outage.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"
 # <<< fleet-split
 
 set -euo pipefail
@@ -714,6 +716,8 @@ elif [ "${#b[@]}" -gt 0 ]; then
       else
         echo "board: \"${b[-3]}\" is neither open nor done on $row_board ($(lastline "$out")), left as is"
       fi
+    elif row_parent_unstart "$item" "${b[-3]}" "$out" "${b[@]:0:${#b[@]}-4}"; then
+      :   # refused for open children: un-started, it closes with the last of them (ar-7955)
     else
       fail board "$(lastline "$out")"
     fi
