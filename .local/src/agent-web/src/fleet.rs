@@ -5,8 +5,8 @@
 //! The answer judge's verdicts are a table of their own under the `v` key prefix (`vq`, `vs`,
 //! `vsort`, `vdir`), on Log's Judges section and on the ask-judge runner page alike.
 
-use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths};
-use hub_core::table::{self, View};
+use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths, Verdict};
+use hub_core::table::View;
 use serde::Deserialize;
 
 use tokio::sync::broadcast;
@@ -47,10 +47,28 @@ pub struct FleetQuery {
     pub rs: String,
     pub rsort: String,
     pub rdir: String,
-    /// The page Log's dispatch judge list is on, under the `d` prefix (it has no other view key).
-    pub dpg: String,
+    #[serde(flatten)]
+    pub dispatch: DispatchQuery,
     #[serde(flatten)]
     pub verdicts: VerdictQuery,
+}
+
+/// The dispatch judge's verdicts' view, under the `d` prefix (`dq`, `ds`, `dsort`, `ddir`, `dpg`).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct DispatchQuery {
+    pub dq: String,
+    pub ds: String,
+    pub dsort: String,
+    pub ddir: String,
+    /// The page Log's list is on; a runner page lists the first.
+    pub dpg: String,
+}
+
+impl DispatchQuery {
+    fn view(&self) -> View {
+        View::new::<Verdict>(&self.dq, &self.ds, &self.dsort, &self.ddir)
+    }
 }
 
 /// The answer judge's verdicts' view, under the `v` prefix.
@@ -93,20 +111,20 @@ pub async fn get(c: &Cache, q: FleetQuery) -> String {
 }
 
 /// The Fleet with its `who` rows cut to the view, the controls that drew them (`table`), and the
-/// page of each verdict list Log lists, Judges' `layout::page_rows` a page. The dispatch list is
-/// no shared table, so its pager rides beside it (`dispatch_table`: `shown` and `pager`).
+/// page of each verdict list Log lists, Judges' `layout::page_rows` a page, each with its own
+/// summary (`judge.table`, `dispatch.table`).
 fn render(mut f: Fleet, q: &FleetQuery) -> String {
     let per = hub_core::layout::page_rows("verdicts");
     f.judge
         .view(&q.verdicts.view(), q.verdicts.vpg.parse().unwrap_or(1), per);
-    let dispatch_table = table::paged(&mut f.dispatch.recent, q.dpg.parse().unwrap_or(1), per);
+    f.dispatch
+        .view(&q.dispatch.view(), q.dispatch.dpg.parse().unwrap_or(1), per);
     let view = View::new::<Who>(&q.rq, &q.rs, &q.rsort, &q.rdir);
     let all = std::mem::take(&mut f.who);
     let (rows, table) = view.summary(&all);
     let out = serde_json::to_value(&f).map(|mut v| {
         v["who"] = serde_json::json!(rows);
         v["table"] = serde_json::json!(table);
-        v["dispatch_table"] = serde_json::json!(dispatch_table);
         v
     });
     out.and_then(|v| serde_json::to_string(&v))
@@ -134,8 +152,12 @@ pub async fn runner(s: Shared, q: RunnerQuery) -> Result<String, String> {
     let judge_eval = move || rt.block_on(s.fleet.judge_eval());
     let mut r =
         off(move || fleet::runner::read_with(&Paths::from_env(), &name, &judge_eval)).await??;
-    if let fleet::runner::Extras::AskJudge { judge } = &mut r.extras {
-        judge.view(&q.verdicts.view(), 1, RUNNER_ROWS);
+    match &mut r.extras {
+        fleet::runner::Extras::AskJudge { judge } => judge.view(&q.verdicts.view(), 1, RUNNER_ROWS),
+        fleet::runner::Extras::DispatchVerdicts { dispatch } => {
+            dispatch.view(&View::default(), 1, RUNNER_ROWS)
+        }
+        _ => {}
     }
     page(&r)
 }
@@ -196,7 +218,7 @@ mod tests {
         let v = read(&FleetQuery::default());
         assert_eq!(v["who"].as_array().unwrap().len(), 2);
         assert_eq!(v["table"]["shown"], 2);
-        assert_eq!(v["dispatch_table"], serde_json::json!({"shown": 0}));
+        assert_eq!(v["dispatch"]["table"]["total"], 0);
         assert_eq!(
             v["table"]["links"],
             serde_json::json!([{"who": "#sessions/runners/shepherd"}, {"who": "#sessions/runners/briefing"}])
@@ -237,6 +259,11 @@ mod tests {
             "vpg=2 answers page 2"
         );
         assert_eq!(v["judge"]["table"]["pager"]["page"], 2);
+    }
+
+    #[test]
+    fn the_dispatch_view_rides_the_fleet_read_and_counts_every_verdict() {
+        let per = hub_core::layout::page_rows("verdicts");
         let mut f = fleet();
         f.dispatch.recent = (0..per + 3)
             .map(|i| fleet::Verdict {
@@ -246,13 +273,36 @@ mod tests {
             .collect();
         let v = who_of(&render(f.clone(), &FleetQuery::default()));
         assert_eq!(v["dispatch"]["recent"].as_array().unwrap().len(), per);
-        assert_eq!(v["dispatch_table"]["shown"], per + 3);
-        assert_eq!(v["dispatch_table"]["pager"]["pages"], 2);
+        assert_eq!(v["dispatch"]["table"]["shown"], per + 3);
+        assert_eq!(v["dispatch"]["table"]["pager"]["pages"], 2);
         let uri = "/api/fleet?dpg=2".parse().unwrap();
         let axum::extract::Query(two) =
             axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
         let v = who_of(&render(f, &two));
         assert_eq!(v["dispatch"]["recent"][0]["key"], format!("row {per}"));
+        let uri = "/api/fleet?dq=project:game&ds=skip".parse().unwrap();
+        let axum::extract::Query(game) =
+            axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
+        let mut f = fleet();
+        f.dispatch.recent = [("dotfiles", "skip"), ("game", "skip"), ("game", "dispatch")]
+            .map(|(project, verdict)| fleet::Verdict {
+                project: project.into(),
+                verdict: verdict.into(),
+                ..Default::default()
+            })
+            .to_vec();
+        let v = who_of(&render(f, &game));
+        let rows = v["dispatch"]["recent"].as_array().unwrap();
+        assert_eq!(
+            rows.len(),
+            1,
+            "a facet term and a chip keep only their rows"
+        );
+        assert_eq!(rows[0]["project"], "game");
+        assert_eq!(
+            v["dispatch"]["table"]["total"], 3,
+            "the summary counts every verdict"
+        );
         let uri = "/api/fleet/runner?name=ask-judge&vs=passed"
             .parse()
             .unwrap();

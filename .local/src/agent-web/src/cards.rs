@@ -5,7 +5,7 @@
 //! grid, one card per tab and Done today, ten readers). It is its own read beside `/api/home`
 //! because it adds a Home build (`home_read`, the build `/api/home` and the badge each run) and
 //! the projects gather, and Home's Needs you table must not wait on them. The Board card maps the
-//! board Home itself keeps (`HomeParts`), so the grid adds no `notes board` read.
+//! board Home itself keeps (`board::KEPT`), so the grid adds no `notes board` read.
 
 use axum::extract::State;
 use axum::Json;
@@ -13,6 +13,9 @@ use hub_core::cards::{self, Card};
 use hub_core::projects;
 use hub_core::releases::{self, Releases};
 use hub_core::session_actions::System;
+
+use hub_core::tasks::Feed;
+use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
 use crate::Shared;
@@ -29,21 +32,26 @@ fn got<T: ?Sized, P: std::ops::Deref<Target = T>>(r: &Result<P, String>) -> card
 /// Home's cards, reading only what they take: Home's read for Needs you, the board Home keeps and
 /// the projects gather. Every other site's reader is the Overview's and the widget's (`read`).
 pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
-    let (home, parts, projects) = tokio::join!(
+    let (home, feed, projects) = tokio::join!(
         crate::home_read(&s),
-        s.home.get((), crate::HomeParts::read),
-        crate::projects::GATHERED.get((), off(projects::gather)),
+        crate::board::kept(),
+        crate::projects::kept(),
     );
-    let board = match &parts {
-        Ok(p) => p.board.as_ref().map_err(String::as_str),
-        Err(e) => Err(e.as_str()),
-    };
+    let board = board(&feed);
     Json(
         page(home, board, got(&projects))
             .into_iter()
             .map(Card::drawn)
             .collect(),
     )
+}
+
+/// The kept board feed as the grid takes it: a failed read, or a feed that failed, is its error.
+fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
+    match r {
+        Ok(f) => f.as_ref().as_ref().map_err(String::as_str),
+        Err(e) => Err(e.as_str()),
+    }
 }
 
 /// Home's page cards over the reads its work cards take; a card whose read is not here would say
@@ -73,20 +81,56 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 
 /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget and the
 /// Overview take all of it, and `/api/home/cards` sends Home's (`cards::home`).
+/// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
+    let started = hub_core::jobs::now();
     let (grid, home) = grid(s).await;
     let mut all = home_cards(home);
     all.extend(grid);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    // Reads overlap (push, warm-up, widget, Overview): one that started earlier and landed later
+    // does not replace a newer one.
+    if last.as_ref().is_none_or(|(_, at)| *at <= started) {
+        *last = Some((all.clone(), started));
+    }
     all
 }
+
+/// The newest `read` that landed and when it started: the push, the warm-up and the widget each
+/// read every card, and a widget past its wait answers this one.
+static LAST: std::sync::Mutex<Option<(Vec<Card>, i64)>> = std::sync::Mutex::new(None);
+
+/// The last full read with its time, or, before one has landed (the server just started), every
+/// card saying it is reading, as of now.
+pub(crate) fn last() -> (Vec<Card>, i64) {
+    let kept = LAST.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    kept.unwrap_or_else(|| {
+        let now = hub_core::jobs::now();
+        (reading(now), now)
+    })
+}
+
+/// Every card `read` draws, each saying it is reading.
+fn reading(now: i64) -> Vec<Card> {
+    let mut all = vec![Card::reading(NEEDS.0, NEEDS.1), Card::reading(RED.0, RED.1)];
+    all.extend(cards::grid(&cards::Reads {
+        now,
+        ..Default::default()
+    }));
+    all
+}
+
+/// The two cards Home's read draws, as (tab, title).
+const NEEDS: (&str, &str) = ("needs", "Needs you");
+const RED: (&str, &str) = ("red", "Main red");
 
 /// Needs you and Main red, from Home's read; a Home that could not be read is NO DATA on both.
 fn home_cards(home: Result<hub_core::home::Home, String>) -> Vec<Card> {
     match home {
         Ok(h) => vec![cards::needs(&h), cards::main_red(&h)],
         Err(e) => vec![
-            Card::failed("needs", "Needs you", "", e.clone()),
-            Card::failed("red", "Main red", "", e),
+            Card::failed(NEEDS.0, NEEDS.1, "", e.clone()),
+            Card::failed(RED.0, RED.1, "", e),
         ],
     }
 }
@@ -95,7 +139,7 @@ fn home_cards(home: Result<hub_core::home::Home, String>) -> Vec<Card> {
 /// card's Need you is the sessions Home's Needs you stands for (`Home::waiting_sessions`), so the
 /// two cards come from one build and read one number (ar-8059).
 async fn grid(s: &Shared) -> (Vec<Card>, Result<hub_core::home::Home, String>) {
-    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, home) = tokio::join!(
+    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
         crate::queue::verdict(),
@@ -103,13 +147,10 @@ async fn grid(s: &Shared) -> (Vec<Card>, Result<hub_core::home::Home, String>) {
         s.alerts.read(&s.infra),
         crate::costs::read(),
         s.schedules.read(&s.alerts),
-        crate::projects::GATHERED.get((), off(projects::gather)),
-        s.home.get((), crate::HomeParts::read),
+        crate::projects::kept(),
+        crate::board::kept(),
     );
-    let board = match &home {
-        Ok(p) => p.board.as_ref().map_err(String::as_str),
-        Err(e) => Err(e.as_str()),
-    };
+    let board = board(&feed);
     // The Queue card's Flow rows and room parts.
     queue.verdict = Some(verdict);
     let items = queue.items.clone();
@@ -176,6 +217,14 @@ mod tests {
         for c in &drawn {
             assert_ne!(c.unit, "reading", "{}: Home's read leaves it out", c.tab);
         }
+    }
+
+    #[test]
+    fn before_a_read_lands_the_widget_answers_every_card_reading_in_its_order() {
+        let all = reading(0);
+        let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
+        assert_eq!(tabs, cards::ORDER);
+        assert!(all.iter().all(|c| c.unit == "reading"));
     }
 
     #[test]

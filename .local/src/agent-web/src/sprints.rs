@@ -18,7 +18,7 @@ use hub_core::layout::page_rows;
 use hub_core::session_actions::System;
 use hub_core::table::Keys;
 use hub_core::tasks::{self, Feed};
-use hub_core::{project_sprints, projects, sprint_page};
+use hub_core::{project_sprints, sprint_page};
 use serde_json::{json, Value};
 
 use crate::cache::ReadCache;
@@ -122,8 +122,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<
         past_json(&rows, profile, project, &q, &mut out);
         out["errors"] = json!(errors);
     } else {
-        let cards = crate::projects::GATHERED
-            .get((), crate::cache::off(projects::gather))
+        let cards = crate::projects::kept()
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         let last = project_sprints::last_scores(&cards.cards);
