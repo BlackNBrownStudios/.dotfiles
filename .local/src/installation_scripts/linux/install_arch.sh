@@ -760,8 +760,27 @@ setup_profile() {
     fi
 }
 
+# rbw 1.15.0 from .local/src/rbw/patched: its README says why and when this goes away.
+# vercmp skips it once the installed rbw is this build or newer, so a real 1.15.1 is never
+# downgraded. The old agent keeps the old binary and drops the user id, so it is stopped.
+install_rbw_patched() {
+    local dir="$HOME/.dotfiles/.local/src/rbw/patched" out="$HOME/.cache/rbw-pkg" have want pkg
+    want="$(cd "$dir" && source ./PKGBUILD && echo "$pkgver-$pkgrel")"
+    have="$(pacman -Q rbw 2>/dev/null | cut -d' ' -f2)"
+    if [[ -n "$have" ]] && (( $(vercmp "$have" "$want") >= 0 )); then
+        log_info "rbw $have already installed (patched build is $want)"
+        return 0
+    fi
+    mkdir -p "$out"/{build,src,pkg}
+    pkg="$(cd "$dir" && PKGDEST="$out/pkg" makepkg --packagelist)"
+    (cd "$dir" && BUILDDIR="$out/build" PKGDEST="$out/pkg" SRCDEST="$out/src" makepkg -fs --noconfirm) &&
+        sudo pacman -U --noconfirm "$pkg" || return 1
+    rm -rf "$out/build"
+    rbw stop-agent 2>/dev/null || true
+}
+
 # Configure rbw (Rust Bitwarden CLI) against the self-hosted Vaultwarden. The
-# `rbw` package itself is installed via PACKAGES_DEV_ARCH; this just points it at
+# `rbw` package comes from PACKAGES_DEV_ARCH, replaced by install_rbw_patched; this points it at
 # the right server + account so secrets (e.g. Cloudflare API tokens) can be
 # sourced with `rbw get` instead of stale literals in ~/.bash_profile.
 # Idempotent: `rbw config set` is safe to re-run.
@@ -778,6 +797,7 @@ setup_profile() {
 # ephemeral auth-state we never script. We surface the command instead.
 setup_rbw() {
     log_section "Setting up rbw (Bitwarden CLI -> self-hosted Vaultwarden)"
+    install_rbw_patched || log_warn "patched rbw build or install failed: rbw add and edit will 422 on Vaultwarden 1.37.4+"
 
     if ! command -v rbw &>/dev/null; then
         log_warn "rbw not installed, skipping (expected in PACKAGES_DEV_ARCH)"
