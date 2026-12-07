@@ -51,6 +51,7 @@ pub mod intake_trace;
 pub mod item_history;
 pub mod jobpods;
 pub mod jobs;
+pub mod jsonl;
 pub mod junit;
 pub mod kube_proxy;
 pub mod lanes;

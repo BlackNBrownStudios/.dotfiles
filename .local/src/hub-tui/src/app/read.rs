@@ -1068,7 +1068,10 @@ impl App {
             let r = def
                 .as_ref()
                 .ok_or_else(|| format!("no action {name}"))
-                .and_then(|d| action_table::run(d, &action_table::Args::new(), true, &ctx));
+                .and_then(|d| {
+                    action_table::run(d, &action_table::Args::new(), true, &ctx)
+                        .map_err(String::from)
+                });
             let action = def.map_or_else(
                 || "action.refused".into(),
                 |d| action_table::audit_action(&d),
@@ -1096,7 +1099,7 @@ impl App {
             args.extend(account.clone().map(|a| ("account".to_string(), a)));
             let r = action_table::find(a.name())
                 .ok_or_else(|| format!("no action {}", a.name()))
-                .and_then(|def| action_table::run(&def, &args, true, &ctx));
+                .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),
@@ -1350,13 +1353,16 @@ impl App {
         if self.projects_read.want() {
             let tx = self.tx.clone();
             let runner = self.runner.clone();
+            let daylog = self.files.daylog.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Projects(Box::new(projtab::load(runner.as_ref()))));
+                let l = projtab::load(runner.as_ref(), &daylog);
+                let _ = tx.send(Msg::Projects(Box::new(l)));
             });
         }
     }
 
-    /// The cards, joined from the last reads (hub_core::projects::build).
+    /// The cards, joined from the last reads and the board flow
+    /// (hub_core::projects::build_with_flow).
     pub fn cards(&self) -> hub_core::projects::Projects {
         let Some(l) = &self.projects else {
             return Default::default();
@@ -1376,7 +1382,14 @@ impl App {
         };
         let null = serde_json::Value::Null;
         let state = self.boards.as_ref().map_or(&null, |b| &b.watch.state);
-        hub_core::projects::build(stats, feed, state, self.queue.as_ref(), chrono::Utc::now())
+        hub_core::projects::build_with_flow(
+            stats,
+            feed,
+            state,
+            self.queue.as_ref(),
+            &l.flows,
+            chrono::Utc::now(),
+        )
     }
 
     /// Open the project a `hub tab projects <name>` named, once the cards are read.

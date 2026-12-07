@@ -158,6 +158,7 @@ peers_setup() {
 for a; do case "\$a" in kb@*) dest=\${a#kb@} ;; esac; done
 echo "\$dest" >> "$BATS_TEST_TMPDIR/ssh.log"
 [ ! -f "$BATS_TEST_TMPDIR/peer.rc-\$dest" ] || exit "\$(cat "$BATS_TEST_TMPDIR/peer.rc-\$dest")"
+unset NOTES_SYNC_LOG   # a worker reads its own notes log, never this machine's override
 HOME="$BATS_TEST_TMPDIR/home-\$dest" exec sh -c "\${*: -2}"
 STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/ssh"
@@ -325,6 +326,83 @@ notes_setup() {
   run "$BIN" --notes "$LOG"
   assert_failure 1
   assert_line --index 1 --regexp '^unreadable: .*notes-sync/sync.log is missing'
+}
+
+# --peers --notes: each worker's own notes store is judged beside its agent store (ar-7897).
+peer_notes_setup() {
+  peers_setup
+  notes_setup
+  local h
+  for h in razer victus; do
+    mkdir -p "$BATS_TEST_TMPDIR/home-$h/.local/state/notes-sync"
+    printf '[2026-11-17 11:55:00] [%s] COMPLETE: Sync finished\n' "$h" > "$BATS_TEST_TMPDIR/home-$h/.local/state/notes-sync/sync.log"
+  done
+}
+
+@test "--peers --notes: every notes store current is green (negative control)" {
+  peer_notes_setup
+  run "$BIN" --peers --notes "$LOG"
+  assert_success
+  refute_output --partial "red on"
+}
+
+@test "--peers --notes: a worker's notes store in a merge conflict is red and names the host" {
+  peer_notes_setup
+  : > "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync/conflict"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --index 0 --regexp '^store sync red on razer-laptop: notes store sync stuck: a merge conflict'
+  refute_output --partial "hp-victus"
+}
+
+@test "--peers --notes: a worker's stale notes store is red beside a current agent store" {
+  peer_notes_setup
+  printf '[2026-11-16 09:00:00] [victus] COMPLETE: Sync finished\n' > "$BATS_TEST_TMPDIR/home-victus/.local/state/notes-sync/sync.log"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --index 0 --regexp '^store sync red on hp-victus: notes store sync stale: last COMPLETE '
+}
+
+@test "--peers --notes: a worker red in both stores names both" {
+  peer_notes_setup
+  : > "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync/conflict"
+  : > "$BATS_TEST_TMPDIR/home-razer/.agent/.sync/conflict"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --index 0 --regexp '^store sync red on razer-laptop: store sync stuck: .*; notes store sync stuck: '
+}
+
+@test "--peers --notes: a worker with no notes sync.log yet has no notes store to judge" {
+  peer_notes_setup
+  rm "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync/sync.log"
+  run "$BIN" --peers --notes "$LOG"
+  assert_success
+}
+
+@test "--peers --notes: a worker that never joined the agent store still has its notes store read" {
+  peer_notes_setup
+  rm "$BATS_TEST_TMPDIR/home-razer/.agent/.sync/peer"
+  : > "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync/conflict"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --index 0 --regexp '^store sync red on razer-laptop: notes store sync stuck: '
+}
+
+@test "--peers --notes: an ssh warning on a red worker's stderr is not part of the red text" {
+  peer_notes_setup
+  rm "$BATS_TEST_TMPDIR/home-razer/.local/bin/store-sync-age"
+  printf '#!/bin/sh\necho "Warning: Permanently added razer to known hosts." >&2\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$BATS_TEST_TMPDIR/home-razer/.local/bin/store-sync-age"
+  chmod +x "$BATS_TEST_TMPDIR/home-razer/.local/bin/store-sync-age"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --index 0 "store sync red on razer-laptop: notes store sync stuck: a merge conflict"
+}
+
+@test "--peers without --notes does not read a worker's notes store" {
+  peer_notes_setup
+  : > "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync/conflict"
+  run "$BIN" --peers "$LOG"
+  assert_success
 }
 
 @test "--origin reads a lost side as current, since the sync goes on; without it the lost side is red (ar-7271)" {

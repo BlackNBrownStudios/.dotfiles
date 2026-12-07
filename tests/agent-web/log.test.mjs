@@ -66,7 +66,7 @@ test("the hour chart stacks each hour by project, top four by colour, the rest a
   const legend = between(html, "Merged by hour");
   assert.deepEqual([...legend.split("</h3>")[0].matchAll(/<\/i>([^<]*)<\/span>/g)].map((m) => m[1]), ["dotfiles", "unity-core-playground", "dotfiles-private", "home-config", "Other"]);
   assert.doesNotMatch(html, /Spend by project|Spend per day/, "spend is on Costs");
-  assert.match(html, /<a class="kb-tile" href="#costs\?by=project&w=24h"/, "and the Log links there");
+  assert.match(html, /<a class="kb-tile" href="#costs\?by=project&amp;w=24h"/, "and the Log links there");
   const h = hourOf("2026-11-05T11:00:00Z");
   const tip = legend.match(new RegExp(`data-key="h${h}" data-tip="([^"]*)"`))[1];
   assert.equal(tip, `${String(h).padStart(2, "0")}:00 3 merged\ndotfiles-private 1\nhome-config 1\nunity-core 1`);
@@ -92,7 +92,7 @@ test("the day shown is Work's wday when that is a date, and the live day for a w
 test("what waits on you is one tile, the server's total, linking to Home, not a second list of it", () => {
   vm.runInContext(`st.waiting = { count: 2, href: "#home" }`, ctx);
   const html = draw(rec({ waiting: { asks: [{ project: "p", question: "Ship it?" }], needs: [{ who: "w", reason: "r", idle_min: 3 }] }, waiting_total: 2 }));
-  assert.match(html, /<a class="kb-tile" href="#home"[^>]*>.*WAITING.*<span class="tv">2<\/span>/s);
+  assert.match(html, /<a class="kb-tile" href="#home"[^>]*>.*waiting.*<span class="tv">2<\/span>/s);
   assert.doesNotMatch(html, /Ship it|badge-line|waiting on you/, "no list and no second line of the same count");
   vm.runInContext(`st.waiting = null`, ctx);
   assert.doesNotMatch(draw(rec({ waiting_total: 2 })), /<a class="kb-tile" href="#home"/, "a count that was not read links nowhere");
@@ -190,7 +190,17 @@ test("History charts CI hours per day from each day's ci, gate under the rest of
 
 test("the tiles draw the server's counts, never the lengths of the arrays beside them", () => {
   const html = draw(rec({ merged: [], open: [], waiting: {}, counts: { merged: 7, repos: 3, open: 2, nightly: 4, asks: 5 } }));
-  assert.match(html, /MERGED<\/span><span class="tv">7<\/span><span class="ts1">3 repo\(s\)/);
-  assert.match(html, /OPEN<\/span><span class="tv">2<\/span>/);
+  assert.match(html, /merged<\/span><span class="tv">7<\/span><span class="ts1">3 repo\(s\)/);
+  assert.match(html, /open<\/span><span class="tv">2<\/span>/);
   assert.match(html, /4 nightly, 5 asks, on Home/);
+});
+
+// The TUI's Today and History are Log's day view (layout::RETIRED), so a bare `#today` opens Day
+// as `#history` does, not Work, the first inner tab.
+test("a bare #today or #history opens Log's Day, and #actions opens Actions", () => {
+  for (const [hash, arg] of [["#today", "day"], ["#history", "day"], ["#actions", "actions"]]) {
+    const r = ctx.route(hash);
+    assert.equal(r.tab, "log", hash);
+    assert.equal(r.arg, arg, hash);
+  }
 });

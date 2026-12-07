@@ -656,6 +656,36 @@ fn health_that_did_not_answer_is_no_data_with_why() {
     );
 }
 
+/// The fleet chip's hover reads the Health card's "N of M machines up" as two figures, since the
+/// big itself is no figure: they are the same N and M the card shows.
+#[test]
+fn health_publishes_the_machines_up_and_total_its_big_shows() {
+    let m = |host: &str, state: &str| crate::machines::Machine {
+        host: host.into(),
+        state: state.into(),
+        ..Default::default()
+    };
+    let i = crate::infra::Infra {
+        ok: true,
+        machines: vec![m("a", "up"), m("b", "up"), m("c", NO_DATA)],
+        ..Default::default()
+    };
+    let c = health(&i);
+    let f = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(
+        (
+            c.big.as_str(),
+            f["health_machines_up"],
+            f["health_machines_total"]
+        ),
+        ("2 of 3", 2, 3)
+    );
+    assert_eq!(f.get("health_headline"), None);
+    // A machine not up is a warn part, never a green one.
+    let up = c.parts.iter().find(|p| p.label == "Machines up").unwrap();
+    assert_eq!(up.level, Level::Warn);
+}
+
 #[test]
 fn alerts_wear_the_tab_level_and_a_read_error_shows() {
     let mut a = crate::alerts::Alerts {
@@ -1408,4 +1438,52 @@ fn home_draws_only_its_own_sites_cards() {
     );
     let want: Vec<_> = in_section("work").collect();
     assert_eq!(ids, want, "Home's cards are the Overview's Work section");
+}
+
+// The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
+// was asked for, or an epic past its due day, is in neither part (ar-7922).
+#[test]
+fn the_board_card_ranks_only_the_rows_open_counts() {
+    use crate::tasks::{Feed, Row};
+    let row = |id: &str| Row {
+        profile: "personal".into(),
+        project: Some("db".into()),
+        lane: "agent".into(),
+        state: "open".into(),
+        id: Some(id.into()),
+        title: crate::display::Shown::name(&format!("row {id}")),
+        section: Some("board".into()),
+        ..Default::default()
+    };
+    let mut parked = row("db-2");
+    parked.parked = true;
+    parked.requested = true;
+    let mut epic = row("db-3");
+    epic.section = Some("epics".into());
+    epic.due = Some("2026-11-17".into());
+    let mut asked = row("db-4");
+    asked.requested = true;
+    let f = Feed {
+        today: "2026-11-18".into(),
+        totals: Some(crate::tasks::Totals {
+            open: 2,
+            agent: 2,
+            ..Default::default()
+        }),
+        rows: vec![row("db-1"), parked, epic, asked],
+        ..Default::default()
+    };
+    let parts: Vec<_> = board(&f)
+        .parts
+        .into_iter()
+        .map(|p| (p.label, p.value))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("Doing".to_string(), "0".to_string()),
+            ("Requested".to_string(), "1".to_string()),
+            ("Late".to_string(), "0".to_string()),
+        ]
+    );
 }
