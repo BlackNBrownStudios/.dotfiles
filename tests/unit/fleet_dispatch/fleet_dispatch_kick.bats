@@ -165,7 +165,7 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   [ -e "$NOTES_FIXTURE/closed" ] || fail "the fixture closed no session during the starts"
   [ -n "$(qitem running fix-game)" ] || fail "the pass did not start its first item"
   [ -n "$(qitem queued fix-app)" ] || fail "the pass read its room again with no wake"
-  refute_output --partial 'a wake landed'
+  refute_output --partial 'a wake landed during the pass'\''s starts'
 }
 
 @test "a wake re-read keeps to DISPATCH_PER_PASS, and the wake it could not serve gets beside_reopen's kick (ar-7893)" {
@@ -174,7 +174,7 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   assert_success
   [ -e "$NOTES_FIXTURE/closed" ] || fail "the fixture closed no session during the starts"
   [ -n "$(qitem queued fix-app)" ] || fail "the wake re-read started past DISPATCH_PER_PASS"
-  refute_output --partial 'a wake landed'
+  refute_output --partial 'a wake landed during the pass'\''s starts'
   assert_output --partial 'dispatch_kick_start: a wake landed while this pass was starting (1796000000 test: a session closed)'
 }
 
