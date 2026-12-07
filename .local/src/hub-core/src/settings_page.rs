@@ -602,7 +602,7 @@ mod tests {
               {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"ci.ms-a2.ENABLED","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
+              {"key":"ci.gate.on","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
