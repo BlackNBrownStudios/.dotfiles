@@ -88,7 +88,7 @@ test("the inbox is the shared table: its bar, sortable headers, state tiles, and
   assert.doesNotMatch(h, /<h2/, "the rail's panel head names it; the panel draws no head of its own");
   assert.match(h, /<div data-tbl="i">/, "its view keys are the i-prefixed ones");
   assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
-  assert.match(h, /data-ts="held"[^>]*><span class="tl">HELD<\/span><span class="tv">1<\/span>/, "a state tile per chip");
+  assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");
   for (const label of ["line", "project", "source", "age", "why held", "kept answer"]) assert.match(h, new RegExp(`title="sort by ${label}">${label}<`));
   assert.match(h, /data-fkey="lane"/, "the undrawn lane column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
