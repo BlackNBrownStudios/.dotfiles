@@ -145,7 +145,10 @@ test("negative control: an uppercase tile label, an uppercased word and a typed 
 export const typedTiles = (files) => {
   const bad = [];
   for (const [name, src] of Object.entries(files)) {
-    for (const m of src.matchAll(/\btile\(\s*(["'`])([^"'`]*)\1?/g)) bad.push(`${name}: tile label "${m[2]}" typed`);
+    for (const m of src.matchAll(/\btile\(\s*(?:(["'])([^"']*)\1|`([^`]*)`)/g)) {
+      // A template is typed when a word is left once its ${} parts are gone.
+      if (m[3] === undefined || /[a-z]/i.test(m[3].replace(/\$\{[^}]*\}/g, ""))) bad.push(`${name}: tile label "${m[2] ?? m[3]}" typed`);
+    }
   }
   return bad;
 };
@@ -155,7 +158,7 @@ test("static/*.js types no KPI tile label: TILE_WORD or the server's label does 
 });
 
 test("negative control: a typed tile label, a template one and an empty one are refused", () => {
-  const bad = typedTiles({ "x.js": 'tile("fleet 24h", 1); tile(`spend ${w}`, 2); tile("", 3); tile(TILE_WORD.spend, 4); tile(esc(k.name), 5);' });
+  const bad = typedTiles({ "x.js": 'tile("fleet 24h", 1); tile(`spend ${w}`, 2); tile("", 3); tile(TILE_WORD.spend, 4); tile(esc(k.name), 5); tile(`${TILE_WORD.spend} ${w}`, 6);' });
   assert.equal(bad.length, 3, bad.join("\n"));
 });
 

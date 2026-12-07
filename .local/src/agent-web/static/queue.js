@@ -464,10 +464,11 @@ function qPanelHead() {
 // Running and on a PR filter to their stuck rows, and running to its waiting part:
 // `[all N] [stuck M] [waiting K]`, the pick (`only`) in the URL.
 function qOnlyChips() {
-  const tile = (v, label, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
-    `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
-  return `<div class="kb-tiles stiles kb-scroll">${tile("", "all", qst.all)}${tile("stuck", "stuck", qst.stuck)}` +
-    `${qst.waiting === null ? "" : tile("waiting", "waiting", qst.waiting)}</div>`;
+  // `v` is the pick, "" for all; its label is TILE_WORD's.
+  const pick = (v, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
+    `<span class="tl">${TILE_WORD[v || "all"]}</span><span class="tv">${n}</span></button>`;
+  return `<div class="kb-tiles stiles kb-scroll">${pick("", qst.all)}${pick("stuck", qst.stuck)}` +
+    `${qst.waiting === null ? "" : pick("waiting", qst.waiting)}</div>`;
 }
 
 // Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the

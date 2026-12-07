@@ -73,17 +73,21 @@ impl Palette {
     pub fn sel(&self) -> Style {
         Style::new().add_modifier(Modifier::REVERSED)
     }
-    /// A `cc:*_status` value: 0 OK, 1 WARN, 2 RED, anything else NODATA (never OK). Black text
+    /// A `cc:*_status` value's chip and word (`hub_core::home::Level::of` and `word`, the words
+    /// agent-web's pills say): 0 OK, 1 WARN, 2 RED, anything else NO DATA (never OK). Black text
     /// on every chip: a theme may map red and green to light shades (batman maps both to
     /// yellows), so the word carries the state and the background only backs it up.
-    pub fn status(&self, v: Option<f64>) -> (Style, &'static str) {
+    pub fn status(&self, v: Option<f64>) -> (Style, String) {
+        use hub_core::home::Level;
+        let level = Level::of(v);
+        let bg = match level {
+            Level::Ok => Color::Green,
+            Level::Warn => Color::Yellow,
+            Level::Red => Color::Red,
+            Level::Nodata => Color::Magenta,
+        };
         let b = Style::new().add_modifier(Modifier::BOLD);
-        match v.map(|v| v as i64) {
-            Some(0) => (self.c(b.fg(Color::Black).bg(Color::Green)), "OK"),
-            Some(1) => (self.c(b.fg(Color::Black).bg(Color::Yellow)), "WARN"),
-            Some(2) => (self.c(b.fg(Color::Black).bg(Color::Red)), "RED"),
-            _ => (self.c(b.fg(Color::Black).bg(Color::Magenta)), "NODATA"),
-        }
+        (self.c(b.fg(Color::Black).bg(bg)), level.word())
     }
     /// The hue of a judged cell (`hub_core::vocab::Level`): red, amber, muted for a reading nobody
     /// takes, plain when fine.
@@ -157,9 +161,18 @@ mod tests {
     fn no_tab_types_a_health_word() {
         // The words a health chip or head pill says are hub_core's (`home::Level::word`,
         // `alerts::head_word`); a tab that types its own copy drifts from the web's.
-        let words = ["\"WARN\"", "\"RED\"", "\"NODATA\"", "\"NO DATA\"", "\"NONE FIRING\""];
+        let words = [
+            "\"WARN\"",
+            "\"RED\"",
+            "\"NODATA\"",
+            "\"NO DATA\"",
+            "\"NONE FIRING\"",
+        ];
         let mut bad = vec![];
-        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
                 let path = e.path();
