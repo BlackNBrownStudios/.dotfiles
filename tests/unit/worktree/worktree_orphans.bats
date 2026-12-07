@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # worktree.sh, what a closed worktree leaves behind: orphan daemons and panes, done, revive, archive and bundle-state.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 76 (estimated by test share of the old worktree.bats; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 43 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
