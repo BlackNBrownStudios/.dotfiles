@@ -26,6 +26,12 @@ pub const READY_SENT: usize = 12;
 /// dispatch shows this line wrongly.
 pub const SNAPSHOT_STALE_SECS: i64 = 3600;
 
+/// How old a machine's probe (its row's `probed`) may be before the bar names its reason's age: one
+/// dispatch pass interval (fleet-dispatch.conf SCHEDULE `*:12/15`). A pass or a kick probes each
+/// worker, so a reason older than this is one no probe has re-read since (ar-7915).
+// mechanism: the pass cadence the snapshot is written on, which SCHEDULE sets, not a choice here
+pub const PROBE_STALE_SECS: i64 = 900;
+
 /// The bucket a session is stuck in, which the Machines line counts per host.
 const STUCK: &str = "STALLED";
 
@@ -193,6 +199,8 @@ pub struct Slot {
     pub why: String,
     /// Epoch seconds of its last boot, from the probe.
     pub boot: Option<i64>,
+    /// Epoch seconds its probe ended (the holder's: its headroom's write), which `why` is as old as.
+    pub probed: Option<i64>,
     /// Alerts firing with its name as their label.
     pub alerts: Vec<String>,
     /// Sessions that ended `failed`, and that ended at all, on it in the last 7 days.
@@ -224,7 +232,14 @@ impl Slot {
             parts.push(format!("booted {} ago", agent_core::fmt::age(now - b)));
         }
         if !self.why.is_empty() {
-            parts.push(self.why.clone());
+            match self.probed.filter(|p| now - p > PROBE_STALE_SECS) {
+                Some(p) => parts.push(format!(
+                    "{} (read {} ago)",
+                    self.why,
+                    agent_core::fmt::age(now - p)
+                )),
+                None => parts.push(self.why.clone()),
+            }
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -254,6 +269,7 @@ impl Workers {
                     free: h["free"].as_i64(),
                     why: h["why"].as_str().unwrap_or("").to_string(),
                     boot: h["boot"].as_i64(),
+                    probed: h["probed"].as_i64(),
                     alerts: h["alerts"]
                         .as_array()
                         .map(|a| {
@@ -1057,6 +1073,44 @@ mod tests {
         // A snapshot from before these fields reads as nothing to say, not as an error.
         let old = Workers::parse(r#"[{"name":"r","max_live":3,"free":1}]"#).unwrap();
         assert_eq!(old.rows[0].note(5000), None);
+    }
+
+    // ar-7915: a reason read 40 minutes ago, in a snapshot under SNAPSHOT_STALE_SECS, says how old it is.
+    #[test]
+    fn a_reason_from_a_probe_older_than_a_pass_names_its_age() {
+        let now = 10_000;
+        let mut w = Workers::parse(&format!(
+            r#"[{{"name":"r","why":"r: its store is in a merge conflict","probed":{}}},
+                {{"name":"q","why":"q: load 9 over 8","probed":{}}},
+                {{"name":"o","why":"o: load 9 over 8"}}]"#,
+            now - 40 * 60,
+            now - 5 * 60
+        ))
+        .unwrap();
+        assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS);
+        assert_eq!(
+            w.rows[0].note(now).unwrap(),
+            "r: its store is in a merge conflict (read 40m ago)"
+        );
+        // Negative controls: a probe inside one pass interval, and a row from before `probed`, name no age.
+        assert_eq!(w.rows[1].note(now).unwrap(), "q: load 9 over 8");
+        assert_eq!(w.rows[2].note(now).unwrap(), "o: load 9 over 8");
+        // The bar carries it: the snapshot itself is current, so the row is shown with its reason's age.
+        w.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(now as u64 - 60));
+        let bar = build(
+            &state(json!([])),
+            Ok(vec![]),
+            Ok(Stats::default()),
+            Ok(Candidates::default()),
+            Ok(w),
+            &reads(),
+            now,
+        );
+        let h = bar.hosts.iter().find(|h| h.name == "r").unwrap();
+        assert_eq!(
+            h.note.as_deref(),
+            Some("r: its store is in a merge conflict (read 40m ago)")
+        );
     }
 
     // ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.

@@ -428,6 +428,31 @@ load 'fleet_dispatch_run_harness'
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }
 
+# ar-7915: a pass wrote hosts.json only at its end, so a cleared store conflict stayed on the bar for a 23-minute pass.
+@test "a kick that probed the workers rewrites the hosts snapshot, each row with a numeric probed epoch; a kick beside a pass leaves it" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  fleet_state 0
+  export FLEET_HOST=state
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  # A pass first, for the headroom the holder's row reads; then a snapshot no probe wrote, which the kick replaces.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  echo '[]' > "$snap"
+  local before; before=$(date +%s)
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
+  jq -e --argjson t "$before" 'all(.[]; .probed | type == "number")
+    and (map(select(.holder | not)) | all(.[]; .probed >= $t))' "$snap" >/dev/null ||
+    fail "a row has no numeric probed, or the worker's is older than the kick: $(cat "$snap")"
+  # Negative control: a kick beside a pass holding the lock probes nothing under it, so the pass's own write stands.
+  echo '[]' > "$snap"
+  run flock "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_equal "$(cat "$snap")" '[]'
+}
+
 # ar-7337: the bar's line under each worker (firing alerts, 7-day failure rate, last boot, why) reads this snapshot, never ssh.
 # done_on <slug> <host> <outcome> [finished] -- a finished item that ran on <host>, in the queue's done/ for today.
 done_on() {

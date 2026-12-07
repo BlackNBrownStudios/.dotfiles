@@ -764,6 +764,7 @@ FLOOR_SHUT=10
 # its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
 # on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|->", or "unreachable",
+# and HOST_PROBED[<name>] the epoch that probe ended (the snapshot's `probed`, which the bar ages a worker's reason by),
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_MAX[<name>] is its fleet_max_live and HOST_FREE[<name>] that less the run units its live sessions hold,
 # and start_items takes each start there off it; HOST_RUNS is the runs that count, the given ones,
 # each gateway run on a worker (live_runs --gateway) and each hand start (live_hand; one here names no worker). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
@@ -774,7 +775,7 @@ FLOOR_SHUT=10
 # pass, before the gates, so every gate and pick in it reads the same numbers: a gate runs in a
 # subshell and cannot write back.
 HOST_RUNS=''
-declare -gA HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
+declare -gA HOST_PROBE=() HOST_PROBED=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
 

@@ -167,7 +167,7 @@ probe_hosts() {
   # a worker (kit, harness-ready), and re-read only its load, memory and repos (mode kept): a kick runs up to
   # KICK_ROUNDS probes within a minute or two (ar-7539). A worker no full probe reached gets one again.
   [ "${KICK:-0}" = 1 ] || HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=()   # mechanism: KICK is cmd_kick's own mark, never a setting
-  HOST_PROBE=() HOST_MISSING=() HOST_FREE=() HOST_MAX=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
+  HOST_PROBE=() HOST_PROBED=() HOST_MISSING=() HOST_FREE=() HOST_MAX=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
   fleet_hosts >/dev/null
   while IFS='|' read -r name place max listed bad repos; do
     [ "$place" = true ] || continue
@@ -177,6 +177,7 @@ probe_hosts() {
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
     if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'st=$(bash -c ". $HOME/.local/lib/agent-store.sh && store_root" 2>/dev/null); cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -n "$st" && test -f "$st/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -n "$st" && test -e "$st/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; [ "$0" = kept ] || fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' "$mode" $listed 2>/dev/null); then
       HOST_PROBE[$name]=$(sed '/^kit$/,$d' <<<"$out" | tr '\n' ' ')
+      HOST_PROBED[$name]=$EPOCHSECONDS
       HOST_MISSING[$name]=$(sed '1,/^missing$/d; /^harnesses$/,$d' <<<"$out")
       [ "$mode" = _ ] || continue
       HOST_KIT[$name]=$(sed '1,/^kit$/d; /^missing$/,$d' <<<"$out" | tr '\n' ' ')
@@ -191,6 +192,7 @@ probe_hosts() {
       HOST_HARN[$name]=$ready HOST_HARN_WHY[$name]=$why
     else
       HOST_PROBE[$name]=unreachable
+      HOST_PROBED[$name]=$EPOCHSECONDS
     fi
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
@@ -433,12 +435,12 @@ host_rows() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
-    jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
+    jq -c --arg p "${HOST_PROBE[$name]:-}" --arg pd "${HOST_PROBED[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
       '{name, dest, place, max_live, free: ($f | tonumber? // null), stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
         harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
-        boot: (($p | split(" ")[7]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
+        boot: (($p | split(" ")[7]? // "") | tonumber? // null), probed: ($pd | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
   done < <(fleet_peer_rows)
 }
 
@@ -484,22 +486,26 @@ lease_tenure() {
 # in the roster but no worker (fleet_peer_rows leaves it out), so without this row its bar line had no cap, free
 # slots or note (ar-7611). Its size and free slots are the pass's headroom (max_live, slots_free, as fleet-assess
 # run_units reads the holder's size), why is the gate that held the pass (headroom `held`), boot this machine's
-# btime; each null or empty when unread. Nothing on a machine that does not hold the lease.
+# btime, probed when that headroom was written (its mtime: a kick writes no headroom, so the holder's why is the
+# last pass's); each null or empty when unread. Nothing on a machine that does not hold the lease.
 holder_row() {
-  local hr boot
+  local hr boot at=''
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
+  [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
   boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
-  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
+  # bounded: hr is one headroom object and fl one {failed, total} object per roster host
+  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
     def num: if type == "number" then . else null end;
     {name: $name, holder: true, max_live: ($hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
-     why: ($hr.held? // "" | tostring), boot: ($b | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
+     why: ($hr.held? // "" | tostring), boot: ($b | tonumber? // null), probed: ($at | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
 # slots from it (hub_core::bar, its `hosts`), so no view runs ssh. After the pass, from the probe it and headroom
-# hold: a worker neither probed has a null free.
+# hold: a worker neither probed has a null free. A kick that probed writes it too (cmd_kick), so a worker's reason
+# is as old as the newest probe, each row's `probed`, not the last full pass (ar-7915).
 # Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
 # that does not build is left out and said, so it never holds back the workers' rows.
 hosts_write() {

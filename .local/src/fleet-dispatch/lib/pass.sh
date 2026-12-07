@@ -198,6 +198,10 @@ cmd_kick() {
   if [ "$round" -ge "$rounds" ]; then
     kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
+  # The workers' reasons from this kick's newest probe, under the lock as a pass writes them: written only at a
+  # pass's end, a cleared store conflict stayed on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside
+  # a pass, or with no round that probed, the pass's own write covers it.
+  if [ "$locked" = 1 ] && [ ${#HOST_PROBED[@]} -gt 0 ]; then hosts_write || true; pass_mark hosts; fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
