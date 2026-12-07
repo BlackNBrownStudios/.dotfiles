@@ -45,7 +45,7 @@ const refreshSections = coalesce(async () => {
   drawOpen();
 });
 
-// The last good Directory stays up under a failed read, said above it.
+// The last good Directory stays up under a failed read, said above it. Only the Overview draws it.
 const refreshDirectory = coalesce(async () => {
   try { ovst.dir = await api("/api/directory"); ovst.dirErr = null; } catch (e) { ovst.dirErr = e.message; }
   if (st.tab === "kblab") drawOverview();

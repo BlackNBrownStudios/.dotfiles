@@ -1034,7 +1034,7 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
 pub const OFF_BAR: [&str; 3] = ["daily", "agents", "ops"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
-/// has none (Tab and Shift-Tab still reach it).
+/// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.
 pub fn bar_digit(id: &str) -> Option<usize> {
     TABS.iter()
         .filter(|t| !OFF_BAR.contains(&t.id))

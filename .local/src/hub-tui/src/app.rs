@@ -185,8 +185,12 @@ impl Tab {
         };
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
-    fn index(self) -> usize {
-        Tab::SHOWN.iter().position(|t| *t == self).unwrap_or(0)
+    /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
+    /// off-bar site roots are reached too; Daily, which only agent-web lists, is stepped over.
+    fn step(self, back: bool) -> Tab {
+        let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
+        let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
+        tabs[(at + if back { tabs.len() - 1 } else { 1 }) % tabs.len()]
     }
     /// The digit that opens this tab, as the tab bar shows it; a tab off the bar, or past the
     /// tenth, has none.
