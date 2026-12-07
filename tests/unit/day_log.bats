@@ -1256,3 +1256,30 @@ who_items() {
   assert_output --partial 'board +14 (21 pts), 7 done (14 pts), 0 dropped (0 pts)'
   refute_output --partial 'board +14/-7'
 }
+
+@test "a failed snapshot names the step that failed and gather's stderr, leaves no record and does not exit 0 (ar-7948)" {
+  printf '#!/usr/bin/env bash\ncat >/dev/null; echo "boom: enrich could not read x" >&2; exit 3\n' > "$SANDBOX/bin/enrich-fail"
+  chmod +x "$SANDBOX/bin/enrich-fail"
+  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-fail" run "$SUBJECT" snapshot --date 2026-10-28
+  assert_failure
+  assert_output --partial 'gather: snapshots enrich'
+  assert_output --partial 'exited 3'
+  assert_output --partial 'snapshot step gather failed'
+  assert_output --partial 'boom: enrich could not read x'
+  assert_output --partial 'could not write'
+  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
+  [ -z "$(ls "$DAYLOG_DIR"/*.tmp 2>/dev/null)" ]
+  [ -s "$DAYLOG_DIR/2026-10-28.json.err" ]
+}
+
+@test "a gather that writes no schema names the schema check, and the next good snapshot clears the stderr file (ar-7948)" {
+  printf '#!/usr/bin/env bash\ncat >/dev/null; echo "{}"\n' > "$SANDBOX/bin/enrich-empty"
+  chmod +x "$SANDBOX/bin/enrich-empty"
+  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-empty" run "$SUBJECT" snapshot --date 2026-10-28
+  assert_failure
+  assert_output --partial 'snapshot step schema check failed'
+  assert_output --partial 'could not write'
+  run "$SUBJECT" snapshot --date 2026-10-28
+  assert_success
+  [ ! -e "$DAYLOG_DIR/2026-10-28.json.err" ]
+}
