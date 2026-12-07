@@ -314,18 +314,28 @@ fn a_waiting_item_held_on_an_unfinished_after_item_or_stranded_is_no_queue_need(
         i
     };
     let nine = Some("lab:repo-agent-9");
+    // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
+    // (lets-harmonic-phoenix-p5), each with its session gone.
+    let mut parked = waiting("parked", None, Some("lab:repo-agent-8"));
+    parked.note = Some("session repo-agent-8 ended: waiting with no ask, PR or report".into());
+    let mut partial = waiting("partial", None, Some("lab:repo-agent-8"));
+    partial.pr = Some("o/r#7".into());
     let mut read_me = reported("read-me");
     read_me.session = Some("lab:repo-agent-8".into());
     let q = Queue {
         items: vec![
             item("p1", State::Running, None),
             item("done-1", State::Done, None),
+            item("r1", State::Review, None),
             // agent-queue's hold_for: an after: slug holds while it is a live item.
             waiting("on-p1", Some("p1"), nine),
             waiting("on-both", Some("done-1, p1"), nine),
+            waiting("on-r1", Some("r1"), nine),
             // Its session lab:repo-agent-8 is no live row, it has no report and no ask stands for it.
             waiting("stranded", None, Some("lab:repo-agent-8")),
             waiting("never-ran", None, None),
+            parked,
+            partial,
             // Negative controls: an after: item that finished, one no longer in the queue, a
             // look-alike slug, and a report for the human to read with no live session.
             waiting("after-done", Some("done-1"), nine),
@@ -358,6 +368,8 @@ fn a_waiting_item_held_on_an_unfinished_after_item_or_stranded_is_no_queue_need(
             "after-gone",
             "after-look-alike",
             "never-ran",
+            "parked",
+            "partial",
             "read-me",
             "stranded"
         ]
