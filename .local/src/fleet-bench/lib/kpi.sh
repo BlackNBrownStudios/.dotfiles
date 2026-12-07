@@ -235,7 +235,7 @@ cmd_requests() {
   first=$(jq -rs --argjson s "$since" '[$s] + [.[] | select(.priority == "urgent" and .after != null) | .queued | fromdateiso8601] | min' <<<"$items")
   done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
   [ -r "$STATE_FILE" ] && sessions=$(jq -c '.sessions // []' "$STATE_FILE")
-  etas=$(latest_live | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
+  etas=$(live_now | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
     | {key: .target, value: (if .finished then "finished" else eta_cell end)}) | from_entries')
   out=$(printf '%s\n%s\n' "$items" "$done_items" | jq -cs --argjson since "$since" \
     --slurpfile sessions <(printf '%s\n' "$sessions") --slurpfile etas <(printf '%s\n' "$etas") "$REQUESTS_JQ") || return 1
