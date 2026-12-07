@@ -489,8 +489,8 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human and agent sheets, never a Focus, closed or held row (an open
-/// row whose `#at/` date is ahead counts from that date). Home's Board
+/// or doing, on the human and agent sheets, never a Focus, closed, held or parked row (an open
+/// row whose `#at/` date is ahead counts from that date): `open == agent + human`. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader

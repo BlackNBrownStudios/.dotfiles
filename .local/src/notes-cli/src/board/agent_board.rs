@@ -23,6 +23,19 @@ impl FeedRow {
             && !self.held()
             && !self.parked
     }
+
+    /// Counted in the feed's `totals.open`: a human-lane row that is open or doing, never an
+    /// epic nor held, or an agent-lane row [`Self::on_agent_board`] passes, so `open` is
+    /// `agent + human` by these two rules and no row is in one count and not the other.
+    pub(super) fn on_board(&self) -> bool {
+        match self.lane {
+            "human" => {
+                self.state != "done" && self.r#type.as_deref() != Some("epic") && !self.held()
+            }
+            "agent" => self.on_agent_board(),
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]
