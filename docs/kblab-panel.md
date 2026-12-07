@@ -22,7 +22,7 @@ A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprc
 
 ## Links from anywhere
 
-`kblab-open.desktop` is a link handler that runs `kblab-app route <url>`. A link whose host is the front door's host, or a host under it, opens in the panel like Super+K does. Any other link opens in the `browser` command of `views.conf` (Firefox). It routes only while it is the default browser:
+`kblab-open.desktop` is a link handler that runs `kblab-app route <url>`. A link whose host is the front door's host, or a host under it, opens in the panel like Super+K does. Any other link opens in the `browser` command of `views.conf`, which names a browser and never an opener such as `xdg-open` (the router refuses one, since it would hand the link back to itself). A kblab link the panel cannot open, say with no Hyprland session, opens in that browser after the note. It routes only while it is the default browser:
 
 ```sh
 for s in http https; do gio mime x-scheme-handler/$s kblab-open.desktop; done   # on

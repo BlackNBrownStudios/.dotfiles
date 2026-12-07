@@ -170,7 +170,7 @@ served() {
     # cut, not read: a tab is IFS whitespace, so read would merge an empty group with the url.
     while read -r site; do
         [ "$(url_host "${site%%[?#]*}")" = "$host" ] && return 0
-    done < <(cut -f3 <<<"$sites")
+    done < <(cut -s -f3 <<<"$sites")
     return 1
 }
 
@@ -189,21 +189,29 @@ open_section() {
 
 # route_link <url>: a link to the front door's host, or a host under it, opens in the panel; any
 # other goes to the browser line of views.conf. A backslash counts as "/", as browsers read it, so
-# a host cannot be faked after one. With no sites.conf the note says so and the link still
-# opens in the browser.
+# a host cannot be faked after one. The scheme is matched in any case, as URL schemes are. A
+# kblab link the panel cannot open (no sites.conf, no chromium, no Hyprland) still opens in the
+# browser after the note, so a link is never lost.
 route_link() {
     local url=$1 u home host browser
     [[ $url == [a-zA-Z]*:* ]] || die "not a link: $url"
+    u=${url%%:*}
+    url=${u,,}:${url#*:}
     u=${url%%[?#]*}
     host=$(url_host "${u//\\//}")
     if [[ $url == http*://* ]] && home=$(front) && home=$(url_host "$home") \
         && { [ "$host" = "$home" ] || [[ $host == *."$home" ]]; }; then
-        open_url "$url"
-        return
+        # Its own run, not a subshell: on the left of && a subshell runs with set -e off.
+        "${BASH_SOURCE[0]}" open "$url" && return
     fi
     need_conf views.conf
     browser=$(conf views.conf browser)
     [ -n "$browser" ] || die "no browser line in $CONF/views.conf"
+    # An opener that asks the default browser would hand the link back here, forever.
+    case ${browser%% *} in
+        xdg-open | gio | sensible-browser | kblab-app | */kblab-app)
+            die "views.conf browser must name a browser, not an opener: $browser" ;;
+    esac
     # shellcheck disable=SC2086 # browser is a command and its words
     setsid -f $browser "$url" >/dev/null 2>&1
 }

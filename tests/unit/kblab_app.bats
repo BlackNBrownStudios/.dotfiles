@@ -120,7 +120,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1";
 }
 
 @test "route: the front door's host and hosts under it open in the panel, any other in the browser" {
-  for url in https://lab.example/x https://Agents.lab.example/a?b=1; do
+  for url in https://lab.example/x https://Agents.lab.example/a?b=1 HTTPS://ops.lab.example/; do
     run "$SUBJECT" route "$url"
     assert_success
   done
@@ -129,8 +129,10 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1";
     run "$SUBJECT" route "$url"
     assert_success
   done
-  run grep -c -- "--app=" "$CALLS"
-  assert_output 2
+  run grep -o -- "--app=.*" "$CALLS"
+  assert_output "--app=https://lab.example/x
+--app=https://Agents.lab.example/a?b=1
+--app=https://ops.lab.example/"
   run grep '^firefox' "$CALLS"
   assert_output "firefox https://example.org/
 firefox https://evil.example/?u=lab.example
@@ -145,6 +147,22 @@ firefox file:///tmp/a.html"
   assert_success
   assert_equal "$(cat "$NOTES")" "sites.conf missing: $KBLAB_APP_CONF/sites.conf"
   assert_equal "$(cat "$CALLS")" "firefox https://lab.example/x"
+}
+
+@test "route: a kblab link the panel cannot open still opens in the browser after the note" {
+  stub hyprctl 'exit 1'
+  run "$SUBJECT" route https://agents.lab.example/x
+  assert_success
+  assert_equal "$(cat "$NOTES")" "could not read the focused monitor from hyprctl"
+  assert_equal "$(cat "$CALLS")" "firefox https://agents.lab.example/x"
+}
+
+@test "route refuses a views.conf browser that would hand the link back to the default browser" {
+  sed -i 's/^browser .*/browser xdg-open/' "$KBLAB_APP_CONF/views.conf"
+  run "$SUBJECT" route https://example.org/
+  assert_failure
+  assert_equal "$(cat "$NOTES")" "views.conf browser must name a browser, not an opener: xdg-open"
+  assert [ ! -e "$CALLS" ]
 }
 
 @test "kblab-open.desktop hands http and https links to kblab-app route" {
