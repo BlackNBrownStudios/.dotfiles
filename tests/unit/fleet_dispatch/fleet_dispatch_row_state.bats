@@ -121,7 +121,7 @@ contract_board() {
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[12,25,25,["cap","key","live","move","owner","profile","project","rule","state","why"]]'
+    '[12,25,25,["cap","key","live","move","owner","profile","project","rec","rule","state","why"]]'
 }
 
 # 2026-12-06 (plan why-is-rest-of-floating-cascade P7, ar-7854): row-state read 13 rows ready while fill promoted none, since
@@ -512,6 +512,30 @@ lab_states() {
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$HOME/.agent/asks/game/sheet1.md"
   run moves_of gk-1 gk-2
   assert_output $'gk-1 human true -\ngk-2 human true -'
+}
+
+# ar-5891 (kind design off) and hc-1028 (an auth row on the human-merge list) reached the human sheet with no
+# capabilities.md key; only an act the human must do belongs there, so their lines recommend leave (ar-7830).
+@test "route: a kind-off and a human-merge row join the decision sheet recommended leave, so recs puts no row on the human sheet; a capability-keyed row still goes (ar-7830)" {
+  route_board
+  row game agent gd-1 "- [ ] design(game): a new menu look $T <!-- id:gd-1 -->"
+  row game agent gd-2 "- [ ] fix(game): the playtest auth code #tier/3 <!-- id:gd-2 -->"
+  run cmd_route
+  assert_success
+  local s="$HOME/.agent/asks/game/sheet1.md"
+  grep -q ' - gd-1 (leave): kind design is off' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-2 (leave): its text names playtest, on the human-merge list' "$s" || fail "$(cat "$s")"
+  # NEGATIVE CONTROL: a skip naming a capabilities.md key keeps its sheet recommendation and the key
+  grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
+  sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"
+  : > "$NOTES_FIXTURE/calls.log"
+  run settle_answered_gates
+  assert_success
+  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gr-2' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  run grep -E 'lane human .*gd-[12]$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  grep -q '#ask/sheet1/left <!-- id:gd-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent"
 }
 
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
