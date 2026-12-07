@@ -684,7 +684,7 @@ qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
 pr_item() {
-  # Named o/game.git: pr_repo_dir trusts a checkout only when a remote has the ref's repo name.
+  # Named o/game.git: so_pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix crash (#12)"

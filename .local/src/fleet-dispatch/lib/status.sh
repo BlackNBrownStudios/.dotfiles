@@ -406,7 +406,8 @@ cmd_requested_stalled() {
 # plan mighty-dawn P13, ar-7842), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
-# hold), human (a failed-run hold), the judge's other skips and ready; a row no state fits has state and owner none,
+# hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
+# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854) and ready; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
 # `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
@@ -526,6 +527,8 @@ def row_state:
     elif $sm != null then $sm
     elif $skip != null and bench_keyed then st("skipped"; "fleet-triage triage, its route"; true; $skip.why)
     elif $skip != null then st("skipped"; "none"; false; "\($skip.why), and no route moves an epic")
+    elif ($r.held_area // "") != "" then
+      st("waits"; "the queue item on its area"; true; "an active queue item holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
     else st("ready"; "dispatch"; true; "") end
   | (last($row.details[]? | select(startswith("item: ")) | ltrimstr("item: ")) // "") as $item
   | if (.move // "" | IN("shape", "sheet")) and $sl[$item] then
@@ -618,7 +621,7 @@ row_state_write() {
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
 # big for an argument), beside the linked.txt, story.txt and offp.json its caller writes: cands.json ({"<project>\t<key>":
-# {off, nobody, plan, gated, line, dsig}}, every row suggest lists, verdicts aside), judged.json (per row, its latest
+# {off, nobody, plan, gated, line, dsig, held_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
 # in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
 # hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
 # it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
@@ -628,7 +631,15 @@ row_state_write() {
 row_state_facts() {
   local t rbw=''
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
-  jq -sc 'map({key: "\(.project)\t\(.key)", value: {off, nobody, plan, gated, line, dsig}}) | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
+  # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
+  # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
+  # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
+  jq -sc --argjson games "$(game_areas < "$1/cands.jsonl")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+    ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
+    | map($by[[.project, .lane, .key] | tostring] as $d | (. + {area: row_area($d; $games)}) as $a
+      | {key: "\(.project)\t\(.key)", value: ({off, nobody, plan, gated, line, dsig}
+          + (if (.nobody // "") == "" and (.gated == true or $d != null) and ($a | t3_path($d) | not) and ($a | area_held($busy)) then {held_area: $a.area} else {} end))})
+    | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   echo '{}' > "$1/judged.json"
   [ ! -f "$VERDICTS" ] || jq -cRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'

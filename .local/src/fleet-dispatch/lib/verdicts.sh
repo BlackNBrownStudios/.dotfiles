@@ -427,7 +427,7 @@ shape_brief() {
 # of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in RANK_JQ order. Each
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
 # `verdict`, the latest under this policy for this text, or `unjudged`; `held`, whether an active
-# queue item holds its area (never on a row judged tier 3, which no area holds); and `blocked`, every counted reason it would not start (nobody_why,
+# queue item holds its area (ROW_JQ area_held, as picks reads it: never on a t3_path row, and a gated row by its own tier); and `blocked`, every counted reason it would not start (nobody_why,
 # a gate not yet clear (gate_wait), size, the judge's skip, a held area; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
 # in the last day. Display only: it never judges, claims or queues. `--write` stores it for the hub
@@ -438,14 +438,14 @@ cmd_suggest() {
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
   jq -sc --argjson triage_queued "$(triage_queued_json "$cands")" --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
-    --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" "$RANK_JQ$ROW_JQ"'
+    --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map(. as $c | $by[[.project, .lane, .key] | tostring] as $d
       | . + {auto: (.worker != ""), area: row_area($d; $games), stale: ($d != null and $d.verdict != "failed" and $d.policy != $sig),
              verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
                        elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
                        elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
-      | . + {held: (.area != "" and $d.tier != 3 and .tier != 3 and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null),
+      | . + {held: ((t3_path($d) | not) and area_held($busy)),
              size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
         (if triage_queued then "fleet-bench triage queues it" else empty end),

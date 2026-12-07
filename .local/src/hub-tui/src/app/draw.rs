@@ -535,7 +535,8 @@ impl App {
             night: self.night.as_ref(),
             fixes: &self.fixes,
         };
-        let grid = self.home_cards(i);
+        // Only the work site's cards; the rest are the Overview's (`cards::home`).
+        let grid = hub_core::cards::home(self.home_cards(i));
         let chain = self
             .queue
             .as_ref()

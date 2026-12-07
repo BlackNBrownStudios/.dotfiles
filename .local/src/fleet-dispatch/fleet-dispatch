@@ -372,11 +372,14 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
   | sort_by((.sprint // 1), (.uncommitted // 0), (.cleanup // 1), pool_term($pi), (.frank // 1e15), (.wrank // 0), (.krank // 1), ({"prod": 0, "beta": 1}[.stage] // 2), (.t3rank // []));
 '
 
-# repo_dir <project> -> the checkout its code lives in; nothing for a notes-only project.
-# The registry's own resolver (project-name.sh), reading DISPATCH_PROJECT_MAP.
+# The registry's own resolver (project-name.sh): project_repo_path <project> is the checkout its code lives
+# in, so_pr_dir <ref> <project> the one an item's PR merged into.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
+# Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
+# one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
+PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/live-sessions.sh
 . "$HERE/../lib/live-sessions.sh"   # live_session_alive: claude_pid_live
 # shellcheck source=../lib/plan-phases.sh
@@ -471,7 +474,15 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # row_area($d; $games): the area a row holds: the first game of its project ($games, game_areas) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
-  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'
+  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
+# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one an active queue item holds
+# ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
+# ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
+def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
+# t3_path($d): a row the tier-3 gate takes (t3_ready), which no area holds: one of tier 3, a tier3 worker'"'"'s copy, or a
+# row not gated that its verdict $d read as tier 3. A gated row picks takes by its own tier, whatever $d says. picks
+# needs no t3_path: UNATTENDED_TIER_CEILING (2) already drops every such row; raising it to 3 means picks reads t3_path.
+def t3_path($d): .worker == "tier3" or .tier == 3 or (.gated != true and $d.tier == 3);'
 
 # triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
 # rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
