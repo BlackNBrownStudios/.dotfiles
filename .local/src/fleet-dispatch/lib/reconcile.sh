@@ -336,7 +336,7 @@ settle_answered_gates() {
     for g in $t; do
       [[ $g == ask/?* && $g != ask/*/left ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       aid=${g#ask/}; aid=${aid%%/*}
-      ask=$(agent-ask show "$aid" </dev/null 2>/dev/null) || continue
+      ask=$(ask_show "$aid") || continue
       st=$(sed -n '/^status: */{s///p;q;}' <<<"$ask")
       sheet=''; [[ $(sed -n '/^question: */{s///p;q;}' <<<"$ask") != "$SHEET_Q"* ]] || sheet=1
       # Any answer, as ask_pending reads it: the human's, the judge's or an agent's.
@@ -346,7 +346,7 @@ settle_answered_gates() {
         # duplicate of the answer the human gave on it since (WArrA5, ar-4703): the gate follows, options and all.
         # The option goes with it: the other ask's answer settles the row as any answer does.
         if [[ $rsn =~ ^(joined|duplicate\ of)\ ([A-Za-z0-9_-]+): ]] && to=${BASH_REMATCH[2]} && how=${BASH_REMATCH[1]} &&
-          agent-ask show "$to" </dev/null >/dev/null 2>&1; then
+          ask_show "$to" >/dev/null; then
           [ "$how" = joined ] || how='was cancelled as a duplicate of'
           if np "$prof" ptask "$p" --agent tag --add "ask/$to${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
             logline "moved $p row $id from #$g to ask $to: ask $aid $how it"
@@ -512,7 +512,7 @@ repose_ask() {
   ctx=${A[context]}
   [[ $ctx != "$REPOSED_MARK"* ]] || return 0
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
-  if ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && agent-ask show "$new" </dev/null >/dev/null 2>&1; }; then
+  if ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
     q=${A[question]} kind=${A[kind]:-question} ap=${A[project]:-$p}
     # A retry-or-drop ask ask_failed_rows posted (a `cleared` verdict names it) goes back as the gate it
     # is now, so the judge answers it; ones posted before 2026-11-23 were approvals.
@@ -529,7 +529,7 @@ repose_ask() {
     new=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
         ${opts:+--options "$opts"} ${A[recommend]:+--recommend "${A[recommend]}"} ${A[recommend_why]:+--why "${A[recommend_why]}"} \
         --context "$ctx" -- "$q" </dev/null 2>/dev/null | tail -n 1)
-    [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && agent-ask show "$new" </dev/null >/dev/null 2>&1 ||
+    [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null ||
       { say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id"; return 0; }
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
       say "settle_answered_gates: could not record ask $new as the re-post of $aid"

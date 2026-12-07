@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: settling an item by its PR, the fix-ci and lander owners of a parked PR, and takeovers of pushed work.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 78 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 82 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -261,8 +261,9 @@ OUT
 }
 
 # adopt_closed <tags> <comment> -- pr_item's fix-crash as adopt-prs files it (from auto:adopt, its row game
-# gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> as the last one before the close and one
-# after it; gh runs its real -q filter over that PR for the close read. Ask ywriLY is answered, ask pendNG pending.
+# gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> made a second before the close, an older and a
+# later comment that each cite a decision; gh runs its real -q filter for the close read. Ask ywriLY is answered
+# close, ask keepIT answered keep, ask pendNG pending.
 adopt_closed() {
   pr_item CLOSED
   printf 'gm-7\t- [/] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
@@ -270,9 +271,10 @@ adopt_closed() {
   sed -i "s/^from: .*/from: auto:adopt\nrow: game:gm-7\ntags: $1/; /^lane: human/d; /^profile: /d" "$f"
   sheet_asks
   printf 'id: ywriLY\nstatus: answered\nanswered_by: judge\nanswer: close\nquestion: close #12?\n' > "$HOME/.agent/asks/game/ywriLY.md"
+  printf 'id: keepIT\nstatus: answered\nanswered_by: judge\nanswer: keep: it still lands\nquestion: close #12?\n' > "$HOME/.agent/asks/game/keepIT.md"
   printf 'id: pendNG\nstatus: pending\nquestion: close #12?\n' > "$HOME/.agent/asks/game/pendNG.md"
   jq -n --arg b "$2" '{state: "CLOSED", closedAt: "2026-11-28T14:25:05Z", comments: [
-    {body: "an earlier note on #12", createdAt: "2026-11-25T18:40:34Z"},
+    {body: "an earlier note: superseded by #77", createdAt: "2026-11-25T18:40:34Z"},
     {body: $b, createdAt: "2026-11-28T14:25:04Z"},
     {body: "a later comment, superseded by #99", createdAt: "2026-11-29T09:00:00Z"}]}' > "$NOTES_FIXTURE/pr.close.json"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
@@ -306,8 +308,8 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
 }
 
 @test "reap: an adopt item whose PR closed citing no decision still fails and un-starts its row" {
-  # NEGATIVE CONTROL: the same reap and fixture, a comment with no decision in it. The later comment's
-  # "superseded by #99" was made after the close, so it is not the close's reason.
+  # NEGATIVE CONTROL: the same reap and fixture, a comment with no decision in it. The older comment's
+  # "superseded by #77" and the later one's "superseded by #99" were not made with the close, so neither is its reason.
   adopt_closed adopt "closing, this went stale"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
@@ -320,6 +322,24 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
   refute_output --partial 'dropped'
+}
+
+@test "reap: an adopt item whose PR closed on an ask answered other than close fails as before" {
+  adopt_closed adopt "Closing on Ask keepIT."
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'dropped'
+}
+
+@test "reap: an adopt item whose close comment cannot be read stays running, never failed" {
+  adopt_closed adopt "Superseded by #3608."
+  gh_script 'case "$*" in *"--json closedAt,comments"*) exit 1 ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item'
+  refute_output --partial 'dropped'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
+  grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
 }
 
 @test "reap: a work item's PR closed by decision is no adopt close: it fails and its row goes back to be judged" {
