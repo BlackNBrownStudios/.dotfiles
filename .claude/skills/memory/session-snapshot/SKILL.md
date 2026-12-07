@@ -1,7 +1,7 @@
 ---
 name: session-snapshot
 description: >-
-  Spin the fleet down before a reboot or upgrade and back up after boot, plus a snapshot of what dies (sessions, servers, containers, dirty repos). Use for "spin everything down", "I want to reboot", "what's running before I reboot", "restore my sessions". One session: wind-down.
+  Spin the fleet down before a reboot or upgrade and back up after, with a snapshot of what dies. Use for "spin everything down", "I want to reboot", "what's running before I reboot", "restore my sessions". One session: wind-down.
 metadata:
   category: memory
   tags: [session, reboot, upgrade, inventory]

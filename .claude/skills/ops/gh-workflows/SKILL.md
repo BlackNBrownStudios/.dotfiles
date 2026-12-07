@@ -1,6 +1,6 @@
 ---
 name: gh-workflows
-description: GitHub operations via the gh CLI - pull requests, issues, CI checks, workflow runs, releases, and repo management. Use whenever the user asks to interact with GitHub (create/view PRs, check CI, browse issues, run workflows, etc.). Prefer this over any GitHub MCP.
+description: GitHub through the gh CLI - PRs, issues, CI checks, workflow runs, releases, repos. Use whenever the user asks to work with GitHub (create or view PRs, check CI, browse issues). Prefer this over any GitHub MCP.
 metadata:
   category: ops
   tags: [git, github, pull-requests, ci]

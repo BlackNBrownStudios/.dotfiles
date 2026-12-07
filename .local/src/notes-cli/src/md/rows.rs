@@ -34,7 +34,7 @@ pub fn default_priority() -> &'static str {
 /// and the empty `- [ ] ` placeholder, are returned untouched. A sheet row gets no default: an
 /// untagged sheet row is untriaged, and triage gives it a real priority.
 ///
-/// The placeholder is the load-bearing exclusion: the sweep re-emits one every run, so
+/// The placeholder is the load-bearing exclusion: the sweep re-emits one on every human sheet, so
 /// tagging it would make each sweep differ from the one before it and the file would churn
 /// forever. Prose is excluded for a simpler reason: it is not a task and cannot have a
 /// priority.
