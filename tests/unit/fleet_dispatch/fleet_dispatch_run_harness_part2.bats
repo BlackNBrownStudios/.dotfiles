@@ -432,24 +432,28 @@ load 'fleet_dispatch_run_harness'
 @test "a kick that probed the workers rewrites the hosts snapshot, each row with a numeric probed epoch; a kick beside a pass leaves it" {
   route_ready
   acct main:ok
-  worker '2.0 16 1 50'
+  # The probe's ninth field is the worker's clock when it answered (`date +%s` after btime).
+  worker '2.0 16 1 50 0 1 - 1764640000 1764650000'
   fleet_state 0
   export FLEET_HOST=state
   snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
-  # A pass first, for the headroom the holder's row reads; then a snapshot no probe wrote, which the kick replaces.
+  # A pass first, for the headroom and failure rates the kick's rows reuse; then a snapshot no probe wrote.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
   echo '[]' > "$snap"
-  local before; before=$(date +%s)
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
-  jq -e --argjson t "$before" 'all(.[]; .probed | type == "number")
-    and (map(select(.holder | not)) | all(.[]; .probed >= $t))' "$snap" >/dev/null ||
-    fail "a row has no numeric probed, or the worker's is older than the kick: $(cat "$snap")"
-  # Negative control: a kick beside a pass holding the lock probes nothing under it, so the pass's own write stands.
+  assert_equal "$(jq -c '.[0].probed' "$snap")" 1764650000
+  jq -e 'all(.[]; .probed | type == "number")' "$snap" >/dev/null || fail "a row has no numeric probed: $(cat "$snap")"
+  # The kick read no queue for the rates: they are the last snapshot's, here the [] it replaced.
+  assert_equal "$(jq -c 'map(.fails)' "$snap")" '[null,null]'
+  # Negative control: a kick beside a pass outside its start phase (the mark names the kick itself, exec'd under the
+  # held lock) probes and may start, but leaves the snapshot to the pass's own write.
+  mkdir -p "$FLEET_DISPATCH_DIR"
   echo '[]' > "$snap"
-  run flock "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  run flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.beside-open"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  refute_output --partial 'a pass is in its start phase'
   assert_equal "$(cat "$snap")" '[]'
 }
 
@@ -519,6 +523,29 @@ done_on() {
   rm "$HOME/.agent/.sync/since-fleet"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(jq -c '.[1].fails' "$snap")" null
+}
+
+# ar-7914: while machine_why holds local starts and a worker is open, machine_here_why drops it while
+# remote_open, so headroom held is empty; the holder's row must still name that hold instead of showing none.
+@test "the lease holder's row names its machine hold when headroom held none and machine_why holds local starts" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  headroom_last() { echo '{"max_live": 50, "slots_free": 34}'; }
+  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  remote_open() { return 0; }
+  local row; row=$(holder_row '{}')
+  assert_equal "$(jq -r .why <<<"$row")" "starts here held: load 28.28 on 28 cores is over the 0.99 pace; workers take them"
+  assert_equal "$(jq -r .holder <<<"$row")" true
+  # With no worker open the row names the hold and never says workers take the starts.
+  remote_open() { return 1; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'starts here held: load 28.28 on 28 cores is over the 0.99 pace'
+  # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
+  machine_why() { :; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" ''
+  headroom_last() { echo '{"max_live": 50, "slots_free": 0, "held": "slots full"}'; }
+  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
 }
 
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,

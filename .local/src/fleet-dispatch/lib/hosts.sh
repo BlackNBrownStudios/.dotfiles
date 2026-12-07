@@ -483,34 +483,44 @@ lease_tenure() {
 # holder_row <fails> -> the one `hosts --json`-shaped row for this machine while it holds the fleet lease: it is
 # in the roster but no worker (fleet_peer_rows leaves it out), so without this row its bar line had no cap, free
 # slots or note (ar-7611). Its size and free slots are the pass's headroom (max_live, slots_free, as fleet-assess
-# run_units reads the holder's size), why is the gate that held the pass (headroom `held`), boot this machine's
-# btime, probed when that headroom was written (its mtime: a kick writes no headroom, so the holder's why is the
-# last pass's); each null or empty when unread. Nothing on a machine that does not hold the lease.
+# run_units reads the holder's size), why is the gate that held the pass (headroom `held`), and when that held
+# nothing, the hold this machine's own pace puts on local starts ('starts here held: <machine_why>', with
+# '; workers take them' while a worker is open, remote_open), boot this machine's btime, probed when that why was
+# read (headroom's mtime for its held, which a kick does not rewrite; now for machine_why); each null or empty when
+# unread. Nothing on a machine that does not hold the lease. machine_why is read once per hosts_write, only when
+# headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
 holder_row() {
-  local hr boot at=''
+  local hr boot why mw at=''
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
   boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
+  why=$(jq -r '.held // ""' <<<"$hr")
+  if [ -z "$why" ]; then
+    mw=$(machine_why)
+    [ -z "$mw" ] || { why="starts here held: $mw$(remote_open && echo '; workers take them')"; at=$EPOCHSECONDS; }
+  fi
   # bounded: hr is one headroom object and fl one {failed, total} object per roster host
-  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
+  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
     def num: if type == "number" then . else null end;
     {name: $name, holder: true, max_live: ($hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
-     why: ($hr.held? // "" | tostring), boot: ($b | tonumber? // null), probed: ($at | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
+     why: $w, boot: ($b | tonumber? // null), probed: ($at | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
 # slots from it (hub_core::bar, its `hosts`), so no view runs ssh. After the pass, from the probe it and headroom
 # hold: a worker neither probed has a null free. A kick that probed writes it too (cmd_kick), so a worker's reason
-# is as old as the newest probe, each row's `probed`, not the last full pass (ar-7915).
+# is as old as the newest probe, each row's `probed`, not the last full pass (ar-7915). With --kick each row's
+# fails is the last snapshot's, which only a pass re-reads: a fresh one is a week of done items on every kick.
 # Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
 # that does not build is left out and said, so it never holds back the workers' rows.
 hosts_write() {
   local rows fails own
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
-  fails=$(host_fails "$FLEET_HOST" "$(lease_tenure)")
+  if [ "${1:-}" = --kick ]; then fails=$(jq -c 'map(select(.name | type == "string") | {key: .name, value: .fails}) | from_entries' "$HOSTS_SNAP" 2>/dev/null)
+  else fails=$(host_fails "$FLEET_HOST" "$(lease_tenure)"); fi
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   own=$(holder_row "$fails") || { own=''; say "hosts snapshot: this machine's own row did not build, so it is left out"; }
   if rows=$(host_rows '' "$fails") && rows+=${own:+$'\n'$own} && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi

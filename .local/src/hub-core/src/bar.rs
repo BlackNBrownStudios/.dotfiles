@@ -1087,7 +1087,7 @@ mod tests {
             now - 5 * 60
         ))
         .unwrap();
-        assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS);
+        const { assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS) };
         assert_eq!(
             w.rows[0].note(now).unwrap(),
             "r: its store is in a merge conflict (read 40m ago)"

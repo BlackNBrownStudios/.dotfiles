@@ -141,16 +141,18 @@ no_checks_then() {
   handoff_stub 0
   no_checks_then 4 green
   printf '%s\n' "$INCIDENT" "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
-  # the land reaches its first read well inside HANDOFF_AFTER=4 (about 1s here), and that read takes 4s, so
-  # every check after it is past HANDOFF_AFTER: SECONDS is agent-land's clock, which a stub cannot move
+  # the land's clock (AGENT_LAND_CLOCK) reads 0 up to the first provider-status read and 5 from it on, so every check
+  # after that read is past HANDOFF_AFTER=4, however slowly a loaded runner starts the land
+  echo 0 >"$NOTES_FIXTURE/clock"
   mv "$SANDBOX/bin/provider-status" "$SANDBOX/bin/provider-status.real"
-  printf '#!/usr/bin/env bash\n[ -e "$NOTES_FIXTURE/slow.done" ] || { touch "$NOTES_FIXTURE/slow.done"; /bin/sleep 4.1; }\nexec "$0.real" "$@"\n' >"$SANDBOX/bin/provider-status"
+  printf '#!/usr/bin/env bash\necho 5 >"$NOTES_FIXTURE/clock"\nexec "$0.real" "$@"\n' >"$SANDBOX/bin/provider-status"
   chmod +x "$SANDBOX/bin/provider-status"
   fake_sleep
-  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 land_outage
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock" land_outage
   # two incident reads held it; the re-trigger starts a run, which own_parked_pr can land
   assert_failure 6
   assert_line --partial "outage: GitHub: Actions delayed (major)"
+  assert_line --partial "waited 5s on #42's checks"
   [ "$(grep -n '^outage: closed and reopened #42' <<<"$output" | cut -d: -f1)" -lt "$(grep -n 'handed off' <<<"$output" | head -1 | cut -d: -f1)" ]
   run grep -c . "$SANDBOX/handoff.log"
   assert_output 1
