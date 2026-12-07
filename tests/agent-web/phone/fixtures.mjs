@@ -702,7 +702,7 @@ function reportRow(i, date, state, kind = "report") {
     target: `journal/refs/${date}/${slug}`, link: `#reports/${id}`,
   };
 }
-const REPORT_COLS = ["report", "from", "state", "when", "day"].map((key) => ({ ...col(key), role: key === "report" ? "lead" : key === "state" || key === "when" ? "glance" : "" }));
+const REPORT_COLS = ["report", "from", "state", "when", "day", "id"].map((key) => ({ ...col(key), role: key === "report" ? "lead" : key === "state" || key === "when" ? "glance" : "" }));
 const reportList = (rows, states) => ({ rows, table: { ...table(rows.length, [], states, { from: PROJECTS.slice(0, 4) }), columns: REPORT_COLS } });
 const reportArchive = Array.from({ length: 7 }, (_, d) => {
   const date = dayOf(1440 * (d + 1));
