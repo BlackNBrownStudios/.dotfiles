@@ -875,8 +875,9 @@ job_runner() { local w; read -ra w <<<"$1"; printf '%s' "${w[0]:-}"; }
 job_ledger() {
   local d
   d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
-  jq -rn --arg n "$1" --slurpfile s <(printf '%s\n' "$2") \
-    'first(inputs | select(.name == $n and (.started // 0) >= $s[0]) | (.outcome // "") | if . == "" then "NONE" else . end)' \
+  # bounded: one since-epoch, an empty one makes jq fail (no finished run) instead of matching every run
+  jq -rn --arg n "$1" --argjson s "$2" \
+    'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.outcome // "") | if . == "" then "NONE" else . end)' \
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
 }
 
