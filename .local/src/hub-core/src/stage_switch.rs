@@ -26,6 +26,8 @@ pub struct Switch {
     pub owner: String,
     /// What goes through while it is held (`ArrowDef::passes`).
     pub passes: Option<String>,
+    /// What the stage is for, in a sentence (`ArrowDef::question`).
+    pub question: Option<String>,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -67,6 +69,7 @@ impl Stages {
                 hold: s.hold.clone(),
                 owner: s.owner.clone(),
                 passes: s.passes.clone(),
+                question: s.question.clone(),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
