@@ -1152,10 +1152,10 @@ mod hosts {
     use super::*;
     use tower::ServiceExt;
 
-    const OPS: &str = "ops.example";
+    pub(super) const OPS: &str = "ops.example";
 
     /// The router over the test list, and a signed-in cookie.
-    fn app() -> (Router, String) {
+    pub(super) fn app() -> (Router, String) {
         phone_routes::app_on(
             None,
             "ok",
@@ -1164,7 +1164,7 @@ mod hosts {
     }
 
     /// One request: its status, `Location` and body.
-    async fn send(
+    pub(super) async fn send(
         app: &Router,
         method: &str,
         host: Option<&str>,
@@ -1377,15 +1377,19 @@ mod hosts {
             ("work.example", "Work"),
             ("kblab.example", "kblab"),
         ] {
-            // Signed out, and a refused callback: both are the sign-in page under the host's name.
-            for path in ["/", "/oauth/callback"] {
-                let body = send(&app, "GET", Some(host), path, &[]).await.2;
-                assert!(
-                    body.contains(&format!("<title>Sign in - {site}</title>"))
-                        && body.contains(&format!("<h1>{site}</h1>")),
-                    "{host} {path}: {body}"
-                );
-            }
+            // A refused callback or handoff is the sign-in page under the host's name (a signed-out
+            // visit to any host but the front goes to the front: `tests/handoff.rs`).
+            let path = if host == "kblab.example" {
+                "/oauth/callback"
+            } else {
+                "/oauth/handoff?code=x"
+            };
+            let body = send(&app, "GET", Some(host), path, &[]).await.2;
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>"))
+                    && body.contains(&format!("<h1>{site}</h1>")),
+                "{host} {path}: {body}"
+            );
             // A refused key form too.
             let origin = format!("https://{host}");
             let form = [
@@ -1413,22 +1417,6 @@ mod hosts {
             .await
             .2;
         assert!(body.contains("<title>Sign in - Agents</title>"), "{body}");
-    }
-
-    #[tokio::test]
-    async fn the_sign_in_returns_to_the_host_it_started_on() {
-        let (app, _) = app();
-        for (host, want) in [
-            (OPS, "https%3A%2F%2Fops.example%2Foauth%2Fcallback"),
-            (
-                "agents.example:8443",
-                "https%3A%2F%2Fagents.example%2Foauth%2Fcallback",
-            ),
-        ] {
-            let (code, loc, _) = send(&app, "GET", Some(host), "/login", &[]).await;
-            assert_eq!(code, StatusCode::SEE_OTHER);
-            assert!(loc.contains(&format!("redirect_uri={want}")), "{loc}");
-        }
     }
 
     #[tokio::test]
@@ -1485,3 +1473,5 @@ mod hosts {
         assert!(body.contains("<title>Agents</title>"));
     }
 }
+
+mod handoff;
