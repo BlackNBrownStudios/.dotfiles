@@ -252,6 +252,10 @@ bats_require_minimum_version 1.5.0
     ev 4000 '{action: "skipped", id: "g-5", from: "game", why: "gate=hold"}'
     ev 2000 '{action: "dropped", id: "g-5", from: "game"}'
     ev 1000 '{action: "started", id: "g-6", from: "game"}'
+    ev 3000 '{action: "skipped", id: "g-8", from: "game", why: "gate=hold"}'
+    ev 2500 '{action: "item-set", id: "g-8", from: "game"}'
+    ev 1000 '{action: "item-moved", id: "g-8", from: "game"}'
+    ev 500 '{action: "skipped", stage: "intake", id: "g-9", from: "game", why: "gate=cap"}'
     echo 'not json'
   } > "$BENCH_INGEST"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" %s %s %s\n' \
@@ -262,13 +266,14 @@ bats_require_minimum_version 1.5.0
   export BENCH_INTAKE_CMD=cap-stub
   run "$SUBJECT" pipeline --json
   assert_success
-  # g-1's second judge skip continues its wait; it-1 joins g-3 through item-added; g-4 ended before the window; g-6 was never held
+  # g-1's second judge skip continues its wait; it-1 joins g-3 through item-added; g-4 ended before the window; g-6 was never held;
+  # g-8's item-set is no move, so its wait ends at item-moved; g-9's skip is another stage's, no gate
   assert_equal "$(jq -c '.stages[] | select(.stage == "dispatch") | .gates' <<<"$output")" \
-    '[{"gate":"judge","held":1,"oldest_min":120,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"room","held":1,"oldest_min":30,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"load","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":20,"wait_p90_min":20},{"gate":"hold","held":0,"oldest_min":null,"ended_24h":1,"wait_p50_min":33,"wait_p90_min":33}]'
+    '[{"gate":"judge","held":1,"oldest_min":120,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"room","held":1,"oldest_min":30,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"hold","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":33,"wait_p90_min":33},{"gate":"load","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":20,"wait_p90_min":20}]'
   assert_equal "$(jq -c '.stages[] | select(.stage == "intake") | .cap_today' <<<"$output")" \
     "{\"date\":\"$(date -d "@$T0" +%F)\",\"admitted\":6,\"refused\":4,\"rows\":[{\"project\":\"app\",\"admitted\":2,\"refused\":3},{\"project\":\"game\",\"admitted\":4,\"refused\":1}]}"
   run "$SUBJECT" pipeline
-  assert_line 'dispatch gates: judge 1 held oldest 2h; room 1 held oldest 30m; load 0 held, 2 waits ended 24h p50 20m p90 20m; hold 0 held, 1 waits ended 24h p50 33m p90 33m'
+  assert_line 'dispatch gates: judge 1 held oldest 2h; room 1 held oldest 30m; hold 0 held, 2 waits ended 24h p50 33m p90 33m; load 0 held, 2 waits ended 24h p50 20m p90 20m'
   # NEGATIVE CONTROL: with no skipped event the list is empty and the line is gone, not an error
   jq -c 'select(.action != "skipped")' "$BENCH_INGEST" 2>/dev/null > "$SANDBOX/kept" || :
   mv "$SANDBOX/kept" "$BENCH_INGEST"

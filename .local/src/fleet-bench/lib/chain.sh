@@ -666,8 +666,8 @@ pipeline_json() {
 
 # pipeline_gates <now> < snapshot -> the snapshot with two counts on its stages, both read from the store that owns
 # them. The dispatch stage gets `gates`, the work dispatch passed over, by gate. A row's or item's wait at a gate
-# runs from its `skipped` event (`--why "gate=<id>..."`, written when the gate changes) to its next start, a
-# `skipped` at another gate, or its leaving the board or queue (done, dropped, item-cancelled). An item's events
+# runs from its dispatch `skipped` event (`--why "gate=<id>..."`, written when the gate changes) to its next
+# `skipped` at another gate or its next move, any action in PIPELINE_GATE_ENDS. An item's events
 # join its row's through the event that names both (item-added, promoted). Each gate gets
 # {gate, held, oldest_min, ended_24h, wait_p50_min, wait_p90_min}: held counts the waits still open, oldest_min is
 # the longest of those, and the percentiles cover the waits that ended in the last 24h. The list is sorted by held,
@@ -675,13 +675,16 @@ pipeline_json() {
 # stage gets `cap_today`, today's local counts from `notes ingest cap` (BENCH_INTAKE_CMD, the reader the cap KPIs
 # use): {date, admitted, refused, rows: [{project, admitted, refused}]}, most refused first; null when unreadable.
 # Why: plan i-want-the-cleaneast-flickering-wave P4, which moves the cap counts from Settings to the Flow tab.
+# The actions that end a wait at a dispatch gate: a start, a promotion, or the row or item leaving the queue.
+# A note on the row (item-set, tagged, edited) is not a move, so it leaves the wait open.
+PIPELINE_GATE_ENDS="skipped|started|running|item-added|item-claimed|promoted|item-moved|item-cancelled|requeued|unstarted|dropped|done|dup|merged|reaped|settled|rehomed"
 pipeline_gates() {
   local t=$1 snap gates=null cap=null day
   snap=$(cat) || return 1
   day=$(date -d "@$t" +%F)
-  [ -r "$BENCH_INGEST" ] && gates=$({ grep -hE '"action":"(skipped|started|item-added|promoted|item-cancelled|dropped|done)"' "$BENCH_INGEST" || :; } \
+  [ -r "$BENCH_INGEST" ] && gates=$({ grep -hE "\"action\":\"($PIPELINE_GATE_ENDS)\"" "$BENCH_INGEST" || :; } \
     | jq -nRc --argjson t "$t" "$JQ_LIB"'
-      [inputs | fromjson? | objects] | map(select(.id or .item) | . + {e: (.ts | epoch)} | select(.e != null and .e <= $t)) | sort_by(.e) as $ev
+      [inputs | fromjson? | objects] | map(select((.id or .item) and (.action != "skipped" or .stage == "dispatch")) | . + {e: (.ts | epoch)} | select(.e != null and .e <= $t)) | sort_by(.e) as $ev
       | ([$ev[] | select(.id and .item) | {key: .item, value: .id}] | from_entries) as $row
       | [$ev | group_by(.id // $row[.item // ""] // .item)[]
          | reduce .[] as $x ({open: null, spans: []};

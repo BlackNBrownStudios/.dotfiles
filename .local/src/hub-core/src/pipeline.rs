@@ -55,6 +55,14 @@ pub struct GateWait {
     pub wait_p90_min: Option<f64>,
 }
 
+/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct CapRow {
+    pub project: String,
+    pub admitted: u64,
+    pub refused: u64,
+}
+
 /// Today's intake cap counts (`notes ingest cap`, read by fleet-bench), every board the cap touched,
 /// the most refused first.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
@@ -63,8 +71,7 @@ pub struct CapToday {
     pub date: String,
     pub admitted: u64,
     pub refused: u64,
-    /// Each board's line, as `notes ingest cap --json` prints it less its date and cap.
-    pub rows: Vec<crate::intake::Cap>,
+    pub rows: Vec<CapRow>,
 }
 
 /// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
@@ -238,7 +245,8 @@ pub(crate) mod tests {
                 let key = if is_stage(step) { "stage" } else { "step" };
                 serde_json::json!({key: step, "wip": wip, "age_p90_min": p90,
                     "bound": p90 / ratio, "ratio": ratio, "score": ratio, "verdict": verdict,
-                    "problems_n": null})
+                    "problems_n": null, "gates": [],
+                    "cap_today": {"date": "", "admitted": 0, "refused": 0, "rows": []}})
             })
             .partition(|r| r.get("stage").is_some());
         let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));

@@ -1243,9 +1243,16 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         has("Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"),
         "{facts:?}"
     );
-    // NEGATIVE CONTROL: an empty gate list and an unread one say nothing.
-    for gates in [Some(vec![]), None] {
-        let facts = gate_cap_facts(gates, None, "dispatch");
+    // An unread log says so; NEGATIVE CONTROL: an empty gate list says nothing.
+    let facts = gate_cap_facts(None, None, "dispatch");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Gate waits: not read (the chain event log)"),
+        "{facts:?}"
+    );
+    {
+        let facts = gate_cap_facts(Some(vec![]), None, "dispatch");
         assert!(
             !facts
                 .iter()
@@ -1258,18 +1265,21 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
 /// P4: the intake link carries today's cap counts, which Settings used to show.
 #[test]
 fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
-    use crate::pipeline::CapToday;
-    let row = |project: &str, admitted, refused| crate::intake::Cap {
+    use crate::pipeline::{CapRow, CapToday};
+    let row = |project: &str, admitted, refused| CapRow {
         project: project.into(),
         admitted,
         refused,
-        ..Default::default()
     };
     let cap = CapToday {
-        date: "2026-12-07".into(),
+        date: local_day(0),
         admitted: 11,
         refused: 4,
         rows: vec![row("apo", 1, 3), row("game", 10, 1)],
+    };
+    let stale = CapToday {
+        date: "1969-01-01".into(),
+        ..cap.clone()
     };
     let facts = gate_cap_facts(None, Some(cap), "intake");
     let has = |f: &str| facts.iter().any(|x| x == f);
@@ -1278,9 +1288,24 @@ fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
         has("By board, admitted/refused: apo 1/3, game 10/1"),
         "{facts:?}"
     );
-    // NEGATIVE CONTROL: a day with no row and an unread count say nothing.
-    for cap in [Some(CapToday::default()), None] {
-        let facts = gate_cap_facts(None, cap, "intake");
+    // A snapshot from another day names it, and an unread count says so.
+    let facts = gate_cap_facts(None, Some(stale), "intake");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Cap on 1969-01-01: 11 admitted, 4 refused"),
+        "{facts:?}"
+    );
+    let facts = gate_cap_facts(None, None, "intake");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Cap today: not read (notes ingest cap)"),
+        "{facts:?}"
+    );
+    // NEGATIVE CONTROL: a day with no row says nothing.
+    {
+        let facts = gate_cap_facts(None, Some(CapToday::default()), "intake");
         assert!(
             !facts
                 .iter()

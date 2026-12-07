@@ -18,6 +18,7 @@
 //! stops it (`held`, red) or a gate paused it with no hold (`paused`, amber). Each loop and exit is
 //! seated on the state it leaves. The head names the one worst thing, red over amber.
 
+use chrono::{Local, TimeZone};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -603,7 +604,7 @@ fn state_facts(
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<String> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
@@ -619,8 +620,11 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
             _ => {}
         }
         facts.extend(why_line(key, s));
-        facts.extend(gate_lines(s));
-        facts.extend(cap_lines(s));
+        match key {
+            "dispatch" => facts.extend(gate_lines(s)),
+            "intake" => facts.extend(cap_lines(s, &local_day(now))),
+            _ => {}
+        }
     }
     // Land is the move that fails, so its failures are said on it, from the review step's count.
     if key == "land" {
@@ -632,11 +636,14 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
 
 /// The dispatch gates in words, from the snapshot's `gates`: what each holds now and how long the
 /// waits that ended took. `Held at gates now: judge 12 (oldest 3h00m), load 4 (oldest 20m)` and
-/// `Gate waits, 24h: load 30 (p50 12m, p90 1h05m)`; a list with nothing held or ended says nothing.
+/// `Gate waits, 24h: load 30 (p50 12m, p90 1h05m)`; a list with nothing held or ended says nothing,
+/// and an unread one says so, never a quiet gate.
 fn gate_lines(s: &Step) -> Vec<String> {
     let dur = agent_core::fmt::age_min;
     let opt = |m: Option<f64>| m.map_or("-".to_string(), dur);
-    let gates = s.gates.as_deref().unwrap_or_default();
+    let Some(gates) = s.gates.as_deref() else {
+        return vec!["Gate waits: not read (the chain event log)".into()];
+    };
     let held: Vec<String> = gates
         .iter()
         .filter(|g| g.held > 0)
@@ -664,10 +671,19 @@ fn gate_lines(s: &Step) -> Vec<String> {
 }
 
 /// The intake cap today, from the snapshot's `cap_today`: `Cap today: 14 admitted, 84 refused`, then
-/// each board it touched as admitted/refused, the most refused first. A day with no row says nothing.
-fn cap_lines(s: &Step) -> Vec<String> {
-    let Some(c) = s.cap_today.as_ref().filter(|c| !c.rows.is_empty()) else {
+/// each board it touched as admitted/refused, the most refused first. A day with no row says nothing,
+/// an unread count says so, and a snapshot from before `today` (local) names its day.
+fn cap_lines(s: &Step, today: &str) -> Vec<String> {
+    let Some(c) = s.cap_today.as_ref() else {
+        return vec!["Cap today: not read (notes ingest cap)".into()];
+    };
+    if c.rows.is_empty() {
         return vec![];
+    }
+    let day = if c.date == today {
+        "today".to_string()
+    } else {
+        format!("on {}", c.date)
     };
     let boards: Vec<String> = c
         .rows
@@ -675,9 +691,17 @@ fn cap_lines(s: &Step) -> Vec<String> {
         .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
         .collect();
     vec![
-        format!("Cap today: {} admitted, {} refused", c.admitted, c.refused),
+        format!("Cap {day}: {} admitted, {} refused", c.admitted, c.refused),
         format!("By board, admitted/refused: {}", boards.join(", ")),
     ]
+}
+
+/// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
+fn local_day(now: i64) -> String {
+    Local
+        .timestamp_opt(now, 0)
+        .single()
+        .map_or_else(String::new, |d| d.format("%F").to_string())
 }
 
 fn problems(s: Option<&Step>) -> (usize, Vec<Trouble>) {
@@ -1050,7 +1074,7 @@ impl Ctx<'_> {
             stop: hold.or(paused),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
-            facts: link_facts(&r.stage, s, self.step("review")),
+            facts: link_facts(&r.stage, s, self.step("review"), self.now),
             problems_n,
             problems,
             said: vec![],
