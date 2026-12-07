@@ -52,8 +52,8 @@ const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
-  node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h", "Wait median 12m"], table: state("ready") }),
-  node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "flow", state: "running", section: "state", only: "waiting" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
+  node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: [{ label: "Age", value: "p90 23m, oldest 23m, limit 7h" }, { label: "Wait median", value: "12m" }], table: state("ready") }),
+  node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "flow", state: "running", section: "state", only: "waiting" }, hot: false }], problems_n: 11, problems: [{ time: "01:16", subject: "ucp-412", kind: "failed", n: 1, why: "died", text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { time: "00:01", subject: "a line", kind: "refused", n: 1, why: "no", text: "00:01  a line  refused  no", item: null }],
     moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
       { id: "ask", kind: "loop", label: "ask", count: 2, path: "running -> waiting", to: "waiting", switch: null, held: false }], table: state("running") }),
   node("review", "on a PR", { count: "22", table: state("on a PR") }),
@@ -62,7 +62,7 @@ const nodes = (over = {}) => [
 const links = (over = {}) => [
   link("intake", "want", "backlog", { count: 520 }),
   link("promote", "backlog", "queued", { count: 98 }),
-  link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: HELD, held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: ["Passes, last hour: 14 held by slots"] }),
+  link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: HELD, held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: [{ label: "Passes, last hour", value: "14 held by slots" }] }),
   link("land", "review", "done", { count: 303 }),
 ].map((l) => ({ ...l, ...(over[l.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch held.";
@@ -87,12 +87,14 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" aria-label="dispatch is held: release it">held<\/button>/);
   assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
-  assert.equal((html.match(/rdetail|sec-state/g) || []).length, 0, "a shut rail is one row, no panel");
+  assert.equal((html.match(/sec-state/g) || []).length, 0, "a shut rail is one row, no panel");
   assert.match(html, /<div class="kb-pact"><span class="muted fnote">as of 10:20 <a class="glink" href="https:\/\/g\.example\/d\/kb-agents-overview"/, "the age and graph sit in the page head");
   const open = drawStrip(rail(), null, null);
   assert.match(open, /class="rnode arrow stopped sel" data-rail="dispatch"/, "the head's link starts open");
-  assert.match(open, /<div id="sec-state" class="spanel"><h3 class="sec bad">dispatch <span class="n">660<\/span><\/h3><div class="rdetail"><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch --by human\)<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
-  assert.equal((open.match(/rdetail/g) || []).length, 1, "one panel");
+  assert.match(open, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec bad">dispatch <span class="n">660<\/span><\/h3><span class="cchip state bad">Held<\/span><\/div><div class="ract"><span class="abar" data-abar="dispatch">/, "the panel is a card on the Stack flow head: title, count, pill, then one row of its controls");
+  assert.match(open, /<\/div><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch --by human\)<\/div><div class="rfacts"><dl><dt>Path<\/dt><dd>queued -&gt; running<\/dd><dt>Owner<\/dt><dd>fleet-dispatch<\/dd><dt>Passes, last hour<\/dt><dd>14 held by slots<\/dd><\/dl><\/div>/, "why it stopped, then its facts as a name and value grid");
+  assert.doesNotMatch(open, /<div>[^<]*: [^<]*<\/div>/, "no fact is a loose line");
+  assert.equal((open.match(/id="sec-state"/g) || []).length, 1, "one panel");
   assert.match(open, /<span class="abar" data-abar="dispatch">/, "Reap and Restore are dispatch's own controls");
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /class="glink"[^>]*>open</, "a state the table lists opens it under its panel, no link");
   assert.doesNotMatch(drawStrip(rail(), null, "backlog"), />open</, "the agent backlog's panel is the Candidates, no link");
@@ -153,14 +155,16 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
 test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
   const on = rail({ links: { promote: { passes: "the human's own Start on a row" } } });
   const html = drawStrip(on, null, "promote");
-  assert.match(html, /<div class="muted">While held, gets through: the human&#39;s own Start on a row<\/div><div><button class="btn sm" data-switch="promote" data-until="released">Hold until released<\/button><\/div>/);
+  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
+  assert.match(html, /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/);
+  assert.match(html, /<span class="cchip state ok">On<\/span>/, "a running link's pill says on");
   // NEGATIVE CONTROL: a held link offers only its release, and a link with no passes says nothing of it.
   const held = drawStrip(rail(), null, "dispatch");
   assert.doesNotMatch(held, /data-until=/);
   assert.doesNotMatch(held, /gets through/);
   const moves = drawStrip(on, null, "running");
-  assert.match(moves, /running -&gt; up next, <span class="muted">dispatch switch \(held\)<\/span><\/div>/);
-  assert.match(moves, /running -&gt; waiting<\/div>/, "a move no arrow owns names no switch");
+  assert.match(moves, /<span class="muted">running -&gt; up next<\/span><span class="muted">dispatch \(held\)<\/span>/);
+  assert.match(moves, /<span class="muted">running -&gt; waiting<\/span><span class="muted"><\/span>/, "a move no arrow owns names no switch");
   posted = []; prompts = []; yes = true;
   fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-switch]" ? { dataset: { switch: "promote", until: "released" } } : null) } });
   await settle(); await settle();
@@ -207,18 +211,18 @@ test("amber is a state past its bound, red one nothing can leave, and a problem 
 test("a picked state opens its moves, the subline another page owns and its problems, five at most behind a count", () => {
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
-  assert.match(html, /<div><a class="glink" href="#flow\/state\?s=running&amp;only=waiting">7 waiting<\/a><\/div>/, "waiting is running's part: it opens running filtered to it");
-  assert.match(html, /<div>loop requeue <b>64<\/b>: running -&gt; up next, <span class="muted">dispatch switch \(held\)<\/span><\/div>/);
+  assert.match(html, /<div class="ract"><a class="glink" href="#flow\/state\?s=running&amp;only=waiting">7 waiting<\/a><\/div>/, "waiting is running's part: it opens running filtered to it, from the controls row");
+  assert.match(html, /<div class="rmoves" role="table"><span class="rmh">Leaves by<\/span><span class="rmh rmn">24h<\/span><span class="rmh">Path<\/span><span class="rmh">Switch<\/span><span>loop requeue<\/span><span class="rmn">64<\/span><span class="muted">running -&gt; up next<\/span><span class="muted">dispatch \(held\)<\/span>/, "the moves are one aligned grid");
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
-  assert.match(html, /<div class="rphead">Problems, 24h: 11<\/div>/, "the table is under the panel, so the problems link nothing");
-  assert.match(html, /<a class="rprob" href="#flow\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
-  assert.match(html, /<span class="rprob">00:01  a line  refused  no<\/span>/);
-  const long = Array.from({ length: 8 }, (_, i) => ({ text: `p${i}`, item: null }));
+  assert.match(html, /<details class="cfold" data-k="rprob:running" open><summary[^>]*>Problems, 24h <span class="n">11<\/span><\/summary>/, "the problems are a fold that starts open");
+  assert.match(html, /<a class="rprob" href="#flow\/ucp-412" title="01:16  ucp-412  failed  died"><span class="rpt">01:16<\/span><span class="rpw"><b>failed<\/b> died<\/span><span class="rps">ucp-412<\/span><\/a>/, "time, what and why, then what it was about");
+  assert.match(html, /<div class="rprob" title="00:01  a line  refused  no"><span class="rpt">00:01<\/span>/);
+  const long = Array.from({ length: 8 }, (_, i) => ({ time: "01:00", subject: `p${i}`, kind: "failed", n: 1, why: "w", text: `p${i}`, item: null }));
   const many = drawStrip(rail({ nodes: { running: { problems_n: 8, problems: long } } }), null, "running");
   assert.equal((many.match(/class="rprob"/g) || []).length, 5);
   assert.match(many, /and 3 more/);
   assert.doesNotMatch(drawStrip(rail({ nodes: { running: { problems_n: 5, problems: long.slice(0, 5) } } }), null, "running"), /more</, "the control: five problems say nothing more");
-  assert.equal((drawStrip(rail(), null, "gone").match(/rdetail/g) || []).length, 0, "an entry no longer there opens nothing");
+  assert.equal((drawStrip(rail(), null, "gone").match(/sec-state/g) || []).length, 0, "an entry no longer there opens nothing");
 });
 
 test("negative control: no snapshot draws inbox -, never 0, and says so", () => {
@@ -334,7 +338,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.doesNotMatch(h, /id="sec-(needs|waiting|stuck|running|pr|next|table|candidates)"|class="csec"/, "no section per state, no Candidates fold");
   assert.match(h, /<h2 class="sec" id="sec-flow">Flow<\/h2><div class="kb-pact">/, "the head has no count: the rail is the count");
   assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
-  assert.match(h, /<div id="sec-state" class="spanel"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><div class="rdetail"><div>p90 23m, oldest 23m, limit 7h<\/div><div>Wait median 12m<\/div>/, "the picked state's panel heads the table, its median among its facts");
+  assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><span class="cchip state warn">Past bound<\/span><\/div><\/div><div class="rfacts"><dl><dt>Age<\/dt><dd>p90 23m, oldest 23m, limit 7h<\/dd><dt>Wait median<\/dt><dd>12m<\/dd><\/dl><\/div>/, "the picked state's panel heads the table, its median among its facts");
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
   assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
   assert.deepEqual(heads(h), ["#", "title", "project", "priority", "waited"]);
@@ -1193,4 +1197,21 @@ test("a failed read of the projects says so in the add dialog, and Add says it t
   // A show that reads them takes it off.
   await run("TABS.flow.show()");
   assert.doesNotMatch(run("qFields()"), /not read/);
+});
+
+test("the rail's head says its verdict line once, with that line's links; a stage's question heads its panel", () => {
+  const LINE = "An urgent item sat ready too long.";
+  const said = [{ line: LINE, tone: "bad", to: "#fleet/dispatch", run: "fleet-dispatch" }, { line: "22 more could start.", tone: "warn", to: "", run: "" }];
+  const r = rail({ links: { dispatch: { said, question: "What starts a session on a ready item?" } }, head: { text: `Bottleneck: dispatch, ${LINE}`, tone: "bad", key: "dispatch" } });
+  const h = drawStrip(r, null, "dispatch");
+  assert.equal(h.split(LINE).length - 1, 1, "the head's line is said once");
+  assert.match(h, /Bottleneck: dispatch, An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "the head carries the line's open link");
+  assert.equal((h.match(/data-abar="flow:fleet-dispatch"/g) || []).length, 1, "and its Run now, once");
+  assert.match(h, /<b>dispatch<\/b> 22 more could start\./, "the other lines stay");
+  assert.match(h, /<div class="muted fq">What starts a session on a ready item\?<\/div>/);
+  // NEGATIVE CONTROL: a head built from no said line (a held link) leaves every said line in place.
+  const held = drawStrip(rail({ links: { dispatch: { said } } }), null, "dispatch");
+  assert.equal(held.split(LINE).length - 1, 1);
+  assert.match(held, /<b>dispatch<\/b> An urgent item/);
+  assert.doesNotMatch(drawStrip(rail(), null, "dispatch"), /class="muted fq"/, "no question, no empty line");
 });

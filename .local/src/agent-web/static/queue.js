@@ -443,22 +443,21 @@ function renderQueue() {
 }
 
 // The rail under the page head, always open (dashboards rule 5: worst first): the one worst thing
-// on it in its tone (hub-core `Rail::head`), the rail, then the picked entry's panel head: its
+// on it in its tone (hub-core `Rail::head`), the rail, then the picked entry's panel card: its
 // label and count, its lines (flow.js `railPanel`), and its own controls. The table or the
 // Candidates follow it (`qPanelBody`).
 function qFlow() {
-  const r = qfl.data?.line, h = r?.head;
+  const r = qfl.data?.line;
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
-  return `<div>${h ? `<div class="cline ${toneClass(h.tone)}">${esc(h.text)}</div>` : ""}${rail}</div>` + qPanelHead();
+  return `<div>${railHeadLine(r)}${rail}</div>` + qPanelHead();
 }
 
 function qPanelHead() {
   const p = qPick();
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
-  return `<div id="sec-state" class="spanel">${secHead("", e.label, e.count ?? "-", railTone(e), "h3")}${railPanel(e, isLink)}` +
-    (chip && chip !== "ready" ? qOnlyChips() : "") +
-    (e.key === "dispatch" ? `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>` : "") + `</div>`;
+  const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
+  return railPanel(e, isLink, qst.open, acts) + (chip && chip !== "ready" ? qOnlyChips() : "");
 }
 
 // Running and on a PR filter to their stuck rows, and running to its waiting part:
