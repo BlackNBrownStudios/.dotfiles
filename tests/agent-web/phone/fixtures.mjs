@@ -187,6 +187,19 @@ const bigPage = {
   release_tab: bigReleases,
 };
 
+// The Project page's lists (hub_core::project_lists): each answers its rows and a table summary under its own view prefix.
+const SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
+const VER_COLS = ["version", "status", "line", "rows", "cut"], APP_COLS = ["app", "status", "deployed", "released", "line", "flags"];
+const VER_STATES = ["all", "released", "cut", "unreleased", "legacy"];
+const listOf = (items, columns, states, facets) => ({ rows: items, table: table(items.length, columns, states, facets) });
+const projectLists = {
+  systems: listOf(bigPage.systems, SYS_COLS),
+  versions: listOf(bigReleases.versions, VER_COLS, VER_STATES, { line: ["on the line"] }),
+  "legacy-versions": listOf(bigReleases.legacy_versions, VER_COLS, VER_STATES, { line: ["before the line"] }),
+  apps: listOf(bigReleases.apps, APP_COLS, ["all", "attention"], { status: ["ok"] }),
+  "legacy-apps": listOf(bigReleases.legacy_apps, APP_COLS, ["all", "attention"], { status: ["ok"] }),
+};
+
 // Board: hub_core::tasks.
 const board = {
   table: table(8, ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows"], ["mine", "agents", "epics", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), lane: ["agent", "human"], priority: ["high", "normal"] }),
@@ -738,7 +751,7 @@ export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": [], "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
   "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/queue": queue, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
-  "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
+  "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
