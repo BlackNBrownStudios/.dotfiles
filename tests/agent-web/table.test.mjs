@@ -568,7 +568,7 @@ const OFF_TABLE_ALLOW = {
   "departments.js": { n: 3, why: P(4) },
   "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
   "fleet.js": { n: 10, why: P(8) },
-  "infra.js": { n: 4, why: P(6) },
+  "infra.js": { n: 3, why: P(6) },
   "log.js": { n: 1, why: P(2) },
   "outbox.js": { n: 2, why: P(2) },
   "overview.js": { n: 1, why: P(8) },

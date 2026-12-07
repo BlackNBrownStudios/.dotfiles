@@ -1,11 +1,22 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod need_you;
+
 /// The Queue card's Flow rows: its last list.
 fn flow(c: &Card) -> &[First] {
     let l = c.lists.last().expect("the Queue card's lists");
     assert_eq!(l.head, "Flow");
     &l.rows
+}
+
+/// The Sessions card over `rows`, a Home listing every NEEDS row giving it its waits.
+fn by_needs(rows: &[SessionRow]) -> Card {
+    let waits = (rows.iter())
+        .filter(|r| r.bucket == "NEEDS")
+        .map(|r| r.target.as_str())
+        .collect();
+    sessions(rows, Ok(&waits))
 }
 
 fn live(bucket: &str, task: &str) -> SessionRow {
@@ -33,7 +44,7 @@ fn sessions_count_live_buckets_and_look_first_at_need_you_then_stalled() {
             ..Default::default()
         },
     ];
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     assert_eq!(c.big, "3");
     assert_eq!(c.level, Level::Red);
     assert_eq!(
@@ -89,7 +100,7 @@ fn ready_to_close_counts_live_finished_rows_and_the_fleets_own_sit_outside() {
             ..live("DONE", "q")
         },
     ];
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     let part = |l: &str| {
         c.parts
             .iter()
@@ -120,7 +131,7 @@ fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included_pa
         live("PARKED", "h"),
         live("", "i"),
     ];
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
     let parts: i64 = c
         .parts
@@ -144,7 +155,7 @@ fn a_live_landed_session_counts_as_done_not_working() {
         serde_json::json!({"target": "hub/b:1", "bucket": "LANDED", "session_id": "b"}),
     ];
     let rows = crate::session_table::rows(&state, &vocab, &Default::default(), &[]);
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     // What ended today is the Done today card's, so the card has no such part.
     assert_eq!(c.big, "2");
     assert!(c.parts.iter().all(|p| p.label != "Ended today"));
@@ -587,7 +598,7 @@ fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part(
 #[test]
 fn a_card_with_nothing_counted_is_no_data_never_green() {
     // Negative control: an empty read must not paint a green card.
-    assert_eq!(sessions(&[]).level, Level::Nodata);
+    assert_eq!(by_needs(&[]).level, Level::Nodata);
     assert_eq!(releases(&Default::default()).level, Level::Nodata);
     assert_eq!(schedules(&Default::default()).level, Level::Nodata);
 }
@@ -596,7 +607,7 @@ fn a_card_with_nothing_counted_is_no_data_never_green() {
 fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green() {
     let silent = crate::session_table::silent(&serde_json::json!({
         "silent": [{"host": "razer-laptop", "why": "did not answer"}]}));
-    let c = with_unread(sessions(&[live("WORKING", "a")]), &silent);
+    let c = with_unread(by_needs(&[live("WORKING", "a")]), &silent);
     assert_eq!((c.big.as_str(), c.level), ("1", Level::Warn));
     assert_eq!(c.lists[0].head, "Missing machines");
     assert!(c.lists[0].rows[0].text.contains("razer-laptop"));
@@ -605,10 +616,10 @@ fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green(
     assert_eq!(figs.get("sessions_working"), Some(&1));
     // Red stays red, and with every machine read the card names none.
     assert_eq!(
-        with_unread(sessions(&[live("NEEDS", "a")]), &silent).level,
+        with_unread(by_needs(&[live("NEEDS", "a")]), &silent).level,
         Level::Red
     );
-    let all = with_unread(sessions(&[live("WORKING", "a")]), &[]);
+    let all = with_unread(by_needs(&[live("WORKING", "a")]), &[]);
     assert_eq!(all.level, Level::Ok);
     assert!(all.lists.iter().all(|l| l.head != "Missing machines"));
 }
@@ -627,7 +638,7 @@ fn no_live_row_with_a_machine_unread_is_a_dash_through_the_grid_never_0() {
     assert_eq!(c.lists[0].rows[0].text, silent[0]);
     assert!(crate::widget_doc::figures(std::slice::from_ref(c)).is_empty());
     // Negative control: every machine answered, so none live is a counted 0.
-    assert_eq!(with_unread(sessions(&[]), &[]).big, "0");
+    assert_eq!(with_unread(by_needs(&[]), &[]).big, "0");
 }
 
 #[test]
@@ -937,27 +948,6 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
 }
 
 #[test]
-fn sessions_need_you_is_the_count_home_says_not_the_fleets_own_sessions() {
-    use serde_json::json;
-    let s = |target: &str, bucket: &str, labels: &[&str]| json!({"target": target, "bucket": bucket, "labels": labels});
-    let doc = vec![
-        s("hub/a:1", "NEEDS", &[]),
-        s("hub/b:1", "NEEDS", &[]),
-        // The shepherd waits on a dialog too, and fleet-sessions' `.counts` leave it out.
-        s("hub/shepherd:1", "NEEDS", &["shepherd"]),
-        s("hub/c:1", "WORKING", &[]),
-    ];
-    let rows = crate::session_table::rows(&doc, &Default::default(), &Default::default(), &[]);
-    let c = sessions(&rows);
-    let pill = c.parts.iter().find(|p| p.label == "Need you").unwrap();
-    assert_eq!(
-        pill.value, "2",
-        "the card counts the sessions that need you"
-    );
-    assert_eq!(c.big, "3", "the shepherd is no live session of the card");
-}
-
-#[test]
 fn ci_stuck_is_alerts_stuck_runs_one_per_repo() {
     use crate::prom::Series;
     let run = |branch: &str, wf: &str| Series {
@@ -1136,7 +1126,11 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
         .collect();
-    assert_eq!(parts, [("Your turn", "4"), ("Only you", "4")]);
+    // Sessions counts the sessions the rows stand for: these rows name none.
+    assert_eq!(
+        parts,
+        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+    );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
     assert_eq!(c.link.href(), "#home");
