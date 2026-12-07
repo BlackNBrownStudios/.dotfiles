@@ -340,10 +340,9 @@ ASK-JUDGE-END'
   assert_line 'status: pending'
   assert_line 'judge: human'
   # The person is named mid-sentence, and the judge's answer is a sentence that names the option.
-  person 'open=open the PR, then you merge it|drop=drop the branch' open 'Open the PR for the branch or drop it?'
+  person 'open=open the PR, then you merge it|keep=keep the branch as it is' open 'Which way for the branch work, open or keep?'
   run "$AGENT_ASK" show "$ASK_ID"
   assert_line 'judge: human'
-  assert_line --partial 'judge_met: '
   assert_line --regexp '^judge_met: .*knowledge'
   person 'merge=the human merges PR 21 in Forgejo|close=agent-land closes PR 21' merge 'PR 21: merge or close?' 'merge it, close is worse'
   run "$AGENT_ASK" show "$ASK_ID"
