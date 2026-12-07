@@ -642,9 +642,7 @@ fleet-dispatch	logline	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	stage_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatchable	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	off_project	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	repo_dir	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	in_repo_dir	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	pr_repo_dir	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatch_event	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	tag_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier	.local/src/fleet-dispatch/lib/core.sh

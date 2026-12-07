@@ -94,8 +94,6 @@ off_project() {
   ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
 }
 
-repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
-
 # in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
 # a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
 # the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
@@ -113,17 +111,13 @@ in_repo_dir() {
   [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
 }
 
-# pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
-pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
-
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
-# on the ref's checkout), else nothing. A brief that names gh for it reads the GitHub mirror, whose same number is
-# another PR (ar-6518). A ref no mapped checkout carries has no remote to tell its forge by, so it reads as GitHub.
+# on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
+# reads the GitHub mirror, whose same number is another PR (ar-6518).
 pr_fj() {
-  local dir fj
+  local fj
   [[ "$2" == */*#* ]] || return 0
-  dir=$(pr_repo_dir "$2" "$(jq -r '.project // ""' <<<"$1")")
-  [ -n "$dir" ] && fj=$(so_ref_forgejo "$2" "$dir" 2>/dev/null) && printf '%s\n' "$fj" || true
+  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) && printf '%s\n' "$fj" || true
 }
 
 # The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
@@ -441,7 +435,7 @@ lease_guard() {
 # (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
 item_repo() {
   local dir url
-  dir=$(repo_dir "$1"); [ -n "$dir" ] || return 0
+  dir=$(project_repo_path "$1"); [ -n "$dir" ] || return 0
   url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
   url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
   printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo

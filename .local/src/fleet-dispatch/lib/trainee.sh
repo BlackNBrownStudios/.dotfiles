@@ -91,7 +91,7 @@ trainee_kind_ok() {
 # such a row was refused, and the floor ran dry with 332 of them open (ar-4739).
 trainee_public_why() {
   local it="$1" repo text toks tok files f manifests
-  repo=$(repo_dir "$(jq -r '.project // ""' <<<"$it")")
+  repo=$(project_repo_path "$(jq -r '.project // ""' <<<"$it")")
   [ -n "$repo" ] && [[ " $DISPATCH_TRAINEE_REPOS " == *" $repo "* ]] ||
     { echo "its repo ${repo:-(none)} is not one a trainee may see (DISPATCH_TRAINEE_REPOS)"; return 1; }
   [ -r "$repo/.githooks/sensitive-tokens.txt" ] || { echo "$repo has no .githooks/sensitive-tokens.txt to check its words by"; return 1; }
@@ -172,7 +172,7 @@ trainee_file_ok() {
 # sandbox lets it neither commit nor reach the queue, gh or the human, so its diff goes to review.
 trainee_brief() {
   local trees
-  trees=$(trainee_manifests "$(repo_dir "$(jq -r '.project // ""' <<<"$1")")" | paste -sd, | sed 's/,/, /g')
+  trees=$(trainee_manifests "$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")" | paste -sd, | sed 's/,/, /g')
   jq -r .task <<<"$1"
   echo
   echo "You run in a sandbox that sees this worktree alone: no skills, agent-queue, gh, push or human. Ignore any step above that needs one."
@@ -318,7 +318,7 @@ cmd_trainee_patch() {
 trainee_review_task() {
   local slug repo t3=''
   slug=$(jq -r .slug <<<"$1")
-  repo=$(repo_dir "$(jq -r '.project // ""' <<<"$1")")
+  repo=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")
   # A tier-3 row lands behind agent-land's review_gate, so its review says so up front.
   [ "$(item_tier "$1")" != 3 ] || t3=" This row is tier 3: before landing, run /code-review high on the PR, fix or answer each finding, and add the PR body line \"Review: /code-review high, <what it found and what you did>\", which agent-land requires."
   cat <<EOF

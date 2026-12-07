@@ -559,7 +559,7 @@ cmd_candidates() {
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
-      repo=$(repo_dir "$name")
+      repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       # suggest marks a project worked on in the last day, so a gap in worker cover shows.
@@ -675,7 +675,7 @@ cmd_covered() {
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] && [ -z "$(off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
-      repo=$(repo_dir "$name")
+      repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] && echo "$name"
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done | sort -u

@@ -648,6 +648,8 @@ so_pr_view() {
 # exactly, or one remotes on both forges name, and a bare number are read where the checkout lands (so_forgejo_repo).
 # A GitHub-named ref on a Forgejo-canonical clone with no Forgejo remote stays rc 2, unread: a mirror-only
 # clone cannot tell a pre-flip PR from a mirror ref (agent_queue_job_front.bats, "a Forgejo-canonical PR").
+# With no checkout there is no remote, so the project map names the forge (so_map_forgejo): audio is not
+# cloned on razer-laptop, and its kblack0610/audio#20 went to gh, "Could not resolve to a Repository" (au-33).
 so_ref_forgejo() {
   local url host hosts fj='' gh=''
   if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
@@ -661,7 +663,18 @@ so_ref_forgejo() {
     if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
     if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || [ $? -ne 2 ] || return 2; return 1; fi
   fi
+  if [[ "$1" == */*#* ]] && [ -z "$2" ]; then so_map_forgejo "${1%#*}"; return; fi
   so_forgejo_repo "$2"
+}
+
+# so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
+# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# host; rc 1 otherwise (gh). Exact, as so_ref_forgejo matches remotes: case is the forge's mark.
+so_map_forgejo() {
+  local map
+  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null || return 1
 }
 
 # so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any

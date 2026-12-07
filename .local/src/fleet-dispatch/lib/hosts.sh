@@ -279,7 +279,7 @@ host_lacks_clone() {
 # unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
   local dir
-  dir=$(repo_dir "$(jq -r .project <<<"$1")")
+  dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
@@ -305,7 +305,7 @@ here_harness_why() {
 # there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
 here_clone_why() {
   local p dir
-  p=$(jq -r .project <<<"$1"); dir=$(repo_dir "$p")
+  p=$(jq -r .project <<<"$1"); dir=$(project_repo_path "$p")
   [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
 }
 
@@ -329,7 +329,7 @@ host_takers() {
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
   ! cluster_login_item "$1" || only=$(fleet_tools_host)
-  dir=$(repo_dir "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
+  dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
@@ -549,7 +549,7 @@ unplaced() {
   while IFS= read -r it; do
     agent=$(host_agent "$it"); [ -n "$agent" ] || continue
     [ -z "$(host_takers "$it")" ] || continue
-    dir=$(repo_dir "$(jq -r .project <<<"$it")"); [ -n "$dir" ] || continue
+    dir=$(project_repo_path "$(jq -r .project <<<"$it")"); [ -n "$dir" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
     if ! jq -e --arg d "$dir" 'any(.[]; .repos | index($d))' <<<"$roster" >/dev/null; then
       why="no worker clones $dir"

@@ -372,11 +372,14 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
   | sort_by((.sprint // 1), (.uncommitted // 0), (.cleanup // 1), pool_term($pi), (.frank // 1e15), (.wrank // 0), (.krank // 1), ({"prod": 0, "beta": 1}[.stage] // 2), (.t3rank // []));
 '
 
-# repo_dir <project> -> the checkout its code lives in; nothing for a notes-only project.
-# The registry's own resolver (project-name.sh), reading DISPATCH_PROJECT_MAP.
+# The registry's own resolver (project-name.sh): project_repo_path <project> is the checkout its code lives
+# in, so_pr_dir <ref> <project> the one an item's PR merged into.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
+# Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
+# one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
+PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/live-sessions.sh
 . "$HERE/../lib/live-sessions.sh"   # live_session_alive: claude_pid_live
 # shellcheck source=../lib/plan-phases.sh

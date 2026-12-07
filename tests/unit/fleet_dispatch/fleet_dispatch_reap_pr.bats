@@ -298,6 +298,28 @@ OUT
   assert_output 0
 }
 
+# 2026-11-21 to 12-06: audio is not cloned on razer-laptop, so its kblack0610/audio#20 had no remote to name a
+# forge and went to gh, "Could not resolve to a Repository" on every pass (au-33). The map's forgejo slug names it.
+@test "reap: a pr: whose repo has no checkout here is read from the forge its project-map forgejo slug names, never gh (au-33)" {
+  fj_item open success
+  project audio beta -
+  jq '.forges.forgejo = "git.example.test" | .trackers.audio.forgejo = "kblack0610/audio"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" &&
+    mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
+  started_item fix-au lab:audio-agent-1 run '' human running audio
+  agent-queue set fix-au pr=kblack0610/audio#12 >/dev/null
+  run cmd_reap
+  assert_output --partial 'review queue item fix-au (PR kblack0610/audio#12 open'
+  grep -qx 'https://git.example.test/api/v1/repos/kblack0610/audio/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
+  run grep -c '^gh pr view 12 -R kblack0610/audio' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # NEGATIVE CONTROL: a ref no tracker's forgejo slug spells exactly (case is the forge's mark) is still gh's.
+  started_item fix-gh lab:audio-agent-2 run '' human running audio
+  agent-queue set fix-gh pr=Kblack0610/audio#12 >/dev/null
+  run cmd_reap
+  grep -q '^gh pr view 12 -R Kblack0610/audio' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for a GitHub-cased ref"
+  grep -q 'queue item fix-gh left: could not read PR Kblack0610/audio#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+}
+
 @test "reap: a Forgejo PR on a host not listed is never asked (no token leaves) and the item is left; a bare pr: needs its Item stamp" {
   fj_item merged success
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap

@@ -632,7 +632,7 @@ plan_fix_row() {
   why="${3##*$'\n'}"; why="${why#agent-queue: }"; why="${why#--plan *: }"
   [[ "$why" == "could not read its Phases checklist: "* ]] || return 1
   why=$(tr -cd ' -~' <<<"${why#could not read its Phases checklist: }" | tr -d '#' | cut -c1-160)
-  board=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_board "$2")
+  board=$(project_board "$2")
   [ -n "$board" ] || return 1
   notes ptask "$board" --agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
     >/dev/null 2>&1 || rc=$?
