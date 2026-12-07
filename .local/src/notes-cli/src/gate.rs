@@ -1004,7 +1004,10 @@ mod tests {
             "{w}"
         );
         // NEGATIVE CONTROL: a held row waits in the outbox, it is not parked as an improvement.
-        assert!(w.contains("notes outbox add") && !w.contains("notes improve"), "{w}");
+        assert!(
+            w.contains("notes outbox add") && !w.contains("notes improve"),
+            "{w}"
+        );
         // A mark of 0 takes no row at all.
         assert!(full_why("agent-runtime", 0, 0).is_some());
     }

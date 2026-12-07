@@ -300,7 +300,11 @@ fn the_backlog_mark_is_the_settings_number_a_drained_board_takes_rows_again_and_
     // held it until midnight however empty the board got (the human, 2026-12-07).
     let board = h.board();
     assert!(board.contains("- [ ] fix(a0)"), "{board}");
-    fs::write(h.board_path(), board.replacen("- [ ] fix(a0)", "- [x] fix(a0)", 1)).unwrap();
+    fs::write(
+        h.board_path(),
+        board.replacen("- [ ] fix(a0)", "- [x] fix(a0)", 1),
+    )
+    .unwrap();
     ok(&add_as(
         &h,
         &[("AGENTCTL_NAME", "inbox-triage")],
