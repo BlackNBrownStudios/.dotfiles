@@ -27,6 +27,8 @@
 .config/aerospace/
 .config/karabiner/
 .config/sketchybar/
+.local/bin/bose-audio
+.config/bose-audio/
 .config/yazi/
 .config/fzf/
 .config/k9s/
