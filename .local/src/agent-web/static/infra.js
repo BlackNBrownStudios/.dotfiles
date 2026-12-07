@@ -52,28 +52,23 @@ function kpis(list = []) {
   return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
 
-// The Space section (hub_core::workload::Space): the cluster's cores and memory by class, the
-// words and cells as Rust says them, so this only lays them out. `sp` is null before the first
-// read, said as no data, never an empty table.
-// The Space columns (hub_core::workload::COLUMNS) a phone shows without a tap.
-const SPACE_GLANCE = ["cores used", "mem used"];
+// The Space section (hub_core::workload::Space): the cluster's head, then one row per machine that
+// reports its cores, split by owner class (INFRA_T.space). The words, cells and amber marks are
+// Rust's, so this only lays them out. `sp` is null before the first read, said as no data.
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
   const done = sp.done > 0 ? ` <span class="muted">done </span>${tblLink(sp.done_link, `24h ${sp.done}`)}` : "";
-  const head = `<div class="muted">${esc(sp.head)}${done}</div>`;
-  const no = sp.no_split_note ? `<div class="muted">${esc(sp.no_split_note)}</div>` : "";
-  if (!sp.classes.length) return `${secHead("", "Space", null, "", "h3")}${head}<div class="empty">${NO_DATA}</div>${no}`;
-  // On a phone each class leads with the cores and memory it uses, named; the rest show on a tap.
-  const role = (c, i) => (i === 0 ? ' data-role="lead"' : SPACE_GLANCE.includes(c) ? ' data-role="glance" data-named' : "");
-  const th = sp.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(c, i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
-  const rows = sp.classes.map((c) => `<tr>${c.cells.map((x, i) => td(i ? "n" : "", esc(x))).join("")}${c.note.text ? td("muted wrap", esc(shownFull(c.note))) : td("", "")}</tr>`).join("");
-  return `${secHead("", "Space", null, "", "h3")}${head}` + tblPanel(`<tr>${th}<th data-label="note"></th></tr>`, rows) + no;
+  // Other's share of the busy cores, amber at hub_core::workload::OTHER_HIGH (other_warn).
+  const other = sp.other_line ? `, <span class="${sp.other_warn ? "warn" : "muted"}">${esc(sp.other_line)}</span>` : "";
+  const line = (t) => (t ? `<div class="muted">${esc(t)}</div>` : "");
+  return `${secHead("space", "Space", infraN("space"), "", "h3")}<div class="muted">${esc(sp.head)}${other}${done}</div>` +
+    INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note);
 }
 
 // The tab's tables, each with its view keys' prefix in the URL; agent-web infra.rs TABLES names the
 // same. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
 // TUI draws too; this file only draws the cells.
-const INFRA_TABLES = { machines: "m", pools: "p", runners: "r", queued: "w" };
+const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w" };
 
 // One bar per core, in core order, from cc:host_core_busy_ratio; amber past 90% as the cpu meter.
 function coreStrip(cores) {
@@ -198,9 +193,11 @@ const QUEUED_CELLS = {
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
-// One table's rows from the read.
-function infraBody(name, labels, cells, empty) {
+// One table's rows from the read. `labels` is a map, or a function giving one at draw time for a
+// table whose headers come with the read (Space's classes).
+function infraBody(name, labelsOf, cells, empty) {
   const d = ist.data.tables[name], t = d.table, rows = d.rows;
+  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
   if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
   const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
   return tblPanel(tblHead(t, labels), rows.map((r, i) =>
@@ -215,7 +212,25 @@ const infraTable = (name, labels, cells, hint, empty, o) => tblTab({
 });
 // A table's head count: its rows, or "N of M" while the view hides some.
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
+// The Space table's headers: hub_core::workload::Space::labels, a class's name over its slot (c1..c8)
+// and none over a slot no class fills, so an empty slot is not drawn. A phone names the free and mem
+// cells beside the machine ("free 3.2"), its runaway cell bare.
+const SPACE_NAMED = new Set(["free", "mem"]);
+const spaceCols = () => Object.fromEntries(Object.entries(ist.data?.space?.labels || {})
+  .map(([k, label]) => [k, [label, k === "machine" || k === "runaway" ? "" : "n", SPACE_NAMED.has(k)]]));
+// A cell as hub_core::workload::HostSpace::cells says it, amber where its `hot` marks it. Other's
+// hover names the classes folded into it past the column cap.
+const spaceCell = (k) => (h) => {
+  const tip = k === "other" ? ist.data?.space?.columns?.find((c) => c.key === "other")?.note : "";
+  return `<td class="${k === "runaway" ? "" : "n"}${h.hot.includes(k) ? " warn" : ""}"${tip ? ` title="${esc(tip)}"` : ""}>${esc(h.cells[k] ?? "-")}</td>`;
+};
+const SPACE_CELLS = {
+  // The machine, and under it its busiest named class (`top`): a phone's biggest class.
+  machine: (h, l) => td("", rec2(tblLink(l.machine, h.host), h.host, esc(h.cells.top), h.cells.top)),
+  ...Object.fromEntries(["cores", "free", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk", "runaway"].map((k) => [k, spaceCell(k)])),
+};
 const INFRA_T = {
+  space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores."),
   machines: infraTable("machines", MACH_COLS, MACH_CELLS, "search, or -state:up", "No machine reports."),
   pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports."),
   runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
