@@ -2,7 +2,7 @@
 //! (`agent_core::vocab`); hub-core re-exports it. The waiting states are worded here, one line
 //! per state, and each table under them carries its own as its legend (`Row::LEGEND`). Three
 //! things wait to start, each under its own word: a queue item is `ready`, a job and a
-//! CI job are `waiting`.
+//! CI job are `waiting`. The KPI tile labels both surfaces draw are here too ([`TILES`]).
 
 pub use agent_core::vocab::Vocab;
 use serde::Serialize;
@@ -41,6 +41,58 @@ pub const CI: &[(&str, &str)] = &[
         "the chip for a job no online runner holds those labels for",
     ),
 ];
+
+/// The KPI tile labels a page types no copy of, `(key, label)` (ui.md rules 6 and 16). agent-web
+/// mirrors them in lower case for CSS to uppercase (ui.js `TILE_WORD`, keyed by key, written by
+/// its `the_mirrored_declarations_are_what_hub_core_writes` test), and the TUI says them through
+/// [`tile`]. A tile whose label the server sends beside its figure (a verdict kind, Infra's
+/// kpis, a report's tiles) is not here.
+pub const TILES: &[(&str, &str)] = &[
+    // The dispatch judge's session and queue counts, and the answer judge's (Fleet).
+    ("started", "STARTED"),
+    ("reaped", "REAPED"),
+    ("filled", "FILLED"),
+    ("agree", "AGREE"),
+    ("disagree", "DISAGREE"),
+    ("deferred", "DEFERRED"),
+    ("pending", "PENDING"),
+    ("unscored", "UNSCORED"),
+    // A runner's page.
+    ("state", "STATE"),
+    ("next", "NEXT"),
+    ("runs_14d", "RUNS 14D"),
+    ("calls_24h", "CALLS 24H"),
+    // Infra's CI day.
+    ("ci_runs", "CI RUNS"),
+    ("failed_main", "FAILED ON MAIN"),
+    ("failed_branch", "FAILED ON BRANCHES"),
+    ("cancelled", "CANCELLED"),
+    ("local_gates", "LOCAL GATES"),
+    // Log's day, and the way to Costs from Infra and Log.
+    ("merged", "MERGED"),
+    ("open", "OPEN"),
+    ("waiting", "WAITING"),
+    ("sessions", "SESSIONS"),
+    ("spend", "SPEND"),
+    // Costs' totals.
+    ("fleet_24h", "FLEET 24H"),
+    ("lazer_direct", "LAZER DIRECT"),
+    // CI's tests over every lane.
+    ("tests", "TESTS"),
+    // Queue's running and on-a-PR picks.
+    ("all", "ALL"),
+    ("stuck", "STUCK"),
+];
+
+/// The label of the [`TILES`] entry `key`. A key that is not there is a typo in the caller, so
+/// it panics, and the caller's render test finds it.
+pub fn tile(key: &str) -> &'static str {
+    TILES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, label)| *label)
+        .unwrap_or_else(|| panic!("no tile label {key} in vocab::TILES"))
+}
 
 /// What one row's state means, for its colour (docs/dashboards.md rule 5).
 #[derive(Serialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,6 +175,27 @@ pub fn pass_level(ratio: Option<f64>) -> Level {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tile_label_is_one_upper_case_entry_per_key() {
+        let mut keys: Vec<&str> = super::TILES.iter().map(|(k, _)| *k).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), super::TILES.len(), "a key twice");
+        for (k, label) in super::TILES {
+            assert!(
+                k.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+                "{k}"
+            );
+            assert_eq!(
+                *label,
+                label.to_uppercase(),
+                "{k}: a label is upper case, as a TUI header is"
+            );
+        }
+        assert_eq!(super::tile("fleet_24h"), "FLEET 24H");
+    }
+
     use crate::ci::{Queued, Slot};
     use crate::jobs::{Job, Source, State as JobState};
     use crate::queue::{Item, Queue, QueueRow, State};
