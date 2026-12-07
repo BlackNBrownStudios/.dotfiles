@@ -130,7 +130,8 @@ pub struct PageQuery {
 }
 
 /// The page the rows are narrowed on: the header, the By area rollup of every row, then the rows
-/// the view keeps, with both tables' column heads. `asked` echoes the version, so a late answer for another page is never drawn.
+/// the view keeps, with both tables' column heads. `asked` echoes the version, so a late answer
+/// for another page is never drawn.
 fn page_json(mut page: sprint_page::Page, q: &PageQuery) -> Value {
     let rows = std::mem::take(&mut page.rows);
     let view = View::new::<sprint_page::SprintRow>(&q.spq, &q.sps, &q.spsort, &q.spdir);

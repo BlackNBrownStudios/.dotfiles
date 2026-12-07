@@ -74,7 +74,7 @@ impl Palette {
         Style::new().add_modifier(Modifier::REVERSED)
     }
     /// A `cc:*_status` value's chip and word (`hub_core::home::Level::of` and `word`, the words
-    /// agent-web's pills say): 0 OK, 1 WARN, 2 RED, anything else NO DATA (never OK). Black text
+    /// agent-web's pills say): 0 is Ok, 1 Warn, 2 Red, anything else Nodata (never Ok). Black text
     /// on every chip: a theme may map red and green to light shades (batman maps both to
     /// yellows), so the word carries the state and the background only backs it up.
     pub fn status(&self, v: Option<f64>) -> (Style, String) {
@@ -157,15 +157,48 @@ mod tests {
         }
     }
 
+    /// The lines of `src` outside its `#[cfg(test)]` items, numbered from 1: the item after
+    /// the attribute is skipped to its closing brace at its own indent, or to its own line when
+    /// it has no body (`mod tests;`), so code after a test module is still read.
+    fn live_lines(src: &str) -> Vec<(usize, &str)> {
+        let mut out = vec![];
+        let mut lines = src.lines().enumerate();
+        while let Some((i, l)) = lines.next() {
+            if l.trim() != "#[cfg(test)]" {
+                out.push((i + 1, l));
+                continue;
+            }
+            let Some((_, item)) = lines.next() else { break };
+            if item.trim_end().ends_with('{') {
+                let close = format!("{}}}", &item[..item.len() - item.trim_start().len()]);
+                for (_, l) in lines.by_ref() {
+                    if l.trim_end() == close {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn only_the_test_item_is_skipped() {
+        let src = "a\n#[cfg(test)]\nmod tests {\n    x\n}\nb\n#[cfg(test)]\nmod more;\nc";
+        let kept: Vec<&str> = live_lines(src).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(kept, ["a", "b", "c"]);
+    }
+
     #[test]
     fn no_tab_types_a_health_word() {
         // The words a health chip or head pill says are hub_core's (`home::Level::word`,
-        // `alerts::head_word`); a tab that types its own copy drifts from the web's.
+        // `alerts::head_word`); a tab that types its own copy drifts from the web's. A section's
+        // name (`heading`'s title, as Alerts' Firing) is not one.
         let words = [
             "\"WARN\"",
             "\"RED\"",
             "\"NODATA\"",
             "\"NO DATA\"",
+            "\"FIRING\"",
             "\"NONE FIRING\"",
         ];
         let mut bad = vec![];
@@ -176,19 +209,23 @@ mod tests {
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
                 let path = e.path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
                 if path.is_dir() {
-                    dirs.push(path);
+                    if name != "tests" {
+                        dirs.push(path);
+                    }
                     continue;
                 }
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
                 if !name.ends_with(".rs") || name == "tests.rs" {
                     continue;
                 }
                 let src = std::fs::read_to_string(&path).unwrap();
-                let live = src.split("#[cfg(test)]").next().unwrap_or("");
-                for (i, l) in live.lines().enumerate() {
-                    if words.iter().any(|w| l.contains(w)) {
-                        bad.push(format!("{}:{}", path.display(), i + 1));
+                let live = live_lines(&src);
+                for (k, (n, l)) in live.iter().enumerate() {
+                    let title = l.contains("heading(\"")
+                        || k > 0 && live[k - 1].1.trim_end().ends_with("heading(");
+                    if !title && words.iter().any(|w| l.contains(w)) {
+                        bad.push(format!("{}:{n}", path.display()));
                     }
                 }
             }
