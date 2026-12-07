@@ -3,6 +3,8 @@
 //! reader already counted, so the card and the tab cannot disagree (rule 8), and every number
 //! links to the tab that owns it (rule 2). Both surfaces draw `Card` as it is sent.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use crate::home::Level;
@@ -242,12 +244,7 @@ fn with_unread(mut c: Card, silent: &[String]) -> Card {
         return c;
     }
     let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
-    let head = "Missing machines".into();
-    let rows = rows.collect();
-    c.lists.insert(0, Rows { head, rows });
-    if c.level != Level::Red {
-        c.level = Level::Warn;
-    }
+    c = warn_first(c, "Missing machines", rows.collect());
     if c.big == "0" {
         c.big = "-".into();
         c.parts.clear();
@@ -255,8 +252,26 @@ fn with_unread(mut c: Card, silent: &[String]) -> Card {
     c
 }
 
-/// Sessions: the live sessions by fleet-sessions bucket, need-you first.
-pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
+/// `c` with a warning list put first and its level raised to Warn, never lowered from Red: what a
+/// card that could read only part of its inputs shows instead of `error`.
+fn warn_first(mut c: Card, head: &str, rows: Vec<First>) -> Card {
+    let head = head.into();
+    c.lists.insert(0, Rows { head, rows });
+    if c.level != Level::Red {
+        c.level = Level::Warn;
+    }
+    c
+}
+
+/// Sessions: the live sessions by fleet-sessions bucket, need-you first. Need you is Home's: the
+/// live rows whose target a Needs you row stands for (`Home::waiting_sessions`, `waits`), so it
+/// reads what the Needs you card's Sessions part reads, never the raw NEEDS bucket, which keeps a
+/// session Home has seen answered or parked (ar-8059). A Home that could not be read leaves Need
+/// you unknown: its part reads NOT_READ and the card says why.
+pub fn sessions(
+    rows: &[crate::session_table::SessionRow],
+    waits: Result<&HashSet<&str>, &str>,
+) -> Card {
     use crate::session_table::{live_bucket, Source};
     // The fleet's own sessions (the shepherd) are no one's task: fleet-sessions' `.counts`, which
     // Home's "need you" header reads, leave them out, so this card does too (one number per fact).
@@ -266,15 +281,24 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
         .iter()
         .filter(|r| r.source == Source::Live && !r.machine && live_bucket(&r.bucket))
         .collect();
-    // The parts split the live rows with no overlap, so they always sum to the big number: a
-    // finished row is Ready to close whatever its bucket, every other row is its bucket's part, and
-    // a bucket no part names is Other, never left out of every part. The parts are disjoint, so
-    // Other is what the rest leave of the ok segment.
-    let n = |b: &str| live.iter().filter(|r| !r.done && r.bucket == b).count();
-    let (needs, stalled) = (n("NEEDS"), n("STALLED"));
-    let ready = live.iter().filter(|r| r.done).count();
+    // The parts split the live rows with no overlap, so they always sum to the big number: a row
+    // Home lists is Need you whatever its bucket, a finished row is Ready to close, every other
+    // row is its bucket's part, and a bucket no part names is Other (a NEEDS row Home does not
+    // list included), never left out of every part. The parts are disjoint, so Other is what the
+    // rest leave of the ok segment. With Home unread no row is Need you, and the parts are only
+    // what is known.
+    let (wait, rest): (Vec<_>, Vec<_>) =
+        (live.iter().copied()).partition(|r| waits.is_ok_and(|w| w.contains(r.target.as_str())));
+    let n = |b: &str| rest.iter().filter(|r| !r.done && r.bucket == b).count();
+    let needs = wait.len();
+    let stalled = n("STALLED");
+    let ready = rest.iter().filter(|r| r.done).count();
     // the ok segment: live rows neither finished nor waiting
-    let ok = live.len() - ready - needs - stalled;
+    let ok = rest.len() - ready - stalled;
+    let need_you = match waits {
+        Ok(_) => (needs.to_string(), lvl(needs, Level::Red)),
+        Err(_) => (crate::reading::NOT_READ.to_string(), Level::Nodata),
+    };
     // What got done today is the Done today card's, so this card counts no ended sessions.
     let mut c = Card::new(
         "sessions",
@@ -283,7 +307,7 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     )
     .bar(ok, stalled, needs)
     .part("Working", n("WORKING"), Level::Ok)
-    .part("Need you", needs, lvl(needs, Level::Red))
+    .part("Need you", need_you.0, need_you.1)
     .part("Stalled", stalled, lvl(stalled, Level::Warn))
     // Ready to close: live rows in a finished bucket (DONE, LANDED), the chip's check count. The
     // chip reads it as `sessions_ready_to_close`, so no surface counts the vocabulary itself.
@@ -293,15 +317,13 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
-    let look = ["NEEDS", "STALLED"]
-        .into_iter()
-        .flat_map(|b| live.iter().filter(move |r| !r.done && r.bucket == b));
-    c.first(look.map(|r| {
-        let level = if r.bucket == "NEEDS" {
-            Level::Red
-        } else {
-            Level::Warn
-        };
+    let look = (wait.iter().map(|r| (r, true))).chain(
+        (rest.iter())
+            .filter(|r| !r.done && r.bucket == "STALLED")
+            .map(|r| (r, false)),
+    );
+    let c = c.first(look.map(|(r, waiting)| {
+        let level = if waiting { Level::Red } else { Level::Warn };
         let idle = r
             .idle_min
             .map(|m| format!(", idle {m}m"))
@@ -317,11 +339,28 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
             } else {
                 r.task.clone()
             },
-            format!("{} - {}{idle}", r.project, r.bucket.to_lowercase()),
+            format!(
+                "{} - {}{idle}",
+                r.project,
+                if waiting {
+                    "need you".into()
+                } else {
+                    r.bucket.to_lowercase()
+                }
+            ),
             level,
             Some(Link::to(crate::links::Kind::Session, id.clone())),
         )
-    }))
+    }));
+    // Not `error`, which would drop every figure of the card (`widget_doc::figures`) while only
+    // Need you is unknown; its NOT_READ part is no figure already.
+    match waits {
+        Ok(_) => c,
+        Err(e) => {
+            let why = format!("Need you {}: {e}", crate::reading::NOT_READ);
+            warn_first(c, "Not read", vec![row(why, "", Level::Warn, None)])
+        }
+    }
 }
 
 /// Queue: the work, then whether it flows. The big number is what runs now; the lists name the
@@ -1181,6 +1220,9 @@ pub type Got<'a, T> = Option<Result<&'a T, &'a str>>;
 #[derive(Default)]
 pub struct Reads<'a> {
     pub sessions: Got<'a, [crate::session_table::SessionRow]>,
+    /// The sessions Home's Needs you stands for (`Home::waiting_sessions`), the Sessions card's
+    /// Need you; None or an error leaves that part unknown.
+    pub waits: Got<'a, HashSet<&'a str>>,
     /// The machines `sessions` has no rows of (`session_table::silent`).
     pub silent: &'a [String],
     pub board: Got<'a, crate::tasks::Feed>,
@@ -1211,7 +1253,7 @@ pub fn needs(home: &crate::home::Home) -> Card {
     c.big = count.to_string();
     c.unit = "waiting on you".into();
     for (label, n) in home.parts() {
-        c = if label == crate::home::ONLY_YOU {
+        c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
             // Not a kind, so no list to filter to: a count of the rows already listed.
             c.part(label, n, Level::Nodata)
         } else {
@@ -1416,7 +1458,8 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
-            with_unread(sessions(s), r.silent)
+            let waits = r.waits.unwrap_or(Err("Home not read"));
+            with_unread(sessions(s, waits), r.silent)
         }),
         one(r.infra, "ci", "CI", ci),
         done_today,

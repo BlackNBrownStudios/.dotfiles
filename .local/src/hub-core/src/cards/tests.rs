@@ -8,6 +8,19 @@ fn flow(c: &Card) -> &[First] {
     &l.rows
 }
 
+/// The targets of the NEEDS rows, as a Home that lists each of them would give the card.
+fn listed(rows: &[SessionRow]) -> HashSet<&str> {
+    (rows.iter())
+        .filter(|r| r.bucket == "NEEDS")
+        .map(|r| r.target.as_str())
+        .collect()
+}
+
+/// The Sessions card over `rows`, Home listing every NEEDS row.
+fn by_needs(rows: &[SessionRow]) -> Card {
+    sessions(rows, Ok(&listed(rows)))
+}
+
 fn live(bucket: &str, task: &str) -> SessionRow {
     SessionRow {
         bucket: bucket.into(),
@@ -33,7 +46,7 @@ fn sessions_count_live_buckets_and_look_first_at_need_you_then_stalled() {
             ..Default::default()
         },
     ];
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     assert_eq!(c.big, "3");
     assert_eq!(c.level, Level::Red);
     assert_eq!(
@@ -89,7 +102,7 @@ fn ready_to_close_counts_live_finished_rows_and_the_fleets_own_sit_outside() {
             ..live("DONE", "q")
         },
     ];
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     let part = |l: &str| {
         c.parts
             .iter()
@@ -120,7 +133,7 @@ fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included_pa
         live("PARKED", "h"),
         live("", "i"),
     ];
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
     let parts: i64 = c
         .parts
@@ -144,7 +157,7 @@ fn a_live_landed_session_counts_as_done_not_working() {
         serde_json::json!({"target": "hub/b:1", "bucket": "LANDED", "session_id": "b"}),
     ];
     let rows = crate::session_table::rows(&state, &vocab, &Default::default(), &[]);
-    let c = sessions(&rows);
+    let c = by_needs(&rows);
     // What ended today is the Done today card's, so the card has no such part.
     assert_eq!(c.big, "2");
     assert!(c.parts.iter().all(|p| p.label != "Ended today"));
@@ -587,7 +600,7 @@ fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part(
 #[test]
 fn a_card_with_nothing_counted_is_no_data_never_green() {
     // Negative control: an empty read must not paint a green card.
-    assert_eq!(sessions(&[]).level, Level::Nodata);
+    assert_eq!(by_needs(&[]).level, Level::Nodata);
     assert_eq!(releases(&Default::default()).level, Level::Nodata);
     assert_eq!(schedules(&Default::default()).level, Level::Nodata);
 }
@@ -596,7 +609,7 @@ fn a_card_with_nothing_counted_is_no_data_never_green() {
 fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green() {
     let silent = crate::session_table::silent(&serde_json::json!({
         "silent": [{"host": "razer-laptop", "why": "did not answer"}]}));
-    let c = with_unread(sessions(&[live("WORKING", "a")]), &silent);
+    let c = with_unread(by_needs(&[live("WORKING", "a")]), &silent);
     assert_eq!((c.big.as_str(), c.level), ("1", Level::Warn));
     assert_eq!(c.lists[0].head, "Missing machines");
     assert!(c.lists[0].rows[0].text.contains("razer-laptop"));
@@ -605,10 +618,10 @@ fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green(
     assert_eq!(figs.get("sessions_working"), Some(&1));
     // Red stays red, and with every machine read the card names none.
     assert_eq!(
-        with_unread(sessions(&[live("NEEDS", "a")]), &silent).level,
+        with_unread(by_needs(&[live("NEEDS", "a")]), &silent).level,
         Level::Red
     );
-    let all = with_unread(sessions(&[live("WORKING", "a")]), &[]);
+    let all = with_unread(by_needs(&[live("WORKING", "a")]), &[]);
     assert_eq!(all.level, Level::Ok);
     assert!(all.lists.iter().all(|l| l.head != "Missing machines"));
 }
@@ -627,7 +640,7 @@ fn no_live_row_with_a_machine_unread_is_a_dash_through_the_grid_never_0() {
     assert_eq!(c.lists[0].rows[0].text, silent[0]);
     assert!(crate::widget_doc::figures(std::slice::from_ref(c)).is_empty());
     // Negative control: every machine answered, so none live is a counted 0.
-    assert_eq!(with_unread(sessions(&[]), &[]).big, "0");
+    assert_eq!(with_unread(by_needs(&[]), &[]).big, "0");
 }
 
 #[test]
@@ -937,24 +950,101 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
 }
 
 #[test]
-fn sessions_need_you_is_the_count_home_says_not_the_fleets_own_sessions() {
-    use serde_json::json;
-    let s = |target: &str, bucket: &str, labels: &[&str]| json!({"target": target, "bucket": bucket, "labels": labels});
-    let doc = vec![
-        s("hub/a:1", "NEEDS", &[]),
-        s("hub/b:1", "NEEDS", &[]),
-        // The shepherd waits on a dialog too, and fleet-sessions' `.counts` leave it out.
-        s("hub/shepherd:1", "NEEDS", &["shepherd"]),
-        s("hub/c:1", "WORKING", &[]),
+fn sessions_need_you_is_the_sessions_home_lists_not_the_needs_bucket() {
+    let rows = vec![
+        // Home lists it: its dialog or ask is a Needs you row.
+        live("NEEDS", "a"),
+        // Home does not: answered since the pass, or its ask is parked.
+        live("NEEDS", "b"),
+        // An ask of a session the pass calls working ("carrying on") is a row of Home's.
+        live("WORKING", "c"),
+        live("WORKING", "d"),
+        SessionRow {
+            machine: true,
+            ..live("NEEDS", "shepherd")
+        },
     ];
-    let rows = crate::session_table::rows(&doc, &Default::default(), &Default::default(), &[]);
-    let c = sessions(&rows);
-    let pill = c.parts.iter().find(|p| p.label == "Need you").unwrap();
+    let waits: HashSet<&str> = ["hub/a:1", "hub/c:1", "hub/shepherd:1"].into();
+    let c = sessions(&rows, Ok(&waits));
+    let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(figs.get("sessions_need_you"), Some(&2));
+    assert_eq!(figs.get("sessions_working"), Some(&1));
     assert_eq!(
-        pill.value, "2",
-        "the card counts the sessions that need you"
+        figs.get("sessions_other"),
+        Some(&1),
+        "the NEEDS row Home does not list"
     );
-    assert_eq!(c.big, "3", "the shepherd is no live session of the card");
+    assert_eq!(c.big, "4", "the shepherd is no live session of the card");
+    let parts: usize = c
+        .parts
+        .iter()
+        .map(|p| p.value.parse::<usize>().unwrap())
+        .sum();
+    assert_eq!(parts, 4, "every live session is in exactly one part");
+    let first: Vec<_> = c.lists[0]
+        .rows
+        .iter()
+        .map(|f| (f.text.as_str(), f.level))
+        .collect();
+    assert_eq!(first, [("a", Level::Red), ("c", Level::Red)]);
+    assert_eq!(c.lists[0].rows[1].sub, "p - need you");
+}
+
+#[test]
+fn an_unread_home_leaves_need_you_unknown_never_the_bucket_count() {
+    let rows = vec![live("NEEDS", "a"), live("WORKING", "b")];
+    let c = sessions(&rows, Err("fleet-sessions: timed out"));
+    let part = c.parts.iter().find(|p| p.label == "Need you").unwrap();
+    assert_eq!(
+        (part.value.as_str(), part.level),
+        (crate::reading::NOT_READ, Level::Nodata)
+    );
+    let said = |c: &Card| c.lists[0].rows[0].text.clone();
+    assert_eq!(said(&c), "Need you not read: fleet-sessions: timed out");
+    assert_eq!((c.big.as_str(), c.level), ("2", Level::Warn));
+    let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(figs.get("sessions_need_you"), None, "no made-up count");
+    // The parts that are known still publish (the shepherd reads sessions_working).
+    assert_eq!(figs.get("sessions_working"), Some(&1));
+    // Through the grid, a surface that passed no Home says the same.
+    let g = grid(&Reads {
+        sessions: Some(Ok(&rows)),
+        ..Default::default()
+    });
+    let c = g.iter().find(|c| c.tab == "sessions").unwrap();
+    assert_eq!(said(c), "Need you not read: Home not read");
+}
+
+#[test]
+fn the_needs_you_card_and_the_sessions_card_read_one_number_from_one_home() {
+    use serde_json::json;
+    let state = json!({
+        "sessions": [
+            // at a dialog, no ask: a Your turn row
+            {"target": "hub/a:1", "session_id": "a", "bucket": "NEEDS", "reason": "waiting on a prompt or permission"},
+            // its one ask is parked: Home lists nothing for it
+            {"target": "hub/b:1", "session_id": "b", "bucket": "NEEDS", "asks": 1, "parked_asks": 1},
+            // working, and its pending ask is a Question row
+            {"target": "hub/c:1", "session_id": "c", "bucket": "WORKING"},
+            {"target": "hub/d:1", "session_id": "d", "bucket": "WORKING"},
+        ],
+        "asks": [{"id": "q1", "project": "p", "kind": "question", "question": "Which?", "claude_session": "c", "created": 1}],
+    });
+    let home = crate::home::build(Some(&state), None, None, None, 100);
+    let docs = state["sessions"].as_array().unwrap();
+    let rows = crate::session_table::rows(docs, &Default::default(), &Default::default(), &[]);
+    let waits = home.waiting_sessions();
+    let part = |c: &Card, l: &str| {
+        c.parts
+            .iter()
+            .find(|p| p.label == l)
+            .map(|p| p.value.clone())
+    };
+    let s = sessions(&rows, Ok(&waits));
+    assert_eq!(part(&needs(&home), "Sessions").as_deref(), Some("2"));
+    assert_eq!(part(&s, "Need you"), part(&needs(&home), "Sessions"));
+    // Negative control: the raw NEEDS bucket would read 2 as well, but for a and b, not a and c.
+    assert!(!waits.contains("hub/b:1") && waits.contains("hub/c:1"));
 }
 
 #[test]
@@ -1136,7 +1226,11 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
         .collect();
-    assert_eq!(parts, [("Your turn", "4"), ("Only you", "4")]);
+    // Sessions counts the sessions the rows stand for: these rows name none.
+    assert_eq!(
+        parts,
+        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+    );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
     assert_eq!(c.link.href(), "#home");

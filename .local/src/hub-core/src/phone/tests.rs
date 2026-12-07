@@ -255,7 +255,7 @@ fn needs_count_the_rows_home_counts() {
     assert_eq!(home.waiting().count, 4);
     assert_eq!(
         needs[0],
-        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4)"
+        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4, Sessions 1)"
     );
     assert!(needs[1].starts_with("dotfiles 1"), "{}", needs[1]);
 }
@@ -457,8 +457,10 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     // A day-log record is read: a card with a source unread carries an error and publishes
     // no figures, so the Done card's would not be in the check.
     let prs = merged(3);
+    let waits = home.waiting_sessions();
     cards.extend(crate::cards::grid(&crate::cards::Reads {
         sessions: Some(Ok(&sessions)),
+        waits: Some(Ok(&waits)),
         board: Some(Ok(&board)),
         queue: Some(Ok(&q)),
         merged: Some(&prs),

@@ -731,13 +731,19 @@ impl Home {
                 .iter()
                 .filter(|n| n.score.as_ref().is_none_or(|s| s.human))
                 .count(),
-            sessions: self
-                .needs
-                .iter()
-                .filter(|n| n.kind == Kind::Session)
-                .count(),
+            sessions: self.waiting_sessions().len(),
             href: crate::links::Link::tab("home").href(),
         }
+    }
+
+    /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
+    /// is a row. The Sessions card's Need you counts its live rows in this set (`cards::sessions`),
+    /// so that part and this card's Sessions part are one number (ar-8059).
+    pub fn waiting_sessions(&self) -> HashSet<&str> {
+        (self.needs.iter())
+            .filter_map(|n| n.target.as_deref())
+            .filter(|t| !t.is_empty())
+            .collect()
     }
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
@@ -771,7 +777,9 @@ impl Home {
     /// reader must tell "none" from "not read".
     pub fn parts(&self) -> Vec<(&'static str, usize)> {
         let mut parts = self.split();
-        parts.push((ONLY_YOU, self.waiting().human));
+        let w = self.waiting();
+        parts.push((ONLY_YOU, w.human));
+        parts.push((SESSIONS, w.sessions));
         parts
     }
 }
@@ -782,13 +790,18 @@ impl Home {
 /// machine's; the shepherd's old jq filter dropped them (`null` is not true).
 pub const ONLY_YOU: &str = "Only you";
 
+/// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
+/// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
+pub const SESSIONS: &str = "Sessions";
+
 /// The count of Needs you rows and the link that opens them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Waiting {
     pub count: usize,
     /// How many of those rows only the human can answer (`Score::human`).
     pub human: usize,
-    /// How many of those rows are sessions waiting on a dialog: the number on Sessions' tab.
+    /// How many sessions those rows stand for (`Home::waiting_sessions`): the Sessions card's Need
+    /// you, and the Needs you card's Sessions part.
     pub sessions: usize,
     pub href: String,
 }
