@@ -55,7 +55,7 @@ const WIDE = { width: 1280, height: 800 };
 const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-nav .kb-group", item: ".kb-nav > [id^=tab-]", cur: "kb-shell .kb-cur", script: "kb-shell.js" };
 const CONTROL_CSS = "body { min-width: 900px !important; }";
 const DESK = { width: 1400, height: 900 };
-// Home holds the work site's three cards (hub_core::cards::home), which run in one row at DESK's
+// Home holds the work site's three cards (hub_core::cards::site), which run in one row at DESK's
 // four columns; between 600 and 1199px they run two across (app.css .kgrid), the width a card
 // sits under another and the grid packs.
 const PACK = { width: 1000, height: 900 };
@@ -694,6 +694,8 @@ async function pagerCheck(browser, page0, strip = false) {
     await page.locator(`${block} .tpager`).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, "pager-stack-rules.png") });
     await page.fill("#stk-r-q", "x");
+    // A search applies once the box is quiet (table.js TBL_SEARCH_MS): wait for the URL to take it.
+    await page.waitForFunction(() => location.hash.includes("rq=x"), null, { timeout: WAIT_MS }).catch(() => {});
     v = await look();
     if (v.hash.includes("rpg=")) errors.push(`a search keeps the page: ${v.hash}`);
   } catch (e) {
