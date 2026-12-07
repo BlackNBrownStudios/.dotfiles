@@ -10,10 +10,12 @@
 // what re-reads the record once a run ends. opts.ask is the confirm's words in place of the row's
 // own; opts.label a button's in place of its row's, for every row, or by row name ({ "item-cancel":
 // "Stop and cancel" }); opts.on keeps only the rows on that record (a page that names a state's
-// rows before they are read). A row's other params are inputs while it is armed, and its Yes
-// stays disabled until every required one is typed. The bar keeps its state by key (a stable id of
-// the record, never its changing text), so a page that redraws it mid-confirm keeps the confirm,
-// and a refused run keeps it too, with what was typed.
+// rows before they are read); opts.pick a param's choices, drawn as a select in place of its input
+// (a move's accounts); opts.draw the page's own redraw of the part holding the bar, run in place of
+// redrawing the bar alone (a part drawn differently while armed). A row's other params are inputs
+// while it is armed, and its Yes stays disabled until every required one is typed. The bar keeps
+// its state by key (a stable id of the record, never its changing text), so a page that redraws it
+// mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
 
 const AB = { rows: null, err: null, loading: false, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
 // The rows, read once. A failed read (a restart, a 401 before sign-in) says so on every bar with a
@@ -57,7 +59,9 @@ function abInner(key) {
     const r = abRow(a.name);
     const vals = AB.vals[key] || {};
     const inputs = r.params.filter((p) => !(p.name in b.fixed)).map((p) => {
-      const name = esc(`${p.name} (${p.required ? "required" : "optional"})`);
+      const name = esc(`${p.name} (${p.required ? "required" : "optional"})`), vs = b.opts.pick?.[p.name];
+      if (vs) return `<select class="abin" data-abin="${esc(p.name)}" aria-label="${name}"><option value="">${name}</option>${vs.map((v) =>
+        `<option${vals[p.name] === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
       return `<input class="abin" data-abin="${esc(p.name)}" value="${esc(vals[p.name] || "")}" placeholder="${name}" aria-label="${name}">`;
     }).join(" ");
     const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
@@ -80,15 +84,21 @@ function abKeep(draw) {
   draw();
   if (!at) return;
   const again = document.querySelector(`[data-abar="${CSS.escape(at.key)}"] [data-abin="${CSS.escape(at.p)}"]`);
-  if (again) { again.focus(); again.setSelectionRange(at.s, at.s); }
+  // A select (opts.pick) has no caret to put back.
+  if (again) { again.focus(); if (typeof again.setSelectionRange === "function") again.setSelectionRange(at.s, at.s); }
 }
 
 function abRedraw(key) {
+  const draw = AB.bars[key] && AB.bars[key].opts.draw;
+  if (draw) { draw(); return; }
   document.querySelectorAll(`[data-abar="${CSS.escape(key)}"]`).forEach((el) => { el.innerHTML = abInner(key); });
 }
-// Every bar on the page, in one scan: the rows' read (or its failure) changes all of them.
+// Every bar on the page, in one scan: the rows' read (or its failure) changes all of them. A part
+// its page draws (opts.draw) may hold no bar before the rows are read, so it is drawn again once
+// they are; after a failed read it is not, so its redraw starts no read of its own.
 function abRedrawAll() {
   document.querySelectorAll("[data-abar]").forEach((el) => { el.innerHTML = abInner(el.dataset.abar); });
+  if (AB.rows) new Set(Object.values(AB.bars).map((b) => b.opts.draw).filter(Boolean)).forEach((d) => d());
 }
 
 async function abRun(key) {

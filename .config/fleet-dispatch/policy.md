@@ -74,7 +74,7 @@ A skip does not park a row or drop it: `fleet-dispatch` maps each agent-lane ski
 ## Rules for the verdict
 
 - (fits) `dispatch`: every field above allows it.
-- (legal-pr) `dispatch`: the row drafts a site's own privacy policy or terms pages as a PR for the human to review (the stages.md beta row "Published privacy and terms"), and every other field allows it. Name this rule instead of `fits`, because it sends the row to a session that runs PR-only with compliance-counsel and parks its PR for the human, who approves the text before it merges (ask VrW5JU, 2026-11-30). Never use it for legal advice, a compliance sign-off, health-data (HIPAA) rules, a store listing, or a row that merges or publishes the pages: those stay `compliance` or `release`.
+- (legal-pr) `dispatch`: the row drafts a site's own privacy policy or terms pages as a PR for the human to review (the stages.md beta row "Published privacy and terms"), and every other field allows it. Name this rule instead of `fits`, because it sends the row to a session that runs PR-only with compliance-counsel and parks its PR for the human, who approves the text before it merges (ask VrW5JU, 2026-11-30). Never use it for legal advice, a compliance sign-off, health-data (HIPAA) rules, a store listing, or a row that merges or publishes the pages: a store listing stays `money`, and the rest stay `compliance`.
 - (unclear) `skip`: clear is false.
 - (tier-above) `skip`: your tier is higher than the row's `tier`.
 - (unknown) `skip`: no rule fits and you are in doubt. Pick this rather than force a rule.

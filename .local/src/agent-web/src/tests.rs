@@ -742,14 +742,12 @@ fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     assert!(serde_json::from_str::<AnswerBody>(r#"{"id":"a","answer":"y","by":"judge"}"#).is_err());
     assert!(serde_json::from_str::<ParkBody>(r#"{"id":"a","unpak":true}"#).is_err());
-    assert!(serde_json::from_str::<ActionBody>(r#"{"acount":"bnb"}"#).is_err());
     assert!(serde_json::from_str::<hub_core::queue::Add>(
         r#"{"project":"p","task":"t","priorty":"low"}"#
     )
     .is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
-    assert!(serde_json::from_str::<ActionBody>("{}").is_ok());
     assert!(serde_json::from_str::<hub_core::queue::Add>(r#"{"project":"p","task":"t"}"#).is_ok());
 }
 
@@ -1114,6 +1112,22 @@ mod phone_routes {
     }
 
     #[tokio::test]
+    async fn a_session_action_has_one_write_path_the_action_table() {
+        // The old second path always sent a blank account, which every row but move refused
+        // ("park takes no param 'account'"), and confirmed for the page whatever the row asks.
+        let (app, cookie) = app(None, "ok");
+        let own = [("cookie", cookie.as_str()), ("origin", BASE)];
+        for a in hub_core::session_actions::Action::ALL {
+            let path = format!("/api/session/lab%2Fnone%3A1/{}", a.name());
+            let (code, out) = call(&app, "POST", &path, &own, None, r#"{"account":""}"#).await;
+            assert!(
+                matches!(code, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED),
+                "{path}: {code} {out}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_body_the_route_does_not_take_never_reaches_notes() {
         let (app, _) = app(Some(TOKEN), "fail");
         let b = bearer();
@@ -1151,10 +1165,10 @@ mod hosts {
     use super::*;
     use tower::ServiceExt;
 
-    const OPS: &str = "ops.example";
+    pub(super) const OPS: &str = "ops.example";
 
     /// The router over the test list, and a signed-in cookie.
-    fn app() -> (Router, String) {
+    pub(super) fn app() -> (Router, String) {
         phone_routes::app_on(
             None,
             "ok",
@@ -1163,7 +1177,7 @@ mod hosts {
     }
 
     /// One request: its status, `Location` and body.
-    async fn send(
+    pub(super) async fn send(
         app: &Router,
         method: &str,
         host: Option<&str>,
@@ -1376,15 +1390,19 @@ mod hosts {
             ("work.example", "Work"),
             ("kblab.example", "kblab"),
         ] {
-            // Signed out, and a refused callback: both are the sign-in page under the host's name.
-            for path in ["/", "/oauth/callback"] {
-                let body = send(&app, "GET", Some(host), path, &[]).await.2;
-                assert!(
-                    body.contains(&format!("<title>Sign in - {site}</title>"))
-                        && body.contains(&format!("<h1>{site}</h1>")),
-                    "{host} {path}: {body}"
-                );
-            }
+            // A refused callback or handoff is the sign-in page under the host's name (a signed-out
+            // visit to any host but the front goes to the front: `tests/handoff.rs`).
+            let path = if host == "kblab.example" {
+                "/oauth/callback"
+            } else {
+                "/oauth/handoff?code=x"
+            };
+            let body = send(&app, "GET", Some(host), path, &[]).await.2;
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>"))
+                    && body.contains(&format!("<h1>{site}</h1>")),
+                "{host} {path}: {body}"
+            );
             // A refused key form too.
             let origin = format!("https://{host}");
             let form = [
@@ -1412,22 +1430,6 @@ mod hosts {
             .await
             .2;
         assert!(body.contains("<title>Sign in - Agents</title>"), "{body}");
-    }
-
-    #[tokio::test]
-    async fn the_sign_in_returns_to_the_host_it_started_on() {
-        let (app, _) = app();
-        for (host, want) in [
-            (OPS, "https%3A%2F%2Fops.example%2Foauth%2Fcallback"),
-            (
-                "agents.example:8443",
-                "https%3A%2F%2Fagents.example%2Foauth%2Fcallback",
-            ),
-        ] {
-            let (code, loc, _) = send(&app, "GET", Some(host), "/login", &[]).await;
-            assert_eq!(code, StatusCode::SEE_OTHER);
-            assert!(loc.contains(&format!("redirect_uri={want}")), "{loc}");
-        }
     }
 
     #[tokio::test]
@@ -1484,3 +1486,5 @@ mod hosts {
         assert!(body.contains("<title>Agents</title>"));
     }
 }
+
+mod handoff;

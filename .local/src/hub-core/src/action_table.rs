@@ -247,10 +247,12 @@ fn session_def(a: Action) -> Def {
         label: a.label(),
         describe: a.describe(),
         danger: a.danger(),
-        confirm: match a {
-            Action::ApprovePlan => Confirm::No,
-            _ if a.danger() => Confirm::Twice,
-            _ => Confirm::Once,
+        // Every session row asks; a page arms it before it posts (approve-plan included: one
+        // click must not approve a plan nobody read).
+        confirm: if a.danger() {
+            Confirm::Twice
+        } else {
+            Confirm::Once
         },
         on: Record::Session,
         noun: "session",
@@ -1015,7 +1017,7 @@ mod tests {
             .collect();
         assert_eq!(t.len(), Action::ALL.len());
         let confirm = |n: &str| find(n).unwrap().confirm;
-        assert_eq!(confirm("approve-plan"), Confirm::No);
+        assert_eq!(confirm("approve-plan"), Confirm::Once);
         assert_eq!(confirm("park"), Confirm::Once);
         assert_eq!(confirm("stop"), Confirm::Twice);
         assert_eq!(confirm("cancel"), Confirm::Twice);
@@ -1069,6 +1071,39 @@ mod tests {
             "a refused action ran {:?}",
             fake.0.borrow()
         );
+    }
+
+    #[test]
+    fn each_session_row_runs_with_only_the_params_it_declares() {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = Ctx {
+            gather,
+            kind,
+            ..Ctx::new(&fake)
+        };
+        for a in Action::ALL {
+            let def = find(a.name()).unwrap();
+            // What the action bar posts: the session, and an account only for the row that takes one.
+            let mut sent = args(&[("target", "lab/z:1")]);
+            if a == Action::Move {
+                sent.insert("account".into(), "bnb".into());
+            }
+            let err = run(&def, &sent, true, &ctx).unwrap_err();
+            assert!(
+                err.contains("no live or parked session"),
+                "{}: {err}",
+                a.name()
+            );
+            // A blank param the row does not declare is still a param it does not take.
+            if a != Action::Move {
+                sent.insert("account".into(), String::new());
+                assert_eq!(
+                    run(&def, &sent, true, &ctx).unwrap_err(),
+                    format!("{} takes no param 'account'", a.name())
+                );
+            }
+        }
+        assert!(fake.0.borrow().is_empty(), "ran {:?}", fake.0.borrow());
     }
 
     #[test]

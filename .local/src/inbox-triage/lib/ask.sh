@@ -362,7 +362,8 @@ ask_context() {
 # it already kept.
 improve_line() {
   local from="$1" raw="$2" text="$3" dest="$4" why="$5"
-  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number) is no
+  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number, a security
+  # fault or broken behaviour; the list is `notes improve`'s, improve.rs health) is no
   # nice-to-have: `notes improve` refuses it with exit 3 and the line stays for a row to be filed.
   local rc=0
   if [ "$DRY" = 1 ]; then
@@ -429,10 +430,10 @@ asks_out() {
     move_out "$ap" "$raw" "$text" "names an ask on $ap" tagged; mrc=$?
     [ "$mrc" = 0 ] || { [ "$mrc" = "$EX_NO_PROJECT" ] || rc=1; continue; }
     named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")"
-  done < <(jq -j --argjson seen "$1" --argjson missed "$2" --argjson asked "$3" --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" ".[]
+  done < <(jq -j --slurpfile seen <(printf '%s' "$1") --slurpfile missed <(printf '%s' "$2") --slurpfile asked <(printf '%s' "$3") --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" "\$seen[0] as \$seen | \$missed[0] as \$missed | \$asked[0] as \$asked | .[]
     | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
     | {from: \"outbox\", raw, text} | $4 | .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
-  ob="$(jq -c --argjson n "$named" '[.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
+  ob="$(jq -c --slurpfile n <(printf '%s' "$named") '$n[0] as $n | [.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
   return "$rc"
 }
 

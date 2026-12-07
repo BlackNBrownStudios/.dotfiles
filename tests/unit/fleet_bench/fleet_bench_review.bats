@@ -752,7 +752,9 @@ prs_fixture() {
   ss_answer prs.rc 3
   ss_answer prs.git.example_o_r.rc 0
   jq -cn --arg s "$(git -C "$clone" rev-parse refs/remotes/origin/squashed)" \
-    '[{branch: "owned", state: "OPEN", head_sha: "x"}, {branch: "squashed", state: "MERGED", head_sha: $s}]' > "$SS_FIXTURE/ss.prs.git.example_o_r.out"
+    '[{branch: "owned", state: "OPEN", head_sha: "x"}, {branch: "squashed", state: "MERGED", head_sha: $s},
+      {branch: null, state: "OPEN", head_sha: "y"}, {branch: null, state: "MERGED", head_sha: "z"}]' > "$SS_FIXTURE/ss.prs.git.example_o_r.out"
+  # the null branches are PRs whose head branch was deleted: they name no branch and must not abort the read
   run "$SUBJECT" prs --check branches
   assert_failure 1
   assert_line '2 unowned branches'
