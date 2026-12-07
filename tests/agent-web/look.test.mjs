@@ -30,7 +30,7 @@ test("no left stripe: state is a tint or a pill, never a coloured edge (rule 11)
 });
 
 test("small uppercase only on table column headers and KPI tile labels (rule 6)", () => {
-  const hits = breaking(/text-transform:\s*uppercase/, (s, sel) => sel === ".tbl th" || sel === ".kt");
+  const hits = breaking(/text-transform:\s*uppercase/, (s, sel) => sel === ".tbl th" || sel === ".kt" || sel === ".kb-tile .tl");
   assert.equal(hits.length, 0, `sentence case:\n${where(hits)}`);
 });
 

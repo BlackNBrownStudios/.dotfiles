@@ -1747,6 +1747,7 @@ fleet-sessions	prs_key	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	store_key	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	store_refresh	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	repo_prs	.local/src/fleet-sessions/lib/prs.sh
+fleet-sessions	prs_prefetch	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	prs_for	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_of	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_landing	.local/src/fleet-sessions/lib/prs.sh

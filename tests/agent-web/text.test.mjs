@@ -110,6 +110,35 @@ test("tblRec draws each record as a row of cells, a row's own class kept, cells 
     '<table class="rec o-steps"><tr><td><b>a</b></td><td>x</td></tr><tr class="warn"><td>c</td></tr></table>');
 });
 
+// ui.md rules 6 and 16: a column header or KPI tile label is typed in lower case and CSS uppercases
+// it (`.tbl th`, `.kb-tile .tl`), and a health word is hub_core's (`home::Level::word`, mirrored
+// into ui.js in lower case as TONE_WORD), since a pill is not one of rule 6's two uppercase things.
+// So no script types an uppercase word or uppercases one at run time. NOT_TEXT are the literals that are not UI text: tag names, HTTP
+// methods, acronyms, values the server sends that a script compares with, and names in comments.
+const NOT_TEXT = new Set(["SELECT", "INPUT", "DETAILS", "GET", "POST", "PUT", "TABS", "SHOWN", "COLUMNS", "PR", "CI",
+  "log.js TOTAL", "watch.js MERGED", "watch.js WORKING", "projects.js FAIL", "infra.js SESSIONS"]);
+export const upperWords = (files) => {
+  const bad = [];
+  for (const [name, src] of Object.entries(files)) {
+    for (const m of src.matchAll(/["'`]([A-Z][A-Z0-9 ]*[A-Z0-9])["'`]/g)) {
+      const at = `${name} ${m[1]}`;
+      if (!NOT_TEXT.has(m[1]) && !NOT_TEXT.has(at)) bad.push(`${name}: "${m[1]}" typed in upper case`);
+    }
+    const ups = (src.match(/(?<!\[0\]|charAt\(0\))\.toUpperCase\(\)/g) || []).length;
+    if (ups) bad.push(`${name}: ${ups} word(s) uppercased at run time`);
+  }
+  return bad;
+};
+
+test("static/*.js types no uppercase header, tile label or health word: CSS and TONE_WORD do (rules 6, 16)", () => {
+  assert.deepEqual(upperWords(files()), []);
+});
+
+test("negative control: an uppercase tile label, an uppercased word and a typed RED are refused", () => {
+  const bad = upperWords({ "x.js": 'tile("FLEET 24H", 1); tile(k.toUpperCase(), 2); chip("RED"); w[0].toUpperCase(); t.tagName === "SELECT";' });
+  assert.equal(bad.length, 3, bad.join("\n"));
+});
+
 // One reader of the action table (dashboards rule 8): actbar.js's abLoad reads GET /api/action and
 // every page asks it (abLoad, abRow), so no second copy of the rows can disagree with the bar's.
 const actionReaders = (all) => Object.entries(all).filter(([, src]) => /\bapi\(\s*["'`]\/api\/action["'`]\s*\)/.test(src)).map(([n]) => n);

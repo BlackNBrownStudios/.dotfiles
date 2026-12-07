@@ -9,6 +9,9 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod health;
+pub use health::health;
+
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
 
@@ -726,69 +729,6 @@ fn done_deploys(
     }
 }
 
-/// Health: the machines Prometheus reads, the System domains (`cc:domain_status`,
-/// `Infra::domains`) the waybar health chip and the phone's System line show, and fleet-bench's
-/// vitals. CI is its own card (`ci`). It opens the Infra tab.
-pub fn health(i: &crate::infra::Infra) -> Card {
-    const COUNTED: &str = "machines with a reading and the cc:domain_status domains from \
-         Prometheus, a domain down turning the card red; vitals are fleet-bench's KPIs against their targets";
-    if !i.ok {
-        return Card::failed(
-            "health",
-            "Health",
-            COUNTED,
-            i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
-        );
-    }
-    let up = i.machines.iter().filter(|m| m.state == "up").count();
-    let unread = i.machines.iter().filter(|m| m.state == NO_DATA).count();
-    let (d_down, d_warn, d_up) = i.domains();
-    let mut c = Card::new("health", "Health", COUNTED)
-        .bar(up, i.machines.len() - up - unread, unread)
-        .part("Domains down", d_down, lvl(d_down, Level::Red))
-        .part("Domains warn", d_warn, lvl(d_warn, Level::Warn))
-        .part("Domains up", d_up, Level::Ok);
-    if let Some(v) = crate::vitals::read(i) {
-        let level = if v.rows.is_empty() {
-            Level::Nodata
-        } else if v.all_ok {
-            Level::Ok
-        } else {
-            Level::Warn
-        };
-        c = c.part("Vitals", v.tally(), level);
-        if level == Level::Warn && c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    if d_down > 0 {
-        c.level = Level::Red;
-    }
-    c.big = format!("{up} of {}", i.machines.len());
-    c.unit = "machines up".into();
-    let machines = i.machines.iter().filter(|m| m.state != "up").map(|m| {
-        let level = if m.state == NO_DATA {
-            Level::Red
-        } else {
-            Level::Warn
-        };
-        row(
-            m.host.clone(),
-            m.state.clone(),
-            level,
-            Some(Link::to(crate::links::Kind::Machine, m.host.clone())),
-        )
-    });
-    let domains = i
-        .health()
-        .into_iter()
-        .filter(|d| d.level == Level::Red)
-        .map(|d| row(d.name, "domain down", Level::Red, None));
-    c.first(machines.chain(domains).collect::<Vec<_>>())
-}
-
 /// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
 /// and the phone's CI row read, the runners up of the roster, the queued jobs no runner takes
 /// and what is stuck. Red only on a runner down, a job no runner takes or a stuck run
@@ -1139,7 +1079,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.unheld_rows();
+    let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1171,7 +1111,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic or a row held to a later date; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )

@@ -434,6 +434,28 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.doesNotMatch(box.innerHTML, /class="toast"/);
 });
 
+// A hold over one already in force replaces it (agent-hold set keeps one file per resource), so the
+// toast says what it was, and offers no Undo: a release would drop the earlier hold as well.
+test("a hold on a resource already held toasts the hold it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity", by: "ucp-3442", until: "Tue 09:00" })] } }));
+  holdOn("unity");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /unity held for 4 hours \(was held by ucp-3442 until Tue 09:00\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
+test("a hold on a stage already held from Flow names it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, on_flow: ["promote"] } }));
+  holdOn("promote");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /promote held for 4 hours \(replaced its hold on the Flow tab\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
 test("the machine mode row links Infra and CI", () => {
   const h = showLive(live());
   assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
