@@ -212,15 +212,11 @@ impl Row for Red {
     const GLANCE: &'static [&'static str] = &["outcome", "queued"];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
         match col {
-            "outcome" => text(&self.outcome),
-            "row" => text(self.row.as_deref().unwrap_or("")),
-            "red" => text(&self.red),
-            "project" => text(&self.project),
+            "outcome" => Val::word(&self.outcome),
+            "row" => Val::word(self.row.as_deref().unwrap_or("")),
+            "red" => Val::word(&self.red),
+            "project" => Val::word(&self.project),
             "queued" => self.queued_at().map_or(Val::None, |t| Val::Num(t as f64)),
             _ => Val::None,
         }

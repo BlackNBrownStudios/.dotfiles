@@ -5,9 +5,9 @@
 //! that copy. Hostnames are never in this public source, only in the list.
 //!
 //! The Directory, a section of the kblab Overview, is [`List::directory`]: every host a person can
-//! open, one row each in section order, a table on the shared table (`impl Row for DirHost`). It
-//! is the live view of home-config's static front page, which
-//! nginx serves only while agent-web is unreachable.
+//! open, one row each in section order, on the shared table (`impl Row for DirHost`). It is the
+//! live view of home-config's static front page, which nginx serves only while agent-web is
+//! unreachable.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -128,9 +128,10 @@ impl Row for DirHost {
     }
 }
 
-/// The Directory: every host a person can open, by section, the names of hosts left out because their URL is not one a
-/// browser should open (anything but `http://` or `https://`), and the titles of `layout::SITES`
-/// sites the list gives no host, so a bad or missing entry is said, not hidden.
+/// The Directory: every host a person can open, in section order, the names of hosts left out
+/// because their URL is not one a browser should open (anything but `http://` or `https://`), and
+/// the titles of `layout::SITES` sites the list gives no host, so a bad or missing entry is said,
+/// not hidden.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
     pub hosts: Vec<DirHost>,
@@ -322,14 +323,15 @@ mod tests {
 
     /// The hosts grouped by section, in order, as the Directory used to nest them.
     fn titles(d: &Directory) -> Vec<(&str, Vec<&str>)> {
-        let mut out: Vec<(&str, Vec<&str>)> = vec![];
-        for h in &d.hosts {
-            match out.last_mut() {
-                Some((t, names)) if *t == h.section.text() => names.push(&h.name),
-                _ => out.push((h.section.text(), vec![&h.name])),
-            }
-        }
-        out
+        d.hosts
+            .chunk_by(|a, b| a.section == b.section)
+            .map(|c| {
+                (
+                    c[0].section.text(),
+                    c.iter().map(|h| h.name.as_str()).collect(),
+                )
+            })
+            .collect()
     }
 
     #[test]

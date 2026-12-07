@@ -31,27 +31,16 @@ const alst = tblTab({
   body: (t) => alertsBody(t.data),
   draw: (html) => paint($("alerts"), html + fixT.html() + watT.html() + hisT.html(), alertsOpen),
 });
-const fixT = tblTab({
-  tab: "alerts", id: "al-f", el: "alerts", pre: FIX_PRE, hint: "search, or outcome:fixing project:dotfiles", open: () => alertsOpen,
-  refresh: () => alst.refresh(), render: () => alst.render(), table: () => alst.data?.fixes_table,
-  wrap: (html) => alertsFixes(alst.data, html), body: () => fixesBody(alst.data),
+// A table of the tab past Firing: its view rides Firing's read, and the tab paints it.
+const alertsTable = (id, pre, hint, key, wrap, body) => tblTab({
+  tab: "alerts", id, el: "alerts", pre, hint, open: () => alertsOpen, refresh: () => alst.refresh(), render: () => alst.render(),
+  table: () => alst.data?.[key], wrap: (html) => wrap(alst.data, html), body: () => body(alst.data),
 });
-const watT = tblTab({
-  tab: "alerts", id: "al-w", el: "alerts", pre: WATCH_PRE, hint: "search, or project:dotfiles system:fleet severity:high", open: () => alertsOpen,
-  refresh: () => alst.refresh(), render: () => alst.render(), table: () => alst.data?.watches_table,
-  wrap: (html) => alertsWatches(alst.data, html), body: () => watchesBody(alst.data),
-});
-const hisT = tblTab({
-  tab: "alerts", id: "al-h", el: "alerts", pre: HIST_PRE, hint: "search, or verb:tripped", open: () => alertsOpen,
-  refresh: () => alst.refresh(), render: () => alst.render(), table: () => alst.data?.history_table,
-  wrap: (html) => alertsHistory(alst.data, html), body: () => historyBody(alst.data),
-});
+const fixT = alertsTable("al-f", FIX_PRE, "search, or outcome:fixing project:dotfiles", "fixes_table", alertsFixes, fixesBody);
+const watT = alertsTable("al-w", WATCH_PRE, "search, or project:dotfiles system:fleet severity:high", "watches_table", alertsWatches, watchesBody);
+const hisT = alertsTable("al-h", HIST_PRE, "search, or verb:tripped", "history_table", (d, html) => alertsHistory(d, html), historyBody);
 // Drawn inside History, above its table, only while a page waits (alertsPending).
-const pendT = tblTab({
-  tab: "alerts", id: "al-p", el: "alerts", pre: PEND_PRE, hint: "search, or priority:high", open: () => alertsOpen,
-  refresh: () => alst.refresh(), render: () => alst.render(), table: () => alst.data?.pending_table,
-  wrap: (html) => `<div data-tbl="${PEND_PRE}">${html}</div>`, body: () => pendingBody(alst.data),
-});
+const pendT = alertsTable("al-p", PEND_PRE, "search, or priority:high", "pending_table", (d, html) => `<div data-tbl="${PEND_PRE}">${html}</div>`, pendingBody);
 // A search or dropdown in use in one table keeps its focus: only that table repaints around it,
 // and the others redraw, so a search in one never leaves the others stale (Home's renderHome).
 const alertsPaint = alst.render;
