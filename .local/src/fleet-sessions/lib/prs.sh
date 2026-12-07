@@ -46,15 +46,15 @@ repo_prs() {
 
 # prs_prefetch: the pass's PR reads in one: `prs all --checks --by-repo` reads the run ledger and the job archive once for
 # every repo, then each repo's rows land in the file repo_prs reads ($CACHE/prsraw_<key>, rc 0), where a `prs --checks` per
-# repo read both files again (11.8 of the 12.2 s of an `all`, ar-7952). A repo the answer lacks (stale, or not listed) is
+# repo read both files again (11.8 of the 12.2 s of a per-repo `all`, now 1.1 s, ar-7952). A repo the answer lacks (stale, or not listed) is
 # left for repo_prs's own read, which names its rc, and so is every repo of a close --self pass: its store_refresh asks the
 # store to catch up before the read, which a prefetch ahead of it would skip.
 prs_prefetch() {
   [ -z "${CLOSE_SELF:-}" ] || return 0
   local f="$CACHE/prsall" name rows
-  "$SCHEDULES_SYNC" prs all --checks --by-repo > "$f" 2>/dev/null || [ -s "$f" ] || return 0
+  "$SCHEDULES_SYNC" prs all --checks --by-repo > "$f" 2>/dev/null || [ -s "$f" ] || { rm -f "$f"; return 0; }
   # A file, not a pipe: read buffers a file, and takes a pipe a byte at a time (rows are megabytes).
-  jq -r 'select(type == "object") | to_entries[] | .key, (.value | tojson)' "$f" > "$f.lines" 2>/dev/null || return 0
+  jq -r 'select(type == "object") | to_entries[] | .key, (.value | tojson)' "$f" > "$f.lines" 2>/dev/null || { rm -f "$f" "$f.lines"; return 0; }
   while IFS= read -r name && IFS= read -r rows; do
     name="${name//\//_}"
     printf '%s\n' "$rows" > "$CACHE/prsraw_${name,,}"

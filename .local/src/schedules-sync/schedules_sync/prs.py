@@ -338,7 +338,8 @@ def pr_checks_all(groups):
     if not groups:
         return
     shas = {r.get("head_sha") for _, _, rows in groups for r in rows} - {None}
-    last, _, _ = read_ledger(pick=lambda line: any(h in shas for h in SHA_RE.findall(line)))
+    only = f'"repo":"{groups[0][1].lower()}"' if len(groups) == 1 else None  # one repo: skip the others' lines unparsed
+    last, _, _ = read_ledger(only, pick=lambda line: any(h in shas for h in SHA_RE.findall(line)))
     by_repo = {}  # (forge, repo) -> the runs of its PR heads, newest attempt of each
     for r in (last or {}).values():
         if r.get("sha") in shas and r.get("event") != "workflow_dispatch":
@@ -357,7 +358,7 @@ def pr_checks_all(groups):
             if p["ci"] == "FAIL":
                 failed_of[g, i] = failed
     ids = {str(r["id"]) for runs in failed_of.values() for r in runs}
-    jobs = (read_ledger(path=JOBS_LEDGER, key=job_key,
+    jobs = (read_ledger(only, JOBS_LEDGER, job_key,
                         pick=lambda line: any(i in ids for i in RUN_ID_RE.findall(line)))[0] or {}) if ids else {}
     for g, (forge, repo, rows) in enumerate(groups):
         for i, p in enumerate(rows):
