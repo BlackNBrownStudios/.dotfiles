@@ -507,6 +507,7 @@ main() {
   [ -z "$RETAG" ] || [ "$PRIORITY" = 1 ] || { say "--retag goes with --priority"; return 2; }
   [ "$REASONS" = 0 ] || [ "$PRIORITY" = 1 ] || { say "--reasons goes with --priority"; return 2; }
   [ "$LINK" = 0 ] || { [ "$BACKLOG" = 1 ] && [ "$PRIORITY" = 0 ]; } || { say "--link goes with --backlog, without --priority"; return 2; }
+  [ "$REPORT" = 0 ] || [ "$BACKLOG" = 0 ] || { say "--report goes without --backlog"; return 2; }
   [ "$REPORT" = 0 ] || [ "$PRIORITY$LINK" = 00 ] || { say "--report goes without --priority or --link"; return 2; }
   [ "$BACKLOG" = 0 ] || [ "$PRIORITY$LINK" != 00 ] || { say "--backlog goes with --priority or --link"; return 2; }
   [ -z "$ONLY_HASHES" ] || [ "$APPLY" = 1 ] || { say "--only goes with apply"; return 2; }

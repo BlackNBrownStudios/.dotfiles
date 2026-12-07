@@ -170,7 +170,7 @@ ask_stub() {
   assert_output --regexp 'feat\(brand\): a font #size/s'
 }
 
-@test "outbox: the routing prompt names the homes and the shared-code rule, as --backlog does" {
+@test "outbox: the routing prompt names the homes and the shared-code rule" {
   echo '{"trackers": {"scratch": {"code": "sc"}, "other": {"code": "ot", "repo": "scratch"}}}' >"$PROJECT_MAP_FILE"
   sheet '' ''
   outbox '- [ ] other needs a logo\n'
