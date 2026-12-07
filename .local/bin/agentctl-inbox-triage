@@ -479,7 +479,12 @@ pass_done() {
   say "$summary"
   [ "$DRY" = 1 ] && return "$1"
   [ "$2" -gt 0 ] && verdict=WORKED
-  [ "$1" = "$EX_BUDGET" ] && { verdict=BLOCKED; summary="$(stop_word "$3"): $summary"; }
+  if [ "$1" = "$EX_BUDGET" ]; then
+    # A pass whose lane is switched off made no call, by the human's switch: it reports no outcome,
+    # since one lands under inbox-triage and intake-stuck reads it as the sweep's (ar-7203).
+    [ "$(stop_word "$3")" = off ] && { say "$3 is switched off (agentctl enable $3): the pass made no call"; return "$1"; }
+    verdict=BLOCKED; summary="budget: $summary"
+  fi
   [ "$1" = 1 ] && verdict=FAILED
   proof_report "$NAME" "$verdict" "$summary"
   return "$1"
