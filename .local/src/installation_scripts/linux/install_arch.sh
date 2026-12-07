@@ -614,6 +614,42 @@ setup_windows_vm() {
     log_info "Windows VM host ready - see docs/operations/windows-vm.md"
 }
 
+# Battle.net and World of Warcraft through umu and the CachyOS Proton build. The prefix and
+# the launcher install are `battlenet install`, run by hand: it opens a window and sign-in
+# is the human's. Runbook: .config/battlenet/README.md
+setup_battlenet() {
+    log_section "Setting up Battle.net (umu-launcher + proton-cachyos-slr)"
+
+    local pkgs=(umu-launcher proton-cachyos-slr gamemode lib32-gamemode vulkan-tools lib32-vulkan-radeon)
+    local pkg
+    for pkg in "${pkgs[@]}"; do
+        install_pacman_package "$pkg"
+    done
+    # The install helpers only warn on failure, so stop here rather than report a ready box.
+    local missing=()
+    for pkg in "${pkgs[@]}"; do
+        pacman -Q "$pkg" &>/dev/null || missing+=("$pkg")
+    done
+    if (( ${#missing[@]} )); then
+        log_warn "Battle.net not set up, missing: ${missing[*]}"
+        return 1
+    fi
+
+    # gamemoded renices and sets the CPU governor only for members of its group.
+    if getent group gamemode | cut -d: -f4 | tr , '\n' | grep -qx "$USER"; then
+        log_info "$USER already in the gamemode group"
+    else
+        $SUDO usermod -aG gamemode "$USER"
+        log_warn "Added $USER to gamemode; log out and back in for it to apply"
+    fi
+
+    if "$HOME/.local/bin/battlenet" doctor; then
+        log_info "Battle.net host ready: run 'battlenet install', then 'battlenet run --wow'"
+    else
+        log_warn "battlenet doctor has failures; fix them, then run 'battlenet install'"
+    fi
+}
+
 # Install Tailscale VPN
 install_tailscale() {
     log_section "Installing Tailscale VPN"
@@ -905,6 +941,7 @@ workstation_steps() {
     step avd         setup_freerdp_avd
     step fingerprint setup_fingerprint
     step vm          setup_windows_vm
+    step battlenet   setup_battlenet
 }
 
 install_all() {

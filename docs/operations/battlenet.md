@@ -1,0 +1,53 @@
+# Battle.net and World of Warcraft (umu + Proton)
+
+The Battle.net launcher and World of Warcraft on the workstation, through umu-launcher and the CachyOS Proton build (`proton-cachyos-slr`) in one Wine prefix, `~/Games/battlenet`. One command checks, installs and starts it: `battlenet` (`.local/bin/battlenet`). The host side is the opt-in installer module `battlenet`; signing in to Battle.net is always done by hand in the launcher window.
+
+## Quick Setup
+
+```bash
+# Packages (umu-launcher, proton-cachyos-slr, gamemode, vulkan-tools, 32-bit Vulkan), gamemode group, then doctor
+~/.dotfiles/.local/src/installation_scripts/install.sh --only battlenet
+# Log out and back in once so the gamemode group applies.
+
+battlenet doctor        # every line PASS or WARN, exit 0
+battlenet install       # downloads Blizzard's installer, installs into the prefix, opens the launcher
+battlenet run --wow     # sign in, install WoW from the launcher, then this starts it directly
+```
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `battlenet doctor` | One PASS, WARN or FAIL line per check, with the fix command under each WARN or FAIL; exit 1 on any FAIL. Checks umu-run, the Proton build, that exactly one Vulkan device matches `GPU_FILTER`, the 32-bit Vulkan driver, ntsync, the open files limit, `vm.max_map_count`, free disk, gamemode, the prefix and `Battle.net.exe` |
+| `battlenet install` | Downloads `Battle.net-Setup.exe` from `downloader.battle.net` into a temp dir under `~/.cache/battlenet/`, checks it is a Windows program, runs it in the prefix and deletes the download. A no-op when Battle.net is already installed |
+| `battlenet run` | Starts the launcher under gamemode. `--wow` starts World of Warcraft from it |
+| `battlenet logs` | The last lines of `~/.local/state/battlenet/run.log` and of the launcher's newest log in the prefix |
+
+## Configuration
+
+Defaults live in the script. To change one, put a shell assignment in `~/.config/battlenet/battlenet.conf`:
+
+| Setting | Default | Why |
+| --- | --- | --- |
+| `PREFIX` | `~/Games/battlenet` | The Wine prefix; WoW installs inside it, so put it on a disk with room |
+| `PROTONPATH` | `/usr/share/steam/compatibilitytools.d/proton-cachyos-slr` | The Proton build umu runs. `GE-Proton` makes umu download and use the latest GE-Proton instead |
+| `GPU_FILTER` | `7800 XT` | Part of the Vulkan device name the game renders on |
+| `MIN_FREE_GB` | `120` | doctor fails below this much free space at the prefix |
+
+### Why the GPU is pinned
+
+The workstation has three GPUs: the RX 7800 XT drives the display, the RTX 4060 Ti serves `llama-server` ([local-llm.md](local-llm.md)) and the Radeon 610M iGPU is idle. Without a filter, DXVK (DirectX 11) or VKD3D-Proton (DirectX 12, WoW's default) can pick the NVIDIA card, which slows the game and takes VRAM from the local model. `battlenet` sets `DXVK_FILTER_DEVICE_NAME` and `VKD3D_FILTER_DEVICE_NAME` to `GPU_FILTER`. doctor fails if the filter matches no device or more than one.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| doctor: `no Vulkan device matches GPU_FILTER` | `vulkaninfo --summary \| grep deviceName` and set `GPU_FILTER` to part of the 7800 XT's name |
+| The game runs on the NVIDIA card (`nvidia-smi` lists `Wow.exe`) | Start it with `battlenet run` so the filter env is set, then check with `battlenet doctor` |
+| The launcher window is black or blank | In the launcher, Settings -> App -> turn off "Use browser hardware acceleration", then restart it with `battlenet run` |
+| Where WoW is installed | Inside the prefix: `~/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft` |
+| `battlenet install` fails or Battle.net crashes on start | `battlenet logs`; the Wine or Proton error is in `run.log` |
+
+## Installation Script
+
+`setup_battlenet()` in `.local/src/installation_scripts/linux/install_arch.sh`, the opt-in module `battlenet` (`INSTALL_OPTIONAL_MODULES` in `packages.conf`). It installs the packages, adds the user to the `gamemode` group and runs `battlenet doctor`. It does not create the prefix or install the launcher: that is `battlenet install`, which opens a window.

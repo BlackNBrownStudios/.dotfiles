@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# battlenet - check, install and run the Battle.net launcher (and World of Warcraft) through
+# umu-launcher and the CachyOS Proton build, in one dedicated Wine prefix.
+#
+#   battlenet doctor        one PASS/WARN/FAIL line per check; exit 1 on any FAIL
+#   battlenet install       download Blizzard's installer and run it in the prefix
+#   battlenet run [--wow]   start the launcher; --wow starts World of Warcraft from it
+#   battlenet logs          the last lines of our run log and the launcher's newest log
+#
+# Settings: defaults below, overridden by ~/.config/battlenet/battlenet.conf (shell
+# assignments). The game is pinned to GPU_FILTER by name for DXVK and VKD3D, so it never
+# renders on the NVIDIA card that serves the local model. Runbook: .config/battlenet/README.md
+# Sign-in and 2FA happen in the launcher window, by the human; this script never touches them.
+set -euo pipefail
+
+CONF=${BATTLENET_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/battlenet/battlenet.conf}
+
+PREFIX=$HOME/Games/battlenet
+PROTONPATH=/usr/share/steam/compatibilitytools.d/proton-cachyos-slr
+GPU_FILTER="7800 XT"
+MIN_FREE_GB=120
+UMU_RUN=umu-run
+VK32_LIB=/usr/lib32/libvulkan_radeon.so
+NTSYNC_DEV=/dev/ntsync
+MAP_COUNT_FILE=/proc/sys/vm/max_map_count
+STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/battlenet
+CACHE_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/battlenet
+INSTALLER_URL='https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live'
+# shellcheck source=/dev/null
+[ -f "$CONF" ] && . "$CONF"
+
+EXE_WIN='C:\Program Files (x86)\Battle.net\Battle.net.exe'
+EXE="$PREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
+LOG=$STATE_DIR/run.log
+
+die() { echo "battlenet: $*" >&2; exit 1; }
+
+run_env() {
+  export WINEPREFIX=$PREFIX PROTONPATH GAMEID=0
+  export PROTON_USE_NTSYNC=1
+  export DXVK_FILTER_DEVICE_NAME=$GPU_FILTER VKD3D_FILTER_DEVICE_NAME=$GPU_FILTER
+}
+
+fails=0
+# One doctor line: the level (PASS, WARN or FAIL), the finding, and the command that fixes it.
+doctor_line() {
+  printf '%-4s  %s\n' "$1" "$2"
+  [ -z "${3-}" ] || printf '      fix: %s\n' "$3"
+  [ "$1" != FAIL ] || fails=$((fails + 1))
+}
+
+# The nearest directory that exists at or above $1, for df before the prefix is made.
+existing_parent() {
+  local d=$1
+  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+  printf '%s\n' "$d"
+}
+
+doctor() {
+  fails=0
+  if command -v "$UMU_RUN" >/dev/null; then doctor_line PASS "umu-run: $(command -v "$UMU_RUN")"
+  else doctor_line FAIL "umu-run not found" "sudo pacman -S umu-launcher"; fi
+
+  if [ -x "$PROTONPATH/proton" ]; then doctor_line PASS "Proton: $PROTONPATH"
+  else doctor_line FAIL "no Proton at $PROTONPATH" "sudo pacman -S proton-cachyos-slr (or set PROTONPATH=GE-Proton in $CONF)"; fi
+
+  if command -v vulkaninfo >/dev/null; then
+    local names match
+    names=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p')
+    match=$(grep -cF -- "$GPU_FILTER" <<<"$names" || true)
+    if [ "$match" = 1 ]; then doctor_line PASS "GPU: $(grep -F -- "$GPU_FILTER" <<<"$names")"
+    elif [ "$match" = 0 ]; then doctor_line FAIL "no Vulkan device matches GPU_FILTER=\"$GPU_FILTER\" (have: $(paste -sd, <<<"$names"))" "set GPU_FILTER in $CONF to part of the right card's name"
+    else doctor_line FAIL "GPU_FILTER=\"$GPU_FILTER\" matches $match devices, so the game could land on any of them" "set GPU_FILTER in $CONF to a name only one card has"; fi
+  else
+    doctor_line FAIL "vulkaninfo not found, cannot check the GPU" "sudo pacman -S vulkan-tools"
+  fi
+
+  if [ -e "$VK32_LIB" ]; then doctor_line PASS "32-bit Vulkan driver: $VK32_LIB"
+  else doctor_line FAIL "no 32-bit Vulkan driver at $VK32_LIB; parts of the launcher are 32-bit" "sudo pacman -S lib32-vulkan-radeon"; fi
+
+  if [ -r "$NTSYNC_DEV" ]; then doctor_line PASS "ntsync: $NTSYNC_DEV"
+  else doctor_line WARN "no readable $NTSYNC_DEV; Proton falls back to fsync" "sudo modprobe ntsync"; fi
+
+  local nofile
+  nofile=$(ulimit -Hn)
+  if [ "$nofile" = unlimited ] || [ "$nofile" -ge 524288 ]; then doctor_line PASS "open files hard limit: $nofile"
+  else doctor_line WARN "open files hard limit $nofile is under 524288" "raise DefaultLimitNOFILE in /etc/systemd/system.conf"; fi
+
+  local maps
+  maps=$(cat "$MAP_COUNT_FILE" 2>/dev/null || echo 0)
+  if [ "$maps" -ge 1048576 ]; then doctor_line PASS "vm.max_map_count: $maps"
+  else doctor_line WARN "vm.max_map_count $maps is under 1048576" "echo vm.max_map_count=1048576 | sudo tee /etc/sysctl.d/80-gamecompat.conf && sudo sysctl --system"; fi
+
+  local where free_gb
+  where=$(existing_parent "$PREFIX")
+  free_gb=$(( $(df -Pk "$where" | awk 'NR==2 {print $4}') / 1048576 ))
+  if [ "$free_gb" -ge "$MIN_FREE_GB" ]; then doctor_line PASS "free space at $where: ${free_gb} GB"
+  else doctor_line FAIL "only ${free_gb} GB free at $where; WoW wants about $MIN_FREE_GB GB" "free space, or set PREFIX in $CONF to a bigger disk"; fi
+
+  if command -v gamemoderun >/dev/null; then doctor_line PASS "gamemode: $(command -v gamemoderun)"
+  else doctor_line WARN "gamemoderun not found; run starts without it" "sudo pacman -S gamemode lib32-gamemode"; fi
+
+  if [ -f "$PREFIX/system.reg" ]; then doctor_line PASS "prefix: $PREFIX"
+  else doctor_line WARN "no prefix at $PREFIX yet" "battlenet install"; fi
+
+  if [ -f "$EXE" ]; then doctor_line PASS "Battle.net.exe installed"
+  else doctor_line WARN "Battle.net is not installed in the prefix" "battlenet install"; fi
+
+  if [ "$fails" -gt 0 ]; then echo "$fails check(s) failed"; return 1; fi
+  echo "ready"
+}
+
+install() {
+  if [ -f "$EXE" ]; then echo "Battle.net is already installed in $PREFIX; start it with: battlenet run"; return 0; fi
+  doctor >/dev/null || die "doctor has failures; run: battlenet doctor"
+  mkdir -p "$CACHE_DIR" "$STATE_DIR" "$PREFIX"
+  local dl
+  dl=$(mktemp -d "$CACHE_DIR/dl.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$dl'" EXIT
+  curl -fsSL --retry 3 -o "$dl/Battle.net-Setup.exe" "$INSTALLER_URL" || die "download failed: $INSTALLER_URL"
+  file -b "$dl/Battle.net-Setup.exe" | grep -q '^PE32' || die "the download is not a Windows program: $(file -b "$dl/Battle.net-Setup.exe")"
+  run_env
+  echo "Installing Battle.net into $PREFIX (log: $LOG). The launcher opens when it is done; sign in there."
+  "$UMU_RUN" "$dl/Battle.net-Setup.exe" --lang=enUS "--installpath=${EXE_WIN%\\*}" >>"$LOG" 2>&1 \
+    || die "the installer exited non-zero; see: battlenet logs"
+  [ -f "$EXE" ] || die "the installer finished but $EXE is missing; see: battlenet logs"
+  echo "Battle.net installed. Start it with: battlenet run"
+}
+
+run() {
+  local args=()
+  case "${1-}" in
+    "") ;;
+    --wow) args=(--exec="launch WoW") ;;
+    *) die "unknown option for run: $1" ;;
+  esac
+  [ -f "$EXE" ] || die "Battle.net is not installed in $PREFIX; run: battlenet install"
+  mkdir -p "$STATE_DIR"
+  run_env
+  local gm=()
+  command -v gamemoderun >/dev/null && gm=(gamemoderun)
+  echo "Starting Battle.net (log: $LOG)"
+  exec "${gm[@]}" "$UMU_RUN" "$EXE" "${args[@]}" >>"$LOG" 2>&1
+}
+
+logs() {
+  if [ -f "$LOG" ]; then echo "== $LOG"; tail -n 40 "$LOG"; else echo "no run log yet at $LOG"; fi
+  local newest
+  newest=$(find "$PREFIX/drive_c" -path '*Battle.net/Logs/*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
+  [ -n "$newest" ] || { echo "no launcher log in $PREFIX yet"; return 0; }
+  echo "== $newest"
+  tail -n 40 "$newest"
+}
+
+case "${1-}" in
+  doctor) doctor ;;
+  install) install ;;
+  run) shift; run "$@" ;;
+  logs) logs ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
