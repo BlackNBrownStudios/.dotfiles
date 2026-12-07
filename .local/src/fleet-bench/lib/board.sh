@@ -2,7 +2,7 @@
 # fleet-bench lib/board.sh: the board-cleanup report: the board subcommand, open agent rows by category per board, and its --vs table.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# board [--json] [--vs FILE] [--oldest N] | --tree -- the board-cleanup report (that skill's steps 2 and 9): per board,
+# board [--json] [--vs FILE] [--oldest N] | --tree -- the board-cleanup report (that skill's steps 2 and 8): per board,
 # its open agent-lane rows by category (priority, doing with no live queue item, untriaged, no detail line, no
 # brief, no points, no epic, older than 14 and 30 days, notes doctor findings), the fleet lines room and chain
 # own (read from them, never counted here), and the oldest rows left; --vs reads an earlier --json and prints
