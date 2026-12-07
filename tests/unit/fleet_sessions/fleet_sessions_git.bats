@@ -142,18 +142,27 @@ load 'common'
   assert_output f
 }
 
-@test "ahead counts 0 for a squash whose base changed the next line before it and the same line after it (ar-7881)" {
-  # 2026-11-28 agent-7 and agent-16: #3887 changed .local/bin/fleet-bench after the branch's commit and before squash
-  # #3895, so no base commit ever gave the file HEAD's blob and the row read STALLED "1 file(s) not on the default branch".
+# ar-7881 fixtures. squash_repo: an origin with main at f's 12 lines, and the clone $SANDBOX/wt on branch feat/x.
+# put <line>=<text>...: f is the lines 1 to $PUT_LINES (12), each named one replaced, staged in the clone.
+squash_repo() {
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
-  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) squash
-  # put <line>=<text>...: f is the lines 1 to 12, each named one replaced
-  put() { seq 12 | awk -v s="$*" 'BEGIN { n = split(s, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); r[kv[1]] = kv[2] } }
-    { print (NR in r) ? r[NR] : $0 }' > "$SANDBOX/wt/f"; "${g[@]}" add f; }
+  g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
   put; "${g[@]}" commit -q -m init
   "${g[@]}" push -q origin HEAD:main 2>/dev/null
   "${g[@]}" checkout -q -b feat/x
+}
+put() {
+  seq "${PUT_LINES:-12}" | awk -v s="$*" 'BEGIN { n = split(s, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); r[kv[1]] = kv[2] } }
+    { print (NR in r) ? r[NR] : $0 }' > "$SANDBOX/wt/f"
+  "${g[@]}" add f
+}
+
+@test "ahead counts 0 for a squash whose base changed the next line before it and the same line after it (ar-7881)" {
+  # 2026-11-28 agent-7 and agent-16: #3887 changed .local/bin/fleet-bench after the branch's commit and before squash
+  # #3895, so no base commit ever gave the file HEAD's blob and the row read STALLED "1 file(s) not on the default branch".
+  local g squash
+  squash_repo
   put 2=b; "${g[@]}" commit -q -m 'feat f'
   # main changes line 3, inside the branch hunk's context, squash-merges the branch on top, then changes its line again
   "${g[@]}" checkout -q -b base origin/main 2>/dev/null
@@ -175,6 +184,40 @@ load 'common'
   put 2=b 9=y; "${g[@]}" commit -q -m 'feat f again'
   run ahead_paths "$SANDBOX/wt" origin/main
   assert_output f
+}
+
+@test "ahead counts a file whose base made the branch's text change on another line (ar-7881)" {
+  # A -U0 patch-id ignores where a hunk sits: main's ver1 -> ver2 on line 9 has the branch's patch-id for
+  # line 1, though main's line 1 still reads ver1.
+  local g
+  squash_repo
+  put 1=ver1 9=ver1; "${g[@]}" commit -q -m 'two version lines'
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  put 1=ver1 9=ver2; "${g[@]}" commit -q -m 'main line 9'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  put 1=ver2 9=ver1; "${g[@]}" commit -q -m 'feat line 1'
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts 0 for a squash behind many base commits to its file, under pipefail (ar-7881)" {
+  # fleet-sessions runs with pipefail: a reader that stopped at the squash SIGPIPEd git patch-id once the older
+  # commits to the file filled its output buffer, and the landed squash read ahead.
+  local g squash i
+  squash_repo
+  put 2=b; "${g[@]}" commit -q -m 'feat f'
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  for i in $(seq 80); do put 12="$i"; "${g[@]}" commit -q -m "main $i"; done
+  put 2=b 12=80; "${g[@]}" commit -q -m 'feat f (#9)'; squash="$("${g[@]}" rev-parse HEAD)"
+  put 2=c 12=80; "${g[@]}" commit -q -m 'main line 2'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  set -o pipefail
+  run ahead_paths "$SANDBOX/wt" origin/main
+  set +o pipefail
+  assert_output ''
 }
 
 @test "ahead counts a mode change whose blob the base once had under another mode (ar-89)" {
