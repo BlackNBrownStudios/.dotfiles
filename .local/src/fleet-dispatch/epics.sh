@@ -24,11 +24,12 @@ reconcile_epics() {
   # the open board: an open row in another project can hold an epic open (epic_landed)
   board=$(notes board --json 2>/dev/null | jq -ce '.rows | arrays') || return 0
   lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
-  landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") "$lib"'
+  # one line per epic, on its home project, however many rollups list it (landed_epics, ar-8037)
+  landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") \
+    --slurpfile home <(project_code_index_json) "$lib"'
     ($b[0] | kidsof) as $kidsof
-    | .[] | select(.automation != false) | . as $p
-    | (.epics // [])[] | select(epic_landed($kidsof; $p.name))
-    | [($p.profile // ""), $p.name, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
+    | [.[] | select(.automation != false)] | landed_epics($kidsof; $home[0])
+    | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do
     slug="verify-$id-$done_"; try=1
