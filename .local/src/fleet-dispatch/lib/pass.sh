@@ -270,14 +270,14 @@ beside_shut() {
   return "$rc"
 }
 
-# wake_seen -- PASS_WAKE_SEEN, the wake file's mtime when the pass last read its room. From its window's shut a
+# wake_seen -- wake_at (a local of main, run), the wake file's mtime when the pass last read its room. From its window's shut a
 # kick stands down (cmd_kick), so a wake after that is the pass's to serve: its starts (pass_wake_room), then its
 # reopen (wake_replay). With the room read once at the shut, a close during the starts, fill, route and adoption
 # (150 to 480 s of a pass) freed a slot no one read until the next pass: from 2026-12-02 to 12-07 "a pass is in
 # its start phase" was the most common kick outcome, 498 of 908 kick lines on 12-06 (ar-7893).
-wake_seen() { PASS_WAKE_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none); }
+wake_seen() { wake_at=$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none); }
 
-pass_wake_moved() { [ -n "${PASS_WAKE_SEEN:-}" ] && [ "$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none)" != "$PASS_WAKE_SEEN" ]; }
+pass_wake_moved() { [ -n "${wake_at:-}" ] && [ "$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none)" != "$wake_at" ]; }
 
 # pass_wake_room <started> -- a pass's main start loop (start_items under WAKE_ROOM) that has used its room reads it
 # again when a wake landed since it last did, as the kick that stood down would have: the pace target, the
@@ -484,7 +484,7 @@ cmd_run() {
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only=''; items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' WAKE_ROOM=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
     HELD_FALLS_THROUGH=1; WAKE_ROOM=1 run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then

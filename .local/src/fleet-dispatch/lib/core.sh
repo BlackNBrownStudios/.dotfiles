@@ -497,7 +497,7 @@ main() {
   esac
   case "${1:-}" in
     run)
-      local PASS_WAKE_SEEN=''; PASS_TIMES='' PASS_MARK=$SECONDS   # the pass's wake baseline (wake_seen), read past cmd_run
+      local wake_at=''; PASS_TIMES='' PASS_MARK=$SECONDS   # the pass's wake baseline (wake_seen), read past cmd_run
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
