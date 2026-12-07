@@ -19,8 +19,9 @@
 # both checkouts that resolves to nothing in $HOME (one more line when it linked or failed). It only creates links where nothing resolves; a file in $HOME
 # is never replaced. Stow ignores .claude/skills, so `skill-deploy --quiet` runs beside it (one more
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
-# so every pass also runs `cargo build --release` for each Rust tool linked into ~/.local/bin and
-# restarts a running unit named after one whose binary is newer than the unit (agent-web); notes, a
+# so every pass also runs `cargo build --release` for each Rust tool linked into ~/.local/bin or by a
+# link the checkout tracks (agent-queue), first, since the deploy prunes a home link into a link that
+# dangles until its crate is built, and restarts a running unit named after one whose binary is newer than the unit (agent-web); notes, a
 # published copy, is rebuilt and republished through notes-bootstrap --build-only. A
 # persistent agentctl runner is one long-lived process that keeps the code it parsed at start, so
 # every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
@@ -169,22 +170,41 @@ restart_stale() {
   fi
 }
 
-# attach_rust -> one line per tool it rebuilt or could not build, and per unit it restarted. A link
-# in ~/.local/bin into <public checkout>/.local/src/<crate>/target/release/<bin> is a Rust tool
-# installed here (build_local_rust_tools writes them). cargo follows path dependencies (hub-core),
-# so it rebuilds a tool whatever crate the move touched, and is a no-op of about 0.1s per tool when
+# rust_targets -> the built binary path of each Rust tool, once: a link in ~/.local/bin into
+# <public checkout>/.local/src/<crate>/target/release/<bin> (build_local_rust_tools writes them), and a
+# link the checkout tracks in its own .local/bin to ../src/<crate>/target/release/<bin> (agent-queue,
+# the fleet crate's front), which stow serves and which dangles until its crate is built.
+rust_targets() {
+  local link target
+  declare -A seen=()
+  for link in "$BIN_DIR"/* "${REPOS[0]}"/.local/bin/*; do
+    [ -L "$link" ] || continue
+    target=$(readlink "$link")
+    case $target in
+      "${REPOS[0]}"/.local/src/*/target/release/*) ;;
+      ../src/*/target/release/*) [ "${link%/*}" = "${REPOS[0]}/.local/bin" ] || continue; target="${REPOS[0]}/.local/${target#../}" ;;
+      *) continue ;;
+    esac
+    [ -z "${seen[$target]:-}" ] || continue
+    seen["$target"]=1
+    printf '%s\n' "$target"
+  done
+}
+
+# attach_rust -> one line per tool it rebuilt or could not build, and per unit it restarted, for each
+# of rust_targets. It runs before attach_missing: dotfiles-deploy takes a tracked link that dangles
+# for no deploy path and prunes the home link into it as STALE, so a pull that changed the tracked
+# link to a crate's build would lose the command until the next pass. cargo follows path
+# dependencies (hub-core), so it rebuilds a tool whatever crate the move touched, and is a no-op of about 0.1s per tool when
 # nothing changed; so this runs every pass, moved or not, and a hand pull heals too. All builds share
 # one BUILD_SECS budget, since agent-land waits on them. A failed build leaves the binary on disk in
 # place, and its report goes to the log; a unit older than that binary is restarted either way.
 attach_rust() {
-  local link target crate bin before out rc left deadline
+  local target crate bin before out rc left deadline
   deadline=$(($(date +%s) + BUILD_SECS))
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
-  for link in "$BIN_DIR"/*; do
-    [ -L "$link" ] || continue
-    target=$(readlink "$link")
-    case $target in "${REPOS[0]}"/.local/src/*/target/release/*) ;; *) continue ;; esac
+  while IFS= read -r target; do
     crate=${target%/target/release/*}
     bin=${target##*/}
     [ -f "$crate/Cargo.toml" ] || continue
@@ -205,7 +225,7 @@ attach_rust() {
       fi
     fi
     restart_stale "$bin.service" "$target" "$bin"
-  done
+  done < <(rust_targets)
   attach_notes "$deadline"
 }
 
@@ -294,9 +314,9 @@ attach_timers() {
 
 # attach_all: what every pass runs once, moved or not
 attach_all() {
+  attach_rust
   attach_missing
   attach_skills
-  attach_rust
   attach_runners
   attach_timers
 }

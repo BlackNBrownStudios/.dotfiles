@@ -16,7 +16,7 @@ setup() {
   PRIV="${QUEUE_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
-  AQ="$PUB/.local/bin/agent-queue"
+  AQ="$PUB/.local/src/agent-queue/agent-queue"
   FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/bin/fleet-lease"

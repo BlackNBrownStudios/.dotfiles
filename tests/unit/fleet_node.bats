@@ -793,6 +793,9 @@ owners_all() {
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
+  # The tracked link into the fleet crate's build: a front whose --version passes.
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agent-queue"
+  chmod +x "$HOME/.local/bin/agent-queue"
   export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_OWNERS=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
   mkdir -p "$HOME/.agent/watches"
@@ -823,6 +826,19 @@ owners_all() {
   assert_failure 1
   assert_output --partial 'agent-action is not linked in ~/.local/bin'
   refute_output --partial 'timebox'
+}
+
+@test "the agent-queue front that is unbuilt, or built against other bash than the checkout's, is a need" {
+  lease_ready_all
+  owners_all
+  printf '#!/bin/sh\necho "agent-queue 0.1.0 src 1 bash 2"; echo "agent-queue: built against bash 2, the checkout'"'"'s is 3" >&2; exit 3\n' >"$HOME/.local/bin/agent-queue"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "agent-queue --version refused: agent-queue 0.1.0 src 1 bash 2; agent-queue: built against bash 2, the checkout's is 3"
+  rm "$HOME/.local/bin/agent-queue"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'agent-queue is not built here, so ~/.local/bin/agent-queue dangles'
 }
 
 @test "a missing or blank dead-man URL file is a need" {

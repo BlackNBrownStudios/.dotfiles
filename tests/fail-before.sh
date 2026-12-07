@@ -82,6 +82,17 @@ trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -r
 git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
+# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
+# a fresh worktree, and this image has no toolchain, so the base borrows this checkout's build too. It is
+# sound while the front only execs the base's own bash entry; a phase that ports a verb natively builds
+# the base's binary here instead, or the base would run this change's port.
+for l in "$tree/base/.local/bin/"*; do
+  [ -L "$l" ] && [ ! -e "$l" ] || continue
+  t=$(readlink "$l")
+  case $t in ../src/*/target/release/*) t=${t#../} ;; *) continue ;; esac
+  [ -f "$ROOT/.local/$t" ] || continue
+  mkdir -p "$tree/base/.local/${t%/*}" && cp -p "$ROOT/.local/$t" "$tree/base/.local/$t"
+done
 
 total=0 real=0
 while read -r f; do

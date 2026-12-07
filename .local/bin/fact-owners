@@ -119,6 +119,10 @@ def owned_files():
             t = os.path.realpath(p)
             if any(t == os.path.join(ROOT, s) or t.startswith(os.path.join(ROOT, s) + "/") for s in sm):
                 continue
+            # A link to a built binary (.local/bin/agent-queue -> the fleet crate's target/release)
+            # is no source: its source is the crate, listed on its own, and unbuilt it dangles.
+            if re.match(r"\.local/src/[^/]+/target/", os.path.relpath(t, os.path.realpath(ROOT))):
+                continue
         out.append(os.path.realpath(p) if os.path.islink(p) else p)
     if PRIVATE:
         pl = subprocess.run(["git", "-C", PRIVATE, "ls-files", "--"] + PRIVATE_TREES, capture_output=True, text=True).stdout.split("\n")
