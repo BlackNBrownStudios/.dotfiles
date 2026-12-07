@@ -65,7 +65,7 @@ impl SiteList {
         &self.list.sites[0]
     }
 
-    /// Every site, in the list's order: the site switcher.
+    /// Every site, in `layout::SITES` order: the site switcher.
     pub fn sites(&self) -> &[Site] {
         &self.list.sites
     }
