@@ -513,6 +513,20 @@ intake_passes() {
      held: (if $since == null then null else "\($name) is held (\(if $hw == "" then "no why recorded" else $hw end))" end)}'
 }
 
+# pipeline_record -> the step record ($BENCH_STEPS_CMD) as the fleet lease holder replays it. Only the holder takes
+# every worker's events in (fleet-dispatch worker_records), so another machine's own record lacks each move made
+# elsewhere since it last held the lease: on 2026-12-07 the workstation read a chain drift of 204 beside the
+# holder's 27 (ar-7910). Off the holder the command runs there; a holder that does not answer leaves the record
+# unread (drift null), never this machine's partial one. No holder known, or this machine: the record here.
+pipeline_record() {
+  local h
+  # shellcheck source=/dev/null
+  declare -F fleet_host_run >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
+  h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$FLEET_HOST" ] || { $BENCH_STEPS_CMD; return; }
+  # shellcheck disable=SC2086 # the command and its flags are one setting, split as the local call splits it
+  fleet_host_run "$h" $BENCH_STEPS_CMD
+}
+
 # pipeline_feed -> three JSON lines from the board feed (`notes board --json`), the one source of what waits and of
 # the agent backlog: the open rows, the waiting lines' texts (`.inbox`, the outbox plus every `## Inbox`) and the
 # backlog count (`.totals.backlog`); null for one the feed does not carry. The feed goes to jq on stdin, never --arg:
@@ -540,8 +554,8 @@ pipeline_feed() {
 # come from the record (`notes log --steps`), which cannot see work older than its start (since).
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
-# worker's closes reach the record through fleet-dispatch's worker_records, so a gap that stays is an
-# event no writer sent. inbox_drift sets the lines the record holds in the inbox step (`notes log
+# worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
+# machine reads that record (pipeline_record), so a gap that stays is an event no writer sent. inbox_drift sets the lines the record holds in the inbox step (`notes log
 # --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
 # either way: more in the record is a line that left with no event, or one a worker's session wrote
 # to that worker's own outbox (its add event is imported, the line arrives only by its notes sync),
@@ -568,7 +582,7 @@ pipeline_json() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)" 2>/dev/null | jq -sc .) || fin=null
   mapfile -t feed < <(pipeline_feed); board=${feed[0]} inbox=${feed[1]} backlog=${feed[2]}
-  rec=$($BENCH_STEPS_CMD 2>/dev/null | jq -ce 'select(.steps | arrays)') || rec=null
+  rec=$(pipeline_record 2>/dev/null | jq -ce 'select(.steps | arrays)') || rec=null
   verdicts=$(bench_read $BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
   hr=null; [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && { hr=$(jq -ce 'objects' "$BENCH_HEADROOM" 2>/dev/null) || hr=null; }
