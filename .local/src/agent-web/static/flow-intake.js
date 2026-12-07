@@ -11,7 +11,7 @@
 
 // An event that moves a line waits until the record goes quiet, then the hours are read once.
 const INTAKE_EVENT_IDLE_MS = 5000;
-const fin = { hours: null, err: null, built: false, timer: null };
+const fin = { hours: null, err: null, timer: null };
 
 // The hour's start as the browser's clock reads it (a zone off by half an hour shows :30).
 const intakeHourOf = (at) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -82,12 +82,7 @@ const intakeHoursRead = coalesce(async () => {
 const INTAKE = {
   html: () => `<div id="q-gates">${intakeInner()}</div>`,
   show() {
-    if (!fin.built) {
-      fin.built = true;
-      $("flow").addEventListener("input", settingsOnEdit);
-      $("flow").addEventListener("change", settingsOnEdit);
-      $("flow").addEventListener("click", settingsOnClick);
-    }
+    settingsOnFlow();
     settingsRefresh();
     intakeHoursRead();
   },
