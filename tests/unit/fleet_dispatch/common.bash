@@ -371,6 +371,7 @@ sheet_asks() {
 d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
 case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
+list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
 answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
 cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
 line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2

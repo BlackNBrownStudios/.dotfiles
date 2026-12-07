@@ -91,7 +91,8 @@ contract_board() {
   assert_line '  go-4 (game): human, owner the decision sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   # A gate on a row never filed: route takes it off, and the judge reads the row again (plan mighty-dawn P13).
   assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work) [unowned]'
-  assert_line '  go-6 (game): human, owner the human, by one ask: #rbw/infra/key2 has no open ask for the human to add it [unowned]'
+  # An #rbw/ gate no ask names joins the decision sheet, whose line puts the secret to the human (mighty-dawn P12).
+  assert_line '  go-6 (game): human, owner the decision sheet, by route: no ask puts its secret to the human: infra/key2 not in rbw yet [unowned]'
   assert_line '  go-7 (game): waits, owner the clearer of its gate, by route: judge: waits: waits on gm-1 landing, to be gated #after/gm-1 [unowned]'
   assert_line '  go-8 (game): human, owner the human, by one ask: held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold), and no ask puts it to the human [unowned]'
   assert_line '  go-9 (game): waits, owner the clearer of its gate: #after/go-4, whose owner is not live [unowned]'
@@ -104,8 +105,8 @@ contract_board() {
   assert_line --index 1 --partial ' [unowned]'
   assert_line --index 12 --partial ' [unowned]'
   refute_line --index 13 --partial ' [unowned]'
-  assert_line '  human, the human, by one ask: 5 (2 unowned)'
-  assert_line '  human, the decision sheet, by route: 2 (2 unowned)'
+  assert_line '  human, the human, by one ask: 4 (1 unowned)'
+  assert_line '  human, the decision sheet, by route: 3 (3 unowned)'
   refute_line --partial '  none, none: '
   assert_line '  parent, its child rows: 1'
   assert_line '  project off, none while the project is off: 1'
@@ -301,6 +302,44 @@ route_board() {
   refute_output --partial 'gr-2'
 }
 
+@test "route: an unasked #rbw/ row and a DISPATCH_T3_SKIP row join the decision sheet; a gated T3 row reads its gate; a ready row is untouched (mighty-dawn P12, ar-7841)" {
+  route_board
+  gate_rbw
+  gate_ask a1 pending
+  # gk-1 is hc-1444's shape, gk-2 pmp-350's (a T3 word and an rbw gate no ask names), gk-3 hc-1046's (a T3 word, waits
+  # on a pending ask; tier 3, so no worker takes it), gk-4 hc-508's (after the rbw row), gk-5 a T3 word with no gate, gk-6 an rbw gate beside an ask
+  # about something else, which does not ask the secret.
+  row game agent gk-1 "- [ ] feat(game): deploy the bot $T #rbw/discord/bot_token <!-- id:gk-1 -->"
+  row game agent gk-2 "- [ ] ci(game): re-encrypt the token #tier/3 #rbw//sandbox_key <!-- id:gk-2 -->"
+  row game agent gk-3 "- [ ] feat(game): a read-only auth login #tier/3 #ask/a1 <!-- id:gk-3 -->"
+  row game agent gk-4 "- [ ] feat(game): after the bot $T #after/gk-1 <!-- id:gk-4 -->"
+  row game agent gk-5 "- [ ] fix(game): rotate the prod dns record #tier/3 <!-- id:gk-5 -->"
+  row game agent gk-6 "- [ ] fix(game): wire the key in $T #ask/a1 #rbw/infra/key3 <!-- id:gk-6 -->"
+  run moves_of gm-1 gk-1 gk-2 gk-3 gk-4 gk-5 gk-6
+  assert_output $'gk-1 human false sheet\ngk-2 human false sheet\ngk-3 human true -\ngk-4 waits false -\ngk-5 human false sheet\ngk-6 human false sheet\ngm-1 ready true -'
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route
+  assert_success
+  # the line names the secret, with no # tag, so the human reads what to add
+  grep -q 'gk-1 (sheet): no ask puts its secret to the human: discord/bot_token not in rbw yet; feat(game): deploy the bot' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  grep -q 'gk-2 (sheet): no ask puts its secret to the human: sandbox_key not in rbw yet' "$HOME/.agent/asks/game/sheet1.md"
+  for k in gk-1 gk-2 gk-5 gk-6; do grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet"; done
+  # NEGATIVE CONTROL: the ready row and the row on a pending ask are not touched
+  run grep -E 'ptask .* (gm-1|gk-3|gk-4)$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # moved, each rbw row waits on its sheet line, unowned until the answer settles it (as gm-8 below), and the row
+  # after one takes its root's state: none moves again
+  run moves_of gk-1 gk-2 gk-4 gk-6
+  assert_output $'gk-1 human false -\ngk-2 human false -\ngk-4 waits false -\ngk-6 human false -'
+  # the human answered: start leaves gk-1 a cleared #ask/sheet1 and leave gk-2 #ask/sheet1/left; either is the human's
+  # answer on the secret, so neither row goes on the next sheet while the secret is still missing
+  sed -i -e 's|#ask/sheet1/line <!-- id:gk-1 -->|#ask/sheet1 <!-- id:gk-1 -->|' -e 's|#ask/sheet1/line <!-- id:gk-2 -->|#ask/sheet1/left <!-- id:gk-2 -->|' "$NOTES_FIXTURE/rows.game.agent"
+  sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$HOME/.agent/asks/game/sheet1.md"
+  run moves_of gk-1 gk-2
+  assert_output $'gk-1 human true -\ngk-2 human true -'
+}
+
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
   route_board
   sheet_asks
@@ -423,12 +462,14 @@ gz-1 skipped none -"
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run stuck_rows
-  assert_equal "${#lines[@]}" 7
+  assert_equal "${#lines[@]}" 8
   assert_line 'go-13 (game, shaping): judge: prod-write: writes prod data, and it names no person'
   assert_line --regexp '^go-5 \(game, waits\): #after/gx-404 waits on a row dropped or never filed: '
   assert_line 'go-7 (game, waits): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
-  # NEGATIVE CONTROL: an unowned row no route moves (no ask names its key) is the row-state report's, not a trip.
-  refute_line --partial 'go-6 '
+  # go-6's unasked #rbw/ gate is a sheet move (mighty-dawn P12), so a second record still unowned trips.
+  assert_line 'go-6 (game, human): no ask puts its secret to the human: infra/key2 not in rbw yet'
+  # NEGATIVE CONTROL: an unowned row no route moves (a failed-run hold no ask puts to the human) is the row-state
+  # report's, not a trip.
   refute_line --partial 'go-8 '
   # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
   DISPATCH_EXIT_MAX=1 run stuck_rows
