@@ -1,7 +1,7 @@
 //! Every signed-in request that can change something (any method but GET and HEAD) writes one line on the
 //! operator audit log (`hub_core::audit`): the signed-in login as the actor, the route's
 //! `noun.verb`, its target, what was asked, and how it went. ROUTES names each mutating route;
-//! `every_mutating_route_is_named` fails on a route in main.rs that is not here, and a request to
+//! `every_mutating_route_is_named` fails on a route in any source file that is not here, and a request to
 //! one anyway is still recorded, as `<METHOD> <path>`, never dropped.
 
 use axum::body::{to_bytes, Body, HttpBody};
@@ -83,6 +83,54 @@ fn s<'a>(f: &'a Map<String, Value>, k: &str) -> &'a str {
     f.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The params an `/api/action` row is aimed at, recorded as its target in this order.
+const ACTION_TARGET: [&str; 4] = ["profile", "target", "line", "session_id"];
+
+/// An `/api/action` row records its target params as the target and every other param it
+/// declares as `to`, read from the row (`action_table::Def::params`), so a new row's params are
+/// recorded with no list here to keep up. A name with no row is `action.refused`.
+fn action_row(actor: &str, f: &Map<String, Value>) -> Option<Entry> {
+    let def = action_table::find(s(f, "name"));
+    let action = def
+        .as_ref()
+        .map_or_else(|| "action.refused".into(), action_table::audit_action);
+    let to: Vec<&str> = def
+        .iter()
+        .flat_map(|d| d.params.iter().map(|p| p.name))
+        .filter(|p| !ACTION_TARGET.contains(p))
+        .collect();
+    Some(built(actor, &action, &ACTION_TARGET, &to, f))
+}
+
+/// The entry for `action` on `fields`: the `target` fields that are set, joined, and the `to`
+/// fields that are set.
+fn built(
+    actor: &str,
+    action: &str,
+    target: &[&str],
+    to: &[&str],
+    fields: &Map<String, Value>,
+) -> Entry {
+    let target = target
+        .iter()
+        .filter_map(|k| fields.get(*k))
+        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let to: Map<String, Value> = to
+        .iter()
+        .filter_map(|k| Some((k.to_string(), fields.get(*k)?.clone())))
+        .filter(|(_, v)| !v.is_null() && v != "" && v != &Value::Array(vec![]))
+        .collect();
+    let e = Entry::new(actor, action, &target, "web");
+    if to.is_empty() {
+        e
+    } else {
+        e.to(Value::Object(to))
+    }
+}
+
 /// Sign-in is recorded where it happens, by `record_signin` in the OAuth callback and `login_key`
 /// (`signin.started`, `signin.refused`); `layer` skips `SIGNIN_KEY`, whose ROUTES entry only
 /// satisfies `every_mutating_route_is_named`.
@@ -97,21 +145,7 @@ pub const ROUTES: &[Route] = &[
         &["target"],
         &["account"],
     ),
-    route(
-        "POST",
-        "/api/action/{name}",
-        |f| {
-            action_table::find(s(f, "name")).map_or_else(
-                || "action.refused".into(),
-                |d| action_table::audit_action(&d),
-            )
-        },
-        &["profile", "target", "line", "session_id"],
-        &[
-            "account", "hours", "queue", "stage", "promise", "level", "server", "why", "to", "tag",
-            "untag", "usd", "label", "fact", "reason",
-        ],
-    ),
+    own("POST", "/api/action/{name}", action_row),
     route(
         "POST",
         "/api/asks/answer",
@@ -367,25 +401,7 @@ fn entry(actor: &str, method: &Method, path: &str, body: &[u8]) -> Entry {
                 None => break,
             }
         }
-        let target = r
-            .target
-            .iter()
-            .filter_map(|k| fields.get(*k))
-            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
-            .filter(|v| !v.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let to: Map<String, Value> =
-            r.to.iter()
-                .filter_map(|k| Some((k.to_string(), fields.get(*k)?.clone())))
-                .filter(|(_, v)| !v.is_null() && v != "" && v != &Value::Array(vec![]))
-                .collect();
-        let e = Entry::new(actor, &(r.action)(&fields), &target, "web");
-        return if to.is_empty() {
-            e
-        } else {
-            e.to(Value::Object(to))
-        };
+        return built(actor, &(r.action)(&fields), r.target, r.to, &fields);
     }
     Entry::new(actor, &format!("{method} {path}"), "", "web")
 }
@@ -477,14 +493,27 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs, queue.rs) is merged into it.
-        let found = mutating_routes(concat!(
-            include_str!("main.rs"),
-            include_str!("settings.rs"),
-            include_str!("action.rs"),
-            include_str!("outbox.rs"),
-            include_str!("queue.rs")
-        ));
+        // main.rs routes most, and a tab's own `routes()` is merged into it, so every source file
+        // is read: a new file that routes is scanned with no list here to keep up. This file and
+        // tests.rs hold made-up routes for their own checks.
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files: Vec<_> = std::fs::read_dir(&src)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+            .filter(|p| !["audit.rs", "tests.rs"].iter().any(|n| p.ends_with(n)))
+            .collect();
+        files.sort();
+        assert!(
+            files.iter().any(|p| p.ends_with("main.rs")),
+            "no main.rs under {src:?}"
+        );
+        let found = mutating_routes(
+            &files
+                .iter()
+                .map(|p| std::fs::read_to_string(p).unwrap())
+                .collect::<String>(),
+        );
         for (method, path) in &found {
             assert!(
                 ROUTES.iter().any(|r| r.method == method && r.path == path),
@@ -506,6 +535,34 @@ mod tests {
                 ("PUT".into(), "/api/y".into())
             ]
         );
+    }
+
+    #[test]
+    fn every_param_an_action_row_takes_is_recorded() {
+        let mut missing = vec![];
+        for d in action_table::table() {
+            for p in d.params {
+                let body = serde_json::json!({ p.name: "v", "confirm": true }).to_string();
+                let e = entry(
+                    "ken",
+                    &Method::POST,
+                    &format!("/api/action/{}", d.name),
+                    body.as_bytes(),
+                );
+                if e.target != "v" && e.to.get(p.name).is_none() {
+                    missing.push(format!("{}.{}", d.name, p.name));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "not recorded: {missing:?}");
+        // Negative control: a field no row declares is not recorded.
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/move",
+            br#"{"target":"t","nope":"v"}"#,
+        );
+        assert_eq!((e.target.as_str(), &e.to), ("t", &Value::Null));
     }
 
     #[test]

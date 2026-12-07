@@ -523,6 +523,7 @@ version = "0.1.0"
 dependencies = [
  "agent-core",
  "chrono",
+ "libc",
  "project-map",
  "regex",
  "serde",

@@ -1,5 +1,5 @@
 use super::*;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
@@ -1482,5 +1482,17 @@ mod hosts {
         assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains(">Sites</div>"));
         assert!(body.contains(r#"<h1 class="kb-brand">Agents</h1>"#));
         assert!(body.contains("<title>Agents</title>"));
+    }
+}
+
+#[test]
+fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
+    use axum::http::Method;
+    assert!(is_write(&Method::POST, "/api/asks/park"));
+    assert!(is_write(&Method::PUT, "/api/focus"));
+    assert!(is_write(&Method::DELETE, "/api/x"));
+    assert!(!is_write(&Method::POST, "/api/send"), "typing is no write");
+    for m in [Method::GET, Method::HEAD, Method::OPTIONS] {
+        assert!(!is_write(&m, "/api/focus"), "{m} reads");
     }
 }

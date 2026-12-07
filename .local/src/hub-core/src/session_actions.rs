@@ -15,7 +15,10 @@
 //! accounts file does not name, so neither surface can be pointed at an arbitrary pane or
 //! account. Every step is an argv run without a shell; a `Runner` runs it, which tests fake.
 
-use std::process::{Command, Stdio};
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
 pub use agent_core::agent::Agent;
@@ -357,8 +360,68 @@ pub fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
 }
 
-/// Runs one argv: its stdout, or its stderr as `reading::failure` words it (else its exit status)
-/// when it fails.
+/// The longest one command `System` runs may take. At this it is killed with every process it
+/// started, and its caller gets `Fail::TimedOut`, so a hung CLI (a lock it never gets, a host
+/// that answers and stops) ends a request instead of holding it. agent-web is reached through
+/// Cloudflare, which cuts a request at 100 s with a bare 524, so this sits under that, and above
+/// the slowest single read seen under load (agent-queue's list, about 50 s on 2026-12-06).
+pub const RUN_MAX: Duration = Duration::from_secs(90);
+
+/// Why a command, or an action built of commands, gave no answer. agent-web answers each kind
+/// with its own status (`failed` in its main.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fail {
+    /// Refused before anything ran: a param, a target, a missing confirm (the request's fault).
+    Refused,
+    /// The command ran and exited non-zero; the words are what it said.
+    Failed,
+    /// The command could not be started or waited on.
+    NotRun,
+    /// The command ran past `RUN_MAX` and was killed.
+    TimedOut,
+}
+
+/// A failure and the words a page shows for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: Fail,
+    pub words: String,
+}
+
+impl Failure {
+    pub fn new(kind: Fail, words: impl Into<String>) -> Self {
+        Failure {
+            kind,
+            words: words.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.words)
+    }
+}
+
+impl From<Failure> for String {
+    fn from(f: Failure) -> String {
+        f.words
+    }
+}
+
+/// What a failed command said, worded for a page (`reading::failure`): its stderr, else its
+/// stdout (fleet-shepherd's `say` prints `busy: ...` there before it exits 75), else its exit.
+pub fn said(cmd: &str, out: &Output) -> String {
+    let words = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+    let (err, out_words) = (words(&out.stderr), words(&out.stdout));
+    match (err.is_empty(), out_words.is_empty()) {
+        (false, _) => crate::reading::failure(&err),
+        (true, false) => crate::reading::failure(&out_words),
+        (true, true) => format!("{cmd}: {}", out.status),
+    }
+}
+
+/// Runs one argv: its stdout, or what it said when it failed (`said`).
 pub trait Runner {
     fn run(&self, argv: &[String]) -> Result<String, String>;
 
@@ -367,6 +430,13 @@ pub trait Runner {
     fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
         let _ = ok;
         self.run(argv)
+    }
+
+    /// `run_ok` with the kind of failure told apart. A runner that cannot tell (a test's fake)
+    /// calls every failure the command's.
+    fn attempt(&self, argv: &[String], ok: &[i32]) -> Result<String, Failure> {
+        self.run_ok(argv, ok)
+            .map_err(|e| Failure::new(Fail::Failed, e))
     }
 
     /// The exit code and stdout, for a command whose non-zero exit still prints its answer
@@ -388,11 +458,71 @@ pub trait Runner {
     }
 }
 
-/// The real runner: the command with no shell and no stdin, marked as audited by its caller
-/// (`crate::audit::AUDITED_ENV`). A hub action is the human's, so it drops the session and item ids
-/// a hub started from a Claude session inherits: with them, agent-queue read the Queue tab's cancel
-/// as a session's and refused it for want of --why (ar-2717).
+/// The real runner: the command with no shell, marked as audited by its caller
+/// (`crate::audit::AUDITED_ENV`), stopped at `RUN_MAX`. A hub action is the human's, so it drops
+/// the session and item ids a hub started from a Claude session inherits: with them, agent-queue
+/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717).
 pub struct System;
+
+impl System {
+    /// Run `argv` with `input` on its stdin (none: stdin is empty), for its whole output whatever
+    /// its exit. Err only when it could not run or ran past `RUN_MAX`.
+    pub fn exec(&self, argv: &[String], input: Option<&str>) -> Result<Output, Failure> {
+        exec_within(argv, input, RUN_MAX)
+    }
+}
+
+/// `System::exec` with its limit given. The command leads its own process group, so the kill at
+/// `limit` reaches every process it started and the pipes they hold close.
+fn exec_within(argv: &[String], input: Option<&str>, limit: Duration) -> Result<Output, Failure> {
+    use std::os::unix::process::CommandExt;
+    let (cmd, args) = argv
+        .split_first()
+        .ok_or_else(|| Failure::new(Fail::Refused, "empty command"))?;
+    let not_run = |e: std::io::Error| Failure::new(Fail::NotRun, format!("{cmd}: {e}"));
+    let mut child = Command::new(cmd)
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env(crate::audit::AUDITED_ENV, std::process::id().to_string())
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("AGENT_QUEUE_ITEM")
+        .process_group(0)
+        .spawn()
+        .map_err(not_run)?;
+    // Written beside the wait, so input larger than the pipe never blocks the read of the
+    // output. A command that exits before it reads all of it (a refusal) breaks the pipe; its
+    // exit and what it said are the answer, so that error is dropped.
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        let text = text.to_owned();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
+    let pgid = child.id() as libc::pid_t;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(limit) {
+        Ok(out) => out.map_err(not_run),
+        Err(_) => {
+            // SAFETY: kill(2) takes two integers and touches no memory of this process. The group
+            // is the child's own (`process_group(0)`); its leader is reaped only by the thread
+            // above, after the group's pipes close, so the id is still this group's.
+            unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            Err(Failure::new(
+                Fail::TimedOut,
+                format!("{cmd}: no answer in {} s; stopped", limit.as_secs()),
+            ))
+        }
+    }
+}
 
 impl Runner for System {
     fn memo(&self) -> Option<&crate::queue::Memo> {
@@ -408,51 +538,96 @@ impl Runner for System {
     }
 
     fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
-        let (cmd, args) = argv.split_first().ok_or("empty command")?;
-        let out = Command::new(cmd)
-            .args(args)
-            .stdin(Stdio::null())
-            .env(crate::audit::AUDITED_ENV, std::process::id().to_string())
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENT_QUEUE_ITEM")
-            .output()
-            .map_err(|e| format!("{cmd}: {e}"))?;
+        self.attempt(argv, ok).map_err(String::from)
+    }
+
+    fn attempt(&self, argv: &[String], ok: &[i32]) -> Result<String, Failure> {
+        let out = self.exec(argv, None)?;
         if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
-            // A failure is shown on a page, so it is worded for a person there (`reading::failure`).
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            Err(if err.is_empty() {
-                format!("{cmd}: {}", out.status)
-            } else {
-                crate::reading::failure(&err)
-            })
+            Err(Failure::new(Fail::Failed, said(&argv[0], &out)))
         }
     }
 
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
-        let (cmd, args) = argv.split_first().ok_or("empty command")?;
-        let out = Command::new(cmd)
-            .args(args)
-            .stdin(Stdio::null())
-            .env(crate::audit::AUDITED_ENV, std::process::id().to_string())
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENT_QUEUE_ITEM")
-            .output()
-            .map_err(|e| format!("{cmd}: {e}"))?;
+        let out = self.exec(argv, None)?;
         let code = out
             .status
             .code()
-            .ok_or_else(|| format!("{cmd}: {}", out.status))?;
+            .ok_or_else(|| format!("{}: {}", argv[0], out.status))?;
         Ok((code, String::from_utf8_lossy(&out.stdout).into_owned()))
     }
 }
 
+/// A runner that keeps the kind of the first command that failed under it, so a caller whose
+/// error is only words (`Result<_, String>`, most hub-core writes) can tell a refusal made before
+/// anything ran from a command that failed or ran out of time (`failure`).
+pub struct Watched<'a> {
+    runner: &'a dyn Runner,
+    first: std::sync::Mutex<Option<Fail>>,
+}
+
+impl<'a> Watched<'a> {
+    pub fn new(runner: &'a dyn Runner) -> Self {
+        Watched {
+            runner,
+            first: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// `words` as the failure they are: the kind of the first command that failed, else refused,
+    /// since nothing that ran failed.
+    pub fn failure(&self, words: String) -> Failure {
+        let kind = self.first.lock().unwrap_or_else(|p| p.into_inner());
+        Failure::new(kind.unwrap_or(Fail::Refused), words)
+    }
+
+    fn keep<T>(&self, r: Result<T, Failure>) -> Result<T, Failure> {
+        if let Err(f) = &r {
+            self.first
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get_or_insert(f.kind);
+        }
+        r
+    }
+}
+
+impl Runner for Watched<'_> {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.run_ok(argv, &[])
+    }
+
+    fn run_ok(&self, argv: &[String], ok: &[i32]) -> Result<String, String> {
+        self.attempt(argv, ok).map_err(String::from)
+    }
+
+    fn attempt(&self, argv: &[String], ok: &[i32]) -> Result<String, Failure> {
+        self.keep(self.runner.attempt(argv, ok))
+    }
+
+    fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+        let r = self.runner.output(argv);
+        if r.is_err() {
+            self.first
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get_or_insert(Fail::NotRun);
+        }
+        r
+    }
+
+    fn memo(&self) -> Option<&crate::queue::Memo> {
+        self.runner.memo()
+    }
+}
+
 /// Run the steps in order; the output of the ones that printed, or the first checked failure.
-pub fn execute(steps: &[Step], runner: &dyn Runner) -> Result<String, String> {
+pub fn execute(steps: &[Step], runner: &dyn Runner) -> Result<String, Failure> {
     let mut said = Vec::new();
     for s in steps {
-        match runner.run_ok(&s.argv, s.ok) {
+        match runner.attempt(&s.argv, s.ok) {
             Ok(out) if !out.trim().is_empty() => said.push(out.trim().to_string()),
             Ok(_) => {}
             Err(e) if s.check => return Err(e),
@@ -555,6 +730,67 @@ mod tests {
 
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_hung_command_and_what_it_started_are_stopped_at_the_limit() {
+        let t = std::time::Instant::now();
+        let hung = argv(&["sh", "-c", "sleep 30 & wait"]);
+        let e = exec_within(&hung, None, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(e.kind, Fail::TimedOut, "{e:?}");
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "held {:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_reason_said_on_stdout_is_shown() {
+        let say = "echo 'busy: lab/x:1: its prompt takes no keys'; exit 75";
+        let e = System.attempt(&argv(&["sh", "-c", say]), &[]).unwrap_err();
+        assert_eq!(e.kind, Fail::Failed);
+        assert_eq!(e.words, "busy: lab/x:1: its prompt takes no keys");
+        // stderr is still first, and a silent failure names its exit.
+        let both = "echo out; echo 'no profile' >&2; exit 2";
+        assert_eq!(
+            System.run(&argv(&["sh", "-c", both])).unwrap_err(),
+            "no profile"
+        );
+        assert_eq!(
+            System.run(&argv(&["sh", "-c", "exit 3"])).unwrap_err(),
+            "sh: exit status: 3"
+        );
+    }
+
+    #[test]
+    fn a_command_that_cannot_start_is_not_run() {
+        let e = System
+            .attempt(&argv(&["/nonexistent/agent-web-test"]), &[])
+            .unwrap_err();
+        assert_eq!(e.kind, Fail::NotRun, "{e:?}");
+    }
+
+    #[test]
+    fn input_a_command_refuses_before_reading_is_its_answer_not_a_broken_pipe() {
+        let refuse = argv(&["sh", "-c", "echo 'error: no profile' >&2; exit 2"]);
+        let out = System.exec(&refuse, Some(&"x".repeat(1 << 20))).unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(said("sh", &out), "error: no profile");
+        let cat = System.exec(&argv(&["cat"]), Some("a\nb\n")).unwrap();
+        assert_eq!(String::from_utf8_lossy(&cat.stdout), "a\nb\n");
+    }
+
+    #[test]
+    fn watched_words_are_refused_until_a_command_under_it_fails() {
+        let w = Watched::new(&System);
+        assert_eq!(w.failure("bad slug".into()).kind, Fail::Refused);
+        let _ = w.run(&argv(&["sh", "-c", "exit 1"]));
+        let _ = w.run(&argv(&["/nonexistent/agent-web-test"]));
+        assert_eq!(
+            w.failure("agent-queue said no".into()),
+            Failure::new(Fail::Failed, "agent-queue said no")
+        );
+    }
 
     /// Records every argv; fails the ones whose first word is in `fail`.
     #[derive(Default)]
@@ -670,7 +906,10 @@ mod tests {
             fail: vec!["copy-mode"],
             ..Fake::default()
         };
-        assert_eq!(execute(&steps, &fake), Err("tmux failed".into()));
+        assert_eq!(
+            execute(&steps, &fake),
+            Err(Failure::new(Fail::Failed, "tmux failed"))
+        );
         assert_eq!(fake.calls.borrow().len(), 1);
     }
 

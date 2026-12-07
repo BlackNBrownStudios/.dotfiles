@@ -15,7 +15,7 @@ use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::projects;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Runner, System};
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_live::{self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq};
 use hub_core::settings_page::{self, Event, Page};
@@ -100,7 +100,7 @@ pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>
 
 /// A standing override or a window for a registry key.
 pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
-    let r = act(move || settings::set(&System, &b)).await;
+    let r = act(move |r| settings::set(r, &b)).await;
     if r.is_ok() {
         written();
     }
@@ -109,7 +109,7 @@ pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
 
 /// End a window (by its start) or the standing override.
 pub async fn end(Json(b): Json<End>) -> ApiResult<StatusCode> {
-    let r = act(move || settings::end(&System, &b)).await;
+    let r = act(move |r| settings::end(r, &b)).await;
     if r.is_ok() {
         written();
     }
@@ -128,8 +128,7 @@ pub struct ProjectBody {
 
 /// Set one project's switch. The cards read intake, so their read is dropped with the page's.
 pub async fn set_project(Json(b): Json<ProjectBody>) -> ApiResult<StatusCode> {
-    let r =
-        act(move || projects::set_switch(&System, &b.profile, &b.name, &b.field, &b.value)).await;
+    let r = act(move |r| projects::set_switch(r, &b.profile, &b.name, &b.field, &b.value)).await;
     if r.is_ok() {
         crate::projects::GATHERED.clear();
         written();
@@ -152,38 +151,43 @@ pub async fn live() -> ApiResult<Json<Live>> {
 
 /// Switch the machine mode, or `auto` to give it back to the clock.
 pub async fn mode(Json(b): Json<ModeReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::mode(&System, &b)).await
+    live_act(move |r| settings_live::mode(r, &b)).await
 }
 
 /// Pause or resume one Sentinel watch.
 pub async fn watch(Json(b): Json<WatchReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::watch(&System, &b)).await
+    live_act(move |r| settings_live::watch(r, &b)).await
 }
 
 /// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
 pub async fn quarantine(Json(b): Json<QuarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::quarantine(&System, &b)).await
+    live_act(move |r| settings_live::quarantine(r, &b)).await
 }
 
 /// End a quarantine early (`watch-companion-loop unquarantine`).
 pub async fn unquarantine(Json(b): Json<UnquarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::unquarantine(&System, &b)).await
+    live_act(move |r| settings_live::unquarantine(r, &b)).await
 }
 
 /// A live write; the switches are read afresh whether it worked or not, since a refusal can come from
 /// what changed under the page.
 async fn live_act(
-    f: impl FnOnce() -> Result<String, String> + Send + 'static,
+    f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
 ) -> ApiResult<StatusCode> {
     let r = act(f).await;
-    LIVE.clear();
+    live_written();
     r
+}
+
+/// The live switches read afresh: a live write, or an `/api/action` row that set or lifted a hold.
+pub(crate) fn live_written() {
+    LIVE.clear();
 }
 
 /// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
 pub(crate) fn written() {
     LAST.clear();
-    crate::costs::outdate();
+    crate::costs::written();
 }
 
 /// The flags read, kept `APPS_SECS`. An unread page is answered and tried again on the next request.
@@ -240,7 +244,7 @@ pub async fn counts(Query(q): Query<CountsQuery>) -> ApiResult<Json<app_flags::C
 /// Flip one flag on master: a commit that Flux rolls out, so the page reads again at once and shows
 /// it pending until the cluster holds it.
 pub async fn flip(Json(b): Json<FlagSet>) -> ApiResult<StatusCode> {
-    let r = act(move || app_flags::set(&System, &b)).await;
+    let r = act(move |r| app_flags::set(r, &b)).await;
     if r.is_ok() {
         APPS.clear();
     }

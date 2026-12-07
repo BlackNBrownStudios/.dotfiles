@@ -378,7 +378,7 @@ impl Sessions {
 
     pub fn create(&self, user: &str) -> Result<String> {
         let id = random_hex(32)?;
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.held();
         let t = now();
         map.retain(|_, e| e.expires > t);
         map.insert(
@@ -393,17 +393,25 @@ impl Sessions {
     }
 
     pub fn user(&self, id: &str) -> Option<String> {
-        let map = self.map.lock().unwrap();
+        let map = self.held();
         map.get(id)
             .filter(|e| e.expires > now())
             .map(|e| e.user.clone())
     }
 
     pub fn revoke(&self, id: &str) {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.held();
         if map.remove(id).is_some() {
             let _ = self.save(&map);
         }
+    }
+
+    /// The map, even after a request panicked holding it: each change to it is one insert, retain
+    /// or remove, so it is whole, and without this every later sign-in check would panic too.
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn save(&self, map: &HashMap<String, Entry>) -> Result<()> {
@@ -414,6 +422,20 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_panicked_holding_the_sessions_does_not_lock_out_the_rest() {
+        let dir = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let s = std::sync::Arc::new(Sessions::at(dir.join("sessions.json")));
+        let held = s.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = held.map.lock().unwrap();
+            panic!("a request panicked holding the lock");
+        })
+        .join();
+        assert_eq!(s.user("nope"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_private_file_is_0600_in_a_0700_dir_and_a_looser_old_one_is_replaced() {

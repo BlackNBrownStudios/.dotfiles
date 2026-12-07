@@ -10,11 +10,11 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx, Def, SnapshotStatus};
+use hub_core::action_table::{self, Args, Ctx, Def, Record, SnapshotStatus};
 use hub_core::session_actions::System;
 use serde::Deserialize;
 
-use crate::{bad, ApiResult, Shared};
+use crate::{bad, failed, ApiResult, Shared};
 
 /// The params are the row's own, flat beside `confirm`; the table refuses one it does not declare.
 #[derive(Deserialize)]
@@ -74,7 +74,7 @@ async fn view(
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    .map_err(failed)?;
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))
@@ -86,19 +86,36 @@ async fn run(
     Json(b): Json<Body>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let def = row(&name, false)?;
+    let on = def.on;
     let out = tokio::task::spawn_blocking(move || {
         action_table::run(&def, &b.params, b.confirm, &Ctx::new(&System)).map(|o| (def.name, o))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    .map_err(failed)?;
     // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
     // re-arms a timer the Sessions header reads.
     s.queue.clear();
     s.session_table.clear_capacity();
+    written(on);
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))
+}
+
+/// The kept reads a row of this kind writes to and no file event refreshes (`crate::watcher`
+/// covers the queue store, the settings overrides and stages.json). A project's cards are dropped
+/// by `wrote`, and so is Home.
+fn written(on: Record) {
+    match on {
+        // agent-hold writes its own dir; Settings' live switches show the holds.
+        Record::Hold => crate::settings::live_written(),
+        // A budget raise or a run writes agentctl's state, which Costs and Settings show.
+        Record::Runner | Record::Runners => crate::settings::written(),
+        // A sprint lock, stage, target or version: the Settings page shows the project's stage.
+        Record::Project => crate::settings::written(),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
