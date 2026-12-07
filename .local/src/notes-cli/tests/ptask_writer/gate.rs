@@ -239,6 +239,15 @@ fn a_gated_board_with_ten_rows_waiting_at_a_mark_of_ten_holds_the_eleventh() {
         "{}",
         String::from_utf8_lossy(&twin.stderr)
     );
+    // The record counts the ten, and the three rows the mark turned away.
+    assert_eq!(h.cap_today(), (10, 3));
+}
+
+#[test]
+fn a_full_board_takes_the_persons_words_and_work_already_on_it() {
+    let h = Home::new("gate-cap-pass");
+    h.gate();
+    fill_the_board(&h);
     // Only the person's own words are admitted on the full board, and work already on the board: a
     // story row, the board's copy of an item already started, and a plan's phase, each from the
     // session that runs agent-queue while inbox-triage is off (while it is on, they wait for it).
@@ -266,12 +275,10 @@ fn a_gated_board_with_ten_rows_waiting_at_a_mark_of_ten_holds_the_eleventh() {
     ));
     ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
     assert_eq!(ids(&h.board()).len(), 14, "{}", h.board());
-    // The record counts the ten, and the three rows the mark turned away.
-    assert_eq!(h.cap_today(), (10, 3));
 }
 
 #[test]
-fn the_backlog_mark_is_the_settings_number_a_drained_board_takes_rows_again_and_zero_takes_none() {
+fn the_backlog_mark_is_the_settings_number_and_a_drained_board_takes_rows_again() {
     let h = Home::new("gate-cap-conf");
     h.gate();
     h.backlog_mark(2);
@@ -311,7 +318,10 @@ fn the_backlog_mark_is_the_settings_number_a_drained_board_takes_rows_again_and_
         &[],
         "fix(a9): saves truncate #size/s",
     ));
-    // A mark of 0 holds the first row, and the person's own words still go in.
+}
+
+#[test]
+fn a_backlog_mark_of_zero_holds_the_first_row_and_the_persons_words_still_go_in() {
     let off = Home::new("gate-cap-off");
     off.gate();
     off.backlog_mark(0);
