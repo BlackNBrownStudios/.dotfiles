@@ -483,17 +483,25 @@ lease_tenure() {
 # holder_row <fails> -> the one `hosts --json`-shaped row for this machine while it holds the fleet lease: it is
 # in the roster but no worker (fleet_peer_rows leaves it out), so without this row its bar line had no cap, free
 # slots or note (ar-7611). Its size and free slots are the pass's headroom (max_live, slots_free, as fleet-assess
-# run_units reads the holder's size), why is the gate that held the pass (headroom `held`), boot this machine's
-# btime; each null or empty when unread. Nothing on a machine that does not hold the lease.
+# run_units reads the holder's size), why is the gate that held the pass (headroom `held`), and when that held
+# nothing this machine's own pace holds local starts (machine_why) and workers take them
+# ('starts here held: <machine_why>; workers take them'), boot this machine's btime; each null or empty when
+# unread. Nothing on a machine that does not hold the lease. machine_why is read once per hosts_write, only when
+# headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
 holder_row() {
-  local hr boot
+  local hr boot why mw
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
   boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
-  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
+  why=$(jq -r '.held // ""' <<<"$hr")
+  if [ -z "$why" ]; then
+    mw=$(machine_why)
+    [ -n "$mw" ] && why="starts here held: $mw; workers take them"
+  fi
+  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
     def num: if type == "number" then . else null end;
     {name: $name, holder: true, max_live: ($hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
-     why: ($hr.held? // "" | tostring), boot: ($b | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
+     why: $w, boot: ($b | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
