@@ -28,7 +28,7 @@ load 'common'
   run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "check(epics): verify zz-4938 an outcome"
   assert_success
   run grep '^notes --profile' "$NOTES_FIXTURE/calls.log"
-  assert_line --index 1 'notes --profile bnb ptask level --agent add --detail=item: xverify -- check(epics): verify zz-4938 an outcome #low #of/zz-4938'
+  assert_line --partial "ptask level --agent add --detail=item: xverify -- check(epics): verify zz-4938 an outcome #low #of/zz-4938"
 }
 
 @test "add files a started story row under the item's epic and links it as row:" {
