@@ -111,6 +111,67 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   [ -n "$(qitem queued fix-game)" ] || fail "the pass started while a kick held .beside"
 }
 
+# ar-7893: the pass read its room once, at its window's shut, so a close during its starts freed a slot no one read
+# until the next pass, while that close's kick stood down as "a pass is in its start phase".
+# close_during_starts: two queued items and room for one; the pass's first start closes the one live session
+# (the fleet state drops it) and, unless NO_WAKE is set, a wake lands, as that close's would.
+close_during_starts() {
+  two_items
+  export DISPATCH_TARGET_AWAY=2
+  fleet_state 0; cp "$FLEET_STATE_FILE" "$NOTES_FIXTURE/state-closed"
+  fleet_state 1 1
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"
+if [ ! -e "$NOTES_FIXTURE/closed" ]; then
+  : > "$NOTES_FIXTURE/closed"; cp "$NOTES_FIXTURE/state-closed" "$FLEET_STATE_FILE"
+  [ -n "${NO_WAKE:-}" ] || echo "1796000000 test: a session closed" > "$FLEET_DISPATCH_DIR/.wake"
+fi
+case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
+}
+
+@test "a close during a pass's starts gets its slot in the same pass, its own start counted live (ar-7893)" {
+  close_during_starts
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'a wake landed during the pass'\''s starts (1796000000 test: a session closed): 1 more fit (1 of 2 live)'
+  [ -n "$(qitem running fix-game)" ] || fail "the pass did not start its first item"
+  [ -n "$(qitem running fix-app)" ] || fail "the slot the close freed waited for the next pass"
+}
+
+@test "a pass reads its room again only when a wake landed during its starts (ar-7893 negative control)" {
+  close_during_starts
+  NO_WAKE=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -e "$NOTES_FIXTURE/closed" ] || fail "the fixture closed no session during the starts"
+  [ -n "$(qitem running fix-game)" ] || fail "the pass did not start its first item"
+  [ -n "$(qitem queued fix-app)" ] || fail "the pass read its room again with no wake"
+  refute_output --partial 'a wake landed'
+}
+
+@test "a pass whose window was shut past a wake writes one wake when it opens it again, and none without (ar-7893)" {
+  two_items
+  export DISPATCH_TARGET_AWAY=1
+  fleet_state 1 1   # at the pace target: the pass starts nothing
+  # The triage runs in the open window; the first presence read after it (pace_target, past the shut) brings a wake.
+  stub fleet-triage '[ "${1:-}" = triage ] && : > "$NOTES_FIXTURE/triaged"; exit 0'
+  stub fleet-presence 'if [ -n "${WAKE_IN_SHUT:-}" ] && [ -e "$NOTES_FIXTURE/triaged" ] && [ ! -e "$FLEET_DISPATCH_DIR/.beside-open" ] && [ ! -e "$NOTES_FIXTURE/woke" ]; then
+  : > "$NOTES_FIXTURE/woke"; echo "1796000000 test: a session closed" > "$FLEET_DISPATCH_DIR/.wake"
+fi
+echo "away 45 tmux"'
+  # negative control: no wake while the window is shut, so the pass writes none
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'a wake landed'
+  run cat "$FLEET_DISPATCH_DIR/.wake"
+  refute_output --partial "a pass's starts ended"
+  rm -f "$NOTES_FIXTURE/triaged"
+  WAKE_IN_SHUT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -e "$NOTES_FIXTURE/woke" ] || fail "the fixture wrote no wake in the shut window"
+  run cat "$FLEET_DISPATCH_DIR/.wake"
+  assert_output --regexp "^[0-9]+ fleet-dispatch: a pass's starts ended past a wake its room read missed \(test: a session closed\)$"
+  [ ! -e "$FLEET_DISPATCH_DIR/.beside-open" ] || fail "the pass left its window open"
+}
+
 @test "kick at the pace target starts nothing" {
   game_ready
   agent-queue add --project game --slug mine "mine"

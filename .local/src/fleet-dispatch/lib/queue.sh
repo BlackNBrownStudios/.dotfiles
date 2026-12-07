@@ -79,7 +79,8 @@ run_queue() {
 
 # start_items <item json lines> <room> -- past the pass's gate: start up to <room> items in
 # queue order, each the first nothing holds. Every start after the first reads the gate again, so
-# one pass cannot stack Unity runs past the load pace. Only a stop before anything started
+# one pass cannot stack Unity runs past the load pace. A pass's main start loop (WAKE_ROOM) that has used
+# its room reads it again when a wake landed since it last did (pass_wake_room). Only a stop before anything started
 # is settled; a later one is said, so a pass that started a session still publishes WORKED.
 # A failed launch (any rc but 0, 3, 4, 5) is that item's own: its slug joins START_FAILED, it is dropped for the
 # rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
@@ -91,7 +92,7 @@ run_queue() {
 start_items() {
   local items="$1" room="$2" n=0 taken=0 why rc fails=0
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
-  while [ "$n" -lt "$room" ] && [ -n "$items" ]; do
+  while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
     if [ "$n" -gt 0 ]; then
       why=$(gate)
       [ -z "$why" ] || { say "$why, the pass stops after $n started"; return 0; }
