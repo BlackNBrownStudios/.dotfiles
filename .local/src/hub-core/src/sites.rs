@@ -321,7 +321,7 @@ pub const TEST_LIST: &str = r#"{
 mod tests {
     use super::*;
 
-    /// The hosts grouped by section, in order, as the Directory used to nest them.
+    /// The hosts grouped by section, in order: each section's title and its systems' names.
     fn titles(d: &Directory) -> Vec<(&str, Vec<&str>)> {
         d.hosts
             .chunk_by(|a, b| a.section == b.section)

@@ -4,8 +4,9 @@
 // reds and the agent-notify ledger). The page is the layout's inner tabs (hub_core::layout, app.js
 // INNER_TABS): the strip, Health pinned under it, then Firing, Fixes, Watches and History, each
 // label counted by the reader (`strip`). Firing, Fixes, Watches, History and the spooled pages are
-// each the shared table (table.js), so the server filters, sorts and pages them; a firing row opens what the watch checks, where, what to do and its
-// last probe output, and a rule firing in many places opens its alerts. A source that could not
+// each the shared table (table.js), so the server filters, sorts and pages them; a firing row
+// opens what the watch checks, where, what to do and its last probe output, and a rule firing in
+// many places opens its alerts. A source that could not
 // be read is an error line, never an empty section.
 // Sentinel's and the pager's controls are rows of hub_core::action_table, posted to /api/action:
 // Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
