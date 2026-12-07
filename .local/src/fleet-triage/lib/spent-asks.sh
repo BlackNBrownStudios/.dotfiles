@@ -49,14 +49,14 @@ triage_spent_ask() {
       triage_ask_held "$ask" "$4" || id=''
     fi
   fi
-  if [ -z "$id" ] && [ -n "$5$8" ]; then
+  if [ -z "$id" ] && [ -n "$5${8:-}" ]; then
     fam=$(red_family "$2" "$1")
     # A red with no family of its own (red_family gave its cause hash) is named by its key, not the hash.
     q=${2#*: }
     if [ "$fam" = "$1" ]; then q="Red \"${q:0:56}\" needs"; else q="Reds of \"${fam:0:50}\" need"; fi
     err=$(mktemp) || return 0
     # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
-    if [ -n "$8" ]; then
+    if [ -n "${8:-}" ]; then
       # A loop: every close held for a while and the red came back, owner pass included. What is left is the
       # human's call on the check itself (its bound, window or what it counts) or a cause no fix reaches.
       id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \

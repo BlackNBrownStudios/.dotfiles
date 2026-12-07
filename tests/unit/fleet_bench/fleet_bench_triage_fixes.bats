@@ -891,6 +891,17 @@ final_item() {
   assert_success
   [ ! -s "$PLOG" ]
   [ ! -s "$ASKLOG" ]
+  # an owner that closed cancelled did no root-cause pass: one more owner, no ask
+  : > "$ITEMS"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
+  fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
+  fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" '' cause
+  jq -c 'if .slug == "ar-4" then .status = "cancelled" else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  [ ! -s "$ASKLOG" ]
+  : > "$PLOG"
   # a close with no merge (the red cleared on its own) is a close it came back after too, listed with no PR
   : > "$ITEMS"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
   fix_item ar-1 "$older" ''; fix_item ar-3 "$old" o/r#6

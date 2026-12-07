@@ -358,13 +358,14 @@ cause_slugs() {
 # backs to the closes it came back after when they make it a loop (cause_backs), else empty, and returns 0 to go
 # on (a loop with no owner yet queues its cause item), 1 to queue nothing: its owner is live, its family got one
 # this pass (the caller's owners), or its owner closed with the red back, which adds it to the caller's spent
-# with its loop ask (triage_spent_ask).
+# with its loop ask (triage_spent_ask). An owner that closed cancelled or failed did no root-cause pass, so the
+# first one leaves room for one more owner; a second spends it too.
 cause_loop() {
   local fam last ask
   fam=$(family_prefix "$3")
   backs=$(cause_backs "$1" "$2" "$4" "$fam")
   [ "$(grep -c . <<<"$backs")" -ge "$TRIAGE_CAUSE_BACKS" ] || { backs=''; return 0; }
-  if last=$(loop_owner "$1" "$2" "$fam"); then
+  if last=$(loop_owner "$1" "$2" "$fam") && { [ "$(cut -f4 <<<"$last")" = ok ] || [ "$(cut -f5 <<<"$last")" -ge 2 ] || [ "$(cut -f2 <<<"$last")" != done ]; }; then
     [ "$(cut -f2 <<<"$last")" = done ] && [[ $'\n'"$spent" != *$'\n'"$2"$'\t'* ]] || return 1
     ask=$(triage_spent_ask "$2" "$3" "$(cut -f1 <<<"$backs" | paste -sd,)" "$1" '' \
       "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" "$(grep -c . <<<"$backs")")
@@ -416,12 +417,13 @@ cause_backs() {
 }
 
 # loop_owner <items> <cause> [family prefix] -> the newest item of the cause's family tagged `cause` (the one
-# item a looping red gets), as `<slug> TAB <state> TAB <what it found>`, the last its note or cancel reason on one
-# line; rc 1 when the family has none in <items>.
+# item a looping red gets), as `<slug> TAB <state> TAB <what it found> TAB <status> TAB <how many the family has>`,
+# what it found its note or cancel reason on one line; rc 1 when the family has none in <items>.
 loop_owner() {
   jq -er --arg c " cause:$2 " --arg fam "${3:-}" "$JQ_LIB$FAMILY_JQ"'family_items | map(select(tagged("cause")))
-    | sort_by((.queued | ep) // 0) | last // empty
-    | [.slug, .state, ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600])]
+    | sort_by((.queued | ep) // 0) | length as $n | last // empty
+    | [.slug, .state, ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600]),
+       (.status // ""), $n]
     | @tsv' <<<"$1"
 }
 
@@ -513,8 +515,8 @@ triage_promote() {
       if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then cause_loop "$items" "$cause" "$key" "$trip" || continue; fi ;;
     esac
     final=''
-    if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ]; then
-      # its escalation did not hold: one final item, then spent.
+    if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ] && [ -z "$backs" ]; then
+      # its escalation did not hold: one final item, then spent; a loop's one owner is its cause item instead.
       if last=$(cause_final "$citems" "$cause" "$trip"); then
         [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
         ask=''

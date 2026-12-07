@@ -610,13 +610,13 @@ cmd_reds() {
   fi
   if [ "$json" = 1 ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   [ -n "$rows" ] || { echo "no red fix queued in the last $REDS_DAYS days"; return 0; }
-  # looping: a red queued again after TRIAGE_CAUSE_BACKS or more of its items closed, the loop triage gives one owner
+  # looping: a red queued again after TRIAGE_CAUSE_BACKS or more of its items closed ok, the loop triage gives one owner
   # bounded: a count setting
   jq -rs --arg d "$REDS_DAYS" --argjson b "$TRIAGE_CAUSE_BACKS" "$JQ_LIB"'
     def words: group_by(.outcome) | map("\(length) \(.[0].outcome)") | join(", ");
     map(select(.cleanup | not)) as $f | map(select(.cleanup)) as $c
     | ([$f | group_by(.red)[] | . as $g
-        | select([.[] | ((.finished | ep) // 0) as $e | select(.state == "done" and $e > 0 and any($g[]; ((.queued | ep) // 0) > $e))] | length >= $b)
+        | select([.[] | ((.finished | ep) // 0) as $e | select(.state == "done" and (.outcome | IN("cancelled", "no fix") | not) and $e > 0 and any($g[]; ((.queued | ep) // 0) > $e))] | length >= $b)
         | "\(.[0].red) \(length)"] | sort_by(split(" ") | last | -tonumber)) as $loops
     | (if $f == [] then empty else "\($f | length) red fix\(if ($f | length) == 1 then "" else "es" end) in \($d)d: \($f | words)" end),
     (if $loops == [] then empty else "looping (queued again after \($b) or more closes): \($loops | join(", "))" end),
