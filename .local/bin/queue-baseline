@@ -41,11 +41,11 @@ HOT_VERBS = [["list", "--json"], ["list", "--state", "active"], ["stats", "--jso
 CALL = re.compile(r"(?:^|[;&|(])[ \t]*(?:\w+=\S+[ \t]+)*agent-queue[ \t]+(?:--?\S+[ \t]+)*([a-z][a-z-]*)", re.M)
 
 
-def now():
+def clock():
     return datetime.fromisoformat(os.environ["QB_NOW"]) if os.environ.get("QB_NOW") else datetime.now()
 
 
-def seconds(text):
+def duration_secs(text):
     return sum(float(n) * DURATION_SECS[u] for n, u in DURATION_PART.findall(text))
 
 
@@ -57,7 +57,7 @@ def mem_bytes(text):
 def journal_lines(hours):
     if os.environ.get("QB_JOURNAL"):
         return Path(os.environ["QB_JOURNAL"]).read_text().splitlines()
-    since = (now() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+    since = (clock() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     out = subprocess.run(
         ["journalctl", "--user", "--since", since, "-g", "Consumed", "-o", "cat", "--no-pager"],
         capture_output=True, text=True, check=False,
@@ -74,8 +74,8 @@ def cmd_cpu(args):
         unit = "(session scopes)" if m["unit"].endswith(".scope") else m["unit"]
         r = rows[unit]
         r["runs"] += 1
-        r["cpu_s"] += seconds(m["cpu"])
-        r["wall_s"] += seconds(m["wall"] or "")
+        r["cpu_s"] += duration_secs(m["cpu"])
+        r["wall_s"] += duration_secs(m["wall"] or "")
         r["mem_peak_b"] = max(r["mem_peak_b"], mem_bytes(m["mem"] or ""))
     running = {}
     if not os.environ.get("QB_JOURNAL"):
@@ -136,7 +136,7 @@ def transcript_files(since):
 
 
 def cmd_calls(args):
-    since = now() - timedelta(hours=args.hours)
+    since = clock() - timedelta(hours=args.hours)
     verbs, sessions = defaultdict(int), set()
     for path in transcript_files(since):
         try:
@@ -154,7 +154,7 @@ def cmd_calls(args):
                 content = ev["message"]["content"]
             except (ValueError, KeyError, TypeError):
                 continue
-            if stamp < since or stamp >= now() or not isinstance(content, list):
+            if stamp < since or stamp >= clock() or not isinstance(content, list):
                 continue
             for part in content:
                 if part.get("type") == "tool_use" and part.get("name") == "Bash":
