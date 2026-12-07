@@ -31,6 +31,9 @@ pub use versions::*;
 mod release;
 pub use release::*;
 
+mod renumber;
+use renumber::*;
+
 mod layout;
 pub use layout::*;
 
