@@ -350,7 +350,16 @@ fn a_section_with_its_own_page_size_names_it_and_every_other_pages_at_fold_rows(
         assert_eq!(page_rows(s), *n);
     }
     // A shared table scrolls its rows in its panel, so none pages short to fit the screen.
-    for s in ["actions", "table", "sessions", "work", "intake", "board", "rules", "flow/state"] {
+    for s in [
+        "actions",
+        "table",
+        "sessions",
+        "work",
+        "intake",
+        "board",
+        "rules",
+        "flow/state",
+    ] {
         assert_eq!(page_rows(s), FOLD_ROWS, "{s} pages short");
     }
     assert_eq!(page_rows("jobs"), 200);
