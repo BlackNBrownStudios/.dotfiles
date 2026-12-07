@@ -247,11 +247,14 @@ gather() {
        tokens: ($tokens[0] // $p.tokens // null),
        gates: (if $gates[0] == "FAILED" then ($p.gates // null) else $gates[0] end),
        timeline: (if ($timeline[0] | length) > 0 then $timeline[0] else ($p.timeline // []) end)}' |
-    "$SNAPSHOTS" enrich --start "$s" --end "$e" --prev "$prev" ${DAYLOG_CI_FILE:+--ci-file "$DAYLOG_CI_FILE"}
-  # pipefail folds the two stages into one status: name the one that failed (ar-7948)
-  local -a ps=("${PIPESTATUS[@]}")
-  [ "${ps[0]}" -eq 0 ] || { say "gather: the record build (jq -n) exited ${ps[0]}"; return 1; }
-  [ "${ps[1]}" -eq 0 ] || { say "gather: snapshots enrich ($SNAPSHOTS) exited ${ps[1]}"; return 1; }
+    "$SNAPSHOTS" enrich --start "$s" --end "$e" --prev "$prev" ${DAYLOG_CI_FILE:+--ci-file "$DAYLOG_CI_FILE"}; gather_stages "${PIPESTATUS[@]}"
+}
+
+# gather_stages <jq status> <enrich status>: pipefail folds gather's two stages into one status, so name the
+# one that failed (ar-7948).
+gather_stages() {
+  [ "$1" -eq 0 ] || { say "gather: the record build (jq -n) exited $1"; return 1; }
+  [ "$2" -eq 0 ] || { say "gather: snapshots enrich ($SNAPSHOTS) exited $2"; return 1; }
 }
 
 # snapshot <day>: gather and write the record atomically, under a lock (the board and the
