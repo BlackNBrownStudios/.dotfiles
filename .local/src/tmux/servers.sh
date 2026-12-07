@@ -858,7 +858,7 @@ SESSION_NAME_WIDTH=30
 # indent it replaces. Written as UTF-8 bytes, since $'\u...' depends on the caller's locale.
 FAV_MARK=$'\xe2\x98\x85 '
 
-declare -gA FLEET=() FLEET_SESSIONS=() FLEET_TOPIC=()
+declare -gA FLEET=() FLEET_SESSIONS=() FLEET_TOPIC=() FLEET_NAME=()
 FLEET_EPOCH=0
 
 # _fleet_load -- read the fleet state document into FLEET (<world>/<session>:<window> ->
@@ -868,19 +868,23 @@ FLEET_EPOCH=0
 # would then look stranded, and the human closes what that list shows.
 _fleet_load() {
   local file="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
-  local epoch target bucket idle topic
+  local epoch target bucket idle name topic
   epoch="$(jq -r 'select((.unreadable // []) | index("agent-panel") | not) | .generated_epoch // 0' \
     "$file" 2>/dev/null)"
   [ -n "$epoch" ] && [ $(( $(date +%s) - epoch )) -le "$(state_stale_secs)" ] || return 1
   FLEET_EPOCH="$epoch"
-  FLEET=() FLEET_SESSIONS=() FLEET_TOPIC=()
-  while IFS=$'\t' read -r target bucket idle topic; do
+  FLEET=() FLEET_SESSIONS=() FLEET_TOPIC=() FLEET_NAME=()
+  while IFS=$'\t' read -r target bucket idle name topic; do
     [ -n "$target" ] || continue
     FLEET["$target"]="$bucket"$'\t'"$idle"
     FLEET_SESSIONS["${target%:*}"]=1
     # A fleet worker's row (<host>@<server>/<session>:<window>) has no local pane to title it.
-    [[ "$target" != *@* ]] || FLEET_TOPIC["$target"]="$topic"
-  done < <(jq -r '.sessions[] | select(.target) | [.target, .bucket, (.idle_min // 0), (.topic // "")] | @tsv' \
+    # Its name is its window's, which the document does not carry: the shepherd pass is named by its
+    # label, the rest by session:window. Never empty, since read folds an empty tab field away.
+    [[ "$target" != *@* ]] || { FLEET_TOPIC["$target"]="$topic"; FLEET_NAME["$target"]="$name"; }
+  done < <(jq -r '.sessions[] | select(.target) | [.target, .bucket, (.idle_min // 0),
+      (if (.labels // []) | index("shepherd") then "shepherd" else (.target | sub("^[^/]*/"; "")) end),
+      (.topic // "")] | @tsv' \
     "$file" 2>/dev/null)
 }
 
@@ -895,7 +899,7 @@ _remote_rows() {
     [[ "$t" == *@*/* ]] || continue
     w="${t%%/*}"; sess="${t#*/}"
     # The row names its window: a session can hold more than one agent.
-    _fleet_col "$t"; _mid "$sess" "$SESSION_NAME_WIDTH"
+    _fleet_col "$t"; _mid "${FLEET_NAME["$t"]:-$sess}" "$SESSION_NAME_WIDTH"
     printf -v disp '  %-*s %s  %s' "$SESSION_NAME_WIDTH" "$_MID" "$_COL" "${FLEET_TOPIC["$t"]:-}"
     _row "$w" "${sess%:*}" "${sess##*:}" "$disp"
     keyed+="$w"$'\t'1$'\t'"$sess"$'\t'"$_ROW"$'\n'

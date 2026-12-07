@@ -37,7 +37,7 @@ pub(crate) async fn index(
         // Signed in on another tab since this link was made: go where it was headed.
         Some(_) if next != "/" => see_other(next, &[]),
         Some(_) => Html(app_page(&s, &here)).into_response(),
-        None => Html(login_page("", next)).into_response(),
+        None => Html(login_page(&s, &here, "", next)).into_response(),
     }
 }
 
@@ -49,19 +49,27 @@ fn app_page(s: &AppState, here: &Here) -> String {
     }
 }
 
-fn denied(code: StatusCode, msg: &str, next: &str) -> Response {
+fn denied(s: &AppState, here: &Here, code: StatusCode, msg: &str, next: &str) -> Response {
     let err = format!(r#"<div class="err">{msg}</div>"#);
-    (code, Html(login_page(&err, next))).into_response()
+    (code, Html(login_page(s, here, &err, next))).into_response()
 }
 
-/// The sign-in page: the Forgejo button always, the key form while `login.key` holds a key.
-fn login_page(error: &str, next: &str) -> String {
-    login_html(error, auth::login_key().is_some(), next)
+/// The sign-in page for the host's site: the Forgejo button always, the key form while
+/// `login.key` holds a key.
+fn login_page(s: &AppState, here: &Here, error: &str, next: &str) -> String {
+    let list = s.sites.current();
+    let site = list
+        .as_deref()
+        .zip(here.site.as_deref())
+        .and_then(|(l, id)| l.site(id));
+    let site = assets::site_name(site);
+    login_html(&site, error, auth::login_key().is_some(), next)
 }
 
-/// Both ways in carry `next`, already checked: the Forgejo link as `/login?next=`, the key form
-/// as a hidden field. `next_path` lets no quote or angle bracket through, so `&` is all to escape.
-fn login_html(error: &str, with_key: bool, next: &str) -> String {
+/// The page under `site`'s name (HTML text). Both ways in carry `next`, already checked: the
+/// Forgejo link as `/login?next=`, the key form as a hidden field. `next_path` lets no quote or
+/// angle bracket through, so `&` is all to escape.
+fn login_html(site: &str, error: &str, with_key: bool, next: &str) -> String {
     let next = auth::next_path(Some(next));
     let link = match next {
         "/" => "/login".to_string(),
@@ -74,6 +82,7 @@ fn login_html(error: &str, with_key: bool, next: &str) -> String {
     };
     LOGIN
         .replace("{{card_css}}", assets::CARD_CSS)
+        .replace("{{site}}", site)
         .replace("{{login}}", &link)
         .replace("{{key_form}}", &form)
         .replace("{{error}}", error)
@@ -103,6 +112,8 @@ pub(crate) async fn login(
     let next = auth::next_path(next.as_deref());
     let Ok(state) = auth::random_hex(16) else {
         return denied(
+            &s,
+            &here,
             StatusCode::INTERNAL_SERVER_ERROR,
             "Could not start sign-in.",
             next,
@@ -160,6 +171,8 @@ pub(crate) async fn callback(
         matches!((q.state.as_deref(), expected), (Some(a), Some(b)) if auth::matches(a, b));
     if q.error.is_some() || !state_ok {
         return denied(
+            &s,
+            &here,
             StatusCode::BAD_REQUEST,
             "Sign-in was cancelled or expired. Try again.",
             next,
@@ -167,6 +180,8 @@ pub(crate) async fn callback(
     }
     let Some(code) = q.code.as_deref() else {
         return denied(
+            &s,
+            &here,
             StatusCode::BAD_REQUEST,
             "Forgejo sent no code. Try again.",
             next,
@@ -177,6 +192,8 @@ pub(crate) async fn callback(
         Err(e) => {
             eprintln!("agent-web: sign-in failed: {e:#}");
             return denied(
+                &s,
+                &here,
                 StatusCode::BAD_GATEWAY,
                 "Could not reach Forgejo to finish sign-in.",
                 next,
@@ -187,17 +204,25 @@ pub(crate) async fn callback(
         eprintln!("agent-web: rejected Forgejo user {login}");
         record_signin(&login, "signin.refused", None);
         return denied(
+            &s,
+            &here,
             StatusCode::FORBIDDEN,
             "That Forgejo account is not allowed here.",
             next,
         );
     }
-    start_session(&s, &login, None, next)
+    start_session(&s, &here, &login, None, next)
 }
 
 /// Both ways in end here: a session for `user`, recorded with its `method`, and the browser back
 /// on `next`; or the sign-in page saying no session could start.
-fn start_session(s: &AppState, user: &str, method: Option<&str>, next: &str) -> Response {
+fn start_session(
+    s: &AppState,
+    here: &Here,
+    user: &str,
+    method: Option<&str>,
+    next: &str,
+) -> Response {
     match s.sessions.create(user) {
         Ok(id) => {
             record_signin(user, "signin.started", method);
@@ -206,6 +231,8 @@ fn start_session(s: &AppState, user: &str, method: Option<&str>, next: &str) -> 
         Err(e) => {
             eprintln!("agent-web: could not store session: {e:#}");
             denied(
+                s,
+                here,
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not start a session.",
                 next,
@@ -224,16 +251,32 @@ pub(crate) struct KeyForm {
 
 /// Sign in with the local key, for when Forgejo is down. Same session as the OAuth callback
 /// makes, for the first allowed user, so that name is whoever holds the key.
-pub(crate) async fn login_key(State(s): State<Shared>, Form(f): Form<KeyForm>) -> Response {
+pub(crate) async fn login_key(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    Form(f): Form<KeyForm>,
+) -> Response {
     let next = auth::next_path(f.next.as_deref());
     let (Some(key), Some(user)) = (auth::login_key(), s.oauth.key_user()) else {
-        return denied(StatusCode::NOT_FOUND, "Key sign-in is not set up.", next);
+        return denied(
+            &s,
+            &here,
+            StatusCode::NOT_FOUND,
+            "Key sign-in is not set up.",
+            next,
+        );
     };
     if !auth::matches(f.key.trim(), &key) {
         record_signin("login-key", "signin.refused", Some("key"));
-        return denied(StatusCode::FORBIDDEN, "That key is not right.", next);
+        return denied(
+            &s,
+            &here,
+            StatusCode::FORBIDDEN,
+            "That key is not right.",
+            next,
+        );
     }
-    start_session(&s, user, Some("key"), next)
+    start_session(&s, &here, user, Some("key"), next)
 }
 
 pub(crate) async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
@@ -256,12 +299,12 @@ mod tests {
 
     #[test]
     fn the_sign_in_page_shows_the_key_form_only_with_a_key_and_leaves_no_placeholder() {
-        let with = login_html("", true, "/");
-        let without = login_html("", false, "/");
+        let with = login_html("Agents", "", true, "/");
+        let without = login_html("Agents", "", false, "/");
         assert!(with.contains(r#"action="/login/key""#));
         assert!(!without.contains("/login/key"));
         assert!(!with.contains("{{") && !without.contains("{{"));
-        assert!(login_html("<b>x</b>", false, "/").contains("<b>x</b>"));
+        assert!(login_html("Agents", "<b>x</b>", false, "/").contains("<b>x</b>"));
     }
 
     #[test]
@@ -277,7 +320,7 @@ mod tests {
 
     #[test]
     fn the_sign_in_page_carries_next_on_both_ways_in() {
-        let h = login_html("", true, "/widget/setup?a=1&b=2");
+        let h = login_html("Agents", "", true, "/widget/setup?a=1&b=2");
         assert!(
             h.contains(r#"href="/login?next=%2Fwidget%2Fsetup%3Fa%3D1%26b%3D2""#),
             "{h}"
@@ -286,9 +329,9 @@ mod tests {
             h.contains(r#"name="next" value="/widget/setup?a=1&amp;b=2""#),
             "{h}"
         );
-        assert!(login_html("", true, "/").contains(r#"href="/login""#));
+        assert!(login_html("Agents", "", true, "/").contains(r#"href="/login""#));
         // A path next_path refuses is home on both ways in.
-        let bad = login_html("", true, "//evil.com");
+        let bad = login_html("Agents", "", true, "//evil.com");
         assert!(bad.contains(r#"href="/login""#), "{bad}");
         assert!(bad.contains(r#"name="next" value="/""#), "{bad}");
         assert!(!bad.contains("evil"), "{bad}");

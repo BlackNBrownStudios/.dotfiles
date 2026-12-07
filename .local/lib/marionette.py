@@ -7,7 +7,8 @@
 The profile is a new one under ~/.cache/<tool>/, removed on exit, and only the Firefox this
 started is stopped, by its process group. Never point this at the live Firefox profile: it holds
 logins, and the remote flag lets anything on the machine control the browser.
-Used by agent-web-shot and binks-demo check.
+Used by agent-web-shot and binks-demo check. The browser is firefox_bin's: FIREFOX_BIN, else the
+`firefox` or `firefox-esr` on PATH.
 """
 import contextlib
 import json
@@ -64,6 +65,21 @@ class Marionette:
         return r[3]
 
 
+def firefox_bin(tool):
+    """The Firefox to start: FIREFOX_BIN, else `firefox` or `firefox-esr` (Debian's only Firefox) on PATH.
+    Each comes with the fleet module (packages.conf PACKAGES_FLEET_*), so any fleet node has one."""
+    if os.environ.get("FIREFOX_BIN"):
+        exe = shutil.which(os.environ["FIREFOX_BIN"])
+        if not exe:
+            raise SystemExit(f"{tool}: FIREFOX_BIN={os.environ['FIREFOX_BIN']} is not an executable")
+        return exe
+    exe = shutil.which("firefox") or shutil.which("firefox-esr")
+    if not exe:
+        raise SystemExit(f"{tool}: no firefox or firefox-esr on PATH: install the fleet module (fleet-node install)"
+                         " or set FIREFOX_BIN")
+    return exe
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -73,6 +89,7 @@ def free_port():
 @contextlib.contextmanager
 def scratch_firefox(tool, width=1400, height=900, prefs=None, script_timeout_ms=20000):
     """A Marionette session on a new headless Firefox with a scratch profile (m.profile); both go on exit."""
+    exe = firefox_bin(tool)
     root = os.path.expanduser(f"~/.cache/{tool}")
     os.makedirs(root, exist_ok=True)
     prof = tempfile.mkdtemp(prefix="profile-", dir=root)
@@ -92,7 +109,7 @@ def scratch_firefox(tool, width=1400, height=900, prefs=None, script_timeout_ms=
             for k, v in {**base, **(prefs or {})}.items():
                 f.write(f'user_pref("{k}", {json.dumps(v)});\n')
         with open(f"{prof}/firefox.log", "w") as log:
-            ff = subprocess.Popen(["firefox", "--headless", "--no-remote", "--marionette", "--profile", prof],
+            ff = subprocess.Popen([exe, "--headless", "--no-remote", "--marionette", "--profile", prof],
                                   stdout=log, stderr=log, start_new_session=True)
         # A guard on one reply, past the longest script a caller lets a page run.
         m = Marionette(port, tool, script_timeout_ms / 1000 + 30, proc=ff)

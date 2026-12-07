@@ -322,7 +322,7 @@ gateway_launch() {
     { [ "$(harness_launcher "$harness")" = opencode ] && [ -n "$(jq -r --arg h "$harness" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
       { [ "$(harness_launcher "$harness")" = agy ] && sandbox_masks_home "$(harness_sandbox "$harness")"; } ||
       { say "start: $harness has a projects allowlist, so it must be an opencode harness with a config_dir, or an agy one whose lane sandbox masks ~/, or its run would load the private rules"; return 2; }
-    in_repo_dir "$cwd" "$(repo_dir "$proj")" ||
+    in_repo_dir "$cwd" "$(project_repo_path "$proj")" ||
       { say "start: $harness runs only in $proj's own repo, not $cwd"; return 2; }
     [ -n "$(harness_sandbox "$harness")" ] ||
       { say "start: $harness has a projects allowlist, so it must name a lane sandbox (sandbox:), or its shell could read the private paths and the pane env"; return 2; }
