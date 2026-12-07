@@ -31,106 +31,39 @@ const refreshAgents = coalesce(async () => {
   }
 });
 
-// Approve a session's open plan dialog (session action approve-plan) from a Waiting card or a
-// Queue row: the first click arms an in-place confirm, the second sends it.
-st.approving = null;
+// Approve a session's open plan dialog from a Waiting card or a Queue row: the action table's
+// approve-plan on the shared action bar, which asks once. The bar is keyed by the session, so every
+// surface that draws it (Home, the pinned card, a Queue item) shows the same confirm, run and result.
 function approveButtons(a) {
   if (!a || !(a.actions || []).includes("approve-plan")) return "";
-  const t = esc(a.target), err = st.approveErr[a.target] ? errPanel(st.approveErr[a.target], { tag: "span" }) : "";
-  // A sent approval draws busy on every surface (Home, the pinned card, a Queue item) until the
-  // session list says the dialog is gone, so a slow approve never reads as a dead click.
-  if (askst.sending[`ses:${a.target}`]) return `<button class="btn sm primary" disabled><span class="spin"></span>Approving...</button>`;
-  return err + (st.approving === a.target
-    ? `<button class="btn sm primary" data-approve-go="${t}">Yes, approve the plan</button><button class="btn sm" data-approve-no>Cancel</button>`
-    : `<button class="btn sm primary" data-approve="${t}">Approve plan</button>`);
+  return actBar(`approve:${a.target}`, ["approve-plan"], { target: a.target }, refreshAgents);
 }
-function rerenderApprove() {
-  sst.render();
-  if (st.tab === "home") renderHome();
-  if (st.tab === "flow") qst.render();
-}
-document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-approve],[data-approve-go],[data-approve-no]");
-  if (!b) return;
-  e.stopPropagation();
-  if (b.dataset.approve) { st.approving = b.dataset.approve; rerenderApprove(); return; }
-  const t = b.dataset.approveGo;
-  st.approving = null;
-  if (!t) { rerenderApprove(); return; }
-  const key = `ses:${t}`;
-  if (askst.sending[key]) return;
-  delete st.approveErr[t];
-  askst.sending[key] = "the plan approval";
-  rerenderApprove();
-  try { await post(`/api/session/${encodeURIComponent(t)}/approve-plan`, {}); await refreshAgents(); }
-  catch (x) { st.approveErr[t] = x.message; }
-  delete askst.sending[key];
-  rerenderApprove();
-}, true);
 
-// Session actions (hub-core session_actions on the server). A button only arms a confirm
-// here in the page; the confirm's own button sends it. Parked rows offer only unpark.
-// The words and the dangers come from the server (hub-core session_actions::options): one place names each action.
-const actOpt = (n) => st.opts.actions.find((o) => o.name === n) || { name: n, label: n, describe: "", danger: false };
-const actLabel = (n) => actOpt(n).label;
-st.act = { confirm: null, busy: false, msg: "", err: false };
-// Why the last Approve plan failed, by session target, shown beside its button.
-st.approveErr = {};
-st.opts = { actions: [], accounts: [] };
-api("/api/session-options").then((o) => { st.opts = o; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
+// The accounts a move can pick (hub-core session_actions::options).
+st.accounts = [];
+api("/api/session-options").then((o) => { st.accounts = o.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
 
 // A fold opened on a phone stays open across redraws. Only then: a wide screen has them all open.
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.pfold") && isPhone()) PFOLD[e.target.dataset.pf] = e.target.open; }, true);
 if (typeof matchMedia === "function") matchMedia(PHONE_WIDTH).addEventListener("change", pfoldFit);
 
+// The open session's actions: its rows of hub-core's action table on the shared action bar
+// (actbar.js), which asks as each row's confirm says and posts /api/action/<name> with only the
+// params the row declares. The server lists the rows that apply now (a parked session offers
+// only unpark); a nudge needs the shepherd's state row, and the command says so when there is none.
+// Move is offered only when there is another account to move to. The buttons fold on a phone; an
+// armed confirm or a result is drawn outside the fold, so a redraw never folds it away, and the bar
+// draws through here (opts.draw) so a press or the rows' first read redraws the whole part.
 function renderActs() {
   const a = st.sel, box = $("acts");
   if (!a) { box.hidden = true; return; }
-  box.hidden = false;
-  const c = st.act.confirm && st.act.confirm.target === a.target ? st.act.confirm : null;
-  let html = "";
-  if (c) {
-    const others = st.opts.accounts.filter((n) => n !== a.account);
-    const pick = c.action === "move"
-      ? `<select id="act-acct">${others.map((n) => `<option>${esc(n)}</option>`).join("")}</select>` : "";
-    const danger = actOpt(c.action).danger ? " danger" : "";
-    html += `<span class="q">${esc(actLabel(c.action))}? This will ${esc(actOpt(c.action).describe)}.${a.attached ? " You are attached to it." : ""} (${esc(a.target)})</span>${pick}`
-      + (c.action === "approve-plan" && a.question && a.question.kind === "plan"
-        ? `<div class="planpeek md">${md(a.question.text.split("\n").filter((l) => l.trim()).slice(0, 6).join("\n"))}</div>` : "")
-      + `<button class="btn primary${danger}" data-go ${st.act.busy || (c.action === "move" && !others.length) ? "disabled" : ""}>Yes, ${esc(actLabel(c.action).toLowerCase())}</button>`
-      + `<button class="btn" data-no ${st.act.busy ? "disabled" : ""}>Cancel</button>`;
-  } else {
-    const btns = (a.actions || []).map((n) => `<button class="btn${actOpt(n).danger ? " danger" : ""}" data-act="${esc(n)}" ${st.act.busy ? "disabled" : ""}>${esc(actLabel(n))}</button>`).join("");
-    // A nudge needs the shepherd's state row for the session; the command says so when there is none.
-    const say = a.parked ? "" : actBar(`say:${a.target}`, ["shepherd-say"], { target: a.target }, refreshAgents);
-    if (btns || say) html += pfold("acts", "Actions", `<div class="actrow">${btns} ${say}</div>`);
-  }
-  if (st.act.msg) html += (st.act.err ? errPanel(st.act.msg, { cls: "msg" }) : `<div class="msg">${esc(st.act.msg)}</div>`);
-  abKeep(() => { box.innerHTML = html; });
+  const key = `session:${a.target}`, others = st.accounts.filter((n) => n !== a.account);
+  const names = (a.actions || []).filter((n) => n !== "move" || others.length).concat(a.parked ? [] : ["shepherd-say"]);
+  const bar = actBar(key, names, { target: a.target }, refreshAgents, { pick: { account: others }, draw: renderActs });
+  const shown = abInner(key) !== "", row = `<div class="actrow">${bar}</div>`;
+  box.hidden = !shown;
+  abKeep(() => { box.innerHTML = !shown ? "" : AB.armed[key] || AB.msg[key] ? row : pfold("acts", "Actions", row); });
 }
-
-$("acts").addEventListener("click", async (e) => {
-  const a = st.sel;
-  if (!a || st.act.busy) return;
-  const b = e.target.closest("button");
-  if (!b) return;
-  if (b.dataset.act) { st.act.confirm = { action: b.dataset.act, target: a.target }; st.act.msg = ""; renderActs(); return; }
-  if (b.dataset.no !== undefined) { st.act.confirm = null; renderActs(); return; }
-  if (b.dataset.go === undefined || !st.act.confirm) return;
-  const { action, target } = st.act.confirm;
-  const account = action === "move" && $("act-acct") ? $("act-acct").value : "";
-  st.act = { confirm: null, busy: true, msg: `${actLabel(action)}: running... (${target})`, err: false };
-  renderActs();
-  try {
-    const r = await post(`/api/session/${encodeURIComponent(target)}/${encodeURIComponent(action)}`, { account });
-    st.act.msg = `${actLabel(action)}: done (${target})${r && r.output ? "\n" + r.output : ""}`;
-  } catch (err) {
-    st.act.msg = `${actLabel(action)} failed (${target}). ${err.message}`; st.act.err = true;
-  }
-  st.act.busy = false;
-  refreshAgents();
-  renderActs();
-});
 
 function renderHead() {
   $("v-seg").hidden = $("d-dot").hidden = false;
@@ -162,7 +95,6 @@ $("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".kb-
 $("ask-pin").addEventListener("keydown", (e) => answerOnEnter(e));
 
 function select(a) {
-  if (!st.sel || st.sel.target !== a.target) st.act = { confirm: null, busy: st.act.busy, msg: "", err: false };
   if (st.sel) markSeen(st.sel.session);
   st.sel = a; st.start = null; st.end = null;
   markSeen(a.session);
@@ -340,7 +272,9 @@ const MOVED = {
   "costs/models/sections": ["costs", "sections"],
   "costs/models": ["costs", "tokens"],
   "costs/pace": ["settings", "settings"],
-  "settings/settings-intake": ["settings", "set-intake"],
+  "settings/settings-intake": ["flow", "gates"],
+  "settings/set-intake": ["flow", "gates"],
+  "settings/intake": ["flow", "gates"],
   "settings/settings-projects": ["settings", "set-projects"],
   "settings/settings-apps": ["releases", "flags"],
   "home/running": ["flow", "state", "s=running"],
@@ -361,7 +295,7 @@ const MOVED = {
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["intake","Intake",["set-intake"]],["projects","Projects",["set-projects"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["projects","Projects",["set-projects"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-queued","p-sprint-past"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];

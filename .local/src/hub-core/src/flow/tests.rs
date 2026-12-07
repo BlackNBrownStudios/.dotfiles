@@ -466,7 +466,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
         l.facts,
         [
             "stopped 2h36m, limit 6h00m",
-            "Passes, 24h: 3 blocked (stopped at its budget), 1 worked",
+            "Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked",
         ]
     );
     assert_eq!(
@@ -482,7 +482,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
     assert_eq!((l.state, l.stop.as_deref()), (LinkState::On, None));
     assert_eq!(
         l.facts,
-        ["Passes, 24h: 3 blocked (stopped at its budget), 1 worked"]
+        ["Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked"]
     );
 }
 
@@ -1192,4 +1192,125 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     let mut reg = registry_json();
     reg["moves"] = reg["arrows"].take();
     assert_eq!(home_problems(&reg), vec!["arrows is no list of steps"]);
+}
+
+/// A rail whose dispatch stage carries `gates` and whose intake stage carries `cap` (P4, plan
+/// i-want-the-cleaneast-flickering-wave), and the facts it draws on `key`'s link.
+fn gate_cap_facts(
+    gates: Option<Vec<crate::pipeline::GateWait>>,
+    cap: Option<crate::pipeline::CapToday>,
+    key: &str,
+) -> Vec<String> {
+    let mut p = pipe(0.5);
+    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    d.gates = gates;
+    let mut i = p.stages[0].clone();
+    i.step = "intake".into();
+    i.cap_today = cap;
+    p.stages.push(i);
+    link_at(&build(Some(&queue()), Some(p), &stages()), key)
+        .facts
+        .clone()
+}
+
+/// P4: the dispatch link says what each gate holds now and how long its ended waits took.
+#[test]
+fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
+    use crate::pipeline::GateWait;
+    let gate = |gate: &str, held, oldest, ended, p50, p90| GateWait {
+        gate: gate.into(),
+        held,
+        oldest_min: oldest,
+        ended_24h: ended,
+        wait_p50_min: p50,
+        wait_p90_min: p90,
+    };
+    let facts = gate_cap_facts(
+        Some(vec![
+            gate("judge", 2, Some(180.0), 0, None, None),
+            gate("load", 1, Some(20.0), 3, Some(12.0), Some(65.0)),
+            gate("hold", 0, None, 5, Some(30.0), Some(40.0)),
+        ]),
+        None,
+        "dispatch",
+    );
+    let has = |f: &str| facts.iter().any(|x| x == f);
+    assert!(
+        has("Held at gates now: judge 2 (oldest 3h00m), load 1 (oldest 20m)"),
+        "{facts:?}"
+    );
+    assert!(
+        has("Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"),
+        "{facts:?}"
+    );
+    // An unread log says so; NEGATIVE CONTROL: an empty gate list says nothing.
+    let facts = gate_cap_facts(None, None, "dispatch");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Gate waits: not read (the chain event log)"),
+        "{facts:?}"
+    );
+    {
+        let facts = gate_cap_facts(Some(vec![]), None, "dispatch");
+        assert!(
+            !facts
+                .iter()
+                .any(|f| f.starts_with("Held at gates") || f.starts_with("Gate waits")),
+            "{facts:?}"
+        );
+    }
+}
+
+/// P4: the intake link carries today's cap counts, which Settings used to show.
+#[test]
+fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
+    use crate::pipeline::{CapRow, CapToday};
+    let row = |project: &str, admitted, refused| CapRow {
+        project: project.into(),
+        admitted,
+        refused,
+    };
+    let cap = CapToday {
+        date: local_day(0),
+        admitted: 11,
+        refused: 4,
+        rows: vec![row("apo", 1, 3), row("game", 10, 1)],
+    };
+    let stale = CapToday {
+        date: "1969-01-01".into(),
+        ..cap.clone()
+    };
+    let facts = gate_cap_facts(None, Some(cap), "intake");
+    let has = |f: &str| facts.iter().any(|x| x == f);
+    assert!(has("Cap today: 11 admitted, 4 refused"), "{facts:?}");
+    assert!(
+        has("By board, admitted/refused: apo 1/3, game 10/1"),
+        "{facts:?}"
+    );
+    // A snapshot from another day names it, and an unread count says so.
+    let facts = gate_cap_facts(None, Some(stale), "intake");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Cap on 1969-01-01: 11 admitted, 4 refused"),
+        "{facts:?}"
+    );
+    let facts = gate_cap_facts(None, None, "intake");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Cap today: not read (notes ingest cap)"),
+        "{facts:?}"
+    );
+    // NEGATIVE CONTROL: a day with no row says nothing.
+    {
+        let facts = gate_cap_facts(None, Some(CapToday::default()), "intake");
+        assert!(
+            !facts
+                .iter()
+                .any(|f| f.starts_with("Cap today") || f.starts_with("By board")),
+            "{facts:?}"
+        );
+    }
 }

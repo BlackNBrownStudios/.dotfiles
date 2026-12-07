@@ -145,6 +145,42 @@ promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # (merged -> done), which the registry folds into the land stage.
 settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
+# skip_event <project> <text> --id <row> | --item <slug> <gate id> [judge_call] -> the row or item waits on <gate id>,
+# one `skipped` event with the why "gate=<id>[ judge_call=<hex>]". Its callers write it on a change of gate only:
+# row_skips for rows, item_skip for items. An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
+skip_event() {
+  local gate=$5 call=${6:-}
+  awk -F'\t' -v g="$gate" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" 2>/dev/null ||
+    { say "skipped: gate $gate is not in $DISPATCH_GATES, no event for $4"; return 1; }
+  dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
+}
+
+# item_skip <item json> <gate id> -- the queued item waits on <gate id>: a skipped event when that is not the gate its
+# last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
+# The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
+item_skip() {
+  [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
+  local slug; slug=$(jq -r '.slug // ""' <<<"$1")
+  [ -n "$slug" ] || return 0
+  [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
+  skip_event "$(jq -r '.project // ""' <<<"$1")" "$(item_headline "$1")" --item "$slug" "$2" || return 0
+  item_skips_put "$slug" "$2"
+}
+# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
+full_skip() {
+  local q=${1:-${NEXT_QUEUED-$(next_items --points)}}
+  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$([ "$2" -gt 0 ] && echo units || echo pace)"
+}
+# item_skip_clear <slug> -- the item started: a later hold is a new gate.
+item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
+# item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
+# its item ended, or it still waits on that gate and writes the event again.
+item_skips_put() {
+  mkdir -p "${ITEM_SKIPS%/*}" || return 0
+  { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
+    [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$$" && mv -f "$ITEM_SKIPS.$$" "$ITEM_SKIPS"
+}
+
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
@@ -509,7 +545,7 @@ main() {
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).

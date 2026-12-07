@@ -15,15 +15,31 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::display::Shown;
 
-/// One site: a host's worth of tabs. `id` is a `layout::SITES` id.
+/// One site: a `layout::SITES` id and the host that serves it. Its title and its place come from
+/// `layout::SITES`, the one home of both; a `title` or `order` key in the file is ignored.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Site {
     pub id: String,
-    #[serde(deserialize_with = "crate::display::read::name")]
-    pub title: Shown,
     pub host: String,
-    #[serde(default)]
-    pub order: u32,
+}
+
+impl Site {
+    /// Its `layout::SITES` title: the sidebar heading and the site switcher's name for it.
+    pub fn title(&self) -> &'static str {
+        crate::layout::site(&self.id)
+            .expect("List::parse admits only layout::SITES ids")
+            .title
+    }
+
+    /// The name a page on it goes by: the brand on the front site (`layout::SITES` first), its
+    /// title on any other.
+    pub fn name(&self) -> &'static str {
+        if self.id == crate::layout::SITES[0].id {
+            crate::layout::BRAND
+        } else {
+            self.title()
+        }
+    }
 }
 
 /// One heading of the Directory, in `order`. `site` is the site that owns it.
@@ -49,7 +65,7 @@ pub struct Host {
     pub section: String,
 }
 
-/// The list as read: the sites in `order`, the sections in `order` (one per id), the hosts as
+/// The list as read: the sites in `layout::SITES` order, the sections in `order` (one per id), the hosts as
 /// listed. Sections and hosts read entry by entry ([`each`]): one that does not read is None, so a
 /// bad Directory entry never refuses the list the Host allowlist comes from.
 #[derive(Deserialize, Clone, Debug)]
@@ -88,12 +104,14 @@ pub struct DirHost {
     pub url: String,
 }
 
-/// The Directory: its sections, and the names of hosts left out because their URL is not one a
-/// browser should open (anything but `http://` or `https://`), so a bad entry is said, not hidden.
+/// The Directory: its sections, the names of hosts left out because their URL is not one a
+/// browser should open (anything but `http://` or `https://`), and the titles of `layout::SITES`
+/// sites the list gives no host, so a bad or missing entry is said, not hidden.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
     pub sections: Vec<DirSection>,
     pub skipped: Vec<String>,
+    pub unlisted: Vec<String>,
 }
 
 /// The heading of hosts whose section the list does not name.
@@ -147,7 +165,8 @@ impl List {
                 return Err(format!("host {} names two sites", s.host));
             }
         }
-        doc.sites.sort_by_key(|s| s.order);
+        doc.sites
+            .sort_by_key(|s| crate::layout::SITES.iter().position(|l| l.id == s.id));
         let mut ids = HashSet::new();
         doc.sections
             .retain(|s| s.as_ref().is_some_and(|s| ids.insert(s.id.clone())));
@@ -156,12 +175,25 @@ impl List {
         Ok(doc)
     }
 
+    /// The title of each `layout::SITES` site the list gives no host, in `SITES` order: a site
+    /// whose tabs no host serves.
+    pub fn unlisted(&self) -> Vec<String> {
+        crate::layout::SITES
+            .iter()
+            .filter(|l| !self.sites.iter().any(|s| s.id == l.id))
+            .map(|l| l.title.to_string())
+            .collect()
+    }
+
     /// Every host a person can open (no `api` host), under its section in section order, each
     /// section's hosts in the list's order, named by `name` or else its host. A host whose section
     /// the list does not name goes under a last "Other" heading; a section with no host is left
     /// out. A host with no URL to open, or an entry that does not read, is named in `skipped`.
     pub fn directory(&self) -> Directory {
-        let mut d = Directory::default();
+        let mut d = Directory {
+            unlisted: self.unlisted(),
+            ..Directory::default()
+        };
         let sections = || self.sections.iter().flatten();
         let known: HashSet<&str> = sections().map(|s| s.id.as_str()).collect();
         // Each shown host under its section's id, None for one the list does not name.
@@ -247,10 +279,10 @@ pub fn read_copy() -> Result<List, String> {
 #[cfg(any(test, feature = "fixtures"))]
 pub const TEST_LIST: &str = r#"{
   "sites": [
-    {"id": "kblab", "title": "kblab", "order": 1, "host": "kblab.example"},
-    {"id": "work", "title": "Work", "order": 2, "host": "work.example"},
-    {"id": "agents", "title": "Agents", "order": 3, "host": "agents.example"},
-    {"id": "ops", "title": "Ops", "order": 4, "host": "ops.example"}
+    {"id": "kblab", "host": "kblab.example"},
+    {"id": "ops", "host": "ops.example"},
+    {"id": "agents", "host": "agents.example"},
+    {"id": "work", "host": "work.example"}
   ],
   "sections": [
     {"id": "ops", "title": "Ops", "order": 3, "site": "ops"},
@@ -347,10 +379,41 @@ mod tests {
     }
 
     #[test]
+    fn a_sites_title_and_place_are_hub_cores_and_the_lists_own_are_ignored() {
+        // TEST_LIST names ops before agents and work; the order is `layout::SITES`.
+        let l = List::parse(TEST_LIST).unwrap();
+        let ids: Vec<&str> = l.sites.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["kblab", "work", "agents", "ops"]);
+        let old = r#"{"sites": [{"id": "ops", "title": "Elsewhere", "order": 1, "host": "ops.example"},
+            {"id": "kblab", "title": "kblab", "order": 9, "host": "kblab.example"}]}"#;
+        let l = List::parse(old).unwrap();
+        let names: Vec<(&str, &str)> = l.sites.iter().map(|s| (s.title(), s.name())).collect();
+        assert_eq!(names, [("Overview", "kblab"), ("Ops", "Ops")]);
+    }
+
+    #[test]
+    fn a_hub_core_site_with_no_host_is_named_in_the_directory() {
+        assert!(List::parse(TEST_LIST)
+            .unwrap()
+            .directory()
+            .unlisted
+            .is_empty());
+        let l = List::parse(r#"{"sites": [{"id": "ops", "host": "ops.example"}]}"#).unwrap();
+        assert_eq!(l.directory().unlisted, ["Overview", "Work", "Agents"]);
+    }
+
+    #[test]
     fn a_list_with_no_sections_or_hosts_still_reads() {
-        let l = List::parse(r#"{"sites": [{"id": "ops", "title": "Ops", "host": "ops.example"}]}"#)
-            .unwrap();
-        assert_eq!(l.directory(), Directory::default());
+        let l = List::parse(r#"{"sites": [{"id": "ops", "host": "ops.example"}]}"#).unwrap();
+        let d = l.directory();
+        let unlisted = ["Overview", "Work", "Agents"].map(String::from).to_vec();
+        assert_eq!(
+            d,
+            Directory {
+                unlisted,
+                ..Directory::default()
+            }
+        );
     }
 
     #[test]

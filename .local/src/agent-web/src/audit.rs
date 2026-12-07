@@ -92,13 +92,6 @@ pub const ROUTES: &[Route] = &[
     own("POST", "/api/send", sent),
     route(
         "POST",
-        "/api/session/{target}/{action}",
-        |f| format!("session.{}", audit::past(s(f, "action"))),
-        &["target"],
-        &["account"],
-    ),
-    route(
-        "POST",
         "/api/action/{name}",
         |f| {
             action_table::find(s(f, "name")).map_or_else(
@@ -477,9 +470,11 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs, queue.rs) is merged into it.
+        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs, queue.rs) and the
+        // sign-in routes (signin.rs) are merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
+            include_str!("signin.rs"),
             include_str!("settings.rs"),
             include_str!("action.rs"),
             include_str!("outbox.rs"),
@@ -528,8 +523,8 @@ mod tests {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/session/hub:agent-4/approve-plan",
-            br#"{"account":""}"#,
+            "/api/action/approve-plan",
+            br#"{"target":"hub:agent-4"}"#,
         );
         assert_eq!(
             (e.action.as_str(), e.target.as_str(), &e.to),
@@ -592,12 +587,12 @@ mod tests {
     }
 
     #[test]
-    fn an_encoded_target_reads_as_the_handler_reads_it() {
+    fn an_encoded_name_reads_as_the_handler_reads_it() {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/session/hub%3Aagent-4/park",
-            b"{}",
+            "/api/action/p%61rk",
+            br#"{"target":"hub:agent-4","confirm":true}"#,
         );
         assert_eq!(
             (e.action.as_str(), e.target.as_str()),
