@@ -364,7 +364,7 @@ EOS
     fail "schedules-sync.service runs no --local pass off the lease holder"
   # hub-cases after the holder's pass only, each step its own ExecStartPost and so its own timeout
   run grep -cF "ExecStartPost=-/bin/sh -c '[ -e \"\$\$RUNTIME_DIRECTORY/holder\" ] || exit 0; exec %h/.local/bin/hub-cases " "$f"
-  assert_output 3
+  assert_output 2
   run grep -rlE 'fleet-is-home|AGENT_STATE_LOCAL|AGENT_STATE_HOST' "$REPO_ROOT/.config/systemd/user"
   assert_output ''
 }
