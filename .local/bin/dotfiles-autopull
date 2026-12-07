@@ -39,6 +39,8 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/crate-links.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
 # The stowed checkouts, whatever $DOTFILES and $DOTFILES_PRIVATE say: those point a script at a
 # worktree, and a session that set one and landed ran skill-deploy against its worktree, every skill
 # link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.
@@ -171,24 +173,18 @@ restart_stale() {
 }
 
 # rust_targets -> the built binary path of each Rust tool, once: a link in ~/.local/bin into
-# <public checkout>/.local/src/<crate>/target/release/<bin> (build_local_rust_tools writes them), and a
-# link the checkout tracks in its own .local/bin to ../src/<crate>/target/release/<bin> (agent-queue,
-# the fleet crate's front), which stow serves and which dangles until its crate is built.
+# <public checkout>/.local/src/<crate>/target/release/<bin> (build_local_rust_tools writes them), and
+# each of the checkout's crate_links (agent-queue), which dangles until its crate is built.
 rust_targets() {
   local link target
-  declare -A seen=()
-  for link in "$BIN_DIR"/* "${REPOS[0]}"/.local/bin/*; do
-    [ -L "$link" ] || continue
-    target=$(readlink "$link")
-    case $target in
-      "${REPOS[0]}"/.local/src/*/target/release/*) ;;
-      ../src/*/target/release/*) [ "${link%/*}" = "${REPOS[0]}/.local/bin" ] || continue; target="${REPOS[0]}/.local/${target#../}" ;;
-      *) continue ;;
-    esac
-    [ -z "${seen[$target]:-}" ] || continue
-    seen["$target"]=1
-    printf '%s\n' "$target"
-  done
+  {
+    for link in "$BIN_DIR"/*; do
+      [ -L "$link" ] || continue
+      target=$(readlink "$link")
+      case $target in "${REPOS[0]}"/.local/src/*/target/release/*) printf '%s\n' "$target" ;; esac
+    done
+    crate_links "${REPOS[0]}" | cut -f2
+  } | awk '!seen[$0]++'
 }
 
 # attach_rust -> one line per tool it rebuilt or could not build, and per unit it restarted, for each

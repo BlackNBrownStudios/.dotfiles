@@ -13,6 +13,7 @@ setup() {
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
   mkdir -p "$HOME" "$FIX/tests/unit" "$FIX/bin"
   cp "$SRC/fail-before.sh" "$SRC/fail-before.patterns" "$FIX/tests/"
+  mkdir -p "$FIX/.local/lib" && cp "$SRC/../.local/lib/crate-links.sh" "$FIX/.local/lib/"
   # The real bats, git-ignored as in the repo, so the script runs real TAP.
   ln -s "$(cd "$SRC/vendor" && pwd)" "$FIX/tests/vendor"
   printf 'tests/vendor\n' >"$FIX/.gitignore"

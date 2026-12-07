@@ -430,24 +430,21 @@ build_local_rust_tools() {
         fi
     done < <(local_rust_tools)
 
-    # A link the checkout tracks into a crate's build (.local/bin/agent-queue -> the fleet crate's
-    # target/release) is stow's to place, so it gets no ln here, only the build it dangles without.
-    local link target
-    for link in "$HOME/.dotfiles/.local/bin/"*; do
-        [[ -L "$link" ]] || continue
-        target=$(readlink "$link")
-        [[ $target == ../src/*/target/release/* ]] || continue
-        name="${target##*/}"
+    # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
+    # it gets no ln here, only the build it dangles without.
+    # shellcheck source=../../lib/crate-links.sh
+    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
+    local bin
+    while IFS=$'\t' read -r name bin; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="$HOME/.dotfiles/.local/${target#../}"
-        src="${src%/target/release/*}"
+        src="${bin%/target/release/*}"
         log_info "Building $name (cargo build --release)..."
         if ( cd "$src" && cargo build --release ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."
         fi
-    done
+    done < <(crate_links "$HOME/.dotfiles")
 }
 
 # --- fleet: what an agent session runs (fleet-node install) -----------------

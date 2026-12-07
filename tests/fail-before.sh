@@ -86,13 +86,13 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # a fresh worktree, and this image has no toolchain, so the base borrows this checkout's build too. It is
 # sound while the front only execs the base's own bash entry; a phase that ports a verb natively builds
 # the base's binary here instead, or the base would run this change's port.
-for l in "$tree/base/.local/bin/"*; do
-  [ -L "$l" ] && [ ! -e "$l" ] || continue
-  t=$(readlink "$l")
-  case $t in ../src/*/target/release/*) t=${t#../} ;; *) continue ;; esac
-  [ -f "$ROOT/.local/$t" ] || continue
-  mkdir -p "$tree/base/.local/${t%/*}" && cp -p "$ROOT/.local/$t" "$tree/base/.local/$t"
-done
+# shellcheck source=../.local/lib/crate-links.sh
+. "$ROOT/.local/lib/crate-links.sh"
+while IFS=$'\t' read -r _ t; do
+  t=${t#"$tree/base/"}
+  [ ! -e "$tree/base/$t" ] && [ -f "$ROOT/$t" ] || continue
+  mkdir -p "$tree/base/${t%/*}" && cp -p "$ROOT/$t" "$tree/base/$t"
+done < <(crate_links "$tree/base")
 
 total=0 real=0
 while read -r f; do
