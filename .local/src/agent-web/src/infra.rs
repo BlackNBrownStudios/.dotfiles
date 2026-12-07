@@ -24,7 +24,8 @@ const CACHE_SECS: u64 = 30;
 
 /// The tables on the tab and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`,
 /// `mdir` for Machines); infra.js `INFRA_TABLES` names the same. Jobs keeps the plain keys.
-pub const TABLES: [(&str, &str); 4] = [
+pub const TABLES: [(&str, &str); 5] = [
+    ("space", "sp"),
     ("machines", "m"),
     ("pools", "p"),
     ("runners", "r"),
@@ -96,6 +97,22 @@ fn shown<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str) -> Value {
     json!({ "rows": rows, "table": table })
 }
 
+/// Space's table under its view, each column worded by what heads it (`Space::labels`: a class over
+/// its slot) and a slot no class fills left out, so the phone's sort menu says `sort: ci`, never
+/// `sort: c1`.
+fn space_table(infra: &Infra, q: &ViewQuery, pre: &str) -> Value {
+    let mut t = shown(&infra.space.rows(), q, pre);
+    let labels = &infra.space.labels;
+    if let Some(cols) = t["table"]["columns"].as_array_mut() {
+        cols.retain(|c| c["key"].as_str().is_some_and(|k| labels.contains_key(k)));
+        for c in cols.iter_mut() {
+            let label = c["key"].as_str().and_then(|k| labels.get(k)).copied();
+            c["label"] = json!(label);
+        }
+    }
+    t
+}
+
 /// The answer as JSON less the CI lists, which ride only in `tables`: once per cache fill.
 fn with_base(infra: Infra) -> (Infra, Map<String, Value>) {
     let mut base = match serde_json::to_value(&infra) {
@@ -133,6 +150,7 @@ pub fn render(
     let mut tables = Map::new();
     for (name, pre) in TABLES {
         let t = match name {
+            "space" => space_table(infra, q, pre),
             "machines" => shown(&infra.machines, q, pre),
             "pools" => shown(&infra.pools, q, pre),
             "runners" => shown(&infra.ci.rows, q, pre),
@@ -436,6 +454,15 @@ mod tests {
         assert_eq!(m["rows"][0]["where"], "cloud");
         assert_eq!(out["tables"]["pools"]["table"]["state"], "waiting");
         assert_eq!(out["tables"]["runners"]["table"]["state"], "");
+        assert_eq!(out["tables"]["space"]["table"]["state"], "");
+        assert!(
+            out["tables"]["space"]["table"]["columns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["key"] != "c1"),
+            "no class fills a slot here, so none is sent"
+        );
         for (name, _) in TABLES {
             assert!(out["tables"][name]["table"].is_object(), "{name}");
         }
