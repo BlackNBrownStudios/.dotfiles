@@ -566,7 +566,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
      (phone/render.mjs cardsCheck); a part alone wider than the card ellipsizes its label, never its value. */
   .kparts { font-size: var(--fs-sm); gap: 4px 10px; max-height: calc(1lh + 2px); overflow: hidden; }
   .kparts .kp:nth-child(n+3) { display: none; }
-  .kl:not(:last-child) { display: none; }  /* the last list is the verdict (Queue: Flow); the compact card keeps its first row */
+  .kl:not(:last-of-type) { display: none; }  /* the last list is the verdict (Queue: Flow); the compact card keeps its first row. Of type, since a capped card's .kmore link follows the lists */
   .kfh, .kf, .kmore { display: none; }
   .kfh + .kf { display: flex; }
   .kcard > .cline { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

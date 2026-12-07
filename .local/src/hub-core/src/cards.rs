@@ -121,7 +121,8 @@ impl Card {
     /// last list is the card's verdict (Queue's Flow); each kept row stays in its own list and
     /// place, a list left with none is dropped, and `more` counts what was left off. Every reader
     /// that looks a part up by its label or wants every row (the widget, the phone, the waybar
-    /// chips) takes the whole card, so this is applied only where a grid is drawn.
+    /// chips) takes the whole card, so this is applied only where a grid is drawn: Home, the
+    /// Overview and the site roots, each card's tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
         let rank = |l: Level| match l {
