@@ -391,7 +391,7 @@ pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
     }
 }
 
-fn phone_table<R: Row>() -> PhoneTable {
+pub(crate) fn phone_table<R: Row>() -> PhoneTable {
     PhoneTable {
         columns: R::COLUMNS,
         lead: R::LEAD,
@@ -436,14 +436,6 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::stack::Hook>(),
         phone_table::<crate::stack::Rule>(),
         phone_table::<crate::releases::App>(),
-        phone_table::<crate::releases::Release>(),
-        phone_table::<crate::release_graph::Shipment>(),
-        phone_table::<crate::releases::AppBuild>(),
-        phone_table::<crate::release_lists::Flag<'static>>(),
-        phone_table::<crate::release_page::Cut>(),
-        phone_table::<crate::version_page::Row>(),
-        phone_table::<crate::version_page::AppRelease>(),
-        phone_table::<crate::app_status::Incident>(),
         phone_table::<crate::builds::Run>(),
         phone_table::<crate::pipelines::Pipeline>(),
         phone_table::<crate::junit::Suite>(),
@@ -460,7 +452,10 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
     ];
-    rows.into_iter().chain(cuts).collect()
+    rows.into_iter()
+        .chain(crate::release_lists::phone_tables())
+        .chain(cuts)
+        .collect()
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave

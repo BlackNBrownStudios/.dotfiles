@@ -10,8 +10,22 @@ use crate::app_status::Incident;
 use crate::release_graph::Shipment;
 use crate::release_page::Cut;
 use crate::releases::{self, AppBuild, Release};
-use crate::table::{Row, Val};
+use crate::table::{phone_table, PhoneTable, Row, Val};
 use crate::version_page::{self, AppRelease};
+
+/// The Releases lists' phone layouts; table::phone_tables lists them with every other table's.
+pub(crate) fn phone_tables() -> [PhoneTable; 8] {
+    [
+        phone_table::<Release>(),
+        phone_table::<Shipment>(),
+        phone_table::<AppBuild>(),
+        phone_table::<Flag<'static>>(),
+        phone_table::<Cut>(),
+        phone_table::<version_page::Row>(),
+        phone_table::<AppRelease>(),
+        phone_table::<Incident>(),
+    ]
+}
 
 /// One app's channel: its versions on both sides and the collector's word.
 impl Row for Release {
