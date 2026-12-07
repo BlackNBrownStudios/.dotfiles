@@ -1148,6 +1148,11 @@ OUT
     assert_success
     assert_called "ptask level --agent add --detail=item: owed-${f#auto:} --origin agent-queue -- chore(menu): owed by $f #high"
   done
+  # --why is the story row's #why/ reason, which the intake gate reads (ar-7919); with none, the add carries no --why.
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug why-1 --from auto:validate --why sot "chore(menu): with a reason"
+  assert_success
+  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #high"
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"

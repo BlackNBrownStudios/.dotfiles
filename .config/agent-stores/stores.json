@@ -12,7 +12,7 @@
     "audit": {"writers": [".local/lib/audit.sh", ".local/src/hub-core/src/audit.rs"], "holds": "the operator action audit log"},
     "backfill": {"writer": ".local/bin/credit-backfill", "holds": "per-project credit backfill TSVs"},
     "backups": {"writers": [], "holds": "one skills-migration backup made by hand"},
-    "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet-bench/lib/canary.sh", ".local/src/fleet-bench/lib/canary-harvest.sh", ".local/src/fleet-bench/lib/findings.sh", ".local/src/fleet-bench/lib/forecast.sh", ".local/src/fleet-bench/lib/chain.sh", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index"], "holds": "fleet-bench samples, scores, canary rows and doctor record"},
+    "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet-bench/lib/canary.sh", ".local/src/fleet-bench/lib/canary-harvest.sh", ".local/src/fleet-bench/lib/findings.sh", ".local/src/fleet-bench/lib/forecast.sh", ".local/src/fleet-bench/lib/chain.sh", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index", ".local/bin/agentctl-docs-cleanup"], "holds": "fleet-bench samples, scores, canary rows and doctor record, and the docs-cleanup nightly counts"},
     "boots": {"writer": ".local/bin/boot-cause", "holds": "each host's boot-cause records"},
     "checkpoint.json": {"writers": [], "holds": "a legacy last_swept stamp"},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},

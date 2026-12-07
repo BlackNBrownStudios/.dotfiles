@@ -156,10 +156,12 @@ story_overlap() {
 }
 
 file_story() {
-  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() tk=() tp
+  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() tk=() tp why_args=()
   ! interrupt_tag "${9:-}" || gates+="${gates:+ }interrupt"
   for g in $gates; do gt+=" #$g"; done
   [ -z "${5:-}" ] || want=(--want "$5")
+  # AQ_STORY_WHY (add --why): the row's #why/<slug> reason, which the intake gate reads (a runner's row with none is kept as an improvement).
+  [ -z "${AQ_STORY_WHY:-}" ] || why_args=(--why "$AQ_STORY_WHY")
   if [ -n "${5:-}" ]; then :
   elif [ -n "${AQ_ITEM_PLAN:-}" ]; then origin=(--origin plan)
   elif [ -z "$keep" ] && [ -n "${AQ_STORY_OWED:-}" ]; then origin=(--origin agent-queue); fi
@@ -212,7 +214,7 @@ file_story() {
   # `--detail=`: a brief that opens with a dash is its value. The last is exactly `item: <slug>`, which triage reads to set the item's row: when the outbox takes the row (exit 4).
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
-  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
+  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${why_args[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
   id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}; story_overlap "$out"
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
@@ -601,6 +603,7 @@ add_parse_args() {
       --epic) epic="${2:?}"; shift 2 ;;
       --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
+      --why) story_why="${2:?}"; shift 2 ;;
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; shift 2 ;;
       --running) running=1; shift ;;
@@ -811,7 +814,7 @@ add_story() {
            project="$named_project" linked_row=1
            echo "agent-queue: $slug works row $named, which its title names; it closes that row when it lands" >&2
          fi
-         [ -n "$story" ] || { story="$(AQ_OVERLAP_OUT=1 AQ_STORY_OWED="$(story_owed "$running" "$from")" file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags" "$slug")"; priority_given=''; }
+         [ -n "$story" ] || { story="$(AQ_OVERLAP_OUT=1 AQ_STORY_WHY="$story_why" AQ_STORY_OWED="$(story_owed "$running" "$from")" file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags" "$slug")"; priority_given=''; }
        fi ;;
   esac
   local l kept_lines=''
@@ -903,7 +906,7 @@ overlap_settle() {
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
+  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''

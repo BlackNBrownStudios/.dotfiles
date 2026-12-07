@@ -2,6 +2,7 @@
 # agentctl-docs-cleanup - the nightly docs cleanup pass: count the drift, then queue one session per drifted area to fix it.
 #
 #   agentctl-docs-cleanup [--dry-run]     agentctl: docs-cleanup.conf; --dry-run counts and prints the tasks, queues nothing
+#   agentctl-docs-cleanup --history [N]   each of the last N nights' counts (default 7), whichever machine ran: night, host, knowledge lint, the summary
 #
 # Deterministic: no model runs here. It writes tonight's baseline to the inbox (skill-drift over the
 # skills, skill-drift --docs over the global docs, skill-drift --dups --check over every home that
@@ -38,6 +39,19 @@ INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/docs-cleanup}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 LESSONS="${DOCS_CLEANUP_LESSONS:-$(store_dir lessons)}" || exit 2
+# Each night's counts are one line in the bench store, which the agent store syncs: the inbox below is this host's own, and the
+# fleet lease moves between machines (ar-7919: the lint count of a night on another machine could not be read here). A night run
+# twice on a host leaves two lines; a reader takes the last. --history reads it, and a dry run writes nothing.
+HISTF=docs-cleanup.jsonl
+if [ "${1:-}" = --history ]; then
+    n="${2:-7}"; [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || { echo "usage: agentctl-docs-cleanup --history [N]" >&2; exit 2; }
+    hist="$(store_dir bench)/$HISTF"
+    [ -s "$hist" ] || { echo "agentctl-docs-cleanup: no nightly counts in $hist yet" >&2; exit 1; }
+    jq -rs --arg n "$n" 'map(select(.night)) | group_by([.night, .host]) | map(last) | sort_by(.night, .host)
+        | (map(.night) | unique | .[-($n | tonumber):]) as $keep | .[] | select(.night as $d | $keep | index($d))
+        | [.night, .host, "knowledge \(.knowledge)", .summary] | @tsv' "$hist"
+    exit 0
+fi
 # Tools by path beside this script, so a worktree run counts with the worktree's copy.
 HERE="$(dirname "$(readlink -f "$0")")"
 DRIFT="$HERE/skill-drift"
@@ -125,6 +139,12 @@ dups_max="$(jq '.max' "$dir/dups.json")"
 lessons_kb="$(awk '{s += $1} END {printf "%d", s / 1024}' "$dir/lessons.tsv")"
 summary="skills $skills_n, global docs $docs_n, restated pairs $dups_n (baseline $dups_max), lessons ${lessons_kb} KB, correction chains $chains_n, knowledge $knowledge_n"
 printf '%s\n' "$summary" > "$dir/summary.txt"
+if [ "$DRY" != 1 ]; then
+    histdir="$(store_dir bench --write)" && mkdir -p "$histdir" \
+        && jq -cn --arg night "$(date -d "$stamp" +%F)" --arg host "$(uname -n)" --arg knowledge "$knowledge_n" --arg summary "$summary" \
+            '{night: $night, host: $host, knowledge: ($knowledge | tonumber), summary: $summary}' >> "$histdir/$HISTF" \
+        || fail "could not record tonight's counts in the bench store ($summary)"
+fi
 
 # Each drifted area is its own pass, so its own board row: the dispatch judge skipped the one row
 # that named every area as a bundle (ar-2163, 2026-11-18). An area is named by its baseline file, and
@@ -137,6 +157,11 @@ declare -A said=()
 [ "$chains_n" = 0 ] || said[chains]="correction chains $chains_n, lessons ${lessons_kb} KB"
 [ "$knowledge_n" = 0 ] || said[knowledge]="knowledge $knowledge_n"
 AREAS="skills docs dups chains knowledge"
+# The reason a pass's row carries for the board's intake gate (QUEUE.md "Admission"), which keeps a runner's row with no
+# #why/ as an improvement, never a row: ar-7919, the knowledge pass sat in improvements.md every night from 12-02. A
+# knowledge page that names a retired host or command as live is a second, stale copy of a fact, which is what `sot`
+# admits. The other areas name none: they stay gated, as the human set it, until someone says what their reason is.
+declare -A why=([knowledge]=sot)
 
 if [ "${#said[@]}" = 0 ]; then
     report NOOP "no drift ($summary)"
@@ -230,7 +255,7 @@ for a in $AREAS; do
     # pulled run (a dispatch caller), queued under $slug. High plus `cleanup` is where the queue orders
     # the fleet's own housekeeping (agent-queue ORDER); a row the add files keeps the priority, not the
     # tag, and an open twin row it lands on takes both, with this brief (agent-queue file_story).
-    out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup "$task" 2>&1)"
+    out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup ${why[$a]:+--why "${why[$a]}"} "$task" 2>&1)"
     rc=$?
     printf '%s\n' "$out" >&2
     case "$rc" in
