@@ -26,7 +26,7 @@ setup() {
 [ ! -x "$HOME/refresh.hook" ] || "$HOME/refresh.hook"
 jq ".generated_epoch = (now | floor) + 1" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" 2>/dev/null && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE" || rm -f "$FLEET_STATE_FILE.r"'
   export FLEET_STATE_REFRESH="$SANDBOX/bin/state-refresh"
-  stub fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT live"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
+  stub fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT (live|deployed)"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
   stub agent-hold 'case "$*" in *--expired*) printf "%s" "${STUB_EXPIRED:-}" ;; *) printf "%s" "${STUB_HOLDS:-}" ;; esac'
   # a pass's measured cost (pass_cost); unset is a session with none
   stub agent-usage '[ "$1 $3" = "session --json" ] || exit 2
