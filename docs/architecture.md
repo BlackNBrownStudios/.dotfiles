@@ -15,7 +15,7 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `.cursor/` | Cursor MCP config |
 | `.aws/` | AWS CLI config (no credentials) |
 | `.termux/` | Termux config for the phone |
-| `.fonts/` | Fonts installed into `~/.fonts` |
+| `.fonts/` | Font files kept in the repo and left out of stow; `install_fonts` puts Nerd Fonts in `~/.local/share/fonts` |
 | `.bin/` | One command kept off `.local/bin` (`sysz`) |
 | `.githooks/` | The pre-commit leak scan and its token list |
 | `.github/` | CI workflows |

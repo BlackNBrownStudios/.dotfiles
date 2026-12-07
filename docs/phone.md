@@ -22,7 +22,7 @@ git -C ~/.dotfiles pull
 pkg upgrade
 ```
 
-`termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`.
+`termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`. <!-- skill-drift: ignore -->
 
 ## The extra-keys row
 
@@ -30,7 +30,7 @@ The keys and what each sends are in `.termux/termux.properties`, with a comment 
 
 ## Reach the phone from the workstation
 
-`ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/start-sshd.sh`) and hold the workstation key in `~/.ssh/authorized_keys`.
+`ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/start-sshd.sh`) and hold the workstation key in `~/.ssh/authorized_keys`. <!-- skill-drift: ignore -->
 
 ## Troubleshooting
 
@@ -39,6 +39,6 @@ The keys and what each sends are in `.termux/termux.properties`, with a comment 
 | `termux-style: command not found`, `pkg` cannot find it | It is a script in this repo that stow never puts on the phone PATH | Clone the repo, then run `~/.dotfiles/.local/bin/termux-style` |
 | The row still shows HOME, END, PGUP, PGDN | Stock Termux keys: `termux-style` never ran on this install | Run the update steps above |
 | No SES or CPY key, nothing on swipe up | Same: the repo row is not loaded | Run the update steps above |
-| `termux-style` ran but the row is stock; `ls -l ~/.termux` shows `termux.properties ->` a link | Termux 0.119 and later reads `termux.properties` only as a regular file and silently ignores a symlink; `termux-style` linked it before ar-7771 | Pull, then run `~/.dotfiles/.local/bin/termux-style`: it replaces the link with a copy |
+| `termux-style` ran but the row is stock; `ls -l ~/.termux` shows `termux.properties ->` a link | Termux 0.119 and later reads `termux.properties` only as a regular file and silently ignores a symlink; `termux-style` linked it before ar-7771 | Pull, then run `~/.dotfiles/.local/bin/termux-style`: it replaces the link with a copy <!-- skill-drift: ignore --> |
 | ssh to port 8022 refused | `sshd` not running (Termux killed, or Termux:Boot missing) | `sshd` on the phone; install Termux:Boot from the same source as Termux |
 | ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |

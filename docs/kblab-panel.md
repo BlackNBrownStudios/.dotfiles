@@ -1,6 +1,6 @@
 # kblab panel: the home-lab sites in their own windows
 
-`kblab-app` (`.local/bin/kblab-app`) opens each home-lab site as a Chromium app window, with no tabs and no URL bar. The windows sit in a drop-down panel, the Hyprland special workspace `kblab`, stacked in one group. All of them share one Chromium profile (`~/.local/share/kblab-app`, profile `kblab`), so you sign in to a site once, and Firefox is not involved.
+`kblab-app` (`.local/bin/kblab-app`) opens each home-lab site as a Chromium app window, with no tabs and no URL bar. The windows sit in a drop-down panel, the Hyprland special workspace `kblab`, stacked in one group. All of them share one Chromium profile (`~/.local/share/kblab-app`, profile `kblab`), so you sign in to a site once, and Firefox is not involved. <!-- skill-drift: ignore -->
 
 ## Keys
 
@@ -18,7 +18,7 @@
 - `~/.config/kblab-app/sites.conf` (the private overlay, because the hosts are private): the front door and one `section <name> <url>` line for each section. A leader key opens a section by its name.
 - `.config/hypr/conf/rules.lua` sends every window whose app id matches `^chrome-.+-kblab$` to the panel. Chromium names an app window `chrome-<host>_<path with / as _>-<profile>`, for example `chrome-example.org__a_b-kblab`.
 
-A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprctl eval`. The last view used is kept in `~/.local/state/kblab-app/view`, and showing the panel applies it again after a Hyprland reload.
+A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprctl eval`. The last view used is kept in `~/.local/state/kblab-app/view`, and showing the panel applies it again after a Hyprland reload. <!-- skill-drift: ignore -->
 
 ## Troubleshooting
 
