@@ -851,8 +851,7 @@ KICK_ROUNDS=${KICK_ROUNDS:-3}
 # The most sessions one round of a kick starts; the rest of the room waits for the next wake or pass. A start
 # costs about 15 s past the round's 15 s of reads: uncapped, 5 starts held the lock 190 s at p50, past
 # KICK_WAIT_S, so the timed pass behind it stood down (ar-5068). A pass waiting on the lock ends a kick's
-# rounds (pass_waiting), so it waits one round at most; a wake the rounds leave unread starts the next kick
-# when this one stops (dispatch_rewake, ar-7894). 0 is no cap.
+# rounds (pass_waiting), so it waits one round at most. 0 is no cap.
 KICK_STARTS=${KICK_STARTS:-1}
 
 # --- tier 3 rows: one gate in every project, the red-fix gate ----------------------------

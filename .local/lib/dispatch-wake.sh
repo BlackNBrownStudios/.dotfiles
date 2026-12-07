@@ -5,7 +5,8 @@
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
-#   dispatch_kick_start <why>          start the kick unit now, without a .wake write (dispatch_rewake, beside_reopen)
+#   dispatch_kick_start <dir> <why>    start the kick unit now, without a .wake write (dispatch_rewake, beside_reopen)
+#   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
 #
 # Rewrites ~/.agent/dispatch/.wake, which fleet-dispatch-kick.path watches: each write starts one
 # `fleet-dispatch kick` (agentctl@fleet-dispatch-kick.service), the fast start-only path. systemd drops a
@@ -39,8 +40,10 @@ dispatch_wake_unread() {
   local id seen
   read -r id seen < "$1/.wake-read" 2>/dev/null || return 1
   [ -z "${2:-}" ] || [ "$id" = "$2" ] || return 1
-  [ "$(stat -c %y "$1/.wake" 2>/dev/null)" != "$seen" ]
+  [ "$(dispatch_wake_mtime "$1")" != "$seen" ]
 }
+
+dispatch_wake_mtime() { stat -c %y "$1/.wake" 2>/dev/null; }
 
 # dispatch_rewake -- the kick unit's ExecStopPost (agentctl@fleet-dispatch-kick.service.d/rewake.conf): start
 # the unit again when .wake moved after this run's last read. fleet-dispatch-kick.path drops a write that lands
@@ -55,13 +58,14 @@ dispatch_rewake() {
   [ -n "${INVOCATION_ID:-}" ] || return 0
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch 2>/dev/null)}" || return 0
   dispatch_wake_unread "$d" "$INVOCATION_ID" || return 0
-  dispatch_kick_start "the kick stopped before it read the wake"
+  dispatch_kick_start "$d" "the kick stopped before it read the wake"
 }
 
-# dispatch_kick_start <why> -- start the kick unit with --no-block, naming <why> and the .wake words on stderr. It
-# writes no .wake, so the words stay the writer's and the kick's lines still join its close.
+# dispatch_kick_start <dir> <why> -- start the kick unit with --no-block, naming <why> and the .wake words on
+# stderr. It writes no .wake, so the words stay the writer's and the kick's lines still join its close.
 dispatch_kick_start() {
-  local d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch 2>/dev/null)}"
-  printf 'dispatch_kick_start: %s (%s); starting a kick\n' "$1" "$(head -n 1 "$d/.wake" 2>/dev/null | cut -c1-160)" >&2
-  systemctl --user start --no-block "${DISPATCH_KICK_UNIT:-agentctl@fleet-dispatch-kick.service}" 2>/dev/null || true
+  local w=''
+  IFS= read -r w < "$1/.wake" 2>/dev/null || true
+  printf 'dispatch_kick_start: %s (%s); starting a kick\n' "$2" "${w:0:160}" >&2
+  agentctl start fleet-dispatch-kick --no-block >/dev/null 2>&1 || true
 }

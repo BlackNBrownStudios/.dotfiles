@@ -210,11 +210,11 @@ cmd_kick() {
 # that started nothing says why there (ar-6548). Only a round notes it read (dispatch_wake_note): a stand-down
 # or an exit line names the wake it leaves, and the unit's stop starts the next kick for it (dispatch_rewake).
 kick_wake() {
-  KICK_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null)
+  KICK_SEEN=$(dispatch_wake_mtime "$DIR")
   KICK_WAKE=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
 }
 
-kick_wake_moved() { [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$KICK_SEEN" ]; }
+kick_wake_moved() { [ "$(dispatch_wake_mtime "$DIR")" != "$KICK_SEEN" ]; }
 
 # pass_wait <fd> -- a timed pass waits out a kick's hold of <fd>, KICK_WAIT_S at most, under $DIR/.pass-wait
 # naming its pid, so the kick runs no further round (pass_waiting). rc of the flock.
@@ -261,7 +261,7 @@ beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 beside_reopen() {
   beside_mark || return 1
   dispatch_wake_unread "$DIR" || return 0
-  dispatch_kick_start "a wake landed while this pass was starting"
+  dispatch_kick_start "$DIR" "a wake landed while this pass was starting"
 }
 
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
@@ -275,7 +275,7 @@ beside_shut() {
   exec {fd}>"$DIR/.beside"
   flock -n "$fd" || pass_wait "$fd" || rc=1
   rm -f "$DIR/.beside-open"
-  dispatch_wake_note "$DIR" "$(stat -c %y "$DIR/.wake" 2>/dev/null)"
+  dispatch_wake_note "$DIR" "$(dispatch_wake_mtime "$DIR")"
   exec {fd}>&-
   return "$rc"
 }
