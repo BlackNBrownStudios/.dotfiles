@@ -56,7 +56,13 @@ impl Row for System {
     const TONES: &'static [(&'static str, Level)] = &[("behind", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
-        let n = |v: usize| if v == 0 { Val::None } else { Val::Num(v as f64) };
+        let n = |v: usize| {
+            if v == 0 {
+                Val::None
+            } else {
+                Val::Num(v as f64)
+            }
+        };
         match col {
             "system" => Val::word(if self.id.is_empty() {
                 "no system"
@@ -119,9 +125,8 @@ impl Row for Version {
 
 /// An app with a release line, or in the Legacy fold: `attention` is the ones a look would change.
 impl Row for AppLine {
-    const COLUMNS: &'static [&'static str] = &[
-        "app", "status", "deployed", "released", "line", "flags",
-    ];
+    const COLUMNS: &'static [&'static str] =
+        &["app", "status", "deployed", "released", "line", "flags"];
     const STATES: &'static [&'static str] = &["all", "attention"];
     const FACETS: &'static [&'static str] = &["status"];
     const LEAD: &'static str = "app";
@@ -194,7 +199,10 @@ impl Row for DocRow {
     fn val(&self, col: &str) -> Val {
         match col {
             "file" => Val::word(&self.path),
-            "title" => self.title.as_ref().map_or(Val::None, |t| Val::word(t.text())),
+            "title" => self
+                .title
+                .as_ref()
+                .map_or(Val::None, |t| Val::word(t.text())),
             "modified" => Val::word(&self.modified),
             "why" => Val::word(&self.why),
             _ => Val::None,

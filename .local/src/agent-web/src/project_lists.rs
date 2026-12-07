@@ -54,7 +54,10 @@ fn page_list(p: &Page, kind: &str, k: Keys) -> Option<Value> {
         "apps" => shown(&tab.apps, k, kind),
         "legacy-apps" => shown(&tab.legacy_apps, k, kind),
         "lab" => rows(docs(
-            space.map(|s| s.lab.core.iter().chain(&s.lab.docs)).into_iter().flatten(),
+            space
+                .map(|s| s.lab.core.iter().chain(&s.lab.docs))
+                .into_iter()
+                .flatten(),
         )),
         "repo" => rows(docs(repo.map(|r| &r.docs).into_iter().flatten())),
         "adrs" => rows(docs(repo.map(|r| &r.adrs).into_iter().flatten())),
@@ -66,12 +69,12 @@ fn page_list(p: &Page, kind: &str, k: Keys) -> Option<Value> {
     })
 }
 
-/// A department list by kind; a department that is not there answers an empty list.
-fn dept_list(d: Option<&Dept>, kind: &str, k: Keys) -> Option<Value> {
+/// A department list by kind.
+fn dept_list(d: &Dept, kind: &str, k: Keys) -> Option<Value> {
     Some(match kind {
-        "outbound" => shown(d.map_or(&[][..], |d| &d.outbound[..]), k, kind),
-        "checks" => shown(d.map_or(&[][..], |d| &d.checks[..]), k, kind),
-        "pipes" => shown(d.map_or(&[][..], |d| &d.pipes[..]), k, kind),
+        "outbound" => shown(&d.outbound, k, kind),
+        "checks" => shown(&d.checks, k, kind),
+        "pipes" => shown(&d.pipes, k, kind),
         _ => return None,
     })
 }
@@ -95,7 +98,13 @@ pub async fn list(
         "outbound" | "checks" | "pipes" => {
             let cov = crate::departments::current().await;
             let dept = q.get("dept").map_or("", String::as_str);
-            let d = cov.product(&name).and_then(|p| p.dept(dept));
+            // A product or department the Coverage read does not hold is no empty list: say so.
+            let Some(d) = cov.product(&name).and_then(|p| p.dept(dept)) else {
+                return Err(bad(
+                    StatusCode::NOT_FOUND,
+                    format!("no department {dept} of {name}"),
+                ));
+            };
             dept_list(d, &kind, k)
         }
         _ => {
@@ -119,7 +128,10 @@ mod tests {
     }
 
     fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     fn page() -> Page {
@@ -154,7 +166,11 @@ mod tests {
         assert_eq!(v["rows"][0]["id"], "api", "a state chip keeps its rows");
         let q = query(&[("q", "api")]);
         let v = page_list(&p, "systems", keys(&q, "systems")).unwrap();
-        assert_eq!(v["rows"].as_array().unwrap().len(), 2, "another table's keys narrow nothing here");
+        assert_eq!(
+            v["rows"].as_array().unwrap().len(),
+            2,
+            "another table's keys narrow nothing here"
+        );
     }
 
     #[test]
@@ -167,22 +183,34 @@ mod tests {
         let none = query(&[]);
         let v = page_list(&p, "adrs", keys(&none, "adrs")).unwrap();
         assert!(v["rows"].as_array().unwrap().is_empty(), "no repo, no ADRs");
-        assert!(page_list(&p, "outbound", keys(&none, "outbound")).is_none(), "a department's list is not the page's");
+        assert!(
+            page_list(&p, "outbound", keys(&none, "outbound")).is_none(),
+            "a department's list is not the page's"
+        );
     }
 
     #[test]
-    fn a_department_list_is_its_own_and_empty_without_the_department() {
+    fn a_department_list_is_its_own() {
         let none = query(&[]);
-        assert_eq!(dept_list(None, "checks", keys(&none, "checks")).unwrap()["table"]["total"], 0);
-        let mut d = Dept::default();
-        d.checks = vec![
-            Check { item: "icon".into(), state: "ok".into(), ..Default::default() },
-            Check { item: "privacy".into(), state: "gap".into(), ..Default::default() },
-        ];
+        let d = Dept {
+            checks: vec![
+                Check {
+                    item: "icon",
+                    state: "ok",
+                    ..Default::default()
+                },
+                Check {
+                    item: "privacy",
+                    state: "gap",
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
         let q = query(&[("yks", "gap")]);
-        let v = dept_list(Some(&d), "checks", keys(&q, "checks")).unwrap();
+        let v = dept_list(&d, "checks", keys(&q, "checks")).unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
         assert_eq!(v["rows"][0]["item"], "privacy");
-        assert!(dept_list(Some(&d), "systems", keys(&none, "systems")).is_none());
+        assert!(dept_list(&d, "systems", keys(&none, "systems")).is_none());
     }
 }

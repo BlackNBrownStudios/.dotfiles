@@ -14,12 +14,13 @@
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
-use std::sync::Arc;
 use hub_core::projects::{Card, Projects};
 use hub_core::table::View;
 use hub_core::{page, projects};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::cache::{off, ReadCache};
 use crate::sessions::TableQuery;
@@ -84,16 +85,25 @@ pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
     r
 }
 
-/// The opened page's read, kept for the project it was read for: the page's own route clears it
-/// (a page opened reads fresh), and each list of it (`project_lists`) answers from it, so a
-/// keystroke in a list's search box never re-runs the page's `notes`, `fleet-bench` and Gatus reads.
-static PAGES: ReadCache<page::Page, 600, String> = ReadCache::new("project-page");
+/// The opened page's read, kept per project: the page's own route clears its project's (a page
+/// opened reads fresh), and each list of it (`project_lists`) answers from it, so a keystroke in a
+/// list's search box never re-runs the page's `notes`, `fleet-bench` and Gatus reads, and a page
+/// open for another project in a second tab keeps its own.
+static PAGES: LazyLock<Mutex<HashMap<String, Arc<ReadCache<page::Page, 600>>>>> =
+    LazyLock::new(Mutex::default);
+
+fn kept(name: &str) -> Arc<ReadCache<page::Page, 600>> {
+    let mut m = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    m.entry(name.to_string())
+        .or_insert_with(|| Arc::new(ReadCache::new("project-page")))
+        .clone()
+}
 
 /// One project's page: the kept read when it is for `name`, else a fresh one.
 pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
     let key = name.to_string();
-    PAGES
-        .get(key.clone(), async move {
+    kept(name)
+        .get((), async move {
             let chains = tokio::spawn(crate::epics::chains());
             // Overview's count includes the departments' needs, as the TUI's does: the Coverage
             // read is kept, and runs beside the page's own reads.
@@ -120,11 +130,10 @@ pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
 }
 
 /// The page's chain comes from the one kept `fleet-bench epics` read (`crate::epics`), started
-/// before the page's own reads so the two run side by side; a page opened again inside its
-/// keep reads only its own few CLIs.
+/// before the page's own reads so the two run side by side. A page is opened to read the project
+/// as it is now, so it drops this project's kept read and keeps the fresh one for its lists.
 pub async fn page(Path(name): Path<String>) -> ApiResult<Json<Value>> {
-    // A page is opened to read the project as it is now.
-    PAGES.clear();
+    kept(&name).clear();
     let p = read(&name).await?;
     Ok(Json(page::to_json(&p)))
 }
