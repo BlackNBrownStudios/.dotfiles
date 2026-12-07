@@ -44,7 +44,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/api/outbox", read(get).put(save))
 }
 
-/// The page edits the doc; the steps are `/api/outbox/handled`'s, so a save re-reads no log.
+/// Read each time, not kept: this is the editor's base (`outbox.js` `adopt`), and a kept doc older
+/// than the page's own save would merge back as taking its lines. Two `notes` calls, tens of ms.
+/// The steps are `/api/outbox/handled`'s, so a save re-reads no log.
 pub async fn get() -> ApiResult<Json<Value>> {
     tokio::task::spawn_blocking(|| outbox::doc(&System))
         .await
