@@ -260,16 +260,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                     failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
                 }
                 Some(msg) = raw_rx.recv() => burst.push(msg, tokio::time::Instant::now()),
-                () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
-                    for msg in burst.take() {
-                        // Costs and Builds keep their read, so it is dropped before the page is
-                        // told; a refresh that raced ahead would get the old snapshots back.
-                        if CACHED_EVENTS.contains(&msg.as_str()) {
-                            outdate_for(&msg);
-                        }
-                        let _ = tx.send(msg); // no subscribers is fine
-                    }
-                }
+                () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => send_burst(&tx, burst.take()),
                 () = tokio::time::sleep(delay), if retry => {
                     let down = w.is_none();
                     let now = project_dirs(&projects).collect();
@@ -315,6 +306,17 @@ impl Burst {
     pub(super) fn take(&mut self) -> Vec<String> {
         self.due = None;
         std::mem::take(&mut self.pending)
+    }
+}
+
+/// Send a gathered burst. A kept read is outdated before the page is told, so a refresh that
+/// raced ahead cannot get the old snapshot back.
+fn send_burst(tx: &broadcast::Sender<String>, burst: Vec<String>) {
+    for msg in burst {
+        if CACHED_EVENTS.contains(&msg.as_str()) {
+            outdate_for(&msg);
+        }
+        let _ = tx.send(msg); // no subscribers is fine
     }
 }
 

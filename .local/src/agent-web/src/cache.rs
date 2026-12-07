@@ -60,6 +60,16 @@ struct Kept<T, K> {
     settled: bool,
 }
 
+impl<T, K> Kept<T, K> {
+    /// Settled, read since the last event and write, and younger than `ttl_secs`.
+    fn fresh(&self, as_of: u64, cleared: u64, ttl_secs: u64) -> bool {
+        self.settled
+            && self.as_of == as_of
+            && self.cleared == cleared
+            && self.at.elapsed() < Duration::from_secs(ttl_secs)
+    }
+}
+
 /// What a background refresh needs after the request that started it has gone: the kept read
 /// and the two flags no writer or reader waits on a lock for.
 struct Inner<T, K> {
@@ -141,36 +151,12 @@ where
         let mut kept = inner.kept.lock().await;
         let now_as_of = self.outdated.load(Ordering::SeqCst);
         let now_cleared = inner.cleared.load(Ordering::SeqCst);
-        let ttl = Duration::from_secs(TTL_SECS);
-        if let Some(k) = kept
-            .as_ref()
-            .filter(|k| k.key == key && k.cleared == now_cleared)
-        {
+        // A write since the kept read (`clear`) makes it stale too, so a reader never waits on one.
+        if let Some(k) = kept.as_ref().filter(|k| k.key == key) {
             let value = k.value.clone();
-            let fresh = k.settled && k.as_of == now_as_of && k.at.elapsed() < ttl;
-            if !fresh && !inner.refreshing.swap(true, Ordering::SeqCst) {
-                drop(kept);
-                let i = inner.clone();
-                tokio::spawn(refresh(
-                    i,
-                    self.name,
-                    key,
-                    now_as_of,
-                    now_cleared,
-                    read,
-                    keep,
-                ));
-            }
-            return Ok(value);
-        }
-        // A write since the kept read (`clear`): answered at once and refreshed behind, as a
-        // stale read is, so a reader never waits on a write.
-        if let Some(value) = kept
-            .as_ref()
-            .filter(|k| k.key == key)
-            .map(|k| k.value.clone())
-        {
-            if !inner.refreshing.swap(true, Ordering::SeqCst) {
+            if !k.fresh(now_as_of, now_cleared, TTL_SECS)
+                && !inner.refreshing.swap(true, Ordering::SeqCst)
+            {
                 drop(kept);
                 let i = inner.clone();
                 tokio::spawn(refresh(
