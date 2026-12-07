@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::links::Link;
+use crate::release_lists;
 
 /// A row's value in one column: what `key:value` matches and what the sort orders.
 #[derive(Debug, Clone, PartialEq)]
@@ -457,10 +458,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
     ];
-    rows.into_iter()
-        .chain(crate::release_lists::phone_tables())
-        .chain(cuts)
-        .collect()
+    let more = release_lists::phone_tables().into_iter().chain(cuts);
+    rows.into_iter().chain(more).collect()
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
