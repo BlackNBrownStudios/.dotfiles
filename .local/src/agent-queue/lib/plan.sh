@@ -493,12 +493,8 @@ phase_after() {
 }
 
 # plan_copy_behind <file> <plan> <phase numbers> -> why this host's copy of <plan> is not the one the item
-# <file> was filed from: older than its queued: (the edit add --plan read has not synced here), or with no line
-# for one of the phases its after: names. Fails when neither holds. The item rides store-sync's --now write and
-# the plan only its timer, so another host can hold an item newer than its plan for up to 15 minutes. Why:
-# razer's reap read a plan 13 minutes behind, whose P7 line said (after P6) and had no P12 to P14 lines, and
-# dropped after: p12 p13 p14 from the P7 the workstation had filed from the newer copy, so dispatch started it
-# while its deps ran (ar-7949).
+# <file> was filed from: older than its queued:, or with no line for a phase its after: names. Fails when
+# neither holds. The item syncs on store-sync's --now write and the plan on its timer (ar-7949).
 plan_copy_behind() {
   local q qs n have
   q="$(fm_get "$1" queued)"

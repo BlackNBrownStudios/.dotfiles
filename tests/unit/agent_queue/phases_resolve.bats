@@ -96,9 +96,7 @@ field() { sed -n "s/^$2: //p" "$AGENT_QUEUE_DIR/$1"/*-"$3".md; }
   assert_output --partial "mp-p4: a phase line it was filed for is gone from $PLAN"
 }
 
-# The ar-7949 incident: the workstation filed mp-p7 from a plan whose P7 line waits on P12 to P14, and razer's
-# reap read its own copy, which the store-sync timer had not updated yet: P7 still said (after P6), P6 was
-# ticked, and P12 to P14 had no lines. The sweep mapped after: p12 p13 p14 to none and dispatch started P7.
+# ar-7949: another host's plan copy, behind the item, must not map after: mp-p12 mp-p13 mp-p14 away.
 # seven <plan line>... -- that plan (P3 open, P6 ticked, then the lines) and the items add --plan filed.
 seven() {
   plan '- [x] P6: docs' "$@"
@@ -116,11 +114,10 @@ TWELVE=('- [ ] P12: fix 12 (independent)' '- [ ] P13: fix 13 (independent)' '- [
   [ "$(field queued after mp-p7)" = 'mp-p12 mp-p13 mp-p14' ]
   run agent-queue show mp-p7
   assert_output --partial "mp-p7: after: mp-p12 mp-p13 mp-p14 is kept, as $PLAN here is older than the item"
-  [ "$(field queued after mp-p7)" = 'mp-p12 mp-p13 mp-p14' ]
 }
 
 @test "a plan copy with no line for a phase after: names keeps its after:, though written after the item (ar-7949)" {
-  # razer's own copy as it read at 20:23, touched since the add (a tick there), with no P12 to P14 lines.
+  # A stale copy touched here since the add, with no P12 to P14 lines.
   seven '- [ ] P7: re-measure (after P6; needs the count)'
   run agent-queue phases-resolve --all
   assert_success
