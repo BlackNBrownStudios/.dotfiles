@@ -65,7 +65,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
 

@@ -206,7 +206,7 @@ const settingsPath = () => {
 };
 
 const settingsRefresh = coalesce(async () => {
-  try { sset.data = await api(settingsPath()); sset.err = null; } catch (e) { sset.err = e.message; }
+  try { sset.data = await query(settingsPath(), { stale: 0 }); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
 });
 

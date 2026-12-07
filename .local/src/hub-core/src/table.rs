@@ -410,7 +410,12 @@ pub fn phone_tables() -> Vec<PhoneTable> {
             glance: crate::costs::CUT_GLANCE,
         }
     });
-    let rows = [
+    row_tables().into_iter().chain(cuts).collect()
+}
+
+/// The phone layout of every `Row` table.
+fn row_tables() -> Vec<PhoneTable> {
+    vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
@@ -460,8 +465,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
         phone_table::<crate::settings_rows::DispatchSwitches>(),
-    ];
-    rows.into_iter().chain(cuts).collect()
+    ]
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave

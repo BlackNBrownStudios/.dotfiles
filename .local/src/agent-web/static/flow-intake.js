@@ -83,23 +83,18 @@ function intakePaint() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-const intakeHoursRead = coalesce(async () => {
-  try { fin.hours = await api("/api/log/intake/hours"); fin.err = null; } catch (e) { fin.err = e.message; }
-  intakePaint();
-});
+// The hours read again; Flow's reads (queue.js flowQ) take the answer and paint it.
+const intakeHoursRead = () => {
+  queryStale("/api/log/intake/hours");
+  return query("/api/log/intake/hours", { stale: 0 }).catch(() => null);
+};
 
-// queue.js calls these: html under the rail, show when intake is picked (both reads now), onEvent on
-// the kinds that move a line or a setting.
+// queue.js calls these: html under the rail (Flow's reads read the hours and the settings), onEvent
+// on the kinds that move a line (a read once quiet).
 const INTAKE = {
   html: () => `<div id="q-gates">${intakeInner()}</div>`,
-  show() {
-    settingsOnFlow();
-    settingsRefresh();
-    intakeHoursRead();
-  },
   onEvent(ev) {
-    if (ev.kind === "settings" || ev.kind === "resync") settingsRefresh();
-    if (ev.kind !== "outbox" && ev.kind !== "resync") return;
+    if (ev.kind !== "outbox") return;
     // A panel left meanwhile reads nothing.
     clearTimeout(fin.timer);
     fin.timer = setTimeout(() => { if (qIntakeShown()) intakeHoursRead(); }, INTAKE_EVENT_IDLE_MS);
