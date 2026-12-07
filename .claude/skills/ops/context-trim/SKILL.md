@@ -1,7 +1,7 @@
 ---
 name: context-trim
 description: >-
-  A fixed-context trim pass: measure what loads on every turn, cut duplicates, restated skills, stale and misplaced text, prove no rule or hard scenario was lost, re-measure. Use for "trim the context", "cleanup/trim pass N", "CLAUDE.md is too big". Stale claims: docs-cleanup.
+  A fixed-context trim pass: measure what loads every turn, cut duplicate, stale and misplaced text, prove no rule or hard scenario was lost, re-measure. Use for "trim the context", "cleanup/trim pass N", "CLAUDE.md is too big". Stale claims: docs-cleanup.
 metadata:
   category: ops
   tags: [context, tokens, claude-md, memory, rules, scenarios]
