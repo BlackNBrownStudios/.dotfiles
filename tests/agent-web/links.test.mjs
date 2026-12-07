@@ -3,8 +3,8 @@
 // This sweep counts the string literals that start one, per file, against the allowlist below.
 // A page builds an address with ui.js `hrefTo(kind, id)`, whose LINK_KINDS is hub_core::links
 // written out (agent-web's `the_mirrored_declarations_are_what_hub_core_writes`), or draws a
-// served `Link`. Forms the pattern does not see (a `#` joined to a tab name at run time) are
-// caught in review. Same pattern as heads.test.mjs, run from tests/unit/agent_web_queue.bats.
+// served `Link`. A `"#" + name` join, the form the first pattern does not see, is counted by its
+// own sweep (JOIN below). Same pattern as heads.test.mjs, run from tests/unit/agent_web_queue.bats.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -34,6 +34,27 @@ export function sites(text) {
 }
 
 const files = () => readdirSync(dir).filter((f) => f.endsWith(".js"));
+
+// A `#` joined to a name at run time: `"#" + tab`. The router writes the open page's own URL from
+// its parts, and two joins are text, not links; any other is a link built by hand.
+const JOIN = /["'`]#["'`]\s*\+/g;
+const JOIN_ALLOW = {
+  "app.js": { n: 2, by: "keeps: urlFrag writes the open page's own URL from st, the router's half of hrefTo" },
+  "board.js": { n: 1, by: "keeps: a tag chip's words, not a link" },
+  "ci.js": { n: 1, by: "keeps: a PR number with no URL, as text" },
+};
+
+test("static/*.js joins no `#` to a tab name at run time: hrefTo builds the address", () => {
+  const bad = [];
+  for (const f of files()) {
+    const n = readFileSync(new URL(f, dir), "utf8").split("\n")
+      .filter((l) => !/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l)).reduce((a, l) => a + [...l.matchAll(JOIN)].length, 0);
+    const want = JOIN_ALLOW[f]?.n ?? 0;
+    if (n !== want) bad.push(`${f}: ${n} "#" + joins, ${want} allowed`);
+  }
+  assert.deepEqual(bad, [], "build a tab or record address with hrefTo(kind, id)");
+  assert.ok(Object.values(JOIN_ALLOW).every((a) => /^keeps: /.test(a.by)), "every entry says why it stays");
+});
 
 test("the sweep sees a built record link, and skips comments, selectors and tag chips", () => {
   const src = [
@@ -67,10 +88,11 @@ test("static/*.js builds no record link by hand: hub_core::links serves it", () 
   assert.ok(Object.values(ALLOW).every((a) => /^keeps: /.test(a.by)), "every entry says why it stays");
 });
 
-// ui.js `hrefTo` and `withQuery` as the page runs them: the LINK_KINDS declaration (hub_core::links
-// written out) through the end of withQuery, evaluated alone.
+// ui.js `hrefTo` and `withQuery` as the page runs them: the empty-state words (TONE_WORD names
+// NO_DATA) through the end of withQuery, LINK_KINDS (hub_core::links written out) among them,
+// evaluated alone.
 const ui = readFileSync(new URL("ui.js", dir), "utf8");
-const run = (code) => vm.runInNewContext(`${ui.slice(ui.indexOf("const LINK_KINDS"), ui.indexOf("};", ui.indexOf("const withQuery")) + 2)}\n${code}`);
+const run = (code) => vm.runInNewContext(`${ui.slice(ui.indexOf("const NOT_READ"), ui.indexOf("};", ui.indexOf("const withQuery")) + 2)}\n${code}`);
 
 test("hrefTo draws the address hub_core::links does, one segment per id and a path per slash", () => {
   assert.equal(run('hrefTo("runner", "inbox-triage")'), "#sessions/runners/inbox-triage");

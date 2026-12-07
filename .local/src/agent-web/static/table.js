@@ -84,7 +84,7 @@ function tblTiles(t, extra = "") {
   const tiles = shown.map((c) => {
     const on = c === t.states[0] ? !t.state : c.name === t.state;
     const cls = `kb-tile${on ? " on" : ""}${c.n ? "" : " zero"}`;
-    return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
+    return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name)}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
   return tiles || extra ? `<div class="kb-tiles stiles kb-scroll">${tiles}${extra}</div>` : "";
 }

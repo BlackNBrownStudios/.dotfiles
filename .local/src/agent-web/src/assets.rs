@@ -751,9 +751,28 @@ mod tests {
             .collect::<String>()
     }
 
+    /// The body of the `TONE_WORD` declaration: `home::Level::word` by tone, in lower case, since a
+    /// pill is sentence case (ui.md rule 6). The no-data word is written as ui.js's NO_DATA, the
+    /// mirror above it, so the page spells that word once (hub_core::reading's guard test).
+    fn tone_words() -> String {
+        hub_core::home::Level::ALL
+            .iter()
+            .map(|l| {
+                let tone = serde_json::to_value(hub_core::vocab::Level::from(*l)).unwrap();
+                let word = l.word().to_lowercase();
+                if word == hub_core::reading::NO_DATA {
+                    format!("{tone}: NO_DATA")
+                } else {
+                    format!("{tone}: \"{word}\"")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
-    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
-    /// the link shapes are written once, in hub_core, and these are what it writes.
+    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
+    /// link shapes and the health words are written once, in hub_core, and these are what it writes.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
         let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
             hub_core::layout::TABS
@@ -777,6 +796,7 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        let tone_word = tone_words();
         vec![
             (
                 "app.js",
@@ -798,6 +818,11 @@ mod tests {
                 "ui.js",
                 "LINK_KINDS",
                 format!("const LINK_KINDS = {{ {kinds} }};"),
+            ),
+            (
+                "ui.js",
+                "TONE_WORD",
+                format!("const TONE_WORD = {{ {tone_word} }};"),
             ),
         ]
     }
