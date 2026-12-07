@@ -450,10 +450,11 @@ cmd_requested_stalled() {
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved; a row that is an open
-# item's unlinked story row (its last `item: <slug>` line, $story) is linked to it in place (story, ar-7563), whatever
-# else it reads, unless a live item already names it: the `item:` line is the only link until then, and a rebrief or a
-# drop that loses it leaves the item with no row (ar-6518: hc-1508 sat unlinked four days, lost the line, was dropped). A row
+# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved. A row that is an open
+# item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it in
+# place in any state, since until then that line is the only link and a rebrief or a drop loses it (ar-7563, ar-6518):
+# a row with no live owner reads story; a live one keeps its state and only carries the move, so a link that fails
+# never takes it off dispatch. A row
 # fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
 # gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
 # leave on a decision sheet, plan naur P4) is the human's and live; an #rbw/ gate is asked when an open
@@ -584,9 +585,9 @@ def row_state:
       st("waits"; "the queue item on its area"; true; "an active queue item holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
     else st("ready"; "dispatch"; true; "") end
   | (last($row.details[]? | select(startswith("item: ")) | ltrimstr("item: ")) // "") as $item
-  | if $sl[$item] and ($l[$k] | not) then
-      st("story"; "its queue item, by a link"; false; "the story row of open item \($item), which has no row") + {move: "link", item: $item}
-    else . end
+  | if ($sl[$item] | not) or $l[$k] then .
+    elif .live then . + {move: "link", item: $item}
+    else st("story"; "its queue item, by a link"; false; "the story row of open item \($item), which has no row") + {move: "link", item: $item} end
   | {project: $row.project, key: $id, profile: ($row.profile // "")} + .;
 def chain:
   (reduce .[] as $x ({}; .[$x.key] = $x)) as $by

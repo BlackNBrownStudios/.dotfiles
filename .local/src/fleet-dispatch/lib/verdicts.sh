@@ -396,14 +396,14 @@ route_rows() {
 
 # route_records <board json> <row-state json file> -> route_rows' input, one row a line, fields split by \x1f: move,
 # profile, project, id, gate, rec (the line's recommendation, ar-7830), item, gated (an open row gates #after/ on it), why, and the row's raw text,
-# for each open agent row of <board json> with no live owner and a move route_rows takes.
+# for each open agent row of <board json> with no live owner and a move route_rows takes, and each live one carrying a link.
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
     ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
+    | .rows[]? | select(((.live | not) or .move == "link") and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
