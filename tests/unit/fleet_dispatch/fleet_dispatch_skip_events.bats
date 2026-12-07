@@ -3,7 +3,7 @@
 # "gate=<id>[ judge_call=<hex>]" with <id> from the closed list (.config/fleet-dispatch/gates.tsv), written when the
 # gate changes and not on every pass (plan i-want-the-cleaneast-flickering-wave P2).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 12 (estimated: three tests, two run passes each; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 63 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
