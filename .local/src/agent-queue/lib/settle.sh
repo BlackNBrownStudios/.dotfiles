@@ -170,9 +170,9 @@ plan_row_last_done() {
 # after: closed cancelled), and a cleanup that cancelled the dead ones one by one lost about 40 chains on
 # 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
-# row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
+# shape_row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
 # #size/, and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
-row_sig() {
+shape_row_sig() {
   local out
   out="$(notes board --json --id "$2" 2>/dev/null | jq -er --arg p "$1" --arg k "$2" '
     first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing")))
@@ -234,7 +234,7 @@ cmd_return() {
   if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ] &&
     [[ " $(fm_get "$f" tags) " == *" shaping "* ]]; then
     local was now_sig; was="$(fm_get "$f" shape_sig)"
-    now_sig="$(row_sig "${row%%:*}" "${row#*:}")" ||
+    now_sig="$(shape_row_sig "${row%%:*}" "${row#*:}")" ||
       die "cannot return shaping item $slug with no --gate: its row ${row#*:} on ${row%%:*} was not read; try again once notes answers"
     [ -n "$was" ] || die "cannot return shaping item $slug with no --gate: how its row read when it was added was not recorded (no shape_sig:), so name what it waits on with --gate"
     [ "$was" != "$now_sig" ] ||

@@ -830,12 +830,12 @@ add_story() {
 }
 
 # add_shape_sig: a shaping item (tag `shaping`, fleet-dispatch route_rows) of a board row records how its row reads
-# now (row_sig) as shape_sig:, so its return can tell a row it rewrote from one it left as it was (cmd_return, ar-8042).
+# now (shape_row_sig) as shape_sig:, so its return can tell a row it rewrote from one it left as it was (cmd_return, ar-8042).
 # Run with the lock let go, as add_story is: it reads notes. A failed read records none, and the return then needs a gate.
 add_shape_sig() {
   [[ " $tags " == *" shaping "* ]] && [[ "$from" == board:*:* ]] || return 0
   local k="${from##*:}" p="${from#board:}"; p="${p%:*}"
-  shape_sig="$(row_sig "$p" "$k")" || shape_sig=''
+  shape_sig="$(shape_row_sig "$p" "$k")" || shape_sig=''
 }
 
 # self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
