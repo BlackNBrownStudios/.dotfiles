@@ -32,15 +32,18 @@ use sprint::*;
 mod overview;
 use overview::*;
 
-/// One read of the cards' input that is not the board feed: `notes projects --stats --json`.
+/// One read of the cards' input that is not the board feed: `notes projects --stats --json`,
+/// and the 7-day board flow from the day-log, read here once so a draw never reads it.
 #[derive(Debug)]
 pub struct Loaded {
     pub stats: Result<Vec<Stats>, String>,
+    pub flows: hub_core::board_flow::Flows,
 }
 
-pub fn load(runner: &dyn Runner) -> Loaded {
+pub fn load(runner: &dyn Runner, daylog: &std::path::Path) -> Loaded {
     Loaded {
         stats: projects::stats(runner),
+        flows: projects::board_flow(daylog),
     }
 }
 

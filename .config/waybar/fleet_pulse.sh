@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # fleet-pulse waybar module - one glyph for whole-fleet liveness.
 #
-# Polls the gatus statuses API, looks at the "fleet" group (machines that push
+# How many machines are up is the hub-core Health card's figure, read through hub-figure
+# (health_machines_up of health_machines_total): the icon colour and the hover header are that
+# count, never one of this script's own (docs/dashboards.md rule 2). When hub-figure cannot read
+# it the header says `?` and nothing here counts instead.
+#
+# Gatus says which host is not up, for the dots and the hosts the hover names. It polls the
+# gatus statuses API, looks at the "fleet" group (machines that push
 # heartbeats via ~/.local/src/fleet-pulse/push.sh), and judges freshness HERE
 # rather than trusting gatus: a host is healthy only if its last result is a
 # success AND newer than $FLEET_STALE_AFTER seconds. That way a pusher that dies
@@ -14,8 +20,8 @@
 # half the fleet was never heard from. The roster is the independent list of who
 # SHOULD be reporting; absent from the API means amber.
 #
-#   green  = every roster host fresh + success: no chip (empty text), custom/health says it
-#   amber  = >=1 host never-reported/stale/failing (but API reachable)
+#   green  = the Health card has every machine up: no chip unless a token draws a dot
+#   amber  = the Health card has a machine not up, or its figure could not be read
 #   red    = statuses API unreachable
 #
 # Emits waybar JSON {text, tooltip, class} with Pango-colored glyph (Catppuccin).
@@ -43,8 +49,8 @@ STALE_AFTER="${FLEET_STALE_AFTER:-$FLEET_STALE_AFTER_DEFAULT}" # seconds a heart
 #   ~<name>=<label>   a machine off the roster (a phone): it never draws a dot, up or
 #                     not. It still shows in the tooltip, and a name gatus has never
 #                     heard of is still a `?`.
-# A rostered host with no token turns the icon amber with no dot, and the tooltip
-# names it. Groups with no token stay in the tooltip only.
+# A rostered host with no token draws no dot; the tooltip names it. The icon colour is
+# the Health card's count, not this roster's. Groups with no token stay in the tooltip only.
 
 # Written as a \U escape, not the raw glyph: the literal character has been
 # silently stripped from this file once already (it was ICON="", which rendered
@@ -56,6 +62,9 @@ ICON=$'\U000F0430' # nf-md-pulse
 C_GRN="#a6e34a" # bright green
 C_YEL="#ffcc2f" # bright gold - the amber that now actually shows
 C_RED="#ef5734" # orange-red
+
+# The machines figures are the Health card's; a test points this at a stub.
+FIGURE="${FLEET_PULSE_FIGURE:-$here/../../.local/bin/hub-figure}"
 
 emit() { # text_color class tooltip
     printf '{"text": "<span color=\x27%s\x27>%s</span>", "tooltip": "%s", "class": "%s"}\n' \
@@ -182,30 +191,28 @@ worst_of() {  # names... -> worst state (down > stale > up); empty -> down
 #
 # Red is reserved for the case that actually warrants walking to the rack.
 group_state() {  # names... -> up | partial | down
-    local total=0 up=0 s
+    local any_up=0 any_down=0 s
     for s in "$@"; do
-        ((total++))
-        [[ "$(classify "$s")" == "up" ]] && ((up++))
+        if [[ "$(classify "$s")" == "up" ]]; then any_up=1; else any_down=1; fi
     done
-    ((total == 0)) && { echo down; return; }   # nothing rostered: no claim to make
-    ((up == total)) && { echo up; return; }
-    ((up == 0)) && { echo down; return; }
-    echo partial
+    ((any_up)) || { echo down; return; }       # none up, or nothing rostered: no claim to make
+    ((any_down)) && { echo partial; return; }
+    echo up
 }
 
-# Roster membership set (the expected fleet), for filtering + the denominator.
+# Roster membership set (the expected fleet), for filtering.
 declare -A in_roster=()
 for m in $ROSTER; do [[ -n "$m" ]] && in_roster[$m]=1; done
 
-# Aggregate health over the whole roster (drives the module class + icon color),
-# independent of what the bar chooses to display.
-total=0; healthy=0
-for m in $ROSTER; do
-    [[ -z "$m" ]] && continue
-    ((total++))
-    [[ "$(classify "$m")" == "up" ]] && ((healthy++))
-done
-if ((healthy == total)); then cls="healthy"; icon_col="$C_GRN"; else cls="degraded"; icon_col="$C_YEL"; fi
+# Machines up of total, the Health card's (drives the module class + icon color), independent of
+# what the bar chooses to display. A figure hub-figure cannot read is `?`: the icon goes amber with
+# class `unknown`, never green, and nothing is counted in its place.
+figure() { local v; v="$("$FIGURE" "$1" 2>/dev/null)"; [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo "?"; }
+healthy="$(figure health_machines_up)"
+total="$(figure health_machines_total)"
+if [[ "$healthy" == "?" || "$total" == "?" ]]; then cls="unknown"; icon_col="$C_YEL"
+elif ((healthy == total)); then cls="healthy"; icon_col="$C_GRN"
+else cls="degraded"; icon_col="$C_YEL"; fi
 
 # --- bar text: the pulse icon, then a dot per display token not up -----------
 #
@@ -247,14 +254,16 @@ done
 # is what hide-empty-text drops; the class and tooltip still go out for anything reading them.
 [[ "$cls" == healthy && "$text" == "$(printf "<span color='%s'>%s</span>" "$C_GRN" "$ICON")" ]] && text=""
 
-# --- tooltip: the fleet by gatus group, only the hosts that are not up named ----
+# --- tooltip: the Health card's count, then by gatus group the hosts that are not up ----
 #
-# A bold header and one bold line per group with its up count, coloured green when all are up,
-# amber when some are, red when none are. Under a group only the hosts that are not up, each
-# behind its bar dot; an all-up group is its one line. Listing every host (24 rows of "up") buried
-# the two that were down.
+# A bold header with the Health card's machines up of total, coloured green when all are up, amber
+# when some are, red when none are. Then one bold line per gatus group that has a host not up, and
+# under it those hosts, each behind its bar dot; a group with every host up is not listed. Listing
+# every host (24 rows of "up") buried the two that were down. A group carries no count of its own:
+# the one machines count is the Health card's.
 count_colour() { # up total -> colour
-    if (($1 == $2)); then echo "$C_GRN"; elif (($1 == 0)); then echo "$C_RED"; else echo "$C_YEL"; fi
+    if [[ "$1" == "?" || "$2" == "?" ]]; then echo "$C_YEL"
+    elif (($1 == $2)); then echo "$C_GRN"; elif (($1 == 0)); then echo "$C_RED"; else echo "$C_YEL"; fi
 }
 host_line() { # name [suffix] -> "\n  <dot> name: STATUS"; only a transient host is listed while up
     local st d; st="$(classify "$1")"
@@ -264,13 +273,12 @@ host_line() { # name [suffix] -> "\n  <dot> name: STATUS"; only a transient host
 tooltip="<b>Fleet pulse</b>  <span color='$(count_colour "$healthy" "$total")'>${healthy} of ${total} up</span>"
 while IFS= read -r g; do
     [[ -z "$g" ]] && continue
-    section="" g_total=0 g_up=0
+    section=""
     while IFS= read -r m; do
         [[ -n "${in_roster[$m]:-}" ]] || continue
-        ((g_total++))
-        if [[ "$(classify "$m")" == up ]]; then ((g_up++)); else section="${section}$(host_line "$m")"; fi
+        [[ "$(classify "$m")" == up ]] || section="${section}$(host_line "$m")"
     done < <(members_of "$g" | sort)
-    ((g_total)) && tooltip="${tooltip}\\n<b>${g}</b>  <span color='$(count_colour "$g_up" "$g_total")'>${g_up} of ${g_total} up</span>${section}"
+    [[ -n "$section" ]] && tooltip="${tooltip}\\n<b>${g}</b>${section}"
 done < <(cut -f2 <<< "$rows" | sort -u)
 # transient hosts are off the roster by design, so list them on their own, up or not
 for m in "${transient[@]}"; do
