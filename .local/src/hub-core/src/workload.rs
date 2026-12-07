@@ -307,11 +307,12 @@ fn runaway_cell(runaways: &[Runaway]) -> String {
 /// The Space table (section `machines`, above the machines table), on both surfaces: one row
 /// per machine that reports its cores, runaways first. The class columns are slots `c1`..`c8`
 /// whose headers are `Space::labels`, so the classes come from the data and the table's keys
-/// stay fixed.
+/// stay fixed. Runaway sits beside free, ahead of the classes, so a wide class list never pushes
+/// it out of view.
 impl Row for HostSpace {
     const COLUMNS: &'static [&'static str] = &[
-        "machine", "cores", "free", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem",
-        "disk", "runaway",
+        "machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8",
+        "other", "mem", "disk",
     ];
     const STATES: &'static [&'static str] = &["all", "runaway", "no split"];
     const FACETS: &'static [&'static str] = &[];

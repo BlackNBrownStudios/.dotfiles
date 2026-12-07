@@ -1186,11 +1186,11 @@ pub(crate) mod tests {
         );
         // The class columns are the classes the series name, nothing fixed: agents only here.
         assert!(
-            has(&out, "MACHINE CORES FREE AGENTS MEM FREE DISK FREE RUNAWAY"),
+            has(&out, "MACHINE CORES FREE RUNAWAY AGENTS MEM FREE DISK FREE"),
             "{out}"
         );
         assert!(
-            has(&out, "razer-laptop 16 1.4 0.5 no data no data -"),
+            has(&out, "razer-laptop 16 1.4 - 0.5 no data no data"),
             "{out}"
         );
         assert!(has(&out, "agents: run units 2 of 5"), "{out}");
