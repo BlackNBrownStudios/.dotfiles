@@ -24,26 +24,26 @@ EOF
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 }
 
-# runs <status> <id>...: the run list for that status
-runs() {
+# fixture_runs <status> <id>...: the run list for that status
+fixture_runs() {
   local s=$1
   shift
   jq -cn '{workflow_runs: [$ARGS.positional[] | {id: tonumber}]}' --args "$@" >"$API/actions_runs_status_${s}_per_page_100"
 }
 
-# jobs <run id> <status:label,label>...: that run's jobs
-jobs() {
+# fixture_jobs <run id> <status:label,label>...: that run's jobs
+fixture_jobs() {
   local r=$1
   shift
   jq -cn '{jobs: [$ARGS.positional[] | split(":") | {status: .[0], labels: (.[1] | split(","))}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
 }
 
 @test "counts the hosted jobs not yet done, queued ones too, in every other queued or running run" {
-  runs queued 2
-  runs in_progress 1 3
-  jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04 completed:ubuntu-24.04 in_progress:self-hosted,linux,light
-  jobs 2 queued:ubuntu-24.04 queued:self-hosted,linux,job-pod
-  jobs 3 in_progress:ubuntu-24.04 in_progress:ubuntu-24.04
+  fixture_runs queued 2
+  fixture_runs in_progress 1 3
+  fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04 completed:ubuntu-24.04 in_progress:self-hosted,linux,light
+  fixture_jobs 2 queued:ubuntu-24.04 queued:self-hosted,linux,job-pod
+  fixture_jobs 3 in_progress:ubuntu-24.04 in_progress:ubuntu-24.04
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 5
@@ -54,23 +54,23 @@ jobs() {
 }
 
 @test "no run in flight is 0" {
-  runs queued
-  runs in_progress
+  fixture_runs queued
+  fixture_runs in_progress
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 0
 }
 
 @test "a failed call fails the count, never a guess" {
-  runs queued 2
-  runs in_progress 1
-  jobs 1 in_progress:ubuntu-24.04
+  fixture_runs queued 2
+  fixture_runs in_progress 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
   # Negative control: run 2's jobs are missing, so its call fails.
   run --separate-stderr "$SUBJECT"
   assert_failure
   assert_output ''
   rm "$API/actions_runs_status_queued_per_page_100"
-  jobs 2 queued:ubuntu-24.04
+  fixture_jobs 2 queued:ubuntu-24.04
   run --separate-stderr "$SUBJECT"
   assert_failure
 }

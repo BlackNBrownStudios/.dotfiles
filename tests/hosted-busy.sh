@@ -13,6 +13,11 @@
 # 2026-12-07 18:47Z, 227 jobs waiting on hosted with the home pool 84% free. tests.yml's weights job
 # takes this from its cap and hands the rest to tests/shard.sh --matrix as SHARD_HOSTED_FREE.
 # Runs of the account's other repos are not counted: they run on the home pool.
+# Limits: it reads 100 runs per status and 100 jobs per run (a tests.yml run has about 45), and two
+# runs planning in the same minute read the same count, so a burst can overfill hosted by one
+# run's share until the queued jobs show in the next count. Each call is capped at 20 s, so a
+# stalled API fails the count well inside the weights job's 3 minutes; tests.yml then runs that
+# pick wholly on the pool with a warning.
 set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
@@ -22,7 +27,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 gh_get() {
-  curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api/$1"
+  curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api/$1"
 }
 
 gh_get "actions/runs?status=queued&per_page=100" >"$tmp/runs-queued" &

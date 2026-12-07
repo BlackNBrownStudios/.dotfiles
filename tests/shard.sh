@@ -153,7 +153,7 @@ weigh() {
 # the lowest such shard on a tie. The last $SHARD_POOL_SHARDS shards run at speed 1 and the rest at
 # $SHARD_HOSTED_SPEED, so with no pool count, every shard pool, or no speed, it is the plain LPT.
 # Why speeds: a pool shard runs bats on its pod's one core (tests/cpus.sh) behind a queue and an
-# image pull, a hosted one on four. With equal loads, the 8 pool shards of CI_POOL_SHARDS=8
+# image pull, a hosted one on four. With equal loads, a run's 8 pool shards
 # (2026-11-30 07:10Z) ran 180-466 s while the hosted ones ran 85-298 s, and big-pick walls went
 # from 291-480 s to 384-623 s (watch dotfiles-gate-budget, runs 46377873989 and 46386750753).
 lpt() {

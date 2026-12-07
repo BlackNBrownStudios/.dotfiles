@@ -246,9 +246,16 @@ jobs:
           fi
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
-            busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")
-            export SHARD_HOSTED_FREE=$((HOSTED_CAP > busy ? HOSTED_CAP - busy : 0))
-            echo "Hosted: $busy of the cap $HOSTED_CAP in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::CI_HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
+            cap=$((10#$HOSTED_CAP))
+            if busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
+              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
+              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
+              export SHARD_HOSTED_FREE=0
+              echo "::warning::tests/hosted-busy.sh could not read the hosted load (above), so every shard of this run is on the pool"
+            fi
           fi
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" &&
             matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
