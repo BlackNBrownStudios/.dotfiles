@@ -262,6 +262,7 @@ load 'fleet_dispatch_run_harness'
   assert_output claude
   FLEET_LEASE_TOOLS_HOLDER=razer-laptop run host_agent '{"slug":"fix-red","project":"game","tags":"red"}'
   assert_output ''
+  # With no FLEET_LEASE_TOOLS_HOLDER the sandbox's fleet-lease stub says this machine holds the tools lease: the red stays here.
   run host_agent '{"slug":"fix-rcl","project":"game","tags":"red needs:cluster"}'
   assert_output ''
   run host_agent '{"slug":"fix-st","project":"game","stacked_on":"p1=o/r#7"}'
