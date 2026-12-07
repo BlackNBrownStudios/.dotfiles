@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""queue-baseline - the numbers the agent-queue Rust port is measured against.
+
+  queue-baseline cpu [--hours N] [--json]      CPU seconds per user service, from the journal's
+                                               "Consumed ... CPU time" lines (one per stop), plus
+                                               the running services' cumulative CPU since start
+  queue-baseline calls [--hours N] [--json]    agent-queue calls per verb that Claude sessions made,
+                                               from the Bash tool calls in the transcripts
+  queue-baseline latency [--runs N] [--json]   wall time of the hot read verbs, p50/p95/max, run live
+
+Plan: ~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md (P2 writes the baseline, P10
+and P41 re-measure with the same commands). Env: QB_AQ is the agent-queue binary (default
+`agent-queue`), QB_JOURNAL a file of journal lines read instead of journalctl, QB_PROJECTS the
+transcript roots (colon-separated, default ~/.claude/projects), QB_NOW an ISO time standing in
+for now. Script and daemon callers of agent-queue are not counted: no call log exists for them.
+"""
+import argparse
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime, timedelta
+from pathlib import Path
+
+CONSUMED = re.compile(
+    r"(?P<unit>\S+): Consumed (?P<cpu>.+?) CPU time"
+    r"(?: over (?P<wall>.+?) wall clock time)?"
+    r"(?:, (?P<mem>[\d.]+[KMGT]?) memory peak)?"
+)
+DURATION_PART = re.compile(r"([\d.]+)\s*(d|h|min|ms|us|s)\b")
+DURATION_SECS = {"d": 86400, "h": 3600, "min": 60, "s": 1, "ms": 1e-3, "us": 1e-6}
+MEM_SCALE = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+# Read verbs a hub, a panel or a pass calls on every tick; the baseline times each.
+HOT_VERBS = [["list", "--json"], ["list", "--state", "active"], ["stats", "--json"], ["mine"]]
+# A call is agent-queue in command position (after a line start, ; & | or `(`), so prose in a
+# heredoc or an echo that names it is not one.
+CALL = re.compile(r"(?:^|[;&|(])[ \t]*(?:\w+=\S+[ \t]+)*agent-queue[ \t]+(?:--?\S+[ \t]+)*([a-z][a-z-]*)", re.M)
+
+
+def now():
+    return datetime.fromisoformat(os.environ["QB_NOW"]) if os.environ.get("QB_NOW") else datetime.now()
+
+
+def seconds(text):
+    return sum(float(n) * DURATION_SECS[u] for n, u in DURATION_PART.findall(text))
+
+
+def mem_bytes(text):
+    m = re.fullmatch(r"([\d.]+)([KMGT]?)", text)
+    return float(m.group(1)) * MEM_SCALE[m.group(2)] if m else 0.0
+
+
+def journal_lines(hours):
+    if os.environ.get("QB_JOURNAL"):
+        return Path(os.environ["QB_JOURNAL"]).read_text().splitlines()
+    since = (now() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+    out = subprocess.run(
+        ["journalctl", "--user", "--since", since, "-g", "Consumed", "-o", "cat", "--no-pager"],
+        capture_output=True, text=True, check=False,
+    )
+    return out.stdout.splitlines()
+
+
+def cmd_cpu(args):
+    rows = defaultdict(lambda: {"runs": 0, "cpu_s": 0.0, "wall_s": 0.0, "mem_peak_b": 0.0})
+    for line in journal_lines(args.hours):
+        m = CONSUMED.search(line)
+        if not m:
+            continue
+        unit = "(session scopes)" if m["unit"].endswith(".scope") else m["unit"]
+        r = rows[unit]
+        r["runs"] += 1
+        r["cpu_s"] += seconds(m["cpu"])
+        r["wall_s"] += seconds(m["wall"] or "")
+        r["mem_peak_b"] = max(r["mem_peak_b"], mem_bytes(m["mem"] or ""))
+    running = {}
+    if not os.environ.get("QB_JOURNAL"):
+        running = running_services()
+    ranked = sorted(rows.items(), key=lambda kv: -kv[1]["cpu_s"])
+    total = sum(r["cpu_s"] for _, r in ranked)
+    if args.json:
+        print(json.dumps({"hours": args.hours, "total_cpu_s": round(total, 1),
+                          "stopped": dict(ranked), "running": running}, indent=1))
+        return
+    print(f"CPU per user service over {args.hours}h, from journal Consumed lines (one per stop)")
+    print(f"{'unit':52} {'runs':>6} {'cpu_s':>10} {'share':>6} {'mem_peak':>9}")
+    for unit, r in ranked[: args.top]:
+        share = 100 * r["cpu_s"] / total if total else 0
+        print(f"{unit:52} {r['runs']:>6} {r['cpu_s']:>10.1f} {share:>5.1f}% {r['mem_peak_b'] / (1 << 20):>7.0f}M")
+    print(f"{'total (' + str(len(ranked)) + ' units)':52} {sum(r['runs'] for _, r in ranked):>6} {total:>10.1f}")
+    if running:
+        print("\nRunning services (CPU since each started: a long-lived unit logs Consumed only at stop)")
+        print(f"{'unit':52} {'uptime_h':>9} {'cpu_s':>10} {'cpu%':>6}")
+        for unit, r in sorted(running.items(), key=lambda kv: -kv[1]["cpu_s"])[: args.top]:
+            print(f"{unit:52} {r['uptime_s'] / 3600:>9.1f} {r['cpu_s']:>10.1f} {r['cpu_pct']:>5.1f}%")
+
+
+def running_services():
+    units = subprocess.run(
+        ["systemctl", "--user", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"],
+        capture_output=True, text=True, check=False,
+    ).stdout.split("\n")
+    out = {}
+    for line in units:
+        if not line.strip():
+            continue
+        unit = line.split()[0]
+        show = subprocess.run(
+            ["systemctl", "--user", "show", unit, "-p", "CPUUsageNSec", "-p", "ActiveEnterTimestampMonotonic"],
+            capture_output=True, text=True, check=False,
+        ).stdout
+        kv = dict(p.split("=", 1) for p in show.splitlines() if "=" in p)
+        try:
+            cpu_s = int(kv["CPUUsageNSec"]) / 1e9
+            up_s = time.clock_gettime(time.CLOCK_MONOTONIC) - int(kv["ActiveEnterTimestampMonotonic"]) / 1e6
+        except (KeyError, ValueError):
+            continue
+        if up_s > 0:
+            out[unit] = {"uptime_s": round(up_s, 1), "cpu_s": round(cpu_s, 1), "cpu_pct": round(100 * cpu_s / up_s, 2)}
+    return out
+
+
+def transcript_files(since):
+    roots = os.environ.get("QB_PROJECTS") or str(Path.home() / ".claude/projects")
+    for root in filter(None, roots.split(":")):
+        for p in Path(root).rglob("*.jsonl"):
+            try:
+                if p.stat().st_mtime >= since.timestamp():
+                    yield p
+            except OSError:
+                continue
+
+
+def cmd_calls(args):
+    since = now() - timedelta(hours=args.hours)
+    verbs, sessions = defaultdict(int), set()
+    for path in transcript_files(since):
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        if "agent-queue" not in text:
+            continue
+        for line in text.splitlines():
+            if "agent-queue" not in line:
+                continue
+            try:
+                ev = json.loads(line)
+                stamp = datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+                content = ev["message"]["content"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if stamp < since or stamp >= now() or not isinstance(content, list):
+                continue
+            for part in content:
+                if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                    for m in CALL.finditer(part.get("input", {}).get("command", "")):
+                        verbs[m.group(1)] += 1
+                        sessions.add(path.name)
+    total = sum(verbs.values())
+    if args.json:
+        print(json.dumps({"hours": args.hours, "calls": total, "per_hour": round(total / args.hours, 2),
+                          "sessions": len(sessions), "verbs": dict(sorted(verbs.items(), key=lambda kv: -kv[1]))}, indent=1))
+        return
+    print(f"agent-queue calls from Claude sessions' Bash tool over {args.hours}h: {total} ({total / args.hours:.1f}/h) in {len(sessions)} sessions")
+    for verb, n in sorted(verbs.items(), key=lambda kv: -kv[1]):
+        print(f"  {verb:20} {n:>6}")
+    print("Script and daemon callers (dispatch, hub, panel) are not counted: no call log exists for them.")
+
+
+def cmd_latency(args):
+    aq = os.environ.get("QB_AQ", "agent-queue")
+    rows = {}
+    for verb in HOT_VERBS:
+        times = []
+        for _ in range(args.runs):
+            t0 = time.perf_counter()
+            subprocess.run([aq, *verb], capture_output=True, check=False)
+            times.append(time.perf_counter() - t0)
+        times.sort()
+        rows[" ".join(verb)] = {
+            "runs": len(times),
+            "p50_ms": round(1000 * statistics.median(times), 1),
+            "p95_ms": round(1000 * times[min(len(times) - 1, int(0.95 * len(times)))], 1),
+            "max_ms": round(1000 * times[-1], 1),
+        }
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return
+    print(f"agent-queue wall time per read verb ({args.runs} runs each, this host, live store)")
+    print(f"{'verb':28} {'p50_ms':>8} {'p95_ms':>8} {'max_ms':>8}")
+    for verb, r in rows.items():
+        print(f"{verb:28} {r['p50_ms']:>8} {r['p95_ms']:>8} {r['max_ms']:>8}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="queue-baseline", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, fn in (("cpu", cmd_cpu), ("calls", cmd_calls), ("latency", cmd_latency)):
+        p = sub.add_parser(name)
+        p.add_argument("--json", action="store_true")
+        if name == "latency":
+            p.add_argument("--runs", type=int, default=20)
+        else:
+            p.add_argument("--hours", type=float, default=24)
+        if name == "cpu":
+            p.add_argument("--top", type=int, default=25)
+        p.set_defaults(fn=fn)
+    args = ap.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
