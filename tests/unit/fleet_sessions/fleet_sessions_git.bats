@@ -785,13 +785,14 @@ SH
   mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
   printf 'a\nb\nc\n' > "$SANDBOX/wt/site.yml"
   "${g[@]}" add .forgejo site.yml; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  # the branch changes site.yml; master changes another line of it, Forgejo squash-merges the branch as
-  # #1084 (a 3-way blob the branch never held, so ar-89's blob match misses it), then master rewrites the file
+  # the branch changes site.yml; master changes the same line and another, Forgejo squash-merges the branch as
+  # #1084 with the line resolved (a blob and a diff the branch never had, so neither ar-89's blob match nor
+  # ar-7881's patch-id finds it), then master rewrites the file
   "${g[@]}" checkout -q -b fix/pxe
   printf 'pxe\nb\nc\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe'
   local head; head="$("${g[@]}" rev-parse HEAD)"
   "${g[@]}" checkout -q -b m HEAD~1
-  printf 'a\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
+  printf 'a0\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
   printf 'pxe\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe (#1084)'
   echo 2 > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'later (#1090)'
   # the mirror has run too, so origin/master is the same tip
