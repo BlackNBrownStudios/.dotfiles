@@ -593,6 +593,28 @@ lab_states() {
   assert_failure
 }
 
+@test "route: a ready story row of an open row-less item is linked too, not only one route would shape or sheet (ar-6518)" {
+  route_board
+  row game agent gs-1 "- [ ] fix(game): a ready story row $T <!-- id:gs-1 -->"
+  row game agent gs-2 "- [ ] fix(game): a row a live item already holds $T <!-- id:gs-2 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gm-1 gs-1 gs-2; do board_row game agent "$k" '[]' '[]'; done
+  jq -c 'if .id == "gs-1" then .details = ["item: game-soak-2"] elif .id == "gs-2" then .details = ["item: game-drill-3"] else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  for s in game-soak-2 game-drill-3 game-holder; do
+    agent-queue add --project game --slug "$s" "$s" >/dev/null
+    [ -z "$(agent-queue show "$s" --json | jq -r '.row // empty')" ] || agent-queue set "$s" row= >/dev/null
+  done
+  agent-queue set game-holder row=game:gs-2 >/dev/null
+  run moves_of gm-1 gs-1 gs-2
+  assert_output $'gm-1 ready true -\ngs-1 story false link\ngs-2 started true -'
+  run cmd_route
+  assert_output --partial 'routed 1 unowned row(s) to their owner'
+  assert_equal "$(agent-queue show game-soak-2 --json | jq -r .row)" game:gs-1
+  # NEGATIVE CONTROL: a row a live item names stays that item's, though its item: line names another.
+  assert_equal "$(agent-queue show game-drill-3 --json | jq -r '.row // ""')" ''
+}
+
 @test "route: a dead #after/ gate (its row dropped or never filed) comes off and the row is judged again; an open target keeps its gate (plan mighty-dawn P13, ar-7842)" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"
