@@ -93,11 +93,11 @@ pub struct IdBody {
 }
 
 pub async fn accept(Json(b): Json<IdBody>) -> ApiResult<StatusCode> {
-    act(move || proposals::accept(&hub_core::session_actions::System, &b.id)).await
+    act(move |r| proposals::accept(r, &b.id)).await
 }
 
 pub async fn reject(Json(b): Json<IdBody>) -> ApiResult<StatusCode> {
-    act(move || proposals::reject(&hub_core::session_actions::System, &b.id)).await
+    act(move |r| proposals::reject(r, &b.id)).await
 }
 
 #[cfg(test)]

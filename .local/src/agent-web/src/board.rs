@@ -16,13 +16,13 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::layout;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Fail, System, Watched};
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{bad, ApiResult, Shared};
+use crate::{bad, failed, ApiResult, Shared};
 
 /// Whose rows (`scope=<profile>/<project>`, blank for every project) and the table view over
 /// them (`q`, `s`, `sort`, `dir`, `pg`, as hub_core::table reads them).
@@ -238,12 +238,19 @@ pub async fn write(
     Json(b): Json<WriteBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let w = to_write(b).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
-    // A malformed write is the page's fault (400); a refused one is the sheet's answer (409).
+    // A malformed write is the page's fault (400); one the CLI refused is the sheet's answer
+    // (409); a CLI that could not run or ran out of time is the server's (`crate::failed`).
     tasks::argv(&w).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
-    let out = tokio::task::spawn_blocking(move || tasks::apply(&System, &w))
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| bad(StatusCode::CONFLICT, e))?;
+    let out = tokio::task::spawn_blocking(move || {
+        let watched = Watched::new(&System);
+        tasks::apply(&watched, &w).map_err(|e| watched.failure(e))
+    })
+    .await
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|f| match f.kind {
+        Fail::Failed => bad(StatusCode::CONFLICT, f.words),
+        _ => failed(f),
+    })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
     s.queue.clear();
     Ok(Json(serde_json::json!({ "out": out.trim() })))
