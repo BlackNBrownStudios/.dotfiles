@@ -166,6 +166,11 @@ item_skip() {
   skip_event "$(jq -r '.project // ""' <<<"$1")" "$(item_headline "$1")" --item "$slug" "$2" || return 0
   item_skips_put "$slug" "$2"
 }
+# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
+full_skip() {
+  local q=${1:-${NEXT_QUEUED-$(next_items --points)}}
+  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$([ "$2" -gt 0 ] && echo units || echo pace)"
+}
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
