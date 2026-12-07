@@ -745,8 +745,12 @@ pub fn health(i: &crate::infra::Infra) -> Card {
     let up = i.machines.iter().filter(|m| m.state == "up").count();
     let unread = i.machines.iter().filter(|m| m.state == NO_DATA).count();
     let (d_down, d_warn, d_up) = i.domains();
+    // The big "N of M" is no figure (`widget_doc::figure_value`), so up and the total are parts
+    // too: health_machines_up and health_machines_total, the fleet chip's hover (fleet_pulse.sh).
     let mut c = Card::new("health", "Health", COUNTED)
         .bar(up, i.machines.len() - up - unread, unread)
+        .part("Machines up", up, lvl(i.machines.len() - up, Level::Warn))
+        .part("Machines total", i.machines.len(), Level::Ok)
         .part("Domains down", d_down, lvl(d_down, Level::Red))
         .part("Domains warn", d_warn, lvl(d_warn, Level::Warn))
         .part("Domains up", d_up, Level::Ok);

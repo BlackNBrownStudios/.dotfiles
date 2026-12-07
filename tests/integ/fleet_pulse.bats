@@ -12,7 +12,10 @@
 #
 # The curl stub serves the statuses API from $STATUSES and /roster from STUB_ROSTER
 # and STUB_DISPLAY (STUB_ROSTER_MODE=down fails the fetch, =html returns a non-JSON
-# 200), and logs every URL it is asked for to $CURL_LOG.
+# 200), and logs every URL it is asked for to $CURL_LOG. How many machines are up is the
+# hub-core Health card's, read through hub-figure: the stub at $FLEET_PULSE_FIGURE prints
+# $STUB_UP for health_machines_up and $STUB_TOTAL for health_machines_total, "?" and exit 1 for
+# a figure set to "?", and logs each name it is asked for to $FIGURE_LOG.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -59,6 +62,22 @@ EOF
   export GATUS_BASE="http://stub"
   export STUB_ROSTER="linux-cachyos gp-mac pi5-master pi4-worker4"
   export FLEET_ROSTER_TTL_MIN=0   # every run fetches the roster its test sets; the cache tests raise it
+
+  export FLEET_PULSE_FIGURE="$SANDBOX/bin/hub-figure-stub" FIGURE_LOG="$SANDBOX/figure.log"
+  cat > "$FLEET_PULSE_FIGURE" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$FIGURE_LOG"
+case "$1" in
+  health_machines_up) v="$STUB_UP" ;;
+  health_machines_total) v="$STUB_TOTAL" ;;
+  *) v="?" ;;
+esac
+echo "$v"
+[ "$v" != "?" ]
+EOF
+  chmod +x "$FLEET_PULSE_FIGURE"
+  # The Health card agrees with the fixture by default: pi4-worker4 is the one machine not up.
+  export STUB_UP=3 STUB_TOTAL=4
 }
 
 # --- the regression this file exists for -------------------------------------
@@ -154,7 +173,7 @@ EOF
 # custom/health already says "all is well", so a healthy fleet prints empty text and
 # hide-empty-text drops the chip; it comes back beside the heart only when something is off.
 @test "a fully healthy fleet prints no chip at all" {
-  STUB_ROSTER="linux-cachyos gp-mac pi5-master" STUB_DISPLAY="linux-cachyos=main gp-mac=gp" run "$MODULE"
+  STUB_UP=3 STUB_TOTAL=3 STUB_ROSTER="linux-cachyos gp-mac pi5-master" STUB_DISPLAY="linux-cachyos=main gp-mac=gp" run "$MODULE"
   assert_success
   assert_equal "$(jq -r .text <<< "$output")" ""
   assert_equal "$(jq -r .class <<< "$output")" healthy
@@ -163,7 +182,7 @@ EOF
 }
 
 @test "a healthy roster with a ghost token still shows the chip" {
-  STUB_ROSTER="linux-cachyos gp-mac pi5-master" STUB_DISPLAY="linux-cachyos=main retired-box=rb" run "$MODULE"
+  STUB_UP=3 STUB_TOTAL=3 STUB_ROSTER="linux-cachyos gp-mac pi5-master" STUB_DISPLAY="linux-cachyos=main retired-box=rb" run "$MODULE"
   assert_success
   assert_output --partial "rb<span color='#ffcc2f'>?</span>"
 }
@@ -180,10 +199,40 @@ EOF
   assert_success
   assert_equal "$(jq -r .text <<< "$output")" "<span color='#ffcc2f'>"$'\U000F0430'"</span>"
   assert_equal "$(jq -r .class <<< "$output")" degraded
-  assert_output --partial "pi4-worker4: DOWN"
-  # The hover: the group's count in amber (some up), the down host under it behind its red dot.
-  assert_equal "$(jq -r .tooltip <<< "$output" | sed -n '/^<b>k3s/,+1p')" "<b>k3s</b>  <span color='#ffcc2f'>1 of 2 up</span>
+  # The hover: the group with a host not up, no count of its own, the down host under it behind
+  # its red dot. A group with every host up is not listed.
+  assert_equal "$(jq -r .tooltip <<< "$output" | sed -n '/^<b>k3s/,+1p')" "<b>k3s</b>
   <span color='#ef5734'>○</span> pi4-worker4: DOWN (2h0m ago)"
+  refute_output --partial "<b>homelab</b>"
+}
+
+# --- one machines count: the Health card's -------------------------------------
+#
+# The hover read 22 of 22 up (Gatus, its own roster) while the Health card read 23 of 24
+# (ar-7920). The header and the icon are the Health card's figures; Gatus only names hosts.
+
+@test "the hover header and the icon are the Health card's machines figures, not the Gatus roster" {
+  STUB_UP=23 STUB_TOTAL=24 STUB_ROSTER="linux-cachyos gp-mac pi5-master" run "$MODULE"
+  assert_success
+  assert_output --partial "<b>Fleet pulse</b>  <span color='#ffcc2f'>23 of 24 up</span>"
+  assert_equal "$(jq -r .class <<< "$output")" degraded
+  assert_equal "$(sort "$FIGURE_LOG" | tr '\n' ' ')" "health_machines_total health_machines_up "
+  # Negative control: a Gatus host down while the card has every machine up is green.
+  STUB_UP=24 STUB_TOTAL=24 run "$MODULE"
+  assert_output --partial "<span color='#a6e34a'>24 of 24 up</span>"
+  assert_equal "$(jq -r .class <<< "$output")" healthy
+  assert_output --partial "pi4-worker4: DOWN"
+}
+
+@test "a figure hub-figure cannot read is ?, and nothing counts in its place" {
+  STUB_UP="?" run "$MODULE"
+  assert_success
+  assert_output --partial "<b>Fleet pulse</b>  <span color='#ffcc2f'>? of 4 up</span>"
+  assert_equal "$(jq -r .class <<< "$output")" unknown
+  # Never green on a figure it could not read, though every token is up.
+  STUB_UP="?" STUB_TOTAL="?" STUB_DISPLAY="linux-cachyos=main" run "$MODULE"
+  assert_output --partial "? of ? up"
+  assert_equal "$(jq -r .text <<< "$output")" "<span color='#ffcc2f'>"$'\U000F0430'"</span>"
 }
 
 # --- transient (~) tokens: a laptop only ever draws a ghost marker ------------
@@ -212,7 +261,7 @@ EOF
   {"name":"cachy-laptop","group":"homelab","results":[{"success":true,"timestamp":"$OLD"}]}
 ]
 JSON
-  STUB_ROSTER="linux-cachyos" STUB_DISPLAY="linux-cachyos=main ~cachy-laptop=lap" run "$MODULE"
+  STUB_UP=1 STUB_TOTAL=1 STUB_ROSTER="linux-cachyos" STUB_DISPLAY="linux-cachyos=main ~cachy-laptop=lap" run "$MODULE"
   assert_success
   assert_output --partial '"class": "healthy"'
   refute_output --partial " lap<"
@@ -253,7 +302,7 @@ JSON
     STUB_ROSTER="$roster" STUB_DISPLAY="" STUB_ROSTER_MODE=$mode run "$MODULE"
     assert_success
     refute_output --partial "reporting hosts only"
-    assert_output --partial "<b>workplace</b>  <span color='#a6e34a'>1 of 1 up</span>"
+    # pi4-worker4 is named only while it is on the roster in use: the later one drops it.
     assert_output --partial "pi4-worker4: DOWN"
   done
   # Negative control: a good fetch does replace it.
@@ -320,13 +369,13 @@ JSON
   assert_success
   assert_output --partial "linux-cachyos: STALE"
   FLEET_STALE_AFTER=600 STUB_ROSTER="linux-cachyos" STUB_DISPLAY="linux-cachyos=main" run "$MODULE"
-  assert_output --partial '"class": "healthy"'
+  refute_output --partial "STALE"
 }
 
 @test "an empty FLEET_STALE_AFTER falls back to the default instead of marking every host stale" {
   FLEET_STALE_AFTER= STUB_ROSTER="linux-cachyos" STUB_DISPLAY="linux-cachyos=main" run "$MODULE"
   assert_success
-  assert_output --partial '"class": "healthy"'
+  refute_output --partial "STALE"
 }
 
 @test "the stale window has one default, in fleet-pulse-roster.sh, not one per bar" {

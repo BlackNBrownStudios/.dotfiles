@@ -656,6 +656,36 @@ fn health_that_did_not_answer_is_no_data_with_why() {
     );
 }
 
+/// The fleet chip's hover reads the Health card's "N of M machines up" as two figures, since the
+/// big itself is no figure: they are the same N and M the card shows.
+#[test]
+fn health_publishes_the_machines_up_and_total_its_big_shows() {
+    let m = |host: &str, state: &str| crate::machines::Machine {
+        host: host.into(),
+        state: state.into(),
+        ..Default::default()
+    };
+    let i = crate::infra::Infra {
+        ok: true,
+        machines: vec![m("a", "up"), m("b", "up"), m("c", NO_DATA)],
+        ..Default::default()
+    };
+    let c = health(&i);
+    let f = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(
+        (
+            c.big.as_str(),
+            f["health_machines_up"],
+            f["health_machines_total"]
+        ),
+        ("2 of 3", 2, 3)
+    );
+    assert_eq!(f.get("health_headline"), None);
+    // A machine not up is a warn part, never a green one.
+    let up = c.parts.iter().find(|p| p.label == "Machines up").unwrap();
+    assert_eq!(up.level, Level::Warn);
+}
+
 #[test]
 fn alerts_wear_the_tab_level_and_a_read_error_shows() {
     let mut a = crate::alerts::Alerts {
