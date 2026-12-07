@@ -40,7 +40,8 @@ Verbs
                  --coverage` answer; skipped on a host with no routes file),
                  and `lease: tools` on a command watch whose kubectl
                  names an admin context the fleet lanes lack (skipped on
-                 a host with no tools-contexts file).
+                 a host with no tools-contexts file), and no loopback
+                 address in a `lease: tools` command watch.
                  This is a LINT, deliberately not part of plain
                  `validate`: the loop runs `validate` on every pass and sends a
                  manifest that fails it to ERROR *and notifies*, so promoting a
@@ -864,6 +865,26 @@ def lease_errors(doc):
     ]
 
 
+# A loopback address in a probe names whatever runs on the machine the probe runs on.
+LOOPBACK = re.compile(r"(?<![\w.])(127\.0\.0\.1|localhost|\[::1\])(?![\w.-])")
+
+
+def loopback_errors(doc):
+    """--strict only: a `lease: tools` probe does not reach a service on loopback.
+
+    It runs on the tools holder, and the fleet lanes (agent-web among them) run on the fleet holder; the
+    two leases split whenever `fleet` moves. agent-web-phone curled 127.0.0.1:8790 from the workstation
+    while agent-web ran on razer-laptop and read ERROR from 2026-12-02 to 12-07 (agent-web-phone-lease).
+    """
+    if scalar(doc.get("probe")) != "command" or scalar(doc.get("lease")) != "tools":
+        return []
+    hosts = sorted({m.group(1) for m in LOOPBACK.finditer(scalar(doc.get("expect_cmd")))})
+    return [
+        f"expect_cmd reaches {', '.join(hosts)} under `lease: tools`, so it reads the tools holder, where the "
+        "fleet lanes do not run once `fleet` moves; reach the service at the address its clients use"
+    ] if hosts else []
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -875,7 +896,8 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors):
+        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors,
+                      loopback_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))

@@ -706,6 +706,33 @@ kube_watch() {
   assert_output --partial "write it as a command probe with \`lease: tools\`"
 }
 
+# -- --strict: a tools-lease probe reaches no loopback service (agent-web-phone-lease) ----------
+# agent-web-phone curled 127.0.0.1:8790 under lease: tools, on the workstation, while agent-web ran on the
+# fleet holder razer-laptop: ERROR from 2026-12-02 to 12-07.
+
+@test "--strict refuses a loopback address under lease: tools, and allows it without the lease or in plain validate" {
+  local host
+  for host in 127.0.0.1:8790 localhost:8790 '[::1]:8790'; do
+    legible; without probe; without target; without expect_status
+    printf 'probe: command\nexpect_cmd: curl -sf http://%s/healthz\nlease: tools\n' "$host" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "under \`lease: tools\`, so it reads the tools holder"
+    run "$SM" validate "$M"
+    assert_success
+    without lease
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
+}
+
+@test "--strict lets a tools-lease probe name a host that only contains a loopback word" {
+  legible; without probe; without target; without expect_status
+  printf 'probe: command\nexpect_cmd: curl -sf http://notlocalhost.lan:8790/ http://10.127.0.0.10/\nlease: tools\n' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
 # -- labels: what the Command Center groups a watch by (ar-6154) ----------------
 
 @test "labels prints each manifest's sorted system ids and its bookkeeping flag, paused ones too" {
