@@ -277,10 +277,6 @@ web_needs() {
   return 0
 }
 
-# What the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop passed a
-# hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man URL, and
-# the memory for agent-web beside 15 session units.
-
 # Memory a lease home has in all, in MiB: agent-web's cap (its own phase), about 2 GiB for Sentinel,
 # dispatch and the lane runners, and the sessions the holder cap leaves it. A starting value, re-derived
 # with agent-web's cap.
@@ -320,10 +316,12 @@ deadman_needs() {
 watch_needs() {
   local out tool watches rc=0 err
   err=$(mktemp)
-  out=$("$here/sentinel-manifest" runs-here 2>"$err") || rc=$?
+  # Bounded like forgejo-token in file_needs: a wedged parse must not hold publish.
+  out=$(timeout 30 "$here/sentinel-manifest" runs-here 2>"$err") || rc=$?
   case "$rc" in
     0) ;;
     3) echo "the Sentinel watches are not here ($(head -n 1 "$err" | cut -c1-200)): the agent store has not synced them, and the holder runs them all" ;;
+    124) echo "sentinel-manifest runs-here took over 30s here, so the watches it would run are unread" ;;
     *) echo "cannot read the Sentinel watches here: $(head -n 1 "$err" | cut -c1-200)" ;;
   esac
   rm -f "$err"
@@ -347,7 +345,9 @@ memory_needs() {
   return 0
 }
 
-# owner_needs -> the needs read from their owners.
+# owner_needs -> what the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop
+# passed a hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man
+# URL, and the memory for agent-web beside 15 session units.
 owner_needs() {
   tool_needs
   deadman_needs

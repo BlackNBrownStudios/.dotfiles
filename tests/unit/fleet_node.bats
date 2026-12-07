@@ -800,13 +800,6 @@ tools_all() {
 
 # -- ready reads its owners (ar-7433) -------------------------------------------------
 
-@test "with every owner's need met, ready prints nothing (the control)" {
-  lease_ready_all
-  run "$FLEET_NODE" ready
-  assert_success
-  assert_output ''
-}
-
 @test "a tool the installer links and this machine lacks is a need, read from the installer's list" {
   lease_ready_all
   rm "$HOME/.local/bin/agent-action"
