@@ -410,8 +410,9 @@ cmd_requested_stalled() {
 # fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
 # gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
 # leave on a decision sheet, plan naur P4) is the human's and live; an #rbw/ gate is asked when an open
-# ask names its entry as a whole word or the row has a live #ask/ gate of its own (its sheet line or the leave), and
-# a movable row whose only fault is an unasked #rbw/ gate joins the decision sheet (rule rbw, mighty-dawn P12). Shaping by size or brief skips an epic, and a shaping row behind a gate of its own reads that gate, since promote refuses it until the gate clears. `chain` is the least fixpoint over
+# ask names its entry as a whole word (an open sheet does: its line names it) or the human answered an ask on the row
+# (its #ask/<id> cleared, as a sheet's start leaves it, or #ask/<id>/left), and a movable row whose only fault is an
+# unasked #rbw/ gate joins the decision sheet (rule rbw, mighty-dawn P12), its line naming the secret. Shaping by size or brief skips an epic, and a shaping row behind a gate of its own reads that gate, since promote refuses it until the gate clears. `chain` is the least fixpoint over
 # #after/ links between agent rows: a row waiting on one whose owner is not live is not live either, a cycle
 # included. The output is {board_unowned_rows, counts, rows}: the rows with no live owner, the count per state and
 # owner, and every row, those with no live owner first.
@@ -458,7 +459,8 @@ def row_state:
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
      if (.type // "") != "epic" and ((.size // "" | ascii_downcase) | IN("l", "xl")) then "size \(.size | ascii_upcase)" else empty end,
      if (.type // "") != "epic" and .unbriefed == true then "no brief" else empty end] as $shape
-  | any($open[]; (.t | startswith("ask/")) and (.st != "dead" or (.t | test("^ask/[^/]+/left$")))) as $asked
+  | any((.tags_cased // .tags // [])[]; . as $t | test("^ask/[^/]+(/left)?$")
+      and (endswith("/left") or ((($g["\($t)@\($id)"] // $g[$t]) // {}).st == "clear"))) as $asked
   | [$open[] | select((.t | startswith("rbw/")) and .st != "dead" and ($asked | not) and ($aw[.t | split("/") | last] | not)) | .t] as $unasked
   | [$open[] | if (.t | test("^ask/[^/]+/left$")) then empty
       elif .st == "dead" then "#\(.t) never clears: \(.why)"
@@ -467,7 +469,9 @@ def row_state:
       else empty end] as $bad
   | def gated_state:
       (if ($unasked | length) > 0 and ($bad | length) == ($unasked | length) and $movable then
-        sheet("no ask puts its secret to the human: \($unasked | map(ltrimstr("rbw/")) | join(", ")) not in rbw yet"; "rbw"; "")
+        sheet("no ask puts its secret to the human: \($unasked | map(sub("^rbw/+"; "")) | join(", ")) not in rbw yet"
+          + ([if ($shape | length) > 0 then "it also needs shaping (\($shape | join(", ")))" else empty end,
+              if ($off | startswith("kind ")) then $off else empty end] | map("; " + .) | join("")); "rbw"; "")
       else
         (if any($open[]; .t | test("^(ask|rbw|hold/row-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
         + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)

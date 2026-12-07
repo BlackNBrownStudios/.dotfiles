@@ -305,32 +305,37 @@ route_board() {
   gate_rbw
   gate_ask a1 pending
   # gk-1 is hc-1444's shape, gk-2 pmp-350's (a T3 word and an rbw gate no ask names), gk-3 hc-1046's (a T3 word, waits
-  # on a pending ask), gk-4 hc-508's (after the rbw row), gk-5 a T3 word with no gate.
+  # on a pending ask), gk-4 hc-508's (after the rbw row), gk-5 a T3 word with no gate, gk-6 an rbw gate beside an ask
+  # about something else, which does not ask the secret.
   row game agent gk-1 "- [ ] feat(game): deploy the bot $T #rbw/discord/bot_token <!-- id:gk-1 -->"
   row game agent gk-2 "- [ ] ci(game): re-encrypt the token $T #rbw//sandbox_key <!-- id:gk-2 -->"
   row game agent gk-3 "- [ ] feat(game): a read-only auth login $T #ask/a1 <!-- id:gk-3 -->"
   row game agent gk-4 "- [ ] feat(game): after the bot $T #after/gk-1 <!-- id:gk-4 -->"
   row game agent gk-5 "- [ ] fix(game): rotate the prod dns record $T <!-- id:gk-5 -->"
-  run moves_of gm-1 gk-1 gk-2 gk-3 gk-4 gk-5
-  assert_output $'gk-1 human false sheet\ngk-2 human false sheet\ngk-3 human true -\ngk-4 waits false -\ngk-5 human false sheet\ngm-1 ready true -'
+  row game agent gk-6 "- [ ] fix(game): wire the key in $T #ask/a1 #rbw/infra/key3 <!-- id:gk-6 -->"
+  run moves_of gm-1 gk-1 gk-2 gk-3 gk-4 gk-5 gk-6
+  assert_output $'gk-1 human false sheet\ngk-2 human false sheet\ngk-3 human true -\ngk-4 waits false -\ngk-5 human false sheet\ngk-6 human false sheet\ngm-1 ready true -'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
   # the line names the secret, with no # tag, so the human reads what to add
   grep -q 'gk-1 (sheet): no ask puts its secret to the human: discord/bot_token not in rbw yet; feat(game): deploy the bot' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  for k in gk-1 gk-2 gk-5; do grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet"; done
+  grep -q 'gk-2 (sheet): no ask puts its secret to the human: sandbox_key not in rbw yet' "$HOME/.agent/asks/game/sheet1.md"
+  for k in gk-1 gk-2 gk-5 gk-6; do grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet"; done
   # NEGATIVE CONTROL: the ready row and the row on a pending ask are not touched
   run grep -E 'ptask .* (gm-1|gk-3|gk-4)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  # moved, the rbw rows read the sheet's ask as theirs and the row after one takes its root's state: none moves again
-  run moves_of gk-1 gk-2 gk-4
-  assert_output $'gk-1 human true -\ngk-2 human true -\ngk-4 waits true -'
-  # the human left gk-1 on the sheet: its leave still asks the secret, so the row is not put on the next sheet
-  sed -i 's|#ask/sheet1/line <!-- id:gk-1 -->|#ask/sheet1/left <!-- id:gk-1 -->|' "$NOTES_FIXTURE/rows.game.agent"
-  sed -i 's/^status: .*/status: answered/' "$HOME/.agent/asks/game/sheet1.md"
-  run moves_of gk-1
-  assert_output 'gk-1 human true -'
+  # moved, each rbw row reads the open sheet, whose line names its secret, and the row after one takes its root's
+  # state: none moves again
+  run moves_of gk-1 gk-2 gk-4 gk-6
+  assert_output $'gk-1 human true -\ngk-2 human true -\ngk-4 waits true -\ngk-6 human true -'
+  # the human answered: start leaves gk-1 a cleared #ask/sheet1 and leave gk-2 #ask/sheet1/left; either is the human's
+  # answer on the secret, so neither row goes on the next sheet while the secret is still missing
+  sed -i -e 's|#ask/sheet1/line <!-- id:gk-1 -->|#ask/sheet1 <!-- id:gk-1 -->|' -e 's|#ask/sheet1/line <!-- id:gk-2 -->|#ask/sheet1/left <!-- id:gk-2 -->|' "$NOTES_FIXTURE/rows.game.agent"
+  sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$HOME/.agent/asks/game/sheet1.md"
+  run moves_of gk-1 gk-2
+  assert_output $'gk-1 human true -\ngk-2 human true -'
 }
 
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
