@@ -229,6 +229,9 @@ if command -v python3 >/dev/null 2>&1; then
     rc=1
   fi
   rm -rf "$aj_plant"
+else
+  echo "argjson: python3 NOT INSTALLED (skipped)"
+  skipped+=("argjson")
 fi
 
 # RULE 6: no retired name comes back. A name .config/skill-drift/retired lists (a removed command,

@@ -13,7 +13,8 @@ on its line or the comment line right above.
 A site is `--argjson <name> <value>` whose value expands something: a `$` outside single quotes (a
 variable, `"$(cmd)"`). A literal (`--argjson n 5`, `--argjson o '{"a":1}'`) is out of scope, and so
 is a line that is only a comment. A value that sits on the next line after a trailing backslash is
-read with its `--argjson`. FILE is each shell file to read (tests/lint.sh passes the ones
+read with its `--argjson`, and a marker may sit on either line. A usage string that prints the
+flag counts as a site: mark it or reword it. FILE is each shell file to read (tests/lint.sh passes the ones
 tests/lint-files.sh selects, which has no .bats file).
 
 With --base REV only a site on a line the tree adds against REV is reported, so the sites already on
@@ -26,17 +27,39 @@ import re
 import subprocess
 import sys
 
-ARGJSON = re.compile(r"--argjson\s+\S+\s+(\"(?:[^\"\\]|\\.)*\"|'[^']*'|\S+)")
+ARGJSON = re.compile(r"--argjson\s+\S+\s+")
 OPEN_ARGJSON = re.compile(r"--argjson(?:\s+\S+)?\s*\\$")
 MARKER = re.compile(r"#\s*bounded:\s*\S")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
-def expands(value):
-    """True when a shell expansion is in the value: a `$` that single quotes do not cover."""
-    if value.startswith("'"):
-        return False
-    return "$" in value
+def expands(text, start):
+    """True when the shell word at text[start:] expands something: a `$` that single quotes do not cover.
+
+    The word ends at the first unquoted blank, so `'{"a":'"$x"'}'` (a template with a variable spliced
+    in between single-quoted parts) is read whole, and `'$x'` alone is a literal.
+    """
+    quote = None
+    i = start
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = None
+            elif c == "$":
+                return True
+        elif c in "'\"":
+            quote = c
+        elif c == "$":
+            return True
+        elif c.isspace():
+            break
+        i += 1
+    return False
 
 
 def sites(lines):
@@ -47,10 +70,10 @@ def sites(lines):
         text = line
         if OPEN_ARGJSON.search(line) and i + 1 < len(lines):
             text = line.rstrip()[:-1] + " " + lines[i + 1].strip()
-        if not any(expands(m.group(1)) for m in ARGJSON.finditer(text)):
+        if not any(expands(text, m.end()) for m in ARGJSON.finditer(text)):
             continue
         above = lines[i - 1] if i else ""
-        if MARKER.search(line) or (above.lstrip().startswith("#") and MARKER.search(above)):
+        if MARKER.search(text) or (above.lstrip().startswith("#") and MARKER.search(above)):
             continue
         yield i + 1, line.strip()
 
@@ -63,13 +86,17 @@ def lines_added_since(base):
     )
     if out.returncode != 0:
         sys.exit("lint-argjson: git diff against %s failed: %s" % (base, out.stderr.strip()))
-    per_file, current = {}, None
+    per_file, current, header = {}, None, False
     for row in out.stdout.splitlines():
-        if row.startswith("+++ "):
-            current = per_file.setdefault(row[6:], set()) if row.startswith("+++ b/") else None
-        elif current is not None:
+        if row.startswith("diff --git "):
+            header, current = True, None
+        elif header and row.startswith("+++ "):
+            # git ends a name that holds a blank with a tab
+            current = per_file.setdefault(row[6:].rstrip("\t"), set()) if row.startswith("+++ b/") else None
+        elif row.startswith("@@"):
+            header = False
             hunk = HUNK.match(row)
-            if hunk:
+            if hunk and current is not None:
                 first = int(hunk.group(1))
                 current.update(range(first, first + int(hunk.group(2) if hunk.group(2) is not None else 1)))
     return per_file

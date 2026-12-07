@@ -37,6 +37,13 @@ lint_all() {
   assert_success
 }
 
+@test "a variable spliced between single-quoted parts is a site; a single-quoted literal with a dollar is not" {
+  run lint_all splice $'jq -n --argjson o \'{"items":\'"$items"\'}\' .'
+  assert_failure 1
+  run lint_all quoted $'jq -n --argjson o \'{"a":"$x"}\' .'
+  assert_success
+}
+
 @test "a bounded: marker on the line or the comment line above passes it; a bare one does not" {
   run lint_all same 'jq -n --argjson n "$n" . # bounded: a count'
   assert_success
@@ -52,6 +59,11 @@ lint_all() {
   run lint_all split $'jq -n --argjson seen \\\n  "$seen" .'
   assert_failure 1
   assert_output --partial "split:1:"
+}
+
+@test "a marker on the value line of a split --argjson passes it" {
+  run lint_all splitmarked $'jq -n --argjson seen \\\n  "$seen" . # bounded: one pass'
+  assert_success
 }
 
 @test "with --base only a line the tree adds is reported: a site already in the base passes, a new one fails" {
@@ -87,6 +99,22 @@ lint_all() {
   git add n.sh
   run python3 "$LINT" --base "$base" n.sh
   assert_failure 1
+}
+
+@test "a path with a blank and an added line that starts with ++ are read right" {
+  local repo="$D/repo"
+  git init -q "$repo"
+  git -C "$repo" config user.email t@example.com
+  git -C "$repo" config user.name t
+  printf 'echo hi\n' >"$repo/my script.sh"
+  git -C "$repo" add .
+  git -C "$repo" commit -q -m base
+  base=$(git -C "$repo" rev-parse HEAD)
+  cd "$repo"
+  printf '++ x\njq -n --argjson fresh "$fresh" .\n' >>"my script.sh"
+  run python3 "$LINT" --base "$base" "my script.sh"
+  assert_failure 1
+  assert_output --partial "my script.sh:3: jq -n --argjson fresh"
 }
 
 @test "usage: neither or both of --base and --all is refused" {
