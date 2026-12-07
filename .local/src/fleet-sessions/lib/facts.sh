@@ -121,7 +121,7 @@ quiet_before() {
 # decided run failed: "workflow \t first_red_sha \t last_green_sha|- \t open_epoch|-". The red sha is the
 # FIRST failure after the last green (the oldest in the window when there is none), so the
 # fact holds still while a red streak runs on, and the suspect range ends where it broke.
-# Cancelled, skipped, running and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
+# Cancelled, skipped, running, setup-only (MAIN_STREAKS) and FLEET_PARTIAL_RUNS runs decide nothing, so they are passed over,
 # and so is a workflow MAIN_LIVE drops (no run in MAIN_STALE_HOURS before the branch's newest run).
 # open_epoch is when the newest run after a one-run red started, while the ledger holds it open:
 # it may already be green on GitHub, which the ledger shows up to ~20 minutes later (main_health's
@@ -132,7 +132,7 @@ main_state() {
     'map(select(.workflowName // "" | test($partial) | not))
      | '"$MAIN_LIVE"' | . as $runs | '"$MAIN_STREAKS"' | .red as $red
      | [$runs[] | select(.workflowPath == $red.workflowPath and (.createdAt // "") > ($red.createdAt // "~"))] as $after
-     | (if any($after[]; .status == "completed" and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
+     | (if any($after[]; .status == "completed" and (.setupOnly | not) and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
         else [$after[] | select(.status != "completed") | .createdAt // empty | fromdateiso8601] | max end) as $open
      | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
