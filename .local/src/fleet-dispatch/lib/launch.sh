@@ -199,6 +199,7 @@ start_ready() {
 
 # harness_spends_gateway <harness> -- rc 0 when its runs go through the LiteLLM gateway.
 harness_spends_gateway() {
+  # bounded: gl is the gateway launcher names of the harness conf, a short list
   jq -ne --arg h "$1" --slurpfile map "$HARNESSES" --argjson gl "$GATEWAY_LAUNCHERS" "{agent: \$h} | $SPENDS_GATEWAY_JQ" >/dev/null 2>&1
 }
 
@@ -587,10 +588,10 @@ route() {
   # trains: that is where its cap and review hand-off are applied (sandbox_item_why, gateway_launch). A
   # pair the verdict promoted for the class is no trainee there: it stays at its own fit and runs direct.
   if [ "$pinned" = 0 ] && trainee_why "$it" >/dev/null &&
-    trn=$(jq -c --argjson t "$TRAINEE_CONF" --slurpfile H "$HARNESSES" --argjson n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" \
-      --argjson v "${verdict:-null}" '. as $c | (($v // {}).direct // []) as $p
-        | [$t.candidates[] | select(($H[0].harnesses[.harness].sandbox // "") != "" and ("\(.harness):\(.model)" as $k | $p | index($k) | not))]
-        | [group_by(.harness)[] | .[$n % length] | . + {fit: -1}] + $c' <<<"$cands"); then
+    trn=$(jq -c --slurpfile t <(printf '%s\n' "$TRAINEE_CONF") --slurpfile H "$HARNESSES" --slurpfile n <(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1) \
+      --slurpfile v <(printf '%s\n' "${verdict:-null}") '. as $c | (($v[0] // {}).direct // []) as $p
+        | [$t[0].candidates[] | select(($H[0].harnesses[.harness].sandbox // "") != "" and ("\(.harness):\(.model)" as $k | $p | index($k) | not))]
+        | [group_by(.harness)[] | .[$n[0] % length] | . + {fit: -1}] + $c' <<<"$cands"); then
     cands=$trn
   fi
   # A trainee-floor start (trainee_floor_start) takes the floor's harness as a trainee, nothing else.
@@ -632,8 +633,8 @@ route() {
     elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
     else ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0
     fi
-  done < <(jq -r --argjson c "$cands" --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
-      | $c | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
+  done < <(jq -r --slurpfile c <(printf '%s\n' "$cands") --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
+      | $c[0] | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
           else ($hs[.harness].source // "") as $s | ([$r.sources[]? | select(.name == $s) | .rank] | first) end // 1e9))
       | sort_by(.fit, .rank)[] | "\(.harness) \(.model)"' <<<"$ACCT_ROWS" 2>/dev/null ||
     # No readable map: claude is the one harness a start could launch.

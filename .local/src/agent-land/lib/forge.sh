@@ -84,6 +84,7 @@ pr_open_pending() {
   [ -z "$fj" ] || return 0
   local out
   out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  # bounded: n is one PR number
   jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
     | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
         (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
@@ -293,6 +294,7 @@ pr_branch_policy() {
   jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0
   if out=$(gh api "repos/$repo/branches/$base/protection" 2>&1); then
     ! jq -e '(.required_status_checks.contexts // []) + (.required_status_checks.checks // []) | length > 0' <<<"$out" >/dev/null 2>&1 || required=yes
+    # bounded: r is the required-check names of the base's branch rules, one short name per rule
     required_names=$(jq -c --argjson r "$required_names" '$r + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
     jq -e '.required_status_checks.strict == true' <<<"$out" >/dev/null 2>&1 || strict=no
   else

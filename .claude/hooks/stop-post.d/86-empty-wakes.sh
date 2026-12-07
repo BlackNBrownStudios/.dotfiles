@@ -94,6 +94,7 @@ coord=false
 shepherd_has_label "$SID" coordinator && coord=true
 mkdir -p "$EMPTY_WAKE_STATE" && : > "$BLOCKED"
 # gate: hook-stop-empty-wakes
+# bounded: n is a wake count and coord a true/false flag
 jq -n --argjson n "$n" --argjson coord "$coord" '{decision: "block", reason: (
   "empty-wakes: this is wake \($n) in a row on a Monitor expiry with no events since the last real prompt, so the watch is only a timer that re-reads the whole context every 30 minutes. "
   + "Stop it (TaskStop) and do not re-arm. "

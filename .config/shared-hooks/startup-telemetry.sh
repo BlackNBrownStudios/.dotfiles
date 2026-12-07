@@ -100,6 +100,7 @@ startup_record() {
   hook_ms=$hook_age
   [ "$hook_ms" != null ] || hook_ms=$(jq -n "$phases | [.[]] | add" 2>/dev/null) || hook_ms=null
   [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
+  # bounded: phases and mcp are the one startup's phase timings and MCP server list, hook_ms and the ages numbers
   jq -nc --arg sid "$2" --arg source "$3" --arg project "$4" --arg hook "$1" \
      --argjson phases "$phases" --argjson mcp "$mcp" --argjson hook_ms "${hook_ms:-null}" \
      --argjson c "$claude_age" --argjson h "$hook_age" \

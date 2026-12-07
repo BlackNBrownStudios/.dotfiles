@@ -40,6 +40,7 @@ acct() {
   # --json: the row, its why the src.<name> text past "<name>: ", and live.<name> (a JSON object) merged in.
   if [ "${4:-}" = --json ]; then
     w=$(cat "$NOTES_FIXTURE/src.$3" 2>/dev/null) && ok=false || ok=true
+  # bounded: a test fixture, one small live.<name> object
     jq -nc --arg n "$3" --arg w "${w#"$3: "}" --argjson ok "$ok" --argjson x "$(cat "$NOTES_FIXTURE/live.$3" 2>/dev/null || echo {})" \
       '"'"'{name: $n, live: 0, max_live: 2, room: {ok: $ok, why: (if $ok then "it has room" else $w end)}} + $x'"'"'
     [ "$ok" = true ]; exit
@@ -264,7 +265,9 @@ case "${args[0]}" in
         else jq -c --arg later "$(cat "$F/later.version")" '.rows |= map(select(.tags | index($later) | not))'; fi
     fi; } | if [ -f "$F/board.no_open_of" ]; then jq -c 'del(.open_of)'; else cat; fi | if [ -f "$F/board.sprints" ]; then jq -c --slurpfile s "$F/board.sprints" '. + {sprints: $s[0]}'; else jq -c '. + {sprints: (.sprints // [])}'; fi |
     # `projects`: each project with an $F/inbox.<project> file, its profile ($F/profile.<project>, else none) and its Inbox count
+    # bounded: a test fixture, the few projects of the fixture dir
     jq -c --argjson pj "$(for i in "$F"/inbox.*; do [ -f "$i" ] || continue; q=${i#"$F/inbox."}
+        # bounded: a test fixture, one count of a fixture inbox file
         jq -n --arg p "$q" --arg pf "$(cat "$F/profile.$q" 2>/dev/null)" --argjson n "$(grep -c . "$i")" '{project: $p, profile: $pf, inbox: $n}'
       done | jq -sc .)" '. + {projects: $pj}' |
     # --id <ID>...: `{today, rows}` of every row, open or closed, with one of those ids, as the real lookup.

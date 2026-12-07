@@ -35,11 +35,13 @@ canary_harvest() {
   [ -n "$days" ] || days=$(jq -r '.days // 7' <<<"$cfg")
   week=$(canary_week)
   kept=0; [ ! -s "$HARVEST_LOG" ] || kept=$(jq -s --arg w "$week" 'map(select(.kept and .week == $w)) | length' "$HARVEST_LOG" 2>/dev/null) || kept=0
+  # bounded: kept is a count
   left=$(jq -r --argjson k "$kept" '[.per_week - $k, .per_run] | min' <<<"$cfg")
   [ -n "$dry" ] || [ "$left" -gt 0 ] || { report_outcome NOOP "nothing to verify: week $week has $kept of per_week $(jq .per_week <<<"$cfg") kept, per_run $(jq .per_run <<<"$cfg")"; return 0; }
   [ -n "$dry" ] || [ "$BENCH_CANARY_HARVEST_DIR" != "$BENCH_CANARY_DIR" ] || { report_outcome FAILED "the harvest dir is the hand-made set's"; return 1; }
   declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
   # A PR is decided once, except a verify that may have failed for the host's sake (retry), tried `retries` times.
+  # bounded: n is the retries setting, one number
   if [ -s "$HARVEST_LOG" ]; then while read -r i; do seen[$i]=1; done < <(jq -rs --argjson n "$(jq '.retries // 2' <<<"$cfg")" \
     'group_by(.id)[] | select(any(.retry != true) or length >= $n) | .[0].id' "$HARVEST_LOG" 2>/dev/null); fi
   while IFS=$'\t' read -r proj stack; do
@@ -79,8 +81,9 @@ harvest_one() {
     return 0; }
   text=$(so_pr_view "$num" "$repo" title,body,url '[.title, .body, .url] | @json' 2>/dev/null) && [ -n "$text" ] ||
     { say "harvest: $id: its PR could not be read, left for the next pass"; return 0; }
-  task=$(jq -c --arg id "$id" --arg p "$proj" --arg w "$week" --argjson t "$text" --argjson c "$cfg" '
-    ($t[1] // "" | split("\n") | map(select(test("^(Item|Task|Review|After deploy|Dup|Split|assumed|Co-Authored-By):|Generated with"; "i") | not))
+  # bounded: c is the harvest config, a few stacks
+  task=$(jq -c --arg id "$id" --arg p "$proj" --arg w "$week" --slurpfile tx <(printf '%s\n' "$text") --argjson c "$cfg" '
+    $tx[0] as $t | ($t[1] // "" | split("\n") | map(select(test("^(Item|Task|Review|After deploy|Dup|Split|assumed|Co-Authored-By):|Generated with"; "i") | not))
        | join(" ") | gsub("\\s+"; " ") | ltrimstr(" ")) as $body
     | {id: $id, project: $p, pr: ($t[2] // "" | sub("^https?://(github\\.com/)?"; "") | sub("/pulls?/(?<n>[0-9]+)$"; "#\(.n)")),
        task: ("\($t[0])\(if $body == "" then "" else ". \($body)" end)" | .[:$c.max_chars // 1500]), harvested: $w} + .' <<<"$task") ||
@@ -100,10 +103,12 @@ harvest_task() {
   st=$(jq -ce --arg s "$2" '.stacks[$s] | select(.tests and .lay and .name and .cmd)' <<<"$cfg") || { echo "no stack $2 in the harvest config"; return 1; }
   base=$(git -C "$repo" rev-parse -q --verify "$sha^1") || { echo "no parent"; return 1; }
   files=$(git -C "$repo" diff --no-renames --diff-filter=d --name-only "$base" "$sha") || { echo "no diff"; return 1; }
+  # bounded: st is one stack of the harvest config, four regexes and a command
   mapfile -t tf < <(jq -Rr --argjson s "$st" 'select(length > 0 and test($s.tests))' <<<"$files")
   [ "${#tf[@]}" -gt 0 ] || { echo "no test file changed"; return 1; }
   # Each test name added (+) and not removed (-), with the file it was added in: {tests} names only those files.
   names=$(git -C "$repo" diff -U0 --no-renames "$base" "$sha" -- "${tf[@]}" |
+    # bounded: st is one stack of the harvest config, four regexes and a command
     jq -Rsc --argjson s "$st" 'reduce (split("\n")[]) as $x ({f: null, r: []};
         if ($x | startswith("+++ b/")) then .f = $x[6:] elif ($x | startswith("+++ ") or startswith("--- ")) then .
         elif ($x | startswith("+") or startswith("-")) then (($x[1:] | capture($s.name)? | .n) // null) as $n
@@ -112,14 +117,17 @@ harvest_task() {
       | (.r | map(select(.add | not) | .n)) as $gone | [.r[] | select(.add and (.n | IN($gone[]) | not))] | unique_by(.n)')
   [ "$names" != '[]' ] || { echo "no new test"; return 1; }
   lines=$(git -C "$repo" diff --numstat --no-renames "$base" "$sha" |
+    # bounded: st is one stack of the harvest config, four regexes and a command
     jq -Rs --argjson s "$st" '[split("\n")[] | split("\t") | select(length == 3 and (.[2] | test($s.lay) or test($s.tests) | not))
       | (.[0] | tonumber? // 0) + (.[1] | tonumber? // 0)] | add // 0')
   [ "$lines" -gt 0 ] || { echo "no change outside its tests"; return 1; }
+  # bounded: l is a line count
   pts=$(jq -r --argjson l "$lines" 'first(.pts[] | select($l <= .lines) | .pts) // empty' <<<"$cfg")
   [ -n "$pts" ] || { echo "$lines lines changed outside its tests, past the last size"; return 1; }
-  jq -nc --argjson s "$st" --arg b "$base" --arg m "$sha" --argjson r "$names" \
+  # bounded: st is one stack of the harvest config, p a point count
+  jq -nc --argjson s "$st" --arg b "$base" --arg m "$sha" --slurpfile r <(printf '%s\n' "$names") \
     --argjson p "$pts" --rawfile f <(printf '%s' "$files") '
-    ($r | map(.f) | unique) as $t | ($r | map(.n)) as $n
+    ($r[0] | map(.f) | unique) as $t | ($r[0] | map(.n)) as $n
     | {base: $b, merge: $m, pts: $p, accept: $n,
        oracle: {paths: ($f | split("\n") | map(select(length > 0 and (test($s.lay) or test($s.tests)))) | unique),
                 cmd: [$s.cmd[] | if . == "{tests}" then $t[] elif . == "{filter}" then
@@ -144,6 +152,7 @@ harvest_keep() {
 # harvest_log <id> <project> <pr> <kept> <why> <week> [retry] -> one decision row in HARVEST_LOG; retry true: harvest_seen tries it again
 harvest_log() {
   mkdir -p "$DIR"
+  # bounded: e is an epoch, k and r flags
   jq -nc --argjson e "$(now)" --arg w "$6" --arg i "$1" --arg p "$2" --arg pr "$3" --argjson k "$4" --arg y "$5" --argjson r "${7:-false}" \
     '{epoch: $e, week: $w, id: $i, project: $p, pr: $pr, kept: $k, why: $y} + if $r then {retry: true} else {} end' >> "$HARVEST_LOG"
 }

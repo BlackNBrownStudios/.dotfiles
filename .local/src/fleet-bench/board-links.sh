@@ -38,12 +38,13 @@ board_links() {
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)" 2>/dev/null | jq -sc .) || done=null
   verdicts=$($BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
+  # bounded: t is an epoch
   jq -c --argjson t "$t" --slurpfile d <(printf '%s' "$done") --slurpfile v <(printf '%s' "$verdicts") \
-     --slurpfile a <(printf '%s' "$active") --argjson later "$later" "$JQ_LIB"'
+     --slurpfile a <(printf '%s' "$active") --slurpfile later <(printf '%s' "$later") "$JQ_LIB"'
     def subject: [(capture("^\\s*(?<i>[a-z]{2,4}-[0-9]+)(?!\\s+p[0-9]+:)([:\\s]|$)"; "i") | .i), (capture("[(\\[](?<i>[a-z]{2,4}-[0-9]+)[)\\]][\\s.]*$"; "i") | .i)]
       | map(ascii_downcase) | unique | if length == 1 then .[0] else null end;
     def live: .state == "open" or .state == "doing";
-    $d[0] as $d | $v[0] as $v | ($a[0] | if . == null then null else map(rowkey | strings) | INDEX(.) end) as $worked
+    $d[0] as $d | $v[0] as $v | $later[0] as $later | ($a[0] | if . == null then null else map(rowkey | strings) | INDEX(.) end) as $worked
     | [.rows[] | select(.id != null and live)] as $live
     | ($live | group_by(.id) | map({key: .[0].id, value: .}) | from_entries) as $byid
     | [.rows[] | select(.automation != false)] as $rows

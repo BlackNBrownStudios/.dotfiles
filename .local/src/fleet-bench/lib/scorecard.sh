@@ -6,6 +6,7 @@
 # <since> (default: the window)
 in_window() {
   [ -s "$1" ] || return 0
+  # bounded: since is an epoch
   jq -c --arg f "$2" --argjson since "${4:-$(( $3 - BENCH_WINDOW_H * 3600 ))}" 'select(.[$f] >= $since)' "$1"
 }
 
@@ -71,11 +72,11 @@ session_rows() {
   local t="$1" spend
   spend=$(spend_by_session "$t") || spend=null
   # Through a file: the outcomes of a few thousand sessions are over the kernel's 128 KB limit on one argument.
-  jq -cn --slurpfile w <(window_stats "$t") --slurpfile outcomes <(outcomes_latest) --argjson spend "$spend" \
+  jq -cn --slurpfile w <(window_stats "$t") --slurpfile outcomes <(outcomes_latest) --slurpfile spendf <(printf '%s\n' "$spend") \
      --slurpfile c <(ci_window "$t") "$JQ_LIB"'
     def h: . / 60 * 10 | floor / 10;
     ($c | group_by(.session_id) | map({key: .[0].session_id, value: (map(.ci_red) | add)}) | from_entries) as $red
-    | $outcomes[0] as $o
+    | $outcomes[0] as $o | $spendf[0] as $spend
     | $w | sort_by(-.working_min) | .[] | ($o[.session_id] // {}) as $x
     | {session_id, target, plan, phase, ticked, working_h: (.working_min | h), waiting_h: (.waiting_min | h),
        stalled_h: (.stalled_min | h), nudges, peak_k: (.peak_context / 1000 | floor),
@@ -294,6 +295,7 @@ bottleneck_data() {
   if [ "$scope" = all ]; then
     low=$(prom_map topic "sum_over_time(max by (topic) (mqtt_under_low_water{topic=~\"agents_.+_summary_dispatch\"})[$win:10m]) / 6" "$t") || low=null
   fi
+  # bounded: pool and low are one hours figure per pool or topic; scope is --arg
   jq -n --arg scope "$scope" --argjson pool "$pool" --argjson low "$low" --slurpfile w <([ "$scope" = pools ] && echo "{}" || window_stats "$t" "$since") \
       --rawfile r <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t") "$JQ_LIB"'
     def hours($k): map(.[$k]) | add // 0 | . / 60;
@@ -415,9 +417,10 @@ time_section() {
   merges=$(merge_rows "$t" "$since")
   echo "## Where the time went"
   echo
-  jq -rn --argjson since "$since" --argjson t "$t" --argjson spend "$spend" --argjson fig "$fig" --rawfile m <(printf '%s\n' "$merges") \
+  # bounded: since, t are epochs; fig is the three cost figures
+  jq -rn --argjson since "$since" --argjson t "$t" --slurpfile spendf <(printf '%s\n' "$spend") --argjson fig "$fig" --rawfile m <(printf '%s\n' "$merges") \
       --slurpfile w <(window_stats "$t") --rawfile r <(runs_between "$since" "$t") "$JQ_LIB"'
-    def hours($k): map(.[$k]) | add // 0 | . / 60 | round1;
+    $spendf[0] as $spend | def hours($k): map(.[$k]) | add // 0 | . / 60 | round1;
     def cost: if $spend == null then "-" else "$\(map($spend[.session_id] // 0) | add // 0 | round2)" end;
     ($r | run_rows) as $runs
     | ($m | split("\n") | map(select(. != "") | split("\t"))) as $rows
@@ -469,6 +472,7 @@ session_time_section() {
   echo
   echo "Whole sessions the nightly saw in the last $BENCH_TIME_DAYS days, hours by what was running, counted from the transcript's structure. Gate and test are commands named in ~/.config/agent-panel/time-use.conf; jobs is anything else running; parked is nothing running."
   echo
+  # bounded: since is an epoch
   outcomes_newest | jq -rs --argjson since $(( $1 - BENCH_TIME_DAYS * 86400 )) "$JQ_LIB"'
     def h($k): map(.time_use[$k]) | add / 60 | round1;
     map(select(.time_use != null and .runner != true and .project != "_runner" and .updated_epoch >= $since))

@@ -422,6 +422,7 @@ close_row() {
   # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
   local shared
   shared=$(agent-queue list --json --state active 2>/dev/null |
+    # bounded: it is one queue item record
     jq -s --argjson it "$it" 'any(.[]; (.row // "" | ascii_downcase) == ($it.row // "" | ascii_downcase) and .file != $it.file)') || return 0
   [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.

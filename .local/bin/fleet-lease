@@ -483,7 +483,7 @@ cmd_status() {
       '{remote: $r, reached: true, holder: (if $h == "-" then null else $h end), expires: $e, live: ($e > $t)}')")
   done
   if [ "${1:-}" = --json ]; then
-    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, lease: $lease, held: $held, candidate: $cand, remotes: .}'
+    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, lease: $lease, held: $held, candidate: $cand, remotes: .}' # bounded: held and cand are true/false flags
   else
     if held; then echo "this machine ($ME) holds the $NAME lease"
     elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"

@@ -53,6 +53,7 @@ board_reads() {
   jq -cn --arg n "$n" --arg d "$d" --arg line "$(intake_room)" \
     '{board_open: ($n | tonumber? // null), board_days: ($d | tonumber? // null), line: $line}' > "$c/board.room"
   for k in urgent_per_board stale_urgent_d; do
+    # bounded: chain holds the two kpis of this loop, a few numbers
     chain=$(cmd_chain --kpi "$k" --json 2>/dev/null | jq -c --argjson a "$chain" --arg k "$k" '$a + {($k): {value: .[$k]["7d"], max: .[$k].threshold}}' 2>/dev/null) \
       || { warn "board: fleet-bench chain --kpi $k failed, so it reads ?"; chain=$(jq -cn --argjson a "${chain:-{\}}" --arg k "$k" '$a + {($k): {value: null, max: null}}'); }
   done
@@ -64,6 +65,7 @@ board_reads() {
 # age is whole calendar days from its since to today's local date, so it reads the same in every TZ.
 board_json() {
   local c=$BENCH_READ_CACHE
+  # bounded: t is an epoch, oldest a row count
   jq -n --argjson t "$(now)" --argjson oldest "$1" --slurpfile f "$c/board.feed" --slurpfile i "$c/board.items" \
     --slurpfile g "$c/board.gated" --slurpfile dr "$c/board.doctor" --slurpfile room "$c/board.room" --slurpfile chain "$c/board.chain" \
     "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
@@ -144,9 +146,9 @@ board_tree() {
 # board_vs <before file> <now json> -> `| metric | before | after |` over the fleet lines and the totals, then
 # the rows per board; a board on one side only reads 0 on the other.
 board_vs() {
-  jq -rn --slurpfile b "$1" --argjson a "$2" '
+  jq -rn --slurpfile b "$1" --slurpfile a <(printf '%s\n' "$2") '
     def d: if . == null then "?" else tostring end;
-    $b[0] as $b
+    $b[0] as $b | $a[0] as $a
     | ["board_open", "board_days", "urgent_per_board", "stale_urgent_d", "doctor", "rows", "doing", "doing_stale", "urgent", "high", "normal", "low",
        "untriaged", "no_detail", "no_brief", "no_points", "no_epic", "over_14d", "over_30d"] as $keys
     | def pick($k): if $k == "board_open" or $k == "board_days" then .room[$k] elif $k == "urgent_per_board" or $k == "stale_urgent_d" then .chain[$k].value
@@ -163,6 +165,7 @@ board_vs() {
 # board_table <oldest> -> the report on stdin as text: the fleet lines, one table row per board and the total,
 # then the oldest rows per board.
 board_table() {
+  # bounded: oldest is a row count
   jq -r --argjson oldest "$1" '
     def d: if . == null then "?" else tostring end;
     def cells: "\(.rows) | \(.doing) | \(.doing_stale | d) | \(.urgent) | \(.high) | \(.normal) | \(.low) | \(.untriaged) | \(.no_detail) | \(.no_brief) | \(.no_points) | \(.no_epic) | \(.over_14d) | \(.over_30d)";

@@ -62,6 +62,7 @@ row_prios() {
     "${files[@]}" /dev/null 2>/dev/null | sort -u)"
   [ -n "$keys" ] || return 0
   mapfile -t ka <<<"$keys"
+  # bounded: rank is the PRIO_RANK_JSON constant, one entry per priority level
   board_ids "${ka[@]}" 2>/dev/null | jq -c --arg keys "$keys" --argjson rank "$PRIO_RANK_JSON" '($keys | split("\n") | map({(.): true}) | add) as $want
     | [.rows[]? | select((.state == "open" or .state == "doing") and .project != null and .id != null
       and ($rank[.priority // ""] != null))

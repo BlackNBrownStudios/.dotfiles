@@ -106,6 +106,7 @@ pr_twin_owner() {
   local refs
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
+  # bounded: refs are the PR refs one item names in pr:, a few
   agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --argjson refs "$refs" --arg q "$(jq -r '.queued // ""' <<<"$2")" '
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))

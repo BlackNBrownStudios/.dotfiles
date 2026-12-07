@@ -312,6 +312,7 @@ story_words() {
   said="$(cat)"
   n="$(jq -r '.said | if type == "array" then length else 0 end' <<<"$said" 2>/dev/null)" || return 0
   for (( i = n - 1; i >= 0; i-- )); do
+    # bounded: i is a loop index
     words="$(jq -r --argjson i "$i" '.said[$i]' <<<"$said" | agent-panel plain --width 0 | awk -v q="$q" '
       function norm(s) { gsub(/[*_`#>]/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return tolower(s) }
       BEGIN { nq = norm(q) }
@@ -370,7 +371,7 @@ cmd_trace() {
   sid="$(jq -r '.session_id // ""' <<<"$call")"
   [ -n "$sid" ] && lf="$(langfuse_sessions)" && [ -n "$lf" ] && lf+="$sid"
   local doc
-  doc="$(jq -cRn --argjson call "$call" --arg lf "$lf" --arg judge "$(judge_line)" '
+  doc="$(jq -cRn --slurpfile call <(printf '%s\n' "$call") --arg lf "$lf" --arg judge "$(judge_line)" '
     [inputs | capture("^(?<k>[a-z_]+): (?<v>.*)$")? | {(.k): .v}] | reverse | add // {} | . as $a
     | def ev($at; $event; $detail): if ($at // "") == "" then empty else {at: $at, event: $event, detail: $detail} end;
     {id: $a.id, project: $a.project, status: $a.status, question: $a.question, judge: $judge,
@@ -393,7 +394,7 @@ cmd_trace() {
        ev($a.resumed_at; "resumed"; $a.resume // ""),
        ev($a.closed_at; "closed"; ($a.status // "") + (if ($a.closed_reason // "") != "" then ": \($a.closed_reason)" else "" end))
      ],
-     call: $call, langfuse: $lf}' < "$f")" || { echo "agent-ask: could not read $f" >&2; return 1; }
+     call: $call[0], langfuse: $lf}' < "$f")" || { echo "agent-ask: could not read $f" >&2; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$doc"; return 0; fi
   local CARD_WIDTH=100
   jq -r '"ask \(.id)  \(.project)  \(.status)", .question, "",

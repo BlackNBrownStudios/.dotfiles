@@ -52,6 +52,7 @@ intake_put() {
   local -A add=() drop=()
   while IFS=$'\x1f' read -r -d '' from raw text answer; do
     h="$(intake_hash "$from" "$raw")"
+    # bounded: a is one line's answer record
     add[$from]+="$(jq -cn --arg f "$from" --arg r "$raw" --arg t "$text" --arg h "$h" --argjson a "$answer" \
       '{lane: "inbox", from: $f, raw: $r, text: $t, hash: $h, answer: $a}')"$'\n'
     drop[$from]+=" $h"
@@ -202,6 +203,7 @@ intake_change() {
     || { say "--change takes a JSON object of action (file, dup, skip, improvement), project, lane, rows, id, why, plan"; return 2; }
   f="$(intake_find "$1")" || { say "no kept answer $1; --report lists them"; return 1; }
   # shellcheck disable=SC2016 # jq source, not shell
+  # bounded: c is the one --change object, whose keys were checked above
   jq -cR --arg h "$1" --argjson c "$2" 'fromjson? | if .hash != $h then . else . as $e |
     .answer = ((.answer + {why: "changed on review"} + $c + {by: "human"})
       | if .action == "typed" then .action = "file" else . end
@@ -231,10 +233,10 @@ intake_report() {
   live="$(intake_live)" || return 1
   if [ "$JSON" = 1 ]; then intake_kept "$live" | jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says} | del(.lane))'; return; fi
   # shellcheck disable=SC2016 # jq source, not shell
-  intake_kept "$live" | jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'
+  intake_kept "$live" | jq -rs --slurpfile n <(jq length <<<"$live") --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'
     def cell: tostring | gsub("[|\n]"; "/");
     "# Intake answers, \($today)", "",
-    "Kept answers: \(length) of the \($n) lines waiting where a dry run kept any. `apply --only <hash>` files one; `--change <hash> <json>` sets your own answer first.",
+    "Kept answers: \(length) of the \($n[0]) lines waiting where a dry run kept any. `apply --only <hash>` files one; `--change <hash> <json>` sets your own answer first.",
     (group_by(.from)[] | "", "## \(.[0].from)", "", "| hash | answer | line |", "|---|---|---|",
       (.[] | "| \(.hash) | \(says | cell) | \(.text | cell) |"))'
 }

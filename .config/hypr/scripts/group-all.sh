@@ -8,6 +8,7 @@ set -eu
 ws=$(hyprctl activeworkspace -j | jq -r '.id')
 mapfile -t addrs < <(
     hyprctl clients -j |
+        # bounded: ws is one workspace id
         jq -r --argjson ws "$ws" \
             '.[] | select(.workspace.id == $ws and .floating == false) | .address'
 )

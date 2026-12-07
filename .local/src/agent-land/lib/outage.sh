@@ -8,6 +8,7 @@
 outage_incident() {
   local js
   js=$("${PROVIDER_STATUS_BIN:-provider-status}" --json GitHub 2>/dev/null) || true
+  # bounded: OUTAGE_COMPONENTS is a two-name constant set in agent-land
   jq -er --argjson c "$OUTAGE_COMPONENTS" '.[0] | select(.state == "ok" or .state == "incident")
     | [.incidents[]? | select(any(.components[]?; IN($c[]))) | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null
 }

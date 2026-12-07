@@ -163,9 +163,9 @@ else
       fail "\"$spelling\" ($count in $src) names no project: add it to its tracker's names, or the forge slug to the tracker"
       bad=$((bad + 1))
     fi
-  done < <(jq -nRr --argjson i "$idx" "$_PN_JQ_DEFS"'
+  done < <(jq -nRr --slurpfile i <(printf '%s\n' "$idx") "$_PN_JQ_DEFS"'
     [inputs | split("\t") | select(length == 2 and .[1] != "")] | group_by(.[1])[]
-    | [(map(.[0]) | unique | join(",")), .[0][1], length, (.[0][1] | _pn_lookup($i) // "")] | @tsv' <<<"$observed")
+    | [(map(.[0]) | unique | join(",")), .[0][1], length, (.[0][1] | _pn_lookup($i[0]) // "")] | @tsv' <<<"$observed")
   [ "$bad" -eq 0 ] && pass "all $n spellings in the queue, runs.jsonl and outcomes resolve"
 fi
 

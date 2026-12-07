@@ -875,6 +875,7 @@ job_runner() { local w; read -ra w <<<"$1"; printf '%s' "${w[0]:-}"; }
 job_ledger() {
   local d
   d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+  # bounded: s is one epoch
   jq -rn --arg n "$1" --argjson s "$2" \
     'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.outcome // "") | if . == "" then "NONE" else . end)' \
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run

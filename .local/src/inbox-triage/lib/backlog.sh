@@ -65,7 +65,7 @@ lane_batches() {
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     while [ "$off" -lt "$total" ]; do
       size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
-      "$fn" "$p" "$lane" "$(jq -c --argjson o "$off" --argjson m "$size" '.[$o:$o + $m]' <<<"$mine")"; r=$?
+      "$fn" "$p" "$lane" "$(jq -c --argjson o "$off" --argjson m "$size" '.[$o:$o + $m]' <<<"$mine")"; r=$?   # bounded: o and m are an offset and a batch size
       [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
       [ "$r" = "$EX_BUDGET" ] && break 2
       [ "$r" = 0 ] || rc=1

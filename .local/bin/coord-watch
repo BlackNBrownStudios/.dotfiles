@@ -83,8 +83,8 @@ filter() {
   # one local ISO form, off by the hour only across a DST change.
   # A process substitution, not a pipe, so a --batch loop that ends can kill jq: a pipeline would
   # wait on jq, which waits on a quiet tail -F forever.
-  events() { jq --unbuffered -rR --argjson ids "$tracked" --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --arg since "$since" \
-    --argjson writers "$(printf '%s\n' "${writers[@]}" | jq -R 'select(. != "")' | jq -sc .)" '
+  events() { jq --unbuffered -rR --slurpfile ids <(printf '%s\n' "$tracked") --slurpfile noise <(printf '%s\n' "$NOISE") --slurpfile child <(printf '%s\n' "$CHILD_PROGRESS") --arg since "$since" \
+    --slurpfile writers <(printf '%s\n' "${writers[@]}" | jq -R 'select(. != "")' | jq -sc .) '
     def s: if . == null then "" else tostring end;
     fromjson? // empty
     | select(type == "object")
@@ -92,13 +92,13 @@ filter() {
     | select($since == "" or $ts > $since)
     | (.text | s) as $text | (.why | s) as $why | (.pr | s) as $pr
     | (.action | s) as $a | (.id | s) as $id | (.item | s) as $item
-    | def tracked: . as $k | $k != "" and ($ids | index([$k]) != null);
+    | def tracked: . as $k | $k != "" and ($ids[0] | index([$k]) != null);
       ([$id] + [$pr | splits("[ ]+")] | any(.[]; tracked)
-       or any($writers[]; . as $w | $text | test("#from/" + $w + "([^A-Za-z0-9_.-]|$)"))) as $own
+       or any($writers[0][]; . as $w | $text | test("#from/" + $w + "([^A-Za-z0-9_.-]|$)"))) as $own
     | ($item | tracked) as $via_item
     # A child row (its own untracked id) closed under a tracked item is that item at work.
-    | ($via_item and ($own | not) and $id != "" and $id != $item and ($child | index([$a]) != null)) as $child_progress
-    | if ($noise | index([$a]) != null) or ((.by | s) as $b | $writers | index([$b]) != null)
+    | ($via_item and ($own | not) and $id != "" and $id != $item and ($child[0] | index([$a]) != null)) as $child_progress
+    | if ($noise[0] | index([$a]) != null) or ((.by | s) as $b | $writers[0] | index([$b]) != null)
          or (($own or $via_item) | not) or $child_progress
       then "R\u001f\($ts)"
       else "E\u001f\($ts)\u001f" +([(.action | s), ((.id // .item) | s | if . == "" then "-" else . end),

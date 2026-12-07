@@ -104,6 +104,7 @@ cmd_admission() {
       "$AQ_ADMISSION_LOG" 2>/dev/null | paste -sd' ')
   fi
   if [ -n "$json" ]; then
+    # bounded: three counts
     jq -nc --argjson r "$r" --argjson b "${boarded:-0}" --argjson u "${underway:-0}" '{runnable: $r, boarded_7d: $b, underway_7d: $u}'
   else
     printf 'admission: %s can start now; %s adds sent to the board and %s land steps let in as work under way in %s days\n' \

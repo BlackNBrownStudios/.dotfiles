@@ -473,9 +473,9 @@ if [ "$MODE" = docs ]; then
   [ "$ndocs" -gt 0 ] || { echo "skill-drift --docs: no docs found - refusing to report success" >&2; exit 2; }
   n=${#FINDINGS[@]}
   if [ "$DOCS_JSON" = 1 ]; then
-    printf '%s\n' ${FINDINGS[@]+"${FINDINGS[@]}"} | jq -Rnc --argjson docs "$ndocs" \
+    printf '%s\n' ${FINDINGS[@]+"${FINDINGS[@]}"} | jq -Rnc --arg docs "$ndocs" \
       '[inputs | select(. != "") | split("|") | {type: .[0], doc: .[1], item: .[2], detail: (.[3:] | join("|"))}]
-       | {docs: $docs, drift: length, findings: .}'
+       | {docs: ($docs | tonumber), drift: length, findings: .}'
   else
     for f in ${FINDINGS[@]+"${FINDINGS[@]}"}; do
       IFS='|' read -r t s p d <<< "$f"

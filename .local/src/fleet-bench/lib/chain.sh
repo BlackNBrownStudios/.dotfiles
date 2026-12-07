@@ -6,6 +6,7 @@
 # CHAIN_DAYS of the notes ingest record; nothing and a failure when the record cannot be read.
 wants_stats() {
   [ -r "$BENCH_INGEST" ] || return 1
+  # bounded: fix is an epoch
   jq -Rnc --arg since "$(date -d "@$(( $1 - CHAIN_DAYS * 86400 ))" +%F)" --argjson fix "$FIX_SINCE" "$JQ_LIB"'
     [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or (((.ts | epoch) // $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
          | {from: (.from // "?"), stamped: ($want or ((.text // "") | test("#requested")))}] as $w
@@ -34,13 +35,15 @@ lead_time_json() {
   rel=$(jq -ce 'if (.rows | length) == 0 and (.errors | length) > 0 then error("unread") else [.rows[].project] | unique end' <<<"$graph") || return 1
   # {project: {tag: the first deploy's epoch, null when none is recorded}}
   deployed=$(jq -c '[.apps[]? | {key: .project, value: ([.history[]? | {key: .tag, value: ([.reached[]?.at | values] | min)}] | from_entries)}] | from_entries' <<<"$graph") || return 1
+  # bounded: r is the unique project names
   for p in $(jq -r --argjson r "$rel" '[.[].project | select(IN($r[]))] | unique[]' <<<"$items"); do
     mapfile -t shas < <(jq -r --arg p "$p" '.[] | select(.project == $p) | .merged | splits(" +") | select(. != "")' <<<"$items")
     released+=("$($BENCH_RELEASED_CMD "$p" "${shas[@]}" 2>/dev/null | jq -sc .)")
   done
-  jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson r "$rel" --argjson d "$deployed" \
+  # bounded: t is an epoch, days a window, r the unique project names
+  jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson r "$rel" --slurpfile dp <(printf '%s\n' "$deployed") \
      --slurpfile x <(printf '%s\n' "${released[@]}" '[]') "$JQ_LIB"'
-    . as $a | ($x | add | map(select(.sha)) | INDEX(.sha)) as $tag
+    $dp[0] as $d | . as $a | ($x | add | map(select(.sha)) | INDEX(.sha)) as $tag
     | [$a[] | [.merged | splits(" +") | select(. != "")] as $s | .project as $p
        | (.queued | ep) as $q
        | if (.project | IN($r[])) | not then {kind: "at_merge", at: (.finished | ep)}
@@ -76,6 +79,7 @@ lead_untrusted() {
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
 oldest_requested() {
+  # bounded: t is an epoch
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -c --argjson t "$1" "$JQ_LIB"'.rows // [] | oldest_request($t)' 2>/dev/null
 }
 
@@ -219,11 +223,12 @@ ORPHAN_STARTED_JQ='
 # wrote it, then one "<row>\t<epoch>" a line. A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since
 # the counts between say nothing of whether a row stayed an orphan.
 orphan_firsts() {
-  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson gap "$CHAIN_ORPHAN_GAP_S" --argjson rows "$2" '
+  # bounded: t is an epoch and gap a window; the rows ride a file
+  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson gap "$CHAIN_ORPHAN_GAP_S" --slurpfile rows <(printf '%s\n' "$2") '
     [inputs] as $l | ($l[0] // "" | tonumber? // 0) as $at
     | (if $t - $at >= $gap then {} else reduce ($l[1:][] | split("\t") | select(length == 2 and (.[1] | test("^[0-9]+$"))))
         as [$r, $f] ({}; .[$r] = ($f | tonumber)) end) as $seen
-    | reduce $rows[] as $r ({}; .[$r] = ([$seen[$r] // $t, $t] | min))'
+    | reduce $rows[0][] as $r ({}; .[$r] = ([$seen[$r] // $t, $t] | min))'
 }
 
 # orphan_sight <now> <rows json array> -> orphan_firsts, with $DIR/chain.orphans.tsv rewritten to hold just these rows,
@@ -252,6 +257,7 @@ orphans_held() {
   links=$(cat)
   rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
   if [ -n "$rows" ]; then
+    # bounded: t, g are epochs
     firsts=$(orphan_sight "$t" "$rows") \
       && n=$(jq --argjson t "$t" --argjson g "$(reap_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
     links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
@@ -296,6 +302,7 @@ orphan_started_rows() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
   rows=$(jq -c --slurpfile a <(printf '%s' "$items") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$board") || return 1
+  # bounded: t, g are epochs
   orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(reap_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
 }
 
@@ -308,8 +315,8 @@ chain_links() {
   board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || board=null   # the feed: .rows and open_of
   projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays') || projects=null
   reopens=$(row_last reopened) || reopens='{}'
-  ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" \
-    'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
+  ci=null; [ -r "$CI" ] && ci=$(ci_claimed | jq -sc --argjson t "$t" --argjson d "$CHAIN_DAYS" --argjson fix "$FIX_SINCE" 'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))') # bounded: t, d, fix are numbers
+  # bounded: t, days, fix, grace are numbers
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
      --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --argjson grace "$(reap_grace)" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
@@ -449,6 +456,7 @@ ingest_flow() {
     done \
     | jq -Rnc '[inputs | {key: ., value: true}] | from_entries')
   # the date prefix is a cheap first cut, two days back so no time zone loses an event; the epoch decides
+  # bounded: t is an epoch; runners is one flag per runner conf, flow the registry's loop and arrow specs
   jq -Rnc --argjson t "$1" --arg day "$(date -d "@$(($1 - 172800))" +%F)" --argjson runners "$runners" --argjson flow "$flow" "$JQ_LIB"'
     # does this event carry the ledger spec: its stage and action, then `where` (each field starts with one of its
     # prefixes), `has` (each field is set) and `unless` (no field starts with one of its prefixes)
@@ -507,6 +515,7 @@ intake_passes() {
   [ -r "$d/activity.log" ] || return 1
   since=$(cat "$d/held_since" 2>/dev/null); [[ "$since" =~ ^[0-9]+$ ]] || since=null
   hw=$(cat "$d/held_why" 2>/dev/null) || hw=
+  # bounded: t, since are numbers
   grep -a ' outcome=' "$d/activity.log" | tail -n "$BENCH_INTAKE_TAIL" \
     | jq -Rnc --argjson t "$1" --argjson since "$since" --arg hw "$hw" --arg name "${d##*/}" "$JQ_LIB"'
     {why: [inputs | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<v>[A-Z]+) ?(?<rest>.*)$")? | select((.ts | epoch) as $e | $e != null and $e > $t - 86400 and $e <= $t)
@@ -598,9 +607,9 @@ pipeline_json() {
   acts=null; [ -r "$BENCH_PASSES" ] && acts=$(tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES" \
     | jq -Rnc '[inputs | fromjson? | objects | select((.ts | type) == "string")]')
   intake=$(intake_passes "$t") || intake=null
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  bench_profile && prof=$BENCH_PROFILE
+  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json); bench_profile && prof=$BENCH_PROFILE
   ev=$(ingest_flow "$t" "$(jq -c .flow <<<"$reg")") || ev=null
+  # bounded: t is an epoch; reg, lim, stop, hr, ev, in are the registry, thresholds, the hold, headroom, flow counts and intake state: conf-sized records
   jq -cn --argjson t "$t" --argjson reg "$reg" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
      --arg prof "$prof" --argjson ev "$ev" --argjson in "$intake" \
      --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") --slurpfile n <(printf '%s' "$backlog") \
@@ -719,6 +728,7 @@ pipeline_gates() {
       | map(select(.held > 0 or .ended_24h > 0)) | sort_by(-.held, -.ended_24h, .gate)') || gates=null
   cap=$($BENCH_INTAKE_CMD 2>/dev/null | jq -sce --arg d "$day" '[.[] | objects | select(.date == $d) | {project, admitted, refused}]
     | sort_by(-.refused, .project) | {date: $d, admitted: (map(.admitted) | add // 0), refused: (map(.refused) | add // 0), rows: .}') || cap=null
+  # bounded: gates and cap hold one row per gate or project
   jq -c --argjson g "$gates" --argjson c "$cap" \
     '.stages |= map(if .stage == "dispatch" then . + {gates: $g} elif .stage == "intake" then . + {cap_today: $c} else . end)' <<<"$snap"
 }
@@ -768,7 +778,9 @@ cmd_pipeline() {
   esac
   json=$(pipeline_json "$(now)") || return 1
   mix=$($BENCH_MIX_CMD 2>/dev/null | jq -ce 'objects') || mix=null
+  # bounded: mix is one small object
   json=$(jq -c --argjson m "$mix" '. + {mix: $m}' <<<"$json")
+  # bounded: mix is one small object
   [ "${1:-}" = --json ] && { printf '%s\n' "$json"; return 0; }
   jq -r 'def m: if . == null then "-" elif . >= 1440 then "\(. / 144 | round / 10)d" elif . >= 60 then "\(. / 6 | round / 10)h" else "\(.)m" end;
     def c: if . == null then "-" else tostring end;

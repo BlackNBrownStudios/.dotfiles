@@ -54,8 +54,8 @@ in_flight() {
   rows=$(jq -c -n '[inputs | select(.row // "" | contains(":")) | if .facet == null then error("a row with no facet") else {(.row): .facet} end] | add // {}' "$PICKS" 2>/dev/null) || return 1
   [ "$rows" != '{}' ] || return 0
   out=$(notes board --json 2>/dev/null) && [ -n "$out" ] || return 1
-  jq -r --argjson want "$rows" '.rows[]? | ("\(.project):\(.id)") as $r | select($want | has($r))
-    | if .state == "open" then "open\t\($want[$r])" else "\(.id) board row on \(.project), \(.state)" end' <<<"$out"
+  jq -r --slurpfile want <(printf '%s\n' "$rows") '.rows[]? | ("\(.project):\(.id)") as $r | select($want[0] | has($r))
+    | if .state == "open" then "open\t\($want[0][$r])" else "\(.id) board row on \(.project), \(.state)" end' <<<"$out"
 }
 
 # last_pick <facet>: the epoch day it was last filed, or empty.
@@ -207,8 +207,8 @@ cmd_run() {
         -) say "$id: filed through the outbox, nothing queued and no row to watch: inbox-triage files it" ;;
         *) say "$id: filed on its board as $ROW, nothing queued: only the board fills the queue, and dispatch pulls it" ;;
       esac
-      [ "$DRY" = 1 ] || jq -cn --arg f "$id" --argjson d "$today" --arg r "$ROW" \
-        '{facet: $f, day: $d, date: (now | strftime("%Y-%m-%d"))} + (if ($r | contains(":")) then {row: $r} else {} end)' >> "$PICKS"
+      [ "$DRY" = 1 ] || jq -cn --arg f "$id" --arg d "$today" --arg r "$ROW" \
+        '{facet: $f, day: ($d | tonumber), date: (now | strftime("%Y-%m-%d"))} + (if ($r | contains(":")) then {row: $r} else {} end)' >> "$PICKS"
     fi
   fi
 

@@ -228,11 +228,11 @@ doc="$(jq -sc --arg d "$DAY" --argjson now "$(now_epoch)" '{date: $d, generated_
 # reads empty too, and a 0 written then would pass for a quiet day. Amounts from an app no product lists are summed as store_sales_unattributed, so a
 # product that is not wired in project-map shows up instead of vanishing.
 prom_lines() {
-  jq -r --argjson apps "$(jq -sc . <<<"$2")" --argjson day "$(date -d "$DAY" +%s)" "$PROM_JQ"'
+  jq -r --slurpfile apps <(jq -sc . <<<"$2") --arg day "$(date -d "$DAY" +%s)" "$PROM_JQ"'
     def lc: ascii_downcase;
     def cents: (. * 100 | round) / 100;
     (.sources | map(select(.error == null) | {store: ({"App Store": "app_store", "Google Play": "play", "Steam": "steam"}[.name]), apps: (.apps // [])})) as $read
-    | ([$apps[] as $a | $read[] | select(.store == $a.store)
+    | ([$apps[0][] as $a | $read[] | select(.store == $a.store)
         | {project: $a.project, store: $a.store, rows: [.apps[] | select(.app == $a.app)]}]
        | group_by([.project, .store])
        | map({project: .[0].project, store: .[0].store, rows: (map(.rows) | add)}
@@ -244,12 +244,12 @@ prom_lines() {
       gauge("store_sales_units"; "Paid units a product'"'"'s apps sold on the store on the day.";
         $per[] | [{project: .project, store: .store}, .units]),
       gauge("store_sales_unattributed"; "Amounts on the store from apps no product lists in project-map targets, per currency.";
-        $read[] as $r | [$r.apps[] | select(.app as $id | [$apps[] | select(.store == $r.store and .app == $id)] | length == 0) | .made[]]
+        $read[] as $r | [$r.apps[] | select(.app as $id | [$apps[0][] | select(.store == $r.store and .app == $id)] | length == 0) | .made[]]
         | group_by(.currency)[] | [{store: $r.store, currency: (.[0].currency | lc)}, (map(.amount) | add | cents)]),
       gauge("store_sales_up"; "1 when store-sales read the store on its last run.";
         .sources[] | [{store: ({"App Store": "app_store", "Google Play": "play", "Steam": "steam"}[.name])}, (.error == null)]),
       gauge("store_sales_day_seconds"; "Local midnight that opens the day the amounts are for, unix seconds.";
-        [{}, $day]),
+        [{}, ($day | tonumber)]),
       gauge("store_sales_generated_seconds"; "When store-sales last ran, unix seconds.";
         [{}, .generated_epoch])' <<<"$1"
 }

@@ -163,8 +163,9 @@ improve_check() {
   if [ "$claims" = "[]" ]; then IMPROVE_WHY="no live improvement claim"; return 0; fi
   log=$(improve_closes "$claims") || { IMPROVE_FAIL="notes log unreadable"; return 1; }
   json=$(kpi_now "$(now)") || { IMPROVE_FAIL="kpi unreadable"; return 1; }
+  # bounded: now, d and flat are numbers; the kpi snapshot and the log go by file
   v=$(jq -c --argjson now "$(now)" --argjson d "$BENCH_EFFECT_DAYS" --argjson flat "$BENCH_EFFECT_FLAT" \
-      --argjson k "$json" --slurpfile log <(printf '%s\n' "$log") "$JQ_LIB"'
+      --slurpfile k <(printf '%s\n' "$json") --slurpfile log <(printf '%s\n' "$log") "$JQ_LIB"'
     .[] | . as $c | ($c.subject | ltrimstr("item:")) as $slug | ($c.subject | startswith("item:")) as $item
     | [$log[] | select(if $item then .item == $slug and ((.action == "item-moved" and .to == "done") or .action == "item-cancelled")
                        else .id == $c.subject and (.action | IN("done", "dropped", "dup")) end)
@@ -174,7 +175,7 @@ improve_check() {
     | if $close == null then empty
       elif $close.pr == null then {verdict: "unproven", after: null}
       elif $now < $close.at + $d * 86400 then empty
-      else (($k[$c.kpi] // {})["7d"]) as $a
+      else (($k[0][$c.kpi] // {})["7d"]) as $a
         | move($c.from; $a; (if $c.bound == "max" then -1 else 1 end); $flat) as $m
         | if $m == "-" then empty else {verdict: $m, after: $a} end end
     | {type: "verdict", at: $now, kpi: $c.kpi, subject: $c.subject, from: $c.from, pr: $close.pr,
@@ -225,8 +226,9 @@ retro_guard_rows() {
   . "$BENCH_SO_LIB" || return 1
   sigs=$(so_lesson_sigs) || return 1
   seen=$(so_lesson_seen) || return 1
-  jq -r --argjson min "$BENCH_GUARD_SEEN" --argjson sigs "$sigs" '.[] | select(.seen >= $min)
-    | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
+  # bounded: min is one number; the lesson sigs go by file
+  jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
+    | select(.claim as $c | all($sigs[0][]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
   while IFS=$'\t' read -r title claim file last n; do
     h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"

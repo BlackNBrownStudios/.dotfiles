@@ -79,7 +79,7 @@ lock_bump() {
     die "$df has no 'ADD --checksum=sha256:<h> <url>/<commit>/$path/fetch-kit.py' line"
   fi
 
-  jq --arg c "$sha" --argjson f "$files" '.commit = $c | .files = $f' "$lock" > "$lock.tmp"
+  jq --arg c "$sha" --slurpfile f <(printf '%s\n' "$files") '.commit = $c | .files = $f[0]' "$lock" > "$lock.tmp"
   mv "$lock.tmp" "$lock"
   echo "$lock: ${sha:0:9}, $(jq '.files | length' "$lock") files, $changed changed"
   if [ -n "$df_h" ]; then

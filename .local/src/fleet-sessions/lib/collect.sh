@@ -257,6 +257,7 @@ collect_plan() {
   plj="$(plan_phase_list "$planf")"
   if [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ]; then
     pcopy="$(plan_copy_of "$planf")"
+    # bounded: b is the phase list of one plan file
     [ -z "$pcopy" ] || merged="$(jq -c --argjson b "$(plan_phase_list "$pcopy")" 'select(length == ($b | length))
       | [to_entries[] | .value + (if .value.state == "open" then {state: $b[.key].state} else {} end)]' <<<"$plj")"
     if [ -n "$merged" ]; then
@@ -270,8 +271,7 @@ collect_plan() {
 
 # collect_plan_items: which open phases the queue's items hold (the pq, prun and pwq the row shows) and the landed list a phase names.
 collect_plan_items() {
-  # The plan's unchecked phases are queue items of their own: its next phase is not this session's.
-  # An item that records `phases:` holds only those checklist numbers, so later phases queued
+  # The plan's unchecked phases are queue items of their own: its next phase is not this session's. An item that records `phases:` holds only those checklist numbers, so later phases queued
   # while this session works the next one do not make it queued (ar-267: agent-2 read DONE
   # mid-phase 3 because phases 4 and on were items); one with no `phases:` whose task names one
   # ("Phase 2 of", "Phase Tailnet of": a number or the phase name's first word) holds that one,
@@ -305,6 +305,7 @@ collect_plan_items() {
     canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
     IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
     [ -z "${ptgt:-}" ] || { canon="$ptgt"; pbase="$pn"; }
+    # bounded: open is one plan's open phases, and its inner b the base phase number
     qd="$(jq -rs --arg p "$planf" --arg q "${canon:-$plist}" --arg own "${dsp#*: }" --arg mine "$mine" --arg sid "${sid:0:8}" --arg tgt "$target" \
             --argjson open "$(jq -c --argjson b "$pbase" '[.[] | select(.state == "open") | {n: ((if (.n | type) == "number" then .n + $b - 1 else .n end) | tostring), name: .name}]' <<<"$plj")" \
             "$PLAN_ITEMS_JQ"' def names_me: (.task // "") as $t

@@ -447,9 +447,11 @@ publish() {
   needs=$(lease_needs "$board")
   tneeds=$(tools_needs)
   now=$(date +%s)
+  # bounded: cand is a true/false flag, at a number
   rec=$(jq -cn --arg host "$HOST" --argjson cand "$cand" --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
     '{host: $host, at: $at, candidate: $cand, ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))),
       tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != "")))}')
+  # bounded: n is this host's one ready record, now and refresh numbers
   if [ -f "$f" ] && jq -e --argjson n "$rec" --argjson now "$now" --argjson refresh "$FLEET_READY_REFRESH_S" '
     del(.at) == ($n | del(.at)) and $now - (.at // 0) < $refresh' "$f" >/dev/null 2>&1; then
     return 0
@@ -473,6 +475,7 @@ peers() {
     [ -f "$f" ] || continue
     total=$((total + 1))
     # "<host>|<yes or no>|<the line shown>"
+    # bounded: tools is a flag, now and stale numbers
     line=$(jq -r --argjson tools "$tools" --argjson now "$now" --argjson stale "$FLEET_READY_STALE_S" '
       (.host // "?") as $h | (($now - (.at // 0)) | if . < 0 then 0 else . end) as $age |
       if $age > $stale then "\($h)|no|\($h): no report for \($age / 60 | floor) minutes, so it is not counted"

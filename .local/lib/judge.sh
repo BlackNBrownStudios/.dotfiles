@@ -171,10 +171,10 @@ judge_verdicts() {
 # Each event carries `epoch` at the top level for the caller's mark; strip it before sending.
 judge_langfuse_events() {
   jq -cn --slurpfile calls <(jq -c 'select(.session_id) | {(.id): .session_id}' "$1" 2>/dev/null) \
-    --argjson since "$2" --argjson mark "$3" "$JQ_EPOCH"'
+    --arg since "$2" --arg mark "$3" "$JQ_EPOCH"'
     ($calls | add // {}) as $sid
     | inputs | . as $v | ($v.at | epoch? // null) as $e
-    | select($e != null and $e > $mark and $e >= $since and $sid[$v.judge_call] != null)
+    | select($e != null and $e > ($mark | tonumber) and $e >= ($since | tonumber) and $sid[$v.judge_call] != null)
     | {id: "jv:\($v.judge_call):\($v.subject):\($e)", type: "score-create", timestamp: ($e | todate), epoch: $e,
        body: {id: "jv:\($v.judge_call):\($v.subject)", sessionId: $sid[$v.judge_call],
               name: $v.agent, value: $v.value, dataType: "CATEGORICAL",

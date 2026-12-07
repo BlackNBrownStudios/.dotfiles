@@ -14,6 +14,7 @@ cmd_mix() {
   q="$(snap_json "$CLASS_JQ $cfg"' as $cfg | class_index($cfg.classes) as $ix | [.[] | select(.hold == null) | class_of($ix)]
     | group_by(.) | map({(.[0]): length}) | add // {}' queued)" || die "the queue could not be read"
   s="$(class_started "$cfg")" || die "the started items could not be read"
+  # bounded: cfg is the classes.json config, q and s are per-class tallies keyed by its handful of classes
   out="$(jq -nc --argjson cfg "$cfg" --argjson q "$q" --argjson s "$s" '([$s.window[]] | add // 0) as $total
     | {on: ($cfg.on == true), window_days: ($cfg.window_days // 7), starve_days: ($cfg.starve_days // 3),
        classes: [$cfg.classes[] | .name as $n
@@ -271,7 +272,7 @@ cmd_stats() {
   [ "$flow" = false ] || flows="$(flow_steps "$since")" || exit 1
   local stats
   # shellcheck disable=SC2086
-  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson flow "$flows" '
+  stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --slurpfile flow <(printf '%s\n' "$flows") '
     def mins($a; $b): if $a and $b then ((($b | fromdateiso8601) - ($a | fromdateiso8601)) / 60 | floor) else empty end;
     def median: sort | if length == 0 then null else .[length / 2 | floor] end;
     def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;
@@ -345,15 +346,15 @@ cmd_stats() {
        to_pr_minutes_median: ($done | to_pr),
        per_day: ($done | count_by((.finished // "")[:10])),
        # Per local day, the day day-log keeps, from the chain record (flow_steps).
-       flow: $flow,
+       flow: $flow[0],
        by_project: ($done | group(.project)),
        by_source: ($done | group(source)),
        by_end: ($done | map(select((.end_reason // "") != "")) | count_by(.end_reason)),
        done_by_tag: ([$done[] | (.tags // "" | split(" ") | map(select(. != ""))[]) as $t | {t: $t}] | count_by(.t))}')" || exit 1
   if [ -n "$json" ]; then printf '%s\n' "$stats"; return 0; fi
-  jq -r --argjson rank "$PRIO_RANK_JSON" 'def dur: if . == null then "-" elif . >= 120 then "\(. / 60 | floor)h" else "\(.)m" end;
+  jq -r --slurpfile rank <(printf '%s\n' "$PRIO_RANK_JSON") 'def dur: if . == null then "-" elif . >= 120 then "\(. / 60 | floor)h" else "\(.)m" end;
     def pairs: to_entries | map("\(.key) \(.value)") | join(", ");
-    def chain_line: if . == {} then "none" else to_entries | sort_by(.key | $rank[.] // ($rank | length))
+    def chain_line: if . == {} then "none" else to_entries | sort_by(.key | $rank[0][.] // ($rank[0] | length))
       | map("\(.key) \(.value.p50)/\(.value.p90) (\(.value.n))") | join(", ") end;
     "since \(.since)",
     "active:  \(.active | pairs | if . == "" then "none" else . end)",

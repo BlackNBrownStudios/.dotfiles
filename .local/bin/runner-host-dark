@@ -55,9 +55,10 @@ online=$(prom_range "count by (host) ($W ($ONLINE)) or (count by (host) ($W ($RU
 reg=$(prom_q "count by (host) ($W ($RUNNERS))" "$end") \
   || { echo "unreadable: Prometheus did not answer the registered runners"; exit 1; }
 
-out=$(jq -rn --argjson r "$online" --argjson reg "$reg" \
+# bounded: start, end and step are numbers
+out=$(jq -rn --slurpfile R <(printf '%s\n' "$online") --slurpfile G <(printf '%s\n' "$reg") \
   --argjson start "$start" --argjson end "$end" --argjson step "$STEP" --arg win "$win" '
-  def by_host($j): [$j.data.result[] | {key: .metric.host, value: (.value[1] | tonumber)}] | from_entries;
+  $R[0] as $r | $G[0] as $reg | def by_host($j): [$j.data.result[] | {key: .metric.host, value: (.value[1] | tonumber)}] | from_entries;
   [$r.data.result[].values[][0]] as $ts
   | if ($ts | length) == 0 or ($ts | max) < $end - $step then "unreadable: the runner exporter gave no runner state (github_runner_state) now"
     else

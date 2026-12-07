@@ -419,9 +419,9 @@ wp_wait() {
   # "pid<TAB>age<TAB>cmd": one ps for the ages; a process gone since the snapshot drops out.
   [ -z "$pids" ] || lines="$(awk -F'\t' 'FILENAME == ARGV[1] { split($0, a, " "); age[a[1]] = a[2]; next }
       ($1 in age) { print $1 "\t" age[$1] "\t" substr($2, 1, 500) }' <(ps -o pid=,etimes= -p "$pids" 2>/dev/null) - <<<"$lines")"
-  jq -Rsc --argjson alone "$alone" --arg log "$([ -z "$root" ] || gate_log_min "$root")" '
+  jq -Rsc --arg alone "$alone" --arg log "$([ -z "$root" ] || gate_log_min "$root")" '
     {procs: (split("\n") | map(select(. != "") | split("\t") | [(.[0] | tonumber), (.[1] | tonumber), (.[2:] | join("\t"))])),
-     alone: $alone, log_min: ($log | tonumber? // null)}' <<<"$lines"
+     alone: ($alone == "true"), log_min: ($log | tonumber? // null)}' <<<"$lines"
 }
 
 # wp_main -> this machine's agent-panel rows, each with its `git` (wp_git) and `wait` (wp_wait); agent-panel's exit.
@@ -438,7 +438,7 @@ wp_main() {
     mapfile -t f < <(jq -r '.cwd // "", (.pid // 0 | tostring), .target // "", (.edited_files // [])[]' <<<"$row" 2>/dev/null)
     g="$(wp_git "${f[0]:-}" "$(printf '%s\n' "${f[@]:3}")")"
     w="$(wp_wait "${f[0]:-}" "${f[1]:-0}" "${f[2]:-}" "$out" "$snap")" || w=null
-    jq -c --argjson g "$g" --argjson w "${w:-null}" '. + {git: $g, wait: $w}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+    jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") '. + {git: $g[0], wait: $w[0]}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
   done <<<"$out"
   [ -z "$snap" ] || rm -f "$snap" "$snap".*
   return "$rc"

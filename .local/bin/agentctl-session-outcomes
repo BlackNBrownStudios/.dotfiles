@@ -199,6 +199,7 @@ harness_map() { { [ -r "$HARNESSES" ] && jq -c . "$HARNESSES"; } 2>/dev/null || 
 # rework_settled and the prior class and harness. A session id on two lines (it moved project
 # mid-life) takes the newest Stop.
 due_rows() {
+  # bounded: all is the true/false run flag; now and day counts are numbers
   jq -cnR --slurpfile seen "$1" --argjson now "$NOW" --argjson days "$FINAL_DAYS" \
       --argjson vdays "$SO_REWORK_VERIFY_DAYS" --argjson all "$2" '
       ($seen | map({key: .session_id, value: .}) | from_entries) as $s
@@ -307,6 +308,7 @@ forgejo_mapped() {
 # for a Forgejo PR too), so one in a repo MAPPED lists is keyed host/owner/repo, as the PR store holds it.
 # so_canon_init must have run first, for SO_CANON_STORE.
 queue_join() {
+  # bounded: hm is the harnesses.json conf map, mapped the project-map repo names on Forgejo (a short list): both config-sized
   jq -c --slurpfile q "$1" --slurpfile rm "$2" --argjson hm "$(harness_map)" \
       --arg store "$SO_CANON_STORE" --argjson mapped "$3" "$HARNESS_DEF"'($q[0][.session_id] // {}) as $i
       | .items = ($i.items // [])
@@ -461,6 +463,7 @@ cmd_run_links() {
     "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
     die_stalled "could not join the due sessions to their PR links"
   if [ -s "$work/local.json" ]; then
+    # bounded: all is the true/false run flag, band a number of seconds
     jq -c --slurpfile loc "$work/local.json" --argjson now "$NOW" --argjson all "$all" \
         --argjson band "$(((SO_REWORK_VERIFY_DAYS + FINAL_DAYS) * 86400))" '
         ($loc[0] | map({key: ., value: true}) | from_entries) as $local
@@ -652,6 +655,7 @@ cmd_run_lines() {
   : > "$work/lines.jsonl"
   while IFS= read -r row; do
     sid="$(jq -r .session_id <<<"$row")"
+    # bounded: row is one registry line of one session (its own PR list), not the store; the rest are numbers
     jq -c --argjson row "$row" --slurpfile idx "$work/index.due.json" --slurpfile time_use "$work/t.$sid.json" \
        --slurpfile bench "$work/bench.json" --slurpfile agents "$work/agents.json" --arg observed "$observed" \
        --slurpfile rw "$work/rework.json" --argjson now "$NOW" --argjson rdays "$SO_REWORK_DAYS" \
@@ -877,6 +881,7 @@ cmd_langfuse() {
 
 # so_worst_by KIND PROJECT DAYS TOP JSON: outcome rows on stdin, names ranked by calls (see cmd_worst).
 so_worst_by() {
+  # bounded: days, top and now are numbers, json the true/false --json flag
   jq -rn --arg by "$1" --arg p "$2" --argjson days "$3" --argjson top "$4" --argjson json "$5" \
       --argjson now "$NOW" "$(so_friction_def)$FMT_DEF"'
     [inputs
@@ -925,6 +930,7 @@ cmd_worst() {
       *) echo "$NAME worst: --by takes hook or skill" >&2; return 2 ;;
     esac
   fi
+  # bounded: now, days and top are numbers, json the true/false --json flag
   so_latest "$OUT" | jq -rn --arg p "$project" --argjson now "$NOW" --argjson json "$json" \
       --argjson days "$days" --argjson top "$top" "$(so_friction_def)$FMT_DEF"'
     [inputs
@@ -1049,6 +1055,7 @@ cmd_card() {
     jq -r '"  \(.session_id)  \(.project)  \(.title | .[0:60])"' <<<"$rows" >&2
     return 2
   fi
+  # bounded: json is the true/false --json flag
   jq -r --argjson json "$json" "$(so_friction_def)$FMT_DEF"'
     def dur: if . == null then "-" else (floor) as $m | if $m >= 60 then "\($m / 60 | floor)h\($m % 60 | tostring | if length < 2 then "0" + . else . end)" else "\($m)m" end end;
     def big: if . == null then "-" elif . >= 1e6 then "\(. / 1e5 | round / 10)M" elif . >= 1e3 then "\(. / 1e3 | round)k" else tostring end;
@@ -1117,6 +1124,7 @@ lesson_window() {
       | select(.type == "tool_use" and .name == "Bash")
       | select((.input.command // "") | try test($re) catch false) | input_filename' 2>/dev/null | sort -u | wc -l)
   fi
+  # bounded: a count of transcripts and a count of hits
   jq -cn --argjson s "${#list[@]}" --argjson h "$hits" '{sessions: $s, hits: $h}'
 }
 
@@ -1176,12 +1184,13 @@ cmd_lessons() {
   sigd=$(cat "$dir"/*.md 2>/dev/null | grep 'dream sweep' | grep -c '<!-- sig:')
   sigs=$(so_lesson_sigs) || return 1
   { [ -f "$OUT/lesson-effect.jsonl" ] && cat "$OUT/lesson-effect.jsonl"; true; } |
-  jq -rn --argjson sigs "$sigs" --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --argjson json "$json" \
+  # bounded: days, ratio, min, dream and sigd are numbers (conf or grep counts), json the true/false --json flag; the lesson sigs go by file
+  jq -rn --slurpfile sigs <(printf '%s\n' "$sigs") --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --argjson json "$json" \
      --argjson dream "$dream" --argjson sigd "$sigd" '
     def share: if . == null or .sessions == 0 then null else .hits / .sessions end;
     def pct: if . == null then "-" else "\(. * 1000 | round / 10)%" end;
     [inputs | select(.days == $days)] as $c
-    | [$sigs[] | . as $l
+    | [$sigs[0][] | . as $l
        | ($c | map(select(.sig == $l.sig and .since == $l.since and .window == "before")) | last) as $b
        | ($c | map(select(.sig == $l.sig and .since == $l.since and .window == "after")) | last) as $a
        | {sig, since, claim, project: (.file | sub("\\.md$"; "")),
@@ -1230,6 +1239,7 @@ cmd_rework() {
   ref="origin/$branch" since=$((until - days * 86400))
   idx=$(so_rework_fixes "$dir" "$ref" "$since" "$until" | so_rework_index "$dir") || return 1
   commits=$(so_rework_commits "$dir" "$ref" --no-merges --since="@$since" --until="@$until") || return 1
+  # bounded: days and sample are checked integers, rd and vd conf day counts (the commit index goes by file)
   jq -rn --slurpfile i <(printf '%s\n' "$idx") --arg dir "$dir" --arg ref "$ref" --argjson days "$days" --argjson sample "$sample" \
      --argjson rd "$SO_REWORK_DAYS" --argjson vd "$SO_REWORK_VERIFY_DAYS" '
     def pct($a; $b): if $b == 0 then "-" else "\($a * 1000 / $b | round / 10)%" end;
@@ -1270,6 +1280,7 @@ cmd_backfill_harness() {
     cp -p "$f" "$f.bak" || { echo "$NAME: no .bak for $f; left alone" >&2; continue; }
     next="$f.next"  # beside $f, so the mv below is a rename on one filesystem
     if ! { cp -p "$f.bak" "$next" &&
+        # bounded: hm is the harnesses.json conf map, config-sized
         jq -c --slurpfile q "$work/queue.json" --argjson hm "$(harness_map)" "$HARNESS_DEF"'
           if .harness == null then .harness = harness_of($q[0][.session_id // ""] // {}) else . end' "$f.bak" > "$next" &&
         [ "$(jq -cs 'map(del(.harness))' "$f.bak")" = "$(jq -cs 'map(del(.harness))' "$next")" ]; }; then

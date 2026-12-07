@@ -23,7 +23,8 @@ candidates_drop() {
 picks() {
   local cands="$1" room="$2"
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  jq -sc --argjson room "$room" --argjson triage_queued "$(triage_queued_json "$cands")" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  # bounded: room and max are numbers; games, prules and busy are small lists (game directory names, policy rule lines, the areas of the active items); the queued reds go by file
+  jq -sc --argjson room "$room" --slurpfile triage_queued <(triage_queued_json "$cands") --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -95,6 +96,7 @@ judge_once() {
 # merge behind the red-fix gate), in RANK_JQ order, one day row an area (a tier-3 row holds none), up to <room>.
 day_picks() {
   { picks "$(all_open)" 999; t3_picks "$(t3_rows '')"; } |
+    # bounded: room is one number
     jq -sc --argjson room "$1" "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room] | .[]'
 }
 
@@ -188,6 +190,7 @@ item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.
 project_gaps() {
   local mix active
   mix=$(agent-queue mix --json 2>/dev/null) && active=$(agent-queue list --json --state active 2>/dev/null) || return 0
+  # bounded: mix is the per-class tallies of classes.json, a handful of classes
   jq -rs --argjson m "$mix" 'if $m.on != true then empty else . as $it
     | $m.classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
@@ -684,6 +687,7 @@ take_approved_rows() {
   local board elig id tags c g gs ok rows v keys d raw pj prof why
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
+  # bounded: elig is the list of project names whose stage allows exits, one short name per project
   rows=$(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
     | .rows[]? | select(.lane == "human" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
     | select(.project as $p | $elig | index($p))
@@ -702,6 +706,7 @@ take_approved_rows() {
     done
     [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] || continue
     d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
+    # bounded: keys is the capability names of capabilities.md, a short list
     why=$(jq -r --argjson keys "$keys" 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
@@ -830,7 +835,8 @@ t3_rows() {
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
 t3_ready() {
   [ -n "$1" ] || return 0
-  jq -sc --argjson triage_queued "$(triage_queued_json "$1")" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+  # bounded: games, prules and busy are small lists (game directory names, policy rule lines, the areas of the active items); the queued reds go by file
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
     | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}

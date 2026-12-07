@@ -150,14 +150,14 @@ gather() {
     # read is left out, never counted from the state document here.
     sessfig='{}'
     for n in headline working need_you stalled ready_to_close chat other; do
-      v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$sessfig")"
+      v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$sessfig")" # bounded: v is one headline figure, a number or short text
     done
     echo "$sessfig" > "$tmp/sessions"
     # Shipped and Checks are the Done today card's (queue items closed today), never this tool's
     # merged PRs; one that cannot be read is left out and prints "?".
     donefig='{}'
     for n in shipped checks; do
-      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$donefig")"
+      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --argjson v "$v" '.[$k] = $v' <<< "$donefig")" # bounded: v is one Done figure, a count
     done
     echo "$donefig" > "$tmp/done"
   fi
@@ -173,7 +173,7 @@ gather() {
   mapfile -t repos < <(cat "$tmp/merged" "$tmp/open" 2>/dev/null | jq -r '.[]?.repository.name' | sort -u)
   project_of_repos_json "${repos[@]}" > "$tmp/projects" 2>/dev/null || echo '{}' > "$tmp/projects"
 
-  jq -n --arg day "$day" --argjson live "$live" --arg at "$(date -d "@$(now)" +%FT%T%z)" \
+  jq -n --arg day "$day" --arg live_s "$live" --arg at "$(date -d "@$(now)" +%FT%T%z)" \
      --slurpfile prev <(cat "$prev" 2>/dev/null || echo '{}') \
      --slurpfile merged <(cat "$tmp/merged" 2>/dev/null || echo null) \
      --slurpfile open <(cat "$tmp/open" 2>/dev/null || echo null) \
@@ -190,7 +190,7 @@ gather() {
      --slurpfile gates "$tmp/gates" \
      --slurpfile projects "$tmp/projects" \
      --arg stale "$(sort -u "$tmp/merged.stale" "$tmp/open.stale" 2>/dev/null | paste -sd, -)" '
-    ($prev[0] // {}) as $p | $groups[0] as $g | $state[0] as $st | $projects[0] as $pm
+    ($live_s == "true") as $live | ($prev[0] // {}) as $p | $groups[0] as $g | $state[0] as $st | $projects[0] as $pm
     | def project($r): $pm[$r] // ($r | ltrimstr("."));
       def scope: (.title | capture("^(?<type>[a-z]+)(\\((?<scope>[^),]+)[^)]*\\))?!?:")? // {}) | (.scope // .type // "other");
       def who($repo): (.target // "" | sub("^[^/]*/"; "") | sub(":1$"; "")) as $t
@@ -331,15 +331,14 @@ def agent_table($week):
         "Each cell is the day, with the 7 days to it in brackets. Waiting review is what waits now.", "",
         "| Agent | PRs merged | Waiting review | Sent back | Failed |", "|---|---|---|---|---|",
         ($rows[] | . as $n | "| \($n) | \(cell($n; "merged")) | \(cell($n; "waiting_review")) | \(cell($n; "sent_back")) | \(cell($n; "failed")) |") end);
-def recent($now; $days): .updated_at != null and ((.updated_at | fromdateiso8601) >= ($now - $days * 86400));
+def recent($now; $days): .updated_at != null and ((.updated_at | fromdateiso8601) >= (($now | tonumber) - ($days | tonumber) * 86400));
 '
 
 # markdown <record>: the day in the status shape with every PR, for `show` and the notes ref.
 markdown() {
   local week
   week=$("$SNAPSHOTS" agents --date "$(jq -r .date "$1")" 2>/dev/null) || week='{}'
-  # bounded: a number (epoch seconds, count or limit), not a collection
-  jq -r --argjson now "$(now)" --argjson days "$DAYLOG_OPEN_DAYS" --argjson week "$week" "$JQ_VIEW"'
+  jq -r --arg now "$(now)" --arg days "$DAYLOG_OPEN_DAYS" --slurpfile week <(printf '%s\n' "$week") "$JQ_VIEW"'
     spend as $u
     | "# Day log, \(.date)", "",
       "\(.merged | length) PRs merged in \(.merged | map(.repo) | unique | length) repos; \(if .done then "\(.done.shipped // "?") shipped and \(.done.checks // "?") checks (queue items, hub-core Done today); " else "" end)\($u | spent). Gathered \(.gathered_at[0:16] | sub("T"; " ")) by `day-log` (deterministic: the PR store, the fleet state document, fleet-bench, agent-usage).", "",
@@ -377,7 +376,7 @@ markdown() {
       (if .bench then "## Sessions", "", .bench.headline, "",
         "| Session | Plan | Phase | Working h | Waiting on you h | PRs merged | CI reds | Cost |", "|---|---|---|---|---|---|---|---|",
         (.bench.sessions[] | "| \(.target) | \(.plan // "-") | \(.phase) | \(.working_h) | \(.waiting_h) | \(.prs_merged // "-") | \(.ci_reds // "-") | \(.cost_usd | money) |"), "" else empty end),
-      (.work.by_agent | if . then agent_table($week), "" else empty end),
+      (.work.by_agent | if . then agent_table($week[0]), "" else empty end),
       (if (.trainee // []) | length > 0 then "### Trainee rows (\(.trainee | length))", "",
         (.trainee[] | "- \(.row): \(.outcome | gsub("_"; " ")) on \(.author)"
           + (if .reviewer then ", reviewed by \(.reviewer)" else "" end)

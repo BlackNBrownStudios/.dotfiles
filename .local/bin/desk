@@ -309,6 +309,7 @@ chip_run() {
     # A line that is not a JSON object is the chip's text, as waybar reads a plain chip.
     # {icon} looks up format-icons by the chip's alt, then "default". --unbuffered: a
     # streaming chip's lines reach the bar as they come.
+    # bounded: m is one waybar module config, a small object
     sh -c "$cmd" | jq -R -c --unbuffered --argjson m "$conf" '
         def ents: gsub("&lt;"; "<") | gsub("&gt;"; ">") | gsub("&quot;"; "\"")
             | gsub("&apos;"; "'"'"'") | gsub("&amp;"; "&");

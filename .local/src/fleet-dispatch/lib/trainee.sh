@@ -21,6 +21,7 @@ trainee_load() {
 # 12-05 with its 2 slots free (ar-7624).
 trainee_harnesses() {
   trainee_load
+  # bounded: c is the trainee conf, a handful of harness names and caps
   { cat "$LANE_RUNS" 2>/dev/null || :; } | jq -nrR --argjson c "$TRAINEE_CONF" '
     (reduce (inputs | fromjson? | select(type == "object" and .lane == "trainee" and (.harness // "") != "")) as $r
       ({}; .[$r.harness] = ([.[$r.harness] // "", $r.ts // ""] | max))) as $last
@@ -609,7 +610,8 @@ trainee_rows() {
   for i in "${!projects[@]}"; do cat "$d/t3.$i" 2>/dev/null; done >"$d/t3"
   for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
   # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
-  jq -sc --argjson triage_queued "$(triage_queued_json "$(cat "$d/t3" "$d/open")")" --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
+  # bounded: games, prules and busy are small lists (game directory names, policy rule lines, the areas of the active items); the queued reds go by file
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/t3" "$d/open")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -705,6 +707,7 @@ cmd_trainee_pool() {
   trainee_floor_why
   local floor=open floor_why=$FLOOR_WHY
   [ -z "$floor_why" ] || floor=shut
+  # bounded: rooms is claude-acct room --json (one row per account), held one hold per source
   srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$(trainee_route_holds "${hs[@]}")" '
     group_by($H[0].harnesses[.harness].source // "")
     | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
@@ -715,6 +718,7 @@ cmd_trainee_pool() {
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
   if [ "${1:-}" = --json ]; then
+    # bounded: rows and eligible are counts; srcs is one entry per source, a few
     jq -nc --argjson rows "$n" --argjson eligible "$ok" --arg l "$lines" --arg fs "$floor" --arg fw "$floor_why" --argjson srcs "$srcs" \
       '{rows: $rows, eligible: $eligible, floor: {state: $fs, why: $fw},
         refused: [$l | split("\n")[] | select(. != "") | split("\t") | {count: (.[0] | tonumber), why: .[1]}], sources: $srcs}'

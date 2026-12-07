@@ -317,6 +317,7 @@ triage_human() {
 cause_tries() {
   local owned=false
   case "${4:-}" in alert | owned:?*) owned=true ;; esac
+  # bounded: owned is a boolean; now, after, most and verdict are numbers
   jq --arg c " cause:$2 " --arg trip "${3:-}" --argjson owned "$owned" --argjson now "$(now)" \
     --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" --argjson verdict "${5:-0}" \
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
@@ -442,8 +443,7 @@ triage_promote() {
       fi
     fi
     trip=$(watch_trip "$key")
-    # an alert counts its tries from its firing; with no firing start it gets no item, since counting over
-    # the window spends it on earlier firings' fixes and asks the human (alert_trip)
+    # an alert counts its tries from its firing; with no firing start it gets no item, since counting over the window spends it on earlier firings' fixes and asks the human (alert_trip)
     if [[ "$key" == 'check(alert): '* ]]; then
       trip=$(alert_trip "$key")
       [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }

@@ -57,11 +57,11 @@ verdicts() {
   local src prog out sid args chat
   src="$(source_of "$1")" || { echo "fleet-close-diff: cannot read fleet-sessions at $1" >&2; return 2; }
   prog="$(close_jq <<<"$src")" || { echo "fleet-close-diff: no CLOSE_JQ in $1" >&2; return 2; }
-  args=(--argjson idle_close "$(default "$src" FLEET_IDLE_CLOSE_MIN)") || return 2
+  args=(--argjson idle_close "$(default "$src" FLEET_IDLE_CLOSE_MIN)") || return 2 # bounded: idle_close is one threshold number
   # The chat threshold exists only in a version that sets its default (before 2026-11-18, none);
   # an unused --argjson is harmless, so it is passed whenever there is a value.
   if chat="$(default "$src" FLEET_CHAT_CLOSE_H 2>/dev/null)"; then
-    args+=(--argjson chat_close_h "$chat")
+    args+=(--argjson chat_close_h "$chat") # bounded: chat_close_h is one threshold number
   fi
   out='.close = null | '"$prog"' | {id: (.session_id // .target), target, bucket, v: (.close.verdict // "-"), why: (.close.why // "-")}'
   if [ "$self" = 0 ]; then

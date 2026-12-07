@@ -233,10 +233,10 @@ cmd_session() {
   local total=$(( in + out + cw + cr ))
 
   if [ "$json" -eq 1 ]; then
+    # bounded: partial is a true/false flag, the rest are one session's token counts and duration
     jq -nc \
       --arg id "$id" --arg src "$source" --arg models "$models" \
-      --arg cost "${cost:-}" --argjson partial "$partial" \
-      --arg by_model "$by_model" \
+      --arg cost "${cost:-}" --argjson partial "$partial" --arg by_model "$by_model" \
       --argjson i "$in" --argjson o "$out" --argjson cw "$cw" --argjson cr "$cr" \
       --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" \
       '{session_id:$id,
@@ -488,6 +488,7 @@ cmd_backfill() {
         title="$([ -n "$tx" ] && tac "$tx" 2>/dev/null | grep -m1 '"type":"ai-title"' \
                  | jq -rc '.aiTitle // empty' 2>/dev/null \
                  | tr '\n' ' ' | cut -c1-100 | sed 's/[[:space:]]*$//')"
+        # bounded: u is one session usage record, a small object
         printf '%s' "$line" | jq -c --argjson u "$u" --arg title "$title" \
           '. + {cost_usd:$u.cost_usd, usage_source:$u.usage_source,
                 usage_partial:$u.usage_partial, tokens:$u.tokens, models:$u.models,
@@ -591,6 +592,7 @@ cmd_wakes() {
   local rows
   rows="$([ ${#files[@]} -gt 0 ] && _wake_rows "$iso" "${files[@]}")"
   local out
+  # bounded: files is a count
   out="$(printf '%s' "$rows" | jq -Rn --arg since "$since" --argjson files "${#files[@]}" '
     def pct($a; $p): ($a | length) as $n | if $n == 0 then null else $a[(($n * $p) | ceil) - 1] end;
     def med($a): ($a | length) as $n | if $n == 0 then null

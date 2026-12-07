@@ -119,8 +119,7 @@ cmd_starved() {
   # clear of every limit, so neither a hold nor load makes their wait on purpose, and it pages
   # (queue-starved) for the human to decide. 2026-11-10: four sat 4h, 2h of it under a dispatch hold
   # that read as nothing starved (ar-1432).
-  # bounded: a number (epoch seconds, count or limit), not a collection
-  mine=$(human_urgent "$queue" | jq -c --argjson cut "$cut" 'select(.t != null and .t < $cut)')
+  mine=$(human_urgent "$queue" | jq -c --argjson cut "$cut" 'select(.t != null and .t < $cut)')   # bounded: cut is one epoch
   local fmt='"\(.slug) (\(if (.plan // "") != "" then "a ready phase of a plan the human approved" else (if .priority == "urgent" then "urgent from the human" else "an ask the human made" end) end), queued \(.queued))"'
   human=$(jq -r "$fmt" <<<"$mine")
   if stage_held dispatch >/dev/null; then
@@ -146,8 +145,7 @@ cmd_starved() {
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
   # four human urgent items sat 2h behind a weekly pace while run-floor starts kept this healthy; a fresh ask too, ar-3468).
   if [ -z "$stopped" ] && [ -n "$started" ] && [ "$(date -d "$started" +%s 2>/dev/null || echo 0)" -ge "$cut" ] &&
-    # bounded: a number (epoch seconds, count or limit), not a collection
-    ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
+    ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then   # bounded: cut and now are epochs, h one number
     starved_side "$dead" "$kpi"; return
   fi
   # Away, the target's carry and gate share one room read (ACCT_ROWS); here, a full fleet reads none.
@@ -217,6 +215,7 @@ starved_items() {
   # sprint item of a full project, which its slots pass (share_slotted), would read as held.
   local shared st='{"projects":{}}'
   if [ "$(date -d "${3:-@0}" +%s 2>/dev/null || echo 0)" -ge "$1" ]; then sprint_rows_ready; share_state; st=$SHARE_STATE; fi
+  # bounded: cut, now and h are numbers; s is the per-project share counters, one entry per project
   items=$(jq -cs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson s "$st" "$ASK_JQ$SHARE_JQ"'
     [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
     | sort_by(.t) | .[] | . + {held: share_held($s), line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$2") || return 1
@@ -342,8 +341,8 @@ cmd_sprint_stalled() {
   printf '%s' "$seen" > "$seen_f.new" && mv "$seen_f.new" "$seen_f"
   [ "$keys" != '[]' ] || { echo "no open sprint row has gone ${DISPATCH_STARVED_MIN} min with no queue item, session or gate ($(grep -c . <<<"$seen" || true) unowned for less)"; return 0; }
   # The last verdict of each stalled row: one read of the cache, the one judged_keys reads.
-  last=$(jq -rn --argjson k "$keys" 'reduce (inputs | select(.lane == "agent")) as $v ({};
-      "\($v.project)\t\($v.key)" as $x | if ($k | index($x)) != null then .[$x] = "\($v.verdict)\(if ($v.reason // "") != "" then ": \($v.reason)" else "" end)" else . end)
+  last=$(jq -rn --slurpfile k <(printf '%s\n' "$keys") 'reduce (inputs | select(.lane == "agent")) as $v ({};
+      "\($v.project)\t\($v.key)" as $x | if ($k[0] | index($x)) != null then .[$x] = "\($v.verdict)\(if ($v.reason // "") != "" then ": \($v.reason)" else "" end)" else . end)
     | to_entries[] | "\(.key)\t\(.value)"' "$verdicts" 2>/dev/null)
   pw=$(plan_wait)
   echo "open sprint rows with no queue item, no session and nothing they wait on for ${DISPATCH_STARVED_MIN}+ min:"
@@ -409,9 +408,10 @@ cmd_requested_stalled() {
   asker_map
   now=$(date +%s)
   # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
-  stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
+  # bounded: now and max are numbers; the asker map (a row id each) goes by file
+  stalled=$(jq -c --slurpfile askers <(printf '%s\n' "$ASKER_MAP") --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
       .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
-        and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
+        and (($askers[0][.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
       | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
@@ -714,6 +714,7 @@ unowned_record() {
   local n routed=true
   ! stage_held promote >/dev/null || routed=false
   mkdir -p "${UNOWNED_LOG%/*}" &&
+    # bounded: over and routed are two booleans
     jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson over "$([ "$2" = 1 ] && echo true || echo false)" --argjson routed "$routed" \
       '[.rows[]? | select(.live == false)] as $u
       | {ts: $ts, board_unowned_rows, over: $over, routed: $routed, unowned: [$u[].key], nomove: [$u[] | select(.move == null) | .key]}' <<<"$1" >> "$UNOWNED_LOG" ||
@@ -738,6 +739,7 @@ row_state_facts() {
   # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
   # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
   # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
+  # bounded: games and busy are small lists (game directory names, the areas of the active items)
   jq -sc --argjson games "$(game_areas < "$1/cands.jsonl")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map($by[[.project, .lane, .key] | tostring] as $d | (. + {area: row_area($d; $games)}) as $a
@@ -746,6 +748,7 @@ row_state_facts() {
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   echo '{}' > "$1/judged.json"
+  # bounded: rules are the policy rule ids, a short list, and tries one number
   [ ! -f "$VERDICTS" ] || jq -cRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
       [inputs | fromjson? | objects | select(.lane == "agent")] | group_by([.project, .key])
       | [.[] | "\(.[0].project)\t\(.[0].key)" as $k | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // empty)
@@ -802,8 +805,7 @@ cmd_headroom() {
   # One room read for the away target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
-  # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units, the floor and
-  # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
+  # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units, the floor and the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
   runs=$(live_runs); live=$(units_on '' <<<"$runs"); floor_live=$(grep -c . <<<"$runs" || true)
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
@@ -819,9 +821,9 @@ cmd_headroom() {
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
   if [ -z "$why" ]; then could=$(( slots < runnable ? slots : runnable )); [ "$could" -gt 0 ] || could=0; fi
-  local focus_runnable=0; load_focus
-  share_state
+  local focus_runnable=0; load_focus; share_state
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
+  # bounded: counts and conf numbers; share is the per-project share counters, one entry per project
   jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" \
     --arg target_when "$TARGET_WHEN" --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" --argjson target_present "$DISPATCH_TARGET_PRESENT" --argjson target_away "$DISPATCH_TARGET_AWAY" \
     --argjson per_pass "$PER_PASS" --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
@@ -876,6 +878,7 @@ cmd_headroom() {
 # share cap holds (share_held) is not counted, so the board tops up other projects' work first.
 queue_depth() {
   share_state
+  # bounded: s is the per-project share counters, one entry per project
   runnable 2>/dev/null | jq -c --argjson s "$SHARE_STATE" "$SHARE_JQ"'select(share_held($s) | not)' | grep -c . || true
 }
 
@@ -953,8 +956,7 @@ dispatch_stats() {
     *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac
   now=$(date +%s); since=$(date -d "@$(( now - 3600 ))" '+%Y-%m-%d %H:%M')
-  hr=$(headroom_last)
-  q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
+  hr=$(headroom_last); q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
   flow=$(notes log --steps --json 2>/dev/null | jq -c -L "$HERE/../src/fleet-dispatch" 'include "flow"; flow_hours' 2>/dev/null) && [ -n "$flow" ] || flow='{}'
   board=$(notes board --json --done-days 7 2>/dev/null | jq -c -L "$HERE/../lib" 'include "board-projects"; select(.totals.open != null)
@@ -978,6 +980,7 @@ dispatch_stats() {
     $4 == "reaped" && match($0, /queue item [^ ]+ [a-z]+ -> [a-z]+$/) { split(substr($0, RSTART), w, " "); print "move", w[3], w[4], w[6]; next }
     $4 == "reaped" { print "settle", "-"; next }
     $4 == "started" && match($0, /queue item [^ ,]+/) { split(substr($0, RSTART, RLENGTH), w, " "); print "start", w[3], "-", "running" }' "$LOG" 2>/dev/null |
+    # bounded: counts, epochs and conf numbers; hr is one headroom record, aq agent-queue's stat counts, flow the hourly flow buckets and board the board totals with one entry per project and sprint; the queue goes by file
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \

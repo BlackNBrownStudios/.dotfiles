@@ -490,7 +490,7 @@ session_prs() {
   while IFS= read -r repo; do
     pr_states "$repo" | jq -c --arg r "$repo" '{($r): map({key: (.number | tostring), value: .}) | from_entries}' || :
   done < <(jq -r '.[].repo' <<<"$prs" | sort -u) |
-    jq -sc --argjson p "$prs" '(add // {}) as $s | $p | map(. + {state: $s[.repo][.number | tostring].state,
+    jq -sc --slurpfile p <(printf '%s\n' "$prs") '(add // {}) as $s | $p[0] | map(. + {state: $s[.repo][.number | tostring].state,
       merged_at: $s[.repo][.number | tostring].mergedAt})'
 }
 

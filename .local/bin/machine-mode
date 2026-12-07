@@ -97,9 +97,9 @@ json() {
   [ -z "$by" ] && [ -n "$(state_value MACHINE_MODE)" ] && by=hand
   jq -n --arg mode "$(current_mode)" --arg level "$(machine_level)" --arg by "${by:-clock}" \
     --arg part "$part" --arg window "$window" --arg want "$want" --arg dispatch "$(dispatch_holder)" --arg undo "$(undo_at)" \
-    --argjson modes "$(mode_rows | jq -R 'split("|") | {name: .[0], level: .[1]}' | jq -s .)" \
+    --slurpfile modes <(mode_rows | jq -R 'split("|") | {name: .[0], level: .[1]}' | jq -s .) \
     '{mode: $mode, level: $level, by: $by, part: $part, window: $window, clock_mode: $want,
-      dispatch_held_by: $dispatch, undo_at: $undo, modes: $modes}'
+      dispatch_held_by: $dispatch, undo_at: $undo, modes: $modes[0]}'
 }
 
 # hours -> one line per part, now marked.

@@ -107,6 +107,7 @@ cmd_list() {
       file="${BASH_REMATCH[1]}"; ln="${BASH_REMATCH[2]}"; end="${BASH_REMATCH[4]}"; text="${BASH_REMATCH[5]}"; id=''
       if [[ "$text" =~ $ID_RE ]]; then text="${BASH_REMATCH[1]}"; id="${BASH_REMATCH[2]}"; fi
       if [ -n "$json" ]; then
+        # bounded: l is one line number
         rows+=("$(jq -cn --arg f "$ROOT/$file" --arg r "$file" --argjson l "$ln" --arg e "$end" --arg t "$text" --arg i "$id" \
           '{file:$f, rel:$r, line:$l, end:($e|if .=="" then null else tonumber end), text:$t, id:($i|if .=="" then null else . end)}')")
       else

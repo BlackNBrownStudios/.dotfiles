@@ -126,6 +126,7 @@ requirements() {
   if [ -n "$JSON" ]; then
     local depts
     depts="$(rows "$STAGES_DOC" Departments | jq -R -s '[split("\n")[] | select(length > 0) | split("\t") | {id: .[0], title: .[1], question: .[2], owns: .[3]}]')"
+    # bounded: depts is the Departments table of the stages doc, a handful of rows
     printf '%s' "$out" | jq -R -s --argjson depts "$depts" --arg from "$(sed -n '/^Enforced from:/{s/^Enforced from: *\([0-9-]*\).*/\1/p;q;}' "$STAGES_DOC")" '
       {enforced_from: (if $from == "" then null else $from end), departments: $depts,
        requirements: [split("\n")[] | select(length > 0) | split("\t")
@@ -344,7 +345,7 @@ file_gaps() {
   if [ -n "$SYSTEMS" ]; then file_systems; else file_rollup; fi
 
   if [ -n "$JSON" ]; then
-    jq -c --argjson o "$fopen" --argjson c "$fclosed" '. + {filed_open: $o, filed_closed: $c}' <<<"$check" > "$JSON_OUT" \
+    jq -c --arg o "$fopen" --arg c "$fclosed" '. + {filed_open: ($o | tonumber), filed_closed: ($c | tonumber)}' <<<"$check" > "$JSON_OUT" \
       || { failed=$((failed + 1)); printf 'error   %-10s  %s\n' sheets "the filed rows could not be counted"; }
   fi
   if [ -n "$SYSTEMS" ]; then
@@ -891,6 +892,7 @@ list_systems() {
     | if $bad == [] then $s
       else error("\($n): bad systems entries: \($bad | join(", ")); want {\"<id>\": {\"is\": \"<line>\", \"aliases\": [\"<word>\"]}}, ids and aliases lowercase") end
   ' "$(project_map_file)")" || { echo "project-stage-check: cannot read the systems of \"$NAME\" from $(project_map_file)" >&2; exit 2; }
+  # bounded: own is one project's systems entries in the project map, a handful
   out="$(rows "$SYSTEMS_DOC" Systems | jq -r -R -s --arg type "${TYPE:-none}" --arg tags "$TAGS" --argjson own "$own" --arg json "$JSON" '
     [split("\n")[] | select(length > 0) | split("\t") | {id: .[0], applies: (.[1] | split(", ")), is: .[2]}] as $doc
     | ($doc | map(.id)) as $ids

@@ -117,6 +117,7 @@ cmd_textfile() {
         (( lease == 0 )) || { echo "claude-acct: textfile skipped, fleet-lease cannot tell who holds the lease (exit $lease)" >&2; return 0; }
     fi
     tmp=$(mktemp "$dir/.claude_acct.prom.XXXXXX") || return 1
+    # bounded: now is epoch seconds
     if all_json | jq -rs --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'
         # the Anthropic account rides every series as email, so usage history follows the account and
         # not the folder name; a row with no known email (non-Claude kinds, a logged-out dir) has none
@@ -220,17 +221,17 @@ print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb})
     done | jq -s .)
     mkdir -p "$(dirname "$out")" || return 1
     tmp=$(mktemp "$(dirname "$out")/.gateway.json.XXXXXX") || return 1
-    if jq -n --argjson teams "$teams" --argjson keys "$keys" --argjson srcs "$srcs" --argjson routing "$routing" \
-        --arg url "$(jq -r .gateway.url "$HARNESSES")" --arg conf "$conf" --argjson at "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
+    if jq -n --slurpfile teams <(printf '%s\n' "$teams") --slurpfile keys <(printf '%s\n' "$keys") --slurpfile srcs <(printf '%s\n' "$srcs") --slurpfile routing <(printf '%s\n' "$routing") \
+        --arg url "$(jq -r .gateway.url "$HARNESSES")" --arg conf "$conf" --arg at "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
         def budget: {spend, max_budget, blocked: (.blocked // false), budget_duration, budget_reset_at};
-        ($teams | if type == "array" then . else (.teams // .data // []) end) as $t
+        ($teams[0] | if type == "array" then . else (.teams // .data // []) end) as $t
         | ($t | map({(.team_id): .team_alias}) | add // {}) as $alias
-        | {at: $at, url: $url, config: (if $conf == "" then null else $conf end),
+        | {at: ($at | tonumber), url: $url, config: (if $conf == "" then null else $conf end),
            teams: [$t[] | {alias: .team_alias, id: .team_id} + budget
                    + {priority: .metadata.priority, note: .metadata.note}],
-           keys: [($keys.keys // [])[] | select(type == "object") | {alias: .key_alias, team: $alias[.team_id // ""]} + budget
+           keys: [($keys[0].keys // [])[] | select(type == "object") | {alias: .key_alias, team: $alias[.team_id // ""]} + budget
                   + {models: (.models // []), consumer: .metadata.consumer, priority: .metadata.priority, note: .metadata.note}],
-           sources: $srcs, aliases: $routing.aliases, fallbacks: $routing.fallbacks}' > "$tmp"; then
+           sources: $srcs[0], aliases: $routing[0].aliases, fallbacks: $routing[0].fallbacks}' > "$tmp"; then
         mv "$tmp" "$out"
     else
         rm -f "$tmp"; echo "claude-acct: gateway: the answer was not the expected JSON; $out is unchanged" >&2; return 1
@@ -317,6 +318,7 @@ cmd_room() {
     # ranks behind every paced one, so naming the closest alone hid why a mostly unused week was
     # refused. Only a committed one carries the week clock, which is what refuses it. \x1f, not a
     # tab: read collapses a run of tabs, so an empty field would shift the rest.
+    # bounded: now is epoch seconds
     IFS=$'\x1f' read -r pick pdir pline unread closest cwhy within < <(jq -r --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" '
         def at: if . - $now > 518400 then strflocaltime("%m-%d %H:%M") else strflocaltime("%a %H:%M") end;
         def tail: if .run_out != null then ", runs out \(.run_out | at) at this rate"
@@ -341,6 +343,7 @@ cmd_room() {
         why="no account has room; $closest is the closest, $cwhy$within"
     fi
     if (( json )); then
+        # bounded: now is epoch seconds
         jq --arg p "$pick" --arg w "$why" --argjson now "${CLAUDE_ACCT_NOW:-$(date +%s)}" "$FLEET_JQ"'{pick: (if $p == "" then null else $p end), why: (if $w == "" then null else $w end),
             accounts: [.[] | select(.kind == "claude") | {name, dir, state, rank, live, week_used, week_gone, five_hour, room}],
             sources: [.[] | select(.kind != "claude") | {name, kind, state, rank, live, max_live, max_live_basis, alert, week_used, week_gone, room}],

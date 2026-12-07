@@ -86,6 +86,7 @@ cmd_list() {
         [[ -n "$a" ]] || continue
         f=$(repo_api "contents/apps/$a/flags.properties?ref=$REF")
         sha=$(repo_api "commits?path=apps/$a/flags.properties&sha=$REF&limit=1&stat=false&verification=false&files=false" | jq -c '.[0] // {} | {sha: (.sha // "")[0:9], at: (.created // ""), by: (.commit.author.name // ""), what: ((.commit.message // "") | split("\n")[0])}')
+        # bounded: ask is the config confirm list, commit one commit's facts, live the per-app rollout map of a handful of apps
         rows=$(flags_of "$(jq -r .content <<< "$f" | base64 -d)" | jq -Rsc --argjson ask "$(jq -c .confirm "$CONF")" --arg app "$a" --arg path "apps/$a/flags.properties" --argjson commit "$sha" --argjson live "$live" '
             [split("\n")[] | select(. != "") | split("\t") | {name: .[0], value: .[1], gates: (.[2] // ""), confirm: (($app + "/" + .[0]) as $k | $ask | index($k) != null)}] as $flags
             | {app: $app, path: $path, commit: $commit, flags: $flags,

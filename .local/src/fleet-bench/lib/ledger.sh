@@ -49,6 +49,7 @@ asks_md() {
 # always), and where to see them all. Ids and session targets stay in asks.md; the line is
 # read on a lock screen and in the briefing.
 asks_line() {
+  # bounded: numbers, flags and one streak or merge record
   jq -r --argjson k "$2" --argjson max "$3" '
     def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
     # The first sentence is the question; the rest is context. A question is never cut:

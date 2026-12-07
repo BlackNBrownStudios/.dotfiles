@@ -29,9 +29,10 @@ budget_sample() {
   while IFS=$'\t' read -r target bucket slug sids; do
     item="$(agent-queue show "$slug" --json 2>/dev/null)" || continue
     read -r size cap < <(item_budget "$item")
-    read -r usd n < <(jq -r --argjson c "$costs" --arg sids "$sids" --argjson cap "$cap" '
+    # bounded: cap is one number; the cost map (a session id each) goes by file
+    read -r usd n < <(jq -r --slurpfile c <(printf '%s\n' "$costs") --arg sids "$sids" --argjson cap "$cap" '
       ([(.sessions // "" | split(" ")[]), ($sids | split(" ")[])] | map(select(. != "")) | unique
-       | map($c[.] // 0) | add // 0) as $u | "\($u * 100 | round / 100) \($u / $cap | floor)"' <<<"$item")
+       | map($c[0][.] // 0) | add // 0) as $u | "\($u * 100 | round / 100) \($u / $cap | floor)"' <<<"$item")
     read -r had st < <(awk -F'\t' -v k="$slug" '$1 == k { n = $2; s = $3 } END { print n + 0, (s == "" ? "-" : s) }' "$BUDGETS")
     why="$slug spent \$$usd, ${n}x its \$$cap $size budget"
     if [ "$st" != pending ]; then
@@ -476,7 +477,7 @@ shared_quarantine() {
 
 # shared_owners <test>: what owns it, from the items in $active and the entries in $quarantine.
 shared_owners() {
-  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg t "${1%%(*}" --arg full "$1" --slurpfile q <(printf '%s\n' "${quarantine:-[]}") "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_class <test>: the class a test method is in, parameters off; empty unless the name is
@@ -528,7 +529,7 @@ shared_class_owner() {
   o="$(shared_class_owners "$c" | awk 'NR==1')"
   [ -z "$o" ] || { echo "$o"; return; }
   [ -n "$board" ] || return 0
-  jq -r --arg c "$c" --arg p "$FLEET_SHARED_RED_PROJECT" --argjson worked "$(jq -sc '[.[].row // empty]' <<<"$active" 2>/dev/null || echo '[]')" \
+  jq -r --arg c "$c" --arg p "$FLEET_SHARED_RED_PROJECT" --slurpfile worked <(jq -sc '[.[].row // empty]' <<<"$active" 2>/dev/null || echo '[]') \
     "$SHARED_CLASS_ROW_JQ" <<<"$board" 2>/dev/null | awk 'NR==1'
 }
 

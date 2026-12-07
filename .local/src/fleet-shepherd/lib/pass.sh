@@ -101,6 +101,7 @@ conversation() {
   local tp
   tp="$(session_transcript "$1")"
   [ -n "$tp" ] || return 0
+  # bounded: since is one epoch
   jq -rs --argjson since "$2" "$JQ_TURNS"'
     def at: (.timestamp? // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdate catch 0);
     map(select(human or (.type == "assistant" and (said != "")))) as $all
@@ -634,6 +635,7 @@ shepherd_stats() {
       if (cut <= now ? (k < cut || k > now) : (k < cut && k > now)) next
       v = $5; sub(/:$/, "", v); print v
     }' "$LEDGER/log.md"; } |
+    # bounded: every value is a count, an epoch or a conf number (lines counts a file's lines)
     jq -Rsc --argjson now "$now" --argjson pstart "${start:-null}" --argjson lstart "${lstart:-null}" \
       --arg verdict "$lverdict" --arg lid "$lid" --arg id "$id" --arg st "$st" \
       --arg attach "tmux -L $SERVER attach -t ${where:-$SESSION:$WINDOW}" \

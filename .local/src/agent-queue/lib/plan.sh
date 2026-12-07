@@ -414,6 +414,7 @@ phases_resolve() {
   keys="$(fm_get "$f" phase_keys)" plan="$(fm_get "$f" plan)"
   [ -n "$keys" ] && [ -f "$plan" ] || return 0
   cur="$(fm_get "$f" phases)" slug="$(fm_get "$f" slug)"
+  # bounded: k is one queue item's phase_keys, one short line per phase of one plan
   now="$(plan_phase_list "$plan" | jq -r --argjson k "$keys" "$PHASE_KEY_JQ"' . as $l
     | [$k[] | phase_key as $w | ($w | phase_label) as $lab
        | [$l[] | select((.name | phase_key) == $w)]

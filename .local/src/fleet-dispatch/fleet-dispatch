@@ -452,7 +452,7 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
 # triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
-# triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
+# triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named slurpfile
 # triage_queued, from triage_queued_json; a call without it reads none). triage_promote tags the item
 # `red cause:<id>`, counts its tries, queues nothing while another item holds the cause, and on an owned: or alert
 # route nothing once one closed ok this trip. No fill takes one, since an untagged item is invisible to all of
@@ -461,7 +461,7 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 # refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
@@ -490,7 +490,7 @@ def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.
 # needs no t3_path: UNATTENDED_TIER_CEILING (2) already drops every such row; raising it to 3 means picks reads t3_path.
 def t3_path($d): .worker == "tier3" or .tier == 3 or (.gated != true and $d.tier == 3);'
 
-# triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
+# triage_queued_json <rows> -> the jq slurpfile triage_queued of ROW_JQ, a JSON array: the texts of the keyed
 # rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
 # route (lib/triage-routes.sh). An unreadable route table routes none, so the fill takes them as before ar-7445.
 triage_queued_json() {

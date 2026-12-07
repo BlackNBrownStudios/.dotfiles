@@ -238,6 +238,7 @@ read_codex() {
                 | select(.primary or .secondary) | {r: ., at: (($ts | stamp) // $m)})) // null') || return 1
     refused=$(cut -d' ' -f2- <<< "$found" | codex_refusal) || return 1
     [[ "$refused" == '"undated"' ]] && { echo "claude-acct: codex: a refusal with no time under $1" >&2; return 1; }
+    # bounded: reading is the first rate_limits record found, refused one epoch or "undated", now an epoch
     jq -cn --argjson now "$now" --argjson read "$reading" --argjson refused "$refused" --arg dir "$1" '
         def win(w): if w == null then null
             elif (w.resets_at // 0) <= $now then {utilization: 0, resets_at: null}
@@ -291,10 +292,11 @@ read_agy() {
         timeout -k 5 "${CLAUDE_ACCT_AGY_TIMEOUT:-30}" "${CLAUDE_ACCT_AGY:-agy}" --output-format json -p /usage </dev/null 2>/dev/null) || rc=$?
     if (( rc != 0 )); then
         printf '/usage failed or timed out (exit %s): not logged in, or not installed' "$rc" > "$failed"
-    elif ! out=$(jq -cn --argjson u "$out" --arg stem "$1" '
+    elif ! out=$(jq -cn --slurpfile u <(printf '%s\n' "$out") --arg stem "$1" '
         def fail(m): "\(m)" | halt_error(1);
         def win: {utilization: ((1 - .remaining_fraction) * 1000 | round / 10), resets_at: .reset_time};
-        if $u.status != "SUCCESS" then fail("/usage answered \($u.status // "nothing"): \($u.error // "")") else . end
+        $u[0] as $u
+        | if $u.status != "SUCCESS" then fail("/usage answered \($u.status // "nothing"): \($u.error // "")") else . end
         | [$u.command.data.groups[]?.buckets[]? | select(.window as $w | .id == "\($stem)-\($w)")] as $b
         | if all($b[]; .window != "weekly") then fail("no bucket \($stem)-weekly in /usage")
           elif any($b[]; .window != "weekly" and .window != "5h") then fail("a window of unknown name \([$b[].window] | tojson) in \($stem)")
@@ -463,6 +465,7 @@ route_paced() {
     secs=$(( BASH_REMATCH[1] * unit[${BASH_REMATCH[2]}] ))
     cap=$(runs_in "$max" "$4")
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"; day=$(date -d "@$((now - secs))" +%F)
+    # bounded: cut is an epoch
     n=$(agent-queue list --json --state all --since "$day" 2>/dev/null | jq -s --slurpfile H "$HARNESSES" --arg s "$3" --arg m "$2" --argjson cut $((now - secs)) '
         [.[] | select(.started != null and ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut))
          | ($H[0].harnesses[.agent // ""] // {}) as $h | select($h.source == $s)
@@ -532,7 +535,7 @@ fetch_source() {
 source_live() {
     local agents
     agents=$(agent-queue list --json --state running 2>/dev/null | jq -s '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
-    jq -c --argjson a "${agents:-[]}" '[$a[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
+    jq -c --slurpfile a <(printf '%s\n' "${agents:-[]}") '[$a[0][] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
         "$HARNESSES" 2>/dev/null || echo '{}'
 }
 
@@ -680,8 +683,8 @@ usage_json() {
             email=$(email_of "$dir")
         else live=$(jq -r --arg n "$name" '.[$n] // 0' <<< "$srclive"); working=$live cost=$live; email=""; fi
         # A source's own reserve is scaled by the machine-mode level like the default one.
-        row_reserve=$reserve
-        [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
+        row_reserve=$reserve; [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
+        # bounded: usage is one account's reading, spend one dollar figure per user email, the rest numbers and flags
         jq -cn --arg name "$name" --arg dir "$dir" --arg email "$email" --arg state "$state" \
             --arg kind "$kind" --argjson window "$win" --argjson paced "$paced" --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" --arg rpd "$rpd" \
             --argjson usage "$json" --arg used "$used" --arg gone "$gone" \

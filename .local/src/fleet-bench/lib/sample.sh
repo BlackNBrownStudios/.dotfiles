@@ -275,6 +275,7 @@ cmd_accuracy() {
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local t="$1"
+  # bounded: since and cap are numbers
   jq -cn --argjson since "${2:-$(( t - BENCH_WINDOW_H * 3600 ))}" --argjson cap $(( BENCH_GAP_CAP_MIN * 60 )) \
      --slurpfile p <(progress_cat) '
     $p | map(select(.epoch >= $since)) | group_by(.session_id) | .[] | sort_by(.epoch) | . as $r
@@ -297,6 +298,7 @@ window_stats() {
 bench_prom() {
   local t="$1" pl="$2" kpis
   kpis=$(kpi_now "$t") || kpis='{}'
+  # bounded: win is a number; pl is the pipeline snapshot (one entry per step, stage, gate or project) and k the KPI object (one value per KPI)
   jq -rn --arg win "$BENCH_WINDOW_H" --argjson pl "$pl" --slurpfile w <(window_stats "$t") --argjson k "$kpis" \
      --slurpfile or <(oldest_requested "$t") --slurpfile pd <(prio_defaults) --arg vitals "$BENCH_VITALS" "$JQ_LIB$PROM_JQ$VITALS_JQ"'
     def h: . / 60 * 100 | round / 100;
@@ -336,6 +338,7 @@ bench_prom() {
 projects_prom() {
   local cards
   cards=$(timeout "$BENCH_HUB_TIMEOUT_S" $BENCH_HUB_PROJECTS_CMD 2>/dev/null | jq -ce '.cards | arrays') || return 1
+  # bounded: c is hub's project cards, one per project
   jq -rn --argjson c "$cards" "$PROM_JQ"'
     gauge("agent_project_state"; "Each project'"'"'s state from hub_core::projects::state (stages.md, Project state); the value is always 1.";
       $c[] | select((.state // "") != "") | [{project: .name, state: .state}, 1]),
@@ -358,12 +361,13 @@ after_merge_prom() {
   # the queue is thousands of items: filter them on stdin, never as an argument
   items=$(bench_read $BENCH_ALL_ITEMS_CMD --since "$(date -ud "@$since" +%F)" 2>/dev/null \
     | jq -cs 'map(select((.task // "") | test("(?m)^Roles: ")))') || return 1
-  jq -rn --argjson am "$items" --argjson since "$since" "$PROM_JQ"'
+  # bounded: since is an epoch
+  jq -rn --slurpfile am <(printf '%s\n' "$items") --argjson since "$since" "$PROM_JQ"'
     def hosts: ((.task // "") | [splits("\n") | select(startswith("Command: "))][0] // "" | capture("--limit (?<h>[^ ]+)").h // "all") | split(",")[];
     gauge("agent_after_merge_open_since_seconds"; "Epoch an open after-merge apply item was queued, per host its --limit names (all: every host); the drift it will apply is not ConvergenceDrift.";
-        $am[] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
+        $am[0][] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
       gauge("agent_after_merge_applied_seconds"; "Epoch an after-merge apply item closed ok, per host its --limit names (all: every host); a dry run older than it read the host before the apply.";
-        $am[] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
+        $am[0][] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
         | {project, item: .slug} as $l | hosts | [$l + {inventory_host: .}, $v])'
 }
 

@@ -55,6 +55,7 @@ fi
   EDIT_RE="$(edit_tools_re)" && EDIT_JSON="$(edit_tools_json)" ||
   { echo "80-session-register: no edit-tool list, so the session was not registered" >&2; exit 0; }
 EDITS=$(grep -E "\"name\":\"($EDIT_RE)\"" "$TRANSCRIPT" 2>/dev/null |
+  # bounded: tools is the fixed edit-tool name list
   jq -Rn --argjson tools "$EDIT_JSON" '[inputs | fromjson? | objects | select(.type == "assistant") | .message.content? | arrays | .[] | objects
            | select(.type == "tool_use" and (.name | IN($tools[])))] | length' 2>/dev/null)
 EDITS=${EDITS:-0}

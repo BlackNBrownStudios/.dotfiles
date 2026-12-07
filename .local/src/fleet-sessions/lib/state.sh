@@ -44,6 +44,7 @@ nudge_log() {
   row="$(jq -c --arg s "$1" '[(.sessions // [])[] | select(.session_id == $s)][0] // {}
     | {target, project, bucket}' "$STATE_FILE" 2>/dev/null)" || row=""
   [ -n "$row" ] || row='{"target":null,"project":null,"bucket":null}'
+  # bounded: row is one session's target, project and bucket
   jq -nc --arg at "$(date -Iseconds)" --arg sid "$1" --arg kind "$2" --arg fact "$3" --argjson row "$row" \
     '{at: $at, sid: $sid, kind: $kind, fact: (if $fact == "" then null else $fact end)} + $row' >> "$NUDGES" \
     || echo "fleet-sessions: could not append the $2 for $1 to $NUDGES" >&2
@@ -610,6 +611,7 @@ held_pr_now() {
   pr="$line_pr"
   why="$(work_blockers '' idle 0 0 0 30 1 0 0 "$pr" "$s" "${ci:--}" 1 - 1/1 -)"
   # A merge settles the plan-less "nothing merged" reason too (work_blockers' merged); a close without one does not.
+  # bounded: nopr is one boolean
   jq -c --arg n "$pr" --arg s "$s" --arg ci "${ci:--}" --arg why "$why" --argjson nopr "$nopr" '
     .pr = $n | .pr_state = $s | .ci = (if $ci == "-" then null else $ci end)
     | .blockers = ([(.blockers // [])[] | select(test("^PR #" + $n + " (open|failed validation)") or ($nopr and test(", no PR$"))
@@ -672,9 +674,10 @@ worker_view() {
 json_rows() {
   local closed
   closed="$(find "$CLOSED" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | jq -Rn '[inputs | {(.): true}] | add // {}')"
-  jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --argjson closed "$closed" \
+  # bounded: idle_close and chat_close_h are two conf numbers; the closed-session map (one entry per closed sid) goes by file
+  jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --slurpfile closed <(printf '%s\n' "$closed") \
     ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} 'split("\t") | {bucket: .[0], target: .[1], session_id: .[2],
-      close_sent: ($closed[.[2]] // false),
+      close_sent: ($closed[0][.[2]] // false),
       cwd: .[3], branch: .[4], pr: .[5], idle_min: (.[6] | tonumber), context_tokens: (.[7] | tonumber),
       plan_file: .[8], nudged: (.[9] == "1"), reason: .[10], pane: .[11], escalated: (.[12] == "1"),
       owners: (if .[13] == "-" then [] else .[13] | split(",") end),
@@ -697,8 +700,7 @@ json_rows() {
       time: {work_min: ((.[33] // "0") | tonumber), gate_min: ((.[41] // "0") | tonumber),
              test_min: ((.[42] // "0") | tonumber), jobs_min: ((.[34] // "0") | tonumber),
              human_min: ((.[35] // "0") | tonumber), parked_min: ((.[36] // "0") | tonumber)},
-      # The one count of the work time of a session (overdue_of, the fleet-bench samples): the closed
-      # minutes of its transcript but those waiting on the human or parked, plus the open gap while a job runs.
+      # The one count of the work time of a session (overdue_of, the fleet-bench samples): the closed minutes of its transcript but those waiting on the human or parked, plus the open gap while a job runs.
       active_min: (. as $c | ([$c[33], $c[41], $c[42], $c[34]] | map((. // "0") | tonumber) | add)
         + (if ($c[56] // "-") | IN("gate", "test", "build", "checkout", "agent", "jobs") then $c[6] | tonumber else 0 end)),
       compactions: ((.[37] // "0") | tonumber),
@@ -764,6 +766,7 @@ json_rows() {
 # age_min, expected_min, limit_min, escalate_min (how long a nudge waits before it goes to the human:
 # a phase-length, at least the floor), basis, plan_target (the row whose plan it is)}.
 overdue_of() {
+  # bounded: now and floor are two numbers
   jq -cn --argjson now "$1" --argjson floor "${FLEET_OVERDUE_MIN:-60}" --slurpfile r "$2" --slurpfile e "$3" '
     ($r | map({key: .session_id, value: .}) | from_entries) as $rows
     | ($r | map(.target | split(":")[0])) as $live
@@ -842,8 +845,7 @@ write_state() {
                   # judge_level is the answer judge level (self, repo, fleet, critical): the briefing batches an ask below critical
                   | if ($c[33] // "") != "" then . + {judge_level: $c[33]} else . end],
          stopped: [$stopped | split("\n")[] | fromjson? | objects]}
-      # Every bucket with its count, zeros included: a reader that keys on the buckets present
-      # would keep the last non-zero count of a bucket after it empties (agent-mqtt-publish did).
+      # Every bucket with its count, zeros included: a reader that keys on the buckets present would keep the last non-zero count of a bucket after it empties (agent-mqtt-publish did).
       # The shepherd pass (label shepherd) is listed but not counted: it is not an agent session.
       | .counts = ((.sessions | map(select((.labels // []) | index("shepherd") | not) | .bucket)) as $b
           | (($order | split(" ")) + $b | unique)

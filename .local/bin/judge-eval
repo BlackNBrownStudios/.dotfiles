@@ -145,6 +145,7 @@ eval_jq() {
   local d="$1" want="$2" any="$3" days="$4" prog="$5" src
   shift 5
   src="$(jq -c --arg a "$AGENTS" '. as $m | $a | split(" ") | map({(.): ($m[.] // "")}) | add // {}' <<<"$SCORES")"
+  # bounded: src maps the few scored agents to their lane, live and unrated are the config rule and end-reason lists, levels the judge levels, the rest numbers
   jq -n --slurpfile A "$d/asks" --slurpfile C "$d/calls" --slurpfile V "$d/verdicts" \
     --slurpfile Q "$d/queue" --slurpfile P "$d/picks" --slurpfile S "$d/shas" \
     --slurpfile I "$d/ingest" --slurpfile R "$d/reviews" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
@@ -512,6 +513,7 @@ kpi_json() {
   local tmp rc=0
   tmp="$(mktemp -d)" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
+  # bounded: min and need are numbers
   eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR" || rc=$?
   rm -rf "$tmp"
   return "$rc"
@@ -562,6 +564,7 @@ log() {
     esac
   done
   # Filtered before the limit, so the whole list is read rather than the dashboards' slice.
+  # bounded: ho is a true/false flag, n a row limit
   out="$(VERDICTS=1000000 eval_json ask-judge 1 "$days" | jq -c --arg f "$said" --arg l "$level" --argjson ho "$ho" --argjson n "$limit" '
     .agents[0].verdicts | map(select($f == "" or (if $f == "wrong" then .score == "wrong"
       else .said == ($f | sub("-"; " ")) end)) | select($l == "" or .level == $l) | select(($ho | not) or .human_only)) | .[0:$n]')" || { say "could not read the sources"; return 1; }
@@ -611,9 +614,11 @@ promote_json() {
   for l in $JUDGE_LEVELS; do
     settings_has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
     v="$(settings_require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
+    # bounded: v is one level promotion bar, a number
     bars="$(jq -c --arg l "$l" --argjson v "$v" '. + {($l): $v}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
+  # bounded: bars holds one bar per judge level and levels is the judge level list, both config-sized
   ask_cells "$1" "" | jq -c --argjson bars "$bars" --arg hard "$JUDGE_HARD_STOPS" --argjson levels "$LEVELS_JSON" \
     --arg demoted " $(comm -12 <(cut -f1 "$AGENT_ASK_DEMOTED" 2>/dev/null | sort -u) <(AGENT_ASK_DEMOTED=/dev/null live_rules 2>/dev/null | sort -u) | tr '\n' ' ') " '
     [.[] | select(.type != "" and .level != "")] as $cells
@@ -668,7 +673,7 @@ promote() {
   out="$(promote_json "$any")" || { say "could not read the sources or a bar"; return 1; }
   if [ "$ask" = 1 ]; then
     # The cells already asked: a promotion ask pending, or answered or closed inside the quiet window.
-    # bounded: a number (epoch seconds, count or limit), not a collection
+    # bounded: since is one epoch number
     asked="$(judge_ask_docs "$ASKS_ROOT" | jq -r --argjson since "$(( $(date +%s) - PROMOTE_QUIET_DAYS * 86400 ))" "$JQ_EPOCH"'
       select((.task // "") | startswith("promote ask-judge cell "))
       | select(.status == "pending" or (([.answered_at, .closed_at] | map(epoch) | max) // 0) >= $since)

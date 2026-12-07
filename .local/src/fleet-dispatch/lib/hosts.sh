@@ -338,6 +338,7 @@ host_takers() {
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
     echo "$name"
+  # bounded: classes is a list of at most two class names and need one number
   done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" --arg o "$only" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n) | select($o == "" or .name == $o)
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
@@ -433,6 +434,7 @@ host_rows() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
+    # bounded: fl is host_fails' object, one entry per worker host
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
@@ -490,6 +492,7 @@ holder_row() {
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
   boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
+  # bounded: hr is the pass's one headroom record and fl host_fails' object, one entry per worker host
   jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
     def num: if type == "number" then . else null end;
     {name: $name, holder: true, max_live: ($hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),

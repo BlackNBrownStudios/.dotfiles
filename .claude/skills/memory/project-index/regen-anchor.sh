@@ -184,7 +184,7 @@ lab_section() {
     echo "- _(no lab project; \`project-map add\` scaffolds one)_"
     return
   fi
-  rows="$(jq -r --arg today "$(date +%F)" --arg home "$HOME" --argjson types "$LAB_TYPES" \
+  rows="$(jq -r --arg today "$(date +%F)" --arg home "$HOME" --slurpfile types <(printf '%s\n' "$LAB_TYPES") \
     --slurpfile hub <(printf '%s' "$HUB_JSON") '
     def day: strptime("%Y-%m-%d") | mktime;
     def tilde: if startswith($home) then "~" + ltrimstr($home) else . end;
@@ -197,7 +197,7 @@ lab_section() {
     | (.status.date // "") as $sdate
     | ((.stage == "beta" or .stage == "prod")
        and ($sdate == "" or (($today | day) - ($sdate | day)) > 14 * 86400)) as $stale
-    | "- **\(.project)** (\([.profile, ($types[.project] // ""), .stage] | map(select(. != "")) | join(", ")))"
+    | "- **\(.project)** (\([.profile, ($types[0][.project] // ""), .stage] | map(select(. != "")) | join(", ")))"
       + (if .version != "" then " \(.version)" else "" end)
       + ": \(where), \(.counts.agent // 0) on the agent board"
       + (if $sdate != "" then "; status \($sdate)" else "; no status" end)

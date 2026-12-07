@@ -27,6 +27,7 @@ owners_kpi() { timeout 60 $BENCH_OWNERS_CMD count --json 2>/dev/null | jq -ce 'o
 ask_kpi() {
   local asks
   asks=$($BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo '{}'; return 0; }
+  # bounded: t is an epoch
   jq -nc --argjson t "$1" --rawfile a <(printf '%s' "$asks") "$JQ_LIB"'
     def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank
     [$a | split("\n")[] | select(length > 0) | split("\t")
@@ -53,6 +54,7 @@ startup_rows() {
 # process start to the turn-1 context over the starts in the window, all sessions (a headless start
 # is as slow as a human one)
 startup_kpi() {
+  # bounded: t is an epoch
   jq -nc --argjson t "$1" --slurpfile r <(startup_rows) "$JQ_LIB$STARTUP_JQ"'
     def w($d): [$r | starts[] | select(.epoch > $t - $d * 86400 and .epoch <= $t) | .ready_ms] | median;
     {startup_ready_ms_p50: {"7d": w(7), "28d": w(28)}}'
@@ -64,6 +66,7 @@ startup_kpi() {
 # run makes no call (lib/sandbox.sh records it elsewhere). A raw-harness call has no shell to confine.
 sandbox_kpi() {
   [ -s "$BENCH_CALLS" ] || { echo '{}'; return 0; }
+  # bounded: t is an epoch
   jq -nc --argjson t "$1" "$JQ_LIB"'
     [inputs | objects | select((.agent // "") != "" and (.harness == "claude" or .harness == "codex") and (.at | type) == "string")
      | {agent, sb: ((.sandbox // "") != ""), e: (.at | epoch)} | select(.e)] as $c
@@ -85,6 +88,7 @@ pool_kpi() {
   q="(sum(cc:pool_busy{pool=~\"$re\"}) / sum(cc:pool_slots{pool=~\"$re\"}))"
   w7=$(vm_map - "avg_over_time(${q}[7d:10m])" "$1") && [ -n "$w7" ] || w7='{}'
   w28=$(vm_map - "avg_over_time(${q}[28d:10m])" "$1") && [ -n "$w28" ] || w28='{}'
+  # bounded: a and b are one pool-busy figure each
   jq -nc --argjson a "$w7" --argjson b "$w28" '
     def v: .["-"] | if type == "number" and (isnan | not) and (isinfinite | not) then (. * 1000 | round) / 1000 else null end;
     {pool_busy_share: {"7d": ($a | v), "28d": ($b | v)}}' 2>/dev/null || echo '{}'
@@ -133,6 +137,7 @@ kpi_json() {
   local lim='{}' cm=${3:-}
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   [ -n "$cm" ] || cm=$(kpi_live "$1")
+  # bounded: t is an epoch; pit, lim, cm are the ledger counts, the thresholds conf and the KPI object: one value per KPI key
   jq -n --argjson t "$1" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) \
      --argjson pit "$(kv_json <<<"$2")" --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
      --argjson cm "$cm" --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
@@ -161,8 +166,9 @@ kpi_json() {
 # day's end}. The outcome rows are the history, so a trend needs no store of its own.
 kpi_trend() {
   local ch; ch=$(churn_rows) || ch=null
-  jq -nc --argjson t "$1" --argjson n "$2" --argjson ch "$ch" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS$CHURN_JQ"'
-    range($n - 1; -1; -1) as $i | ($t - $i * 86400) as $at
+  # bounded: t, n are numbers
+  jq -nc --argjson t "$1" --argjson n "$2" --slurpfile chf <(printf '%s\n' "$ch") --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS$CHURN_JQ"'
+    $chf[0] as $ch | range($n - 1; -1; -1) as $i | ($t - $i * 86400) as $at
     | {date: ($at | strflocaltime("%Y-%m-%d"))} + win($at; 7) + churn_kpis($ch; $at; 7)'
 }
 
@@ -317,10 +323,10 @@ lane_runs() {
 
 models_json() {
   local since qday eday by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1
+  # bounded: days, since, qday and the like are numbers
   jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$(date -d "$qday" +%s)" --argjson eday "$(date -d "$eday" +%s)" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null) \
-     --slurpfile outcomes <(outcomes_latest) \
-     --slurpfile runs <(lane_runs) \
+     --slurpfile outcomes <(outcomes_latest) --slurpfile runs <(lane_runs) \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) \
      --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
@@ -498,6 +504,7 @@ skills_json() {
   reds=$(reds_json "$1") || read=false   # reds_json said why; the reds columns read ?, the rest stands
   names=$(find -L "$BENCH_SKILLS_DIR" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null \
     | awk -F/ '{print $(NF-1)}' | jq -Rsc 'split("\n") | map(select(. != ""))')
+  # bounded: names is the skills dir listing, one name per skill dir; days and read are a number and a flag
   jq -cn --argjson days "$BENCH_QUEUE_DAYS" --argjson names "$names" --argjson read "$read" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
      --slurpfile o <(outcomes_newest | jq -cs 'map({key: .session_id, value: {uses, prs}}) | from_entries') \
@@ -576,13 +583,13 @@ landed_events() {
 # outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
 # ended (`reds`; null when reds cannot be read). Counted, never judged.
 landed_json() {
-  local t="$1" p="$2" since items reds read=true REDS_DAYS=$LANDED_DAYS
-  since=$(( t - LANDED_DAYS * 86400 ))
+  local t="$1" p="$2" since items reds read=true REDS_DAYS=$LANDED_DAYS; since=$(( t - LANDED_DAYS * 86400 ))
   [ -r "$BENCH_INGEST" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
     || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
   # reds_items reads the done items by the day they finished, the same days as above
   reds=$(reds_json "$t") || read=false   # reds_json said why; the reds columns read null, the rest stands
+  # bounded: numbers and a flag
   jq -cn --arg p "$p" --argjson days "$LANDED_DAYS" --argjson read "$read" --argjson since "$since" --argjson t "$t" \
      --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile ev <(landed_events) \
@@ -704,6 +711,7 @@ source_attr() {
   [ "$rows" = null ] || holds=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || holds=null
   usd=$(vm_map user_email "sum by (user_email) (increase(claude_code_cost_usage_USD_total[${days}d]))" "$t" 2>/dev/null) || usd=null
   hs=$(jq -ce '.harnesses // {} | map_values(.source)' "$BENCH_HARNESSES" 2>/dev/null) || hs='{}'
+  # bounded: rows, pts, first, usd, hs, holds are one entry per account, user email or harness; since, t, days, step are numbers
   jq -cn --argjson rows "${rows:-null}" --argjson pts "${pts:-null}" --argjson first "${first:-null}" --argjson usd "${usd:-null}" --argjson hs "$hs" --argjson holds "${holds:-null}" \
      --argjson since "$since" --argjson t "$t" --argjson days "$days" --argjson step "$BENCH_POINTS_STEP_MIN" \
      --slurpfile o <(outcomes_newest) \
@@ -815,6 +823,7 @@ sizes_json() {
   rows=$(for p in $projects; do
       $BENCH_ROADMAP_CMD "$p" --json 2>/dev/null | jq -c --arg p "$p" 'arrays | .[].rows[]? | {key: "\($p):\(.id)", value: ({size, weight, kind} + if has("pts") then {pts} else {} end)}'
     done | jq -cs 'from_entries')
+  # bounded: numbers
   jq -cn --argjson days "$BENCH_SIZES_DAYS" --argjson bdays "$BENCH_BANDS_DAYS" --argjson min "$BENCH_SIZES_MIN" \
      --argjson since "$since" --argjson bsince "$bands_since" \
      --slurpfile items <(printf '%s\n' "$items") --slurpfile rows <(printf '%s\n' "$rows") "$JQ_LIB"'
@@ -986,8 +995,7 @@ cmd_inflow() {
       --days) days=${2:?--days needs a number}; shift ;;
       --json) json=1; json_flag=(--json) ;;
       *) say "usage: fleet-bench inflow [--project P] [--days N] [--json]"; return 2 ;;
-    esac
-    shift
+    esac; shift
   done
   case "$days" in ""|*[!0-9]*|0) say "inflow: --days is a whole number of days"; return 2 ;; esac
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_inflow --project "$project" --days "$days" "${json_flag[@]}"; return; }
@@ -1061,15 +1069,16 @@ churn_rows() {
   if m=$($BENCH_CHURN_MERGES_CMD 2>/dev/null); then
     merges=$(jq -Rsc 'split("\n") | map(select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))) | if length == 0 then null else . end' <<<"$m") || merges=null
   fi
-  inflow_events agent-runtime | jq -sc --argjson m "$merges" --argjson cap "$cap" "$JQ_LIB$CHURN_JQ"'churn_rows($m; $cap)'
+  inflow_events agent-runtime | jq -sc --slurpfile m <(printf '%s\n' "$merges") --slurpfile cap <(printf '%s\n' "$cap") "$JQ_LIB$CHURN_JQ"'churn_rows($m[0]; $cap[0])'
 }
 
 # churn_kpi <now> -> the churn KPI object, the same shape as comms_kpi; {} when the chain event log cannot be read
 churn_kpi() {
   local ch
   ch=$(churn_rows) || { echo '{}'; return 0; }
-  jq -nc --argjson t "$1" --argjson ch "$ch" "$JQ_LIB$CHURN_JQ"'
-    churn_kpis($ch; $t; 7) as $a | churn_kpis($ch; $t; 28) as $b | $a | with_entries(.value = {"7d": .value, "28d": $b[.key]})'
+  # bounded: t is an epoch
+  jq -nc --argjson t "$1" --slurpfile chf <(printf '%s\n' "$ch") "$JQ_LIB$CHURN_JQ"'
+    $chf[0] as $ch | churn_kpis($ch; $t; 7) as $a | churn_kpis($ch; $t; 28) as $b | $a | with_entries(.value = {"7d": .value, "28d": $b[.key]})'
 }
 
 # churn [--days N] [--json|--check] -- agent-runtime's churn a local day, oldest first: N complete days and today so far.
@@ -1088,8 +1097,9 @@ cmd_churn() {
   case "$days" in ""|*[!0-9]*|0) say "churn: --days is a whole number of days"; return 2 ;; esac
   [ "$check" = 0 ] || [ "$days" -ge "$CHURN_RUN_DAYS" ] || days=$CHURN_RUN_DAYS
   ch=$(churn_rows) || { say "churn: the chain event log cannot be read ($BENCH_INGEST)"; [ "$check" = 0 ] && return 1; return 2; }
-  rows=$(jq -nc --argjson t "$(now)" --argjson n "$days" --argjson ch "$ch" '
-    ($t | strflocaltime("%Y-%m-%d")) as $today
+  # bounded: t, n are numbers
+  rows=$(jq -nc --argjson t "$(now)" --argjson n "$days" --slurpfile chf <(printf '%s\n' "$ch") '
+    $chf[0] as $ch | ($t | strflocaltime("%Y-%m-%d")) as $today
     | [range($n; -1; -1) | ($t | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) - . * 86400 | strftime("%Y-%m-%d")]
     | map(. as $d | ($ch.days[$d] // {}) as $r
         | {date: $d, complete: ($d != $today), merges: (if $ch.merges_known then ($r.merges // 0) else null end),
@@ -1195,6 +1205,7 @@ cmd_effect() {
   cmp=$(throughput_epoch "${compare:-$((t - days * 86400))}") || { say "effect: cannot read the compare time ${compare:-T - $days days}"; return 2; }
   # a control split within N days of T would hold the change it is the control for
   [ $(( cmp > t ? cmp - t : t - cmp )) -ge $((days * 86400)) ] || { say "effect: --compare must be $days days or more from the change"; return 2; }
+  # bounded: t, cmp, d, now, flat are numbers
   out=$(jq -n --argjson t "$t" --argjson cmp "$cmp" --argjson d "$days" --argjson now "$(now)" --argjson flat "$BENCH_EFFECT_FLAT" \
         --arg ref "$ref" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) "$KPI_DEFS"'
     bots as $bot

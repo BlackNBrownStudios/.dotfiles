@@ -84,22 +84,23 @@ calls_record() {
     [ -n "$text" ] && printf '%s\n' "$text"
   fi
   mkdir -p "$(dirname "$AGENTCTL_CALLS")"
-  jq -cn --argjson r "$out" --arg id "$id" --arg agent "$(calls_name)" \
+  # bounded: ms, exit and max are numbers; the call's result goes by file
+  jq -cn --slurpfile r <(printf '%s\n' "$out") --arg id "$id" --arg agent "$(calls_name)" \
     --arg role "${ROLE_NAME:-}" --arg model "$([ "$harness" = raw ] && printf '%s' "${LLM_MODEL:-}" || printf '%s' "${ANTHROPIC_MODEL:-}")" --arg harness "$harness" \
     --arg account "${ROUTE_ACCOUNT:-}" --arg sandbox "${SANDBOX_FILE:+${SANDBOX_PROFILE:-}}" --arg at "$(date -Iseconds)" --argjson ms "$((t1 - t0))" --argjson exit "$rc" \
     --arg prompt "${AGENT_PROMPT:-}" --arg sha "${AGENT_PROMPT_SHA:-}" --arg text "$text" \
     --argjson max "$CALLS_RAW_MAX" '
     {id: $id, agent: $agent, role: $role, harness: $harness, account: $account, sandbox: $sandbox, at: $at, duration_ms: $ms, exit: $exit,
      "gen_ai.request.model": $model,
-     "gen_ai.response.model": ((($r.modelUsage // {}) | keys | first) // $r.model),
+     "gen_ai.response.model": ((($r[0].modelUsage // {}) | keys | first) // $r[0].model),
      prompt: $prompt, prompt_sha: $sha,
-     session_id: $r.session_id, subtype: $r.subtype,
-     is_error: (if $r | has("is_error") then $r.is_error elif $r | has("error") then true else null end),
-     "gen_ai.usage.input_tokens": ($r.usage.input_tokens // $r.usage.prompt_tokens),
-     "gen_ai.usage.output_tokens": ($r.usage.output_tokens // $r.usage.completion_tokens),
-     cache_read_tokens: $r.usage.cache_read_input_tokens,
-     cache_write_tokens: $r.usage.cache_creation_input_tokens,
-     cost_usd: $r.total_cost_usd,
+     session_id: $r[0].session_id, subtype: $r[0].subtype,
+     is_error: (if $r[0] | has("is_error") then $r[0].is_error elif $r[0] | has("error") then true else null end),
+     "gen_ai.usage.input_tokens": ($r[0].usage.input_tokens // $r[0].usage.prompt_tokens),
+     "gen_ai.usage.output_tokens": ($r[0].usage.output_tokens // $r[0].usage.completion_tokens),
+     cache_read_tokens: $r[0].usage.cache_read_input_tokens,
+     cache_write_tokens: $r[0].usage.cache_creation_input_tokens,
+     cost_usd: $r[0].total_cost_usd,
      raw: ($text | .[0:$max])}
     | with_entries(select(.value != null and .value != ""))' \
     | flock "$AGENTCTL_CALLS" tee -a "$AGENTCTL_CALLS" >/dev/null || true
@@ -113,6 +114,7 @@ calls_record() {
 # no cost writes nothing, never a $0 line.
 calls_session() {
   local row
+  # bounded: ms is one duration number
   row="$(jq -c --arg agent "$1" --arg role "${ROLE_NAME:-}" --arg account "${ROUTE_ACCOUNT:-}" \
     --arg at "$(date -Iseconds -d "@$2")" --argjson ms "$3" '
     select((.cost_usd // 0) > 0)

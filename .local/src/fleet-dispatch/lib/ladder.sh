@@ -302,6 +302,7 @@ cmd_backfill_end() {
 rollup_causes() {
   local fold
   fold="$(grep -v '^#' "$HERE/../lib/lane-runs.jq")" || return 1
+  # bounded: stamps is rollup.tsv's cause -> time map, pruned to the since window each pass
   jq -Rnr --arg since "$1" --argjson stamps "$2" "$fold"'
     def words: ascii_downcase | gsub("[^a-z0-9]+"; " ") | ltrimstr(" ") | rtrimstr(" ") | split(" ") | .[0:4] | join(" ");
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
@@ -332,6 +333,7 @@ rollup_causes() {
 rollup_ends() {
   local items
   items=$(agent-queue list --json --state done --since "${1%%T*}" 2>/dev/null) || return 1
+  # bounded: stamps is rollup.tsv's cause -> time map, pruned to the since window each pass
   jq -sr --arg since "$1" --argjson stamps "$2" '
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
@@ -356,6 +358,7 @@ rollup_ends() {
 # records one and files no row itself; this is the row.
 rollup_events() {
   [ -r "$LANE_EVENTS" ] || return 0
+  # bounded: stamps is rollup.tsv's cause -> time map, pruned to the since window each pass
   jq -Rnr --arg since "$1" --argjson stamps "$2" '
     [inputs | fromjson? // empty | select(type == "object" and (.event // "") != "")]
     | group_by([.lane, (.class // ""), (.candidate // "")])[] | last
@@ -618,6 +621,7 @@ item_oc_end() {
       rows=$(sqlite3 -readonly -json "$db" "SELECT type, time_created, time_updated, json_extract(data, '\$.finish') AS finish,
         json_extract(data, '\$.error.type') AS etype FROM session_message WHERE session_id = '$id' ORDER BY seq" 2>/dev/null) || continue
       [ -n "$rows" ] || continue
+      # bounded: timeout_s is one number of seconds
       why=$(jq -r --argjson timeout_s "$2" -f "$OC_SESSION_JQ" <<<"$rows" 2>/dev/null)
       [ -z "$why" ] || { echo "$why"; return 0; }
     done < <(printf '%s\n' "$OC_DB"; harness_run_dbs "$HARNESSES")
@@ -630,6 +634,7 @@ item_agy_end() {
   local id why
   for id in $(jq -r '(.sessions // "") | split(" ") | reverse | .[]' <<<"$1"); do
     [[ "$id" =~ ^agy_[0-9]+$ ]] && [ -r "$AGY_RUNS/$id.jsonl" ] || continue
+    # bounded: timeout_s is one number of seconds
     why=$(jq -rnR --argjson timeout_s "$2" -f "$AGY_RESULT_JQ" "$AGY_RUNS/$id.jsonl" 2>/dev/null)
     [ -z "$why" ] || { echo "$why"; return 0; }
   done
@@ -662,6 +667,7 @@ canary_top_up() {
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
   # A canary the project share holds is not counted: it cannot start, so it keeps no lane busy.
   share_state
+  # bounded: SHARE_STATE is the per-project share counters, one entry per project
   have=$(agent-queue list --json --state queued 2>/dev/null | jq -s --argjson s "$SHARE_STATE" "$SHARE_JQ"'[.[] | select(canary_item) | select(share_held($s) | not)] | length') || have=
   [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
   live=$(live_canaries | grep -c . || true)

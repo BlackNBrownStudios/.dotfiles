@@ -192,8 +192,7 @@ plan_session_phases() {
   local tgt n
   IFS=$'\t' read -r tgt n < <(plan_pointer "$1") || true
   if [ -z "${tgt:-}" ]; then plan_phase_list "$1"; return; fi
-  # bounded: a number (epoch seconds, count or limit), not a collection
-  plan_phase_list "$tgt" | jq -c --argjson n "$n" 'if $n < 1 then [] else [first(.[] | select(.n == $n)) // empty] end'
+  plan_phase_list "$tgt" | jq -c --arg n "$n" '($n | tonumber) as $n | if $n < 1 then [] else [first(.[] | select(.n == $n)) // empty] end'
 }
 
 # plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
@@ -437,8 +436,8 @@ plan_loose_rows() {
   for id in $filed; do ids+=(--id "$id"); done
   board="$(notes board --json "${ids[@]}" 2>/dev/null)" && [ -n "$board" ] || return 1
   taken="$(plan_taken_rows "$1" | jq -Rsc 'split("\n") | map(select(. != ""))')"
-  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --argjson taken "$taken" '.rows[]?
-    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[]) | not))
+  jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --slurpfile taken <(printf '%s\n' "$taken") '.rows[]?
+    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[0][]) | not))
     | select((.details // []) | if type == "array" then join("\n") else tostring end
         | test($phase_re) | not)
     | .id' <<<"$board"
@@ -502,8 +501,7 @@ _plans_loose() {
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
-    # bounded: a number (epoch seconds, count or limit), not a collection
-    jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
+    jq -sr --arg since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= ($since | tonumber)))
       | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
@@ -523,7 +521,7 @@ _plans_loose() {
     # a finished plan owns no row of its epic: the epic's later rows are the epic's own work, already on the board
     # (a plan with no `## Phases` checklist is not finished by that, so it keeps its claim)
     open=true; ! grep -Eq '^## Phases([[:space:]]|$)' "$p" 2>/dev/null || plan_has_open_phase "$p" || open=false
-    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
+    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans" # bounded: o is a true/false flag
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
   notes board --json > "$tmp/board" 2>/dev/null && [ -s "$tmp/board" ] || return 1
@@ -552,7 +550,7 @@ _plans_loose() {
   # a row any of these plans takes is owned, whichever plan found it loose
   : > "$tmp/taken"
   while IFS= read -r p; do
-    jq -nc --argjson t "$(plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))')" '$t' >> "$tmp/taken"
+    plan_taken_rows "$p" | jq -Rsc 'split("\n") | map(select(. != ""))' >> "$tmp/taken"
   done < <(jq -r .plan "$tmp/cand" | awk '!seen[$0]++')
   jq -c --slurpfile t "$tmp/taken" '($t | add // []) as $taken | select(.row | IN($taken[]) | not)' "$tmp/cand" |
     jq -c -s 'reduce .[] as $c ({seen: {}, out: []}; if .seen[$c.row] then . else .seen[$c.row] = 1 | .out += [$c] end) | .out[]'
@@ -739,12 +737,11 @@ plans_orphaned() {
       mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
       [ "$mine" != "[]" ] || continue
     fi
-    if [ -n "$mine" ]; then jq -c --argjson l "$mine" '. + {loose: $l}' <<<"$line"; else printf '%s\n' "$line"; fi
-  # bounded: a number (epoch seconds, count or limit), not a collection
+    if [ -n "$mine" ]; then jq -c --slurpfile l <(printf '%s\n' "$mine") '. + {loose: $l[0]}' <<<"$line"; else printf '%s\n' "$line"; fi
   done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
-    --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
+    --arg since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
     ($live | split("\n")) as $live
-    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last)
+    | map(select(.epoch >= ($since | tonumber))) | group_by(.plan | split("/") | last)
     | map(select(any(.[]; .session as $s | $live | index($s)) | not) | max_by(.epoch))[]
     | . as $l | select($items | any(.[]; names_plan($l.plan)) | not)' "$ledger")
   rm -f "$items"

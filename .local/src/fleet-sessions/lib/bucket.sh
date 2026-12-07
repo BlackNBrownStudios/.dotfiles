@@ -310,6 +310,7 @@ live_wait() {
   if [ -r "$conf" ]; then
     # Each line's text must start the process's argv, past the wrappers (time_use_argv_lines, the rule the other readers
     # share), so `vim x.bats` and `grep make test` are not a test run. gate beats test beats build whatever the line order.
+    # bounded: lines is the conf's gate, test and build lines, a handful
     want="$(printf '%s\n' "${cmds[@]}" | jq -nRr --argjson lines "$(time_use_argv_lines)" '
       [inputs] as $cmds
       | first(("gate", "test", "build") as $k | $lines[] | select(.kind == $k and (.re as $re | any($cmds[]; test($re)))) | $k) // empty')" \
@@ -544,6 +545,7 @@ stopped_bucket() {
 pending_wakes() {
   [ -s "${1:-}" ] || return 0
   local since="${2:--}"; [[ "$since" =~ ^[0-9]+$ ]] || since=9999999999
+  # bounded: since and now are two epochs
   { grep -a -E 'Scheduled recurring job|Scheduled one-shot task|Cancelled job|scheduled_task_fire|Monitor started \(task|Successfully stopped task|<task-id>|"name":"ScheduleWakeup","input"' "$1" 2>/dev/null || :; } \
     | { grep -a -v '^{"type":"api-request' || :; } | jq -Rrn --argjson since "$since" --argjson now "$3" '
     def text: if type == "array" then map(.text? // "") | join(" ") else tostring end;

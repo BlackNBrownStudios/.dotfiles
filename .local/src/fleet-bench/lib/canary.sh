@@ -77,6 +77,7 @@ canary_answer() {
 canary_lane() {
   local it=null
   [ -z "${AGENT_QUEUE_ITEM:-}" ] || it=$($BENCH_CANARY_QUEUE_CMD show "$AGENT_QUEUE_ITEM" --json 2>/dev/null | jq -ce objects) || it=null
+  # bounded: it is one queue item record
   jq -nc --argjson it "$it" --arg cx "${CODEX_THREAD_ID:-}" --arg cl "${CLAUDE_CODE_SESSION_ID:-}" --arg eh "$BENCH_CANARY_HARNESS" --arg em "$BENCH_CANARY_MODEL" '
     def nz: if . == "" then null else . end;
     ($eh | nz // $it.agent // (if $cx != "" then "codex" else "claude" end)) as $h
@@ -201,21 +202,20 @@ canary_score() {
   end=$(jq -r '.end_reason // empty' <<<"$lane")
   [ -z "${AGENT_QUEUE_ITEM:-}" ] || [ -n "$end" ] ||
     say "canary score: the session's end is unknown (the item has no end_reason: the harness record said nothing), so the oracle alone scores it"
-  pass=false verdict=fail
-  [ "$rc" != 0 ] || { pass=true verdict=pass; }
+  pass=false verdict=fail; [ "$rc" != 0 ] || { pass=true verdict=pass; }
   run_type_outside_end "$(run_type_by_judge fleet-bench)" "$end" && { pass=null verdict="not run (the session ended: $end)"; }; [ $? -lt 2 ] || return 1
   [ "$rc" != 98 ] || { pass=null verdict=instrument; say "canary score: the oracle could not be laid over $top, or its script or runner was not found, so the run reads instrument (log $log)"; }
-  control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
-  jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
-    --argjson pass "$pass" --arg end "$end" --argjson control "$control" \
-    --argjson cfg "$cfg" '{epoch: $e, run: $run, id: $t.id, project: $t.project, pr: ($t.pr // null),
+  control=$(jq -n --slurpfile t <(printf '%s\n' "$t") --slurpfile l <(printf '%s\n' "$lane") "$JQ_LIB"'$l[0] | canary_control($t[0])')
+  # bounded: e and rc are numbers, pass a flag; the task, lane, control and config ride files
+  jq -nc --slurpfile tx <(printf '%s\n' "$t") --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --slurpfile lf <(printf '%s\n' "$lane") \
+    --argjson pass "$pass" --arg end "$end" --slurpfile ctl <(printf '%s\n' "$control") \
+    --slurpfile cfgf <(printf '%s\n' "$cfg") '$tx[0] as $t | $lf[0] as $l | $ctl[0] as $control | $cfgf[0] as $cfg | {epoch: $e, run: $run, id: $t.id, project: $t.project, pr: ($t.pr // null),
       session_id: $l.session_id, harness: $l.harness, model: $l.model, effort: $l.effort, pass: $pass, rc: $rc,
       end_reason: (if $end == "" then null else $end end), config: $cfg} + (if $control then {control: true} else {} end)' >>"$CANARY" ||
     { say "canary score: could not record $run in $CANARY"; return 1; }
   printf 'canary %s: %s (exit %s), log %s\n' "$id" "$verdict" "$rc" "$log"
   [ "$control" != true ] || [ "$pass" != false ] ||
-    # bounded: a number (epoch seconds, count or limit), not a collection
-    say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"
+    say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)" # bounded: e is an epoch
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then
     ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it"
@@ -410,8 +410,7 @@ canary_matrix() {
   fi
   # The kinds that open a PR, which a stack-bound capability (unity_gate) refuses a harness without it (route()).
   prkinds=$(jq -c '[to_entries[] | select((.value.exit // "") | . == "" or . == "pr") | .key]' "$BENCH_KINDS" 2>/dev/null) || prkinds=null
-  since=$(date -u -d "@$(( $(now) - days * 86400 ))" +%F)
-  tasks=$(canary_tasks) || return 2
+  since=$(date -u -d "@$(( $(now) - days * 86400 ))" +%F); tasks=$(canary_tasks) || return 2
   # A task's kind and scope, as an item's, are its row's type and area: one `notes row parse` of each first line.
   if [ -n "$tasks" ]; then
     parsed=$(jq -r '.task | split("\n")[0]' <<<"$tasks" | notes row parse) &&
@@ -426,6 +425,7 @@ canary_matrix() {
   forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
               | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
             while IFS=$'\t' read -r dir p; do forge_canonical "$dir" && printf '%s\n' "$p"; done | jq -Rsc 'split("\n") | map(select(. != "")) | unique')
+  # bounded: forgejo is the unique project names, hd one harness's conf entry, xstacks and prkinds conf lists
   jq -n --arg h "$h" --arg since "$since" --slurpfile m "$BENCH_MATRIX" --slurpfile k "$(kpi_canary)" --argjson forgejo "$forgejo" \
     --argjson hd "$hd" --argjson xstacks "$xstacks" --argjson prkinds "$prkinds" \
     --slurpfile o <(outcomes_newest | jq -c --arg since "$since" 'select((.updated // "") >= $since)') \

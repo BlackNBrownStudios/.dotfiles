@@ -80,6 +80,7 @@ cmd_health() {
 finding_limits() {
   local file='{}'
   [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
+  # bounded: d is the rule defaults and f the limits conf, both conf-sized
   jq -cn --argjson d "$FINDING_DEFAULTS" --argjson f "$file" '$d + ($f | with_entries(select(.value != null)))'
 }
 
@@ -90,13 +91,15 @@ finding_facts() {
   s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
     || s0='null' s1='null' s2='null'
   merges=$(merge_rows "$t")
+  # bounded: since and t are epochs
   live=$(jq -c --argjson since $((t - 86400)) --argjson t "$t" \
     'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' <(progress_cat)) || return 1
-  jq -cn --argjson t "$t" --argjson s0 "$s0" --argjson s1 "$s1" --argjson s2 "$s2" --rawfile m <(printf '%s\n' "$merges") \
+  # bounded: t and every are numbers; the snapshots, merges and live rows ride files
+  jq -cn --argjson t "$t" --slurpfile s0 <(printf '%s\n' "$s0") --slurpfile s1 <(printf '%s\n' "$s1") --slurpfile s2 <(printf '%s\n' "$s2") --rawfile m <(printf '%s\n' "$merges") \
       --argjson every "$FINDING_SAMPLE_S" --slurpfile p <(printf '%s\n' "$live") '
     def avg_live($span): map(select(.epoch > $t - $span)) | length * $every / $span;
     ($m | split("\n") | map(select(. != "") | split("\t"))) as $rows
-    | {t: $t, prom: [$s0, $s1, $s2],
+    | {t: $t, prom: [$s0[0], $s1[0], $s2[0]],
        unfetched: [$rows[] | select(.[0] | startswith("!")) | .[0][1:]],
        merges: ($rows | map(select(.[0] | startswith("!") | not)) | group_by(.[0]) | map({key: .[0][0], value: map(.[1] | tonumber)}) | from_entries),
        live: ($p | group_by(.project) | map({key: .[0].project, value: {avg_24h: avg_live(86400), avg_2h: avg_live(7200)}}) | from_entries)}'
@@ -114,8 +117,8 @@ def own_slots($a; $pool; $fu): ($a["cc:pool_slots"][$pool]) as $s | if $s != nul
 
 # finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows.
 finding_rows() {
-  jq -c --argjson l "$(finding_limits)" --argjson required "$FINDING_REQUIRED" "$JQ_LIB$FINDING_JQ"'
-    def pct: . * 100 | round;
+  jq -c --slurpfile l <(finding_limits) --slurpfile required <(printf '%s\n' "$FINDING_REQUIRED") "$JQ_LIB$FINDING_JQ"'
+    $l[0] as $l | $required[0] as $required | def pct: . * 100 | round;
     def row($rule; $scope; $class; $numbers; $window; $source; $conclusion; $cost):
       {rule: $rule, scope: $scope, decision_class: $class, evidence: {numbers: $numbers, window: $window, source: $source},
        conclusion: $conclusion, cost: $cost};
@@ -189,6 +192,7 @@ finding_rows() {
 finding_stamp() {
   local t="$1" prior=/dev/null
   [ -s "$FINDINGS" ] && prior=$FINDINGS
+  # bounded: t is an epoch, l the limits conf
   jq -c --argjson t "$t" --argjson l "$(finding_limits)" --slurpfile p "$prior" "$JQ_LIB"'
     ($p | map(select(.epoch < $t and .epoch >= $t - $l.finding_clear_min * 60)) | group_by([.rule, .scope])
      | map(max_by(.epoch) | {key: "\(.rule)/\(.scope)", value: .}) | from_entries) as $last
@@ -226,6 +230,7 @@ findings_open() {
     # bounded: a number (epoch seconds, count or limit), not a collection
     finding_blind sampler "findings.last" "no evaluation since $(jq -rn --argjson e "${last:-0}" "$JQ_LIB"'$e | if . == 0 then "ever" else hm end'), so this list is not current" | finding_stamp "$t"
   fi
+  # bounded: t is an epoch, l the limits conf
   jq -cn --argjson t "$t" --argjson l "$limits" --slurpfile f "$store" '
     $f | map(select(.epoch <= $t)) | group_by([.rule, .scope]) | map(max_by(.epoch))
     | map(select($t - .epoch <= $l.finding_clear_min * 60))
@@ -266,6 +271,7 @@ loop_episodes() {
   local f=/dev/null r=/dev/null
   [ -s "$FINDINGS" ] && f=$FINDINGS
   [ -s "$RESPONSES" ] && r=$RESPONSES
+  # bounded: t and since are epochs, l the limits conf
   jq -cn --argjson t "$1" --argjson since "$2" --argjson l "$(finding_limits)" --slurpfile f "$f" --slurpfile r "$r" '
     ($r | map(select(.epoch <= $t)) | group_by(.fact) | map({key: .[0].fact, value: .}) | from_entries) as $resp
     | $f | map(select(.decision_class != "report" and .episode >= $since and .epoch <= $t)) | group_by(.fact)[]

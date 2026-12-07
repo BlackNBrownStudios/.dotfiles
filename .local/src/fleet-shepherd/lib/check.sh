@@ -9,12 +9,13 @@
 cmd_due() {
   [ -r "$STATE_FILE" ] || die "no state document at $STATE_FILE"
   local out
-  out="$(jq -r --argjson items "$(shared_items)" --argjson off "$(nudge_held_off)" --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" \
+  # bounded: off is the session ids a nudge waits on (live sessions only) and needs_min a number; the shared-red owner map goes by file
+  out="$(jq -r --slurpfile items <(shared_items) --argjson off "$(nudge_held_off)" --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" \
     "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$PANE_TAG_JQ$SAY_JQ$ASK_WAIT_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'
     ( (.main // [])[] | select((.escalated | not) and (.owners // []) == [] and (.wait_until // 0) <= now)
       | "nightly red: \(.repo) (\(.reason // "-"))" )
   , ( (.shared // [])[] | select(.escalated | not) | . as $r
-      | ($items[$r.fact] // null) as $item
+      | ($items[0][$r.fact] // null) as $item
       | if $item == null then
           "shared red: \(.reason); then: fleet-sessions escalate \(.id) \"\(.fact)\""
         elif (.nudged | not) and ((.owners // []) | length) > 0 and ($item | startswith("row:")) then
@@ -38,8 +39,7 @@ cmd_due() {
           "nudge NEEDS: \(.target)\(ptag) \(.fact // "")\(say_tail)"
         else empty end )
   ' "$STATE_FILE")" || die "unreadable state document $STATE_FILE"
-  # A hold the machine no longer needs is a GO decision, and a machine over budget with no
-  # hold is a hold decision; both are the shepherd's step 1. So is a parked session on a CLEAR
+  # A hold the machine no longer needs is a GO decision, and a machine over budget with no hold is a hold decision; both are the shepherd's step 1. So is a parked session on a CLEAR
   # machine with no hold: nothing else ever resumes it. A park that has an owner (its ledger
   # why) is left out: a budget park (why=budget) paged the human, who decides when it resumes, and
   # fleet-dispatch resumes its preempts (why=preempt) once their run units free and its PR waits
@@ -247,6 +247,7 @@ limit_due() {
     + (if any((.sources // [])[]; .kind == "litellm-team" and .room.capped) then ["gateway"] else [] end)' <<<"${rows:-null}" 2>/dev/null)" || capped='[]'
   room_name="$(jq -r '.pick // empty' <<<"${rows:-null}" 2>/dev/null)"
   if [ "${capped:-[]}" != '[]' ]; then
+    # bounded: capped is the names of the accounts at their cap, plus gateway
     jq -r --argjson capped "$capped" --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ"'
       (.sessions // []) | map((.account // "") as $a
         | select((kept | not) and ($capped | index($a)) != null))
@@ -270,6 +271,7 @@ limit_due() {
     else
       echo "limit: $target [$pane] stopped on the usage limit"
     fi
+  # bounded: idle is a number of minutes; capped the names of the accounts at their cap, plus gateway
   done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --argjson capped "${capped:-[]}" "$KEPT_JQ$ASK_WAIT_JQ"'(.sessions // [])[]
     | select(kept | not)
     | select((.account // "") as $a | ($capped | index($a)) == null)
