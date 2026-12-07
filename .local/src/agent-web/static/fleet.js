@@ -110,9 +110,9 @@ function dispatchTiles(d) {
   const kinds = [...new Set([...Object.keys(d.counts_7d), ...Object.keys(d.counts_24h)])].sort();
   const floor = d.partial ? "+" : "";
   const tiles = kinds.map((k) => tile(k, d.counts_24h[k] || 0, verdictColor(k), `${d.counts_7d[k] || 0}${floor} in 7d`)).join("") +
-    tile("started", d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
-    tile("reaped", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
-    tile("filled", d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
+    tile(TILE_WORD.started, d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
+    tile(TILE_WORD.reaped, d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
+    tile(TILE_WORD.filled, d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
   return `<div class="kb-tiles">${tiles}</div>`;
 }
 
@@ -135,11 +135,11 @@ const pageLink = (name, label) => name ? `<a href="${hrefTo("runner", name)}">${
 
 // judge-eval's numbers under the judge's current prompt; nothing is recounted here.
 function judgeTiles(j) {
-  const tiles = tile("agree", j.agree, "var(--b-done)", j.precision == null ? "none scored" : `${j.precision}% precision`) +
-    tile("disagree", j.disagree, "var(--b-needs)", j.kappa == null ? "" : `kappa ${j.kappa}`) +
-    tile("deferred", j.deferred, "var(--c-other)", "judge said: ask you") +
-    tile("pending", j.pending, "var(--b-stalled)", "judged, unanswered") +
-    tile("unscored", j.unscored, "var(--c3)", "free text, no option named");
+  const tiles = tile(TILE_WORD.agree, j.agree, "var(--b-done)", j.precision == null ? "none scored" : `${j.precision}% precision`) +
+    tile(TILE_WORD.disagree, j.disagree, "var(--b-needs)", j.kappa == null ? "" : `kappa ${j.kappa}`) +
+    tile(TILE_WORD.deferred, j.deferred, "var(--c-other)", "judge said: ask you") +
+    tile(TILE_WORD.pending, j.pending, "var(--b-stalled)", "judged, unanswered") +
+    tile(TILE_WORD.unscored, j.unscored, "var(--c3)", "free text, no option named");
   return `<div class="muted">Under its current prompt, since it last changed; the 7d rates are a separate window.</div><div class="kb-tiles">${tiles}</div>`;
 }
 
@@ -250,10 +250,10 @@ function renderRunner(el) {
   const state = r.state === "running" ? `since ${when(r.running_since)}` : r.enabled ? "" : "disabled in its conf";
   const detail = r.status.detail || "";
   h += `<div class="kb-tiles roomy">` +
-    tile("state", esc(pillWord(r.state)), r.state === "running" ? "var(--b-working)" : r.state === "off" ? "var(--b-parked)" : "var(--c1)", state) +
-    tile("next", r.next ? when(r.next) : "-", "var(--c1)", r.next ? "" : "no timer, no retry") +
-    tile("runs 14d", r.runs_total, "var(--c1)", `${r.failed_total} failed`) +
-    tile("calls 24h", day.calls, day.errors ? "var(--b-needs)" : "var(--c1)", day.cost == null ? `${day.errors} errors` : `${day.errors} errors, ${usd(day.cost)}`) +
+    tile(TILE_WORD.state, esc(pillWord(r.state)), r.state === "running" ? "var(--b-working)" : r.state === "off" ? "var(--b-parked)" : "var(--c1)", state) +
+    tile(TILE_WORD.next, r.next ? when(r.next) : "-", "var(--c1)", r.next ? "" : "no timer, no retry") +
+    tile(TILE_WORD.runs_14d, r.runs_total, "var(--c1)", `${r.failed_total} failed`) +
+    tile(TILE_WORD.calls_24h, day.calls, day.errors ? "var(--b-needs)" : "var(--c1)", day.cost == null ? `${day.errors} errors` : `${day.errors} errors, ${usd(day.cost)}`) +
     `</div>`;
   if (detail) h += `<div>status: ${cut(detail, 160)}</div>`;
 

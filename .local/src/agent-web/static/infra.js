@@ -48,7 +48,7 @@ const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc
 const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
 function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
-  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("spend", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
+  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile(TILE_WORD.spend, "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
   return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
 
@@ -228,11 +228,11 @@ function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
   const tiles = `<div class="kb-tiles roomy">${
-    tile("ci runs", t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
-    tile("failed on main", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
-    tile("failed on branches", t.failed_branch, "var(--b-stalled)")}${
-    tile("cancelled", t.cancelled, "var(--c-other)")}${
-    tile("local gates", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && ci.local.href)}</div>`;
+    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
+    tile(TILE_WORD.failed_main, t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
+    tile(TILE_WORD.failed_branch, t.failed_branch, "var(--b-stalled)")}${
+    tile(TILE_WORD.cancelled, t.cancelled, "var(--c-other)")}${
+    tile(TILE_WORD.local_gates, t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && ci.local.href)}</div>`;
   const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
   return `${tiles}<div class="muted fold">${note}</div>`;
 }
