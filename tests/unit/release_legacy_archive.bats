@@ -43,7 +43,8 @@ setup() {
       "targets": [{"id": "game-gallery", "channel": "preview", "pinned": {"repo": "infra", "path": "k.yaml", "image": "reg/g"}}]},
     "kart": { "repo": "game", "lab": "bnb", "type": "game", "buildTags": ["v*-kart*"], "releaseFrom": "v1.0.0",
       "targets": [{"id": "kart-steam-beta", "channel": "beta", "pinned": {"deployed": true}}]},
-    "puzzle": { "repo": "game", "lab": "bnb", "type": "game", "buildTags": ["v*-puzzle*"] }
+    "puzzle": { "repo": "game", "lab": "bnb", "type": "game", "buildTags": ["v*-puzzle*"] },
+    "web": { "lab": "bnb", "releaseFrom": "v1.0.0", "targets": [{"id": "web-prod", "channel": "prod", "pinned": {"deployed": true}}] }
   }
 }
 EOF
@@ -64,7 +65,7 @@ EOF
     "$(wfrun 13 main 2026-11-05T10:00:00Z)" "$(wfrun 14 main 2026-11-11T10:00:00Z)" \
     "$(wfrun 15 other-v2.0.0 2026-11-12T13:00:00Z)" "$(wfrun 16 v1.1.0-puzzle1 2026-11-12T12:00:00Z)"
   runs steam.yml "$(wfrun 21 v0.9.0-kart1 2026-11-02T11:00:00Z)" "$(wfrun 22 v1.0.0-kart1 2026-11-10T12:00:00Z)"
-  printf '%s' "[$(dep 31 kart-steam-beta v0.9.0-kart1 Kblack0610 '{"build":"777"}'),$(dep 32 kart-steam-beta v1.0.0-kart1 'github-actions[bot]' '{}'),$(dep 33 steam v1.1.0-puzzle1 Kblack0610 '"{\"build\": 88}"'),$(dep 34 steam v0.9.0 Kenneth '[1]'),$(dep 35 kart-steam-beta abc1234 Kblack0610 '{}'),$(dep 36 kart-steam-beta def5678 Kblack0610 '{}' | sed 's/2026-11-06/2026-11-11/')]" \
+  printf '%s' "[$(dep 31 kart-steam-beta v0.9.0-kart1 Kblack0610 '{"build":"777"}'),$(dep 32 kart-steam-beta v1.0.0-kart1 'github-actions[bot]' '{}'),$(dep 33 steam v1.1.0-puzzle1 Kblack0610 '"{\"build\": 88}"'),$(dep 34 steam v0.9.0 Kenneth '[1]'),$(dep 35 kart-steam-beta abc1234 Kblack0610 '{}'),$(dep 36 kart-steam-beta def5678 Kblack0610 '{}' | sed 's/2026-11-06/2026-11-11/'),$(dep 37 web-prod latest Kblack0610 '{}'),$(dep 38 kart-steam-beta 1.1.0 Kblack0610 '{}')]" \
     > "$SANDBOX/gh/deployments.json"
   printf '[{"state":"success"}]' > "$SANDBOX/gh/statuses.json"
   # Run 13's log GitHub no longer keeps; LOG_FAIL names a run whose download breaks.
@@ -136,6 +137,7 @@ section() { sed -n "/^## $1/,/^## /p" "$LAB/game/versions/legacy.md" | grep '^| 
   # held to the project owning its tag (puzzle: legacy), its payload's build decoded from a string;
   # a payload that is no object keeps its row, with no build. A sha has no tag to date it, so its
   # Deployment's date does: 35 predates kart's line (legacy), 36 follows it (outside, left out).
+  # The date never overrides a value with an x.y.z (38) or a project this repo does not cover (37).
   assert_equal "$(section Deployments | cut -d'|' -f2,3,4,7 | tr -d ' ' | sort | paste -sd,)" \
     'kart-steam-beta|abc1234|Kblack0610|-,kart-steam-beta|v0.9.0-kart1|Kblack0610|777,steam|v0.9.0|Kenneth|-,steam|v1.1.0-puzzle1|Kblack0610|88'
   # Only release workflows are read: never the gallery's or a recorder.

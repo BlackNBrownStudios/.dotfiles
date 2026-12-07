@@ -129,18 +129,21 @@ for p in $(jq -r .project "$tmp/deploys" | sort -u); do
   "$RELEASE_STATE" provenance "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
     || die "release-state provenance $p failed"
 done
-# A version no owned tag names (a sha, `latest`) carries no date of its own, so provenance reads it
-# outside once its project has a line; recorded before that project's first flow tag it is legacy,
-# held to its date as a run with no tag is.
-jq -s '[.[] | select(.provenance == "flow" and (.at | type) == "number")]
-  | group_by(.project) | map({(.[0].project): (map(.at) | min)}) | add // {}' "$tmp/tags" >"$tmp/starts"
-jq -s --slurpfile pv "$tmp/dprov" --slurpfile tm "$tmp/tagmap" --slurpfile st "$tmp/starts" '
+# A version with no x.y.z (a sha, `latest`) has no place on a line, so provenance reads it outside
+# once its project has one; recorded before that project's oldest flow tag it is legacy, held to
+# its date as a run with no tag is. Only a covered project's start is known here: one with no
+# tags read keeps provenance's verdict.
+jq -s 'group_by(.project) | map({(.[0].project): ([.[] | select(.provenance == "flow") | .at | numbers] | min)})
+  | add // {}' "$tmp/tags" >"$tmp/starts"
+jq -s --slurpfile pv "$tmp/dprov" --slurpfile st "$tmp/starts" '
   ($pv | map({("\(.project)\t\(.value)"): .provenance}) | add // {}) as $pm
   | map(. + {provenance: ($pm["\(.project)\t\(.version)"] // "legacy")})
-  | map(if .provenance == "outside" and $tm[0][.version] == null
-           and (.created_at | fromdate) < ($st[0][.project] // infinite)
-        then .provenance = "legacy" else . end)
-  | map(select(.provenance == "legacy")) | sort_by(.created_at) | reverse' "$tmp/deploys" >"$tmp/legacy-deploys"
+  | map(.project as $p
+        | if .provenance == "outside" and (.version | test("[0-9]+\\.[0-9]+\\.[0-9]+") | not)
+             and ($st[0] | has($p)) and (.created_at | fromdate) < ($st[0][$p] // infinite)
+          then .provenance = "legacy" else . end)
+  | map(select(.provenance == "legacy")) | sort_by(.created_at) | reverse' "$tmp/deploys" >"$tmp/legacy-deploys" \
+  || die "could not hold the Deployments of $slug to their provenance"
 
 # Each legacy Deployment's newest status, one call each.
 while IFS= read -r d; do
