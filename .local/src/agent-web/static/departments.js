@@ -44,31 +44,62 @@ const deptOf = (key, id) => deptGot[key]?.data?.product?.depts?.find((d) => d.id
 const deptCounts = (key) => deptGot[key]?.data?.dept_needs || {};
 const deptTotal = (key) => deptGot[key]?.data?.dept_total || 0;
 
+// The department ledger, checklist and pipelines on the shared table (projects.js P_LISTS draws them
+// from /api/projects/<key>/lists/<kind>): the labels and the cell of each column the Row serves.
+const D_LISTS = {
+  outbound: {
+    hint: "search, or state:sent channel:x", empty: "Nothing in the outbound ledger matches.",
+    labels: { when: ["when"], channel: ["channel"], kind: ["kind"], item: ["item"], review: ["review"], state: ["state"], result: ["result"] },
+    cells: {
+      when: (i) => `<td>${when(i.sent || i.created)}</td>`,
+      channel: (i) => `<td>${esc(i.channel)}</td>`,
+      kind: (i) => `<td>${esc(i.kind)}</td>`,
+      item: (i) => `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>`,
+      review: (i) => `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>`,
+      state: (i) => `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td>`,
+      result: (i) => `<td>${pDash(i.results)}</td>`,
+    },
+  },
+  checks: {
+    hint: "search, or state:ok", empty: "No checklist item matches.",
+    labels: { item: ["item"], state: ["state"], says: ["says"], evidence: ["evidence"] },
+    cells: {
+      item: (c) => `<td>${esc(c.item)}</td>`,
+      state: (c) => `<td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>`,
+      says: (c) => `<td>${pDash(shownFull(c.says))}</td>`,
+      evidence: (c) => `<td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td>`,
+    },
+  },
+  pipes: {
+    hint: "search, or kind:x", empty: "No pipeline matches.",
+    labels: { source: ["source"], kind: ["kind"], for: ["for"], last: ["last"], verdict: ["verdict"], record: ["record"] },
+    cells: {
+      source: (p) => `<td>${esc(p.source)}</td>`,
+      kind: (p) => `<td>${esc(p.kind)}</td>`,
+      for: (p) => `<td class="muted">${p.shared ? "every product" : "this one"}</td>`,
+      last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>`,
+      verdict: (p) => `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td>`,
+      record: (p) => `<td class="wrap">${pDash(p.record)}</td>`,
+    },
+  },
+};
+
 const D_PART = {
   "-needs": (d, sec) => secHead(sec, "Needs you", d.needs.length, d.needs[0]?.level) + (d.needs.length
     ? `<div class="kb-card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
     : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
-    ? tblPanel(`<tr><th>when</th><th>channel</th><th>kind</th><th data-role="lead">item</th><th>review</th><th data-role="glance">state</th><th>result</th></tr>`,
-      d.outbound.map((i) => `<tr><td>${when(i.sent || i.created)}</td><td>${esc(i.channel)}</td><td>${esc(i.kind)}</td>` +
-        `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>` +
-        `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>` +
-        `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td><td>${pDash(i.results)}</td></tr>`))
+    ? `<div data-plist="outbound"></div>`
     : `<div class="kb-card muted">${esc(d.outbound_says || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
   "-checks": (d, sec) => secHead(sec, "Checklist", d.checks.length ? `${d.checks.filter((c) => c.state === "ok").length} of ${d.checks.length}` : null) + (d.checks.length
-    ? tblPanel(`<tr><th data-role="lead">item</th><th data-role="glance">state</th><th>says</th><th>evidence</th></tr>`,
-      d.checks.map((c) => `<tr><td>${esc(c.item)}</td><td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>` +
-        `<td>${pDash(shownFull(c.says))}</td><td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td></tr>`))
+    ? `<div data-plist="checks"></div>`
     : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
   "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="kb-card">` + (d.numbers.length
     ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
     : `<div class="muted">${esc(d.numbers_says)}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
   "-pipes": (d, sec) => secHead(sec, "Pipelines", d.pipes.length) + (d.pipes.length
-    ? tblPanel(`<tr><th data-role="lead">source</th><th>kind</th><th>for</th><th data-role="glance">last</th><th data-role="glance">verdict</th><th>record</th></tr>`,
-      d.pipes.map((p) => `<tr><td>${esc(p.source)}</td><td>${esc(p.kind)}</td><td class="muted">${p.shared ? "every product" : "this one"}</td>` +
-        `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>` +
-        `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td><td class="wrap">${pDash(p.record)}</td></tr>`))
+    ? `<div data-plist="pipes"></div>`
     : `<div class="kb-card muted">No pipeline in departments.tsv feeds ${esc(shownFull(d.title))}.</div>`),
 };
 

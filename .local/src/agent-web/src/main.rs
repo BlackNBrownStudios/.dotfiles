@@ -37,6 +37,7 @@ mod outbox;
 mod outcomes;
 mod phone;
 mod pipelines;
+mod project_lists;
 mod projects;
 mod proposals;
 mod push;
@@ -378,6 +379,7 @@ fn router(state: Shared) -> Router {
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
         .route("/api/projects/{name}/page", get(projects::page))
+        .route("/api/projects/{name}/lists/{kind}", get(project_lists::list))
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
         .route("/api/focus", get(focus::get).put(focus::save))

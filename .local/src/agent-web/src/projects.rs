@@ -14,6 +14,7 @@
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
+use std::sync::Arc;
 use hub_core::projects::{Card, Projects};
 use hub_core::table::View;
 use hub_core::{page, projects};
@@ -83,31 +84,48 @@ pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
     r
 }
 
+/// The opened page's read, kept for the project it was read for: the page's own route clears it
+/// (a page opened reads fresh), and each list of it (`project_lists`) answers from it, so a
+/// keystroke in a list's search box never re-runs the page's `notes`, `fleet-bench` and Gatus reads.
+static PAGES: ReadCache<page::Page, 600, String> = ReadCache::new("project-page");
+
+/// One project's page: the kept read when it is for `name`, else a fresh one.
+pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
+    let key = name.to_string();
+    PAGES
+        .get(key.clone(), async move {
+            let chains = tokio::spawn(crate::epics::chains());
+            // Overview's count includes the departments' needs, as the TUI's does: the Coverage
+            // read is kept, and runs beside the page's own reads.
+            let coverage = tokio::spawn(crate::departments::current());
+            let rt = tokio::runtime::Handle::current();
+            let read = tokio::task::spawn_blocking(move || {
+                let (runner, now) = (&hub_core::session_actions::System, hub_core::jobs::now());
+                let mut p = page::named_with(runner, &key, now, || {
+                    let all = rt.block_on(chains).map_err(|e| e.to_string())??;
+                    hub_core::epics::pick(&all, &key)
+                })?;
+                if let Some(groups) = p.check_read() {
+                    p.with_checks(&crate::releases::checks(&groups));
+                }
+                let cov = rt.block_on(coverage).ok();
+                p.with_department_needs(cov.as_ref().and_then(|c| c.product(&key)));
+                Ok::<_, String>(p)
+            })
+            .await
+            .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            read.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+        })
+        .await
+}
+
 /// The page's chain comes from the one kept `fleet-bench epics` read (`crate::epics`), started
 /// before the page's own reads so the two run side by side; a page opened again inside its
 /// keep reads only its own few CLIs.
 pub async fn page(Path(name): Path<String>) -> ApiResult<Json<Value>> {
-    let chains = tokio::spawn(crate::epics::chains());
-    // Overview's count includes the departments' needs, as the TUI's does: the Coverage read is
-    // kept, and runs beside the page's own reads.
-    let coverage = tokio::spawn(crate::departments::current());
-    let rt = tokio::runtime::Handle::current();
-    let p = tokio::task::spawn_blocking(move || {
-        let (runner, now) = (&hub_core::session_actions::System, hub_core::jobs::now());
-        let mut p = page::named_with(runner, &name, now, || {
-            let all = rt.block_on(chains).map_err(|e| e.to_string())??;
-            hub_core::epics::pick(&all, &name)
-        })?;
-        if let Some(groups) = p.check_read() {
-            p.with_checks(&crate::releases::checks(&groups));
-        }
-        let cov = rt.block_on(coverage).ok();
-        p.with_department_needs(cov.as_ref().and_then(|c| c.product(&name)));
-        Ok::<_, String>(p)
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    // A page is opened to read the project as it is now.
+    PAGES.clear();
+    let p = read(&name).await?;
     Ok(Json(page::to_json(&p)))
 }
 

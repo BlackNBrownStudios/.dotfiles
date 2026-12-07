@@ -71,6 +71,7 @@ pub mod pipelines;
 pub mod plans;
 pub mod pool_page;
 pub mod priority;
+pub mod project_lists;
 pub mod project_releases;
 pub mod project_sprints;
 pub mod projects;
