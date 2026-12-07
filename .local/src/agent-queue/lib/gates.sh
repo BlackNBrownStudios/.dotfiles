@@ -97,19 +97,22 @@ stack_same_checkout() {
 # cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate` item, which
 # reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item file: its
 # `plan:` line, its `validate` tag, else its brief (plan_phase_task: a phase promoted from its row). No
-# file: the add under way (AQ_ADD_STACKS, which cmd_add sets). Any other after: means "once it lands"
+# file: the add under way (AQ_ADD_STACKS, which add_admit sets). Any other after: means "once it lands"
 # and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
 # PR #3076, started its dependent at once on #3076's head, three hours before #3076 merged (ar-4537).
+# A phase of type check (its `type:`) measures what is live, so it waits for the landing too: 2026-12-07
+# mighty-dawn P7 (ar-7757) started on #4799's head and had nothing live to measure (ar-8044).
 stack_dependent() {
   if [ -n "${1-}" ]; then
-    plan_phase_item "$1" || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
+    { [ "$(fm_get "$1" type)" != check ] && plan_phase_item "$1"; } || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
   else [ -n "${AQ_ADD_STACKS-}" ]; fi
 }
 
-# add_stacks <text> <tags> -- prints 1 when the add under way may stack on its after: item's open PR
-# (stack_dependent's no-file case): a --plan phase (AQ_ITEM_PLAN), a validate item, or a phase brief.
+# add_stacks <text> <tags> <type> -- prints 1 when the add under way may stack on its after: item's open PR
+# (stack_dependent's no-file case): a validate item, or a --plan phase (AQ_ITEM_PLAN) or phase brief whose
+# row type is no check.
 add_stacks() {
-  if [ -n "${AQ_ITEM_PLAN:-}" ] || [[ " $2 " == *" validate "* ]] || plan_phase_task "$1"; then echo 1; fi
+  if [[ " $2 " == *" validate "* ]] || { [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; }; then echo 1; fi
 }
 
 # review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
@@ -371,13 +374,14 @@ cmd_gate() {
   if [ -n "$all" ]; then
     board="$(notes board --json 2>/dev/null)" && [ -n "$board" ] || die "gate --all: notes board --json failed"
     mapfile -t -O "${#tags[@]}" tags < <(jq -r "$ROW_TAGS_JQ"'[.rows[]? | select(.state == "open" or .state == "doing") | row_tags[]] | unique | .[]' <<<"$board")
-    # Each after/ tag an open row carries whose brief is no plan phase's: that tag never clears as stacked.
-    local brief
-    while IFS=$'\x1f' read -r t brief; do
-      [ -n "$t" ] && ! plan_phase_task "$brief" && NOPHASE[$t]=1
+    # Each after/ tag an open row carries whose brief is no plan phase's, or whose type is check (it
+    # measures what is live, stack_dependent): that tag never clears as stacked.
+    local brief rtype
+    while IFS=$'\x1f' read -r t rtype brief; do
+      [ -n "$t" ] && { [ "$rtype" = check ] || ! plan_phase_task "$brief"; } && NOPHASE[$t]=1
     done < <(jq -r "$ROW_TAGS_JQ"'.rows[]? | select(.state == "open" or .state == "doing")
       | ([.text // "", (.details // [])[]] | join(" ") | gsub("[\n\u001f]"; " ")) as $b
-      | row_tags[] | select(startswith("after/")) | "\(.)\u001f\($b)"' <<<"$board")
+      | (.type // "") as $ty | row_tags[] | select(startswith("after/")) | "\(.)\u001f\($ty)\u001f\($b)"' <<<"$board")
   fi
   local -A LIST_MEMO=()
   local LIST_MEMO_ON=1
@@ -409,7 +413,7 @@ cmd_gate() {
           if [ -n "$STK" ]; then
             if { [ -n "$all" ] && [ -z "${NOPHASE[$t]-}" ]; } || { [ -z "$all" ] && stack_dependent; }; then
               st=clear why="stacked on $STK" stack="$STK_SLUG"
-            else why="after ${t#after/}$via (open; its item's open PR $STK is a base only for a plan phase)"; fi
+            else why="after ${t#after/}$via (open; its item's open PR $STK is a base only for a plan phase that builds, not a check)"; fi
           fi ;;
         *) if [ -z "$unread" ]; then st=dead why="after ${t#after/}$via: no board row has that id$(after_fix "$id")"
            else st=pending why="after ${t#after/} (notes board --json failed)"; fi ;;
