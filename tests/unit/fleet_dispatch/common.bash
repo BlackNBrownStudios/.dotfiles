@@ -361,6 +361,39 @@ trainee_repo() {
   export DISPATCH_TRAINEE_REPOS="$1"
 }
 
+# sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
+# prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
+# ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
+# closes it; answer-names prints the answer's first word, lower-cased. Every call but show and answer-names is logged.
+sheet_asks() {
+  mkdir -p "$HOME/.agent/asks/game"
+  stub agent-ask "$(cat <<'STUB'
+d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
+case $1 in
+show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
+answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
+cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
+line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
+  grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
+  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
+  shift; q='' ctx='' kind=question opts=''
+  while [ $# -gt 0 ]; do
+    case $1 in --) shift; q="$*"; break ;; --context) ctx=$2 ;; --kind) kind=$2 ;; --options) opts=$2 ;; --*) ;; *) q="$*"; break ;; esac
+    shift 2
+  done
+  pre=rep; [[ $q != "Decision sheet:"* ]] || pre=sheet
+  n=$(( $(cat "$NOTES_FIXTURE/posts.$pre" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/posts.$pre"
+  printf 'id: %s\nstatus: pending\nkind: %s\nquestion: %s\ncontext: %s\n' "$pre$n" "$kind" "$q" "$ctx" > "$d/$pre$n.md"
+  [ -z "$opts" ] || printf 'options: %s\n' "$(tr '|' '\n' <<<"$opts" | sed 's/=.*//' | paste -sd'|')" >> "$d/$pre$n.md"
+  echo "$pre$n" ;;
+esac
+STUB
+)"
+}
+# sheet_answer <id> <answer> -- the human answers that ask
+sheet_answer() { sed -i "s/^status: .*/status: answered/; \$a answer: $2\nanswered_by: human" "$HOME/.agent/asks/game/$1.md"; }
+
 # board_row <project> <lane> <id> <tags json> <details json> [rank] -- that fixture row as `notes board
 # --json` gives it (its raw line from rows.<project>.<lane>), with tags, details and its feed rank (null by default)
 board_row() {

@@ -87,8 +87,8 @@ contract_board() {
   assert_line '  ar-1 (arc): project off, owner none while the project is off: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
   assert_line '  go-1 (game): started, owner its queue item: started with no live queue item [unowned]'
   # A kind the lane turns off, and a row no worker takes for a DISPATCH_T3_SKIP word, go to the human sheet.
-  assert_line '  go-3 (game): human, owner the human sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
-  assert_line '  go-4 (game): human, owner the human sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
+  assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
+  assert_line '  go-4 (game): human, owner the decision sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   assert_line --regexp '^  go-5 \(game\): waits, owner the clearer of its gate: #after/gx-404 never clears: .+ \[unowned\]$'
   assert_line '  go-6 (game): human, owner the human, by one ask: #rbw/infra/key2 has no open ask for the human to add it [unowned]'
   assert_line '  go-7 (game): waits, owner the clearer of its gate, by route: judge: waits: waits on gm-1 landing, to be gated #after/gm-1 [unowned]'
@@ -104,7 +104,7 @@ contract_board() {
   assert_line --index 12 --partial ' [unowned]'
   refute_line --index 13 --partial ' [unowned]'
   assert_line '  human, the human, by one ask: 5 (2 unowned)'
-  assert_line '  human, the human sheet, by route: 2 (2 unowned)'
+  assert_line '  human, the decision sheet, by route: 2 (2 unowned)'
   refute_line --partial '  none, none: '
   assert_line '  parent, its child rows: 1'
   assert_line '  project off, none while the project is off: 1'
@@ -231,13 +231,19 @@ contract_board() {
 }
 
 # route_board -- policy rules for each move, inbox-plan off, a ready row (gm-1) and one row per move route takes: gr-1's
-# plan-rule skip is shaping, gr-2's needs-person skip names its capability (the sheet), gr-3's waits skip names gm-1.
+# plan-rule skip is shaping, gr-2's needs-person skip names its capability (the decision sheet), gr-3's waits skip
+# names gm-1. agent-ask is the sheet_asks fake.
+# moves_of <key>... -> `<key> <state> <live> <move>` per named game agent row, as row-state reads it
+moves_of() {
+  { cmd_row_state --dry-run --json 2>/dev/null || true; } |
+    jq -r --args '.rows[] | select(.project == "game" and (.key | IN($ARGS.positional[]))) | "\(.key) \(.state) \(.live) \(.move // "-")"' "$@" | sort
+}
 route_board() {
   kpi_bar 0
   printf '%s\n' '- (needs-person) a device run' '- (waits) waits on another' '- (bundle) several tasks' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  sheet_asks
   row game agent gm-1 "- [ ] fix(game): plain and startable $T <!-- id:gm-1 -->"
   row game agent gr-1 "- [ ] fix(game): two tasks in one $T <!-- id:gr-1 -->"
   row game agent gr-2 "- [ ] fix(game): a device run $T <!-- id:gr-2 -->"
@@ -245,7 +251,7 @@ route_board() {
   skipv gr-1 bundle; skipv gr-2 needs-person; skipv gr-3 waits 'waits on gm-1 landing'
 }
 
-@test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet, gate); a ready row stays, and no ask is posted (ar-7824)" {
+@test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {
   route_board
   run cmd_route --dry-run
   assert_success
@@ -261,18 +267,48 @@ route_board() {
   grep -q 'Shape agent row gr-1 of game, which no worker can take as it reads (judge: bundle: r)\. Split it' "$(qitem queued gr-1)" || fail "no shaping item for gr-1"
   grep -q 'Change no code' "$(qitem queued gr-1)"
   grep -q '^gr-1	- \[/\] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-1 not started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
-  # sheet: the row moves to the human lane, id kept, with the person's capability
-  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gr-2' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  # sheet: the row joins its board's one decision sheet, an approval ask with no drop option, recommended to the
+  # sheet with the person's capability; it stays on the agent board, gated on its line, until the human answers
+  grep -q '#ask/sheet1/line <!-- id:gr-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  assert_equal "${#lines[@]}" 1
+  assert_output --partial '--kind approval'
+  assert_output --partial '--options recs=take\ each\ line'
+  refute_output --partial 'drop='
+  grep -q '^context: Decision sheet terms: .* - gr-2 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a device run' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   # gate: the row waits on the open row its skip named
   grep -qxF 'notes --profile bnb ptask game --agent tag --add after/gm-1 gr-3' "$NOTES_FIXTURE/calls.log"
-  # NEGATIVE CONTROL: the ready row is untouched, no ask is posted, and no row goes to an Inbox.
-  run grep -E 'ptask .* gm-1$|^agent-ask|unfile' "$NOTES_FIXTURE/calls.log"
+  # NEGATIVE CONTROL: the ready row is untouched, no row goes to the human lane or an Inbox before the answer
+  run grep -E 'ptask .* gm-1$|lane human|unfile' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # a second human row joins the open sheet as a line and posts no second ask
+  row game agent gr-5 "- [ ] fix(game): a second device run $T <!-- id:gr-5 -->"; skipv gr-5 needs-person
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route
+  assert_success
+  grep -qxF 'agent-ask line sheet1 gr-5 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a second device run' "$NOTES_FIXTURE/calls.log" ||
+    fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -q '#ask/sheet1/line <!-- id:gr-5 -->' "$NOTES_FIXTURE/rows.game.agent"
+  run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # a second run finds each moved row owned, so it moves none again
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route --dry-run
   refute_output --partial 'gr-1'
   refute_output --partial 'gr-2'
+}
+
+@test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
+  route_board
+  sheet_asks
+  printf '%s\n' 'id: sheet5' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: recs' \
+    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
+    > "$HOME/.agent/asks/game/sheet5.md"
+  row game agent gm-8 "- [ ] fix(game): not settled yet $T #ask/sheet5/line <!-- id:gm-8 -->"
+  row game agent gm-9 "- [ ] fix(game): the human left it $T #ask/sheet5/left <!-- id:gm-9 -->"
+  run moves_of gm-8 gm-9
+  assert_output $'gm-8 human false -\ngm-9 human true -'
 }
 
 @test "route: an L row gets one shaping item, and one an open row gates #after/ on is shaped in place, keeping its id (ar-1380)" {

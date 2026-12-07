@@ -408,7 +408,8 @@ cmd_requested_stalled() {
 # `move` (shape, sheet, gate or link) and reads not live until it has moved; a shaping or sheet row that is an open
 # item's unlinked story row (its last `item: <slug>` line, $story) is linked to it in place (story, ar-7563). A row
 # fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
-# gate that never clears, or a human row no ask puts to the human, is not live; an #rbw/ gate is asked when an open
+# gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
+# leave on a decision sheet, plan naur P4) is the human's and live; an #rbw/ gate is asked when an open
 # ask names its entry as a whole word. Shaping by size or brief skips an epic, and a shaping row behind a gate of its own reads that gate, since promote refuses it until the gate clears. `chain` is the least fixpoint over
 # #after/ links between agent rows: a row waiting on one whose owner is not live is not live either, a cycle
 # included. The output is {board_unowned_rows, counts, rows}: the rows with no live owner, the count per state and
@@ -422,7 +423,7 @@ ROW_STATE_JQ='
 | .open_of as $oo
 | def st($s; $o; $live; $why): {state: $s, owner: $o, live: $live, why: $why};
 def human($live; $why): st("human"; "the human, by one ask"; $live; $why);
-def sheet($why; $rule; $cap): st("human"; "the human sheet, by route"; false; $why) + {move: "sheet", rule: $rule, cap: $cap};
+def sheet($why; $rule; $cap): st("human"; "the decision sheet, by route"; false; $why) + {move: "sheet", rule: $rule, cap: $cap};
 def shape($why): st("shaping"; "a shaping item, by route"; false; $why) + {move: "shape"};
 # waits_gate($own; $texts): the gate a waits skip names: pr/<owner>/<repo>/<N> for the first <owner>/<repo>#<N>, else
 # after/<id> for the first row id not $own, searching each text in turn with its #of/ and #after/ links cut; null with none.
@@ -456,7 +457,8 @@ def row_state:
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
      if (.type // "") != "epic" and ((.size // "" | ascii_downcase) | IN("l", "xl")) then "size \(.size | ascii_upcase)" else empty end,
      if (.type // "") != "epic" and .unbriefed == true then "no brief" else empty end] as $shape
-  | [$open[] | if .st == "dead" then "#\(.t) never clears: \(.why)"
+  | [$open[] | if (.t | test("^ask/[^/]+/left$")) then empty
+      elif .st == "dead" then "#\(.t) never clears: \(.why)"
       elif (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and no ask puts it to the human"
       elif (.t | startswith("rbw/")) and ($aw[.t | split("/") | last] | not) then "#\(.t) has no open ask for the human to add it"
       else empty end] as $bad
@@ -477,7 +479,8 @@ def row_state:
     elif ($r.nobody // "" | startswith("tier3 skip: ")) and ($open | length) == 0 and $movable then
       sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge"; "")
     elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
-    elif ($off | startswith("kind ")) and $movable then sheet("\($off), so no worker or judge reads it on the lane"; "kind"; "")
+    elif ($off | startswith("kind ")) and $movable and ($open | length) == 0 then sheet("\($off), so no worker or judge reads it on the lane"; "kind"; "")
+    elif ($off | startswith("kind ")) and ($open | length) > 0 then gated_state
     elif ($off | startswith("kind ")) then human(false; "\($off), and no ask puts it to the human")
     elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)
     elif ($shape | length) > 0 and ($open | length) > 0 then gated_state

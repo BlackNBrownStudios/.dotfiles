@@ -43,9 +43,21 @@ moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run moves
   assert_line 'gc-2 -'
-  # the row itself moves to the human lane, id kept, saying which step is the person's (ar-7495): no copy, no drop
+  # route puts it on the decision sheet, recommended to the human lane with the person's step (plan naur P4); the
+  # board is read from the rows from here on, so their gates show
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  rm "$NOTES_FIXTURE/board.rows"
+  sheet_asks
   run cmd_route
+  assert_success
+  grep -q '#ask/sheet1/line <!-- id:gc-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q ' - gc-2 (sheet, capability: physical): ' "$HOME/.agent/asks/game/sheet1.md"
+  run grep 'lane human' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # the human takes the recommendation: the row itself moves to the human lane, id kept, saying which step is the
+  # person's (ar-7495): no copy, no drop
+  sheet_answer sheet1 recs
+  run settle_answered_gates
   assert_success
   grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
@@ -57,26 +69,33 @@ moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(
   assert_failure
 }
 
-@test "row-state: a needs-person skip naming a decision class goes to the sheet like an act key, and route posts no ask (2026-12-06)" {
+@test "row-state: a needs-person skip naming a decision class goes to the sheet like an act key: one decision sheet, no drop, no second ask (2026-12-06, plan naur P4)" {
   cap_fixture
   row game agent gc-4 "- [ ] check(game): run it gc-4 #low $T <!-- id:gc-4 -->"; board_row game agent gc-4 '[]' '[]'
   SKIPV_CAP=taste skipv gc-1 needs-person 'how the menu should feel'
   SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
+  sheet_asks
   run moves
   assert_output $'gc-1 sheet\ngc-2 sheet\ngc-3 shape\ngc-4 sheet'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  run grep '^agent-ask' "$NOTES_FIXTURE/calls.log"
+  # three human rows, one sheet: the first posts it, the other two join it as lines
+  run grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run grep -c '^agent-ask line sheet1 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial '--kind approval'
+  refute_output --partial 'drop='
+  local k; for k in gc-1 gc-2 gc-4; do
+    grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  done
+  grep -q ' - gc-1 (sheet, capability: taste): ' "$HOME/.agent/asks/game/sheet1.md"
+  grep -q ' - gc-4 (sheet, capability: external): ' "$HOME/.agent/asks/game/sheet1.md"
+  # NEGATIVE CONTROL: nothing moves lanes or drops before the human answers
+  run grep -E 'lane human|ptask game .*drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  grep -qF 'ptask game lane human --detail capability: taste gc-1' "$NOTES_FIXTURE/calls.log" ||
-    fail "gc-1 not on the sheet: $(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
-  run grep -E 'ask/|drop gc-1' "$NOTES_FIXTURE/rows.game.agent" "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  # NEGATIVE CONTROL: the act key (physical) files gc-2 on the sheet as before
-  grep -qF 'ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
-    fail "gc-2 not on the sheet: $(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
 }
 
 @test "judge: capability is one of the capabilities.md keys, the decision classes or empty; anything else is recorded empty" {

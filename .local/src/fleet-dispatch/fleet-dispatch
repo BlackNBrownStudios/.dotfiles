@@ -768,15 +768,17 @@ declare -gA HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=()
 # the work (SETTLE_SKIP_RE), or picks an option whose option_notes meaning opens with a skip (a pick is
 # stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row, the answer and that
 # meaning as its why. Any other answer only says not this
-# way or not yet, so the row goes back to its project's Inbox (ptask unfile), the answer as its why, for
-# the planner to reshape (plan mighty-dawn P3: no #hold/row- a person must release). A missing ask and a
+# way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its why (plan
+# naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
+# line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask and a
 # human-sheet row stay for starved (stuck_rows) and a person. A cancelled ask (nobody
 # decided: agent-ask cancel has no actor) leaves its rows dead the same way (ar-3863, 2026-11-19):
 # one cancelled because it joined an older ask, or as a duplicate of an answered one, moves its rows'
 # gate to that ask. Any other cancel
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
-# the ask is posed again (repose_ask) and the row gated on the new one.
+# the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
+# rows join the board's next sheet instead (sheet_rejoin).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled
