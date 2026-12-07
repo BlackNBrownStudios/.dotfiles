@@ -482,7 +482,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): play tests .*#after/hm-5 <!-- id:gm-4 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): augments in the bag (agent row gm-8) #after/hm-7 <!-- id:hm-8 -->' <<<"$human"
   [[ $agent != *'#after/gm-5'* && $human != *'#after/gm-7'* ]]
-  # an open gate stays though a copy names it; a dead one with no copy stays for starved (stuck_rows)
+  # an open gate stays though a copy names it; a dead one with no copy is route's (row_state's move ungate)
   grep -q '^- \[ \] feat(game): waits on an open row .*#after/gm-1 <!-- id:gm-2 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on a row nobody filed .*#after/gm-404 <!-- id:gm-3 -->' <<<"$agent"
   # NEGATIVE CONTROL: before ar-4768 the copy had to sit on the gated row's own project, so this stayed #after/ap-8
@@ -493,8 +493,10 @@ rerun_item() {
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
   grep -qxF 'notes --profile personal ptask tools --agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
   kpi_bar 99; run row_state_write; assert_success
+  run cmd_route --dry-run
+  assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
   run cmd_starved
-  assert_output --partial 'gm-3 (game, waits): #after/gm-404 never clears: '
+  refute_output --partial 'gm-3 ('
   refute_output --partial 'gm-4 ('
   refute_output --partial 'hm-8 ('
   refute_output --partial 'tl-1 ('
