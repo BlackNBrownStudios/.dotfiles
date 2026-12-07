@@ -42,7 +42,7 @@ agent-queue	done_status	.local/src/agent-queue/lib/item.sh
 agent-queue	header_rows	.local/src/agent-queue/lib/item.sh
 agent-queue	queue_index	.local/src/agent-queue/lib/item.sh
 agent-queue	index_load	.local/src/agent-queue/lib/item.sh
-agent-queue	index_load_done	.local/src/agent-queue/lib/item.sh
+agent-queue	done_side	.local/src/agent-queue/lib/item.sh
 agent-queue	index_rows	.local/src/agent-queue/lib/item.sh
 agent-queue	item_recs	.local/src/agent-queue/lib/item.sh
 agent-queue	item_side	.local/src/agent-queue/lib/item.sh

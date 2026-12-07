@@ -389,7 +389,7 @@ AQ_GATE_DUP_HOPS=4
 # reads a key: hdr(line) is true for a `key: value` line and sets HK to the key, up to the first
 # colon (never empty), and HV to the value with its leading spaces dropped.
 HDR_AWK='function hdr(line,  i) { i = index(line, ":"); if (i < 2) return 0
-  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); sub(/^ +/, "", HV); return 1 }'
+  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); while (substr(HV, 1, 1) == " ") HV = substr(HV, 2); return 1 }'
 
 # SKIP_AWK: skip_headerless(f), the one answer for an item file with no `slug:` header (a stray file,
 # a truncated write): item_recs leaves it out of every read, so a listing never shows it as a queued
@@ -443,6 +443,9 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # An origin this map does not name reads as written; an item with no origin (a --running record, from: session
 # or item:<slug>) has no `by`, which every reader takes as not dispatch.
 ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
+# HEADS_JQ: items_json --heads, an item's header keys (the last of a repeated one, as ITEM_JQ) with its state and file.
+HEADS_JQ='split("\u001d")[1] | split("\u001e")[:-1]
+  | map(split("\u001f")[:-1] as $f | ([range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {}) + {state: $f[0], file: $f[1]})'
 ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
   def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
     | try (if test("^[0-9]{4}-") then lepoch(.) else lepoch(($q | fromdateiso8601 | localtime | strftime("%Y-%m-%d")) + "T" + .) end | todate) catch empty];
@@ -531,31 +534,44 @@ ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are prioritie
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
-CLASS_JQ='def class_of($cs): ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")]) as $tg
-  | (.from // "") as $f
-  | (.project // "") as $p
-  | (.type // "") as $k
-  | ([$cs[] | select(any(.tags[]?; . as $t | $tg | index([$t]) != null))][0]
-     // [$cs[] | select(any(.from[]?; . == $f))][0]
-     // [$cs[] | select(any(.projects[]?; . == $p))][0]
-     // [$cs[] | select(any(.kinds[]?; . == $k))][0]
-     // [$cs[] | select(.default == true)][0]
-     // {name: "none"}).name;'
+CLASS_KEYS="tags from project type"   # the header keys class_of reads: class_started reads only these
+# class_index($cs) -> each class's first place by tag, from, project and kind, read once per jq call, so
+# class_of($ix) looks an item up by its own words instead of matching every class's lists: matching cost
+# 52 us an item, 0.19 s over a week's 3.7k items, read twice a listing (ar-7868). Same answer as a scan
+# in class order: the lowest place wins, a class with no name names nothing (null), and a value that is
+# not a string (no header gives one) falls back to the scan. Tags split on spaces unless they hold other
+# white space or a class has an empty tag; then by \s+, as the scan did, whose regex was half the cost.
+CLASS_JQ='def class_index($cs): [$cs | to_entries[] | .key as $i | .value
+    | ((.tags | .[]? | select(type == "string") | {k: "t", v: ., i: $i}),
+       (.from | .[]? | select(type == "string") | {k: "f", v: ., i: $i}),
+       (.projects | .[]? | select(type == "string") | {k: "p", v: ., i: $i}),
+       (.kinds | .[]? | select(type == "string") | {k: "k", v: ., i: $i}))]
+  | reduce .[] as $e ({t: {}, f: {}, p: {}, k: {}}; .[$e.k][$e.v] |= (. // $e.i))
+  | . + {cs: $cs, names: [$cs[].name], none: (.t | has("")),
+      default: ([$cs[] | select(.default == true)][0] // {name: "none"}).name};
+  def class_of($ix): def at($m; $key; $v): if ($v | type) == "string" then $ix[$m][$v]
+      else [$ix.cs | to_entries[] | select(any(.value[$key][]?; . == $v)) | .key][0] end;
+    ((.tags // "") | if type == "array" then join(" ") else tostring end
+      | if $ix.none or test("[^ \\S]") then [splits("\\s+")] else split(" ") end) as $tg
+    | (([$tg[] | $ix.t[.] // empty] | min)
+       // at("f"; "from"; .from // "") // at("p"; "projects"; .project // "") // at("k"; "kinds"; .type // "")) as $i
+    | if $i == null then $ix.default else $ix.names[$i] end;'
 # STARTED_JQ: started_counts($cfg) over an array of items -> {window, recent, live}, each {<class>: n}: the
 # started items by class, those started in the last starve_days, and those running or waiting. Its input
 # is the window's items (mix_json): class_started's own read, or the rows a listing already holds.
-STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut
+STARTED_KEYS="started"   # and these, with state (items_json --heads)
+STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut | class_index($cfg.classes) as $ix
   | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
   [.[] | select((.started // "") != "")
-    | {c: class_of($cfg.classes), live: (.state == "running" or .state == "waiting"),
+    | {c: class_of($ix), live: (.state == "running" or .state == "waiting"),
        recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
   | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)};'
-MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
+MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names | class_index($m.classes) as $ix
   | ($m.classes | map({(.name): (.share // 0)}) | add) as $share
   | ([$share[] | select(. > 0)] | add // 0) as $sum
   | ($m.classes | map({(.name): (.min_live // 0)}) | add) as $minlive
   | def ratio($c; $n): if ($share[$c] // 0) > 0 then (($n[$c] // 0) / $share[$c]) else infinite end;
-  def short($c; $s): ($minlive[$c] // 0) > (($s.l[$c]) // 0) and $s.q[$c][0].hold == null;
+  def short($c; $s; $q): ($minlive[$c] // 0) > (($s.l[$c]) // 0) and $q[$c][$s.p[$c] // 0].hold == null;
   def bound: if $m.lag_places == null or $sum == 0 then . else
       (.q | to_entries | map(select(($share[.key] // 0) > 0 and any(.value[]; .hold == null)) | .key)) as $in
       | if ($in | length) == 0 then . else
@@ -564,17 +580,21 @@ MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
         end
     end;
   reduce (group_by(bucket)[] | sort_by(.queued)) as $b ({out: [], n: $m.done, l: ($m.live // {})};
-    .q = ($b | map({c: class_of($m.classes), i: .}) | group_by(.c) | map({key: .[0].c, value: map(.i)}) | from_entries)
-    | bound
-    | until((.q | map(length) | add // 0) == 0;
+    ($b | map({c: class_of($ix), i: .}) | group_by(.c) | map({key: .[0].c, value: map(.i)}) | from_entries) as $q
+    | (.q = $q | bound | del(.q)) as $st
+    | ($q | keys_unsorted) as $cs
+    # Each class keeps a place in its own list ($s.p), so a step copies the counts alone: slicing the lists and
+    # appending to out under a binding of the whole state copied both every step, about 0.45 s over 3.6k items (ar-7868).
+    | [foreach range($b | length) as $_ ({n: $st.n, l: $st.l, p: {}};
         . as $s
-        | ($s.q | to_entries | map(select(.value | length > 0) | .key)
-           | min_by(. as $c | [(if short($c; $s) then 0 else 1 end), ratio($c; $s.n), ($names | map(. == $c) | index(true) // 1e9)])) as $c
-        | short($c; $s) as $short
-        | .q[$c][0] as $it
-        | .out += [if $short and $it.hold == null then $it + {short: true} else $it end] | .q[$c] |= .[1:]
-        | if $it.hold == null then .n[$c] = ((.n[$c] // 0) + 1) | .l[$c] = ((.l[$c] // 0) + 1) else . end)
-    | del(.q))
+        | ($cs | map(select(($s.p[.] // 0) < ($q[.] | length)))
+           | min_by(. as $c | [(if short($c; $s; $q) then 0 else 1 end), ratio($c; $s.n), ($names | map(. == $c) | index(true) // 1e9)])) as $c
+        | short($c; $s; $q) as $short
+        | $q[$c][$s.p[$c] // 0] as $it
+        | .p[$c] = (($s.p[$c] // 0) + 1)
+        | .it = (if $short and $it.hold == null then $it + {short: true} else $it end)
+        | if $it.hold == null then .n[$c] = ((.n[$c] // 0) + 1) | .l[$c] = ((.l[$c] // 0) + 1) else . end)] as $steps
+    | {out: (.out + [$steps[].it]), n: $steps[-1].n, l: $steps[-1].l})
   | .out;'
 
 # The one resolver of which lab project an item's work counts on, inside a repo that holds several

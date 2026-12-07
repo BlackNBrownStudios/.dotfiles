@@ -202,7 +202,7 @@ done_status() {
 # mtime, then the first slug, finished, status, after, tags, project, mode, phases, weight and
 # priority of its header (HDR_AWK).
 header_rows() {
-  awk -F '\t' "$HDR_AWK"'{
+  LC_ALL=C awk -F '\t' "$HDR_AWK"'{
     f = $2; delete h
     while ((getline line < f) > 0 && line != "---") if (hdr(line) && !(HK in h)) h[HK] = HV
     close(f)
@@ -222,8 +222,8 @@ queue_index() {
     shift
     [ $# -gt 0 ] && [ -d "$AQ_DIR/done" ] || return 0
     find "$AQ_DIR/done" -mindepth 2 -maxdepth 2 -name '*.md' ! -name '.*' ! -path "$AQ_DIR/done/.*" -printf '%T@\t%p\n' |
-      awk -F '\t' 'NR == FNR { k[$0] = 1; next }
-        { b = $2; sub(/.*\//, "", b); sub(/\.md$/, "", b); sub(/^[0-9]+-[0-9]+-/, "", b); s = b; sub(/-[0-9]+$/, "", s)
+      LC_ALL=C awk -F '\t' 'NR == FNR { k[$0] = 1; next }
+        { n = split($2, P, "/"); b = P[n]; sub(/\.md$/, "", b); sub(/^[0-9]+-[0-9]+-/, "", b); s = b; sub(/-[0-9]+$/, "", s)
           if ((b in k) || (s in k)) print }' <(printf '%s\n' "$@") -
   else
     for s in $ACTIVE; do [ -d "$AQ_DIR/$s" ] && d+=("$AQ_DIR/$s"); done
@@ -234,35 +234,58 @@ queue_index() {
 # index_load -> fills the caller's index (items_json declares it) from queue_index: QI_LIVE, the
 # slugs with a live item, and by file QI_AFTER, QI_TAGS and, for an item with no weight line, QI_WMETA
 # (project, mode and phases). It reads the active states only, so it runs under the shared lock. What
-# of done/ the listing needs it records, for index_load_done to read once the lock is let go:
-# QI_DONE_LISTED, the listed done files, and QI_DONE_WANT, the slugs the listed active items wait on.
-# done/ holds most of the queue (12k files), so reading it under the lock held every writer off for
-# seconds while hub, agent-web and dispatch listed it (ar-5532).
+# of done/ the listing needs it records, for done_side to read once the lock is let go: QI_DONE_WANT,
+# the slugs the listed active items wait on. done/ holds most of the queue (12k files), so reading it
+# under the lock held every writer off for seconds while hub, agent-web and dispatch listed it (ar-5532).
 index_load() { # <listed file>...
   local f s
   local -A want=()
   index_rows "$(queue_index active)"
   for f in "$@"; do
-    case "$f" in "$AQ_DIR"/done/*) QI_DONE_LISTED+=("$f"); continue ;; esac
+    case "$f" in "$AQ_DIR"/done/*) continue ;; esac
     for s in ${QI_AFTER[$f]-}; do want[$s]=1; done
   done
   QI_DONE_WANT=("${!want[@]}")
 }
 
-# index_load_done -> the listed done files' own entries (QI_AFTER, QI_TAGS, QI_WMETA) and QI_ST and
-# QI_FIN, each waited-on slug's latest done status and finish, the item latest_done picks (finished,
-# then mtime, then path), for what index_load recorded and the slugs the listed done files wait on. One
-# index_rows over both, so a slug's latest is picked across all its files (a listed file's own line
-# carries mtime 0, printf being the one way to pass any number of names; its line from the slug read
-# carries the real one). Only those slugs: the index read every done header when a listing held one
-# done item, about 2.5 s at load 13 (ar-7521). A done file that moves on meanwhile (reopen) is read as an
-# older one or as none, as a listing's own read of it is.
-index_load_done() {
-  local listed=""
-  [ "${#QI_DONE_LISTED[@]}" -eq 0 ] ||
-    listed="$(printf '0\t%s\n' "${QI_DONE_LISTED[@]}" | header_rows)"
+# done_side <header_rows lines of the listed done files (item_recs AQ_RECS_TO)> -> the side table entries (item_side) of those files,
+# and QI_ST and QI_FIN for QI_DONE_WANT: each waited-on slug's latest done status and finish, the item
+# latest_done picks (finished, then mtime, then path), over the slugs index_load recorded and those the
+# listed done files wait on. The listed files' headers come from their records, so done/ is read once;
+# a listed file's own line carries mtime 0, its line from the slug read the real one. Only those slugs:
+# the index read every done header when a listing held one done item, about 2.5 s at load 13 (ar-7521).
+# One awk does what a shell loop per done file did, 0.9 s over a week's 3.6k items (ar-7868): a done
+# item's side entry is its `after:` items' latest finish alone (a hold is a queued item's), and only one
+# with no weight line goes through item_side, for weight_of. A done file that moves on meanwhile (reopen)
+# is read as an older one or as none, as a listing's own read of it is.
+done_side() {
+  local listed="$1" out f a p mo ph afin
   # shellcheck disable=SC2046 # slugs hold no space
-  index_rows "$listed"$'\n'"$(queue_index done "${QI_DONE_WANT[@]}" $(cut -d $'\x1f' -f 6 <<<"$listed"))"
+  out="$({ printf '%s\n' "${QI_DONE_WANT[@]}" "$listed"; printf '\035\n'
+    queue_index done "${QI_DONE_WANT[@]}" $(cut -d $'\x1f' -f 6 <<<"$listed"); } |
+    LC_ALL=C awk -F '\037' -v nw="${#QI_DONE_WANT[@]}" '
+      NR <= nw { want[$0] = 1; next }
+      $0 == "\035" { q = 1; next }
+      $1 == "" { next }
+      !q { n++; lf[n] = $1; la[n] = $6; lw[n] = $11; lm[n] = $8 "\037" $9 "\037" $10 }
+      $3 != "" { key = $4 "\t" $2 "\t" $1; if (!(key < latest[$3])) { latest[$3] = key; st[$3] = $5; fin[$3] = $4 } }
+      END {
+        for (s in want) if (s in latest) printf "S\037%s\037%s\037%s\n", s, st[s], fin[s]
+        for (i = 1; i <= n; i++) {
+          if (la[i] == "" && lw[i] != "") continue
+          afin = ""; k = split(la[i], a, " ")
+          for (j = 1; j <= k; j++) if (!(fin[a[j]] < afin)) afin = fin[a[j]]
+          if (lw[i] == "") printf "W\037%s\037%s\037%s\n", lf[i], lm[i], afin
+          else if (afin != "") printf "E\037%s\037%s\n", lf[i], afin
+        }
+      }')"
+  while IFS=$'\x1f' read -r f a p mo ph afin; do
+    case "$f" in
+      S) QI_ST[$a]="$p"; QI_FIN[$a]="$mo" ;;
+      W) item_side "$a" "" "" "" "$p" "$mo" "$ph" "$afin" ;;
+      E) printf '%s\x1f\x1f\x1f%s\x1f\x1e' "$a" "$p" ;;
+    esac
+  done <<<"$out"
 }
 
 index_rows() { # <queue_index output>
@@ -290,21 +313,37 @@ index_rows() { # <queue_index output>
 # rules (after, tags, weight) read the first. A file gone by the time it is read (moved or finished
 # after the listing) is no item: read as one, it kept its listed state and lost every header, and
 # stats crashed on its missing queued: (ar-1405). AQ_HEADS set: the header alone, task empty (items_json --heads).
+# AQ_KEYS=<key...>: only those header keys go in the record (the weight field still reads the first weight).
+# AQ_RECS_TO=<file>: the records are appended to that file, and each file's header_rows line (mtime 0) goes to
+# stdout instead, so a listing reads a done header once (done_side) and never holds a week's 8 MB of records in
+# a shell variable: each copy of it cost the shell about 0.07 s (ar-7868).
+# It runs in the C locale, as header_rows and queue_index do: they split on ASCII bytes, which no UTF-8
+# character holds, so the answer is the same at half the CPU of a UTF-8 locale (ar-7868).
 item_recs() {
-  printf '%s\n' "$@" | AQ_HEADS="${AQ_HEADS-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK"'{
+  printf '%s\n' "$@" | LC_ALL=C AQ_HEADS="${AQ_HEADS-}" AQ_KEYS="${AQ_KEYS-}" AQ_RECS_TO="${AQ_RECS_TO-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK"'
+  BEGIN { to = ENVIRON["AQ_RECS_TO"]; nk = split(ENVIRON["AQ_KEYS"], ks, " "); for (i = 1; i <= nk; i++) keep[ks[i]] = 1 }
+  {
     f = $0; task = ""; body = 0; w = ""; sw = 0; kv = ""; hs = 0; got = 0
+    if (to != "") delete h
     while ((r = (getline line < f)) > 0) {
       got = 1
       if (body) { task = task line "\n"; continue }
       if (line == "---") { if (ENVIRON["AQ_HEADS"] != "") break; body = 1; continue }
-      if (hdr(line)) { kv = kv HK "\037" HV "\037"; if (HK == "weight" && !sw++) w = HV; if (HK == "slug" && HV != "") hs = 1 }
+      if (hdr(line)) {
+        if (!nk || HK in keep) kv = kv HK "\037" HV "\037"
+        if (HK == "weight" && !sw++) w = HV; if (HK == "slug" && HV != "") hs = 1
+        if (to != "" && !(HK in h)) h[HK] = HV
+      }
     }
     close(f)
     if (r < 0 && !got) next
     if (index(f, ENVIRON["AQ_DONE"]) == 1) st = "done"; else { st = f; sub(/\/[^\/]*$/, "", st); sub(/.*\//, "", st) }
     if (!hs && st != "done") { skip_headerless(f); next }
     sub(/\n+$/, "", task)
-    printf "%s\037%s\037%s\037%s\037%s\036", st, f, task, w, kv }'
+    if (to == "") { printf "%s\037%s\037%s\037%s\037%s\036", st, f, task, w, kv; next }
+    printf "%s\037%s\037%s\037%s\037%s\036", st, f, task, w, kv >> to
+    printf "%s\0370\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n", f, h["slug"], h["finished"],
+      h["status"], h["after"], h["tags"], h["project"], h["mode"], h["phases"], w, h["priority"] }'
 }
 
 # item_side <file> <after> <tags> <weight> <project> <mode> <phases> <after's finish> -> the file's
@@ -323,39 +362,51 @@ item_side() {
 # items_json [--rows | --heads] <jq filter> <file>... -> these items as one JSON array (ITEM_JQ) through the filter.
 # --rows derives no hold or weight (no index_load, no item_side), so its ready is not a wait: an item
 # carries its header keys, state, file and task alone, for a writer that reads only those (collect_rows).
-# --heads is --rows with no task either (item_recs stops at the header's end), for a count over header
-# keys alone (class_started, ar-7521).
+# --heads <keys> reads the header alone and keeps only those keys (item_recs AQ_KEYS): an item is its keys,
+# state and file, and no ITEM_JQ field is derived, for a count over header keys alone (class_started). ITEM_JQ
+# over a week of done headers cost 0.28 s a listing for fields the count never reads (ar-7521, ar-7868).
 # A listing reads every active header once (index_load) and the listed files once (item_recs), and asks each
 # hold once (memo), never a fork per file or per `after:` slug. The shared lock covers the active states
 # alone: the done index and the listed done files are read after it is let go (ar-5532).
 items_json() {
-  local rows="" heads="" filter f a w p mo ph s afin
-  case "$1" in --rows) rows=1; shift ;; --heads) rows=1 heads=1; shift ;; esac
+  local rows="" heads="" keys="" build="$ITEM_JQ" filter f a w p mo ph s afin
+  case "$1" in
+    --rows) rows=1; shift ;;
+    --heads) rows=1 heads=1 keys="${2:?}" build="$HEADS_JQ"; shift 2 ;;
+  esac
   filter="$1"
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
   local -A LIST_MEMO=() QI_LIVE=() QI_ST=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=()
-  local LIST_MEMO_ON=1 recs="" act=() old=()
-  local -a QI_DONE_WANT=() QI_DONE_LISTED=()
+  local LIST_MEMO_ON=1 recs listed="" act=() old=() rc
+  local -a QI_DONE_WANT=()
   for f in "$@"; do
     case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
   done
+  recs="$(mktemp)" || { unlock_read; return 1; }
   [ -n "$rows" ] || index_load "$@"
-  [ ${#act[@]} -eq 0 ] || recs="$(AQ_HEADS=$heads item_recs "${act[@]}")"
+  [ ${#act[@]} -eq 0 ] || AQ_HEADS=$heads AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${act[@]}" >/dev/null
   unlock_read
-  [ -n "$rows" ] || index_load_done
-  [ ${#old[@]} -eq 0 ] || recs+="$(AQ_HEADS=$heads item_recs "${old[@]}")"
+  # A listing with no side table (--rows, --heads) reads no done index, so its done records go straight to jq.
+  [ ${#old[@]} -eq 0 ] || [ -n "$rows" ] || listed="$(AQ_HEADS=$heads AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}")"
   {
-    [ -n "$rows" ] || for f in "$@"; do
-      a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
-      # A done item with no after: and a weight line has no side entry (item_side): skip the call.
-      [[ "$f" != "$AQ_DIR"/done/* || -n "$a" || -n "${QI_WMETA[$f]+x}" ]] || continue
-      for s in $a; do [[ "${QI_FIN[$s]-}" < "$afin" ]] || afin="${QI_FIN[$s]-}"; done
-      [ -z "${QI_WMETA[$f]+x}" ] || { w=""; IFS=$'\x1f' read -r p mo ph <<<"${QI_WMETA[$f]}"; }
-      item_side "$f" "$a" "${QI_TAGS[$f]-}" "$w" "$p" "$mo" "$ph" "$afin"
-    done
-    printf '\x1d%s' "$recs"
-  } | jq -Rsc "$ITEM_JQ | $filter"
+    # done_side first: it sets QI_ST and QI_FIN, which the active items' holds and finishes read.
+    [ -n "$rows" ] || {
+      done_side "$listed"
+      for f in "${act[@]}"; do
+        a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
+        for s in $a; do [[ "${QI_FIN[$s]-}" < "$afin" ]] || afin="${QI_FIN[$s]-}"; done
+        [ -z "${QI_WMETA[$f]+x}" ] || { w=""; IFS=$'\x1f' read -r p mo ph <<<"${QI_WMETA[$f]}"; }
+        item_side "$f" "$a" "${QI_TAGS[$f]-}" "$w" "$p" "$mo" "$ph" "$afin"
+      done
+    }
+    printf '\x1d'
+    cat -- "$recs"
+    [ ${#old[@]} -eq 0 ] || [ -z "$rows" ] || AQ_HEADS=$heads AQ_KEYS=$keys item_recs "${old[@]}"
+  } | jq -Rsc "$build | $filter"
+  rc=$?
+  rm -f -- "$recs"
+  return "$rc"
 }
 
 # item_json <file> [<var>] -> that item as one JSON object, on stdout or, given a var, into it. One item
@@ -404,7 +455,7 @@ class_cfg() {
 class_started() {
   local cfg=$1 FILES=()
   list_files done --since "$(window_day "$cfg")" running waiting review
-  items_json --heads "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)' "${FILES[@]}"
+  items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)' "${FILES[@]}"
 }
 
 # window_day <cfg> -> the first day of the mix window: window_days back, today counting as one.
