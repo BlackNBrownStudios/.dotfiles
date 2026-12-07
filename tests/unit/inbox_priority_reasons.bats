@@ -12,6 +12,7 @@ setup() {
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
+  : >"$LOG/pt"   # no write reads as an empty log, so the base fails on the missing tag, not a missing file
   say() { printf '%s\n' "$*" >>"$LOG/say"; }
   answered() { return 0; }
   ask() { :; }
