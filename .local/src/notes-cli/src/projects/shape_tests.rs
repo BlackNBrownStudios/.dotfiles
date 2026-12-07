@@ -510,25 +510,71 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
         let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
         assert_eq!(derived_bump(&ix, (0, 3, 0)).0, want, "{rows}");
     }
-    // The release itself: #alpha is not refused, and no level takes the derived minor.
+    // The release itself: #alpha is not refused. With no level the version is numbered by its
+    // own epics: v0.3.0 holds the feature and is already the minor above nothing frozen, so it
+    // is cut as itself, names the feature, and opens v0.3.1, never v0.4.0.
     fs::write(dir.join("README.md"), sheet(feature)).unwrap();
-    // The closed feature that derived the minor comes back for `release` to name.
     let ix = crate::epics::Index::of(&dir, Some((0, 3, 0)));
-    let (next, why) = next_version_of((0, 3, 0), &ix, None, None, false).unwrap();
-    assert_eq!(next, (0, 4, 0));
+    let (cut, why) = cut_version(&dir, &ix, (0, 3, 0));
+    assert_eq!(cut, (0, 3, 0));
     assert!(why.is_some_and(|t| t.contains("school days")));
-    release(
-        &s.p, &s.log, "demo", None, false, false, None, false, None, None,
-    )
-    .unwrap();
-    let after = fs::read_to_string(dir.join("README.md")).unwrap();
-    assert!(after.contains("Version: v0.4.0 #alpha"), "{after}");
-    // NEGATIVE CONTROL: a level given overrides the derived one.
+    let auto = || {
+        release(
+            &s.p, &s.log, "demo", None, false, false, None, false, None, None,
+        )
+    };
+    auto().unwrap();
+    let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap_or_default();
+    assert!(
+        read("README.md").contains("Version: v0.3.1 #alpha"),
+        "{}",
+        read("README.md")
+    );
+    assert!(dir.join("versions/v0.3.0.md").exists());
+    // The feature counts toward v0.3.0 alone: v0.3.1, holding only a fix, is cut as itself and
+    // opens v0.3.2 (notes-cockpit v0.2.0 was a minor for nc-122, which closed in v0.1.0).
+    let at = |v: &str, rows: &str| sheet(rows).replace("v0.3.0", v);
     fs::write(
         dir.join("README.md"),
-        sheet(feature).replace("v0.3.0", "v0.4.0"),
+        at("v0.3.1", "- [x] fix(ui): a bug <!-- id:db-3 pr:6 -->\n"),
     )
     .unwrap();
+    auto().unwrap();
+    assert!(
+        read("README.md").contains("Version: v0.3.2 #alpha"),
+        "{}",
+        read("README.md")
+    );
+    assert!(dir.join("versions/v0.3.1.md").exists());
+    // A feature closed in v0.3.2 makes it the minor above v0.3.1: renumbered as v0.4.0 before
+    // the freeze, with its promise, window and agent note, then v0.4.1 opens.
+    let feature2 = feature.replace("db-1", "db-5").replace("db-2", "db-6");
+    let sheet2 = at("v0.3.2", &feature2).replace(
+        "Version: v0.3.2 #alpha\n",
+        "Version: v0.3.2 #alpha\nTarget: v0.3.2 2026-12-20\n",
+    );
+    fs::write(dir.join("README.md"), sheet2).unwrap();
+    fs::create_dir_all(dir.join("sprints")).unwrap();
+    fs::write(dir.join("sprints/v0.3.2.md"), "# demo v0.3.2 sprint\n").unwrap();
+    let note = crate::projects::ensure_agent_note(&dir, "demo", "v0.3.2").unwrap();
+    auto().unwrap();
+    assert!(
+        read("README.md").contains("Version: v0.4.1 #alpha"),
+        "{}",
+        read("README.md")
+    );
+    let frozen = read("versions/v0.4.0.md");
+    assert!(frozen.contains("Target: v0.4.0 2026-12-20"), "{frozen}");
+    assert!(frozen.contains("school days"), "{frozen}");
+    assert!(!dir.join("versions/v0.3.2.md").exists());
+    assert!(read("sprints/v0.4.0.md").starts_with("# demo v0.4.0 sprint\n"));
+    assert!(!dir.join("sprints/v0.3.2.md").exists());
+    assert!(read("agent/versions/v0.4.0.md").starts_with("# demo v0.4.0 - agent notes\n"));
+    assert!(!note.exists());
+    // NEGATIVE CONTROL: a level given bumps the next and never renumbers the open version,
+    // though the feature closed in v0.4.1 would make it v0.5.0.
+    let feature3 = feature.replace("db-1", "db-7").replace("db-2", "db-8");
+    fs::write(dir.join("README.md"), at("v0.4.1", &feature3)).unwrap();
     release(
         &s.p,
         &s.log,
@@ -542,8 +588,43 @@ fn an_alpha_project_releases_at_the_bump_its_closed_rows_derive() {
         None,
     )
     .unwrap();
-    let after = fs::read_to_string(dir.join("README.md")).unwrap();
-    assert!(after.contains("Version: v0.4.1 #alpha"), "{after}");
+    assert!(
+        read("README.md").contains("Version: v0.4.2 #alpha"),
+        "{}",
+        read("README.md")
+    );
+    assert!(dir.join("versions/v0.4.1.md").exists());
+    // NEGATIVE CONTROL: a file already at the new number refuses the renumber, writing nothing.
+    fs::write(
+        dir.join("README.md"),
+        at(
+            "v0.4.2",
+            &feature.replace("db-1", "db-9").replace("db-2", "db-10"),
+        ),
+    )
+    .unwrap();
+    fs::write(dir.join("sprints/v0.4.2.md"), "# demo v0.4.2 sprint\n").unwrap();
+    fs::write(dir.join("sprints/v0.5.0.md"), "# demo v0.5.0 sprint\n").unwrap();
+    let e = auto().unwrap_err().to_string();
+    assert!(e.contains("cannot renumber demo v0.4.2 as v0.5.0"), "{e}");
+    assert!(read("README.md").contains("Version: v0.4.2 #alpha"));
+    assert!(dir.join("sprints/v0.4.2.md").exists());
+    // NEGATIVE CONTROL: a row aimed between the two numbers refuses it too, since the renumber
+    // would fold that later release into this one.
+    fs::remove_file(dir.join("sprints/v0.5.0.md")).unwrap();
+    let held = |row: &str| {
+        let rows = feature.replace("db-1", "db-9").replace("db-2", "db-10") + row;
+        fs::write(dir.join("README.md"), at("v0.4.2", &rows)).unwrap();
+    };
+    held("- [ ] fix(ui): later #v0.4.4 <!-- id:db-11 -->\n");
+    let e = auto().unwrap_err().to_string();
+    assert!(e.contains("a row is aimed between them"), "{e}");
+    // NEGATIVE CONTROL: a release the open-rows gate refuses renumbers nothing.
+    held("- [ ] fix(ui): still open <!-- id:db-11 -->\n");
+    let e = auto().unwrap_err().to_string();
+    assert!(e.contains("open"), "{e}");
+    assert!(read("README.md").contains("Version: v0.4.2 #alpha"));
+    assert!(dir.join("sprints/v0.4.2.md").exists() && !dir.join("sprints/v0.5.0.md").exists());
     let _ = fs::remove_dir_all(&s.root);
 }
 
@@ -675,6 +756,8 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
         (r.due_on.as_deref(), r.due, r.bump),
         (Some("2026-11-08"), true, "patch")
     );
+    // With no feature closed in it, the open version is cut as itself.
+    assert_eq!(r.cut.as_deref(), Some("v0.2.1"));
     assert!(!r.backlog, "one window behind is a cut");
     // an older note frozen before stamps, rewritten today: its mtime never outranks a stamp
     fs::write(dir.join("versions/v0.1.0.md"), "## Tasks\n- [x] old\n").unwrap();

@@ -599,26 +599,6 @@ fn epic_titles(dir: &Path) -> HashMap<String, String> {
         .collect()
 }
 
-/// `content` with the head `Version:` line naming `open`, its tags kept.
-fn set_version(content: &str, open: V) -> String {
-    let line = projects::version_line(content, open);
-    let mut in_head = true;
-    let mut done = false;
-    let lines: Vec<&str> = content
-        .lines()
-        .map(|l| {
-            in_head &= !l.trim_start().starts_with("## ");
-            if in_head && !done && l.trim_start().starts_with("Version:") {
-                done = true;
-                &line
-            } else {
-                l
-            }
-        })
-        .collect();
-    format!("{}\n", lines.join("\n"))
-}
-
 /// The project, its working sheet and the agent note the backfill reads.
 struct Source<'a> {
     name: &'a str,
@@ -849,7 +829,10 @@ fn write_versions(
     if t.open != src.note_path && !t.cuts.iter().any(|(_, a)| *a == src.note_path) {
         fs::remove_file(&src.note_path)?;
     }
-    md::write_atomic(&src.sheet_path, &set_version(&src.sheet, plan.open))?;
+    md::write_atomic(
+        &src.sheet_path,
+        &projects::set_version(&src.sheet, plan.open),
+    )?;
     Ok(())
 }
 
@@ -1127,7 +1110,7 @@ mod tests {
     fn the_version_line_moves_and_keeps_its_tags() {
         let s = "# p\nVersion: v0.0.1 #alpha #tooling\n\n## Tasks\nVersion: v9.9.9\n";
         assert_eq!(
-            set_version(s, (0, 1, 4)),
+            projects::set_version(s, (0, 1, 4)),
             "# p\nVersion: v0.1.4 #alpha #tooling\n\n## Tasks\nVersion: v9.9.9\n"
         );
     }

@@ -438,6 +438,26 @@ pub(crate) fn version_line(content: &str, v: V) -> String {
     format!("Version: {}{stage}", fmt_version(v))
 }
 
+/// `content` with the head `Version:` line naming `v`, its tags kept.
+pub(crate) fn set_version(content: &str, v: V) -> String {
+    let line = version_line(content, v);
+    let mut in_head = true;
+    let mut done = false;
+    let lines: Vec<&str> = content
+        .lines()
+        .map(|l| {
+            in_head &= !l.trim_start().starts_with("## ");
+            if in_head && !done && l.trim_start().starts_with("Version:") {
+                done = true;
+                &line
+            } else {
+                l
+            }
+        })
+        .collect();
+    format!("{}\n", lines.join("\n"))
+}
+
 /// The `## PRs` section a frozen note ends in: every PR named on the version's closed rows of
 /// both lanes, in row order and without repeats. A dropped row shipped nothing, so its PRs are
 /// left out. Empty when no row names one.
@@ -589,8 +609,9 @@ pub(super) fn align_agent_board(dir: &Path) -> Result<Option<String>> {
 }
 
 /// `notes projects --release <name> [--patch|--minor|--major] [--force]` - close the current
-/// version and open the next on the working sheet. With no level the bump is derived from what
-/// the version holds ([`derived_bump`]); a level given overrides it.
+/// version and open the next on the working sheet. With no level the version is numbered by
+/// what it holds ([`cut_version`]: the minor above the last frozen one when a feature closed in
+/// it) and the next opens as its patch; a level given bumps the next instead.
 ///
 /// 1. **Gate.** A version with open rows does not close: closing one means its work is
 ///    finished, or a human aimed it elsewhere with `notes ptask <name> move "<q>" --to <ver>`.
@@ -636,17 +657,35 @@ pub fn release(
         return record_unplanned_tag(log, &dir, name, &content, t, cur);
     }
     let ix = crate::epics::Index::of(&dir, Some(cur));
-    let (next, feature) = next_version_of(cur, &ix, level, next_at, renumber)?;
+    // A level, `--next` or a tag names the numbers; with none, the version's own epics number
+    // it ([`cut_version`]): the cut reads the renumbered sheet, written once the gate passes.
+    let named = level.is_some() || next_at.is_some() || renumber || tag.is_some();
+    let (cut, feature) = if named {
+        (cur, None)
+    } else {
+        cut_version(&dir, &ix, cur)
+    };
+    let next = next_version_of(cut, level, next_at, renumber)?;
+    check_next_above_tag(tag, next, cut)?;
+    // Checked and built in memory here, written only once the gate below passes.
+    let renumbered = (cut != cur)
+        .then(|| plan_renumber(&dir, name, &content, cur, cut))
+        .transpose()?;
+    let (content, cur, ix) = match &renumbered {
+        None => (content, cur, ix),
+        Some(r) => (
+            r.content.clone(),
+            cut,
+            crate::epics::Index::of(&dir, Some(cut)),
+        ),
+    };
     if let Some(f) = feature {
         println!("bump: minor, a feature closed in {}: {f}", fmt_version(cur));
     }
-    check_next_above_tag(tag, next, cur)?;
     // The note's name: the tag that shipped the version, else the version itself.
     let shipped = tag.unwrap_or(cur);
-    // The window's score, read before anything below moves a row.
     let today = chrono::Local::now().date_naive();
     let promised = target_of(&content).filter(|t| t.0 == cur);
-    let score = crate::window::scored(&dir, cur, &ix, today, promised)?;
 
     // The tag freezes what it shipped: each closed row goes by the first tag containing its
     // commit (`shipped`), so a late close of an earlier tag's work goes to that tag and a merge
@@ -671,6 +710,11 @@ pub fn release(
 
     // 2. the freeze
     let (frozen, append) = frozen_note_path(&dir, shipped, carry)?;
+    if let Some(r) = &renumbered {
+        r.apply(&sheet)?;
+    }
+    // The window's score, read under the version's own number before anything below moves a row.
+    let score = crate::window::scored(&dir, cur, &ix, today, promised)?;
     // Rows an earlier tag shipped go to that tag's version, notes first: a failure before the
     // sheet is written leaves them in both, and a re-run writes each id once.
     ship_earlier(&dir, name, &earlier, project_tasks::SHEET_DONE_ROWS)?;
@@ -738,30 +782,123 @@ pub(super) fn refuse_unplanned_rolls(t: V, cur: V, rolls: bool) -> Result<()> {
 }
 
 /// The version a release of `cur` opens: `--next` when given (checked by
-/// [`next_target_check`]), else `cur` bumped by `level`, or by [`derived_bump`] with no level.
-/// The second value is the closed feature that derived a minor bump, for the caller to print.
+/// [`next_target_check`]), else `cur` bumped by `level`, else the patch above `cur`. A version
+/// is numbered by its own epics when it is cut ([`cut_version`]), so the one after it always
+/// opens as a patch.
 pub(super) fn next_version_of(
     cur: V,
-    ix: &crate::epics::Index,
     level: Option<Bump>,
     next_at: Option<&str>,
     renumber: bool,
-) -> Result<(V, Option<String>)> {
+) -> Result<V> {
     match next_at {
         None if renumber => bail!("--renumber needs --next vX.Y.Z"),
-        None => {
-            let (bump, feature) = match level {
-                Some(l) => (l, None),
-                None => derived_bump(ix, cur),
-            };
-            Ok((next_version(Some(cur), bump), feature))
-        }
+        None => Ok(next_version(Some(cur), level.unwrap_or(Bump::Patch))),
         Some(v) => {
             let v = parse_version(v.trim())
                 .ok_or_else(|| anyhow::anyhow!("--next wants vX.Y.Z, got '{v}'"))?;
             next_target_check(v, cur, renumber)?;
-            Ok((v, None))
+            Ok(v)
         }
+    }
+}
+
+/// The open version `from` renumbered as `to` before its cut ([`plan_renumber`]): the sheet
+/// with its `Version:` line and a `Target:` promised for `from` moved, and the files keyed by
+/// the number (its window in `sprints/`, its agent note) to move.
+pub(super) struct Renumber {
+    pub(super) content: String,
+    moves: Vec<(PathBuf, PathBuf)>,
+    from: V,
+    to: V,
+    name: String,
+}
+
+/// Check and build a [`Renumber`] of `from` as `to`, writing nothing. It refuses when a file is
+/// already at `to` (a frozen note, a window, an agent note), and when a row or a window is aimed
+/// at a version above `from` and at or below `to`, which the renumber would fold into this one.
+pub(super) fn plan_renumber(
+    dir: &Path,
+    name: &str,
+    content: &str,
+    from: V,
+    to: V,
+) -> Result<Renumber> {
+    let (from_s, to_s) = (fmt_version(from), fmt_version(to));
+    let refuse = |why: String| {
+        anyhow::anyhow!(
+            "cannot renumber {name} {from_s} as {to_s}, the minor a feature closed in it makes \
+             it: {why}; aim it elsewhere, or name the level (--patch, --minor, --next)"
+        )
+    };
+    let frozen = dir.join("versions").join(format!("{to_s}.md"));
+    let moves: Vec<(PathBuf, PathBuf)> = [
+        (
+            crate::window::sprint_path(dir, from),
+            crate::window::sprint_path(dir, to),
+        ),
+        (agent_note_path(dir, &from_s), agent_note_path(dir, &to_s)),
+    ]
+    .into_iter()
+    .filter(|(src, _)| src.exists())
+    .collect();
+    let taken = std::iter::once(&frozen).chain(moves.iter().map(|(_, dest)| dest));
+    if let Some(dest) = taken.into_iter().find(|p| p.exists()) {
+        return Err(refuse(format!("{} already exists", dest.display())));
+    }
+    let between = |v: V| from < v && v <= to;
+    let board = fs::read_to_string(crate::agent_sheet::sheet_path(dir)).unwrap_or_default();
+    let aimed = content
+        .lines()
+        .chain(board.lines())
+        .find(|l| l.trim_start().starts_with("- [") && sheet::target(l).is_some_and(between));
+    if let Some(row) = aimed {
+        return Err(refuse(format!(
+            "a row is aimed between them: {}",
+            row.trim()
+        )));
+    }
+    let window = crate::window::sprint_path(dir, from);
+    let windows = window.parent().map(version_notes).unwrap_or_default();
+    if let Some((v, _)) = windows.iter().find(|(v, _)| between(*v)) {
+        return Err(refuse(format!(
+            "a window is queued for {}",
+            fmt_version(*v)
+        )));
+    }
+    let mut renumbered = set_version(content, to);
+    if let Some((_, on)) = target_of(content).filter(|t| t.0 == from) {
+        renumbered = set_target_line(&renumbered, Some((to, on)))?;
+    }
+    Ok(Renumber {
+        content: renumbered,
+        moves,
+        from,
+        to,
+        name: name.to_string(),
+    })
+}
+
+impl Renumber {
+    /// Write it: each file copied to its new number with the number in its title changed,
+    /// then the sheet, then the old files removed, so a failure part way loses nothing.
+    pub(super) fn apply(&self, sheet: &Path) -> Result<()> {
+        let (from_s, to_s) = (fmt_version(self.from), fmt_version(self.to));
+        for (src, dest) in &self.moves {
+            let body = fs::read_to_string(src)?;
+            let (title, rest) = body.split_once('\n').unwrap_or((&body, ""));
+            let title: Vec<&str> = title
+                .split(' ')
+                .map(|w| if w == from_s { to_s.as_str() } else { w })
+                .collect();
+            md::write_atomic(dest, &format!("{}\n{rest}", title.join(" ")))?;
+        }
+        md::write_atomic(sheet, &self.content)?;
+        for (src, _) in &self.moves {
+            fs::remove_file(src)?;
+        }
+        println!("renumbered {}: {from_s} -> {to_s}", self.name);
+        Ok(())
     }
 }
 

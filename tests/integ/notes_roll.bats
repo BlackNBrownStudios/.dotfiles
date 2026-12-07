@@ -6,9 +6,9 @@
 # sheet, appending the agent changelog, summarising the frozen note -- has to happen with
 # no TTY to ask.
 #
-# The level argument is where this can go quietly wrong. With none, notes derives the bump from
-# what the version holds (stages.md, "Versions"); a level given overrides it, and a major is
-# only ever asked for.
+# The level argument is where this can go quietly wrong. With none, notes numbers the version it
+# cuts from what that version holds and opens the patch after it (stages.md, "Versions"); a
+# level given bumps the next instead, and a major is only ever asked for.
 
 setup() {
   load '../vendor/bats-support/load'

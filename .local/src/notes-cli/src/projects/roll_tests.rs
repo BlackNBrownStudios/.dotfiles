@@ -457,29 +457,25 @@ fn a_frozen_note_takes_the_tag_head_the_rolled_rows_and_prs_of_both_lanes() {
 }
 
 #[test]
-fn the_next_version_is_the_bump_or_the_checked_next() {
-    let ix = crate::epics::Index::default();
+fn the_next_version_is_the_patch_the_bump_or_the_checked_next() {
     let cur = (1, 2, 0);
-    // With no level and no closed feature, the derived bump is a patch and names nothing.
+    // With no level the next is the patch: the cut version's own epics number it, not the next.
+    assert_eq!(next_version_of(cur, None, None, false).unwrap(), (1, 2, 1));
     assert_eq!(
-        next_version_of(cur, &ix, None, None, false).unwrap(),
-        ((1, 2, 1), None)
+        next_version_of(cur, Some(Bump::Major), None, false).unwrap(),
+        (2, 0, 0)
     );
     assert_eq!(
-        next_version_of(cur, &ix, Some(Bump::Major), None, false).unwrap(),
-        ((2, 0, 0), None)
+        next_version_of(cur, Some(Bump::Patch), Some(" v1.4.0 "), false).unwrap(),
+        (1, 4, 0)
     );
     assert_eq!(
-        next_version_of(cur, &ix, Some(Bump::Patch), Some(" v1.4.0 "), false).unwrap(),
-        ((1, 4, 0), None)
-    );
-    assert_eq!(
-        next_version_of(cur, &ix, None, Some("v1.1.0"), true).unwrap(),
-        ((1, 1, 0), None)
+        next_version_of(cur, None, Some("v1.1.0"), true).unwrap(),
+        (1, 1, 0)
     );
     // NEGATIVE CONTROL: --renumber without --next, a bad --next, and a --next below the open
     // version without --renumber are refused.
-    assert!(next_version_of(cur, &ix, None, None, true).is_err());
-    assert!(next_version_of(cur, &ix, None, Some("1.4"), false).is_err());
-    assert!(next_version_of(cur, &ix, None, Some("v1.1.0"), false).is_err());
+    assert!(next_version_of(cur, None, None, true).is_err());
+    assert!(next_version_of(cur, None, Some("1.4"), false).is_err());
+    assert!(next_version_of(cur, None, Some("v1.1.0"), false).is_err());
 }

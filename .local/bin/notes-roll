@@ -7,9 +7,10 @@
 # untagged version), the agent changelog appended to the frozen note, and the
 # notes-version-summary refresh (best-effort).
 #
-# Defaults to AUTO: notes derives the bump from what the version holds, minor when a feature
-# epic closed on proof in it, else patch (`stages.md`, "Versions"); a level given overrides it,
-# and a major is only ever asked for. `vX.Y.Z` opens that exact version
+# Defaults to AUTO: notes numbers the version it cuts from what it holds, the minor above the
+# last frozen one when a feature epic closed on proof in it, else its own number, and opens the
+# patch after it (`stages.md`, "Versions"); a level given bumps the next version instead, and a
+# major is only ever asked for. `vX.Y.Z` opens that exact version
 # next; `carry` aims the version's open tasks at the next instead of refusing on them (what a
 # release tag closing its version does). `renumber` (with `vX.Y.Z`) opens a version BELOW
 # the open one, for a sheet whose number ran ahead of the app's tags: the open number can

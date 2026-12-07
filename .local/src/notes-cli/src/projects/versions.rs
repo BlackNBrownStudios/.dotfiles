@@ -401,8 +401,9 @@ pub(crate) fn next_version(cur: Option<(u32, u32, u32)>, level: Bump) -> (u32, u
     }
 }
 
-/// The bump a release of `cur` takes when nobody names one (`stages.md`, "Versions"): minor
-/// when a feature epic closed on proof in it, else patch, with the feature that made it a minor.
+/// Whether `cur` itself is a minor or a patch when nobody names one (`stages.md`, "Versions"):
+/// minor when a feature epic closed on proof in it, else patch, with the feature that made it a
+/// minor. It numbers `cur` ([`cut_version`]), never the version opened after it.
 /// A standing epic (`<system> to standard`) is upkeep and an epic closed on landed work alone
 /// is not proven, so neither counts. Major is the human's call, so it is never derived.
 pub(crate) fn derived_bump(ix: &crate::epics::Index, cur: V) -> (Bump, Option<String>) {
@@ -410,6 +411,24 @@ pub(crate) fn derived_bump(ix: &crate::epics::Index, cur: V) -> (Bump, Option<St
         .into_iter()
         .find(|e| e.verified && !crate::standing::is_standing(&e.system, &e.title))
         .map_or((Bump::Patch, None), |e| (Bump::Minor, Some(e.title)))
+}
+
+/// The number the open version `cur` is cut as when nobody names one, and the feature that
+/// made it a minor. A version is numbered by its own epics: one holding a closed feature
+/// ([`derived_bump`]) is the minor above the newest version frozen below it, and never lower
+/// than `cur`, which a human's `--minor`, `--major` or `--next` may already have raised; any
+/// other keeps `cur`, so a release only ever opens the patch above.
+pub(crate) fn cut_version(dir: &Path, ix: &crate::epics::Index, cur: V) -> (V, Option<String>) {
+    let (Bump::Minor, feature) = derived_bump(ix, cur) else {
+        return (cur, None);
+    };
+    let (a, b, _) = version_notes(&dir.join("versions"))
+        .into_iter()
+        .map(|(v, _)| v)
+        .filter(|v| *v < cur)
+        .max()
+        .unwrap_or((0, 0, 0));
+    (cur.max((a, b + 1, 0)), feature)
 }
 
 /// Whether `--next` may open `next` after the open version `cur`.

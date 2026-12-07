@@ -347,8 +347,11 @@ pub(crate) struct ReleaseDue {
     /// work, which a cadence cut would fold into one version. `agentctl-wave-roll` leaves it
     /// to `projects --backfill`, which splits it by week, or a hand `notes-roll`.
     pub backlog: bool,
-    /// The bump the cut takes, `minor` or `patch` ([`derived_bump`]).
+    /// Whether the cut is a `minor` or a `patch` ([`derived_bump`]).
     pub bump: &'static str,
+    /// The number the open version is cut as ([`cut_version`]): the minor above the last
+    /// frozen version when a feature closed in it, else the open version; `None` with none.
+    pub cut: Option<String>,
 }
 
 /// The day of `dir`'s last cut: the newest `rolled:` stamp across its `versions/` notes. Only
@@ -415,9 +418,11 @@ pub(super) fn release_due(
         .and_then(|c| crate::window::due_on(last, cadence_days, c, target))
         .filter(|_| by_cadence.is_some())
         .or(by_cadence);
-    let bump = match cur.map(|c| derived_bump(ix, c).0) {
-        Some(Bump::Minor) => "minor",
-        _ => "patch",
+    let cut = cur.map(|c| cut_version(dir, ix, c));
+    let bump = if cut.as_ref().is_some_and(|(_, feature)| feature.is_some()) {
+        "minor"
+    } else {
+        "patch"
     };
     let due = closed > 0 && due_on.is_some_and(|d| d <= today);
     // A short window (a day in playtest week) is not "a cadence behind" after two quiet days:
@@ -431,6 +436,7 @@ pub(super) fn release_due(
         due,
         backlog,
         bump,
+        cut: cut.map(|(v, _)| fmt_version(v)),
     }
 }
 
