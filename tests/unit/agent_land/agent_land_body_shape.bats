@@ -56,6 +56,7 @@ git merge-base --is-ancestor origin/main HEAD
 git fetch -q origin
 git rev-list --count HEAD..origin/main
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD

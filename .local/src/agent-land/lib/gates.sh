@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, stack, validate, shape, watch, unlisted-repo and split.
+# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, stack, validate, pin, shape, watch, unlisted-repo and split.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # --admin skips a required approving review, so only a session the human opened may ask for it: never a
@@ -282,6 +282,26 @@ covers() {
   [[ "$head" == "$1"* ]] && return 0
   git merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
     [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
+}
+
+# pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
+# it would take back the submodule commits the base landed (submodule_pins_back, which says why: #4432).
+# gate-guard skips gitlinks and submodule_follow reads pins only after a merge, so nothing else reads
+# this. A pin the checkout cannot compare stops too, so an unread pin never passes. To undo submodule
+# work on purpose, revert it inside the submodule and pin that commit, a forward move.
+# gate: al-pin-gate
+pin_gate() {
+  local out verdict h b path why=''
+  out=$(submodule_pins_back "$remote/$base" HEAD)
+  [ -n "$out" ] || return 0
+  while read -r verdict h b path; do
+    case $verdict in
+      back) why+="$path pins ${h:0:8}, an ancestor of $remote/$base's ${b:0:8}; " ;;
+      apart) why+="$path pins ${h:0:8}, which does not contain $remote/$base's ${b:0:8}; " ;;
+      *) why+="$path pins ${h:0:8} where $remote/$base pins ${b:0:8}, and its checkout cannot compare them (git submodule update --init -- $path); " ;;
+    esac
+  done <<<"$out"
+  fail pin "${why}merged, the PR would undo submodule work $base landed. Nothing merged: pin each one at or past $base's commit (git -C <path> checkout <commit>; git add <path>), push and re-run; to undo submodule work on purpose, revert it inside the submodule and pin that commit"
 }
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
