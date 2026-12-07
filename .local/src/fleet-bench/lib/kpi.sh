@@ -800,7 +800,7 @@ cmd_sources() {
 # climb: inverted when l is not slower than m or m not slower than s (a tie counts), each pair
 # read only when both its bands have BENCH_SIZES_MIN items; thin when no pair is out of order
 # but a band is under that.
-# the size rubric's minutes (.config/inbox-size/prompt.md, agentctl-inbox-triage) are provisional on that order.
+# the size rubric's minutes (.config/inbox-size/rubric.md) are provisional on that order.
 sizes_json() {
   local since bands_since rows projects p items
   since=$(( $1 - BENCH_SIZES_DAYS * 86400 )) bands_since=$(( $1 - BENCH_BANDS_DAYS * 86400 ))

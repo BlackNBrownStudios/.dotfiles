@@ -64,7 +64,7 @@ load 'common'
   assert_line --regexp '^queued	.*	menus	.*	-$'
 }
 
-@test "add files the story row with no #size/: the nightly --backlog --size pass scores it" {
+@test "add files the story row with no #size/: it carries no size tag at filing" {
   story_notes
   run "$AQ" add --project game --epic lv-3 --slug light --weight light "feat(menu): a light one"
   assert_success

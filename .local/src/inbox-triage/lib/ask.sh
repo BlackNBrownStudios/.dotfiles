@@ -13,7 +13,7 @@ clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 # an auth error) as the pass's reason; one stopped at the per-call cap (CALLS_RC_CAPPED) halves the
 # next batch, and a clean one lets it grow. It runs from an empty directory, so no repo's Stop hook
 # answers in place of the model. A call with its own <cmd> (a #ask answer) leaves the batch size
-# alone, unless it passes sized (a --backlog, --priority, --link or --size batch).
+# alone, unless it passes sized (a --backlog --priority or --link batch).
 ask() {
   local wd err rc first prompt cmd="${4:-$INBOX_TRIAGE_CMD}" sized=1
   [ -n "${4:-}" ] && [ "${5:-}" != sized ] && sized=0
