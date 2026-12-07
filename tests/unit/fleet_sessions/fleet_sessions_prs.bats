@@ -367,13 +367,17 @@ reviewer_item() {
   [[ "$(jq -r .close.why <<<"$output")" == "land it: PR #9 open, CI "* ]]
 }
 
-@test "end to end: a session whose open PR a gated board row names reads close; one whose PR has no new owner keeps (ar-8167)" {
+@test "end to end: a session whose item went back to a gated board row naming its PR reads close; with no new owner it keeps (ar-8167)" {
   # agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600; close --self read keep forever
   bats_require_minimum_version 1.5.0
   landed_fixture
   export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
   panel "$SANDBOX/wt"
-  ledger feat/x '[]'; open_pr PASS
+  # red, so only the row owns it (pr_left leaves a red PR with the session)
+  ledger feat/x '[]'; open_pr FAIL
+  local d; d="$HOME/.agent/queue/done/$(date +%F)"; mkdir -p "$d" "$HOME/.agent/queue/queued"
+  printf 'slug: db-527\nproject: dodginballs\nmode: oneshot\npriority: normal\nfrom: board:dodginballs:db-527\nagent: claude\nqueued: 2026-12-02T16:09:56Z\nsession: lab:s1\nsessions: sid-9\nstatus: cancelled\nfinished: %s\nend_reason: returned\noutcome: cancelled\n---\ndive\n' \
+    "$(date -u +%FT%TZ)" > "$d/20261202-160956-db-527.md"
   # the clone's origin is a local path: origin_repo reads its last two parts as <owner>/<repo>
   local repo; repo="$(sed -E 's#\.git$##; s#.*/([^/]+/[^/]+)$#\1#' <<<"$SANDBOX/origin.git")"
   jq -n --arg t "handed back: land ${repo}#9 once the gate clears" \
@@ -386,7 +390,7 @@ reviewer_item() {
   assert_success
   assert_output --regexp '^now: '
 
-  # negative control: the row gone, nobody else owns the PR, so it is still the session's to land
+  # negative control: the row gone, nobody else owns the red PR, so it is still the session's to fix and land
   rm "$NOTES_FIXTURE/board.json"
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
   assert_failure 1
