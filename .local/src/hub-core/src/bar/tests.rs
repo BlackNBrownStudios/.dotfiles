@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 
-const NOW: i64 = 1_794_000_000;
+const NOW: i64 = 1_794_000_000; // mechanism: the fixed test clock, no operator choice
 
 /// The chain's reads with no snapshot and the fixture registry, nothing held.
 fn reads() -> ChainReads {
@@ -175,8 +175,8 @@ fn a_session_carries_its_host_harness_model_and_trainee() {
 }
 
 /// The bar over three workstation sessions on running items, two on razer-laptop (one stuck),
-/// and on the workstation a hand session and one whose item is done, which are not running
-/// work; one more running item has no session. A slots snapshot written `slots_age` seconds
+/// and on the workstation a hand session, one whose item is done and a second session on item
+/// `a`, which are not counted again; one more running item has no session. A slots snapshot written `slots_age` seconds
 /// ago names razer-laptop and hp-victus.
 fn machines_bar(slots_age: i64) -> Bar {
     let on = |t: &str, bucket: &str, host: Option<&str>, model: &str, slug: Option<&str>| {
@@ -205,6 +205,7 @@ fn machines_bar(slots_age: i64) -> Bar {
         ),
         on("lab/hand:1", "WORKING", None, "opus", None),
         on("lab/f:1", "NEEDS", None, "opus", Some("f")),
+        on("lab/a2:1", "CHAT", None, "opus", Some("a")),
     ]));
     st["host"] = json!("workstation");
     let slots = json!([{"name": "razer-laptop", "max_live": 7, "free": 1},
@@ -235,7 +236,8 @@ fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
         "most sessions first"
     );
     let ws = &bar.hosts[0];
-    // Negative control: the hand session and the done item's session are live, not running.
+    // Negative control: the hand session, the done item's session and a second session on item a
+    // are live, not counted as running.
     assert_eq!(
         (ws.running, ws.stuck, ws.max_live, ws.free),
         (3, 0, None, None)
@@ -262,7 +264,7 @@ fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
         6,
         "five running items held, one not"
     );
-    assert_eq!(bar.sessions.len(), 7, "every live session is still sent");
+    assert_eq!(bar.sessions.len(), 8, "every live session is still sent");
     assert!(bar.errors.is_empty(), "{:?}", bar.errors);
     // Negative control: a stale snapshot drops every slot and says so; the live counts stay.
     let old = machines_bar(2 * SNAPSHOT_STALE_SECS);
@@ -282,6 +284,35 @@ fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
         "{:?}",
         old.errors
     );
+}
+
+#[test]
+fn no_unheld_count_while_a_host_is_not_read() {
+    // A host the pass could not read: its sessions' items would look unheld, so no count is made.
+    let mut st = state(json!([]));
+    st["silent"] = json!([{"host": "razer-laptop", "why": "ssh timed out"}]);
+    let items = vec![item("x", "running", "high", "fix(x): x")];
+    let quiet = build(
+        &st,
+        Ok(items.clone()),
+        Ok(Stats::default()),
+        Ok(Candidates::default()),
+        Ok(Workers::default()),
+        &reads(),
+        NOW,
+    );
+    assert_eq!(quiet.unheld, None);
+    st["silent"] = json!([]);
+    let heard = build(
+        &st,
+        Ok(items),
+        Ok(Stats::default()),
+        Ok(Candidates::default()),
+        Ok(Workers::default()),
+        &reads(),
+        NOW,
+    );
+    assert_eq!(heard.unheld, Some(1), "negative control: every host read");
 }
 
 #[test]

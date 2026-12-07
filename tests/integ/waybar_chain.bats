@@ -88,14 +88,14 @@ send() {
 @test "the Running hover opens with hub-core's Machines lines, one per machine, before the table" {
   local n
   n="$(mknode running R '"20"' "" ok "" 0 'ready to close 2' 'dotfiles a, opus' | jq -c '.summary = [
-    "cachyos-x8664-main 19 sessions, 16 free (opus 18, sonnet 1)", "razer-laptop 1 session, 48 free (<x> & y 1)"]
+    "cachyos-x8664-main 19 running, 16 free (opus 18, sonnet 1)", "razer-laptop 1 running, 48 free (<x> & y 1)"]
     | .head = ["PROJECT", "TASK"] | .table = [["dotfiles", "a"]] | .table_at = 1')"
   send main 99940 '[]' "$n"
   run "$MODULE" running
   run tip
   assert_line --index 0 "<b>Running</b>  20"
-  assert_line --index 1 "cachyos-x8664-main 19 sessions, 16 free (opus 18, sonnet 1)"
-  assert_line --index 2 "razer-laptop 1 session, 48 free (&lt;x&gt; &amp; y 1)"
+  assert_line --index 1 "cachyos-x8664-main 19 running, 16 free (opus 18, sonnet 1)"
+  assert_line --index 2 "razer-laptop 1 running, 48 free (&lt;x&gt; &amp; y 1)"
   assert_line --index 3 "ready to close 2"
   assert_line --index 4 "<tt><b>PROJECT   TASK</b>"
   # Negative control: a node with no summary has no machine line and no extra blank.

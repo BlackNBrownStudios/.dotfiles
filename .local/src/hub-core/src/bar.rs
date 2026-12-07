@@ -7,6 +7,8 @@
 //! work chain (`chain::Chain`, built on the Flow tab's Rail): the one count of each stage the bar chips,
 //! tmux and the phone read. The machine counts stay on Prometheus: nothing here restates them.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 use serde_json::Value;
 
@@ -320,7 +322,8 @@ pub struct Bar {
     /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
     /// Running queue items no live session holds, so the Machines lines plus this equal the Running
-    /// count; None when the fleet state was not read (every item would look unheld).
+    /// count; None when the fleet state was not read, or a host in it was not (its sessions' items
+    /// would look unheld while they are worked).
     pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
@@ -364,7 +367,8 @@ pub fn build(
     match fresh {
         Reading::Live => {
             bar.sessions = sessions(state, &queue);
-            bar.unheld = Some(unheld(&queue, &bar.sessions));
+            let all_read = session_table::silent_hosts(state).is_empty();
+            bar.unheld = all_read.then(|| unheld(&queue, &bar.sessions));
         }
         other => bar.errors.push(other.words("fleet state")),
     }
@@ -378,14 +382,21 @@ pub fn build(
     bar
 }
 
-/// Running queue items whose slug no running session carries.
-fn unheld(queue: &Queue, sessions: &[BarSession]) -> usize {
+/// The slugs of the queue's running items.
+fn running_slugs(queue: &Queue) -> HashSet<&str> {
     queue
         .items
         .iter()
         .filter(|i| i.state == queue::State::Running)
-        .filter(|i| !sessions.iter().any(|s| s.running && s.item == i.slug))
-        .count()
+        .map(|i| i.slug.as_str())
+        .collect()
+}
+
+/// Running queue items no session holds: `sessions` marks one session per running item, so this
+/// is the running slugs less the marked sessions.
+fn unheld(queue: &Queue, sessions: &[BarSession]) -> usize {
+    let held = sessions.iter().filter(|s| s.running).count();
+    running_slugs(queue).len().saturating_sub(held)
 }
 
 /// The cleared candidates the bar sends, or none and why in `errors`.
@@ -554,17 +565,18 @@ fn sessions(state: &Value, queue: &Queue) -> Vec<BarSession> {
         .as_str()
         .filter(|h| !h.is_empty())
         .unwrap_or(HERE);
+    // One session per running item is its runner: the worst-ranked one, which comes first. A second
+    // session on the same item (a re-dispatch beside an old one) is live but not counted again, so
+    // the Machines lines never sum past the Running count.
+    let running = running_slugs(queue);
+    let mut held: HashSet<String> = HashSet::new();
     rows.into_iter()
         .map(|r| {
             let mut s = BarSession::from(r);
             if s.host.is_empty() {
                 s.host = here.to_string();
             }
-            s.running = !s.item.is_empty()
-                && queue
-                    .items
-                    .iter()
-                    .any(|i| i.slug == s.item && i.state == queue::State::Running);
+            s.running = running.contains(s.item.as_str()) && held.insert(s.item.clone());
             s
         })
         .collect()
