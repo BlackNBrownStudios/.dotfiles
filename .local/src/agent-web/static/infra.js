@@ -10,8 +10,6 @@ const INFRA_REFRESH_MS = 60e3;
 // Each fold's open state, which outlives the re-render on every refresh.
 const ist = { data: null, err: null, open: {} };
 
-// The URL's view keys of the tables under `pres`, as a query (blank with none).
-
 const refreshInfra = coalesce(async () => {
   const view = tblViews(st.views.infra, [...Object.values(INFRA_TABLES), PROV_PRE]);
   try { ist.data = await api("/api/infra" + (view ? "?" + view : "")); ist.err = null; } catch (e) { ist.err = e.message; }

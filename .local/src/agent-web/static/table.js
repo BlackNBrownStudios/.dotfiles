@@ -173,9 +173,6 @@ function tblPanel(head, rows, cls = "", o = {}) {
   return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
 }
 
-// The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
-// last and nearby pages, next, and which rows are on screen. Each button is a view patch {pg}
-// (tblPatch); page 1 is the bare view. Nothing when every row came.
 // One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
 // `labels` is a map, or a function giving one at draw time for a table whose headers come with the
 // read (Space's classes); `attrs(r, i)` is what a row's <tr> carries past its tag (a row that opens
@@ -189,6 +186,9 @@ function tableRows(d, labelsOf, cells, empty, attrs = () => "") {
     `<tr${attrs(r, i)}>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
 }
 
+// The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
+// last and nearby pages, next, and which rows are on screen. Each button is a view patch {pg}
+// (tblPatch); page 1 is the bare view. Nothing when every row came.
 function tblPager(v) {
   const g = v?.pager;
   if (!g || g.pages < 2) return "";

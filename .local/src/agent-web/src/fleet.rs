@@ -6,7 +6,7 @@
 //! `vsort`, `vdir`), on Log's Judges section and on the ask-judge runner page alike.
 
 use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths, Verdict};
-use hub_core::table::{Keys, View};
+use hub_core::table::View;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -91,11 +91,13 @@ impl VerdictQuery {
     }
 }
 
-/// A runner's page: its name, required (a request without one is a 400), and the view keys of its
-/// lists (`RUNNER_TABLES`) and of the answer judge's verdicts (`v`).
+/// A runner's page: its name, required (a request without one is a 400), the answer judge's
+/// verdicts' view, and the view keys of its lists (`RUNNER_TABLES`).
 #[derive(Deserialize)]
 pub struct RunnerQuery {
     pub name: String,
+    #[serde(flatten)]
+    pub verdicts: VerdictQuery,
     #[serde(flatten)]
     pub view: ViewQuery,
 }
@@ -145,9 +147,6 @@ fn render(mut f: Fleet, q: &FleetQuery) -> String {
 /// whole page.
 pub const RUNNER_ROWS: usize = 3;
 
-/// The answer judge's verdicts' view keys on a runner page, as on Log (`VerdictQuery`).
-const VERDICTS_PRE: &str = "v";
-
 /// A runner page's lists (`#sessions/runners/<name>`) and the prefix of each one's view keys in
 /// the URL, beside the Sessions table's plain ones, Runners' `r` and the verdicts' `v`; fleet.js
 /// `RUNNER_TABLES` is written from it.
@@ -169,10 +168,7 @@ pub async fn runner(s: Shared, q: RunnerQuery) -> Result<String, String> {
     let mut r =
         off(move || fleet::runner::read_with(&Paths::from_env(), &name, &judge_eval)).await??;
     match &mut r.extras {
-        fleet::runner::Extras::AskJudge { judge } => {
-            let view = Keys::of(&q.view, VERDICTS_PRE).view::<AskVerdict>();
-            judge.view(&view, 1, RUNNER_ROWS)
-        }
+        fleet::runner::Extras::AskJudge { judge } => judge.view(&q.verdicts.view(), 1, RUNNER_ROWS),
         fleet::runner::Extras::DispatchVerdicts { dispatch } => {
             dispatch.view(&View::default(), 1, RUNNER_ROWS)
         }
@@ -355,14 +351,19 @@ mod tests {
             v["dispatch"]["table"]["total"], 3,
             "the summary counts every verdict"
         );
-        let uri = "/api/fleet/runner?name=ask-judge&vs=passed"
+        let uri = "/api/fleet/runner?name=ask-judge&vs=passed&uaq=outcome:FAILED"
             .parse()
             .unwrap();
         let axum::extract::Query(r) =
             axum::extract::Query::<RunnerQuery>::try_from_uri(&uri).unwrap();
         assert_eq!(
-            (r.name.as_str(), r.view["vs"].as_str()),
+            (r.name.as_str(), r.verdicts.vs.as_str()),
             ("ask-judge", "passed")
+        );
+        assert_eq!(
+            r.view.get("uaq").map(String::as_str),
+            Some("outcome:FAILED"),
+            "a list's keys reach its view beside the verdicts'"
         );
         let bare = "/api/fleet/runner?vs=passed"
             .parse::<axum::http::Uri>()
