@@ -339,7 +339,7 @@ fn home_draws_what_needs_you_and_green_collapses() {
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // Home draws the work site's cards only; Health is the Overview's (`cards::home`).
+    // Home draws the work site's cards only; Health is the Overview's (`cards::site`).
     assert!(!s.contains("HEALTH"), "{s}");
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");

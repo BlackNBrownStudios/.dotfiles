@@ -250,8 +250,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "flow", "sessions", "log", "costs", "stack", "settings", "alerts", "infra", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "ops", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
@@ -294,7 +294,8 @@ const MOVED = {
   "flow/running": ["flow", "state", "s=running"],
   "flow/pr": ["flow", "state", "s=on%20a%20PR"],
   "flow/next": ["flow", "state", "s=ready"],
-  "home/vitals": ["kblab", "vitals"],
+  "home/vitals": ["agents", "vitals"],
+  "kblab/vitals": ["agents", "vitals"],
   "settings/apps": ["releases", "flags"],
   "settings/set-apps": ["releases", "flags"],
   "daily/outbox-intake": ["flow", "inbox"],

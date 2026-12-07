@@ -330,7 +330,7 @@ test("Proposals is one row per stream with its count and ages; a click searches 
 // Cards as hub_core::cards serializes them: a link is its href.
 const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }],
   parts: [{ label: "Working", value: "2", tone: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
-// The page's cards, read from hub-core: hub_core::cards::home, the ORDER cards of the work site's SECTION (Needs you, Board, Projects).
+// The page's cards, read from hub-core: hub_core::cards::site("work"), the cards of the work site's SECTION (Needs you, Board, Projects), here in ORDER.
 const CARDS_RS = readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8");
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const TABS = [...CARDS_RS.match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => SECTION.get(t) === "work");
