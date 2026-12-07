@@ -42,13 +42,13 @@ load 'main'
   . "$HOME/.local/lib/agent-proof.sh"; mkdir -p "$(proof_state_dir)/fleet-dispatch"
   [[ "$(proof_state_dir)" == "$HOME"/* || "$(proof_state_dir)" == "$SANDBOX"/* ]]   # never the live state dir
   echo '[t] outcome=NOOP load 30 on 24 cores is over the 0.7 pace' > "$(proof_state_dir)/fleet-dispatch/activity.log"
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_line --index 0 --regexp '^reason: urgent or high items sat ready over 60 min with no start'
   assert_output --partial 'stuck (high'
   assert_output --partial 'last pass: [t] outcome=NOOP load 30'
   # The run records its branch for stats, the hub's starve line.
-  jq -e '.item == 1 and .hold == 0 and .rows == 0' "$STARVED_REC"
+  jq -e '.starve_item == 1 and .starve_hold == 0 and .starve_rows == 0' "$STARVED_REC"
   refute_output --partial 'fresh'
   refute_output --partial 'low-old'
   refute_output --partial 'tagged-old'
@@ -259,8 +259,7 @@ load 'main'
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
   run cmd_starved
   assert_failure
-  assert_line --index 0 --regexp '^reason: dispatch stopped over [0-9]+ min'
-  assert_line --index 1 --partial 'Dispatch stopped 2h05m: no account has room'
+  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
   rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
   # An urgent item may preempt a runner session at a full fleet, so it still starves.
   queued_item hot urgent "$old"
@@ -279,7 +278,7 @@ load 'main'
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf -- '- %s started game-agent-3 on lab (run) for game: queue item other3\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
-  run cmd_starved
+  run starved_run
   assert_failure
   # The reason line leads, naming the branch, so the page says what tripped; the Stopped line follows.
   assert_line --index 0 --regexp '^reason: dispatch stopped over 60 min'
@@ -366,8 +365,7 @@ load 'main'
   assert_output 'fleet-assess says HOLD'
   run cmd_starved
   assert_failure
-  assert_line --index 0 --regexp '^reason: dispatch stopped over [0-9]+ min'
-  assert_line --index 1 --partial 'Dispatch stopped 2h05m: no account has room'
+  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
   # Negative control: an account with room, and the same load hold is fleet-thermal's alarm.
   acct alt:ok:/home/u/.claude-personal
   run cmd_starved
@@ -381,13 +379,13 @@ load 'main'
   run dispatch_stats
   assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[null,null,null,null,null]'
   mkdir -p "${STARVED_REC%/*}"
-  echo '{"ts":1,"hold":0,"item":0,"rows":13,"unjudged":0,"low":1}' > "$STARVED_REC"
+  echo '{"ts":1,"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":0,"starve_low":1}' > "$STARVED_REC"
   run dispatch_stats
   assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[0,0,13,0,1]'
   # NEGATIVE CONTROL: a run that passes records every branch 0.
-  run cmd_starved
+  run starved_run
   assert_success
-  assert_equal "$(jq -c '[.hold, .item, .rows, .unjudged, .low]' "$STARVED_REC")" '[0,0,0,0,0]'
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' "$STARVED_REC")" '[0,0,0,0,0]'
 }
 
 @test "stats: held_s is how long the hold has stood, 0 with none" {

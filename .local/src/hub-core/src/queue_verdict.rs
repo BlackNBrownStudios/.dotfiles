@@ -309,6 +309,41 @@ impl Verdict {
         self.trips().into_iter().any(on_dispatch)
     }
 
+    /// The lines of the branches that tripped on promote, in `TRIPS` order, each with its key.
+    fn promote_starves(&self) -> Vec<(String, &'static str)> {
+        let rows = self.get("dispatch.starve_rows").unwrap_or(0);
+        self.trips()
+            .into_iter()
+            .filter(|t| !on_dispatch(t))
+            .map(|t| (promote_says(t, rows), t))
+            .collect()
+    }
+
+    /// The words of the gate `k` that paused the last pass, with its numbers.
+    fn paused_by(&self, k: &str) -> String {
+        let d = |n: &str| self.get(&format!("dispatch.{n}"));
+        match k {
+            "slots" => format!(
+                "the fleet is at its session target of {}",
+                d("room_max_live").map_or("-".to_string(), |n| n.to_string())
+            ),
+            // The load the gate judged on the pass it held (with its recent starts), never
+            // the live reading, which can sit under the cap beside the hold.
+            "load" => match (
+                self.fact("dispatch.room_load_at_hold"),
+                self.fact("dispatch.room_load_cap"),
+            ) {
+                (Some(l), Some(c)) => {
+                    format!("load {} is over its cap of {}", one_dp(l), one_dp(c))
+                }
+                (_, c) => format!("load is over its cap of {}", c.map_or("-".into(), one_dp)),
+            },
+            "assess" => "the fleet-assess check says the machine is too busy".into(),
+            "account" => "no account has room".into(),
+            _ => "a gate holds it".into(),
+        }
+    }
+
     /// The last pass ended BLOCKED: it started nothing.
     fn blocked(&self) -> bool {
         self.get("runner.blocked") == Some(1)
@@ -323,11 +358,9 @@ impl Verdict {
         let get = |k: &str| v.get(k);
         let d = |k: &str| get(&format!("dispatch.{k}"));
         let (mut paused, mut accounts_of) = (None, vec![]);
-        let dash = |x: Option<i64>| x.map_or("-".to_string(), |n| n.to_string());
         let mut ex: Vec<Line> = vec![];
         let mut flag = |level: Level, what: String, key: &str| ex.push(Line::of(level, what, key));
-        let (trips, blocked, held) = (v.trips(), v.blocked(), v.held());
-        let starved = trips.iter().copied().any(on_dispatch);
+        let (starved, blocked, held) = (v.starved_dispatch(), v.blocked(), v.held());
         let mut gate = None;
         if d("runnable").is_none() {
             flag(
@@ -342,28 +375,7 @@ impl Verdict {
                     continue;
                 }
                 gate = Some(*k);
-                paused = Some(match *k {
-                    "slots" => format!(
-                        "the fleet is at its session target of {}",
-                        dash(d("room_max_live"))
-                    ),
-                    // The load the gate judged on the pass it held (with its recent starts), never
-                    // the live reading, which can sit under the cap beside the hold.
-                    "load" => match (
-                        v.fact("dispatch.room_load_at_hold"),
-                        v.fact("dispatch.room_load_cap"),
-                    ) {
-                        (Some(l), Some(c)) => {
-                            format!("load {} is over its cap of {}", one_dp(l), one_dp(c))
-                        }
-                        (_, c) => {
-                            format!("load is over its cap of {}", c.map_or("-".into(), one_dp))
-                        }
-                    },
-                    "assess" => "the fleet-assess check says the machine is too busy".into(),
-                    "account" => "no account has room".into(),
-                    _ => "a gate holds it".into(),
-                });
+                paused = Some(v.paused_by(k));
             }
             if gate == Some("account") {
                 accounts_of = accounts(series);
@@ -383,7 +395,7 @@ impl Verdict {
                     held_key,
                 );
             } else if starved {
-                let (what, key) = starve_says(&paused, held_key, &trips);
+                let (what, key) = starve_says(&paused, held_key, &v.trips());
                 flag(Level::Red, what, key);
             } else if blocked {
                 let p = paused.as_ref().map_or(String::new(), |p| format!(": {p}"));
@@ -393,10 +405,9 @@ impl Verdict {
                     held_key,
                 );
             }
-            let rows = d("starve_rows").unwrap_or(0);
-            for t in trips.iter().filter(|t| !on_dispatch(t)) {
-                flag(Level::Red, promote_says(t, rows), t);
-            }
+            v.promote_starves()
+                .into_iter()
+                .for_each(|(what, key)| flag(Level::Red, what, key));
             if get("runner.failed") == Some(1) {
                 flag(
                     Level::Red,
@@ -863,6 +874,14 @@ pub(crate) mod tests {
                 "Paused: the fleet is at its session target of 24",
             ]
         );
+    }
+
+    #[test]
+    fn each_promote_branch_rides_promote_and_an_item_trip_leads_on_dispatch() {
+        let kv = [
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_rows=13",
+        ];
         // Low water and unjudged rows are promote's too.
         let low = judge(&[kv[0], "summary_dispatch.starve_low=1"]);
         let l = low.lines(Ready::default);
