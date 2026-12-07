@@ -256,6 +256,44 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never filed its row.
+  # Held DISPATCH_ORPHAN_HOURS, it files one agent row, logged once, then nothing more.
+  sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  assert_output --partial 'agent row for queue item fix-crash'
+  run cmd_reap
+  refute_output --partial 'agent row'
+  assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read the close comment of PR o/game#12' "$NOTES_FIXTURE/calls.log")" 1
+  # read again, it settles and its wait ends
+  gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
+  run cmd_reap
+  assert_output --partial 'cancelled queue item fix-crash as done'
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the wait outlived the close"
+}
+
+@test "reap: an adopt item's close on its base at <sha>, the land brief's own reason, drops its row" {
+  adopt_closed adopt "Closing: the fix is on its base at 76748adba."
+  run cmd_reap
+  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Closing: the fix is on its base at 76748adba.'
+}
+
+@test "reap: a reply made after the close is no reason for it" {
+  # The close carried no comment; a reply 3 s after it cites a decision.
+  adopt_closed adopt "unused"
+  jq '.comments |= [.[0], {body: "superseded by #3608", createdAt: "2026-11-28T14:25:08Z"}]' "$NOTES_FIXTURE/pr.close.json" > "$SANDBOX/c.json" &&
+    mv "$SANDBOX/c.json" "$NOTES_FIXTURE/pr.close.json"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'dropped'
+}
+
+@test "reap: an adopt PR read with no closedAt and no comments (so_forgejo_pr's shape) fails as before, never held as unread" {
+  adopt_closed adopt "Superseded by #3608."
+  printf '{"state": "CLOSED"}\n' > "$NOTES_FIXTURE/pr.close.json"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'could not read the close comment'
 }
 
 @test "reap: a work item's PR closed by decision is no adopt close: it fails and its row goes back to be judged" {

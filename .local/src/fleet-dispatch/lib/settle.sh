@@ -905,8 +905,10 @@ settle_item() {
   fi
   # A PR read again ends any wait reap_stuck held, so a later stall logs anew; a merged one ends every
   # wait but the hold for a watch (watch_wait: reap_stuck wrote it under a fix(red) title), which the close below ends.
+  # A closed one ends it in settle_closed, which holds its own wait while the close comment cannot be read:
+  # cleared here each pass, that wait never reached DISPATCH_ORPHAN_HOURS and never filed its row (ar-7876 review).
   case "$state" in
-  OPEN | CLOSED) reap_unstuck "$1" ;;
+  OPEN) reap_unstuck "$1" ;;
   MERGED) [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
@@ -997,7 +999,9 @@ settle_closed() {
     reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: could not read the close comment of PR $4" \
       "chore(review): reap has not read the close comment of PR $4 for ${DISPATCH_ORPHAN_HOURS}h; close adopt item $1 by hand"
     return 0
-  elif [ "$rc" = 0 ]; then
+  fi
+  reap_unstuck "$1"
+  if [ "$rc" = 0 ]; then
     agent-queue move "$1" "done" --status cancelled --as done --why "PR $4 closed unmerged by decision: $decision" \
       ${end[@]+"${end[@]}"} --if "$5" >/dev/null || return 0
     note_add "$1" "$3" "PR $4 closed unmerged by decision; session $2 ended${6:+ (end_reason: $6)}"
@@ -1014,19 +1018,24 @@ settle_closed() {
 # adopt_close_decision <item json> <ref> -> the comment made with an adopt item's PR close, on one line and
 # cut to 300 characters, when it cites a decision: an ask by id that `agent-ask show` reads answered with a
 # DISPATCH_CLOSE_ANSWERS option, or what DISPATCH_CLOSE_DECISION matches (superseded by #<n>, on its base at
-# <sha>). The comment with the close is the one nearest closedAt within DISPATCH_CLOSE_COMMENT_S either side
-# (gh pr close -c posts it a second before), so an older note or a later reply is no reason. rc 1 for any other
-# item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap waits for
-# the next pass instead of failing it. GitHub only, as adopt-prs is: so_forgejo_pr carries no comments.
+# <sha>). The comment with the close is the newest one made at most DISPATCH_CLOSE_COMMENT_S before closedAt
+# (gh pr close -c posts it a second before), so an older note or any reply after the close is no reason. rc 1 for
+# any other item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap
+# waits for the next pass instead of failing it. GitHub only, as adopt-prs is: so_forgejo_pr carries no
+# closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails as before.
 adopt_close_decision() {
-  local text id ask ans
+  local raw text id ask ans
   jq -e '(.tags // "") | test("(^|[ ,])adopt([ ,]|$)")' <<<"$1" >/dev/null 2>&1 || return 1
-  text=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
-    '(.closedAt | fromdateiso8601) as $c | [.comments[]? | {b: (.body // ""), d: ((.createdAt | fromdateiso8601) - $c | fabs)}
-      | select(.d <= '"$DISPATCH_CLOSE_COMMENT_S"')] | min_by(.d) // {} | .b // "" | gsub("\\s+"; " ")' 2>/dev/null) || return 2
+  raw=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
+    '{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson' 2>/dev/null) || return 2
+  text=$(jq -r --argjson w "$DISPATCH_CLOSE_COMMENT_S" '(.closedAt // empty | fromdateiso8601) as $c
+    | [.comments[] | select(.createdAt) | {b: (.body // ""), d: ($c - (.createdAt | fromdateiso8601))} | select(.d >= 0 and .d <= $w)]
+    | min_by(.d) // {} | .b // "" | gsub("\\s+"; " ")' <<<"$raw" 2>/dev/null) || return 2
   [ -n "${text// /}" ] || return 1
   grep -qiE "$DISPATCH_CLOSE_DECISION" <<<"$text" && { printf '%s\n' "${text:0:300}"; return 0; }
   for id in $(grep -oiE '(^|[^[:alnum:]])ask [A-Za-z0-9_-]+' <<<"$text" | sed -E 's/.*[Aa][Ss][Kk] //'); do
+    # An ask id starts with a letter or digit, so a word like "-x" never reaches agent-ask as a flag.
+    [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || continue
     ask=$(ask_show "$id") && grep -qx 'status: answered' <<<"$ask" || continue
     ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ans=${ans%%[ :]*}; ans=${ans%[.,;!]}
     grep -qixE "$DISPATCH_CLOSE_ANSWERS" <<<"$ans" && { printf '%s\n' "${text:0:300}"; return 0; }
