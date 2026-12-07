@@ -493,7 +493,7 @@ propose() {
   run "$TRIAGE" --backlog --priority --reasons --project scratch
   assert_success
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
-  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority (using #why/runtime-fault)'
+  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority, written #high #why/runtime-fault'
   run tasks
   assert_output --regexp 'the menu flickers .*#high.*#why/runtime-fault.*id:sc-5|the menu flickers .*#why/runtime-fault.*#high.*id:sc-5'
   refute_output --regexp 'the menu flickers [^<]*#normal'

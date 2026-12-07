@@ -52,8 +52,8 @@ setup() {
   assert_success
   assert_equal "$(wc -l < "$LOG/calls")" '2'
   assert_equal "$(cat "$LOG/pt")" "$(printf '%s\n' 'scratch human tag --why runtime-fault sc-5' 'scratch human tag --why blocks-work sc-6')"
-  grep -qF 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'\''s own priority (using #why/runtime-fault)' "$LOG/say"
-  grep -qF 'sc-6 would go #high -> #low (#why/upkeep): --reasons keeps a row'\''s own priority (using #why/blocks-work)' "$LOG/say"
+  grep -qF 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'\''s own priority, written #high #why/runtime-fault' "$LOG/say"
+  grep -qF 'sc-6 would go #high -> #low (#why/upkeep): --reasons keeps a row'\''s own priority, written #high #why/blocks-work' "$LOG/say"
 }
 
 @test "priority_batch --reasons still writes the model's own-level reason when the second ask corrects it" {

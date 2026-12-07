@@ -47,7 +47,7 @@ closest_reason() {
 # caller writes <level> with that level's closest reason, or nothing when the level lists none.
 kept_level() {
   local closest; closest="$(closest_reason "$why" "$2")"
-  say "$1 would go #$2 -> #$prio (#why/$why): --reasons keeps a row's own priority${closest:+ (using #why/$closest)}"
+  say "$1 would go #$2 -> #$prio (#why/$why): --reasons keeps a row's own priority${closest:+, written #$2 #why/$closest}"
   prio="$2" want="${closest:+$2}" why="$closest"
 }
 
