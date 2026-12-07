@@ -193,7 +193,7 @@ CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the
   export AGENTCTL_NAME=ladder-scout
   FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$GATE_ERR" run "$SCOUT"
   assert_success
-  assert_output --partial "kept as an improvement (the intake gate takes no gap row): feat(model-lane): onboard nim gpt-oss-120b"
+  assert_output --partial "kept as an improvement (the intake gate takes no scout row): feat(model-lane): onboard nim gpt-oss-120b"
   run grep -c '^improve agent-runtime .* -- feat(model-lane): onboard nim gpt-oss-120b as a trainee candidate #ladder-scout$' "$BATS_TEST_TMPDIR/notes.log"
   assert_output 1
   run grep -c '^nim:free-gpt-oss (gpt-oss-120b)' "$LADDER_SCOUT_STATE/filed.tsv"
