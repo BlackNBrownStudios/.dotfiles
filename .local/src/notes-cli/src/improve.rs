@@ -347,16 +347,17 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static st
     })
 }
 
-/// Whether `text` names a plan file (`~/.agent/plans/`, `~/.claude/plans/`, `~/.claude-<account>/plans/`).
-/// A plan is queued work that needs its approval: parked in `improvements.md` it is read by nobody
-/// (2026-11-30: the fleet-bench plan sat here and never ran). An unproposed `epic: new` plan is an
-/// ask, which `agent-queue add --plan` posts.
+/// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is
+/// (`~/.claude/plans/`, `~/.claude-<account>/plans/`, the agent store's `plans/`). A plan is queued
+/// work that needs its approval: parked in `improvements.md` it is read by nobody (2026-11-30: the
+/// fleet-bench plan sat here and never ran). An unproposed `epic: new` plan is an ask, which
+/// `agent-queue add --plan` posts.
 fn names_plan(text: &str) -> bool {
     text.split_whitespace().any(|w| {
-        w.contains(".agent/plans/")
-            || w.contains(".claude/plans/")
-            || w.find(".claude-")
-                .is_some_and(|i| w[i..].contains("/plans/"))
+        let parts: Vec<&str> = w.split('/').collect();
+        parts
+            .windows(2)
+            .any(|p| p[0].len() > 1 && p[0].starts_with('.') && p[0] != ".." && p[1] == "plans")
     })
 }
 
@@ -452,10 +453,11 @@ mod tests {
         );
         assert!(!dir.join(IMPROVEMENTS).exists());
         assert!(names_plan(
-            "see ~/.claude/plans/x.md and ~/.agent/plans/p/y.md"
+            "see ~/.claude/plans/x.md and ~/.claude-max4/plans/p/y.md"
         ));
         // NEGATIVE CONTROL: the same words without the plan path are kept.
         assert!(!names_plan("a .claude-notes file, and plans/ elsewhere"));
+        assert!(!names_plan("docs/plans/x.md and ./plans/y.md"));
         let ok = "feat(demo): move it to rust";
         assert_eq!(save(&p, &log, "demo", None, ok, None).unwrap(), 0);
         assert!(dir.join(IMPROVEMENTS).exists());
