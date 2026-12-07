@@ -335,6 +335,27 @@ route_board() {
   refute_output --partial 'gr-2'
 }
 
+# 2026-12-07: exits_pass returned before route_rows whenever promote was free, so no pass moved a judged row for 12h.
+@test "exits_pass: a pass routes its record's moves while promote is free, and moves none while promote is held (bottleneck P2, ar-8135)" {
+  route_board
+  local held_fn; held_fn=$(declare -f stage_held)
+  stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  : > "$NOTES_FIXTURE/calls.log"
+  run exits_pass
+  assert_success
+  # NEGATIVE CONTROL: under a promote hold the pass records the rows and moves none.
+  refute_output --partial 'routed'
+  [ -z "$(qitem queued gr-1)" ] || fail "a held promote shaped gr-1"
+  run grep -E '^agent-ask (post|line) |ptask .* tag ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  eval "$held_fn"
+  run exits_pass
+  assert_success
+  assert_output --partial 'routed 3 unowned row(s) to their owner'
+  [ -n "$(qitem queued gr-1)" ] || fail "the pass started no shaping item for gr-1"
+  grep -q '#ask/sheet1/line <!-- id:gr-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-2 is off the decision sheet: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+}
+
 @test "unlisted_projects: each named project dispatch leaves out says why by its own gate; a project listed in full prints nothing (plan mighty-dawn P14)" {
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/sketch"
   project game beta "$SANDBOX/repos/game"
