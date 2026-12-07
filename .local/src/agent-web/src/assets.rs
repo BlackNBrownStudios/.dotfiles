@@ -572,7 +572,7 @@ mod tests {
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink)"),
+            queue.contains("railPanel(e, isLink, qst.open, acts)"),
             "the picked entry's panel is under the rail"
         );
         assert!(
@@ -606,7 +606,7 @@ mod tests {
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
         // and exits in its own panel (flow.js `railPanel`).
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("r.order.map") && flow.contains("e.moves.map(railMove)"));
+        assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
         assert!(!flow.contains("pfold"));
     }
 

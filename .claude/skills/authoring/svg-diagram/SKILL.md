@@ -1,7 +1,7 @@
 ---
 name: svg-diagram
 description: >-
-  Hand-editable SVG diagrams in the house theme (flowchart, sequence, C4, state, matrix, lane timeline) plus a PNG. Use for "diagram this", "draw this flow", "compare these options", or a Marp deck. No Mermaid.
+  Hand-editable SVG diagrams in the house theme (flowchart, sequence, C4, state, timeline) plus a PNG. Use for "diagram this", "draw this flow", "compare these options", or a Marp deck. No Mermaid.
 metadata:
   category: authoring
   tags: [diagrams, svg, docs]
