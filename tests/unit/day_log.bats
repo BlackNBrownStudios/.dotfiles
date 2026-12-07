@@ -1283,3 +1283,12 @@ who_items() {
   assert_success
   [ ! -e "$DAYLOG_DIR/2026-10-28.json.err" ]
 }
+
+@test "an enrich that dies before reading its input is named, not the jq stage it leaves at SIGPIPE (ar-7948)" {
+  printf '#!/usr/bin/env bash\necho "import error" >&2; exit 1\n' > "$SANDBOX/bin/enrich-early"
+  chmod +x "$SANDBOX/bin/enrich-early"
+  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-early" run "$SUBJECT" snapshot --date 2026-10-28
+  assert_failure
+  assert_output --partial 'snapshots enrich'
+  assert_output --partial 'import error'
+}
