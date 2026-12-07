@@ -210,8 +210,10 @@ test("a page switch drops an idle action bar that is neither drawn nor in a held
       ["gone", "armed", "typed", "drawn", "held"].forEach((k) => actBar(k, ["x"]));
       AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" };
       PAINT_HELD.set({}, { html: '<div>' + actBar("held", ["x"]) + '</div>', open: null })`);
+    run("const rows = AB.rows; AB.rows = null; setTab('log', 'actions'); AB.rows = rows");
+    assert.ok(run("'gone' in AB.bars"), "before the rows are read nothing is dropped: a drawn part may hold no bar yet");
     run("setTab('log', 'actions')");
-    assert.equal(run("Object.keys(AB.bars).sort().join()"), "armed,drawn,held,typed", "the first switch drops the idle one");
+    assert.equal(run("Object.keys(AB.bars).sort().join()"), "armed,drawn,held,typed", "a switch drops the idle one");
     // A bar a select is holding the paint of is shown when the select lets go, however many switches later.
     run("setTab('log', 'actions'); setTab('log', 'actions')");
     assert.ok(run("'held' in AB.bars"), "a held paint's bar keeps its entry");

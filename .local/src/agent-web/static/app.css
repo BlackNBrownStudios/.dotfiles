@@ -116,7 +116,6 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 .kb-card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
 .kb-card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
 .kb-card .q.planq { max-height: 24em; overflow-y: auto; font-size: var(--fs-md); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
-.planpeek { flex-basis: 100%; margin: 4px 0; font-size: var(--fs-sm); background: var(--fill); padding: 6px 8px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
 .kb-card .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .kb-card input { flex: 1; min-width: 140px; font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
 /* Board tabs */
