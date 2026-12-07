@@ -201,20 +201,19 @@ test("a triaged trip reads trigger -> triage -> fix, linking its item and PR", (
 // actbar.js AB.bars holds one entry per bar ever drawn (a due line, an opened item), so a page left
 // open for days grows it. A page switch drops an idle bar no longer on the page, on the second
 // switch that finds it gone: a bar drawn into a paint not yet applied (a held paint) survives one.
-test("a page switch drops an idle action bar that is no longer drawn, and keeps a live or drawn one", () => {
+test("a page switch drops an idle action bar that is neither drawn nor in a held paint, and keeps a live, drawn or held one", () => {
   const was = doc.querySelectorAll;
   doc.querySelectorAll = (sel) => (sel === "[data-abar]" ? [{ dataset: { abar: "drawn" } }] : []);
   try {
     run(`AB.rows = [{ name: "x", label: "X", describe: "x", params: [{ name: "why", required: true }], confirm: "yes" }];
       AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.busy = {}; AB.msg = {};
-      ["gone", "armed", "typed", "drawn", "late"].forEach((k) => actBar(k, ["x"]));
-      AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" }`);
+      ["gone", "armed", "typed", "drawn", "held"].forEach((k) => actBar(k, ["x"]));
+      AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" };
+      PAINT_HELD.set({}, { html: '<div>' + actBar("held", ["x"]) + '</div>', open: null })`);
     run("setTab('log', 'actions')");
-    assert.ok(run("'gone' in AB.bars"), "one switch keeps it: its paint may not be applied yet");
-    run("actBar('late', ['x'])");
-    run("setTab('log', 'actions')");
-    assert.equal(run("Object.keys(AB.bars).sort().join()"), "armed,drawn,late,typed");
-    // A press or redraw on a dropped bar does nothing.
-    assert.doesNotThrow(() => run("abPress('gone', { abn: 'x' }); abRedraw('gone')"));
-  } finally { doc.querySelectorAll = was; run("AB.rows = null; AB.bars = {}; AB.armed = {}; AB.vals = {}"); }
+    assert.equal(run("Object.keys(AB.bars).sort().join()"), "armed,drawn,held,typed", "the first switch drops the idle one");
+    // A bar a select is holding the paint of is shown when the select lets go, however many switches later.
+    run("setTab('log', 'actions'); setTab('log', 'actions')");
+    assert.ok(run("'held' in AB.bars"), "a held paint's bar keeps its entry");
+  } finally { doc.querySelectorAll = was; run("PAINT_HELD.clear(); AB.rows = null; AB.bars = {}; AB.armed = {}; AB.vals = {}"); }
 });

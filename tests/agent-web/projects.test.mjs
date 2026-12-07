@@ -360,6 +360,30 @@ function submit(dlg, vals = {}) {
 }
 const lastWrite = () => JSON.parse(ctx.sent.filter((s) => s.body).pop().body);
 
+test("a refusal that comes back after its dialog was closed is said under the head, and the close kept the write", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { closed: { ...rows[0], state: "done", id: "dm-7", actions: ["reopen"], raw: "- [x] fix(ui): fix the menu" } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  click("b-root", { reopen: "0" });
+  const was = ctx.fetch;
+  let answer, posts = 0;
+  ctx.fetch = (u, o) => (o && o.method === "POST" ? (posts++, new Promise((res) => { answer = res; })) : was(u, o));
+  try {
+    box("b-reopen-msg").textContent = "";
+    submit("b-reopen", { in: "the PR was reverted" });
+    await settle();
+    for (const f of box("b-reopen").on.close || []) f({ type: "close" });
+    assert.equal(vm.runInContext("bst.form", ctx), null, "Esc closed the dialog");
+    assert.equal(posts, 1, "the write was sent and is still in flight");
+    answer({ ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "no closed row dm-7" });
+    await settle(); await settle();
+    assert.equal(vm.runInContext("bst.bad", ctx), true);
+    assert.match(vm.runInContext("bst.msg", ctx), /no closed row dm-7/, "the refusal is said under the head");
+    assert.doesNotMatch(box("b-reopen-msg").textContent, /no closed row/, "not into the closed dialog");
+  } finally { ctx.fetch = was; }
+});
+
 test("a closed row with an id reopens by its id and why, and nothing else", async () => {
   await drawn(list(), "bnb/demo");
   ctx.input = { closed: { ...rows[0], state: "done", id: "dm-7", actions: ["reopen"], raw: "- [x] fix(ui): fix the menu" } };

@@ -38,7 +38,6 @@ function abMissing(key) {
 }
 
 function actBar(key, names, fixed = {}, after = null, opts = {}) {
-  // A fresh entry, so a bar drawn again is never one abPrune has found gone.
   AB.bars[key] = { names, fixed, after, opts };
   abLoad();
   return `<span class="abar" data-abar="${esc(key)}">${abInner(key)}</span>`;
@@ -86,16 +85,15 @@ function abKeep(draw) {
 
 // A page switch (app.js setTab) drops the bars no longer on the page, so a page open for days does
 // not keep one entry per due line or item it ever drew. A bar with state (armed, typed, running or
-// saying something) stays. One that is idle and not in the document goes on the second switch that
-// finds it so: the first only marks it, since a paint held while a select is in use (ui.js paint)
-// can hold a bar's HTML that is drawn but not yet in the document.
+// saying something) stays, and so does one drawn in the document or in a paint a select in use is
+// holding (ui.js PAINT_HELD): those are the only places a bar's HTML waits, and actBar writes the
+// entry again each time it builds one, so no bar is ever shown without its entry.
 function abPrune() {
   const drawn = new Set([...document.querySelectorAll("[data-abar]")].map((el) => el.dataset.abar));
-  for (const [key, b] of Object.entries(AB.bars)) {
-    const live = AB.armed[key] || AB.vals[key] || AB.busy[key] || AB.msg[key] || drawn.has(key);
-    if (live) b.gone = false;
-    else if (b.gone) delete AB.bars[key];
-    else b.gone = true;
+  // A held paint is HTML, so its keys are compared as actBar escaped them.
+  const held = new Set([...PAINT_HELD.values()].flatMap((p) => [...p.html.matchAll(/data-abar="([^"]*)"/g)].map((m) => m[1])));
+  for (const key of Object.keys(AB.bars)) {
+    if (!(AB.armed[key] || AB.vals[key] || AB.busy[key] || AB.msg[key] || drawn.has(key) || held.has(esc(key)))) delete AB.bars[key];
   }
 }
 

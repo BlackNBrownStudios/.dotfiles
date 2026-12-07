@@ -4,14 +4,16 @@
 // sorts by the view in the showing tab's URL query): the human sheet and the agent board,
 // open ones under their sheet sections (each row's `label`) then the closed ones, each row's
 // `when` its queue state and forecast or its close day and PRs, the hub's words for both; each
-// profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions,
-// and each that asks for words opens its dialog (ui.md rule 7): add, start, done, drop, move (to a project or a version, an epic saying where its open children
+// profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions.
+// Add, start, done, drop, move (to a project or a version, an epic saying where its open children
 // go), a release sooner or later, edit (new text or words added to the end, and a detail line),
 // priority and tags go through `notes ptask --exact` with the row's raw line (POST /api/board), so
 // a row changed elsewhere since this page read it fails the write, and the page says so and
-// re-reads. A closed row's one action is Reopen, by its id with why the close was false; notes
-// refuses a row that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after each
-// write, on resync, and on Refresh.
+// re-reads. Add and each action that asks for words (done, drop, move, edit, priority, tags,
+// reopen) open a dialog (ui.md rule 7); start and a release sooner or later write at once. A
+// closed row's one action is Reopen, by its id with why the close was false; notes refuses a row
+// that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after
+// each write, on resync, and on Refresh.
 
 const B_LANES = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
@@ -399,7 +401,9 @@ async function bFormGo() {
   }
   bst.busy = true;
   dialogSay(id, "", true, "Saving...");
-  const done = await bWrite(Object.assign(body, rowTarget(r)), ok, (msg, bad) => (bad ? dialogSay(id, msg) : bSay(msg)));
+  // Closing the dialog leaves the write running; a refusal that comes back after it closed is said
+  // under the head, since the dialog is gone.
+  const done = await bWrite(Object.assign(body, rowTarget(r)), ok, (msg, bad) => (bad && bst.form === form ? dialogSay(id, msg) : bSay(msg, bad)));
   bst.busy = false;
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }

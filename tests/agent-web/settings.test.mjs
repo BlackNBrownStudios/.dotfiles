@@ -444,6 +444,16 @@ test("a hold on a resource already held toasts the hold it replaced and offers n
   assert.doesNotMatch(box.innerHTML, /data-undo/);
 });
 
+test("a hold on a stage already held from Flow names it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, on_flow: ["promote"] } }));
+  holdOn("promote");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /promote held for 4 hours \(replaced its hold on the Flow tab\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
 test("the machine mode row links Infra and CI", () => {
   const h = showLive(live());
   assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);

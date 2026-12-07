@@ -63,10 +63,11 @@ const LIVE_TOAST = {
     return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
   // A hold over one in force replaces it (agent-hold keeps one file per resource), so it has no Undo:
-  // a release would drop the earlier hold as well.
+  // a release would drop the earlier hold as well. A stage's hold is not in rows but in on_flow.
   hold: (w, arg, req) => {
     if (!w?.holds || w.holds.error) return null;
     const held = w.holds.rows.find((r) => r.resource === req.target);
+    if (!held && (w.holds.on_flow || []).includes(req.target)) return { text: `${req.target} held for ${req.hours} hours (replaced its hold on the Flow tab).` };
     if (held) return { text: `${req.target} held for ${req.hours} hours (was held by ${held.by}${held.until === "-" ? "" : ` until ${held.until}`}).` };
     return { text: `${req.target} held for ${req.hours} hours (was free).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } };
   },
