@@ -60,7 +60,7 @@ fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
     let paths = Paths {
         calls: d.join("calls.jsonl"),
         tokens: d.clone(),
-        dispatch_log: d.join("log.md"),
+        notes_state: d.clone(),
         headroom: d.join("headroom.json"),
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),

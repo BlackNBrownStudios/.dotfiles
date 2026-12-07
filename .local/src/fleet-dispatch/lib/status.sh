@@ -973,6 +973,7 @@ dispatch_stats() {
   # The hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and starts, from the chain
   # record; one it cannot read counts none and fails nothing else here.
   ev=$(notes log --from "$(date -d '-1 hour' --iso-8601=seconds)" --json 2>/dev/null |
+    # bounded: one epoch second
     jq -r --argjson since "$(( now - 3600 ))" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
       | if .stage == "queue" and .action == "item-moved" and ((.by // "") | startswith("fleet-dispatch"))
           and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")

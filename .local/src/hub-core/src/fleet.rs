@@ -1119,7 +1119,7 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
 }
 
 /// Enough of the chain record for a day: notes-cli keeps a day to 14 MB (`ingest.rs` DAY_BYTES).
-const RECORD_DAY_TAIL: u64 = 16 << 20;
+const RECORD_DAY_TAIL: u64 = 16 << 20; // mechanism: sized to notes-cli's DAY_BYTES, not an operator choice
 
 /// The last day or so of the chain record (`ingest.jsonl`). It is this machine's: the fleet lease holder's holds
 /// every dispatch event, since dispatch runs there and imports its workers' lines.
