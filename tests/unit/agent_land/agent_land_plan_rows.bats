@@ -631,6 +631,7 @@ EOF2
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
   . "$REPO_ROOT/.local/lib/submodule-follow.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   remote=origin base=main pr=42
   # The failure line as core.sh prints it, without its record on the pipeline.
@@ -687,6 +688,14 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
+}
+
+@test "pin: a base the head shares no history with stops the landing, so an unread diff never passes" {
+  sub_fixture
+  git checkout -q --orphan lone && git commit -q --allow-empty -m lone && git branch -q -f main lone && git checkout -q pr
+  run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: no merge base of origin/main and HEAD, so the pins HEAD moves cannot be read"
 }
 
 @test "pin: run from a subdirectory, the pin is still read from the toplevel" {
