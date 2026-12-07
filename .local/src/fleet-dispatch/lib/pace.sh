@@ -50,8 +50,26 @@ units_on() {
   echo "$u"
 }
 
-# live_units -> the run units the runner's live sessions hold on this machine, out of TARGET.
+# live_units -> the run units the runner's live sessions hold on this machine, out of holder_units.
 live_units() { live_runs | units_on ''; }
+
+# holder_cap -> the run units DISPATCH_HOLDER_MAX_LIVE (<host>:<units> words) gives this machine, or nothing when it
+# names no FLEET_HOST. The lease holder also runs agent-web and the fleet singletons, so a small home caps its own
+# sessions and the rest place on the workers. Why: razer-laptop held the lease with 15 session units on 30 GB and
+# no swap, and agent-web was OOM-killed 20 times in a day (2026-12-07, ar-7433).
+holder_cap() {
+  local t
+  for t in $DISPATCH_HOLDER_MAX_LIVE; do
+    [ "${t%%:*}" != "$FLEET_HOST" ] || { echo "${t#*:}"; return 0; }
+  done
+}
+
+# holder_units -> the run units this machine's own sessions may hold: the pace target, or the holder cap
+# (holder_cap) where that is lower. Read after pace_target.
+holder_units() {
+  local cap; cap=$(holder_cap)
+  echo $(( ${cap:-$TARGET} < TARGET ? ${cap:-$TARGET} : TARGET ))
+}
 
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now, TARGET_WHEN which cap:
 # the live count plus what the Claude accounts' spend has spare at their weekly pace (claude-acct's

@@ -1,7 +1,7 @@
 ---
 name: fleet-dispatch
 description: >-
-  Top the agent-queue up from the board as fast as the pace target, load and room allow; start any session by hand (`fleet-dispatch start`). Use for "what would dispatch pick", "why did it skip that row", "start a session for this row", "pause dispatch". Moving live sessions is shepherd.
+  Top the agent-queue up from the board as pace, load and room allow; start a session by hand (`fleet-dispatch start`). Use for "what would dispatch pick", "why did it skip that row", "start a session for this row", "pause dispatch". Live sessions: shepherd.
 metadata:
   category: monitoring
   tags: [agents, fleet, dispatch, queue, board]
