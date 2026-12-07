@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: settling an item by its PR, the fix-ci and lander owners of a parked PR, and takeovers of pushed work.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 1093 (measured in main run 47749452614's JUnit, 2026-12-07; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 981 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

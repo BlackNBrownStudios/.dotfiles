@@ -49,21 +49,29 @@ function bMount(parent) {
 // `feed.rows` is the page of the view the server sent (hub_core::table::page, Board's size in
 // hub_core::layout); a row's action index is into that list, which the drawn table always is. An answer for a scope no longer showing is dropped, and whatever
 // opened the new one reads it. The Projects list has no rows to read.
-const refreshBoard = coalesce(async () => {
+// The read the shown scope asks for (null when none shows), and its answer as Projects' reads
+// (projects.js projQ) hand it over: the scope is the path's.
+function bPath() {
   const scope = bScope();
-  if (!scope) return;
+  if (!scope) return null;
   const p = tblParams(st.views.projects);
   if (scope !== "all") p.set("scope", scope);
   const q = p.toString();
-  try {
-    const got = await api("/api/board" + (q ? "?" + q : ""));
-    if (scope === bScope()) {
-      bst.feed = got; bst.scope = scope; bst.err = null;
-      pCountSet("all", got?.totals?.agent);
-    }
-  } catch (e) { if (scope === bScope()) bst.err = e.message; }
-  if (st.tab === "projects") renderProjects();
-});
+  return "/api/board" + (q ? "?" + q : "");
+}
+function bTake(p) {
+  const scope = new URLSearchParams(p.path.split("?")[1] || "").get("scope") || "all";
+  if (scope !== bScope()) return;
+  if (p.data !== undefined) { bst.feed = p.data; bst.scope = scope; pCountSet("all", p.data?.totals?.agent); }
+  bst.err = p.err;
+}
+// The rows read again (after a write, Refresh, a view change).
+const refreshBoard = () => {
+  const path = bPath();
+  if (!path) return Promise.resolve();
+  queryStale(path);
+  return query(path, { stale: 0, keep: true }).catch(() => null);
+};
 
 // An opened row with an id stays open through a write that rewrites its line; one with no id
 // closes, its line being all that names it.
