@@ -246,7 +246,7 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
-# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item when
+# stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a needs:cluster item when
 # this machine holds the cluster login or no machine is known to (fleet_tools_host; host_takers names
 # only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
@@ -254,9 +254,12 @@ remote_open() {
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
 # host_takers and unplaced both read it, so the gap report never drifts from placement.
 host_agent() {
-  local agent
-  ! is_red "$1" || return 0
-  if cluster_login_item "$1"; then local login; login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
+  local agent login=''
+  if cluster_login_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
+  # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
+  # fix the red here, and nowhere else may start it (cluster_login_why). Red ar-7312, needs:cluster after its
+  # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
+  [ -n "$login" ] || ! is_red "$1" || return 0
   agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
   [ -n "$agent" ] || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
@@ -317,7 +320,7 @@ here_clone_why() {
 # a trainee batch review (it reads the diffs in this machine's TRAINEE_DIR), a red (its watch state,
 # runner logs and units are this lease holder's, and its probe needs this machine's mounts and
 # kubeconfig: ar-3613 reached razer-laptop, which has neither; a red canary too, and a red no floor
-# starts here waits for this machine) and other harnesses stay here. Roster order. With
+# starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
 # A needs:cluster item has one taker at most: the worker that holds the tools lease (fleet_tools_host).

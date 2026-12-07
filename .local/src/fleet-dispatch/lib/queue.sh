@@ -263,7 +263,8 @@ pick_holds() {
 # The place is the roomiest worker other than the workstation that takes the item (place_ahead), whatever
 # this machine's own room. The workstation runs the human's sessions and the work only it can do, so it goes last:
 # - Holding the lease, it starts an item here only when no worker can (every one full, held or unplaced) or the
-#   item stays here (a red, a stacked item, a codex resume, needs:cluster while it holds the tools lease; host_takers).
+#   item stays here (a red, a stacked item, a codex resume, needs:cluster while it holds the tools lease; host_agent:
+#   a red needs:cluster item goes to another tools lease holder).
 #   Without the item's checkout here it holds the item instead (pick_holds, here_clone_why).
 # - With another peer holding the lease, it is that peer's worker, named only by `place_host last`: after the other
 #   workers and the holder's own room, or ahead of the holder for an item the holder cannot run (here_runs: no

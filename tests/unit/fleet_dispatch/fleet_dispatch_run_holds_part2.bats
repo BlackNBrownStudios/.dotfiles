@@ -183,7 +183,7 @@ load 'fleet_dispatch_run_holds'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
 
-@test "an item this machine cannot run goes to the workstation ahead of here: no checkout here, or its cluster login (ar-7609)" {
+@test "an item this machine cannot run goes to the workstation ahead of here: no checkout here, or its cluster login, a red's too (ar-7609, ar-4554)" {
   project game beta "$SANDBOX/repos/game"
   WORKER_MAX_LIVE=4 WORKER_LOCAL=1 worker '2.0 16 1 50'
   export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
@@ -191,6 +191,11 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-cl"
+  # A red that needs the login goes there as well: a red stays here, but here it can never start (ar-7312 sat 10h, ar-4554).
+  agent-queue add --project game --slug red-cl --priority high --tags 'red alert cause:ab12 needs:cluster' "check(alert): forge firing" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=red-cl"
   unset FLEET_LEASE_TOOLS_HOLDER
   rm -rf "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
