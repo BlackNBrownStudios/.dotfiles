@@ -3,7 +3,7 @@
 # `agent-queue add --plan` item in the pass that sees it, a one-phase shaping plan in the project's directory of the plans store;
 # a line that already has one gets none, and a person's own #plan line (no #from/, no #go) is theirs to review.
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 6 (estimated: three tests, each one or two inbox_plan_items calls over a stub board)
+# shard-seconds: 13 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 

@@ -1186,11 +1186,11 @@ pub(crate) mod tests {
         );
         // The class columns are the classes the series name, nothing fixed: agents only here.
         assert!(
-            has(&out, "MACHINE CORES FREE AGENTS MEM FREE DISK FREE RUNAWAY"),
+            has(&out, "MACHINE CORES FREE RUNAWAY AGENTS MEM FREE DISK FREE"),
             "{out}"
         );
         assert!(
-            has(&out, "razer-laptop 16 1.4 0.5 no data no data -"),
+            has(&out, "razer-laptop 16 1.4 - 0.5 no data no data"),
             "{out}"
         );
         assert!(has(&out, "agents: run units 2 of 5"), "{out}");
@@ -1198,27 +1198,34 @@ pub(crate) mod tests {
             out.find("SPACE").unwrap() < out.find("MACHINES").unwrap(),
             "Space is above the machines table: {out}"
         );
-        // Eight classes: at 80 columns the machine, what is free, a runaway and memory stay, and
-        // other's share takes its own line rather than be clipped.
+        // Nine classes, so one folds into other. At 80 columns the machine, what is free, a runaway,
+        // memory, other and the busiest class stay, and other's share takes its own line.
         let class = |c: &str, v: &str| {
             (
                 json!({"__name__": "cc:host_class_cores", "host": "razer-laptop", "class": c}),
                 v.to_string(),
             )
         };
-        let more: Vec<(Value, String)> =
-            ["ci", "apps", "docker", "trader", "hand", "system", "user"]
-                .iter()
-                .map(|c| class(c, "0.1"))
-                .collect();
+        let names = [
+            "ci", "apps", "docker", "trader", "hand", "system", "user", "media",
+        ];
+        let more: Vec<(Value, String)> = names.iter().map(|c| class(c, "0.1")).collect();
         i.instant.get_mut("cc").unwrap().extend(series(
             more.iter().map(|(j, v)| (j.clone(), v.as_str())).collect(),
         ));
         let narrow = text(&i, 80);
         let head = narrow.lines().find(|l| l.starts_with("MACHINE ")).unwrap();
-        for c in ["FREE", "RUNAWAY", "MEM FREE", "AGENTS"] {
+        for c in ["FREE", "RUNAWAY", "MEM FREE", "OTHER", "AGENTS"] {
             assert!(head.contains(c), "{c}: {head}");
         }
+        let words: Vec<&str> = head.split_whitespace().collect();
+        let shown = names
+            .iter()
+            .filter(|c| words.contains(&c.to_uppercase().as_str()));
+        assert!(
+            shown.count() < names.len(),
+            "a class drops before other: {head}"
+        );
         assert!(has(&narrow, "other 0% of busy"), "{narrow}");
         let space = &narrow[narrow.find("SPACE").unwrap()..narrow.find("MACHINES").unwrap()];
         assert!(space.lines().all(|l| crate::fit::len(l) <= 80), "{space}");

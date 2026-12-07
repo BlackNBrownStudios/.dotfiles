@@ -339,7 +339,7 @@ fn home_draws_what_needs_you_and_green_collapses() {
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // Home draws the work site's cards only; Health is the Overview's (`cards::home`).
+    // Home draws the work site's cards only; Health is the Overview's (`cards::site`).
     assert!(!s.contains("HEALTH"), "{s}");
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");
@@ -465,8 +465,11 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "projects", "Intake moved to Flow");
-    assert!(strip(&mut a).contains("[Projects]"));
+    assert_eq!(
+        a.on.settings, "switches",
+        "Intake and Projects moved to Flow"
+    );
+    assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
     a.handle(key(KeyCode::Left));
     a.handle(key(KeyCode::Left));
     assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
