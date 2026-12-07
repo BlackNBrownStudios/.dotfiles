@@ -558,7 +558,7 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
 
 // hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
 // under tables.space.
-const SPACE_KEYS = ["machine", "cores", "free", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk", "runaway"];
+const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
   head: "cores 54 of 236 busy, mem 310 of 640G, disk 3.1 of 9.8T free, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
   other_line: "other 12% of busy", other_warn: true, notes: "agents: run units 6 of 16",
@@ -589,7 +589,7 @@ test("Space is one shared table, a row per machine, its class columns the served
   assert.match(h, /disk 3\.1 of 9\.8T free, 17 of 19 machines read, <span class="warn">other 12% of busy<\/span> <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
   // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
   const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(heads, ["machine", "cores", "free", "ci", "trader", "other", "mem free", "disk free", "runaway"]);
+  assert.deepEqual(heads, ["machine", "cores", "free", "runaway", "ci", "trader", "other", "mem free", "disk free"]);
   assert.match(h, /data-tsort="c2"[^>]*>trader</, "a class column sorts by its slot key");
   assert.match(h, /<option value="c2\|desc">sort: trader<\/option>/, "the phone's sort menu says the class");
   // A phone row: the machine leads with its biggest class under it, then free, mem and runaway.
@@ -600,7 +600,7 @@ test("Space is one shared table, a row per machine, its class columns the served
   // The runaway and the low memory are amber, as Rust's `hot` marks them; the rest plain.
   assert.match(h, /<td class=" warn">trader-bot 6\.5c<\/td>/);
   assert.match(h, /<td class="n warn">40\/64G<\/td>/);
-  assert.match(h, /<td class="">-<\/td><\/tr>/, "no runaway is a dash, not amber");
+  assert.match(h, /<td class="n">20\.1<\/td><td class="">-<\/td>/, "no runaway is a dash beside free, not amber");
   assert.match(h, /<td class="n" title="also holds docker">0\.4<\/td>/, "other's hover names what it folds in");
   assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: mac-mini \(no node inventory there\)<\/div>$/);
 });
