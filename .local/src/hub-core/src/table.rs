@@ -13,7 +13,7 @@
 //! that is not one of the table's columns is read as a bare word, so `http://x` still searches.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -152,6 +152,7 @@ impl<T: Row> Row for &T {
     const COLUMNS: &'static [&'static str] = T::COLUMNS;
     const STATES: &'static [&'static str] = T::STATES;
     const FACETS: &'static [&'static str] = T::FACETS;
+    const HIDE_EMPTY: bool = T::HIDE_EMPTY;
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
     const GLANCE: &'static [&'static str] = T::GLANCE;
@@ -413,6 +414,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
+        phone_table::<crate::proposals::StreamRow>(),
+        phone_table::<crate::boards::Ask>(),
         phone_table::<crate::queue::QueueRow<'static>>(),
         phone_table::<crate::queue::Candidate>(),
         phone_table::<crate::tasks::Row>(),
@@ -429,6 +432,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::fleet::runner::Watch>(),
         phone_table::<crate::fleet::who::Who>(),
         phone_table::<crate::fleet::AskVerdict>(),
+        phone_table::<crate::fleet::Verdict>(),
+        phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
         phone_table::<crate::stack::Skill>(),
@@ -535,9 +540,8 @@ pub fn page_of<T>(items: &mut Vec<T>, page: usize, per: usize) -> Option<Pager> 
     Some(Pager { page, pages, per })
 }
 
-/// A list that is not a shared table (Log's rundown cards, the dispatch judge's verdicts, Alerts'
-/// open fixes) cut to one page: the count before the cut and where the page sits, which is all
-/// the web's pager reads (static/table.js `tblPager`).
+/// A list that is not a shared table (Log's rundown cards, Alerts' open fixes) cut to one page: the
+/// count before the cut and where the page sits, which is all the web's pager reads (static/table.js `tblPager`).
 #[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Paged {
     pub shown: usize,
@@ -579,7 +583,7 @@ pub fn links<R: Row>(rows: &[&R]) -> Vec<BTreeMap<&'static str, String>> {
     }
 }
 
-/// One table's view keys as a request names them (`q`, `s`, `sort`, `dir`), for a function that
+/// One table's view keys as a request names them (`q`, `s`, `sort`, `dir`, `pg`), for a function that
 /// builds a board holding a second table, which a surface reads under its own prefixed keys.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keys<'a> {
@@ -587,9 +591,28 @@ pub struct Keys<'a> {
     pub s: &'a str,
     pub sort: &'a str,
     pub dir: &'a str,
+    pub pg: &'a str,
 }
 
-impl Keys<'_> {
+impl<'a> Keys<'a> {
+    /// The keys of the table a page keeps under `pre` in its URL (table.js `pre`: `i` reads `iq`,
+    /// `is`, `isort`, `idir` and `ipg`), from the request's query; an absent key is blank.
+    pub fn of(query: &'a HashMap<String, String>, pre: &str) -> Keys<'a> {
+        let k = |n: &str| query.get(&format!("{pre}{n}")).map_or("", String::as_str);
+        Keys {
+            q: k("q"),
+            s: k("s"),
+            sort: k("sort"),
+            dir: k("dir"),
+            pg: k("pg"),
+        }
+    }
+
+    /// The page these keys ask for; blank or unreadable is the first.
+    pub fn page(&self) -> usize {
+        self.pg.parse().unwrap_or(1)
+    }
+
     /// The view of an `R` table these keys ask for ([`View::new`]).
     pub fn view<R: Row>(&self) -> View {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
@@ -884,6 +907,30 @@ mod tests {
         fn in_state(&self, s: &str) -> bool {
             (s == "live") == self.live
         }
+    }
+
+    #[test]
+    fn keys_read_one_tables_prefix_and_a_blank_page_is_the_first() {
+        let q: HashMap<String, String> = [
+            ("iq", "a:b"),
+            ("isort", "since"),
+            ("ipg", "3"),
+            ("q", "other"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let k = Keys::of(&q, "i");
+        assert_eq!(
+            (k.q, k.s, k.sort, k.dir, k.page()),
+            ("a:b", "", "since", "", 3)
+        );
+        assert_eq!(
+            Keys::of(&q, "").q,
+            "other",
+            "no prefix reads the plain keys"
+        );
+        assert_eq!(Keys::of(&q, "x").page(), 1);
     }
 
     #[test]

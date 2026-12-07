@@ -413,6 +413,11 @@ fn eval(e: &Eval, p: Palette, w: usize) -> Vec<Line<'static>> {
     .collect()
 }
 
+/// A tile label of `vocab::TILES` in lower case, as the web's tile says it, inline in a head line.
+fn word(key: &str) -> String {
+    hub_core::vocab::tile(key).to_lowercase()
+}
+
 fn dispatch_head(d: &Dispatch, p: Palette, w: usize) -> Line<'static> {
     let floor = if d.partial { "+" } else { "" };
     let mut kinds: Vec<&String> = d.counts_7d.keys().chain(d.counts_24h.keys()).collect();
@@ -429,7 +434,11 @@ fn dispatch_head(d: &Dispatch, p: Palette, w: usize) -> Line<'static> {
         })
         .collect();
     for verb in ["started", "reaped"] {
-        counts.push(format!("{verb} {}", d.log_24h.get(verb).unwrap_or(&0)));
+        counts.push(format!(
+            "{} {}",
+            word(verb),
+            d.log_24h.get(verb).unwrap_or(&0)
+        ));
     }
     clip_line(
         heading("DISPATCH JUDGE", format!("  24h: {}", counts.join("  ")), p),
@@ -502,8 +511,17 @@ fn judge_head(j: &Judge, p: Palette, w: usize) -> Line<'static> {
         heading(
             "ANSWER JUDGE",
             format!(
-                "  prompt {prompt}  agree {}{share}  disagree {}  deferred {}  pending {}  unscored {}",
-                j.agree, j.disagree, j.deferred, j.pending, j.unscored
+                "  prompt {prompt}  {} {}{share}  {} {}  {} {}  {} {}  {} {}",
+                word("agree"),
+                j.agree,
+                word("disagree"),
+                j.disagree,
+                word("deferred"),
+                j.deferred,
+                word("pending"),
+                j.pending,
+                word("unscored"),
+                j.unscored
             ),
             p,
         ),

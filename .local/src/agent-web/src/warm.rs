@@ -74,6 +74,7 @@ pub(crate) async fn rest(s: Shared) {
         "intake",
         s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT)
     );
+    step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
     step!(s, "epics", epics::chains());
     step!(s, "ranked", outcomes::kept());

@@ -14,8 +14,9 @@
 // (/api/queue/candidates, hub-core over fleet-dispatch's snapshot, `as of` its time) under their
 // own view keys (cq, cs, csort, cdir, cpg), each with the board verbs flow.json's backlog names
 // (Start, Sooner, Later, Priority, Drop). Its rows are read only while that panel is picked
-// (dashboards rule 10). The inbox's panel is the waiting lines with their triage (triage.js), and the
-// intake link's is its gates and hours (flow-intake.js), each read the same way.
+// (dashboards rule 10). The inbox's panel is the waiting lines with their triage (triage.js), the
+// intake link's is its gates and hours (flow-intake.js), and the dispatch link's its controls
+// (flow-dispatch.js), each read the same way.
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.
@@ -59,7 +60,7 @@ const qst = tblTab({
 // The tab's sections (hub_core::layout, assets.rs `the_flow_page_is_one_table_under_the_rail`):
 // a link to one (`#flow/state?s=running`, `#flow/candidates`, `#flow/inbox`) scrolls there, never
 // names an item.
-const Q_SECS = ["flow", "state", "inbox", "candidates", "gates"];
+const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "controls"];
 // The states the one table lists, by their chip; an old `s=stuck` is running with its filter on,
 // and waiting is running's part (`only=waiting`).
 const Q_PICKS = ["ready", "running", "on a PR", "done"];
@@ -134,7 +135,7 @@ const refreshQueue = coalesce(async () => {
     // A section's link scrolls to it; Candidates' picks the backlog and Inbox's the inbox, whose
     // panels they are (an old link layout::MOVED sends here names the section itself).
     if (st.tab === "flow" && Q_SECS.includes(st.arg.toLowerCase())) { st.section = st.arg.toLowerCase(); st.arg = ""; }
-    const panel = st.tab === "flow" && { candidates: "backlog", inbox: "inbox", gates: "intake" }[st.section];
+    const panel = st.tab === "flow" && { candidates: "backlog", inbox: "inbox", gates: "intake", controls: "dispatch" }[st.section];
     if (panel) { qfl.node = panel; st.section = "state"; }
     // A link to an item (`#flow/<slug>`) asks for the page that holds it (`sel`), a finished one too.
     if (st.tab === "flow" && st.arg) p.set("sel", st.arg);
@@ -443,42 +444,43 @@ function renderQueue() {
 }
 
 // The rail under the page head, always open (dashboards rule 5: worst first): the one worst thing
-// on it in its tone (hub-core `Rail::head`), the rail, then the picked entry's panel head: its
+// on it in its tone (hub-core `Rail::head`), the rail, then the picked entry's panel card: its
 // label and count, its lines (flow.js `railPanel`), and its own controls. The table or the
 // Candidates follow it (`qPanelBody`).
 function qFlow() {
-  const r = qfl.data?.line, h = r?.head;
+  const r = qfl.data?.line;
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
-  return `<div>${h ? `<div class="cline ${toneClass(h.tone)}">${esc(h.text)}</div>` : ""}${rail}</div>` + qPanelHead();
+  return `<div>${railHeadLine(r)}${rail}</div>` + qPanelHead();
 }
 
 function qPanelHead() {
   const p = qPick();
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
-  return `<div id="sec-state" class="spanel">${secHead("", e.label, e.count ?? "-", railTone(e), "h3")}${railPanel(e, isLink)}` +
-    (chip && chip !== "ready" ? qOnlyChips() : "") +
-    (e.key === "dispatch" ? `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>` : "") + `</div>`;
+  const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
+  return railPanel(e, isLink, qst.open, acts) + (chip && chip !== "ready" ? qOnlyChips() : "");
 }
 
 // Running and on a PR filter to their stuck rows, and running to its waiting part:
 // `[all N] [stuck M] [waiting K]`, the pick (`only`) in the URL.
 function qOnlyChips() {
-  const tile = (v, label, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
-    `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
-  return `<div class="kb-tiles stiles kb-scroll">${tile("", "all", qst.all)}${tile("stuck", "stuck", qst.stuck)}` +
-    `${qst.waiting === null ? "" : tile("waiting", "waiting", qst.waiting)}</div>`;
+  // `v` is the pick, "" for all; its label is TILE_WORD's.
+  const pick = (v, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
+    `<span class="tl">${TILE_WORD[v || "all"]}</span><span class="tv">${n}</span></button>`;
+  return `<div class="kb-tiles stiles kb-scroll">${pick("", qst.all)}${pick("stuck", qst.stuck)}` +
+    `${qst.waiting === null ? "" : pick("waiting", qst.waiting)}</div>`;
 }
 
 // Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the
 // Candidates for the backlog, the waiting lines for the inbox, the gates and hours for the intake
-// link, a finished item a link opened, else nothing.
+// link, the controls for the dispatch link, a finished item a link opened, else nothing.
 function qPanelBody(h) {
   const e = qPick()?.[0];
   if (qChipOf(e)) return qOpened() + h;
   if (e?.key === "backlog") return qOpened() + `<div id="qc-fold">${qCandFold()}</div>`;
   if (e?.key === "inbox") return qOpened() + TRIAGE.html();
   if (e?.key === "intake") return qOpened() + INTAKE.html();
+  if (e?.key === "dispatch") return qOpened() + DISPATCH.html();
   return qOpened();
 }
 
@@ -486,6 +488,7 @@ function qPanelBody(h) {
 const qInboxShown = () => st.tab === "flow" && qPick()?.[0]?.key === "inbox";
 const qInboxRead = () => TRIAGE.show();
 const qIntakeShown = () => st.tab === "flow" && qPick()?.[0]?.key === "intake";
+const qDispatchShown = () => st.tab === "flow" && qPick()?.[0]?.key === "dispatch";
 
 // The board verbs on a candidate row, as flow.json's backlog `actions` name them: Start queues it,
 // Sooner and Later are the board's promote and demote (one release), Priority re-ranks it, and
@@ -612,7 +615,7 @@ function qRailPick(key) {
   qfl.node = chip ? null : key;
   // The candidates are read only while their panel is picked: another pick drops them.
   if (!qCandShown()) qcd.data = null;
-  if (!chip) { qst.render(); qCandRead(); if (key === "inbox") qInboxRead(); if (key === "intake") INTAKE.show(); return; }
+  if (!chip) { qst.render(); qCandRead(); if (key === "inbox") qInboxRead(); if (key === "intake") INTAKE.show(); if (key === "dispatch") DISPATCH.show(); return; }
   setQuery(tblSet(st.views.flow, { s: chip, only: "" }));
   qst.render();
   refreshQueue();
@@ -676,7 +679,7 @@ TABS.flow = {
     // A link that names a state (`#flow/state?s=running`) picks it over the last panel picked.
     if (qUrlState()) qfl.node = null;
     renderQueue();
-    refreshQueue().then(() => { qCandRead(); if (qInboxShown()) qInboxRead(); if (qIntakeShown()) INTAKE.show(); });
+    refreshQueue().then(() => { qCandRead(); if (qInboxShown()) qInboxRead(); if (qIntakeShown()) INTAKE.show(); if (qDispatchShown()) DISPATCH.show(); });
     pollFlow();
     if (!qst.projects.length) {
       try { qst.projects = await api("/api/queue/projects"); qst.projectsErr = null; } catch (e) { qst.projectsErr = e.message; }
@@ -690,6 +693,7 @@ TABS.flow = {
     if ((ev.kind === "candidates" || ev.kind === "resync") && qCandShown()) qcd.refresh();
     if (qInboxShown()) TRIAGE.onEvent(ev);
     if (qIntakeShown()) INTAKE.onEvent(ev);
+    if (qDispatchShown()) DISPATCH.onEvent(ev);
   },
 };
 // The nav badge needs one read on any tab. It waits for app.js's route (whose listener runs first:
