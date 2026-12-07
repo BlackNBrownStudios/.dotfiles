@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::broadcast::{self, error::TryRecvError};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 
 /// A refresh that takes longer than this writes a journal line: the request no longer waits on
@@ -60,16 +60,6 @@ struct Kept<T, K> {
     settled: bool,
 }
 
-impl<T, K> Kept<T, K> {
-    /// Settled, read since the last event and write, and younger than `ttl_secs`.
-    fn fresh(&self, as_of: u64, cleared: u64, ttl_secs: u64) -> bool {
-        self.settled
-            && self.as_of == as_of
-            && self.cleared == cleared
-            && self.at.elapsed() < Duration::from_secs(ttl_secs)
-    }
-}
-
 /// What a background refresh needs after the request that started it has gone: the kept read
 /// and the two flags no writer or reader waits on a lock for.
 struct Inner<T, K> {
@@ -79,6 +69,8 @@ struct Inner<T, K> {
     cleared: AtomicU64,
     /// One refresh at a time; a guard resets it, so a refresh that panics does not wedge it.
     refreshing: AtomicBool,
+    /// Signalled by `clear`, so a refresh waiting out the floor reads a write at once.
+    wake: Notify,
 }
 
 /// The last read, kept for `TTL_SECS` and for the key it was read for (`()` when a module has
@@ -88,6 +80,8 @@ pub struct ReadCache<T, const TTL_SECS: u64, K = ()> {
     name: &'static str,
     /// Bumped by `outdate`, outside the lock, so the watcher never waits on a read.
     outdated: AtomicU64,
+    /// How young a kept read stays fresh through an event (`at_most_every`); zero by default.
+    floor: Duration,
     inner: OnceLock<Arc<Inner<T, K>>>,
 }
 
@@ -96,8 +90,18 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
         Self {
             name,
             outdated: AtomicU64::new(0),
+            floor: Duration::ZERO,
             inner: OnceLock::new(),
         }
+    }
+
+    /// An event outdates a kept read only once it is `floor` old: a read that costs more than the
+    /// events' pace runs at most once a `floor`. A request that sees an event inside it answers the
+    /// kept read and schedules one refresh for when the floor ends, announced as `ready` like any
+    /// other. A clear still waits for a fresh read.
+    pub const fn at_most_every(mut self, floor: Duration) -> Self {
+        self.floor = floor;
+        self
     }
 
     fn inner(&self) -> Arc<Inner<T, K>> {
@@ -107,6 +111,7 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
                     kept: Mutex::new(None),
                     cleared: AtomicU64::new(0),
                     refreshing: AtomicBool::new(false),
+                    wake: Notify::new(),
                 })
             })
             .clone()
@@ -120,7 +125,9 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
     /// A write this server made: the kept read is stale, answered at once and refreshed behind
     /// by the next request. It takes no lock: a read in flight lands stale and refreshes again.
     pub fn clear(&self) {
-        self.inner().cleared.fetch_add(1, Ordering::SeqCst);
+        let inner = self.inner();
+        inner.cleared.fetch_add(1, Ordering::SeqCst);
+        inner.wake.notify_waiters();
     }
 }
 
@@ -151,23 +158,28 @@ where
         let mut kept = inner.kept.lock().await;
         let now_as_of = self.outdated.load(Ordering::SeqCst);
         let now_cleared = inner.cleared.load(Ordering::SeqCst);
+        let ttl = Duration::from_secs(TTL_SECS);
         // A write since the kept read (`clear`) makes it stale too, so a reader never waits on one.
         if let Some(k) = kept.as_ref().filter(|k| k.key == key) {
             let value = k.value.clone();
-            if !k.fresh(now_as_of, now_cleared, TTL_SECS)
-                && !inner.refreshing.swap(true, Ordering::SeqCst)
-            {
-                drop(kept);
-                let i = inner.clone();
-                tokio::spawn(refresh(
-                    i,
-                    self.name,
-                    key,
-                    now_as_of,
-                    now_cleared,
-                    read,
-                    keep,
-                ));
+            let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
+            // An event inside the floor is refreshed once the floor ends, so its `ready` still
+            // follows and the open page shows it with no further event to prompt it.
+            let settled = k.settled && k.cleared == now_cleared;
+            let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
+                (!no_event).then(|| self.floor.saturating_sub(age))
+            } else {
+                Some(Duration::ZERO)
+            };
+            if let Some(wait) = wait {
+                if !inner.refreshing.swap(true, Ordering::SeqCst) {
+                    drop(kept);
+                    let (i, name) = (inner.clone(), self.name);
+                    tokio::spawn(async move {
+                        let cleared = after_floor(&i, wait, now_cleared).await;
+                        refresh(i, name, key, now_as_of, cleared, read, keep).await;
+                    });
+                }
             }
             return Ok(value);
         }
@@ -185,6 +197,30 @@ where
         });
         Ok(value)
     }
+}
+
+/// Whether a kept read answers without a refresh behind it: settled, inside its TTL, and either
+/// no event since it was read or younger than the cache's floor.
+fn is_fresh(settled: bool, no_event: bool, age: Duration, ttl: Duration, floor: Duration) -> bool {
+    settled && age < ttl && (no_event || age < floor)
+}
+
+/// Waits out the floor, or until a write, which is refreshed at once. Returns the clear count
+/// the refresh reads at.
+async fn after_floor<T, K>(inner: &Inner<T, K>, wait: Duration, cleared: u64) -> u64 {
+    if wait.is_zero() {
+        return cleared;
+    }
+    let woke = inner.wake.notified();
+    tokio::pin!(woke);
+    woke.as_mut().enable();
+    if inner.cleared.load(Ordering::SeqCst) == cleared {
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = woke => {}
+        }
+    }
+    inner.cleared.load(Ordering::SeqCst)
 }
 
 /// Resets `refreshing` however the refresh ends, a panic included.
@@ -325,6 +361,12 @@ where
     /// A write this server made: stale before its event arrives (`ReadCache::clear`).
     pub fn clear(&self) {
         self.last.clear();
+    }
+
+    /// As [`ReadCache::at_most_every`].
+    pub fn at_most_every(mut self, floor: Duration) -> Self {
+        self.last = self.last.at_most_every(floor);
+        self
     }
 }
 
@@ -749,6 +791,105 @@ mod tests {
         );
         landed(&mut rx, "event-test").await;
         assert_eq!(*c.get((), || 6).await.unwrap(), 5, "refreshed behind");
+    }
+
+    #[test]
+    fn an_event_inside_the_floor_keeps_the_read_and_one_past_it_does_not() {
+        let (s, ttl, floor) = (
+            Duration::from_secs,
+            Duration::from_secs(120),
+            Duration::from_secs(60),
+        );
+        assert!(
+            is_fresh(true, false, s(59), ttl, floor),
+            "an event inside the floor"
+        );
+        assert!(
+            !is_fresh(true, false, s(60), ttl, floor),
+            "the same event past it"
+        );
+        assert!(
+            !is_fresh(true, false, s(0), ttl, Duration::ZERO),
+            "no floor: stale at once"
+        );
+        assert!(
+            is_fresh(true, true, s(119), ttl, floor),
+            "no event: the TTL alone"
+        );
+        assert!(
+            !is_fresh(true, true, s(120), ttl, floor),
+            "past the TTL whatever the floor"
+        );
+        assert!(
+            !is_fresh(false, true, s(1), ttl, floor),
+            "an unsettled read is read again"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_event_cache_with_a_floor_answers_the_kept_read_through_an_event_and_a_clear_refreshes_now(
+    ) {
+        let mut rx = announced();
+        let (tx, _) = broadcast::channel(8);
+        let c: EventCache<u32, 60> = EventCache::new(tx.subscribe(), &["queue"], "floor-test")
+            .at_most_every(Duration::from_secs(3600));
+        assert_eq!(*c.get((), || 1).await.unwrap(), 1);
+        tx.send(r#"{"kind":"queue"}"#.into()).unwrap();
+        assert_eq!(*c.get((), || 2).await.unwrap(), 1);
+        settle().await;
+        assert_eq!(
+            *c.get((), || 3).await.unwrap(),
+            1,
+            "no refresh ran behind it"
+        );
+        c.clear();
+        assert_eq!(
+            *c.get((), || 4).await.unwrap(),
+            1,
+            "a clear: the kept read at once"
+        );
+        // The refresh the event deferred to the floor's end runs now, with that request's read.
+        landed(&mut rx, "floor-test").await;
+        assert_eq!(
+            *c.get((), || 5).await.unwrap(),
+            2,
+            "refreshed behind, not held to the floor"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_event_inside_the_floor_is_refreshed_once_the_floor_ends_and_announced() {
+        let mut rx = announced();
+        let c: ReadCache<u32, 120> =
+            ReadCache::new("floor-defer-test").at_most_every(Duration::from_secs(60));
+        let reads = counter();
+        assert_eq!(*c.get((), count(&reads, 1)).await.unwrap(), 1);
+        tokio::time::advance(Duration::from_secs(10)).await;
+        c.outdate();
+        assert_eq!(
+            *c.get((), count(&reads, 2)).await.unwrap(),
+            1,
+            "inside the floor: the kept read"
+        );
+        assert_eq!(
+            *c.get((), count(&reads, 3)).await.unwrap(),
+            1,
+            "one deferred refresh, not one per request"
+        );
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "nothing read before the floor ends"
+        );
+        tokio::time::advance(Duration::from_secs(50)).await;
+        landed(&mut rx, "floor-defer-test").await;
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "read once the floor ended");
+        assert_eq!(
+            *c.get((), count(&reads, 9)).await.unwrap(),
+            2,
+            "the deferred refresh landed and is fresh"
+        );
     }
 
     #[tokio::test]

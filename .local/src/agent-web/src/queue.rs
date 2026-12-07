@@ -600,8 +600,7 @@ pub async fn bump(
 /// and the drafts of the Projects tab's cached cards. A failed card read hides no draft rather
 /// than every project; the Projects tab shows that error.
 pub async fn projects() -> Json<Vec<String>> {
-    let cards = crate::projects::GATHERED.get((), crate::cache::off(hub_core::projects::gather));
-    let drafts = (cards.await).map_or_else(
+    let drafts = crate::projects::kept().await.map_or_else(
         |_| Vec::new(),
         |p| hub_core::projects::draft_names(&p.cards),
     );
