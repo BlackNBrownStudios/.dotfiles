@@ -449,7 +449,7 @@ cmd_run() {
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0
     fi
-    PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
+    full_skip "$queued" "$gap"; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
   # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
   # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
