@@ -132,7 +132,7 @@ main_state() {
     'map(select(.workflowName // "" | test($partial) | not))
      | '"$MAIN_LIVE"' | . as $runs | '"$MAIN_STREAKS"' | .red as $red
      | [$runs[] | select(.workflowPath == $red.workflowPath and (.createdAt // "") > ($red.createdAt // "~"))] as $after
-     | (if any($after[]; .status == "completed" and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
+     | (if any($after[]; .status == "completed" and (.setupOnly | not) and (.conclusion // "" | test("^(failure|timed_out|startup_failure)$"))) then null
         else [$after[] | select(.status != "completed") | .createdAt // empty | fromdateiso8601] | max end) as $open
      | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
@@ -148,7 +148,7 @@ main_state() {
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
 main_health() {
-  local dir="$1" url key blame base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
+  local dir="$1" url key blame base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0 repo
   url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
   key="$CACHE/main_$(repo_slug "$dir")"
   blame="$CACHE/blame_$(repo_slug "$dir")"
@@ -163,6 +163,8 @@ main_health() {
       printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)" > "$key"
       cut -f1-3 "$key"; return
     fi
+    # A run red only in setup decides nothing (main_setup_only, ar-8046).
+    [ "$rc" -ne 0 ] || ! repo="$(ledger_repo "$dir")" || runs="$(main_setup_only "$repo" <<<"$runs")"
     if [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then
       printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$key"
       cut -f1-3 "$key"; return

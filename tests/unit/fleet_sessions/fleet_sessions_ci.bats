@@ -52,6 +52,47 @@ load 'common'
   assert_output ''
 }
 
+@test "main_setup_only: a main run red only in setup decides nothing, and a test red beside it still does (ar-8046)" {
+  local runs out shard ok gate
+  runs="$(jq -c 'to_entries | map(.value + {id: (.key + 1)})' <<<"[$(r Tests success g1 1),$(r Tests failure r1 2)]")"
+  # 2026-11-30, run 46504212196: one shard's checkout fetch failed (GnuTLS), the others passed, the gate rolled it up
+  shard="$(rec_job 'fast tier (unit 17/24)' failure 2 3 'Run actions/checkout@v4')"
+  ok="$(rec_job 'fast tier (unit 1/24)' success 2 9)"
+  gate="$(rec_job gate failure 10 11 'Every gating job passed')"
+  job_record 2 "$shard" "$ok" "$gate"
+  out="$(main_setup_only o/r <<<"$runs")"
+  [ "$(jq -c 'map(.setupOnly // false)' <<<"$out")" = '[false,true]' ]
+  run main_state <<<"$out"
+  assert_output ''
+  # the jobs are read once, from the oldest red after the workflow's last green
+  grep -qx 'jobs o/r --since 2026-10-25T10:02:00Z' "$LEDGER_DIR/calls"
+  # run 46507473803: a container hook failed Initialize containers, and the always() Upload JUnit after it
+  job_record 2 "$(JOB_AFTER='Upload JUnit' rec_job 'fast tier (unit 3/24)' failure 2 3 'Initialize containers')" "$ok" "$gate"
+  run main_state < <(main_setup_only o/r <<<"$runs")
+  assert_output ''
+  # NEGATIVE CONTROL: a test shard red beside the checkout is a real red
+  job_record 2 "$shard" "$ok" "$(rec_job 'fast tier (unit 4/24)' failure 2 8 'Fast tier shard')" "$gate"
+  run main_state < <(main_setup_only o/r <<<"$runs")
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
+  # a failed job that started before a passing one ended is no rollup, whatever its step
+  job_record 2 "$shard" "$ok" "$(rec_job 'fast tier (unit 5/24)' failure 4 5 'Run tests')"
+  run main_state < <(main_setup_only o/r <<<"$runs")
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
+  # a failed job with no steps in the record ran for all the record says: a real red
+  job_record 2 '{"name":"lint","conclusion":"failure","started_at":"2026-10-25T10:02:00Z","completed_at":"2026-10-25T10:08:00Z","steps":[]}' "$gate"
+  run main_state < <(main_setup_only o/r <<<"$runs")
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
+  # no job record yet (the archive is a pass behind) or a jobs read that fails: the red stands
+  rm "$LEDGER_DIR/jobs.json"
+  run main_state < <(main_setup_only o/r <<<"$runs")
+  assert_output "$(printf 'Tests\tr1\tg1\t-')"
+  # a green main reads no jobs at all
+  : > "$LEDGER_DIR/calls"
+  run main_setup_only o/r <<<"$(jq -c 'map(.conclusion = "success")' <<<"$runs")"
+  assert_success
+  [ ! -s "$LEDGER_DIR/calls" ]
+}
+
 @test "main_state names the start of a later run still open after a one-run red, and nothing after a second red (ar-7198)" {
   # o <name> <status> <sha> <minute> [path]: a run the ledger still holds open
   o() { printf '{"workflowName":"%s","workflowPath":"%s","status":"%s","conclusion":null,"headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-$1.yml}" "$2" "$3" "$4"; }
@@ -168,6 +209,39 @@ load 'common'
   assert_output 'STALLED PR #9 failed validation (validate-s-abc): fix its findings (agent-queue show s) and push'
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s' "validate-s-abc, a second agent's review"
   assert_output "WORKING PR #9 waiting on validate-s-abc, a second agent's review"
+}
+
+@test "end to end: a main run red only in a checkout fetch raises no NIGHTLY row and no stall on the merging session (ar-8046)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  green="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m 'feat: x (#875)'
+  red="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null
+  git -C "$SANDBOX/wt" fetch -q origin
+  git -C "$SANDBOX/wt" checkout -q -b feat/x "$red"
+  phases_plan '- [ ] Phase 1: fix main'
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  ledger main "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2)]"
+  # run 2 (ledger ids count from 1): a shard's checkout fetch failed, the gate rolled it up
+  job_record 2 "$(rec_job 'fast tier (unit 17/24)' failure 2 3 'Run actions/checkout@v4')" \
+    "$(rec_job 'fast tier (unit 1/24)' success 2 9)" "$(rec_job gate failure 10 11 'Every gating job passed')"
+  gh_script 'exit 1'; printf 'feat/x\t875\tMERGED\tPASS\t%s\n' "$red" > "$LEDGER_DIR/prs.tsv"
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/fleet-assess"
+
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ -z "$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")" ]
+  refute_output --partial 'nightly red after PR'
+  # NEGATIVE CONTROL: the same merge with a test shard red reads the nightly red and stalls its session
+  job_record 2 "$(rec_job 'fast tier (unit 17/24)' failure 2 3 'Run actions/checkout@v4')" \
+    "$(rec_job 'fast tier (unit 2/24)' failure 2 8 'Fast tier shard')" "$(rec_job gate failure 10 11 'Every gating job passed')"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r 'select(.bucket == "NIGHTLY") | .fact' <<<"$output")" = "NIGHTLY origin red: Tests @${red:0:8} (#875)" ]
+  [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = "nightly red after PR #875: Tests @${red:0:8} (#875)" ]
 }
 
 @test "end to end: a nightly red after a merge names the merging session as owner" {
