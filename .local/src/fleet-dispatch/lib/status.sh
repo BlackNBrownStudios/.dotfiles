@@ -505,7 +505,8 @@ def skip_move($s):
     elif ($plan_rules | index($s.rule)) != null then shape($s.why)
     elif ($human_rules | index($s.rule)) != null then
       (if $s.cap != "" then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap) else shape("\($s.why), and it names no person") end)
-    else st("skipped"; "none"; false; "\($s.why): a rule no route maps") end;
+    else st("skipped"; "none"; false; "\($s.why): a rule no route maps") end
+  | . + {judge_rule: $s.rule, judge_call: $s.judge_call};
 def row_state:
   . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
   | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
@@ -581,8 +582,8 @@ def row_state:
     elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
     elif $v.failed == true then human(false; "\($v.why), and no ask puts it to the human")
     elif $sm != null then $sm
-    elif $skip != null and bench_keyed then st("skipped"; "fleet-triage triage, its route"; true; $skip.why)
-    elif $skip != null then st("skipped"; "none"; false; "\($skip.why), and no route moves an epic")
+    elif $skip != null and bench_keyed then st("skipped"; "fleet-triage triage, its route"; true; $skip.why) + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
+    elif $skip != null then st("skipped"; "none"; false; "\($skip.why), and no route moves an epic") + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
     elif ($r.held_area // "") != "" then
       st("waits"; "the queue item on its area"; true; "an active queue item holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
     else st("ready"; "dispatch"; true; "") end
@@ -591,7 +592,8 @@ def row_state:
     elif .move == null then . + {move: "link", item: $item}
     elif .move | IN("shape", "sheet") | not then .
     else st("story"; "its queue item, by a link"; false; "the story row of open item \($item), which has no row") + {move: "link", item: $item} end
-  | {project: $row.project, key: $id, profile: ($row.profile // "")} + .;
+  | {project: $row.project, key: $id, profile: ($row.profile // ""),
+     text: ($row.text // $row.raw // "" | sub("^- \\[.\\] "; "") | sub("\\s*<!--.*$"; ""))} + .;
 def chain:
   (reduce .[] as $x ({}; .[$x.key] = $x)) as $by
   | def deps: [.after[]? | select($by[.] != null)];
@@ -665,8 +667,8 @@ cmd_row_state() {
 }
 
 # row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
-# $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows). rc 1, said, when the report
-# is unreadable; the records stay as they were.
+# $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows), and a skipped event for each
+# row whose gate the two records differ on (row_skips). rc 1, said, when the report is unreadable; the records stay as they were.
 row_state_write() {
   local out rc=0
   out=$(cmd_row_state --dry-run --json) || rc=$?
@@ -674,7 +676,26 @@ row_state_write() {
   mkdir -p "${ROW_STATE%/*}"
   [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
   printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
+  row_skips "$ROW_STATE_PREV" "$ROW_STATE"
   unowned_record "$out" "$rc"
+}
+
+# ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
+# (ready, started, a story row). A judge skip is the judge's whatever state its rule moved the row to.
+ROW_GATE_JQ='def skip_gate: if (.judge_rule // null) != null then "judge"
+  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off",
+        "none": "unlisted", "skipped": "judge"}[.state] end;'
+
+# row_skips <record before> <record now> -- a skipped event for each row of the record now with a gate whose gate or
+# judge rule differs from the record before's (or which that record lacks): the row_state record is the state, so a row
+# held pass after pass writes one event. A judge skip links its verdict by judge_call, never its reason.
+row_skips() {
+  local p k t g c
+  jq -r --slurpfile was <(cat "$1" 2>/dev/null || echo '{}') "$ROW_GATE_JQ"'
+    ([$was[0].rows[]? | {key: "\(.project)\t\(.key)", value: [skip_gate, .judge_rule]}] | from_entries) as $w
+    | .rows[]? | select(skip_gate != null and $w["\(.project)\t\(.key)"] != [skip_gate, .judge_rule])
+    | [.project, .key, (.text // ""), skip_gate, (.judge_call // "")] | join("\u001f")' "$2" 2>/dev/null |
+    while IFS=$'\x1f' read -r p k t g c; do skip_event "$p" "${t:-$k}" --id "$k" "$g" "$c"; done
 }
 
 # unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
@@ -728,7 +749,7 @@ row_state_facts() {
               {key: $k, value: {line: (.line // ""), dsig: (.dsig // "*"), skip: true, rule: (.rule // "skip"),
                 cap: (if .agent_only == true then "" else (.capability // "") end),
                 fits: ((.size | IN("S", "M")) and .clear == true and .agent_only == true and ((.area // "") != "")),
-                reason: (.reason // ""), why: "judge: \(.rule // "skip"): \(.reason // "no reason")"}}
+                reason: (.reason // ""), why: "judge: \(.rule // "skip"): \(.reason // "no reason")", judge_call: (.judge_call // "")}}
             else empty end]
       | from_entries' "$VERDICTS" > "$1/judged.json" ||
     { echo "unreadable: the verdict cache $VERDICTS did not parse"; return 2; }

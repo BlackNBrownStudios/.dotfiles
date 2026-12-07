@@ -433,6 +433,8 @@ cmd_run() {
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0
     fi
+    [ -n "$queued" ] || queued=${NEXT_QUEUED-$(next_items --points)}
+    [ -z "$queued" ] || item_skip "$(head -n 1 <<<"$queued")" "$([ "$gap" -gt 0 ] && echo units || echo pace)"
     PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
   # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are

@@ -72,6 +72,7 @@ run_queue() {
     [ "$frc" = "$FLOOR_SHUT" ] || return "$frc"
     [ "${STARTED:-0}" -eq "$before" ] || return 0
     settle BLOCKED "$why, queue item $(jq -r .slug <<<"$head") waits"
+    item_skip "$head" "$(gate_id "$why")"
     [ "$DRY" = 1 ] || return 0
   fi
   start_items "$(pass_order "$items")" "$2"
@@ -158,6 +159,7 @@ start_items() {
   [ -z "$why" ] || return 0
   local limit="the $TARGET_WHEN pace target $TARGET"; [ "$PER_PASS" -gt 0 ] && [ "${PASS_AT_CAP:-0}" = 1 ] && limit=DISPATCH_PER_PASS
   settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"
+  item_skip "$(head -n 1 <<<"$items")" "$([ "$limit" = DISPATCH_PER_PASS ] && echo pass-cap || echo pace)"
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
   return 0
 }
@@ -331,6 +333,7 @@ pick_item() {
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
     held+=("$(jq -r .slug <<<"$it") ($why)")
+    item_skip "$it" "$kind"
     causes+="$kind"$'\t'"${cause//[$'\t\n']/ }"$'\t'"$(jq -r '.project // ""' <<<"$it")"$'\n'; [ "$cause" = 'run units' ] || PICK_FULL=0   # units alone held them all, or not
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
@@ -532,7 +535,7 @@ start_item() {
   # A trainee floor start spends no account: an account it cannot read holds it only when claude-acct
   # gave no answer at all, as then no source's room can be read either.
   if [ "$ACCT_RC" = 2 ] && { [ "${TRAINEE_PASS:-0}" = 0 ] || [ -z "$ACCT_ROWS" ]; }; then
-    settle BLOCKED "queue item $slug waits: account usage unreadable ($ACCT_WHY)"; return 3
+    settle BLOCKED "queue item $slug waits: account usage unreadable ($ACCT_WHY)"; item_skip "$it" usage; return 3
   fi
   # Today's verdict for an item no source could take skips it without asking model-lane again; a
   # start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
@@ -546,6 +549,7 @@ start_item() {
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
     NO_ROUTE+=("$slug ($ROUTE_WHY)"); [ "$ACCT_RC" = 0 ] || NO_ROOM=$ACCT_WHY
+    item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"
     return 5
   fi
   harness=$ROUTE_HARNESS
