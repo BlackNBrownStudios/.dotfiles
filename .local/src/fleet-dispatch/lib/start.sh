@@ -386,6 +386,7 @@ start_fresh() {
   replay_record "$harness" "$item" "$server" "$session" "$host"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
   dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
+  item_skip_clear "$item"
   exec 7>&-
   [ -z "$host" ] || worker_store_pull "$host" "$item"
   return 0
