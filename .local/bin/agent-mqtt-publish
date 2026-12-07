@@ -243,7 +243,6 @@ start_reader() {
             n="${f##*/}"
             [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 2 ] && [ "$n" != "$lfd" ] && eval "exec $n>&-" 2>/dev/null
         done
-        exec 9>&-
         exec setsid bash -c "$(declare -f run_reader); run_reader \"\$@\"" _ "$READER_TIMEOUT" "$@"
     ) </dev/null >/dev/null 2>&1 &
 }
