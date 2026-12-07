@@ -1,15 +1,15 @@
 //! The intake link's panel on the Flow tab (agent-web's `#flow/gates`), drawn under the rail while
 //! intake is picked: per hour what came in, what the gate admitted and refused, and what was started
-//! and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows: today's counts,
-//! the daily cap and the admission window (`hub_core::settings_page`'s intake groups) and each board
-//! paused, off or counted today. Read-only here: agent-web's Flow, intake sets them, or `settings`
-//! and `notes projects`.
+//! and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows: the daily cap
+//! and the admission window (`hub_core::settings_page`'s intake groups) and each board paused or off.
+//! Today's cap counts are the intake link's own lines above (`hub_core::flow`). Read-only here:
+//! agent-web's Flow, intake sets them, or `settings` and `notes projects`.
 
 use hub_core::intake_trace::{self, Hour};
-use hub_core::settings_page::{IntakeGroup, Page, ProjectRow};
-use ratatui::text::{Line, Span};
+use hub_core::settings_page::Page;
+use ratatui::text::Line;
 
-use crate::fit::{cell, clip_line, Table};
+use crate::fit::{cell, Table};
 use crate::fmt::Palette;
 use crate::settingstab::{failed, groups, heading, hint};
 
@@ -101,9 +101,9 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// Today's counts, the daily cap and the admission window, then the boards.
+/// The daily cap and the admission window, then the boards.
 fn gates(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![today(&page.intake, p, w), Line::raw("")];
+    let mut out = vec![];
     match &page.error {
         Some(why) => {
             out.push(failed(why, p, w));
@@ -125,24 +125,19 @@ fn gates(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// One row per project with its intake paused, its inbox off or a row admitted or refused today.
+/// One row per project with its intake paused or its inbox off.
 fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &page.projects.error {
         return vec![failed(&format!("Projects: {why}"), p, w)];
     }
     let all = &page.projects.rows;
-    let count = |r: &ProjectRow| {
-        page.intake
-            .rows
-            .iter()
-            .find(|d| d.project == r.name)
-            .map_or((0, 0), |d| (d.admitted, d.refused))
-    };
-    let set = |r: &&ProjectRow| r.intake == "paused" || r.inbox == "off" || count(r) != (0, 0);
-    let rows: Vec<_> = all.iter().filter(set).collect();
+    let rows: Vec<_> = all
+        .iter()
+        .filter(|r| r.intake == "paused" || r.inbox == "off")
+        .collect();
     let mut out = vec![heading(
         format!(
-            "PROJECTS  {} projects, {} paused, off or counted today",
+            "PROJECTS  {} projects, {} paused or off",
             all.len(),
             rows.len()
         ),
@@ -151,57 +146,32 @@ fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     )];
     out.extend(
         Table {
-            header: vec!["PROJECT", "INTAKE", "INBOX", "ADMITTED", "REFUSED"],
+            header: vec!["PROJECT", "INTAKE", "INBOX"],
             rows: rows
                 .iter()
                 .map(|r| {
-                    let (a, n) = count(r);
                     vec![
                         cell(r.label(), p.head()),
                         r.intake.to_string().into(),
                         r.inbox.to_string().into(),
-                        a.to_string().into(),
-                        cell(n.to_string(), if n > 0 { p.warn() } else { p.dim() }),
                     ]
                 })
                 .collect(),
-            keep: vec![0, 1, 2, 3, 4],
-            right: vec![3, 4],
+            keep: vec![0, 1, 2],
             ..Default::default()
         }
         .fit(w, p.head()),
     );
     out.push(Line::raw(""));
-    out.extend(hint("Set the cap, the window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`.", p, w));
+    out.extend(hint("Set the cap, the window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`. Today's admitted and refused rows are the intake link's lines above.", p, w));
     out
-}
-
-/// Today's intake counts, or why they could not be read.
-fn today(ik: &IntakeGroup, p: Palette, w: usize) -> Line<'static> {
-    match &ik.error {
-        Some(why) => failed(&format!("today's counts: {why}"), p, w),
-        None => clip_line(
-            Line::from(vec![
-                Span::raw(format!("today ({}): {} admitted, ", ik.date, ik.admitted)),
-                Span::styled(
-                    format!("{} refused", ik.refused),
-                    if ik.refused > 0 {
-                        p.warn()
-                    } else {
-                        ratatui::style::Style::new()
-                    },
-                ),
-            ]),
-            w,
-        ),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_core::display::Shown;
-    use hub_core::settings_page::{Group, IntakeDay, Item, ProjectsGroup};
+    use hub_core::settings_page::{Group, Item, ProjectRow, ProjectsGroup};
 
     fn board(profile: &str, name: &str, intake: &'static str) -> ProjectRow {
         ProjectRow {
@@ -236,21 +206,13 @@ mod tests {
                     }],
                 },
             ],
-            intake: IntakeGroup {
-                date: "2026-12-01".into(),
-                admitted: 3,
-                refused: 2,
-                rows: vec![IntakeDay {
-                    project: "demo".into(),
-                    admitted: 3,
-                    refused: 2,
-                }],
-                ..IntakeGroup::default()
-            },
             projects: ProjectsGroup {
                 rows: vec![
                     board("bnb", "shape-city", "paused"),
-                    board("bnb", "demo", "open"),
+                    ProjectRow {
+                        inbox: "off",
+                        ..board("bnb", "demo", "open")
+                    },
                     board("home", "quiet", "open"),
                 ],
                 ..ProjectsGroup::default()
@@ -290,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_shows_the_hours_then_the_caps_the_counts_and_each_paused_or_counted_board() {
+    fn the_panel_shows_the_hours_then_the_caps_and_each_paused_or_off_board() {
         let s = text(&lines(Some(&gates(page())), Palette::default(), 120));
         assert!(s.lines().all(|l| l.chars().count() <= 120), "{s}");
         assert!(s.contains("LAST 2 HOURS  5 in, 2 done"), "{s}");
@@ -299,18 +261,15 @@ mod tests {
             "{s}"
         );
         assert!(
-            s.contains("today (2026-12-01): 3 admitted, 2 refused"),
-            "{s}"
+            !s.contains("admitted,"),
+            "today's counts are the link's: {s}"
         );
         assert!(
             s.contains("QUEUE  1 settings") && s.contains("queue.AQ_HELD_DAYS"),
             "{s}"
         );
         assert!(!s.contains("PACE"), "Fleet's group is Settings': {s}");
-        assert!(
-            s.contains("3 projects, 2 paused, off or counted today"),
-            "{s}"
-        );
+        assert!(s.contains("3 projects, 2 paused or off"), "{s}");
         assert!(
             s.contains("bnb/shape-city") && s.contains("bnb/demo"),
             "{s}"

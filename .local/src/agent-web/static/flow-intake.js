@@ -3,9 +3,9 @@
 // picked): every gate on new agent rows and what went through them. First the last hours of the
 // intake record (/api/log/intake/hours, hub_core::intake_trace::hours): per hour what came in, what
 // the gate admitted and turned away, and what was started and finished. Then the daily cap and the
-// admission window (the registry rows of /api/settings, edited as on Settings), with today's counts
-// (`notes ingest cap`), and each board's intake and inbox switch beside the rows its cap admitted and
-// refused today. The fleet-wide switch is the intake hold, the panel's own Hold button above.
+// admission window (the registry rows of /api/settings, edited as on Settings), and each board's
+// intake and inbox switch. Today's cap counts are the intake link's own lines above (flow.rs
+// `cap_lines`). The fleet-wide switch is the intake hold, the panel's own Hold button above.
 // The writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. Both reads happen only while the panel is picked (dashboards rule 10).
 
@@ -13,7 +13,6 @@
 const INTAKE_EVENT_IDLE_MS = 5000;
 const fin = { hours: null, err: null, built: false, timer: null };
 
-const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
 // The hour's start as the browser's clock reads it (a zone off by half an hour shows :30).
 const intakeHourOf = (at) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
@@ -35,35 +34,27 @@ function intakeHours() {
     });
 }
 
-// Each board's own intake and inbox switch beside the rows its cap admitted and refused today.
-function intakeProjects(d, ik) {
+// Each board's own intake and inbox switch.
+function intakeProjects(d) {
   const g = d.projects;
   if (g.error) return errPanel(g.error, { card: true });
-  const by = new Map((ik.rows || []).map((r) => [r.project, r]));
-  const rows = g.rows.map((r) => {
-    const n = by.get(r.name) || { admitted: 0, refused: 0 };
-    return `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
-      settingsToggle(r, "intake", ["open", "paused"]) +
-      settingsToggle(r, "inbox", ["on", "off"]) +
-      `<td class="n">${n.admitted}</td><td class="n${n.refused ? " warn" : ""}">${n.refused}</td></tr>`;
-  }).join("");
+  const rows = g.rows.map((r) => `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
+    settingsToggle(r, "intake", ["open", "paused"]) +
+    settingsToggle(r, "inbox", ["on", "off"]) + "</tr>").join("");
   return tblPanel(`<tr><th data-role="lead">project</th>` +
     `<th data-named title="paused: the board takes no new agent row, only your own words">intake</th>` +
-    `<th data-named title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
-    `<th title="new agent rows its cap admitted today">admitted</th><th title="new agent rows its cap or its pause refused today">refused</th></tr>`, rows, "", {
+    `<th data-named title="off: inbox-triage leaves its inbox lines waiting">inbox</th></tr>`, rows, "", {
     lead: errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }),
-    tail: `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them and <code>notes ingest cap</code> counts the rows.</div>`,
+    tail: `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them; the intake link's lines above count today's rows (<code>notes ingest cap</code>).</div>`,
   });
 }
 
-// The cap and window rows, today's counts on the cap, then the boards.
+// The cap and window rows, then the boards.
 function intakeGates(d) {
-  const ik = d.intake || { error: null, rows: [], admitted: 0, refused: 0 };
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  const caps = items.map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
-  const today = ik.error ? `<div class="set-row"><span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span></div>` : "";
+  const caps = items.map((i) => settingsItem(i, "")).join("");
   return secHead("", "Gates", d.projects.error ? null : `${d.projects.rows.length} boards`, "", "h3") +
-    `<div class="panel">${today}${caps}</div>` + intakeProjects(d, ik);
+    `<div class="panel">${caps}</div>` + intakeProjects(d);
 }
 
 function intakeInner() {
@@ -104,8 +95,8 @@ const INTAKE = {
   onEvent(ev) {
     if (ev.kind === "settings" || ev.kind === "resync") settingsRefresh();
     if (ev.kind !== "outbox" && ev.kind !== "resync") return;
-    // Today's counts move with the hours, so both are read; a panel left meanwhile reads neither.
+    // A panel left meanwhile reads nothing.
     clearTimeout(fin.timer);
-    fin.timer = setTimeout(() => { if (qIntakeShown()) { settingsRefresh(); intakeHoursRead(); } }, INTAKE_EVENT_IDLE_MS);
+    fin.timer = setTimeout(() => { if (qIntakeShown()) intakeHoursRead(); }, INTAKE_EVENT_IDLE_MS);
   },
 };
