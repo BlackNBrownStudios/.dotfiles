@@ -58,7 +58,8 @@ progress_newest() {
 progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' <(progress_cat "$(($1 - 3600))"); }
 
 # progress_append <rows>: seal the live file past BENCH_PROGRESS_SEAL_BYTES, then append the rows.
-# A seal that fails leaves the live file growing and says so; the rows still go in.
+# A seal that fails leaves the live file growing and says so; the rows still go in. A sample's rows go in
+# one write after the seal, so they never span two files: progress_newest reads the newest file alone.
 progress_append() {
   local size first seg n=0
   size=$(stat -c%s "$PROGRESS" 2>/dev/null || stat -f%z "$PROGRESS" 2>/dev/null || echo 0)

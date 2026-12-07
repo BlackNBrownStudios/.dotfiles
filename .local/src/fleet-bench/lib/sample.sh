@@ -163,14 +163,10 @@ epics_step() {
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
 # which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
 latest_live() {
-  has_progress || return 0
-  local est="$ESTIMATES"
-  [ -s "$est" ] || est=/dev/null
-  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$est" "$JQ_LIB"'
-    ($p | max_by(.epoch) | .epoch) as $last
-    | ($e | newest_eta) as $eta
+  # shellcheck disable=SC2016  # literal jq
+  _live_join progress_cat '
     # keyed by tojson, not IN($live[]): a scan of every live session per row was 2s of the 160k rows (ar-1140)
-    | ($p | map(select(.epoch == $last) | {key: (.session_id | tojson), value: true}) | from_entries) as $live
+    ($p | map(select(.epoch == $last) | {key: (.session_id | tojson), value: true}) | from_entries) as $live
     | ($p | map(select($live[.session_id | tojson])) | group_by(.session_id)
         | map({key: .[0].session_id, value: map({epoch, phases_done, active_min})}) | from_entries) as $hist
     | $p[] | select(.epoch == $last)
@@ -178,18 +174,25 @@ latest_live() {
     | ([$hist[$r.session_id][] | select(.phases_done != $r.phases_done) | .epoch] | max) as $moved
     | [$hist[$r.session_id][] | select($moved == null or .epoch > $moved)] as $phase
     | . + {phase_since_epoch: ($phase | map(.epoch) | min),
-           phase_active_base: ($phase | map(select(.active_min != null)) | min_by(.epoch) | .active_min // null)}
-    | live_eta($eta; $last)'
+           phase_active_base: ($phase | map(select(.active_min != null)) | min_by(.epoch) | .active_min // null)}'
 }
 
 # live_now -> latest_live without the phase history (phase_since_epoch, phase_active_base): the newest
 # sample alone (progress_newest), for a reader of where each session stands now (the forecast, requests)
 live_now() {
+  # shellcheck disable=SC2016  # literal jq
+  _live_join progress_newest '$p[] | select(.epoch == $last)'
+}
+
+# _live_join <rows reader> <jq>: the frame of latest_live and live_now. The jq sees the reader's rows as $p,
+# the newest sample's epoch as $last and each session's newest estimate as $eta (newest_eta), and yields that sample's rows, which
+# each gain eta and late_min (live_eta).
+_live_join() {
   has_progress || return 0
   local est="$ESTIMATES"
   [ -s "$est" ] || est=/dev/null
-  jq -cn --slurpfile p <(progress_newest) --slurpfile e "$est" "$JQ_LIB"'
-    ($p | max_by(.epoch) | .epoch) as $last | ($e | newest_eta) as $eta | $p[] | live_eta($eta; $last)'
+  jq -cn --slurpfile p <("$1") --slurpfile e "$est" "$JQ_LIB"'
+    ($p | max_by(.epoch) | .epoch) as $last | ($e | newest_eta) as $eta | '"$2"' | live_eta($eta; $last)'
 }
 
 cmd_eta() {

@@ -20,23 +20,23 @@ plan_store_ready 2>/dev/null || true
 # mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
 # phase in file order, state one of done, deferred, open. With sup=1 (a superseded plan, plan_superseded)
 # an unchecked phase is another plan's now: it counts as done, and lists as deferred.
-# mode=files is list over many files, each line led by "file \t"; supf names a file listing the
+# With multi=1, list reads many files and leads each line with "file \t"; supf names a file listing the
 # superseded ones (sup per file), so one pass reads every plan (epic_plans).
 _PLAN_PHASES_AWK='
-  BEGIN { lst = (mode == "list" || mode == "files"); if (supf != "") while ((getline l < supf) > 0) S[l] = 1 }
-  FNR == 1 { inp = 0; pre = (mode == "files" ? FILENAME "\t" : ""); if (supf != "") sup = (FILENAME in S) }
+  BEGIN { if (supf != "") while ((getline l < supf) > 0) S[l] = 1 }
+  FNR == 1 { inp = 0; pre = (multi ? FILENAME "\t" : ""); if (supf != "") sup = (FILENAME in S) }
   /^## / { inp = ($0 ~ /^## Phases([[:space:]]|$)/); next }
   !inp { next }
   /^[-*] \[[xX-]\] / {
     d++; t++
-    if (lst) { n = $0; st = (n ~ /^[-*] \[-\] / ? "deferred" : "done")
+    if (mode == "list") { n = $0; st = (n ~ /^[-*] \[-\] / ? "deferred" : "done")
       sub(/^[-*] \[[xX-]\] /, "", n); gsub(/\t/, " ", n); printf "%s%s\t%s\n", pre, st, n }
     next
   }
   /^[-*] \[ \] / {
     t++; n = $0; sub(/^[-*] \[ \] /, "", n); gsub(/\t/, " ", n)
-    if (sup) { d++; if (lst) printf "%sdeferred\t%s\n", pre, n; next }
-    if (lst) printf "%sopen\t%s\n", pre, n
+    if (sup) { d++; if (mode == "list") printf "%sdeferred\t%s\n", pre, n; next }
+    if (mode == "list") printf "%sopen\t%s\n", pre, n
     if (nx == "") nx = n
   }
   END { if (mode == "count" && t) printf "%d\t%d\t%s\n", d, t, (nx == "" ? "-" : nx) }'
@@ -194,7 +194,7 @@ plan_session_phases() {
 
 # plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
 # `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
-# as nothing while it waits or once it was dropped.
+# as nothing while it waits or once it was dropped. epic_plans applies the same rule to many plans at once.
 plan_epic() {
   local id v
   id=$(_epic_line epic "$1")
@@ -283,14 +283,14 @@ plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 # every one of theirs, and each verdict reads only the events whose words hold its own tag. A trace per
 # plan was 0.47 s each, ten of them on every fleet-bench epics read (ar-7871).
 plan_epic_verdicts() {
-  local f files=() tags=() log rc v
+  local f files=() tags=() trace log rc v
   for f; do
     [ -n "$(plan_epic_new "$f")" ] || continue
     files+=("$f"); tags+=("$(plan_epic_tag "$f")")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
-  if [ "${#files[@]}" -eq 1 ]; then f=${tags[0]}; else f='#plan/'; fi
-  log=$(notes log --trace "$f" --json 2>&1)
+  if [ "${#files[@]}" -eq 1 ]; then trace=${tags[0]}; else trace='#plan/'; fi
+  log=$(notes log --trace "$trace" --json 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then v=none; else v=unknown; fi
@@ -355,7 +355,7 @@ epic_plans() {
   mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -F'\t' 'NR == FNR { id[$1] = 1; next } !($0 in id)' "$tmp/epic" -)
   plan_epic_verdicts "${noid[@]}" \
     | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
-  awk -v mode=files -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
+  awk -v mode=list -v multi=1 -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
   printf '%s\n' "${files[@]}" | jq -cRn --rawfile ep "$tmp/epic" --rawfile ph "$tmp/phases" "$PHASE_LIST_JQ"'
     def tsv2: index("\t") as $i | [.[:$i], .[$i + 1:]];
     ($ep | split("\n") | map(select(. != "") | tsv2 | {key: .[0], value: .[1]}) | from_entries) as $E
