@@ -668,7 +668,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
         s[0].starts_with("PROJECTS  2 projects, 1 in flight"),
         "{s:?}"
     );
-    assert_eq!(s[1], "all 2  in flight 1  waiting 1");
+    assert_eq!(s[1], "projects 2  in flight 1  waiting 1  drafts 0  all 2");
     assert_eq!(s[3].split_whitespace().collect::<Vec<_>>(), HEADER.to_vec());
     assert_eq!(
         s[4].split_whitespace().collect::<Vec<_>>(),

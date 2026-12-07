@@ -528,9 +528,17 @@ pub async fn bump(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult
 }
 
 /// The projects a task may be queued for: the names in project-map.json, which is also what
-/// agent-queue checks `--project` against, less the work projects this machine does not list.
+/// agent-queue checks `--project` against, less the work projects this machine does not list
+/// and the drafts of the Projects tab's cached cards. A failed card read hides no draft rather
+/// than every project; the Projects tab shows that error.
 pub async fn projects() -> Json<Vec<String>> {
-    let names = tokio::task::spawn_blocking(|| hub_core::projects::queueable_here(&System));
+    let cards = crate::projects::GATHERED.get((), crate::cache::off(hub_core::projects::gather));
+    let drafts = (cards.await).map_or_else(
+        |_| Vec::new(),
+        |p| hub_core::projects::draft_names(&p.cards),
+    );
+    let names =
+        tokio::task::spawn_blocking(move || hub_core::projects::queueable_here(&System, &drafts));
     Json(names.await.unwrap_or_default())
 }
 
