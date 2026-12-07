@@ -70,6 +70,15 @@ _outcome_standing() {
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
 
+# Every per-runner liveness fault but an invalid conf, STALLED or FAILED and the skip streak pages only when
+# the same runner shows the same fault on this many liveness passes in a row (fault_streak in its state dir).
+# A run slow to start or a unit between restarts looks like one for a single 15-minute pass: ar-7120 counted
+# 6 urgent trips in 7 hours, each back to normal on the next pass.
+LIVENESS_FAULT_STREAK=2
+# A liveness run this soon after the one that last counted a fault is the same pass (a hand run), so it
+# adds nothing; the watch's passes are 15 minutes apart.
+LIVENESS_PASS_GAP_S=600
+
 # _fault_load NAME - read NAME's fault_streak (a "<fault> <passes>" line) into FAULT_KEY, FAULT_N and
 # FAULT_T (its mtime, the last counted pass), then remove it. cmd_liveness calls this first for each
 # runner: a pass whose checks name no fault for it leaves the file gone, which is how the count clears.
@@ -83,17 +92,19 @@ _fault_load() {
     rm -f "$f" 2>/dev/null || :
 }
 
-# _fault_standing NAME FAULT NOW - exit 0 when NAME showed FAULT on LIVENESS_FAULT_STREAK passes in a
-# row, counting this one. A different fault restarts the count at one, and a run within
-# LIVENESS_PASS_GAP_S of the last counted pass is that pass again. A count that cannot be written
-# stands: liveness fails closed.
-_fault_standing() {
+# _fault NAME FAULT NOW FORMAT [ARG...] - count NAME's FAULT for this pass and, when it has stood for
+# LIVENESS_FAULT_STREAK passes in a row, print the FORMAT line and exit 0 (1: not yet).
+# A different fault restarts the count at one, and a run within LIVENESS_PASS_GAP_S of the last counted
+# pass is that pass again. A count that cannot be written stands: liveness fails closed.
+_fault() {
     local f="$STATE_DIR/$1/fault_streak" n=1 t=$3
     if [ "$FAULT_KEY" = "$2" ] && [ "$FAULT_N" -gt 0 ]; then
         n=$FAULT_N; t=$FAULT_T
         [ $(($3 - FAULT_T)) -ge "$LIVENESS_PASS_GAP_S" ] && { n=$((n + 1)); t=$3; }
     fi
     if mkdir -p "${f%/*}" 2>/dev/null && printf '%s %s\n' "$2" "$n" > "$f" 2>/dev/null && touch -d "@$t" "$f" 2>/dev/null; then
-        [ "$n" -ge "$LIVENESS_FAULT_STREAK" ]
+        [ "$n" -ge "$LIVENESS_FAULT_STREAK" ] || return 1
     fi
+    # shellcheck disable=SC2059
+    printf "$4\n" "${@:5}"
 }

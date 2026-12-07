@@ -61,17 +61,6 @@ LIVENESS_HELD_SKIP_S=86400
 # pass whose fault was fixed after it paged until that pass, up to a day for a daily runner.
 LIVENESS_BAD_STREAK=2
 
-# Every other per-runner fault (timer not armed, persistent runner down, never reported, PENDING with
-# the unit down, a fire with no run) pages only when the same runner shows the same fault on this many
-# liveness passes in a row (fault_streak in the runner's state dir, _fault_standing). A run that was
-# slow to start or a unit between restarts looks like these for one 15-minute pass: ar-7120 counted 6
-# urgent trips in 7 hours, each back to normal on the next pass.
-LIVENESS_FAULT_STREAK=2
-
-# A second liveness run this soon after the one that last counted a fault is the same pass (a hand
-# run, a recheck), so it adds nothing; the watch's passes are 15 minutes apart.
-LIVENESS_PASS_GAP_S=600
-
 # Skipped starts in a row (skip_streak in the runner's state dir) while this machine holds the fleet
 # lease and the runners holds are free: a liveness fault from this many. Nothing but a gate that failed skips a
 # start then (lock busy, no remote answered), and liveness forgave each such skip for a day, so a
@@ -1077,9 +1066,8 @@ _leases_held() {
 #   - on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK starts in a row skipped
 #     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
 #     no other trace
-# Each of those lines but STALLED or FAILED (counted by proof_report), the skip streak and the
-# invalid conf waits for LIVENESS_FAULT_STREAK passes in a row on the same runner and fault
-# (_fault_standing): a pass that shows no fault for the runner clears the count.
+# Each line but an invalid conf, STALLED or FAILED and the skip streak waits for LIVENESS_FAULT_STREAK
+# passes in a row on the same runner and fault (_fault, skips.sh); a pass without it clears the count.
 # A start a runners hold or its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while
 # it is held and for LIVENESS_HELD_SKIP_S after the skipped fire; past that the missed run is a fault.
 # A hold left on is the hold-age watch's page (agent-hold aged), not liveness's.
@@ -1125,9 +1113,7 @@ cmd_liveness() {
         fired=""; seed=""; timer="agentctl-$n.timer"
         if [ -n "$sched" ]; then
             if [ "$(systemd_show "$timer" ActiveState)" != active ]; then
-                _fault_standing "$n" timer-not-armed "$now" \
-                    && { printf '%s: timer not armed, it never fires (agentctl reload)\n' "$n"; rc=1; }
-                continue
+                _fault "$n" timer-not-armed "$now" '%s: timer not armed, it never fires (agentctl reload)' "$n" && rc=1; continue
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
@@ -1136,9 +1122,7 @@ cmd_liveness() {
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
         if [ "$kind" = persistent ] && [ "$auto" = yes ] && [ "$running" = 0 ]; then
-            _fault_standing "$n" not-running "$now" \
-                && { printf '%s: persistent runner not running (agentctl start %s)\n' "$n" "$n"; rc=1; }
-            continue
+            _fault "$n" not-running "$now" '%s: persistent runner not running (agentctl start %s)' "$n" "$n" && rc=1; continue
         fi
         if [ ! -r "$f" ]; then
             [ "$running" = 1 ] || [ "$skipped" = 1 ] && continue
@@ -1149,8 +1133,7 @@ cmd_liveness() {
                && ! unit_epoch "agentctl@$n.service" InactiveExitTimestamp >/dev/null; then
                 continue
             fi
-            _fault_standing "$n" never-reported "$now" && { printf '%s: never reported an outcome\n' "$n"; rc=1; }
-            continue
+            _fault "$n" never-reported "$now" '%s: never reported an outcome' "$n" && rc=1; continue
         fi
         reported=$((reported + 1))
         case "$(cat "$f")" in
@@ -1158,17 +1141,16 @@ cmd_liveness() {
             STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
-            PENDING) [ "$running" = 1 ] || { _fault_standing "$n" pending "$now" && { printf '%s: PENDING but not running\n' "$n"; rc=1; }; }; continue ;;
+            PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;
         esac
         # Every start rewrites last-outcome (PENDING in ExecStartPost, the verdict at the
         # end), so an outcome older than the last fire means that fire never became a run.
         # 60s covers the second-granular mtime against systemd's microsecond trigger stamp.
         if [ -n "$fired" ] && [ "$running" = 0 ] && [ "$skipped" = 0 ]; then
             ran=$(stat -c %Y "$f")
-            if [ $((fired - ran)) -gt 60 ] && _fault_standing "$n" no-run "$now"; then
-                printf '%s: timer fired %s but no run since (last run %s ago, result=%s)\n' \
-                    "$n" "$(date -d "@$fired" '+%a %H:%M')" "$(fmt_dur $((now - ran)))" "$(unit_result "$n")"
-                rc=1
+            if [ $((fired - ran)) -gt 60 ]; then
+                _fault "$n" no-run "$now" '%s: timer fired %s but no run since (last run %s ago, result=%s)' \
+                    "$n" "$(date -d "@$fired" '+%a %H:%M')" "$(fmt_dur $((now - ran)))" "$(unit_result "$n")" && rc=1
             fi
         fi
     done
