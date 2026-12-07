@@ -42,6 +42,15 @@ closest_reason() {
   awk -F'\t' -v p="$target" '$1 !~ /^#/ && $2 == p { print $1; exit }' "$REASONS_TSV"
 }
 
+# kept_level <row> <level>: --reasons keeps the row's own <level> when its second answer (the
+# caller's prio and why) still names another level. It says so and sets prio, why and want so the
+# caller writes <level> with that level's closest reason, or nothing when the level lists none.
+kept_level() {
+  local closest; closest="$(closest_reason "$why" "$2")"
+  say "$1 would go #$2 -> #$prio (#why/$why): --reasons keeps a row's own priority${closest:+ (using #why/$closest)}"
+  prio="$2" want="${closest:+$2}" why="$closest"
+}
+
 # priority_batch <project> <lane> <batch json> [again]: one call gives each row a priority and its
 # reason, and one `ptask tag --why` writes both (a new priority and reason replace the old). A row
 # with no id is written by its raw line (`ptask --exact`): a hand row the person wrote has none, and
@@ -87,15 +96,7 @@ priority_batch() {
       elif [ -z "$again" ]; then
         redo+=("$((n - 1))"); continue
       else
-        local closest
-        closest="$(closest_reason "$why" "${cur[n - 1]}")"
-        if [ -z "$closest" ]; then
-          say "$p ($lane): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): --reasons keeps a row's own priority"; continue
-        fi
-        say "$p ($lane): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): --reasons keeps a row's own priority (using #why/$closest)"
-        prio="${cur[n - 1]}"
-        why="$closest"
-        want="$prio"
+        kept_level "$p ($lane): ${ids[n - 1]}" "${cur[n - 1]}"
       fi
     fi
     [ -n "$want" ] && [ "$prio" = "$want" ] || continue
