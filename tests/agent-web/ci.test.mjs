@@ -495,7 +495,7 @@ test("the Quarantine table lists each held test under each lane's line with its 
   assert.match(tests_.innerHTML, /id="sec-quarantine"/);
   // a bad file is the table's red line; no repo with a quarantine draws nothing
   showTests(tdata({ quarantine: qdata({ lanes: [], rows: [], error: "quarantine.json: EOF", table: { ...qdata().table, total: 0, links: [] } }) }));
-  assert.match(tests_.innerHTML, /<div class="panel down">quarantine.json: EOF<\/div>/);
+  assert.match(tests_.innerHTML, /<div class="kb-card err">quarantine.json: EOF<\/div>/);
   showTests(tdata({ quarantine: qdata({ lanes: [], rows: [], table: { ...qdata().table, total: 0, links: [] } }) }));
   assert.doesNotMatch(tests_.innerHTML, /sec-quarantine/);
 });
@@ -558,10 +558,10 @@ test("the Flake table lists each case with its verdict, fails/runs, bound, flips
 test("a stale score shows the stale line and a malformed file the parse-error line; no file draws nothing", () => {
   const stale = "flake.json is 40 h old (over 36 h): the score runs after each schedules-sync, so it has stopped";
   showTests(tdata({ flake: fdata({ stale }) }));
-  assert.match(tests_.innerHTML, new RegExp(`<div class="panel down">${stale.replace(/[()]/g, "\\$&")}</div>`));
+  assert.match(tests_.innerHTML, new RegExp(`<div class="kb-card err">${stale.replace(/[()]/g, "\\$&")}</div>`));
   assert.match(tests_.innerHTML, /P\.<wbr>Gate\.<wbr>Opens/, "the rows still list");
   showTests(tdata({ flake: fdata({ repo: null, error: "flake.json: expected value at line 1 column 1", rows: [], cases: 0, gate: null, scored: null, table: { ...fdata().table, total: 0, shown: 0, facets: [] } }) }));
-  assert.match(tests_.innerHTML, /<div class="panel down">flake\.json: expected value at line 1 column 1<\/div>/);
+  assert.match(tests_.innerHTML, /<div class="kb-card err">flake\.json: expected value at line 1 column 1<\/div>/);
   assert.match(tests_.innerHTML, /No score to list\./);
   assert.doesNotMatch(tests_.innerHTML, /scored .* ago/);
   showTests(tdata({ flake: fdata({ repo: null, rows: [], cases: 0, gate: null, scored: null, table: { ...fdata().table, total: 0, shown: 0 } }) }));
@@ -675,7 +675,7 @@ test("the Tests table sorts under its own keys and the run picker names the run 
 test("the Pipelines table states each pipeline with its why, its night's schedule link and its times", () => {
   showPipes();
   const b = pipes_.innerHTML;
-  assert.match(b, /<div id="pip-head"><h2 class="sec bad" id="sec-pipelines">Pipelines <span class="n">2<\/span><\/h2><\/div><div data-tbl="l">/, "the bar and rows sit in the l table");
+  assert.match(b, /<div id="pip-head"><h2 class="sec bad" id="sec-pipelines">Pipelines <span class="n">2<\/span><\/h2><\/div><div id="pip-stale"><\/div><div data-tbl="l">/, "the bar and rows sit in the l table");
   // tblPatch reads data-tsort; the block's data-tbl is what keeps the sort on the l keys
   assert.match(b, /<button class="thsort" data-tsort="/, "a header click is one the shared listener reads");
   assert.doesNotMatch(b, /data-lsort/);
