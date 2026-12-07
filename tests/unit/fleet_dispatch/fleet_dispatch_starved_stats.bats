@@ -173,6 +173,47 @@ load 'main'
   assert_output --partial 'mine (urgent from the human'
 }
 
+# ar-7870: an urgent row the project share cap holds, while passes start others, reads as a deliberate
+# hold, like agent-hold, so queue-starved stays quiet on it instead of paging the human's own cap.
+@test "starved: an urgent row the project share cap holds is a deliberate hold, not starved" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  # one started item on each side in the window: game 1 of 2 = 50% against its 30% cap, full
+  agent-queue add --project game --slug h-game-1 "done game" >/dev/null
+  agent-queue move h-game-1 running >/dev/null
+  agent-queue move h-game-1 done --status ok >/dev/null
+  agent-queue add --project app --slug h-app-1 "done app" >/dev/null
+  agent-queue move h-app-1 running >/dev/null
+  agent-queue move h-app-1 done --status ok >/dev/null
+  export DISPATCH_PROJECT_SHARE=game:30
+  # an urgent board row of the capped project, queued past the starved limit
+  queued_item stuck-urgent urgent "$old"
+  sed -i 's/^from: human/from: board:game:stuck-urgent/' "$AGENT_QUEUE_DIR/queued/20261103-100000-stuck-urgent.md"
+  # No run start in the window: the cap's let-go should have started it, so it starves.
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-urgent (urgent'
+  # A pass started another item in the window: the cap holds it on purpose.
+  printf -- '- %s started app-agent-1 on lab (run) for app: queue item other\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by the project share cap, a deliberate hold, not starved: stuck-urgent (game)'
+  refute_output --partial 'runnable over'
+  # Beside an uncapped project's urgent row, that one still starves and the held one is not listed with it.
+  queued_item app-urgent urgent "$old"
+  sed -i 's/^from: human/from: board:app:app-urgent/; s/^project: game/project: app/' "$AGENT_QUEUE_DIR/queued/20261103-100000-app-urgent.md"
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'app-urgent (urgent'
+  refute_output --partial 'stuck-urgent (urgent'
+  rm "$AGENT_QUEUE_DIR/queued/20261103-100000-app-urgent.md"
+  # Negative control: the cap off, the same urgent row starves.
+  DISPATCH_PROJECT_SHARE='' run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-urgent (urgent'
+}
+
 @test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
