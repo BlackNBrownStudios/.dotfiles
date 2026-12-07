@@ -116,7 +116,11 @@ pub struct Timing {
 /// One cut of the version, a row of the history: its result per workflow.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Cut {
+    /// The app the cut is of, so a version's page lists every app's cuts in one table.
+    pub app: String,
     pub tag: String,
+    /// When it was tagged, what the table sorts `at` by.
+    pub at: Option<i64>,
     pub at_text: String,
     /// The worst of its runs: `red`, `running`, `green`, or `no runs` when the ledger holds none.
     pub state: String,
@@ -387,7 +391,9 @@ fn cut_rows(
                 .find(|o| !o.is_empty())
                 .and_then(|o| wall_of(o));
             Cut {
+                app: project.to_string(),
                 tag: s.tag.clone(),
+                at: s.at,
                 at_text: s.at_text.clone(),
                 state,
                 level,

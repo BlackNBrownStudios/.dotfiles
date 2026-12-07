@@ -1094,14 +1094,14 @@ async fn infra_machine(
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-#[derive(Deserialize)]
-struct AppQuery {
-    app: String,
-}
-
-/// One app's status page, read only when `#releases/apps/<app>` opens. An unknown name is a 404.
-async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> ApiResult<Response> {
-    let json = s.apps.app(q.app).await?;
+/// One app's status page, read only when `#releases/apps/<app>` opens, its incidents under the
+/// view the page's `ri` keys ask for. An unknown name is a 404.
+async fn releases_app(
+    State(s): State<Shared>,
+    Query(q): Query<infra::ViewQuery>,
+) -> ApiResult<Response> {
+    let app = q.get("app").cloned().unwrap_or_default();
+    let json = releases::app_page(s.apps.app(app).await?, &q);
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1183,19 +1183,16 @@ async fn jobs_list(State(s): State<Shared>, Query(q): Query<jobs::JobsQuery>) ->
         .into_response()
 }
 
-async fn releases_list(State(s): State<Shared>, Query(q): Query<releases::Query>) -> Response {
+async fn releases_list(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        releases::get(q, s.queue.items().await).await,
+        releases::get(q.into(), s.queue.items().await).await,
     )
         .into_response()
 }
 
 /// One release's page (`hub_core::release_page`), read when `#releases/apps/<app>/<version>` opens.
-async fn releases_release(
-    State(s): State<Shared>,
-    Query(q): Query<releases::ReleaseQuery>,
-) -> Response {
+async fn releases_release(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::release(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),
@@ -1203,10 +1200,7 @@ async fn releases_release(
 }
 
 /// One version's page (`hub_core::version_page`), read when `#releases/versions/<project>/<version>` opens.
-async fn releases_version(
-    State(s): State<Shared>,
-    Query(q): Query<releases::VersionQuery>,
-) -> Response {
+async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::version(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),

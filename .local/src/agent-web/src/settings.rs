@@ -15,14 +15,17 @@ use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::projects;
+use hub_core::release_lists;
 use hub_core::session_actions::{Runner, System};
 use hub_core::settings::{self, End, Set};
 use hub_core::settings_live::{self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq};
 use hub_core::settings_page::{self, Event, Page};
 use serde::Deserialize;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
+use crate::infra::ViewQuery;
 use crate::queue::act;
 use crate::{bad, ApiResult};
 
@@ -205,29 +208,45 @@ async fn releases() -> ApiResult<hub_core::releases::Releases> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct AppsQuery {
-    /// A Releases app (`#releases/apps/<app>`): only its flags.
-    app: String,
-}
-
 /// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
 /// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
 /// did not read.
-pub async fn apps(Query(q): Query<AppsQuery>) -> ApiResult<Json<app_flags::Page>> {
-    if q.app.is_empty() {
-        return Ok(Json((*flags().await?).clone()));
+/// The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
+/// page's `rf` keys ask for, so each app keeps its rollout and commit and no `items`.
+pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Json<Value>> {
+    let app = q.get("app").map_or("", String::as_str);
+    if app.is_empty() {
+        return Ok(Json(with_flags(&*flags().await?, &q)));
     }
     let (p, rel) = tokio::try_join!(flags(), releases())?;
-    match app_flags::of_app(&p, &rel, &q.app) {
-        Ok(Some(page)) => Ok(Json(page)),
+    match app_flags::of_app(&p, &rel, app) {
+        Ok(Some(page)) => Ok(Json(with_flags(&page, &q))),
         Ok(None) => Err(bad(
             StatusCode::NOT_FOUND,
-            format!("Releases has no app {}", q.app),
+            format!("Releases has no app {app}"),
         )),
         Err(e) => Err(bad(StatusCode::BAD_GATEWAY, e)),
     }
+}
+
+/// A flags read with its flags as the `flags` table in place of each app's `items`.
+fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Value {
+    let table = crate::releases::table_of(&release_lists::flags(p), q, "flags");
+    let mut v = serde_json::to_value(p).unwrap_or_else(|e| json!({ "error": e.to_string() }));
+    if let Some(o) = v.as_object_mut() {
+        for a in o
+            .get_mut("apps")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(a) = a.as_object_mut() {
+                a.remove("items");
+            }
+        }
+        o.insert("tables".into(), json!({ "flags": table }));
+    }
+    v
 }
 
 #[derive(Deserialize)]

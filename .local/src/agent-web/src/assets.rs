@@ -466,6 +466,45 @@ mod tests {
     }
 
     #[test]
+    fn the_release_lists_headers_are_hub_cores_columns() {
+        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
+        use hub_core::table::Row;
+        let js = include_str!("../static/releases.js");
+        assert_eq!(
+            col_keys(js, "const REL_CH_COLS = {"),
+            hub_core::releases::Release::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_HIST_COLS = {"),
+            hub_core::release_graph::Shipment::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_BUILD_COLS = {"),
+            hub_core::releases::AppBuild::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_FLAG_COLS = {"),
+            hub_core::release_lists::Flag::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_CUT_COLS = {"),
+            hub_core::release_page::Cut::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_ROW_COLS = {"),
+            hub_core::version_page::Row::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_APP_COLS = {"),
+            hub_core::version_page::AppRelease::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_INC_COLS = {"),
+            hub_core::app_status::Incident::COLUMNS
+        );
+    }
+
+    #[test]
     fn the_candidates_headers_are_hub_cores_columns() {
         // qCandRow writes its cells in this order, so the map must be COLUMNS, in order.
         use hub_core::table::Row;

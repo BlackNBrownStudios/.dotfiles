@@ -207,7 +207,7 @@ impl Watch {
 }
 
 /// Where a status word sorts: worst first, one the reader does not know last.
-fn rank(status: &str) -> usize {
+pub(crate) fn rank(status: &str) -> usize {
     STATUSES
         .iter()
         .position(|(s, _)| *s == status)
