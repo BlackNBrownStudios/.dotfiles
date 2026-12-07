@@ -124,7 +124,7 @@ class Sampler:
                 del self.young[pid]
 
 
-def report(rows, secs):
+def print_runs(rows, secs):
     rows = sorted(rows)
     for t, pid, cmd, chain in rows:
         stamp = time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
@@ -149,7 +149,7 @@ def main():
         if time.monotonic() >= end:
             break
         time.sleep(SAMPLE_EVERY)
-    report(sampler.rows.values(), opt.secs)
+    print_runs(sampler.rows.values(), opt.secs)
     return 0
 
 
