@@ -106,7 +106,7 @@ function vitalsLine() {
 // The vitals as one line linking to the Agents root, where they are drawn whole.
 function vitalsLink() {
   const d = ovst.data, v = d && d.vitals;
-  const said = !d ? (ovst.err ? esc(ovst.err) : "reading...") : v ? esc(v.head) : "not read";
+  const said = !d ? (ovst.err ? esc(ovst.err) : "reading...") : v ? esc(v.head) : NOT_READ;
   const warn = !v || !v.all_ok;
   const to = SITE && SITE.origins && SITE.origins.agents;
   const href = (to && to !== location.origin ? to + "/" : "") + hrefTo("section", "agents/vitals");
