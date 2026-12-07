@@ -60,8 +60,10 @@ function alertsFold(k, title, n, level, inner) {
   return fold("sec-d", secHead("", title, n, level), inner, { k, id: `sec-${k}`, open: on });
 }
 
-// The tab's tone as its head words it; a health chip says hub_core's word for its tone (TONE_WORD).
-const ALERT_SAYS = { bad: "firing", warn: TONE_WORD.warn, ok: "none firing", neutral: TONE_WORD.neutral };
+// The tab's tone as its head words it, hub_core::alerts::head_word by tone in lower case, written
+// by agent-web's `the_mirrored_declarations_are_what_hub_core_writes`; a health chip says
+// hub_core's word for its tone (TONE_WORD).
+const ALERT_WORD = { "ok": "none firing", "warn": "warn", "bad": "firing", "neutral": NO_DATA };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
@@ -69,7 +71,7 @@ const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 // (every Recheck, Resolve and Flush button needs it). When it was read is a fact in Health's box.
 function alertsHead(d) {
   const tone = d.tone || "neutral";
-  let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_SAYS[tone]), tone);
+  let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_WORD[tone]), tone);
   html += abErr() + errPanels(d.errors);
   const chips = d.health || [];
   const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
