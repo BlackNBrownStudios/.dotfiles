@@ -83,14 +83,20 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 /// Overview take all of it, and `/api/home/cards` sends Home's (`cards::home`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
+    let started = hub_core::jobs::now();
     let (grid, home) = tokio::join!(grid(s), crate::home_read(s));
     let mut all = home_cards(home);
     all.extend(grid);
-    *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((all.clone(), hub_core::jobs::now()));
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    // Reads overlap (push, warm-up, widget, Overview): one that started earlier and landed later
+    // does not replace a newer one.
+    if last.as_ref().is_none_or(|(_, at)| *at <= started) {
+        *last = Some((all.clone(), started));
+    }
     all
 }
 
-/// The last `read` that landed and when it was read: the push, the warm-up and the widget each
+/// The newest `read` that landed and when it started: the push, the warm-up and the widget each
 /// read every card, and a widget past its wait answers this one.
 static LAST: std::sync::Mutex<Option<(Vec<Card>, i64)>> = std::sync::Mutex::new(None);
 
