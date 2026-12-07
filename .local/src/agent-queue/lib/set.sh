@@ -216,6 +216,10 @@ cmd_link() {
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   had="$(item_row "$f")"
   [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
+  # A row another active item works is that item's: route's link reads a record a kick may have overtaken (ar-6518).
+  had="$(collect_rows $ACTIVE | jq -r --arg r "$to" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
+    die "could not read the queue to link $slug to $to"
+  [ -z "$had" ] || die "row $to is worked by active item $had, not linked to $slug"
   cmd_set "$slug" "row=$to" "lane=$lane" ${kept[@]+"${kept[@]}"} || return
   f="$(find_item "$slug" any)" || return 0
   command -v notes >/dev/null || return 0

@@ -303,8 +303,8 @@ sheet_gate() {
   np "$1" ptask "$2" --agent tag --add "$4" "${rm[@]}" "$3" </dev/null >/dev/null 2>&1
 }
 
-# route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names: route_rows
-# over a fresh report. Each pass runs route_rows over its own record (exits_pass).
+# route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names, and each
+# open item's unlinked story row linked to it: route_rows over a fresh report. Each pass runs route_rows over its own record (exits_pass).
 cmd_route() {
   local dry='' f out rc=0
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-dispatch route [--dry-run]"; return 2 ;; esac
@@ -331,7 +331,8 @@ exits_pass() {
   return "$rc"
 }
 
-# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record
+# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
+# each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
 # (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
@@ -343,7 +344,7 @@ exits_pass() {
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
-# DISPATCH_EXIT_MAX moves a run (0 is no cap), but a project line is never split (exit_capped): the `project` rows of a
+# DISPATCH_EXIT_MAX moves a run (0 is no cap), a link not counted (its own `linked N` line), but a project line is never split (exit_capped): the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
@@ -382,7 +383,7 @@ route_rows() {
         done
         np "$prof" ptask "$p" --agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
       link)
-        agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
+        agent-queue link "$item" "$p:$id" ${prof:+"profile=$prof"} </dev/null >/dev/null 2>&1 ||
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; }
         logline "route: link $p agent row $id to queue item $item"; linked=$(( linked + 1 )); continue ;;
       project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;

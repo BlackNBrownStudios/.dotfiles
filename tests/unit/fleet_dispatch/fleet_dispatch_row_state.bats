@@ -594,34 +594,38 @@ lab_states() {
   assert_failure
 }
 
-@test "route: a story row of an open row-less item is linked in any state; a live one keeps its state, a gate move runs first, a doing row stays (ar-6518)" {
+@test "route: a story row of an open row-less item is linked in any state; each keeps its state, a gate move runs first, a doing row stays (ar-6518)" {
   route_board
   row game agent gs-1 "- [ ] fix(game): a ready story row $T <!-- id:gs-1 -->"
   row game agent gs-2 "- [ ] fix(game): a row a live item already holds $T <!-- id:gs-2 -->"
   row game agent gs-3 "- [ ] fix(game): a gated story row $T #after/gm-1 <!-- id:gs-3 -->"
   row game agent gs-4 "- [ ] fix(game): after the ready story row $T #after/gs-1 <!-- id:gs-4 -->"
   row game agent gs-5 "- [/] fix(game): a doing story row $T <!-- id:gs-5 -->"
+  row game agent ge-6 "- [ ] epic(game): an epic story row $T <!-- id:ge-6 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for k in gm-1 gs-1 gs-2 gr-3 gs-5; do board_row game agent "$k" '[]' '[]'; done
+  for k in gm-1 gs-1 gs-2 gr-3 gs-5 ge-6; do board_row game agent "$k" '[]' '[]'; done
   board_row game agent gs-3 '["after/gm-1"]' '[]'; board_row game agent gs-4 '["after/gs-1"]' '[]'
   jq -c 'if .id == "gs-1" then .details = ["item: game-soak-2"] elif .id == "gs-2" then .details = ["item: game-drill-3"]
     elif .id == "gs-3" then .details = ["item: game-gated-4"] elif .id == "gr-3" then .details = ["item: game-waits-5"]
-    elif .id == "gs-5" then .details = ["item: game-doing-6"] | .state = "doing" else . end' \
+    elif .id == "gs-5" then .details = ["item: game-doing-6"] | .state = "doing"
+    elif .id == "ge-6" then .details = ["item: game-epic-7"] | .type = "epic" else . end' \
     "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
-  for s in game-soak-2 game-drill-3 game-gated-4 game-waits-5 game-doing-6 game-holder; do
+  for s in game-soak-2 game-drill-3 game-gated-4 game-waits-5 game-doing-6 game-epic-7 game-holder; do
     agent-queue add --project game --slug "$s" "$s" >/dev/null
     [ -z "$(agent-queue show "$s" --json | jq -r '.row // empty')" ] || agent-queue set "$s" row= >/dev/null
   done
   agent-queue set game-holder row=game:gs-2 >/dev/null
-  run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5
-  assert_output $'gm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false -'
+  run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5 ge-6
+  assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false -'
   run cmd_route
   assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
-  assert_line 'fleet-dispatch: linked 2 story row(s) to their queue item'
+  assert_line 'fleet-dispatch: linked 3 story row(s) to their queue item'
   assert_equal "$(agent-queue show game-soak-2 --json | jq -r .row)" game:gs-1
   assert_equal "$(agent-queue show game-gated-4 --json | jq -r .row)" game:gs-3
-  # NEGATIVE CONTROL: a row a live item names stays that item's, though its item: line names another; the gated row
-  # and the doing row are not linked this pass.
+  # A row no route moves (the epic, held for the human) keeps its state and why and only carries the link.
+  assert_equal "$(agent-queue show game-epic-7 --json | jq -r .row)" game:ge-6
+  # NEGATIVE CONTROL: a row a live item names stays that item's, though its item: line names another; the row with a
+  # gate move and the doing row are not linked this pass.
   for s in game-drill-3 game-waits-5 game-doing-6; do assert_equal "$(agent-queue show "$s" --json | jq -r '.row // ""')" ''; done
 }
 
