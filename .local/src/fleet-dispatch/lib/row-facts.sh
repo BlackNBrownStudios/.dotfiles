@@ -685,7 +685,7 @@ unlisted_projects() {
       [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
       # A stage read that failed is no "no lab stage": rc 1 as above, or a healthy project's rows would join the sheet.
       stage=$(stage_of "$sheet") || { say "unlisted_projects: the lab stage of $name could not be read" >&2; return 1; }
-      repo=$(repo_dir "$name")
+      repo=$(project_repo_path "$name")
       if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
       elif [ -z "$repo" ]; then w="its project map names no repo"
       elif [ ! -d "$repo" ]; then w="no checkout of $repo on ${HOSTNAME%%.*}"
