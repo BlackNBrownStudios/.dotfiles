@@ -75,13 +75,16 @@ stage_scope() {
 # and every row under one by `#of/`. A rollup is `chore(<area>): meet the <target> stage standard` (project-stage-check files it
 # `chore(stage)`; an older reconcile wrote the first gap's area, mkt-32). It is a parent once a child is filed under it, and
 # dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18). Agent lane only: the
-# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing.
+# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing. With [roots] it prints only
+# the rollups, in board order (the row a draft's other rows wait on, row_state).
 draft_scope() {
-  awk -F'\t' '
+  awk -F'\t' -v roots="${2:-}" '
     { t = $2; sub(/^- \[.\] /, "", t)
-      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) in_scope[$1] = 1
+      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) { in_scope[$1] = 1; if (roots != "") print $1 }
+      if (roots != "") next
       if (match(tolower(t), /#of\/[a-z]+-[0-9]+/)) up[$1] = tolower(substr(t, RSTART + 4, RLENGTH - 4)) }
-    END { do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
+    END { if (roots != "") exit
+          do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
           for (k in in_scope) print k }' <<<"$1"
 }
 

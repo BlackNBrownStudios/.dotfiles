@@ -179,7 +179,7 @@ contract_board() {
   # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
   assert_line '  gs-4 (game): ready, owner dispatch'
   # An epic sized L is not too big, as row-state reads it: this fixture's kind policy holds it, not its size.
-  assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, and no ask puts it to the human [unowned]'
+  assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, so no worker or judge reads it on the lane, and no ask puts it to the human [unowned]'
   assert_line '  shaping, a shaping item, by route: 3 (3 unowned)'
   assert_line --index -1 'board_unowned_rows=4'
   # A shaping row behind a gate of its own reads that gate: promote would refuse it until the gate clears.

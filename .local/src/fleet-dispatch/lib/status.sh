@@ -397,17 +397,19 @@ cmd_requested_stalled() {
 }
 
 # ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
-# run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $profs the profiles read,
+# run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g, $offp and $unl from row_state_facts, $profs the profiles read,
 # $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
 # agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started, parent,
-# project off, none (dispatch does not list it), waits with move ungate (an #after/ on a row dropped or never filed, as
+# project off, waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
-# plan mighty-dawn P13, ar-7842), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
+# plan mighty-dawn P13, ar-7842), a row dispatch does not list ($unl names why: a draft's row outside its stage scope
+# waits on the draft's open stage rollup, else it goes to the human as below, rule unlisted; ar-7864), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
 # hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
-# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854) and ready; a row no state fits has state and owner none,
-# and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
+# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854) and ready. A row no worker or judge reads (unlisted, a
+# DISPATCH_T3_SKIP word, a kind off, no worker takes it) goes to the human by to_sheet: its gates, else the human's answer
+# on its sheet line, else the decision sheet; a row no state fits has state and owner none, and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
 # `move` (shape, sheet, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
 # item's unlinked story row (its last `item: <slug>` line, $story) is linked to it in place (story, ar-7563). A row
@@ -423,7 +425,7 @@ cmd_requested_stalled() {
 ROW_STATE_JQ='
 ($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
 | ($story | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sl
-| ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp
+| ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp | $unl[0] as $unl
 | ($prules | split(" ") | map(select(. != ""))) as $plan_rules | ($hrules | split(" ") | map(select(. != ""))) as $human_rules
 | ([.rows[]? | .id // empty | {key: ., value: true}] | from_entries) as $ids
 | .open_of as $oo
@@ -465,6 +467,7 @@ def row_state:
   | (first($jv[$k] // empty | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))) // null) as $v
   | (if $v.skip == true and ($r.gated // false) != true then $v else null end) as $skip
   | ((.type // "") != "epic" and (bench_keyed | not) and "\(.type)(\(.area))" != "check(epics)") as $movable
+  | (if $r == null then $unl[.project] else null end) as $u
   | (if $skip != null and $movable then skip_move($skip) else null end) as $sm
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
      if (.type // "") != "epic" and ((.size // "" | ascii_downcase) | IN("l", "xl")) then "size \(.size | ascii_upcase)" else empty end,
@@ -488,31 +491,38 @@ def row_state:
         + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
       end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]};
+  # to_sheet($why; $rule): a row no worker or judge reads goes to the human: its gates first, an answer the human gave on a
+  # sheet line is theirs (a start that cannot start does not sheet it again), else the decision sheet when route can move it.
+  def to_sheet($why; $rule):
+    if ($open | length) > 0 then gated_state
+    elif $asked then human(true; "\($why); the human answered its decision sheet line")
+    elif $movable then sheet($why; $rule; "")
+    else human(false; "\($why), and no ask puts it to the human") end;
   if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
     elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
-    elif $r == null then st("none"; "none"; false; "dispatch does not list it (no repo checkout, a stage dispatch does not read, or outside the stage scope of a draft project)")
     elif ($ungate | length) > 0 then
       st("waits"; "the judge, by route"; false; "\($ungate | map("#\(.)") | join(", ")) waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
+    elif ($u.rollup // "") != "" then
+      st("waits"; "the stage rollup of its draft project"; true; "\($u.why); it waits on the open rollup \($u.rollup)") + {after: [$u.rollup]}
+    elif $u != null then to_sheet($u.why; "unlisted")
+    elif $r == null then st("none"; "none"; false; "dispatch does not list it, and its walk recorded no cause (unlisted)")
     elif ($shape | length) > 0 and any($open[]; .t | startswith("ask/")) then
       human(($bad | length) == 0; if ($bad | length) > 0 then $bad | join("; ")
         else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif any($open[]; (.t | startswith("after/")) and .st != "dead") then gated_state
-    elif ($r.nobody // "" | startswith("tier3 skip: ")) and ($open | length) == 0 and $movable then
-      sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge"; "")
-    elif ($r.nobody // "" | startswith("tier3 skip: ")) and ($open | length) > 0 then gated_state
+    elif ($r.nobody // "" | startswith("tier3 skip: ")) then
+      to_sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
     elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
-    elif ($off | startswith("kind ")) and $movable and ($open | length) == 0 then sheet("\($off), so no worker or judge reads it on the lane"; "kind"; "")
-    elif ($off | startswith("kind ")) and ($open | length) > 0 then gated_state
-    elif ($off | startswith("kind ")) then human(false; "\($off), and no ask puts it to the human")
+    elif ($off | startswith("kind ")) then to_sheet("\($off), so no worker or judge reads it on the lane"; "kind")
     elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)
     elif ($shape | length) > 0 and ($open | length) > 0 then gated_state
     elif ($shape | length) > 0 and $movable then shape(if $shape == ["#plan"] then $pw else "needs shaping (\($shape | join(", ")))" end)
     elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), and no route moves this row")
     elif $off != "" and ($off | startswith("held by the ") | not) then st("none"; "none"; false; $off)
-    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then st("none"; "none"; false; "no worker takes it: \($r.nobody)")
+    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then to_sheet("no worker takes it: \($r.nobody)"; "nobody")
     elif ($open | length) > 0 then gated_state
     elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
     elif $v.failed == true then human(false; "\($v.why), and no ask puts it to the human")
@@ -570,7 +580,7 @@ cmd_row_state() {
   row_state_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
-    --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
+    --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" --slurpfile unl "$facts/unl.json" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
     { echo "unreadable: the board feed could not be read for the contract"; return 2; }
   if [ -n "$json" ]; then
     printf '%s\n' "$out"
@@ -597,7 +607,8 @@ row_state_write() {
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
 # big for an argument), beside the linked.txt, story.txt and offp.json its caller writes: cands.json ({"<project>\t<key>":
-# {off, nobody, plan, gated, line, dsig, held_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
+# {off, nobody, plan, gated, line, dsig, held_area}}, every row suggest lists, verdicts aside but for the area), unl.json
+# ({"<project>": {why, rollup}}: why candidates lists no row of the project, or none of a draft's outside its scope, unlisted), judged.json (per row, its latest
 # in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
 # hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
 # it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
@@ -606,7 +617,10 @@ row_state_write() {
 # gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
 row_state_facts() {
   local t rbw=''
-  SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
+  : > "$1/unl.tsv"
+  UNLISTED_TO="$1/unl.tsv" SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
+  jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: {why: .[1], rollup: (.[2] // "")}}) | from_entries' "$1/unl.tsv" > "$1/unl.json" ||
+    { echo "unreadable: the unlisted projects record did not parse"; return 2; }
   # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
   # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
   # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
