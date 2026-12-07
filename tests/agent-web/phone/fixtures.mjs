@@ -665,7 +665,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/home/cards sends the work site's (cards::home).
+// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/home/cards sends the work site's (cards::site).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label, value, tone: t })),
   lists: [{ head: first_head, rows: first.map(([text, sub, t = "warn"]) => ({ text, sub, tone: t, link: null })) }],
@@ -736,7 +736,7 @@ const CARDS_RS = readFileSync(new URL("../../../.local/src/hub-core/src/cards.rs
 const ids = (name) => [...CARDS_RS.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
 const byTab = (tab) => GRID_CARDS.find((c) => c.tab === tab) ?? (() => { throw new Error(`hub_core::cards has a card "${tab}" that fixtures.mjs GRID_CARDS lacks`); })();
 export const CARD_ORDER = ids("ORDER");
-// cards::home: the cards of Home's site's Overview section (cards::SECTION), in ORDER.
+// cards::site("work"): the cards of Home's site's Overview section (cards::SECTION), here in ORDER.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const homeCards = CARD_ORDER.filter((t) => SECTION.get(t) === "work").map(byTab);
 export const FIXTURES = {

@@ -1,5 +1,5 @@
-//! What the fleet pays this month, in cash, from `agent-usage budget`'s file (fleet-bench's
-//! sampler writes it, at most every 30 minutes). Costs' Budget inner tab is the one place in the
+//! What the fleet pays this month, in cash, from `agent-usage budget`'s file in the synced agent
+//! store (the fleet-budget runner writes it every 30 minutes on the tools lease holder). Costs' Budget inner tab is the one place in the
 //! hub that shows a cash dollar; every other figure on Costs is list price. The rows and their words
 //! are built here once, so the hub TUI and agent-web only draw them (dashboards rule 8).
 //!
@@ -278,7 +278,7 @@ pub fn build(f: &File, now: i64) -> Budget {
         needs.insert(
             0,
             format!(
-                "stale: the fleet-bench budget step last wrote it {}h ago",
+                "stale: the fleet-budget runner last wrote it {}h ago",
                 (now - f.as_of_epoch) / 3600
             ),
         );
@@ -511,7 +511,7 @@ mod tests {
         assert!(b.stale);
         assert_eq!(
             b.needs[0],
-            "stale: the fleet-bench budget step last wrote it 3h ago"
+            "stale: the fleet-budget runner last wrote it 3h ago"
         );
     }
 
