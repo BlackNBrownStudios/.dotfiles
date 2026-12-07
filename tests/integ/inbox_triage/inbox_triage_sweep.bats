@@ -152,6 +152,49 @@ load 'common'
   assert_line --regexp '^scratch \| plan: lane agent; the door: .*no brief.*; typed$'
 }
 
+@test "a line naming a returned row (row <id>) is left in the Inbox with its reopen, never filed again; a plain typed line still files" {
+  sheet '- [ ] fix(ci): the lane stalls #high (row sc-9)\n- [ ] feat(ui): a team board #normal (row sc-8, PR #12)\n- [ ] chore(build): drop the old cache #low\n' ''
+  run "$TRIAGE"
+  assert_success
+  [ ! -f "$NOTES_FIXTURE/model.log" ] || fail "the model ran for a returned row"
+  run tasks
+  refute_output --partial 'lane stalls'
+  refute_output --partial 'team board'
+  assert_output --partial 'chore(build): drop the old cache'
+  run inbox
+  assert_output --partial 'fix(ci): the lane stalls #high (row sc-9)'
+  assert_output --partial 'feat(ui): a team board #normal (row sc-8, PR #12)'
+  run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'names its row sc-9, returned for you to look at: notes ptask scratch reopen sc-9 takes it back'
+  assert_line --partial 'names its row sc-8,'
+  run "$TRIAGE"
+  assert_success
+  run grep -c 'names its row sc-9' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output 1
+}
+
+@test "an unfiled row's typed (was <id>) line goes to the model, not the typed path, which files on the human lane" {
+  sheet '- [ ] feat(ui): a team board #normal (was sc-7)\n- [ ] chore(build): drop the old cache #low\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["feat(ui): a team board #high #size/s"], "lane": "agent", "plan": true}'
+  run "$TRIAGE"
+  assert_success
+  grep -q 'a team board #normal (was sc-7)' "$NOTES_FIXTURE/prompt.txt" || fail "the (was) line never reached the model"
+  ! grep -q 'old cache' "$NOTES_FIXTURE/prompt.txt" || fail "a plain typed line reached the model"
+  run tasks
+  refute_output --partial 'team board'
+  assert_output --partial 'chore(build): drop the old cache'
+}
+
+@test "the route prompt puts a line on lane human only for what only the person can do" {
+  sheet '- the menu flickers\n' ''
+  answer '{"n": 1, "action": "skip", "why": "test"}'
+  run "$TRIAGE"
+  run grep -c 'lane is human only when the line asks for something only the person can do' "$NOTES_FIXTURE/prompt.txt"
+  assert_output 1
+  run grep -c 'lane is agent only when the line asks an agent to do tooling' "$NOTES_FIXTURE/prompt.txt"
+  assert_output 0
+}
+
 @test "a typed line the person tagged #plan goes to the model, not the typed path, and stays in the Inbox for the planner" {
   sheet '- [ ] feat(brand): a brand kit #plan\n- [ ] chore(build): drop the old cache #low\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "lane": "agent"}'
