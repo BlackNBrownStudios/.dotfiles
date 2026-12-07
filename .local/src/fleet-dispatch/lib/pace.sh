@@ -976,6 +976,19 @@ gate() {
   out=$(printf '%s; ' "${why[@]}"); echo "${out%; }"
 }
 
+# gate_id <gate's why> -> the gate id (DISPATCH_GATES) of its first reason, which an item it holds waits on: the words
+# gate itself writes, so the two change together.
+gate_id() {
+  case "${1%%; *}" in
+    'held (agent-hold dispatch)'*) echo hold ;;
+    'a restore walk '*) echo restore ;;
+    *', and no other source has room') echo room ;;
+    'account usage unreadable'*) echo usage ;;
+    github*) echo github ;;
+    *) echo machine ;;
+  esac
+}
+
 # low_water_floors <requested gap> <cleanup gap> [project gaps] -> the classes a run pass over the low water still
 # reads the board for, space-separated: `requested` and `cleanup` while their class is under its classes.json
 # min_live (class_gap), `project:<name>` for each project of a project class under its min_live
