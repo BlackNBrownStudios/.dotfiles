@@ -18,11 +18,16 @@
 #       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web, another lease
 #       home it cannot log in to), exit 1; nothing and exit 0 when it lacks none. It fetches both
 #       dotfiles checkouts and asks the store remotes, the cluster and each other lease home over ssh,
-#       so it takes seconds.
+#       so it takes seconds. It also names each gateway key a fleet-lease lane reads that is missing or
+#       blank here (`files`), and a Forgejo token forgejo-token cannot find: a lane without one degrades and
+#       still reports WORKED (razer-laptop, 2026-12-02 to 12-07: no model-lane key, so every dispatch routed to Opus).
 #       With FLEET_READY_OWNERS=1 it also reads what the holder runs from its owners: each tool the installer
 #       links (LOCAL_RUST_TOOLS), the Sentinel dead-man URL file, each tool a watch without `lease: tools`
 #       runs (sentinel-manifest runs-here) and MemAvailable over FLEET_READY_MEM_FLOOR_MB (5120). Off by default
 #       until every lease home passes it.
+#   fleet-node files
+#       the path of each key file `ready` checks, one a line, each asked of the tool that reads it, so a play
+#       copies the same list from the workstation (home-config fleet-worker).
 #   fleet-node ready tools
 #       `ready`, and each need of the tools lease as well (`tools` below).
 #   fleet-node tools
@@ -44,12 +49,14 @@
 #       write what `ready` found to lease-ready/<host> in the store and push it
 #       (fleet-node-publish.timer, every machine), so any peer can count the others. A machine that does not
 #       hold the lease and cannot read the board also writes .sync/no-lease, and removes that marker once it can.
-#   fleet-node peers [--names] [--tools]
+#   fleet-node peers [--names] [--tools] | peers --homes
 #       one line per machine that published: lease-ready, never holds the lease (no-lease), not ready and
 #       why, or silent for too long; then "N lease-ready of M". Exit 1 when N is under FLEET_LEASE_MIN_READY
 #       (2, the Sentinel watch fleet-lease-peers). --names prints only the lease-ready machines.
 #       --tools counts only the machines that are also tools-ready (the tools lease's candidates), and
-#       exits 1 when there are none.
+#       exits 1 when there are none. --homes prints only each lease home (fleet-lease homes) and exits 1 when
+#       any is not lease-ready or published nothing: the Sentinel watch fleet-homes-ready, so a home that lacks a
+#       need pages now rather than at failover.
 #
 # Logins are never copied by this script (Auth-State Safety): the human pushes each token.
 set -euo pipefail
@@ -340,6 +347,40 @@ owner_needs() {
   memory_needs
 }
 
+# lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
+# reader so no second list of paths lives here; "|<line>" when a reader cannot say. Not a tab: read folds a
+# leading one, as IFS whitespace. Over ssh, PATH has no ~/.local/bin, where model-lane and the settings
+# CLI it calls are stowed, so it runs with that dir first.
+lease_files() {
+  local ml p harn="${HOME}/.config/agentctl/harnesses.json"
+  ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
+  if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
+    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
+  else
+    printf '|%s\n' "model-lane cannot say where its gateway key is ($ml key-file): stow the private overlay at main"
+  fi
+  if p=$(jq -er '.gateway.reader_key_file | sub("^~"; env.HOME)' "$harn" 2>/dev/null); then
+    printf '%s|%s\n' "$p" "session-outcomes and claude-acct read gateway spend with it, and without it no gateway cost is recorded"
+  else
+    printf '|%s\n' "$harn names no gateway.reader_key_file: stow the private overlay"
+  fi
+}
+
+# file_needs -> one line per key file above that is missing or empty, and one when forgejo-token finds no token
+# (it reads FORGEJO_TOKEN, a worker's file, then rbw, so a file check would read the workstation as lacking one).
+file_needs() {
+  local path who
+  while IFS='|' read -r path who; do
+    if [ -z "$path" ]; then echo "$who"
+    elif ! grep -q '[^[:space:]]' "$path" 2>/dev/null; then
+      echo "$path is missing, unreadable or blank: $who. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
+    fi
+  done < <(lease_files)
+  timeout 30 "$here/forgejo-token" >/dev/null 2>&1 </dev/null ||
+    echo "forgejo-token finds no Forgejo token: schedules-sync and the PR scans read Forgejo with it (a worker's is written by home-config role fleet-worker, the workstation's is in rbw)"
+  return 0
+}
+
 # home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
 # reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
 # 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
@@ -445,6 +486,7 @@ lease_needs() {
   web_needs
   owner_needs
   home_logins
+  file_needs
 }
 
 # mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it
@@ -525,16 +567,43 @@ peers() {
   [ "$ready" -ge "$min" ]
 }
 
+# peers_homes -> peers' line for each lease home (fleet-lease homes), every need of one that is not ready
+# after it; rc 1 when any home is not lease-ready or never published. A record's own needs, so this reads
+# the same from any machine.
+peers_homes() {
+  local h f lines line from bad=0 n=0
+  need_ready_dir || return 2
+  lines=$(peers) || true
+  for h in $("$LEASE" homes 2>/dev/null); do
+    n=$((n + 1))
+    line=''
+    while IFS= read -r f; do [[ "$f" != "$h: "* ]] || { line=$f; break; }; done <<<"$lines"
+    [ -n "$line" ] || line="$h: has published no lease readiness (fleet-node publish there)"
+    echo "$line"
+    [ "$line" = "$h: lease-ready" ] && continue
+    bad=1
+    # Only a "not ready:" line already shows needs[0]; a stale or no-lease line shows none.
+    from=0; [[ "$line" != "$h: not ready: "* ]] || from=1
+    [ ! -f "$READY_DIR/$h" ] || jq -r --argjson f "$from" '.needs[$f:][]? | "  " + .' "$READY_DIR/$h" 2>/dev/null || true
+  done
+  [ "$n" -gt 0 ] || { echo "fleet-lease names no lease homes"; return 1; }
+  return "$bad"
+}
+
 case "${1:-}" in
   publish) publish ;;
+  files)
+    lease_files | while IFS='|' read -r path _; do [ -z "$path" ] || printf '%s\n' "$path"; done
+    ;;
   home)
     shift
     home "$@" || { echo "usage: fleet-node home <since epoch> <host>..." >&2; exit 2; }
     ;;
   peers)
     shift
+    [ "${1:-}" != --homes ] || { [ $# -eq 1 ] || { echo "usage: fleet-node peers --homes" >&2; exit 2; }; peers_homes; exit; }
     for a in "$@"; do
-      case "$a" in --names | --tools) ;; *) echo "usage: fleet-node peers [--names] [--tools]" >&2; exit 2 ;; esac
+      case "$a" in --names | --tools) ;; *) echo "usage: fleet-node peers [--names] [--tools] | peers --homes" >&2; exit 2 ;; esac
     done
     peers "$@"
     ;;
@@ -564,7 +633,7 @@ case "${1:-}" in
     sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"
     ;;
   *)
-    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|home <since> <host>...|publish|peers [--names] [--tools]" >&2
+    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|files|home <since> <host>...|publish|peers [--names] [--tools]|peers --homes" >&2
     exit 2
     ;;
 esac

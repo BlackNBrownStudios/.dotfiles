@@ -70,6 +70,21 @@ EOF
   echo '{}' >"$HOME/.config/agent-web/oauth.json"
   : >"$HOME/.config/agent-web/env"
   : >"$HOME/.config/systemd/user/agent-web.service"
+  lease_keys_all
+}
+
+# lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map
+# and the real push.sh, and a Forgejo token in the env, the first place forgejo-token looks.
+lease_keys_all() {
+  printf '#!/bin/sh
+[ "$1" = key-file ] && echo "$HOME/.local/state/model-lane/litellm.key"
+' >"$SANDBOX/bin/model-lane"
+  chmod +x "$SANDBOX/bin/model-lane"
+  mkdir -p "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
+  echo '{"gateway": {"reader_key_file": "~/.local/state/agentctl/eval-reader.key"}}' >"$HOME/.config/agentctl/harnesses.json"
+  echo sk-ml >"$HOME/.local/state/model-lane/litellm.key"
+  echo sk-rd >"$HOME/.local/state/agentctl/eval-reader.key"
+  export FORGEJO_TOKEN=fj
 }
 
 @test "a fresh node lists every sign-in, and both ready checks fail" {
@@ -344,6 +359,51 @@ homes_with_peer() {
   assert_output 1
 }
 
+@test "files lists each key a fleet-lease lane reads, by the path its reader names" {
+  lease_keys_all
+  run "$FLEET_NODE" files
+  assert_success
+  assert_output "$HOME/.local/state/model-lane/litellm.key
+$HOME/.local/state/agentctl/eval-reader.key"
+}
+
+@test "a missing or blank key file is not ready, and names who reads it (razer-laptop, 2026-12-02)" {
+  lease_ready_all
+  rm "$HOME/.local/state/model-lane/litellm.key"
+  printf ' \n' >"$HOME/.local/state/agentctl/eval-reader.key"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it every dispatch falls back to Opus. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
+  assert_line --partial "$HOME/.local/state/agentctl/eval-reader.key is missing, unreadable or blank: session-outcomes"
+  assert_equal "${#lines[@]}" 2
+}
+
+@test "a reader that cannot say where its key is, is a need, not a pass" {
+  lease_ready_all
+  printf '#!/bin/sh
+exit 2
+' >"$SANDBOX/bin/model-lane"
+  echo '{}' >"$HOME/.config/agentctl/harnesses.json"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_line --partial "model-lane cannot say where its gateway key is"
+  assert_line "$HOME/.config/agentctl/harnesses.json names no gateway.reader_key_file: stow the private overlay"
+}
+
+@test "a Forgejo token is asked of forgejo-token, so one in rbw counts and none at all is a need" {
+  lease_ready_all
+  unset FORGEJO_TOKEN
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "forgejo-token finds no Forgejo token"
+  printf '#!/bin/sh
+[ "$1" = get ] && echo fj-from-rbw
+' >"$SANDBOX/bin/rbw"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+}
+
 @test "ready with an unknown argument is a usage error, not a full check" {
   run "$FLEET_NODE" ready bogus
   assert_failure 2
@@ -516,6 +576,38 @@ stub_store_sync() {
   run "$FLEET_NODE" peers --names
   assert_failure 1
   assert_output node1
+}
+
+@test "peers --homes passes when every lease home is lease-ready, whatever a worker lacks" {
+  printf 'node1\nrazer\n' >"$SANDBOX/homes"
+  peer_record node1 true true 100
+  peer_record razer true true 100
+  peer_record hp false false 100 'notes is not installed'
+  run "$FLEET_NODE" peers --homes
+  assert_success
+  assert_output $'node1: lease-ready\nrazer: lease-ready'
+}
+
+@test "peers --homes trips on a home that lacks a need, naming every one, or that never published (the negative control)" {
+  printf 'node1\nrazer\n' >"$SANDBOX/homes"
+  peer_record razer true false 100 '/k/litellm.key is missing or empty: model-lane' 'forgejo-token finds no Forgejo token'
+  run "$FLEET_NODE" peers --homes
+  assert_failure 1
+  assert_line 'node1: has published no lease readiness (fleet-node publish there)'
+  assert_line 'razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
+  assert_line '  forgejo-token finds no Forgejo token'
+  run "$FLEET_NODE" peers --homes --names
+  assert_failure 2
+}
+
+@test "peers --homes names the first need too of a home whose line shows none (silent, or no-lease)" {
+  printf 'node1\nrazer\n' >"$SANDBOX/homes"
+  peer_record node1 true false 7000 '/k/litellm.key is missing'
+  peer_record razer false false 100 'forgejo-token finds no Forgejo token'
+  run "$FLEET_NODE" peers --homes
+  assert_failure 1
+  assert_line '  /k/litellm.key is missing'
+  assert_line '  forgejo-token finds no Forgejo token'
 }
 
 @test "peers does not count a silent peer or one that never holds the lease" {
