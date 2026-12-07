@@ -119,7 +119,7 @@ test("a ledger that is not being refreshed is amber", () => {
 test("the runs draw the page they are sent with its pager, and one page draws none", () => {
   showBuilds(bdata({ table: { ...bdata().table, total: 250, shown: 250, pager: { page: 2, pages: 3, per: 100 } } }));
   const b = runs.innerHTML;
-  assert.match(b, /<div id="bld-body">.*<td class="bad">red<\/td>.*<nav class="tpager".*rows 101-200 of 250<\/span><\/nav><\/div><\/div>/s);
+  assert.match(b, /<div id="bld-body" class="tbl-body">.*<td class="bad">red<\/td>.*<nav class="tpager".*rows 101-200 of 250<\/span><\/nav><\/div><\/div>/s);
   assert.doesNotMatch(b, /not shown/);
   showBuilds();
   assert.doesNotMatch(runs.innerHTML, /tpager/, "negative control: one page");
@@ -215,7 +215,7 @@ test("an opened run draws Summary, Changes, Tests, Jobs, Artifacts and Chain in 
   assert.match(b, /since #76 \(a1b2c3d, green\)/);
   assert.match(b, /<code>d4e5f6a<\/code> <span class="muted">#12<\/span> fix\(gate\): stop the retry/);
   assert.match(b, /and 2 more commits/);
-  assert.match(b, /<b>NEW<\/b> playmode Suite Case<div class="muted">Expected 1 but was 2<\/div>/);
+  assert.match(b, /<b>new<\/b> playmode Suite Case<div class="muted">Expected 1 but was 2<\/div>/);
   assert.match(b, /against #70 on main \(1 new\)/);
   assert.match(b, /<b>Artifacts<\/b> <span class="muted">2 artifacts, 88M live<\/span>/);
   assert.match(b, /<div class="cline"><b>release-binks-mac<\/b> 88M store until 2026-12-01<\/div>/);
@@ -398,7 +398,7 @@ test("the Tests section draws the run's totals, its picker and each suite", () =
   const b = tests_.innerHTML;
   assert.match(b, /<div data-tbl="t"><div id="tst-head"><h2 class="sec bad" id="sec-tests">Tests <span class="n">2<\/span><\/h2>/, "a failed suite hues the head");
   // The run's totals are a tile after the suites' state tiles (the Tests tblTab's tiles).
-  assert.match(run("testsTiles")(tdata()), /<span class="tl">TESTS<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
+  assert.match(run("testsTiles")(tdata()), /<span class="tl">tests<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
   assert.equal(run("testsTiles")(tdata({ lanes: [] })), "", "no lane, no tile");
   assert.match(b, /<select data-twin="run" aria-label="CI run of test"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
   assert.match(b, /<td class="bad">failed<\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td>/);
@@ -477,7 +477,7 @@ test("a suite whose failures are all quarantined is amber, and its tests say qua
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="warn">quarantined<\/span> held one/);
-  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">quarantined<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 
@@ -504,7 +504,7 @@ test("the suites and the Quarantine each draw the page they are sent under their
   const pager = { page: 1, pages: 2, per: 100 };
   showTests(tdata({ lanes: [lane({ table: ttable({ total: 150, shown: 150, pager }) })], quarantine: qdata({ table: { ...qdata().table, total: 120, shown: 120, pager } }) }));
   const b = tests_.innerHTML, q = b.indexOf('id="sec-quarantine"');
-  assert.match(b.slice(0, q), /<div id="tst-body">.*<nav class="tpager".*rows 1-100 of 150<\/span><\/nav><\/div><\/div>/s, "the suites' pager inside their data-tbl");
+  assert.match(b.slice(0, q), /<div id="tst-body" class="tbl-body">.*<nav class="tpager".*rows 1-100 of 150<\/span><\/nav><\/div><\/div>/s, "the suites' pager inside their data-tbl");
   assert.match(b.slice(q), /<nav class="tpager".*rows 1-100 of 120<\/span><\/nav>/s);
   assert.doesNotMatch(b, /not shown/);
   showTests(tdata({ quarantine: qdata() }));
@@ -618,7 +618,7 @@ test("opening a suite reads its tests then, failed first with result tiles count
   assert.deepEqual(asked, ["/api/tests/cases?run=9&tier=unit&suite=a.bats"]);
   let b = tests_.innerHTML;
   assert.match(b, /<span class="bad">failed<\/span> fails here <span class="muted">0.20s<\/span><pre class="joblog">line 2: \[ 1 -gt 2 \] failed<\/pre>/);
-  assert.match(b, /<button class="kb-tile" data-tone="bad" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">310<\/span><\/button>/);
+  assert.match(b, /<button class="kb-tile" data-tone="bad" data-ts="failed"><span class="tl">failed<\/span><span class="tv">310<\/span><\/button>/);
   assert.match(b, /<input id="cas-q" data-tsearch/);
   assert.match(b, /<div data-tbl="c">.*<nav class="tpager".*rows 1-100 of 312<\/span><\/nav>/s, "the cases' own pager, under their block");
   assert.doesNotMatch(b, /not shown/);

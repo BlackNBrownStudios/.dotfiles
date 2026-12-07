@@ -57,17 +57,20 @@ par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
 
 par_wait() { wait "${PAR_PIDS[@]}"; }
 
-# outcomes_newest [<rows file>] -> the newest session-outcomes line per session_id (its own reader rule); with a
-# file, only the sessions its rows' session_id names, picked as the lines stream past. canary_lanes joins a few
-# hundred canary runs, and slurping all 40k lines first peaked at 943 MB on every model-lane classify, so on
-# every dispatch start (ar-5068).
+# outcomes_newest [<rows file>] -> the newest session-outcomes line per session_id (its own reader rule), sorted
+# by session_id; with a file, only the sessions its rows' session_id names (canary_lanes, ar-5068). Nothing is
+# slurped: jq reads a line at a time and awk keeps the newest per id, keyed by the id's JSON so no id can hold
+# the tab. A slurp and group_by of the whole store (66k lines, 97 MB on 2026-12-07) peaked at 1 GB a call, and
+# agent-web's readers (models, sections, rules' kpi rows) ran it at once until razer's OOM killer took them.
 outcomes_newest() {
   if compgen -G "$BENCH_OUTCOMES_DIR/*/*.jsonl" >/dev/null; then
     if [ -n "${1:-}" ]; then
       cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl | jq -cn --slurpfile k "$1" \
         '([$k[].session_id | strings | {key: ., value: true}] | from_entries) as $ids | inputs | select((.session_id | type) == "string" and $ids[.session_id])'
     else cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl; fi
-  fi | jq -c -s 'map(select(.session_id)) | group_by(.session_id) | map(last) | .[]'
+  fi | jq -r 'select(.session_id) | "\(.session_id | tojson)\t\(tojson)"' \
+    | awk -F'\t' '{ last[$1] = $0 } END { for (k in last) print last[k] }' \
+    | LC_ALL=C sort -t "$(printf '\t')" -k1,1 | cut -f2-
 }
 
 # outcomes_latest -> {session_id: the newest outcome row, slimmed}. prs keeps each PR's escape facts as

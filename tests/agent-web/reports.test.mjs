@@ -80,7 +80,7 @@ test("Today draws the tiles, Needs you hued, the stream, and Digests folded; Arc
   reset();
   await open("");
   const html = box.innerHTML;
-  assert.match(html, /UNREAD/);
+  assert.match(html, /class="tl">unread</);
   assert.match(html, /<h2 class="sec warn" id="sec-needs">Needs you/);
   assert.match(html, /data-href="#reports\/2026-11-24-ups-switch"/, "a row's link is the server's");
   assert.match(html, /<details class="sec-d" data-k="sec:digests" id="sec-digests">/, "Digests starts shut");

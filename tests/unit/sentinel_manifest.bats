@@ -869,3 +869,43 @@ EOF2
     assert_success
   done
 }
+
+# -- runs-here: the watches this machine cannot run (ar-7433) -------------------------
+
+# watch_cmd <name> <expect_cmd> [<extra line>] -> a command watch in $BATS_TEST_TMPDIR/watches.
+watch_cmd() {
+  mkdir -p "$BATS_TEST_TMPDIR/watches"
+  printf 'name: %s\nprobe: command\nexpect_cmd: %s\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n%s\n' \
+    "$1" "$2" "${3:-}" >"$BATS_TEST_TMPDIR/watches/$1.yaml"
+}
+
+@test "runs-here names a tool of the dotfiles that ~/.local/bin lacks, with each watch that runs it" {
+  mkdir -p "$HOME/.local/bin"
+  watch_cmd a 'true; "$HOME/.local/bin/fleet-node" ready'
+  watch_cmd b 'fleet-node peers'
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/watches"
+  assert_success
+  assert_output "$(printf 'fleet-node\ta,b')"
+  # Control: linked, it names nothing.
+  printf '#!/bin/sh\n' >"$HOME/.local/bin/fleet-node"; chmod +x "$HOME/.local/bin/fleet-node"
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/watches"
+  assert_success
+  assert_output ''
+}
+
+@test "runs-here skips a lease: tools watch, a paused one and a probe that is not a command" {
+  mkdir -p "$HOME/.local/bin"
+  watch_cmd t 'fleet-node ready' 'lease: tools'
+  watch_cmd p 'fleet-node ready'
+  : >"$BATS_TEST_TMPDIR/watches/p.yaml.paused"
+  printf 'name: h\nprobe: http\ntarget: https://example.invalid/fleet-node\nexpect_status: 200\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$BATS_TEST_TMPDIR/watches/h.yaml"
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/watches"
+  assert_success
+  assert_output ''
+}
+
+@test "runs-here exits 3 when the watches directory does not exist" {
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/none"
+  assert_failure 3
+  assert_output --partial 'unreadable'
+}

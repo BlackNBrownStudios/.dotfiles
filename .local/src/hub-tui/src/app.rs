@@ -641,7 +641,8 @@ pub struct App {
     pub coverage: Option<hub_core::departments::Coverage>,
     /// The Projects tab's Deliverables section; None until the first read.
     pub deliverables: Option<Result<hub_core::deliverables::Deliverables, String>>,
-    /// The Costs tab's read; None until the first.
+    /// The Costs tab's read, None until the first; `--once` and `hub cards` hold only the card's sources here
+    /// (`costs::read_card`), which no tab renders.
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,

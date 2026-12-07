@@ -229,6 +229,11 @@ pub struct Costs {
     pub at: i64,
     /// `<part>: <why>` for each source that could not be read; the rest still show.
     pub errors: Vec<String>,
+    /// The part of `errors` the Costs card draws from (Prometheus, claude-acct series, dispatch
+    /// log): the card names and ambers on these only, so a source only the tab shows cannot
+    /// drop it.
+    #[serde(skip)]
+    pub card_errors: Vec<String>,
     pub evals: Vec<Eval>,
     /// fleet-bench's own window for the evaluation columns.
     pub eval_days: Option<u32>,
@@ -322,22 +327,51 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         Err(e) => c.errors.push(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
-    let base = crate::prom::base();
-    if let Err(e) = &base {
-        c.errors.push(format!("Prometheus: {e}"));
-    }
-    c.burn = read_burn(base.as_deref().ok(), paths, now, &mut c.errors);
-    // The allowance in force is named on the Burn headline, and the same read is the Limits
-    // sections', so one `settings --json` run feeds both.
+    // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
     // A failed read is the view's own `error`, which the two sections show: it is not a read error
     // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
+    let conf = read_burn_card(&mut c, runner, paths, now);
+    c.pace = crate::settings::view(conf, &c.burn);
+    c.consumers = crate::gateway::read(runner, &paths.gateway);
+    c
+}
+
+/// The Costs card's sources alone: the fleet cost, the month's bills and the Burn headline. The
+/// one-shot card builders (`hub cards`, `hub --once`) read this, not `read`, so they run neither
+/// `fleet-bench` nor the calls and token files the tab alone draws.
+pub fn read_card(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
+    let mut c = Costs {
+        at: now,
+        ..Costs::default()
+    };
+    read_cash(&mut c, paths, now);
+    // The settings read is the Limits sections' too; the card draws none.
+    let _ = read_burn_card(&mut c, runner, paths, now);
+    c
+}
+
+/// The Burn headline's sources and the allowance named on it, shared by `read` and `read_card`.
+/// Their errors join `errors` and `card_errors`. Returns the `settings --json` read for the
+/// Limits sections.
+fn read_burn_card(
+    c: &mut Costs,
+    runner: &dyn Runner,
+    paths: &Paths,
+    now: i64,
+) -> Result<crate::settings::Settings, String> {
+    let mut errs = vec![];
+    let base = crate::prom::base();
+    if let Err(e) = &base {
+        errs.push(format!("Prometheus: {e}"));
+    }
+    c.burn = read_burn(base.as_deref().ok(), paths, now, &mut errs);
+    c.card_errors.extend(errs.iter().cloned());
+    c.errors.extend(errs);
     let conf = crate::settings::read(runner);
     if let Some(a) = conf.as_ref().ok().and_then(|c| c.named()) {
         c.burn.set_allowance(a);
     }
-    c.pace = crate::settings::view(conf, &c.burn);
-    c.consumers = crate::gateway::read(runner, &paths.gateway);
-    c
+    conf
 }
 
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
@@ -352,6 +386,11 @@ fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
+    read_cash(c, paths, now);
+}
+
+/// The fleet's 24h cost and this month's bills, which the card draws as well as the tab.
+fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
     c.fleet_cost = match crate::fleet_cost::load(&paths.fleet_cost) {
         Ok(f) => {
             let block = crate::fleet_cost::build(&f, now);

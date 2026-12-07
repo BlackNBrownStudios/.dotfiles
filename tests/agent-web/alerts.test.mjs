@@ -75,11 +75,11 @@ test("the sections come in the layout's order, each open: the strip, then one in
   assert.ok(order.every((i) => i >= 0), order.join(","));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(h.indexOf('class="seg fseg istrip kb-scroll"') < order[0], "the strip is the first row");
-  assert.match(h, /cchip bad">FIRING<\/span>/);
+  assert.match(h, /cchip bad">firing<\/span>/);
   // Each fold's head is its title and count, toned by its own level; the state chips break the firing count down.
   assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
-  assert.match(h, /data-ts="trip"[^>]*><span class="tl">TRIP<\/span><span class="tv">1<\/span>/);
-  assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">FIRING<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with the level chip");
+  assert.match(h, /data-ts="trip"[^>]*><span class="tl">trip<\/span><span class="tv">1<\/span>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">firing<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with the level chip");
   assert.match(show(data({ tone: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
   // Health and Firing show; the rest wait behind the strip.
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="health" id="sec-health"/);
@@ -164,7 +164,7 @@ test("a firing row names its project, a fleet-wide one a dash, and the watches l
 
 test("health names every domain, the red first, and lists no component row", () => {
   const h = show(data());
-  assert.ok(h.indexOf("k3s RED") < h.indexOf("ci OK"), h);
+  assert.ok(h.indexOf("k3s red") < h.indexOf("ci ok"), h);
   assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red domain tones the head");
   assert.match(show(data({ health: [{ name: "ci", tone: "ok" }] })), /<h2 class="sec">Health <span class="n">1<\/span><\/h2>/);
   const read = new RegExp(`<div class="cline"><b>read</b> ${run(`clock(${NOW} * 1e3)`)}</div></div>`);
@@ -194,7 +194,7 @@ test("a source that failed is an error line, and nothing firing says so", () => 
   const h = show(data({ tone: "neutral", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
   assert.match(h, /<div class="kb-card err">watches: no such dir<\/div>/);
   assert.match(h, /Nothing is firing\./);
-  assert.match(h, /cchip ">NO DATA<\/span>/);
+  assert.match(h, /cchip ">no data<\/span>/);
 });
 
 test("fixes: open rows lead with their ticket, then outcome, red, run, PR, CI and age; the settled fold to a count", () => {
@@ -256,8 +256,8 @@ const section = (h, k, next) => h.slice(h.indexOf(`id="sec-${k}"`), next ? h.ind
 
 test("watches are a shared table: state tiles in their hue, a search bar on the rows, every watch in the reader's order", () => {
   const sec = section(show(data(), "watches"), "watches", "history");
-  assert.match(sec, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile" data-tone="bad" data-ts="trip"><span class="tl">TRIP<\/span><span class="tv">1<\/span><\/button>/);
-  assert.match(sec, /<button class="kb-tile" data-tone="ok" data-ts="ok"><span class="tl">OK<\/span><span class="tv">1<\/span>/);
+  assert.match(sec, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile" data-tone="bad" data-ts="trip"><span class="tl">trip<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(sec, /<button class="kb-tile" data-tone="ok" data-ts="ok"><span class="tl">ok<\/span><span class="tv">1<\/span>/);
   assert.match(sec, /<button class="kb-tile zero" data-ts="new">/, "a state no watch is in is plain");
   assert.match(sec, /<div class="tqbar"><input id="al-w-q" data-tsearch/);
   assert.ok(sec.indexOf("tqbar") < sec.indexOf("<table"), "the bar sits on top of the table");

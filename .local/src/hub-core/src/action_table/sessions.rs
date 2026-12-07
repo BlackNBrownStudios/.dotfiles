@@ -395,7 +395,7 @@ mod tests {
 
     fn go(name: &str, kv: &[(&str, &str)]) -> (Result<String, String>, Vec<String>) {
         let f = fake();
-        let r = run(&find(name).unwrap(), &args(kv), true, &ctx(&f));
+        let r = run(&find(name).unwrap(), &args(kv), true, &ctx(&f)).map_err(String::from);
         (r, f.ran.into_inner())
     }
 

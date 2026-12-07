@@ -28,7 +28,7 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$HERE/../lib/agent-proof.sh"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
-SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
+SNAPSHOTS="${DAYLOG_SNAPSHOTS:-$HERE/../lib/day-log-snapshots.py}"   # the work/agents/ci sections; a test stubs it
 
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
@@ -247,19 +247,36 @@ gather() {
        tokens: ($tokens[0] // $p.tokens // null),
        gates: (if $gates[0] == "FAILED" then ($p.gates // null) else $gates[0] end),
        timeline: (if ($timeline[0] | length) > 0 then $timeline[0] else ($p.timeline // []) end)}' |
-    "$SNAPSHOTS" enrich --start "$s" --end "$e" --prev "$prev" ${DAYLOG_CI_FILE:+--ci-file "$DAYLOG_CI_FILE"}
+    "$SNAPSHOTS" enrich --start "$s" --end "$e" --prev "$prev" ${DAYLOG_CI_FILE:+--ci-file "$DAYLOG_CI_FILE"}; gather_stages "${PIPESTATUS[@]}"
+}
+
+# gather_stages <jq status> <enrich status>: pipefail folds gather's two stages into one status, so name the
+# one that failed (ar-7948).
+gather_stages() {
+  # enrich first: one that dies before reading its input leaves jq at 141 (SIGPIPE), which is its symptom
+  [ "$2" -eq 0 ] || { say "gather: snapshots enrich ($SNAPSHOTS) exited $2 (the record build, jq -n, exited $1)"; return 1; }
+  [ "$1" -eq 0 ] || { say "gather: the record build (jq -n) exited $1"; return 1; }
 }
 
 # snapshot <day>: gather and write the record atomically, under a lock (the board and the
 # morning finalize can both write today's or yesterday's record).
 snapshot() {
-  local day="$1" out
+  local day="$1" out tmp
   mkdir -p "$DAYLOG_DIR" || return 1
   out="$(record_of "$day")"
+  # Per-process, so the failure rm below never removes a waiter's file once the lock is released. The
+  # store ignores daylog/*.tmp and *.err: store-sync's `git add -A` once committed the in-flight file,
+  # and a peer's later delete removed it here mid-gather (43 of 46 exits in 7d, ar-7948).
+  tmp="$out.$$.tmp"
   (
-    flock 9
-    gather "$day" > "$out.tmp" && jq -e .schema "$out.tmp" >/dev/null && mv "$out.tmp" "$out"
-  ) 9>"$DAYLOG_DIR/.lock" || { rm -f "$out.tmp"; say "could not write $out"; return 1; }
+    # Each step names itself on failure; gather's stderr lands in $out.err (kept on a failure, its tail printed).
+    trap 'rm -f "$tmp"' EXIT; trap 'exit 143' TERM   # a killed run leaves no orphan
+    flock 9 || { say "snapshot step flock failed (exit $?): $DAYLOG_DIR/.lock"; exit 1; }
+    gather "$day" > "$tmp" 2> "$out.err" || { say "snapshot step gather failed (exit $?), stderr tail of $out.err: $(tail -n 5 "$out.err" | paste -sd'|' - | cut -c1-300)"; exit 1; }
+    jq -e .schema "$tmp" >/dev/null || { say "snapshot step schema check failed: $tmp has no .schema (size $(wc -c < "$tmp" 2>&1))"; exit 1; }
+    mv "$tmp" "$out" || { say "snapshot step mv failed (exit $?): $tmp -> $out"; exit 1; }
+    cat "$out.err" >&2; rm -f "$out.err"   # a warning from a gather that still succeeded stays in the journal
+  ) 9>"$DAYLOG_DIR/.lock" || { rm -f "$tmp"; say "could not write $out"; return 1; }
   # Only today's record is today's numbers: re-gathering a past day must not overwrite them. Only the
   # fleet-lease holder publishes: a peer's own record is a second, lower reading of each agent_day
   # gauge (razer 66 vs 77, ar-4373), and fleet-lease renew removes the copy a handover leaves.

@@ -490,6 +490,44 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
+// `open` is `agent + human`: a parked agent row and an agent epic are in the feed and in neither
+// count, so the bar's A + H and Home's Board card read the same rows (ar-7922: 333 vs 253 + 71).
+#[test]
+fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
+    let dir = sheet(
+        "feed-open-sum",
+        "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] human task <!-- id:dm-1 -->\n- [/] human doing <!-- id:dm-2 -->\n",
+    );
+    write_agent_sheet(
+        &dir,
+        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
+         - [ ] fix(a): a plain row <!-- id:dm-3 -->\n\
+         - [/] fix(a): a started row <!-- id:dm-4 -->\n\
+         - [ ] fix(a): a parked row #hold/row-dm-5 <!-- id:dm-5 -->\n\
+         - [ ] epic(a): an agent epic <!-- id:dm-6 -->\n",
+    );
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    assert!(
+        rows.iter().any(|r| r.parked),
+        "the fixture has a parked row"
+    );
+    let t = Totals::of(&rows, &[proj]);
+    assert_eq!(
+        (t.human, t.agent),
+        (2, 2),
+        "dm-5 and dm-6 are counted nowhere"
+    );
+    assert_eq!(
+        t.open,
+        t.agent + t.human,
+        "one rule per lane, so the sum holds"
+    );
+    assert_eq!(t.doing, 2, "doing follows the same rows");
+    assert_eq!(t.running + t.queued, t.doing);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // A demo project for the feed tests: three open rows on the human sheet (one later, one closed),
 // one on the agent board, and a playtest.md left from the retired lane (2026-12-01), read by nothing.
 fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
