@@ -467,6 +467,26 @@ lease_guard() {
   return "$rc"
 }
 
+# holder_read <verb> [args] -- rc 0 when another machine holds the fleet lease: <verb> ran there (one hop, through
+# fleet_host_run) and HOLDER_RC is its rc. stats and starved count what the holder's passes wrote; this
+# machine's copy is its last tenure's, so off the holder they read days-old numbers as current (the
+# workstation, 2026-12-07, ar-7982). No holder known: say so, HOLDER_RC 2. Rc 1: answer here (this
+# machine holds it, or this call is the hop, FLEET_DISPATCH_HOP).
+holder_read() {
+  local holder rc=0
+  [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 1
+  fleet-lease held >/dev/null 2>&1 || rc=$?
+  case $rc in
+    1) holder=$(fleet-lease holder 2>/dev/null) && [ -n "$holder" ] || rc=2 ;;
+    2) ;;
+    *) return 1 ;;
+  esac
+  if [ "$rc" = 2 ]; then
+    say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2; HOLDER_RC=2; return 0
+  fi
+  HOLDER_RC=0; fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" || HOLDER_RC=$?
+}
+
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
 # (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
 item_repo() {
@@ -530,6 +550,7 @@ main() {
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
     reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;;
+    stats | starved) ! holder_read "$@" || return "$HOLDER_RC" ;;
   esac
   case "${1:-}" in
     run)

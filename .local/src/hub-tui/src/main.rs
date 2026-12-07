@@ -409,7 +409,13 @@ fn needs(args: Vec<String>) -> i32 {
         println!("{out}");
         return 0;
     }
-    let paths = hub_core::pager::Paths::from_env();
+    let paths = match hub_core::pager::Paths::from_env() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("hub needs --page: {e}");
+            return 1;
+        }
+    };
     let now = chrono::Utc::now().timestamp();
     match hub_core::pager::run(
         &home.needs,

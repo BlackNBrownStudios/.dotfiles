@@ -45,6 +45,38 @@ setup() {
   refute_line 'learn'
 }
 
+@test "off the lease holder a singleton's row is the holder's, an every-node row this machine's; a holder that does not answer reads unread (ar-7982)" {
+  # The workstation listed its own last tenure's verdicts for razer-laptop's lanes, days old.
+  printf 'SCOPE=every-node\n' >> "$HOME/.config/agentctl/agents/beta.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/alpha"
+  printf WORKED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  printf '#!/bin/sh\ncase "$1" in held) exit 1 ;; holder) echo razer ;; esac\n' > "$SANDBOX/bin/fleet-lease"
+  printf '#!/bin/sh\necho "$*" >> "%s/hostrun.args"\n[ -z "$HOSTRUN_FAIL" ] || exit 255\nprintf "alpha\\trunning\\tOK 3m\\tSat 09:00:00\\nbeta\\tidle\\tOK 1d\\t-\\n"\n' "$SANDBOX" > "$SANDBOX/bin/fleet-host-run"
+  chmod +x "$SANDBOX/bin/fleet-lease" "$SANDBOX/bin/fleet-host-run"
+  run "$AGENTCTL_BIN" list
+  assert_success
+  assert_line 'fleet lease: its singleton lanes run on razer; their rows are read there'
+  assert_line --regexp '^  alpha +running +OK 3m +Sat 09:00:00 +purpose of alpha$'
+  assert_line --regexp '^  beta +idle +- +Fri 02:00:00 +purpose of beta$'
+  assert_equal "$(cat "$SANDBOX/hostrun.args")" 'razer agentctl list --rows'
+  # Negative control: the holder does not answer, and the stale local verdict is not shown.
+  HOSTRUN_FAIL=1 run "$AGENTCTL_BIN" list
+  assert_success
+  assert_line 'fleet lease: razer holds it and did not answer, so its singleton lanes read unread'
+  assert_line --regexp '^  alpha +unread +- +- +purpose of alpha$'
+  refute_output --partial WORKED
+}
+
+@test "list --rows is this machine's own rows, tab separated, with no lead or header" {
+  mkdir -p "$AGENTCTL_STATE_DIR/alpha"
+  printf WORKED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  run "$AGENTCTL_BIN" list --rows
+  assert_success
+  assert_line --index 0 --regexp $'^alpha\tidle\tWORKED [0-9]+s\tFri 01:00:00$'
+  assert_line --index 1 $'beta\tidle\t-\tFri 02:00:00'
+  assert_equal "${#lines[@]}" 2
+}
+
 @test "a runner on the coordinate lane is listed under it, not invalid" {
   sed -i 's/^LANE=observe/LANE=coordinate/' "$HOME/.config/agentctl/agents/beta.conf"
   run "$AGENTCTL_BIN" list
