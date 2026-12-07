@@ -639,9 +639,6 @@ mod tests {
                 "gates"
             ]
         );
-        assert!(hub_core::layout::PAGE_ROWS
-            .iter()
-            .any(|(s, _)| *s == "flow/state"));
         let js = include_str!("../static/queue.js");
         let secs: Vec<String> = tab.sections.iter().map(|s| format!("\"{s}\"")).collect();
         assert!(

@@ -243,7 +243,8 @@ function tblTab(o) {
   const t = Object.assign({ data: null, err: null, sel: null }, o.state), id = o.id, pre = o.pre || "", elId = o.el || id;
   const shown = o.shown || (() => st.tab === o.tab);
   const table = () => (o.table ? o.table(t) : t.data?.table);
-  const part = (k, f) => (f ? `<div id="${id}-${k}">${f(t)}</div>` : "");
+  // The body is .tbl-body: on a desk its panel scrolls its rows under a pinned head (app.css).
+  const part = (k, f) => (f ? `<div id="${id}-${k}"${k === "body" ? ' class="tbl-body"' : ""}>${f(t)}</div>` : "");
   const open = () => o.open && o.open();
   const days = () => (o.days ? tblDays(o.days(t)) : "");
   const extra = () => (o.tiles ? o.tiles(t) : "");
@@ -316,6 +317,8 @@ function tblTab(o) {
     setQuery(tblSet(st.views[o.tab], patch, pre));
     if (o.reset) o.reset(t);
     const read = t.refresh();
+    // A view change (a page, a sort, a filter) is a new list: its panel starts at the first row.
+    Promise.resolve(read).then(() => { const p = $(id + "-body")?.firstElementChild; if (p?.classList?.contains("kb-scroll")) p.scrollTop = 0; });
     if (paged) Promise.resolve(read).then(() => { const b = $(id + "-body"); if (b && b.getBoundingClientRect().top < 0) b.scrollIntoView({ block: "start" }); $(elId)?.querySelector(`[data-tbl="${pre}"] .tpager [aria-current]`)?.focus({ preventScroll: true }); });
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked
