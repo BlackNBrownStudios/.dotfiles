@@ -693,8 +693,6 @@ add_admit() {
     echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
   fi
   [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
-  # A check measures what is live, so it waits for its after: to land and never stacks on its open PR (ar-8044).
-  [ "$ctype" != check ] || AQ_ADD_STACKS=''
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
   # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
   # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,

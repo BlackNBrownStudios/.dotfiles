@@ -104,7 +104,7 @@ stack_same_checkout() {
 stack_dependent() {
   if [ -n "${1-}" ]; then
     { plan_phase_item "$1" && [ "$(fm_get "$1" type)" != check ]; } || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
-  else [ -n "${AQ_ADD_STACKS-}" ]; fi
+  else [ -n "${AQ_ADD_STACKS-}" ] && [ "${ctype-}" != check ]; fi  # ctype: cmd_add's parsed type, set before any gate reads this
 }
 
 # add_stacks <text> <tags> -- prints 1 when the add under way may stack on its after: item's open PR
