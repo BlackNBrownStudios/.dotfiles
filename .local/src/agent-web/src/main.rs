@@ -499,7 +499,9 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// After a write through this server (an answer, a park, a board or session action), the first
 /// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
 /// the write before its file event lands. A module with its own cache clears it in its handler
-/// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
+/// (`queue`, `epics`); Flow's inbox review is cleared here, since its writes are action-table rows
+/// and a project switch, which no handler of its own runs. Typing into a pane (`/api/send`) writes
+/// no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
     let res = next.run(req).await;
