@@ -21,20 +21,20 @@ skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-get() {
+gh_get() {
   curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api/$1"
 }
 
-get "actions/runs?status=queued&per_page=100" >"$tmp/runs-queued" &
+gh_get "actions/runs?status=queued&per_page=100" >"$tmp/runs-queued" &
 q=$!
-get "actions/runs?status=in_progress&per_page=100" >"$tmp/runs-in_progress"
+gh_get "actions/runs?status=in_progress&per_page=100" >"$tmp/runs-in_progress"
 wait "$q"
 runs=$(jq -r '.workflow_runs[].id' "$tmp/runs-queued" "$tmp/runs-in_progress" | sort -u | awk -v skip="$skip" '$0 != skip')
 
 # One call per run, all at once: about 15 runs at a busy hour, so this stays a second or two.
 pids=()
 for r in $runs; do
-  get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r" &
+  gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r" &
   pids+=("$!")
 done
 for p in "${pids[@]}"; do wait "$p"; done
