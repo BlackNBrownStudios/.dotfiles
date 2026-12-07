@@ -808,18 +808,17 @@ jobs:
   # pulled (run 46513903818, cut at the guard in its second test step), 11 and 1 s on a quiet node
   # (ar-6999). After it, 135 PR jobs (2026-12-02 01:48-15:42 UTC) reached the first bats step in
   # p50 64 s, p90 103 s, max 180 s, where a dind job on 2026-11-26 spent 3m48 in test-image and 2m05
-  # starting the build's container (ar-7345). Green jobs read p50 290 s, p90 393 s, so the job is still
-  # over its budget, on test time and not setup: mostly the inbox step (p50 170 s, p90 252 s), serial
-  # because the runner books 750m (home-config apps/actions-runner-controller/repo-scale-sets.yaml,
-  # CI_CPU_MILLI) and cpus.sh gives --jobs 1. The one guard cut, run 46810584959 beside the schedule's
-  # full suite, was that step at 442 s after 66 s of setup.
+  # starting the build's container (ar-7345). As one pod, green jobs read p50 290 s, p90 393 s, over
+  # budget on test time, not setup: mostly the inbox files (p50 170 s, p90 252 s), serial because the
+  # runner books 750m (home-config apps/actions-runner-controller/repo-scale-sets.yaml, CI_CPU_MILLI)
+  # and cpus.sh gives --jobs 1. It was cut at the guard by that step (run 46810584959 at 442 s after
+  # 66 s of setup; PR #4856's runs 47877499285 and 47882059011 under load). So it runs as two pods,
+  # each with its own setup and guard: `plan` the inbox session and planner files and the board join,
+  # `triage` the inbox sweep and outbox files and the rest. Each step's FILES stays literal, because
+  # pick.sh reads them from this job, and ci_gate.bats checks each test step runs on one part.
   # With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
   # and tests/Makefile resolves it against the checkout.
-  # Two pods, each under the guard: the inbox files on one core (p50 170 s, p90 252 s) cut the job at
-  # 10 min under load (PR #4856: run 47877499285 at test 123 of 150, run 47882059011 after the last
-  # inbox test). `plan` runs the session and planner files, `triage` the sweep and outbox files and
-  # every other step. Each step's FILES stays literal, because pick.sh reads them from this job.
   notes:
     name: notes bats (real notes binary, ${{ matrix.part }})
     needs: [image, weights]
@@ -874,13 +873,13 @@ jobs:
         run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
       # Right after the build, so a red test still leaves the next run a binary.
       - name: Save the notes binary
-        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && matrix.part == 'plan'
         uses: actions/cache/save@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
-        if: matrix.part == 'triage'
+        if: matrix.part == 'plan'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager sweep and outbox, on the real notes
         if: matrix.part == 'triage'
