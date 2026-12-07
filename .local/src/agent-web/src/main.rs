@@ -232,9 +232,22 @@ fn main() -> Result<()> {
     heap::runtime()?.block_on(serve())
 }
 
+/// The most address space one command agent-web runs may take: `AGENT_WEB_CHILD_MEM_MB`, else
+/// `CHILD_MEM_MB`. It sits above the largest reader seen (`fleet-bench kpi`, 1.7 GB resident on
+/// 2026-12-07) and under the unit's `MemoryMax`, so one runaway `jq` fails its own read.
+fn child_address_space() -> u64 {
+    const CHILD_MEM_MB: u64 = 3072; // mechanism: default above the largest reader, see above
+    let mb = std::env::var("AGENT_WEB_CHILD_MEM_MB")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(CHILD_MEM_MB);
+    mb << 20
+}
+
 async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
+    actions::cap_children(child_address_space());
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
