@@ -523,6 +523,36 @@ pub fn log_line(e: &Event) -> String {
     format!("{at} {}{id} {place}{lane}{by}: {words}{why}", e.action)
 }
 
+/// The events `notes log` prints: this machine's record of `day` or the last `days`, plus the
+/// rows other hosts' gates admitted then ([`crate::gate::ledger_elsewhere`]), oldest first.
+pub(crate) fn log_events(
+    p: &Profile,
+    day: Option<&str>,
+    days: Option<i64>,
+) -> (Vec<Event>, Vec<Reject>) {
+    let today = chrono::Local::now().date_naive();
+    let (mut events, rejects, span) = match day {
+        Some(d) => {
+            let (e, r) = read_day(p, d);
+            let on = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+            (e, r, on.map(|d| (d, d)))
+        }
+        None => {
+            let n = days.unwrap_or(1).max(1);
+            let (e, r) = read_since(p, n);
+            (e, r, Some((today - chrono::Duration::days(n - 1), today)))
+        }
+    };
+    if let Some((from, to)) = span {
+        let more = crate::gate::ledger_elsewhere(p, from, to);
+        if !more.is_empty() {
+            events.extend(more);
+            events.sort_by_cached_key(|e| chrono::DateTime::parse_from_rfc3339(&e.ts).ok());
+        }
+    }
+    (events, rejects)
+}
+
 /// `notes log`: the events of `day`, or of the last `days`, today when neither is given.
 pub fn log(
     p: &Profile,
@@ -531,11 +561,7 @@ pub fn log(
     filter: &Filter,
     json: bool,
 ) -> anyhow::Result<i32> {
-    let (events, rejects) = match (day, days) {
-        (Some(d), _) => read_day(p, d),
-        (None, Some(n)) => read_since(p, n),
-        (None, None) => read_since(p, 1),
-    };
+    let (events, rejects) = log_events(p, day, days);
     print(events.iter().filter(|e| filter.hits(e)), json)?;
     // A line that does not read has no fields to filter on, so only the unfiltered log has it.
     if json && filter.is_empty() {
