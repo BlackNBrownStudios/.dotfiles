@@ -344,7 +344,7 @@ mod tests {
             r#"{"type":"user","message":{"content":"grep "permissionMode" says nothing"}}"#,
         ];
         // The last turn sits past the tail `turns` reads, so the row has no event.
-        lines.extend(std::iter::repeat(filler).take(read::TURNS_TAIL));
+        lines.extend(std::iter::repeat_n(filler, read::TURNS_TAIL));
         let p = tmpfile("streamed-long", &lines);
         let a = row(&p);
         assert_eq!(

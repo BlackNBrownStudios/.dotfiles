@@ -217,12 +217,7 @@ fn new_state(
 }
 
 fn main() -> Result<()> {
-    // Before the runtime starts its threads, so none has a malloc arena of its own (heap.rs).
-    heap::cap_arenas();
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(serve())
+    heap::runtime()?.block_on(serve())
 }
 
 async fn serve() -> Result<()> {
