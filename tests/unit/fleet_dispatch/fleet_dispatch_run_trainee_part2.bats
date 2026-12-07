@@ -319,3 +319,27 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool
   assert_line '  atrain next: none, atrain: nim: its 5h window at 76%'
 }
+
+@test "trainee floor: a harness one of whose trainee routes the upstream refuses is shut, and trainee-pool shows its source shut with that why (ar-7867)" {
+  trainee_ready
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  fleet_state 8
+  : > "$DISPATCH_LANE_RUNS"
+  row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-go -->"
+  verdict game agent tr-go dispatch
+  # Negative control: both routes admit a start, so go is open and gotrain takes the row.
+  TRAINEE_CONF=$TRAINEE_LANE run ladder_open_why gotrain
+  assert_success
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .next[0].id]' <<<"$output")" '[true,"tr-go"]'
+  # Go's monthly limit spent, as on 2026-12-06: the source row still has room, its kimi route does not.
+  route_spent 'go (kimi)' 'go: the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h'
+  TRAINEE_CONF=$TRAINEE_LANE run ladder_open_why gotrain
+  assert_failure; assert_output 'gotrain: go: the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h'
+  assert_called 'claude-acct room --source go --model go (kimi)'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .why, .next[0].from]' <<<"$output")" \
+    '[false,"the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h",null]'
+}
