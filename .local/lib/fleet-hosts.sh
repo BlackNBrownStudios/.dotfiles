@@ -8,6 +8,14 @@
 # sessions on it, wt opens them there, fleet-sessions reads them back. It holds every lease peer,
 # the workstation too, so whichever machine holds the fleet lease places on all the others: each
 # machine skips only itself (fleet_peer_rows), and its own room is its pace, not its roster row.
+#
+# Bash only: sourced into zsh (Claude's Bash tool on the workstation) BASH_SOURCE is empty, so the
+# project map never loaded and the roster read as empty with no word (ar-7882). Another shell runs
+# fleet-host-run, or bash -c.
+[ -n "${BASH_VERSION:-}" ] || {
+  echo "fleet-hosts.sh: a bash library, sourced from another shell; run fleet-host-run <worker> <cmd>, or bash -c '. fleet-hosts.sh; ...'" >&2
+  return 1
+}
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
@@ -17,10 +25,16 @@ _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 : "${FLEET_ROSTER_MAX_SECS:=900}"   # a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
 : "${FLEET_ROSTER_RETRY_SECS:=60}"   # after a failed fetch, seconds before a read tries again
 
-# fleet_inventory_repo -> home-config's checkout, from the project map.
+# fleet_inventory_repo -> home-config's checkout, from the project map. A machine whose map names
+# no home-config checkout has no fleet and says nothing; a project-name.sh that does not load, or
+# loads without project_repo_path, is a fault, said on stderr.
 fleet_inventory_repo() {
-  declare -F project_repo_path >/dev/null ||
-    . "${PROJECT_NAME_LIB:-$_fh_lib/../../.config/shared-hooks/project-name.sh}" 2>/dev/null || return 1
+  local pn="${PROJECT_NAME_LIB:-$_fh_lib/../../.config/shared-hooks/project-name.sh}"
+  declare -F project_repo_path >/dev/null || . "$pn" 2>/dev/null
+  declare -F project_repo_path >/dev/null || {
+    echo "fleet-hosts: cannot load project_repo_path from $pn, so the fleet roster reads as empty" >&2
+    return 1
+  }
   local hc; hc=$(project_repo_path home-config 2>/dev/null) && [ -n "$hc" ] || return 1
   printf '%s' "$hc"
 }
