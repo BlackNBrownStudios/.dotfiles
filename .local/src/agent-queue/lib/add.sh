@@ -108,6 +108,7 @@ row_brief() {
   if [ "$(bare_words <<<"$first")" = "$(bare_words <<<"$1")" ]; then printf '%s' "$rest"; else printf '%s' "$body"; fi
 }
 
+# A named epic is tagged #of/ whichever board it is on: a verify of another board's epic (hc-1793, ar-4938) got no #of/ (hc-1842).
 # file_story <project> <title> <priority> <epic> <want> <body> [<keep>] [<gates>] [<tags>] [<item>] -> "<board><TAB><profile><TAB><id>" of the story row
 # the item closes on merge, or nothing, or `gated` when the board's intake gate or daily cap (the setting intake.daily_cap, QUEUE.md "Admission")
 # refused the row: a plan's phase or a follow-up past the cap files no row, and its caller files no item either. An item not promoted from the board is still a story on its
@@ -202,8 +203,6 @@ file_story() {
       return 0
     fi
   fi
-  # a named epic is tagged whichever board it is on: a verify of another board's epic (hc-1793, ar-4938) was written
-  # with no #of/ when only this board's codes passed (hc-1842)
   [ -z "$4" ] || of=" #of/$4"
   # The row's words: no markers or #tags of the task's own. The board refuses untyped text, so the
   # row is `notes`'s typed form of them, cut to the board's 80.
