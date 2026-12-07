@@ -68,6 +68,12 @@ fn title_words(title: &str) -> BTreeSet<String> {
 }
 
 pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
+    lint_with(p, gone, project_map::cached().as_deref())
+}
+
+/// [`lint`] against project map `map`, which places a `.repos/<checkout>` link's clone so a doc
+/// its origin has never counts as broken ([`crate::agent_sheet::export_on_origin`]).
+fn lint_with(p: &Profile, gone: &List, map: Option<&project_map::Registry>) -> Result<Report> {
     let reg: Option<Registry> = registry::load(p)?;
     let vocab = tag_vocab(reg.as_ref());
     let core = reg.as_ref().map(|r| core_topics(p, r)).unwrap_or_default();
@@ -157,7 +163,9 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
     }
 
     // The index scan resolves links between scanned notes; a target it cannot place may still be
-    // a real file (a journal note, a `_log`), which is not broken.
+    // a real file (a journal note, a `_log`), which is not broken, and a `.repos` link may name a
+    // doc the clone's origin has that this machine's export predates (the hub synced from a machine
+    // that fetched later), which is not broken either.
     // SCHEMA.md is the contract, not an article: its example links name pages no vault must have.
     let schema = p.knowledge.join(crate::knowledge::SCHEMA_FILE);
     let scan = index::scan(p)?;
@@ -174,7 +182,9 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
         let on_disk = [p.root.join(format!("{target}.md")), p.root.join(target)]
             .iter()
             .any(|f| f.is_file());
-        if !on_disk {
+        if !on_disk
+            && !map.is_some_and(|m| crate::agent_sheet::export_on_origin(m, &p.vault, target))
+        {
             report
                 .class("broken_link")
                 .push(format!("{src}.md -> [[{target}]]"));
@@ -376,13 +386,87 @@ mod tests {
         let p = config::test_profile(root.to_str().unwrap());
         // this machine has no export: neither link counts
         assert_eq!(
-            count(&lint(&p, &List::default()).unwrap(), "broken_link"),
+            count(
+                &lint_with(&p, &List::default(), None).unwrap(),
+                "broken_link"
+            ),
             0
         );
         write(&root, ".repos/home-config/README.md", "# r\n");
-        let r = lint(&p, &List::default()).unwrap();
+        let r = lint_with(&p, &List::default(), None).unwrap();
         assert_eq!(count(&r, "broken_link"), 1, "only the renamed doc breaks");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_repo_export_link_older_than_the_hub_is_not_broken_while_origin_has_the_doc() {
+        let root = vault("stale");
+        let checkout = std::env::temp_dir()
+            .join(format!("notes-klint-origin-{}", std::process::id()))
+            .join("home");
+        let _ = fs::remove_dir_all(&checkout);
+        write(&checkout, "README.md", "# r\n");
+        write(&checkout, "docs/new.md", "# new\n");
+        let git = |args: &[&str]| {
+            // A pre-commit hook exports these; left set, they aim git at the real repo.
+            let ok = std::process::Command::new("git")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .arg("-C")
+                .arg(&checkout)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "docs"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        // The local branch lags origin: the doc is on origin only.
+        fs::remove_file(checkout.join("docs/new.md")).unwrap();
+        let map = project_map::Registry::parse(&format!(
+            r#"{{"paths": {{"{}": "home"}}, "trackers": {{"home": {{"type": "infra"}}}}}}"#,
+            checkout.display()
+        ))
+        .unwrap();
+        write(
+            &root,
+            "knowledge/a.md",
+            &page(
+                "A",
+                "software, reference",
+                "[[.repos/home/docs/new]] [[.repos/home/docs/gone]]",
+            ),
+        );
+        // This machine's export predates the hub: it has the repo, not the new doc.
+        write(&root, ".repos/home/README.md", "# r\n");
+        let p = config::test_profile(root.to_str().unwrap());
+        let gone = vec!["knowledge/a.md -> [[.repos/home/docs/gone]]".to_string()];
+        let broken = |r: &Report| {
+            r.classes
+                .iter()
+                .find(|(c, _)| *c == "broken_link")
+                .unwrap()
+                .1
+                .clone()
+        };
+        // negative control: with no map to find the clone, the stale export reads both as broken
+        let r = lint_with(&p, &List::default(), None).unwrap();
+        assert_eq!(broken(&r).len(), 2, "{:?}", r.classes);
+        let r = lint_with(&p, &List::default(), Some(&map)).unwrap();
+        assert_eq!(broken(&r), gone, "only the doc origin lacks breaks");
+        assert!(
+            root.join(".repos/home/docs/new.md").is_file(),
+            "the export is refreshed, so the link opens"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(checkout.parent().unwrap());
     }
 
     #[test]
