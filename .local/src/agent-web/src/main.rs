@@ -28,6 +28,7 @@ mod epics;
 mod feed;
 mod fleet;
 mod focus;
+mod heap;
 mod hosts;
 mod infra;
 mod intake;
@@ -215,8 +216,16 @@ fn new_state(
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Before the runtime starts its threads, so none has a malloc arena of its own (heap.rs).
+    heap::cap_arenas();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(serve())
+}
+
+async fn serve() -> Result<()> {
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;

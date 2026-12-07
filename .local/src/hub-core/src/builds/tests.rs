@@ -183,6 +183,36 @@ fn store(d: &Path) -> PathBuf {
 }
 
 #[test]
+fn the_streamed_ledger_reads_as_its_whole_text_does() {
+    let d = std::env::temp_dir().join(format!("hub-builds-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("runs.jsonl");
+    let first = line(7, "in_progress", None, 600, "x");
+    let text = [
+        first.clone(),
+        String::new(),
+        "not json".into(),
+        line(7, "completed", Some("success"), 600, "x") + "\r",
+        line(8, "completed", Some("failure"), 60, "y"),
+    ]
+    .join("\n");
+    std::fs::write(&f, &text).unwrap();
+    let (streamed, bad) = read_ledger(&f, NOW).unwrap();
+    let (whole, whole_bad) = parse(&text, NOW);
+    assert_eq!((bad, whole_bad), (1, 1));
+    let keys = |rows: &[Run]| -> Vec<_> { rows.iter().map(|r| (r.id, r.state.clone())).collect() };
+    assert_eq!(keys(&streamed), keys(&whole));
+    assert_eq!(streamed.len(), 2, "a run's last line wins");
+    std::fs::write(&f, b"\xff\n").unwrap();
+    assert!(
+        read_ledger(&f, NOW).is_err(),
+        "not UTF-8 fails as a whole read does"
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+    assert!(read_ledger(&f, NOW).unwrap_err().contains("runs.jsonl"));
+}
+
+#[test]
 fn a_missing_ledger_is_an_error_and_the_rest_still_reads() {
     let d = std::env::temp_dir().join(format!("hub-builds-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

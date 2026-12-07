@@ -1,7 +1,8 @@
 //! agentctl runners (their run ledger) and the other timer-started user units (journald).
 
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -28,6 +29,54 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `cmd args` with each line of its stdout handed to `f` as it is read, so an output of any size
+/// is never held whole: a week of journald's run records is over 100 MB (the Schedules read, 400
+/// MB of agent-web's heap per refresh before, agent-web-bug-bash-1207).
+fn run_lines(cmd: &str, args: &[&str], mut f: impl FnMut(&str)) -> Result<(), String> {
+    let mut child = Command::new(cmd)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{cmd}: {e}"))?;
+    let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(format!("{cmd}: no pipe"));
+    };
+    // stderr drains beside stdout, so a chatty one cannot fill its pipe and stall the read.
+    let (read, err) = std::thread::scope(|s| {
+        let err = s.spawn(move || {
+            let mut e = String::new();
+            stderr.read_to_string(&mut e).ok();
+            e
+        });
+        let mut r = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        let read = loop {
+            buf.clear();
+            match r.read_until(b'\n', &mut buf) {
+                Ok(0) => break Ok(()),
+                Ok(_) => f(String::from_utf8_lossy(&buf).trim_end_matches(['\n', '\r'])),
+                Err(e) => break Err(format!("{cmd}: {e}")),
+            }
+        };
+        // A failed read stops the command, so the wait below returns.
+        if read.is_err() {
+            child.kill().ok();
+        }
+        (read, err.join().unwrap_or_default())
+    });
+    let status = child.wait().map_err(|e| format!("{cmd}: {e}"))?;
+    read?;
+    if !status.success() {
+        return Err(format!(
+            "{cmd} {}: {}",
+            args.first().unwrap_or(&""),
+            err.trim()
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -258,37 +307,38 @@ struct Inv {
     unit_result: Option<String>,
 }
 
-/// Runs of the timer-started `units` from journald's JSON records, keyed by invocation.
-pub(super) fn parse_journal(text: &str, units: &HashSet<String>) -> Vec<Job> {
-    let mut invs: HashMap<String, Inv> = HashMap::new();
-    for l in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(l) else {
-            continue;
-        };
-        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-        let (unit, id) = (s("USER_UNIT"), s("USER_INVOCATION_ID"));
-        if id.is_empty() || !units.contains(&unit) {
-            continue;
-        }
-        let ts = v["__REALTIME_TIMESTAMP"]
-            .as_str()
-            .and_then(|t| t.parse::<i64>().ok())
-            .map(|us| us / 1_000_000);
-        let e = invs.entry(id).or_default();
-        e.unit = unit;
-        match v["MESSAGE_ID"].as_str().unwrap_or("") {
-            MSG_STARTING => e.started = ts,
-            MSG_FINISHED => {
-                e.finished = ts;
-                e.job_result = Some(s("JOB_RESULT"));
-            }
-            MSG_FAILED => {
-                e.finished = e.finished.or(ts);
-                e.unit_result = Some(s("UNIT_RESULT"));
-            }
-            _ => {}
-        }
+/// Fold one journald JSON record `l` into the run of `units` it belongs to, keyed by invocation.
+fn fold_journal(invs: &mut HashMap<String, Inv>, l: &str, units: &HashSet<String>) {
+    let Ok(v) = serde_json::from_str::<Value>(l) else {
+        return;
+    };
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let (unit, id) = (s("USER_UNIT"), s("USER_INVOCATION_ID"));
+    if id.is_empty() || !units.contains(&unit) {
+        return;
     }
+    let ts = v["__REALTIME_TIMESTAMP"]
+        .as_str()
+        .and_then(|t| t.parse::<i64>().ok())
+        .map(|us| us / 1_000_000);
+    let e = invs.entry(id).or_default();
+    e.unit = unit;
+    match v["MESSAGE_ID"].as_str().unwrap_or("") {
+        MSG_STARTING => e.started = ts,
+        MSG_FINISHED => {
+            e.finished = ts;
+            e.job_result = Some(s("JOB_RESULT"));
+        }
+        MSG_FAILED => {
+            e.finished = e.finished.or(ts);
+            e.unit_result = Some(s("UNIT_RESULT"));
+        }
+        _ => {}
+    }
+}
+
+/// The finished runs among the folded invocations.
+fn journal_jobs(invs: HashMap<String, Inv>) -> Vec<Job> {
     invs.into_iter()
         .filter_map(|(id, i)| {
             // A start with no end is either running (listed from systemd) or cut off by the
@@ -318,6 +368,27 @@ pub(super) fn parse_journal(text: &str, units: &HashSet<String>) -> Vec<Job> {
         .collect()
 }
 
+/// journalctl's argv for the start, finish and failure records of `units` since `since`. The
+/// unit matches OR with each other and AND with the message ids, so journald drops the other
+/// units' records (the agentctl@ runs, which their ledger covers) before they are printed.
+fn journal_args(since: i64, units: &HashSet<String>) -> Vec<String> {
+    let mut units: Vec<&String> = units.iter().collect();
+    units.sort();
+    let mut args: Vec<String> = [
+        "--user",
+        "-q",
+        "-o",
+        "json",
+        "--output-fields=MESSAGE_ID,USER_UNIT,USER_INVOCATION_ID,JOB_RESULT,UNIT_RESULT",
+    ]
+    .map(String::from)
+    .into();
+    args.extend(["--since".to_string(), format!("@{since}")]);
+    args.extend([MSG_STARTING, MSG_FINISHED, MSG_FAILED].map(|m| format!("MESSAGE_ID={m}")));
+    args.extend(units.into_iter().map(|u| format!("USER_UNIT={u}")));
+    args
+}
+
 pub(super) fn timers(since: i64, at: i64) -> Got {
     let next = match timers_next() {
         Ok(n) => n,
@@ -329,29 +400,16 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
         .filter(|u| !u.starts_with(AGENTCTL_PREFIX))
         .collect();
     let mut errors = vec![];
-    let since_arg = format!("@{since}");
-    let fields = "--output-fields=MESSAGE_ID,USER_UNIT,USER_INVOCATION_ID,JOB_RESULT,UNIT_RESULT";
-    let mut jobs = match run(
-        "journalctl",
-        &[
-            "--user",
-            "-q",
-            "-o",
-            "json",
-            "--since",
-            &since_arg,
-            fields,
-            &format!("MESSAGE_ID={MSG_STARTING}"),
-            &format!("MESSAGE_ID={MSG_FINISHED}"),
-            &format!("MESSAGE_ID={MSG_FAILED}"),
-        ],
-    ) {
-        Ok(t) => parse_journal(&t, &units),
-        Err(e) => {
-            errors.push(e);
-            vec![]
-        }
-    };
+    let mut invs = HashMap::new();
+    let args = journal_args(since, &units);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if units.is_empty() {
+        // No match on a unit would read every unit's records, and none of them is kept.
+    } else if let Err(e) = run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, &units)) {
+        errors.push(e);
+        invs.clear();
+    }
+    let mut jobs = journal_jobs(invs);
     let patterns: Vec<&str> = units.iter().map(String::as_str).collect();
     if !patterns.is_empty() {
         match live(&patterns) {
@@ -376,6 +434,15 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs of the timer-started `units` from journald's JSON records, keyed by invocation.
+    fn parse_journal(text: &str, units: &HashSet<String>) -> Vec<Job> {
+        let mut invs = HashMap::new();
+        for l in text.lines() {
+            fold_journal(&mut invs, l, units);
+        }
+        journal_jobs(invs)
+    }
 
     #[test]
     fn ledger_lines_become_runs_and_a_corrupt_line_is_counted_not_fatal() {
@@ -415,6 +482,32 @@ not json at all
         assert_eq!(ledger_ok("success", "BLOCKED"), None);
         assert_eq!(ledger_ok("", "BLOCKED"), None);
         assert_eq!(ledger_ok("timeout", "BLOCKED"), Some(false));
+    }
+
+    #[test]
+    fn a_command_s_lines_stream_and_a_failure_carries_its_stderr() {
+        let mut got = vec![];
+        run_lines("printf", &["a\\nb\\r\\n\\nc"], |l| got.push(l.to_string())).unwrap();
+        assert_eq!(got, ["a", "b", "", "c"]);
+        let e = run_lines("sh", &["-c", "echo out; echo why >&2; exit 3"], |_| {}).unwrap_err();
+        assert_eq!(e, "sh -c: why");
+        assert!(run_lines("/no/such/cmd", &[], |_| {}).is_err());
+    }
+
+    #[test]
+    fn the_journal_read_asks_only_for_the_timers_units() {
+        let units: HashSet<String> = ["b.service", "a.service"].map(String::from).into();
+        let args = journal_args(100, &units);
+        let want = [
+            "--since".to_string(),
+            "@100".to_string(),
+            format!("MESSAGE_ID={MSG_STARTING}"),
+            format!("MESSAGE_ID={MSG_FINISHED}"),
+            format!("MESSAGE_ID={MSG_FAILED}"),
+            "USER_UNIT=a.service".to_string(),
+            "USER_UNIT=b.service".to_string(),
+        ];
+        assert!(args.ends_with(&want), "{args:?}");
     }
 
     #[test]

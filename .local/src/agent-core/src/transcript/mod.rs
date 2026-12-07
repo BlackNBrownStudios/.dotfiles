@@ -32,14 +32,14 @@ fn conf_lines(conf: &'static str) -> impl Iterator<Item = &'static str> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
-use plan::{plan_file, plan_slug};
+use plan::{plan_file, plan_line, plan_slug};
 use prompt::human_at;
 use read::{collapse, read, truncate, turns};
 use said::doing_said;
 use time_use::time_use_and_open_job;
 use usage::{compactions, edited_files, last_entry, last_usage};
 
-/// What a chooser row needs from the transcript, from a single read of it.
+/// What a chooser row needs from the transcript, from one pass over it.
 pub struct RowInfo {
     /// One-line summary of the most recent turn.
     pub summary: String,
@@ -49,12 +49,47 @@ pub struct RowInfo {
     pub plan_slug: String,
 }
 
+/// The row read as the transcript streams, keeping only what its three rules read: the last turn
+/// of the last `TURNS_TAIL` lines, the last permission mode, and the lines `plan_line` keeps. A
+/// live session's transcript runs to tens of MB and `agent::live` reads one per session side by
+/// side, so reading each whole held hundreds of MB at once and grew agent-web past 1 GB
+/// (agent-web-bug-bash-1207). The answer is the one the whole text gives (`row_info_of`).
 pub fn row_info(path: &Path) -> RowInfo {
-    let text = read(path);
+    let Some(total) = read::line_count(path) else {
+        return row_info_of("");
+    };
+    let tail_from = total.saturating_sub(read::TURNS_TAIL);
+    let (mut last_turn, mut mode, mut kept, mut prompt_open) = (None, None, String::new(), true);
+    let whole = read::each_line(path, |i, l| {
+        if i >= tail_from {
+            if let Some(v) = read::turn(l) {
+                last_turn = Some(v);
+            }
+        }
+        if l.contains(PERMISSION_MODE) {
+            mode = mode_of(l).or(mode.take());
+        }
+        if plan_line(l, &mut prompt_open) {
+            kept.push_str(l);
+            kept.push('\n');
+        }
+    });
+    if !whole {
+        return row_info_of("");
+    }
     RowInfo {
-        summary: last_event_in(&text),
-        mode: Mode::of(permission_mode(&text).as_deref()),
-        plan_slug: plan_slug(&plan_file(&text)),
+        summary: last_turn.map_or_else(|| NO_EVENTS.to_string(), |v| summarize(&v)),
+        mode: Mode::of(mode.as_deref()),
+        plan_slug: plan_slug(&plan_file(&kept)),
+    }
+}
+
+/// The row from a transcript's whole text.
+fn row_info_of(text: &str) -> RowInfo {
+    RowInfo {
+        summary: last_event_in(text),
+        mode: Mode::of(permission_mode(text).as_deref()),
+        plan_slug: plan_slug(&plan_file(text)),
     }
 }
 
@@ -114,9 +149,11 @@ pub fn last_event(path: &Path) -> String {
     last_event_in(&read(path))
 }
 
+const NO_EVENTS: &str = "(no events)";
+
 fn last_event_in(text: &str) -> String {
     match turns(text).last() {
-        None => "(no events)".to_string(),
+        None => NO_EVENTS.to_string(),
         Some(v) => summarize(v),
     }
 }
@@ -164,17 +201,22 @@ impl Mode {
 /// record it, but Claude writes a `permission-mode` entry with every turn's
 /// metadata (and stamps it on each prompt), so this trails a Shift+Tab toggle
 /// by at most one turn. It is still right when a dialog hides the pane's footer.
+const PERMISSION_MODE: &str = "\"permissionMode\"";
+
 fn permission_mode(text: &str) -> Option<String> {
     text.lines()
         .rev()
-        .filter(|l| l.contains("\"permissionMode\""))
-        .find_map(|l| {
-            serde_json::from_str::<Value>(l)
-                .ok()?
-                .get("permissionMode")?
-                .as_str()
-                .map(str::to_string)
-        })
+        .filter(|l| l.contains(PERMISSION_MODE))
+        .find_map(mode_of)
+}
+
+/// The top-level `permissionMode` line `l` records, None when it records none.
+fn mode_of(l: &str) -> Option<String> {
+    serde_json::from_str::<Value>(l)
+        .ok()?
+        .get("permissionMode")?
+        .as_str()
+        .map(str::to_string)
 }
 
 fn summarize(v: &Value) -> String {
@@ -279,6 +321,51 @@ mod tests {
         fs::remove_file(&p).ok();
 
         assert_eq!(row_info(Path::new("/no/such/file.jsonl")).mode, Mode::Other);
+    }
+
+    #[test]
+    fn the_streamed_row_is_the_one_the_whole_text_gives() {
+        let row = |p: &Path| {
+            let (a, b) = (row_info(p), row_info_of(&read(p)));
+            assert_eq!(
+                (&a.summary, a.mode, &a.plan_slug),
+                (&b.summary, b.mode, &b.plan_slug)
+            );
+            a
+        };
+        let filler = r#"{"type":"progress","data":{"n":1}}"#;
+        let mut lines = vec![
+            r#"{"type":"permission-mode","permissionMode":"plan"}"#,
+            r#"{"type":"user","message":{"content":"work /h/.claude/plans/handed.md"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"on it"}]}}"#,
+            r#"{"type":"attachment","attachment":{"planFilePath":"/h/.claude/plans/mode-file.md"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"~/.claude/plans/mine.md","content":"x"}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"~/.claude/plans/mine.md","old_string":"x","new_string":"y"}}]}}"#,
+            r#"{"type":"user","message":{"content":"grep "permissionMode" says nothing"}}"#,
+        ];
+        // The last turn sits past the tail `turns` reads, so the row has no event.
+        lines.extend(std::iter::repeat(filler).take(read::TURNS_TAIL));
+        let p = tmpfile("streamed-long", &lines);
+        let a = row(&p);
+        assert_eq!(
+            (a.summary.as_str(), a.mode, a.plan_slug.as_str()),
+            ("(no events)", Mode::Plan, "mine")
+        );
+        fs::remove_file(&p).ok();
+
+        // A turn inside the tail, a CRLF line and no final newline read as the whole text does.
+        lines.push(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{}}]}}"#);
+        lines.push("{\"type\":\"permission-mode\",\"permissionMode\":\"default\"}\r");
+        let p = tmpfile("streamed-tail", &lines);
+        let a = row(&p);
+        assert_eq!((a.summary.as_str(), a.mode), ("tool: Read", Mode::Manual));
+        fs::write(&p, lines.join("\n")).unwrap();
+        row(&p);
+        // A line that is not UTF-8 empties the whole read, as it does `read`.
+        fs::write(&p, b"{\"type\":\"user\"}\n\xff\n").unwrap();
+        assert_eq!(row(&p).summary, "(no events)");
+        fs::remove_file(&p).ok();
+        row(Path::new("/no/such/file.jsonl"));
     }
 
     #[test]

@@ -336,17 +336,21 @@ pub fn registry() -> PathBuf {
 }
 
 /// Every row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, oldest first
-/// within a project.
+/// within a project. Each file streams a row at a time: they total 20 MB, and holding each whole
+/// with all its rows parsed cost agent-web 7 MB a project on every Sessions refresh
+/// (agent-web-bug-bash-1207). A file stops at a line that is not UTF-8.
 fn registry_rows(root: &Path) -> impl Iterator<Item = Value> {
+    use std::io::BufRead;
     std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|d| std::fs::read_to_string(d.path().join("sessions.jsonl")).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .collect::<Vec<_>>()
+        .filter_map(|d| std::fs::File::open(d.path().join("sessions.jsonl")).ok())
+        .flat_map(|f| {
+            std::io::BufReader::new(f)
+                .lines()
+                .map_while(Result::ok)
+                .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
         })
 }
 

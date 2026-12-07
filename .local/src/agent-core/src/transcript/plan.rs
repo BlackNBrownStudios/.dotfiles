@@ -34,8 +34,8 @@ pub(super) fn plan_slug(file: &str) -> String {
 /// without writing the file, so the plan-mode path is not its plan (a reminder while it drafts
 /// carries the same flag and still is). Why: a chat that only toggled out of plan mode read
 /// STALLED "its plan file is missing" and was told to restore it (2026-11-18, ar-3088).
+/// Only the lines `plan_line` keeps are read, so a caller may hand in just those.
 pub(super) fn plan_file(text: &str) -> String {
-    const KEY: &str = "\"planFilePath\":\"";
     const REATTACHED: &str = "\"type\":\"plan_file_reference\"";
     let plans = crate::session::home().join(".claude/plans");
     let line_of = |at: usize| {
@@ -70,8 +70,6 @@ pub(super) fn plan_file(text: &str) -> String {
     if let Some(name) = plans_written(text).pop() {
         return plans.join(name).to_string_lossy().into_owned();
     }
-    const DIR: &str = "/.claude/plans/";
-    const ASSISTANT: &str = "\"type\":\"assistant\"";
     let mut prompt = std::collections::HashMap::new();
     for line in text.lines() {
         if !line.contains(DIR) && !line.contains(ASSISTANT) {
@@ -97,6 +95,25 @@ pub(super) fn plan_file(text: &str) -> String {
         .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
         .map(|(name, _)| plans.join(name).to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// Plan mode's record of its file.
+const KEY: &str = "\"planFilePath\":\"";
+/// A plan named by path, which a prompt can hand in.
+const DIR: &str = "/.claude/plans/";
+const ASSISTANT: &str = "\"type\":\"assistant\"";
+
+/// Whether `plan_file` reads line `l`: a plan-mode record, a tool call on a plan, or, until the
+/// session's first own turn (`prompt_open`, cleared here when `l` is it), a line the prompt
+/// fallback reads. Every other line `plan_file` skips, so it gives the same answer on the lines
+/// kept as on the whole text, and a reader that streams a transcript keeps only these.
+pub(super) fn plan_line(l: &str, prompt_open: &mut bool) -> bool {
+    let carried = l.contains(KEY) || (l.contains("\"tool_use\"") && l.contains("/plans/"));
+    let prompt = *prompt_open && (l.contains(DIR) || l.contains(ASSISTANT));
+    if prompt && serde_json::from_str::<Value>(l).is_ok_and(|v| own_turn(&v)) {
+        *prompt_open = false;
+    }
+    carried || prompt
 }
 
 /// Which plan references `plans_touched` keeps.
