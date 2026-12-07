@@ -338,7 +338,8 @@ exits_pass() {
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
-# DISPATCH_EXIT_MAX moves a run (0 is no cap), but a project line is never split. --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
+# DISPATCH_EXIT_MAX moves a run (0 is no cap), but a project line is never split (exit_capped): the `project` rows of a
+# project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
   local dry='' board rows mv prof p id gate cap item gated why raw rec g c to end dead_json copy_json moved=0
@@ -347,24 +348,12 @@ route_rows() {
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
   # raw last: read hands it the rest of the line; no field is empty, since read folds an empty one into its neighbour
-  rows=$(jq -r --slurpfile b <(printf '%s\n' "$board") '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
-      | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
-    | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
-        | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
-    | select($row != null)
-    | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
-       (if (.cap // "") == "" then "-" else .cap end), (.item // "-"), (if $gated[.key] then "1" else "-" end),
-       (.why | gsub("[\t\n\u001f]"; " ")), $row.raw] | join("\u001f")' "$1") ||
+  rows=$(route_records "$board" "$1") ||
     { say "route: the row-state record $1 did not parse"; return 1; }
   while IFS=$'\x1f' read -r mv prof p id gate cap item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    # A project with a row on this run's line takes the rest of its rows past the cap: one project, one line.
-    if [ "$mv" != project ] || [ -z "${proj_ids[$prof/$p]:-}" ]; then
-      [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || continue
-    fi
+    ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
@@ -391,7 +380,6 @@ route_rows() {
       link)
         agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;
-      # One line for all of a project's rows, joined once the loop has them all (project_lines).
       project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;
     esac
     logline "route: $mv $p agent row $id ($why)"
@@ -400,6 +388,29 @@ route_rows() {
   project_lines "$board"
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
   return 0
+}
+
+# route_records <board json> <row-state json file> -> route_rows' input, one row a line, fields split by \x1f: move,
+# profile, project, id, gate, capability, item, gated (an open row gates #after/ on it), why, and the row's raw text,
+# for each open agent row of <board json> with no live owner and a move route_rows takes.
+route_records() {
+  jq -r --slurpfile b <(printf '%s\n' "$1") '
+    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
+      | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
+    | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
+        | {key: .[6:], value: true}] | from_entries) as $gated
+    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
+    | select($row != null)
+    | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
+       (if (.cap // "") == "" then "-" else .cap end), (.item // "-"), (if $gated[.key] then "1" else "-" end),
+       (.why | gsub("[\t\n\u001f]"; " ")), $row.raw] | join("\u001f")' "$2"
+}
+
+# exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
+# move (0 is no cap); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
+exit_capped() {
+  [ "$1" != project ] || [ -z "$2" ] || return 1
+  [ "$DISPATCH_EXIT_MAX" != 0 ] && [ "$3" -ge "$DISPATCH_EXIT_MAX" ]
 }
 
 # shape_brief <project> <row id> <gated: 1 or -> <why> <row text> -> the task of a row's shaping item (route_rows): the

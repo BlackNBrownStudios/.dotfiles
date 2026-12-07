@@ -458,6 +458,10 @@ cmd_start() {
   echo "started $session: $label"
 }
 
+# human_decision <ask id> -> "<question> Answer: <answer>" for an ask the human answered, else nothing (agent-ask
+# decision). The one read of a human's answer: the brief (ask_decisions) and row_state's decision sheets.
+human_decision() { agent-ask decision "$1" </dev/null 2>/dev/null; }
+
 # ask_decisions <tags> -> one line per ask: tag naming what the human decided. The ask that released
 # an item has no session left to hear its answer, so the brief is where the answer reaches the work.
 ask_decisions() {
@@ -466,7 +470,7 @@ ask_decisions() {
     case "$tag" in
       ask:?*)
         id="${tag#ask:}"; id="${id%%=*}"
-        line="$(agent-ask decision "$id" 2>/dev/null)" || continue
+        line="$(human_decision "$id")" || continue
         [ -z "$line" ] || echo "The human already decided this in ask $id, so follow it: $line"
         ;;
     esac

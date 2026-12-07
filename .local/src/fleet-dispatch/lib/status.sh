@@ -580,12 +580,12 @@ cmd_row_state() {
   unlisted_projects $(cat "$facts/projects.txt") > "$facts/unl.tsv" ||
     { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
   tsv_object < "$facts/unl.tsv" > "$facts/unl.json"
-  # The decision sheets the human answered among the bare #ask/<id> gates of those rows (agent-ask decision prints only
+  # The decision sheets the human answered among the bare #ask/<id> gates of those rows (human_decision prints only
   # the human's answer, its question first): a cleared one is the human's start (ROW_STATE_JQ unlisted).
   jq -r --slurpfile unl "$facts/unl.json" '[.rows[] | select(.lane == "agent" and .state == "open" and $unl[0][.project] != null)
     | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+$")) | .[4:]] | unique[]' <<<"$board" |
     while read -r a; do
-      if agent-ask decision "$a" </dev/null 2>/dev/null | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
+      if human_decision "$a" | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
     done > "$facts/sheets.txt"
   row_state_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
