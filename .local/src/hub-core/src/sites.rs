@@ -5,8 +5,8 @@
 //! that copy. Hostnames are never in this public source, only in the list.
 //!
 //! The Directory, a section of the kblab Overview, is [`List::directory`]: every host a person can
-//! open as one shared table (`table::Row`), its section a column and a facet. It is the live view of home-config's static front page, which
-//! nginx serves only while agent-web is unreachable.
+//! open as one shared table (`table::Row`), its section a column and a facet. It is the live view
+//! of home-config's static front page, which nginx serves only while agent-web is unreachable.
 
 use std::collections::HashSet;
 use std::path::PathBuf;

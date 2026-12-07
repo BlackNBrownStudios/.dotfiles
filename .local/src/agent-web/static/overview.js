@@ -47,7 +47,8 @@ const refreshSections = coalesce(async () => {
 // The last good Directory stays up under a failed read, said above it. Only the Overview draws it,
 // read under the URL's view, so a search or a section pick is a link.
 const refreshDirectory = coalesce(async () => {
-  const q = tblParams(st.views.kblab).toString();
+  // Kept on the table, so its moved() knows which view this read was under.
+  const q = dirT.q = tblParams(st.views.kblab).toString();
   try { ovst.dir = await api("/api/directory" + (q ? "?" + q : "")); ovst.dirErr = null; } catch (e) { ovst.dirErr = e.message; }
   if (st.tab === "kblab") renderOverview();
 });
