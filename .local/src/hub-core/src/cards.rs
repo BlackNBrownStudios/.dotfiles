@@ -1139,7 +1139,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.board_rows();
+    let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.

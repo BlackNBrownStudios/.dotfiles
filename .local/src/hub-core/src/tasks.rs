@@ -807,7 +807,7 @@ impl Feed {
     }
 
     /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
-    pub fn board_rows(&self) -> Vec<&Row> {
+    pub fn counted_rows(&self) -> Vec<&Row> {
         let mut rows = self.open_rows(None);
         rows.retain(|r| r.on_board());
         rows
