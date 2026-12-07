@@ -688,6 +688,7 @@ jobs:
           IDLE: ${{ needs.weights.result == 'success' && needs.weights.outputs.idle || '[]' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          # bounded: idle is the weights job's list of skipped job names
           jq -e --argjson idle "${IDLE:-[]}" 'length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
 
   rust:

@@ -479,7 +479,7 @@ route_paced() {
 # usage shape: percent of the budget spent, the reset, no pace line. A refused spend replaces the
 # recorded one, being the number the gateway acts on.
 budget_usage() {
-    # bounded: a number (epoch seconds, count or limit), not a collection
+    # bounded: refused is one spend number or null
     jq -ce --argjson refused "${1:-null}" '.spend = ($refused // .spend) | {seven_day: {utilization: (if (.max_budget // 0) > 0 then .spend / .max_budget * 100 else 0 end),
                          resets_at: (.budget_reset_at // null)},
              five_hour: null, paced: false, usd_used: .spend, usd_max: .max_budget}'

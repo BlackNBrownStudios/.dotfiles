@@ -100,7 +100,7 @@ agent-queue add --running --project dotfiles --from auto:skill-toggle --slug "$s
 queued=1
 git -C "$REPO" worktree add -q "$wt" -b "$branch" origin/main || fail "git worktree add $wt failed"
 made=1
-jq --slurpfile p <(printf '%s\n' "$plan") '.skillOverrides = $p[0].skillOverrides' "$wt/.claude/settings.json" > "$wt/.claude/settings.json.new" &&
+jq --slurpfile p <(printf '%s\n' "$plan") '.skillOverrides = ($p[0].skillOverrides // error("the plan has no skillOverrides"))' "$wt/.claude/settings.json" > "$wt/.claude/settings.json.new" &&
     mv "$wt/.claude/settings.json.new" "$wt/.claude/settings.json" || fail "could not write $wt/.claude/settings.json"
 held=''
 [ -z "$capped" ] || held="

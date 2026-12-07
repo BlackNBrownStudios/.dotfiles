@@ -1129,7 +1129,7 @@ cmd_startup() {
   local lim='{}' json
   case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench startup [--json|--check]"; return 2 ;; esac
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  # bounded: a number (epoch seconds, count or limit), not a collection
+  # bounded: t is an epoch, lim the thresholds conf as one small object
   json=$(jq -nc --argjson t "$(now)" --argjson lim "$lim" --slurpfile r <(startup_rows) "$JQ_LIB$STARTUP_JQ"'
     def p50(f): map(f | numbers) | median | if . == null then null else round end;
     def p50by(s): [s] | group_by(.key) | map({key: .[0].key, value: p50(.value)}) | from_entries;
