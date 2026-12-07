@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# .claude/rules: the repo's path-scoped rules (CLAUDE.md "Path-scoped rules"). Each file opens with
+# .claude/rules: the repo's path-scoped rules (AGENTS.md "Path-scoped rules"). Each file opens with
 # `paths:` frontmatter, every glob still matches a file in the repo (a rename would otherwise turn a
 # rule off without a word), and stow never deploys the directory as user rules.
 
