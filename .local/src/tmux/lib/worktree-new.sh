@@ -65,16 +65,13 @@ cmd_new() {
   esac
   [ -d "$dir" ] || panel_die "not a directory: $dir"
 
-  local main repo def slot n kind path name lock start claim
+  local main repo def slot n kind path name start
   main=$(wt_main_repo "$dir") || panel_die "not inside a git repository: $dir"
   repo=$(wt_repo_name "$main")
 
   wt_to_agent_world
 
-  lock="$WT_LOCK_DIR/new-$repo.lock"
-  wt_lock "$lock" || panel_die "already preparing a worktree for $repo"
-  # shellcheck disable=SC2064 # expand $lock now: it is local, and gone by the time EXIT fires
-  trap "rm -f $(printf '%q' "$lock")" EXIT
+  wt_repo_lock "$repo"
 
   # Prefix+F runs this with its output thrown away, so until the session exists the status
   # line is the only place to say anything.
@@ -92,14 +89,8 @@ cmd_new() {
   kind="${slot#*$PANEL_TAB}"
   path="$WT_ROOT/$repo-agent-$n"
   name="$repo-agent-$n"
-  # The slot is this run's: claim it and let the repo lock go, so the fetch and checkout below hold no other
-  # `wt new` of this repo (a dispatch round starts several at once, ar-4935). The claim goes at exit, by when
-  # the session holds the slot.
-  claim=$(wt_slot_claim_path "$name")
-  ln -sfn "$$" "$claim" || panel_die "could not claim $name at $claim"
-  # shellcheck disable=SC2064 # expand $claim now: it is local, and gone by the time EXIT fires
-  trap "rm -f $(printf '%q' "$claim")" EXIT
-  rm -f "$lock"
+  # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
+  wt_slot_claim "$name" "$repo"
 
   # In tmux: create the session now, running the slow half in its first pane, and go there.
   # Doing that work in the background first meant ~20 s of nothing (a whole asset-library

@@ -128,7 +128,7 @@ wt_repo_of_name() {
 # slot mid-add. A tree already at <path> on <b> is left as it is; anything else there, or a
 # live session under the name, is another session's slot now, and is refused.
 cmd_revive() {
-  local path='' branch='' name main repo n def base lock remote cause
+  local path='' branch='' name main repo n def base remote cause
   while [ $# -gt 0 ]; do
     case "$1" in
     --branch) branch="${2:-}"; shift 2 || panel_die "--branch needs a value" ;;
@@ -159,10 +159,7 @@ cmd_revive() {
   ! wt_session_exists "$name" || panel_die "$name is taken: a live session holds the name"
   main=$(wt_repo_of_name "$name") || panel_die "no repo cuts worktrees named like $name"
   repo=$(wt_repo_name "$main")
-  lock="$WT_LOCK_DIR/new-$repo.lock"
-  wt_lock "$lock" || panel_die "already preparing a worktree for $repo"
-  # shellcheck disable=SC2064 # expand $lock now: it is local, and gone by the time EXIT fires
-  trap "rm -f $(printf '%q' "$lock")" EXIT
+  wt_repo_lock "$repo"
   ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   remote=$(wt_trunk_remote "$main")
   cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"

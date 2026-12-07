@@ -276,12 +276,29 @@ wt_lock() {
   done
 }
 
-# wt_slot_claim_path <name> -> the claim a `wt new` holds on slot <name> while it prepares it: a symlink to its pid,
-# as wt_lock's. wt_slot_claimed <name> -- another live process holds that claim. `wt new` claims the slot it chose
-# and lets the repo lock go, so the next `wt new` of the repo picks while this one fetches and checks out; the
-# claim keeps that slot out of the next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason),
-# until its session holds it. A claim whose process is gone holds nothing.
+# wt_repo_lock <repo> -- hold the `wt new` lock of <repo> until exit (or until wt_slot_claim), or die.
+wt_repo_lock() {
+  local lock="$WT_LOCK_DIR/new-$1.lock"
+  wt_lock "$lock" || panel_die "already preparing a worktree for $1"
+  # shellcheck disable=SC2064 # expand $lock now: it is local, and gone by the time EXIT fires
+  trap "rm -f $(printf '%q' "$lock")" EXIT
+}
+
+# wt_slot_claim <name> <repo> -- claim slot <name> until exit and let the lock of <repo> go (ar-4935). The claim
+# is a symlink to this pid, as wt_lock's. wt_slot_claimed <name> -- another live process holds that claim.
+# `wt new` claims the slot it chose and lets the repo lock go, so the next `wt new` of the repo picks while this
+# one fetches and checks out (a dispatch round starts several at once); the claim keeps that slot out of the
+# next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason), until its session holds it.
+# A claim whose process is gone holds nothing.
 wt_slot_claim_path() { printf '%s/slot-%s.claim' "$WT_LOCK_DIR" "$1"; }
+wt_slot_claim() {
+  local claim
+  claim=$(wt_slot_claim_path "$1")
+  ln -sfn "$$" "$claim" || panel_die "could not claim $1 at $claim"
+  # shellcheck disable=SC2064 # expand $claim now: it is local, and gone by the time EXIT fires
+  trap "rm -f $(printf '%q' "$claim")" EXIT
+  rm -f "$WT_LOCK_DIR/new-$2.lock"
+}
 wt_slot_claimed() {
   local pid
   pid=$(readlink "$(wt_slot_claim_path "$1")" 2>/dev/null) || return 1
