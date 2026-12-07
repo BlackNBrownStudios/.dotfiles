@@ -73,13 +73,13 @@ const briefing = {
   rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: TEXT[i + 3], details: [], fix: null })),
 };
 
-// A table's page size as agent-web pages it: its hub_core::layout PAGE_ROWS entry, read from layout.rs
-// so a change there moves the fixture.
+// A table's page size as agent-web pages it (hub_core::layout::page_rows): its PAGE_ROWS entry, else
+// FOLD_ROWS, read from layout.rs so a change there moves the fixture.
 const LAYOUT = readFileSync(new URL("../../../.local/src/hub-core/src/layout.rs", import.meta.url), "utf8");
+const FOLD_ROWS = Number(LAYOUT.match(/pub const FOLD_ROWS: usize = (\d+);/)[1]);
 export const pageRows = (section) => {
   const m = LAYOUT.match(new RegExp(`\\("${section}",\\s*(\\d+)\\)`));
-  if (!m) throw new Error(`hub-core layout.rs PAGE_ROWS has no ("${section}", N) entry`);
-  return Number(m[1]);
+  return m ? Number(m[1]) : FOLD_ROWS;
 };
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
 // The Flow tab's one table: the picked state's rows (hub_core::queue's /api/queue read), every

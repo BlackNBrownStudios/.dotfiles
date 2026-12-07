@@ -243,7 +243,8 @@ function tblTab(o) {
   const t = Object.assign({ data: null, err: null, sel: null }, o.state), id = o.id, pre = o.pre || "", elId = o.el || id;
   const shown = o.shown || (() => st.tab === o.tab);
   const table = () => (o.table ? o.table(t) : t.data?.table);
-  const part = (k, f) => (f ? `<div id="${id}-${k}">${f(t)}</div>` : "");
+  // The body is .tbl-body: on a desk its panel scrolls its rows under a pinned head (app.css).
+  const part = (k, f) => (f ? `<div id="${id}-${k}"${k === "body" ? ' class="tbl-body"' : ""}>${f(t)}</div>` : "");
   const open = () => o.open && o.open();
   const days = () => (o.days ? tblDays(o.days(t)) : "");
   const extra = () => (o.tiles ? o.tiles(t) : "");

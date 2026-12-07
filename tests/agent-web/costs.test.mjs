@@ -162,7 +162,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   assert.ok(quiet.indexOf("sec-burn") < quiet.indexOf("sec-consumers") && quiet.indexOf("sec-consumers") < quiet.indexOf('data-in="tokens"'), "after Burn, before Tokens");
   for (const h of ["consumer", "pri", "runs on", "budget", "spent", "fallback", "status"]) assert.match(quiet, new RegExp(`data-tsort="[a-z_]+" data-tdir="desc" title="sort by ${h}">${h}</button>`), `header ${h}`);
   assert.match(quiet, /<div data-tbl="c"><div id="costs-cons-tiles"><\/div><div class="tqbar"><input id="costs-cons-q" data-tsearch placeholder="search, or priority:low -status:ok"/, "its own search bar, flush on its rows");
-  assert.match(quiet, /<div id="costs-cons-body"><div class="panel kb-scroll"><table class="tbl">/);
+  assert.match(quiet, /<div id="costs-cons-body" class="tbl-body"><div class="panel kb-scroll"><table class="tbl">/);
   assert.match(quiet, /<tr><td>version-summary<\/td><td>must<\/td><td>raw fast via gateway-fast<\/td><td>lazer-core \(key comms-triage\)<\/td><td>\$0\.02\/\$25\.00 30d<\/td><td>gemini-flash<\/td><td>ok<\/td><\/tr>/);
   assert.match(quiet, /<div>team low lazer-pool \$228\/\$50\.00 AT CAP per 1mo<\/div><div>aliases: fast -&gt; gpt-oss-120b; fallbacks: gpt-oss-120b -&gt; gemini-flash<\/div>/);
   assert.match(quiet, /pri: the priority its conf declares/);
@@ -183,7 +183,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   // negative control: a search that keeps nothing says so, and the bar stays to clear it
   const none = consumers({ rows: [] });
   none.table = { ...none.table, q: "zzz", shown: 0 };
-  assert.match(show(board({ consumers: none })), /id="costs-cons-q"[\s\S]*<div id="costs-cons-body"><div class="panel muted">No consumer matches\.<\/div>/);
+  assert.match(show(board({ consumers: none })), /id="costs-cons-q"[\s\S]*<div id="costs-cons-body" class="tbl-body"><div class="panel muted">No consumer matches\.<\/div>/);
 });
 
 test("a Consumers header, search or tile is its own view, apart from the main table", async () => {
@@ -332,7 +332,7 @@ test("the Sections block starts open with its window, All PRs on top and both ca
   const h = show(board({ sections: sections() }));
   assert.match(h, /<details class="csec" data-k="sections" id="sec-sections" open><summary><h2 class="sec">Sections <span class="n">2<\/span><\/h2><\/summary><div data-tbl="s">/, "open, a count on the head");
   assert.match(h, /<div class="tqbar"><input id="costs-sec-q" data-tsearch placeholder="search, or section:agent-web"/, "its own search bar");
-  assert.match(h, /<div id="costs-sec-body"><div class="panel kb-scroll"><div><b>window<\/b> last 7d<\/div>/, "the window in the body");
+  assert.match(h, /<div id="costs-sec-body" class="tbl-body"><div class="panel kb-scroll"><div><b>window<\/b> last 7d<\/div>/, "the window in the body");
   assert.match(h, /<tr class="allrow"><td class="">All PRs<\/td><td class="n">598<\/td><td class="n">52%<\/td><td class="n">0\.98<\/td><td class="n">145<\/td><td class="n">1109<\/td><td class="n">116<\/td>/, "the old headline's PRs, first try, gate min and greens lost are the All PRs row");
   for (const k of ["section", "PRs", "first try", "gate reds/PR", "gate min/PR", "gate h", "greens lost", "cost/PR", "tokens/PR", "work min/PR"]) assert.match(h, new RegExp(`title="sort by ${k.replace("/", "\\/")}"`), `header ${k}`);
   assert.match(h, /data-tbl="s">[\s\S]*data-tsort="prs" data-tdir="desc"/, "its headers sort in its own block, apart from the main table's");
@@ -349,7 +349,7 @@ test("the spend table and Sections draw the server's page and a pager each, and 
   const h = show(d);
   assert.equal((h.match(/<nav class="tpager"/g) || []).length, 2, "one pager under each table");
   assert.match(h, /rows 1-50 of 52/);
-  assert.match(h, /<div id="costs-sec-body">[\s\S]*rows 1-50 of 51<\/span><\/nav><\/div><\/div>/, "Sections' pager is in its own block");
+  assert.match(h, /<div id="costs-sec-body" class="tbl-body">[\s\S]*rows 1-50 of 51<\/span><\/nav><\/div><\/div>/, "Sections' pager is in its own block");
   assert.ok(h.includes("gpt-5-codex") && h.includes("opus-5-5"), "every row sent is drawn, the page is the server's");
   asked = [];
   body = d;

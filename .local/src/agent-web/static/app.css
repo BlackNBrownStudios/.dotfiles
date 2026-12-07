@@ -405,6 +405,13 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .tbl th.n { font-family: inherit; }
 .tbl td a:not(.btn) { color: var(--accent); text-decoration: none; } .tbl td a:not(.btn):hover { text-decoration: underline; }
 .tbl tr.allrow td { font-weight: 600; border-bottom: 1px solid var(--muted); }
+/* A shared table's page (tblTab's body) scrolls inside its panel on a desk, its header row (tblHead's
+   th[data-role]; the filter row scrolls) pinned at the panel's top edge, past its 12px padding, so a page of FOLD_ROWS rows keeps a tab under
+   the height budget (dashboards.md rule 4, render.mjs). A phone scrolls the page, never a box in it. */
+@media (min-width: 900px) {
+  .tbl-body > .panel.kb-scroll { max-height: 70vh; overflow-y: auto; }
+  .tbl-body > .panel.kb-scroll > .tbl th[data-role] { position: sticky; top: -12px; z-index: 1; background-color: var(--panel); }
+}
 .thsort { all: unset; cursor: pointer; } .thsort:focus-visible { outline: 2px solid var(--c1); outline-offset: 1px; }
 /* A facet's dropdown (table.js tblFacet): a pill under its column's header, tinted while it filters,
    opening a checklist of the column's values with counts. The menu is fixed to the page under its
