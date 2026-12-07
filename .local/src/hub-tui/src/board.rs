@@ -1198,25 +1198,26 @@ pub(crate) mod tests {
             out.find("SPACE").unwrap() < out.find("MACHINES").unwrap(),
             "Space is above the machines table: {out}"
         );
-        // Eight classes: at 80 columns the machine, what is free, a runaway and memory stay, and
-        // other's share takes its own line rather than be clipped.
+        // Nine classes, so one folds into other. At 80 columns the machine, what is free, a runaway,
+        // memory, other and the busiest class stay, and other's share takes its own line.
         let class = |c: &str, v: &str| {
             (
                 json!({"__name__": "cc:host_class_cores", "host": "razer-laptop", "class": c}),
                 v.to_string(),
             )
         };
-        let more: Vec<(Value, String)> =
-            ["ci", "apps", "docker", "trader", "hand", "system", "user"]
-                .iter()
-                .map(|c| class(c, "0.1"))
-                .collect();
+        let more: Vec<(Value, String)> = [
+            "ci", "apps", "docker", "trader", "hand", "system", "user", "media",
+        ]
+        .iter()
+        .map(|c| class(c, "0.1"))
+        .collect();
         i.instant.get_mut("cc").unwrap().extend(series(
             more.iter().map(|(j, v)| (j.clone(), v.as_str())).collect(),
         ));
         let narrow = text(&i, 80);
         let head = narrow.lines().find(|l| l.starts_with("MACHINE ")).unwrap();
-        for c in ["FREE", "RUNAWAY", "MEM FREE", "AGENTS"] {
+        for c in ["FREE", "RUNAWAY", "MEM FREE", "OTHER", "AGENTS"] {
             assert!(head.contains(c), "{c}: {head}");
         }
         assert!(has(&narrow, "other 0% of busy"), "{narrow}");
