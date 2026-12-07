@@ -378,7 +378,9 @@ items_json() {
   [ -n "$rows" ] || index_load "$@"
   [ ${#act[@]} -eq 0 ] || AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${act[@]}" >/dev/null
   unlock_read
-  [ ${#old[@]} -eq 0 ] || listed="$(AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}")"
+  # Only done_side reads the done files' header lines, and --rows and --heads run no done_side.
+  if [ ${#old[@]} -eq 0 ]; then :; elif [ -n "$rows" ]; then AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}" >/dev/null
+  else listed="$(AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}")"; fi
   {
     # done_side first: it sets QI_ST and QI_FIN, which the active items' holds and finishes read.
     [ -n "$rows" ] || {

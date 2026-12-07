@@ -48,8 +48,8 @@ hold_reason() {
 
 # after_status <slug> -> sets AST to what an `after:` waits on: empty while the slug has a live item
 # (queued, running or waiting), else its latest done status. A re-queued slug is work again, whatever
-# done/ holds. A listing answers from its index (index_load and done_side, which picks the latest done item as
-# latest_done does); a lone check asks the store.
+# done/ holds. A listing answers from its index (index_load, and done_side for the latest done item, picked as
+# latest_done picks it); a lone check asks the store.
 after_status() {
   AST=""
   if [ -n "${LIST_MEMO_ON-}" ]; then

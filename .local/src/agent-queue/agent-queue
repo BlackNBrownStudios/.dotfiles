@@ -446,7 +446,8 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # An origin this map does not name reads as written; an item with no origin (a --running record, from: session
 # or item:<slug>) has no `by`, which every reader takes as not dispatch.
 ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
-# HEADS_JQ: items_json --heads, an item's header keys (the last of a repeated one, as ITEM_JQ) with its state and file.
+# REC_JQ: rec_kv($f), an item_recs record's header keys and values as an object, the last of a repeated key.
+# HEADS_JQ: items_json --heads, an item's header keys (as ITEM_JQ) with its state and file.
 REC_JQ='def rec_kv($f): [range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
 HEADS_JQ="$REC_JQ"'split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]})'
 ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
@@ -537,7 +538,9 @@ ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are prioritie
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
-CLASS_KEYS="tags from project type"   # the header keys class_of reads: class_started reads only these
+# CLASS_KEYS: the item keys class_of reads (.tags, .from, .project, .type), and the only header keys class_started
+# reads (items_json --heads): a key class_of comes to read goes here too, or class_started counts without it.
+CLASS_KEYS="tags from project type"
 # class_index($cs) -> each class's first place by tag, from, project and kind, read once per jq call, so
 # class_of($ix) looks an item up by its own words instead of matching every class's lists: matching cost
 # 52 us an item, 0.19 s over a week's 3.7k items, read twice a listing (ar-7868). Same answer as a scan
