@@ -376,7 +376,7 @@ start_fresh() {
   # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
   # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A full sync,
   # never `--now`, for worker_store_pull's reason (fleet-dispatch, WORKER_PULL_SECS).
-  [ -z "$host" ] || timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store could not push $item before its pane opens on $host; its session reads it once a sync carries it"
+  [ -z "$host" ] || timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
   size=$(item_size "$it")

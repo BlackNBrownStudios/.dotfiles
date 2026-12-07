@@ -92,7 +92,8 @@ cmd_show() {
   f="$(find_item "$slug" any)"
   # An item this clone lacks may be on origin: a worker's session asks for the item a dispatcher on another
   # host started there before this clone pulled it, and read 'no item' and added a second copy (pmp-427,
-  # 2026-12-06, ar-8035). Only a miss reads origin, so the status readers' polls stay local.
+  # 2026-12-06, ar-8035). A hit never reads origin; a miss costs one fetch, and a sync only when origin
+  # changed that slug, when the local answer was stale.
   if [ -z "$f" ]; then
     unlock_read
     fresh_item "$slug"

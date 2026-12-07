@@ -16,7 +16,7 @@ FRESH_LOCK_WAIT_S=60 # mechanism: a bound on a caller's wait behind one running 
 # Origin already in HEAD, or the item untouched there, costs the fetch
 # alone. With origin unreachable there is nothing newer to read: it logs that and the caller goes on, and
 # the next sync merges as before. A clone that is not a peer reads nothing. agent-queue runs it before
-# each transition.
+# each transition and when a show finds no item here (ar-8035).
 # Why: four of the store-sync-fresh trips were a start, claim or close decided on a copy a sync interval
 # behind an origin that already held the other side's move (ar-3439: a worker's claim started an item
 # 12 seconds after origin held the dispatcher's start, 2026-12-03).
