@@ -216,7 +216,7 @@ missing_rows() {
   fgit -C "$fx/repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
   fgit -C "$fx/repo" checkout -q --detach HEAD~1
   [ ! -e "$fx/repo/.github/workflows/real.yml" ]
-  : >"$fx/repo/docs/local-only.md"
+  mkdir -p "$fx/repo/docs" && : >"$fx/repo/docs/local-only.md"
   fgit init -q -b main "$fx/noremote" && : >"$fx/noremote/x" && fgit -C "$fx/noremote" add x && fgit -C "$fx/noremote" commit -q -m x
   : >"$fx/priv/.config/agentctl/agents/real-runner.conf"
   : >"$fx/priv/.claude/skills/g/real-skill/SKILL.md"
