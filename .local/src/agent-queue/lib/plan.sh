@@ -176,12 +176,35 @@ plan_check_markers() {
   [ -z "$2" ] || exit 0
 }
 
-# plan_epic_gate <plan> <dry>: an `epic: new` proposal (plan-approved.sh) is the epic the plan's phases
+# plan_epic_ask <plan> <project> <dry>: a plan whose `epic: new` line was never proposed (its session ended
+# before the human approved it) becomes one approval ask, so the plan is not left in a file nothing reads
+# (2026-11-30: a session parked such a plan in improvements.md and it never ran). `approve` runs
+# plan-epic-answer, which files the epic and queues the phases; `drop` leaves the plan unqueued. A plan with
+# an ask pending, or a dry run, posts none. Prints the pending ask's id, or nothing when none was posted.
+plan_epic_ask() {
+  local planf="$1" project="$2" dry="$3" slug title id
+  slug="$(basename "$planf" .md)"
+  [ -z "$dry" ] || return 0
+  id="$("$AQ_ASK" list --all --pending 2>/dev/null | awk -F'\t' -v s="plan $slug " 'index($6, s) { print $1; exit }')"
+  if [ -z "$id" ]; then
+    title="$(plan_epic_new "$planf")"
+    id="$("$AQ_ASK" post ${project:+--project "$project"} --kind approval \
+      --options 'approve=file the epic and queue the plan'"'"'s phases|drop=leave the plan unqueued' --recommend approve \
+      --why 'a plan that was never approved is work nobody queued' \
+      --context "Plan $planf proposes $title and its session ended before it was approved, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store." \
+      --resume "run: plan-epic-answer $planf ${project:-$(project_of_cwd)}" \
+      "Approve the plan $slug and its new epic: ${title:0:50}?")" || id=""
+  fi
+  [ -z "$id" ] || printf '%s\n' "$id"
+}
+
+# plan_epic_gate <plan> <dry> <project>: an `epic: new` proposal (plan-approved.sh) is the epic the plan's phases
 # go under. While inbox-triage has it, or its record cannot be read, nothing is filed and a promote
-# retries next pass (exit AQ_EX_HELD); once dropped, or never proposed, the plan needs an epic before it
-# runs. A settled one is written into the plan (plan_epic_settle), except on a dry run.
+# retries next pass (exit AQ_EX_HELD); once dropped, the plan needs an epic before it runs; one never
+# proposed becomes an ask to the human (plan_epic_ask). A settled one is written into the plan
+# (plan_epic_settle), except on a dry run.
 plan_epic_gate() {
-  local planf="$1" dry="$2" verdict
+  local planf="$1" dry="$2" project="$3" verdict ask
   verdict="$(plan_epic_verdict "$planf")"
   case "$verdict" in
     "epic "*) [ -n "$dry" ] || plan_epic_settle "$planf" "${verdict#epic }" || true ;;
@@ -190,7 +213,8 @@ plan_epic_gate() {
       else echo "agent-queue: $planf: the verdict on its epic: new proposal could not be read (notes log --trace failed); nothing filed" >&2; fi
       exit "$AQ_EX_HELD" ;;
     dropped*) die "$planf: its epic: new proposal was dropped (${verdict#dropped }): name an open epic on its epic: line, or propose another" ;;
-    none) die "$planf: its epic: new line was never proposed (plan-approved.sh proposes it when the plan is approved): name an open epic on its epic: line, or file the epic and write its id there" ;;
+    none) ask="$(plan_epic_ask "$planf" "$project" "$dry")"
+      die "$planf: its epic: new line was never proposed (plan-approved.sh proposes it when the plan is approved)${ask:+; ask $ask asks the human to approve it}: otherwise name an open epic on its epic: line, or file the epic and write its id there" ;;
   esac
 }
 
@@ -199,10 +223,10 @@ add_plan_load() {
   [ -f "$planf" ] || die "--plan $planf: no such file"
   planf="$(realpath "$planf")"
   groups="$(plan_groups "$planf")" || exit $?
-  plan_epic_gate "$planf" "$dry"
   [ -n "$project" ] || project="$(project_of_cwd)"
   [ -n "$project" ] || die "no --project, and this directory is not a repo project-map knows"
   project="$(project_resolve "$project")" || die "unknown project: $project (no checkout for it in $AQ_MAP)"
+  plan_epic_gate "$planf" "$dry" "$project"
   # A plan is queued once: by its owner, or by hand. The calling session's own item does not count.
   # Its items already active are checked against the chain below, once their slugs are known.
   taken="$(plan_items_live "$planf")" || exit $?

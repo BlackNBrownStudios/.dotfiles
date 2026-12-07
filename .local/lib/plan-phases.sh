@@ -328,6 +328,30 @@ plan_epic_settle() {
   return "$rc"
 }
 
+# plan_epic_propose <plan file> <project> <title>: files the plan's `epic: new` line through notes' one
+# intake path (plan-approved.sh at an approval, plan-epic-answer when the human approves an ask) and prints
+# one sentence on what happened: filed (the plan's line now reads `epic: <id>`), or sent to the outbox
+# (agent-queue add --plan holds the phases until inbox-triage's verdict), or why it was not filed. The caller
+# sourced project-name.sh (project_board) and holds the session id notes' intake reads.
+plan_epic_propose() {
+  local plan="$1" project="$2" title="$3" board tag text out rc id=''
+  board=$(project_board "$project")
+  [ -n "$board" ] || { echo "epic: new $title was not proposed: this project has no board. Name an epic by id on the epic: line."; return 0; }
+  tag=$(plan_epic_tag "$plan")
+  text="$title $tag"
+  out=$(notes ptask "$board" add -- "$text" 2>&1)
+  rc=$?
+  [[ "$out" =~ '<!-- id:'([a-z][a-z0-9]*-[0-9]+)' -->' ]] && id=${BASH_REMATCH[1]}
+  case "$rc" in
+    0) if [ -z "$id" ]; then echo "epic: new was filed on $board but its id was not in the output, so the plan still says epic: new. Find it with notes log --trace '$tag' and write epic: <id>. Output: $out"
+       elif plan_epic_settle "$plan" "$id"; then echo "epic: new filed as $id on $board, and the plan's line now reads epic: $id."
+       else echo "epic: new filed as $id on $board, but the plan could not be rewritten: write epic: $id on its epic: line."
+       fi ;;
+    4) echo "epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '$tag' shows." ;;
+    *) echo "epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line), then run: notes ptask $board add -- \"$text\", and write its id on the epic: line. Output: $out" ;;
+  esac
+}
+
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
 # PLAN_STORE is unset only where the load could not resolve it (no jq), which reads ~/.claude/plans alone.

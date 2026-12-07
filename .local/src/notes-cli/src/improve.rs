@@ -336,12 +336,21 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
 /// a verify pass (`gate::verify_epic_of` on `text` or its session `line`, read before [`one_line`]
 /// drops `#from/`). A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
-    health_of(text).or_else(|| {
+    names_plan(text).or_else(|| health_of(text)).or_else(|| {
         std::iter::once(text)
             .chain(line)
             .any(|t| crate::gate::verify_epic_of(p, t).is_some())
             .then_some("a gap a verify pass found in its epic")
     })
+}
+
+/// Why `text` names a plan file under `~/.agent/plans/`, or `None`. A plan is queued work that needs
+/// its approval: parked here it is read by nobody (2026-11-30: the fleet-bench plan sat in
+/// `improvements.md` and never ran). An unproposed `epic: new` plan is an ask, which
+/// `agent-queue add --plan` posts.
+fn names_plan(text: &str) -> Option<&'static str> {
+    text.contains(".agent/plans/")
+        .then_some("it names a plan file: a plan is queued by agent-queue add --plan, which asks the human to approve an unproposed epic")
 }
 
 /// The refusal exit, said on stderr, for board work.
@@ -411,6 +420,20 @@ mod tests {
         p.project_index = Some(index);
         let log = Logger::new(root.join(".state/log"), false);
         (root, p, log)
+    }
+
+    #[test]
+    fn a_line_naming_a_plan_file_is_refused_and_writes_nothing() {
+        let (root, p, log) = project("plan");
+        let dir = root.join("lab/projects/current/demo");
+        let line = "feat(demo): move it to rust, plan ~/.agent/plans/_live/x.md";
+        assert_eq!(save(&p, &log, "demo", None, line, None).unwrap(), HEALTH_EXIT);
+        assert!(!dir.join(IMPROVEMENTS).exists());
+        // NEGATIVE CONTROL: the same words without the plan path are kept.
+        let ok = "feat(demo): move it to rust";
+        assert_eq!(save(&p, &log, "demo", None, ok, None).unwrap(), 0);
+        assert!(dir.join(IMPROVEMENTS).exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -93,6 +93,23 @@ load 'common'
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_failure
   assert_output --partial 'never proposed'
+  # A dry run posts no ask. A real one posts one approval ask whose approve runs plan-epic-answer, and a
+  # second add finds it pending and posts none (2026-11-30: such a plan was parked in improvements.md).
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\n[ "$1" = list ] && { [ -s "%s/ask.pending" ] && cat "%s/ask.pending"; exit 0; }\necho AbC123\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/ask-stub"
+  chmod +x "$SANDBOX/ask-stub"
+  export AGENT_ASK="$SANDBOX/ask-stub"
+  [ ! -e "$SANDBOX/ask.log" ]
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure
+  assert_output --partial 'ask AbC123 asks the human to approve it'
+  grep -q -- "post --project level --kind approval" "$SANDBOX/ask.log"
+  grep -qF -- "--resume run: plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
+  printf 'XyZ789\tlevel\t\tpending\tapproval\tApprove the plan my-plan and its new epic: epic(ui): a lobby?\n' > "$SANDBOX/ask.pending"
+  : > "$SANDBOX/ask.log"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_output --partial 'ask XyZ789 asks the human'
+  ! grep -q '^post' "$SANDBOX/ask.log"
+  unset AGENT_ASK
   touch "$NOTES_FIXTURE/trace.fail"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   [ "$status" -eq 5 ]

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# plan-epic-answer <plan> <project> <ask id>: the resume of the ask `agent-queue add --plan` posts for a plan
+# whose `epic: new` line was never proposed (the plan's session ended before its ExitPlanMode was approved).
+# `approve` files the epic as an approval would (plan_epic_propose) and queues the plan's phases; `drop`
+# leaves the plan unqueued. ask-resume runs it with the ask's id last; the answer is read from the ask.
+set -u
+HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+plan="${1:-}" project="${2:-}" ask="${3:-}"
+[ -f "$plan" ] && [ -n "$project" ] && [ -n "$ask" ] || { echo "usage: plan-epic-answer <plan> <project> <ask id>" >&2; exit 2; }
+# shellcheck source=/dev/null
+. "$HOME/.config/shared-hooks/project-name.sh" || exit 1
+# shellcheck source=../lib/plan-phases.sh
+. "${PLAN_PHASES_LIB:-$HERE/../lib/plan-phases.sh}"
+# shellcheck source=../lib/agent-store.sh
+. "$HERE/../lib/agent-store.sh"
+answer="$("${AGENT_ASK:-agent-ask}" show "$ask" | sed -n 's/^answer: *//p' | head -1)"
+case "$answer" in
+  approve) ;;
+  drop) echo "plan-epic-answer: $plan dropped: its phases stay unqueued"; exit 0 ;;
+  *) echo "plan-epic-answer: ask $ask has answer '$answer', not approve or drop: nothing done" >&2; exit 1 ;;
+esac
+# The human's approve is the approval ExitPlanMode never got: one ledger line, as plan-approved.sh writes it,
+# so reconcile_plans queues the phases a held proposal could not.
+ledger="${PLAN_LEDGER:-$(store_dir plans --write)/approved.jsonl}" || exit 1
+jq -nc --arg plan "$plan" --arg project "$project" --argjson epoch "$(date +%s)" \
+  '{epoch: $epoch, plan: $plan, project: $project, session: "", cwd: ""}' >> "$ledger"
+title="$(plan_epic_new "$plan")"
+[ -n "$title" ] || { echo "plan-epic-answer: $plan has no epic: new line any more (settled already); queueing it"; exec agent-queue add --plan "$plan" --project "$project"; }
+plan_epic_propose "$plan" "$project" "$title"
+# Held (exit 5) is the proposal waiting in triage: the plan is queued by the next add --plan once it has a verdict.
+agent-queue add --plan "$plan" --project "$project"

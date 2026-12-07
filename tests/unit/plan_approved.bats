@@ -149,3 +149,37 @@ SH
   assert_success
   [ -s "$LEDGER" ] || fail "an interactive approval wrote no line"
 }
+
+# plan-epic-answer: the resume of the ask agent-queue add --plan posts for a plan never approved.
+answering() { # $1=the ask's answer
+  proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
+  export PLAN_LEDGER="$BATS_TEST_TMPDIR/ledger.jsonl"
+  printf '#!/usr/bin/env bash\nprintf "id: X1\\nanswer: %s\\n"\n' "$1" > "$BATS_TEST_TMPDIR/bin/agent-ask"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  chmod +x "$BATS_TEST_TMPDIR/bin/agent-ask" "$BATS_TEST_TMPDIR/bin/agent-queue"
+}
+
+@test "plan-epic-answer: approve files the epic, ledgers the plan and queues its phases" {
+  answering approve
+  run bash "$ROOT/.local/bin/plan-epic-answer" "$HOME/plans/p.md" agame X1
+  assert_success
+  assert_output --partial 'filed as ag-9'
+  grep -qF "ptask agame add -- epic(ui): a lobby #plan/p" "$CALLS"
+  grep -q '^epic: ag-9' "$HOME/plans/p.md"
+  [ "$(jq -r .project "$PLAN_LEDGER")" = agame ]
+  grep -qF "agent-queue add --plan $HOME/plans/p.md --project agame" "$CALLS"
+}
+
+@test "plan-epic-answer: drop, or any other answer, files and queues nothing" {
+  answering drop
+  run bash "$ROOT/.local/bin/plan-epic-answer" "$HOME/plans/p.md" agame X1
+  assert_success
+  assert_output --partial 'dropped'
+  # NEGATIVE CONTROL: the approve above files; this drop does not.
+  ! grep -q 'ptask\|agent-queue' "$CALLS"
+  [ ! -e "$PLAN_LEDGER" ]
+  answering hold
+  run bash "$ROOT/.local/bin/plan-epic-answer" "$HOME/plans/p.md" agame X1
+  assert_failure
+  ! grep -q 'ptask\|agent-queue' "$CALLS"
+}

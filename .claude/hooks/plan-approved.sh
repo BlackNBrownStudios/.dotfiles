@@ -53,22 +53,6 @@ case "$(plan_epic_verdict "$plan")" in
   unknown) tell "epic: new $title was not proposed: notes log --trace could not read whether it already was. Check notes, then file it with notes ptask <board> add."; exit 0 ;;
   *) exit 0 ;;
 esac
-board=$(project_board "$project")
-[ -n "$board" ] || { tell "epic: new $title was not proposed: this project has no board. Name an epic by id on the epic: line."; exit 0; }
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"
-tag=$(plan_epic_tag "$plan")
-text="$title $tag"
-out=$(notes ptask "$board" add -- "$text" 2>&1)
-rc=$?
-id=''
-[[ "$out" =~ '<!-- id:'([a-z][a-z0-9]*-[0-9]+)' -->' ]] && id=${BASH_REMATCH[1]}
-case "$rc" in
-  0) if [ -z "$id" ]; then msg="epic: new was filed on $board but its id was not in the output, so the plan still says epic: new. Find it with notes log --trace '$tag' and write epic: <id>. Output: $out"
-     elif plan_epic_settle "$plan" "$id"; then msg="epic: new filed as $id on $board, and the plan's line now reads epic: $id."
-     else msg="epic: new filed as $id on $board, but the plan could not be rewritten: write epic: $id on its epic: line."
-     fi ;;
-  4) msg="epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '$tag' shows." ;;
-  *) msg="epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line), then run: notes ptask $board add -- \"$text\", and write its id on the epic: line. Output: $out" ;;
-esac
-tell "$msg"
+tell "$(plan_epic_propose "$plan" "$project" "$title")"
 exit 0
