@@ -40,6 +40,10 @@ setup() {
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
   assert_output ''
+  # a pending entry is a key with * globs and nothing else: settings_covers joins them into one @(a|b) pattern
+  run jq -r '(.pending // [])[] | select(test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.*-]+$") | not) | "pending \(.): not <group>.<NAME> with * globs"' "$REG"
+  assert_success
+  assert_output ''
   [[ "$(jq '.window_max_days' "$REG")" =~ ^[1-9][0-9]*$ ]] || fail "window_max_days is not a whole number of days"
   local f bad=""
   # a file under ~/.dotfiles-private/ (model-lane's lanes.yaml) is checked in that checkout, when there is one
@@ -211,7 +215,7 @@ private_surfaces() {
   local -A rows=()
   # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
   # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
-  # A set, looked up once per surface: bats' DEBUG trap prices every shell command, so no per-surface scan.
+  # A set, looked up once per surface: under bats each shell command is costly.
   while IFS= read -r k; do
     n=$(settings_conf_name "$k")
     if [[ -n "$n" ]]; then rows["$(settings_conf_file "$k"):$n"]=1; fi

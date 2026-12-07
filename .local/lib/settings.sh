@@ -133,9 +133,8 @@ settings_refusal() {
     return 1
 }
 
-# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME. One match against the keys
-# joined by newlines, not a loop over them: bats' DEBUG trap prices each shell command, so a per-key loop run
-# per surface held settings_registry.bats past its CI job limit.
+# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME; one match over the joined keys, as
+# a caller runs it per surface
 settings_has_row() {
     _settings_ready && [[ -n "${1:-}" ]] || return 1
     local IFS=$'\n'
@@ -150,7 +149,7 @@ settings_has_row() {
 settings_covers() {
     settings_has_row "$1" && return 0
     (( ${#_ST_PENDING[@]} )) || return 1
-    # every pending glob in one extglob alternation, matched once; an entry holds no | or ), as a key cannot
+    # every pending glob in one @(a|b) match; settings_registry.bats keeps each entry a key with * globs
     local IFS='|'
     # shellcheck disable=SC2053 # the pending entries are globs
     [[ "$1" == @(${_ST_PENDING[*]}) ]]
