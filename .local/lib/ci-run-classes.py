@@ -84,8 +84,7 @@ def read_kinds(doc, path):
 def read_setup(doc, path):
     """-> {steps: [glob], verdict: [glob]} of the file's [setup], lowercase, naming what is wrong."""
     setup = doc.get("setup") or {}
-    extra = set(setup) - set(SETUP_KEYS) if isinstance(setup, dict) else None
-    if extra is None or extra:
+    if not isinstance(setup, dict) or set(setup) - set(SETUP_KEYS):
         raise ClassRules(f"{path}: [setup] takes only {', '.join(SETUP_KEYS)}")
     out = {}
     for k in SETUP_KEYS:
