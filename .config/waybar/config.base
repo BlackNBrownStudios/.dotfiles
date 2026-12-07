@@ -325,6 +325,17 @@
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra machines'",
         "tooltip": true
     },
+    // Trader league: open trades and bots in profit over bots, red while a bot trades for real,
+    // amber on a breach or an old ingest; the top and bottom bots on hover (trader.sh).
+    "custom/trader": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 60,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/trader $HOME/.config/waybar/trader.sh",
+        "signal": 10,
+        "hide-empty-text": true,
+        "tooltip": true
+    },
     // 3D printers: N for the Neptune with its progress or a check when done, B for the A1 while on, hidden when idle or off (printer.sh); the addresses are in
     // command-center/env. Click opens the Neptune page in Home Assistant, right-click the slicer.
     "custom/printer": {
