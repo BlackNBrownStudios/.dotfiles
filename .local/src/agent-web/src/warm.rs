@@ -129,7 +129,7 @@ mod tests {
     /// The caches read on their first open, and why that is fine. Times are each tab's first open
     /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
     /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-    const ON_OPEN: [(&str, &str); 20] = [
+    const ON_OPEN: [(&str, &str); 19] = [
             (
                 "reports",
                 "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -167,7 +167,6 @@ mod tests {
             ("outcome-card", "one per session, keyed by the Ranked row opened"),
             ("changelog", "one per project and tag, keyed by the changelog opened; 55 ms on razer"),
             ("session-snapshot", "Sessions' header, read with the table; 28 ms on razer"),
-            ("queueable", "the Add form's projects, a project-map read; read when the form opens"),
             ("session-page", "one per session, keyed by the one opened"),
             (
                 "machine-page",

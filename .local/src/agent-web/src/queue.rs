@@ -605,24 +605,10 @@ pub async fn projects() -> Json<Vec<String>> {
         |_| Vec::new(),
         |p| hub_core::projects::draft_names(&p.cards),
     );
-    let key = drafts.clone();
-    let read = async move {
-        crate::cache::off(move || hub_core::projects::queueable_here(&System, &drafts)).await
-    };
-    Json(
-        QUEUEABLE
-            .get(key, read)
-            .await
-            .map(|n| Vec::clone(&n))
-            .unwrap_or_default(),
-    )
+    let names =
+        tokio::task::spawn_blocking(move || hub_core::projects::queueable_here(&System, &drafts));
+    Json(names.await.unwrap_or_default())
 }
-
-/// The queueable names, kept for the drafts they were read with: project-map.json changes by a
-/// PR, and the Add form asked on every open.
-static QUEUEABLE: ReadCache<Vec<String>, QUEUEABLE_SECS, Vec<String>> = ReadCache::new("queueable");
-// mechanism: bounds a project-map edit's wait to show in the Add form; nothing watches the map
-const QUEUEABLE_SECS: u64 = 300;
 
 #[cfg(test)]
 mod tests {

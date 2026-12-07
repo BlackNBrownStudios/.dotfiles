@@ -249,19 +249,18 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     // The task owns the watcher, so it lives as long as the server. The watch calls happen here
     // because notify must not be called from inside its own event handler.
     tokio::spawn(async move {
-        let mut delay = WATCH_RETRY_FIRST;
+        let mut retry = Retry::default();
         let mut burst = Burst::default();
         loop {
-            let retry = !failed.is_empty();
-            let due = burst.due;
+            let retry_at = retry.due(!failed.is_empty());
             tokio::select! {
                 dir = new_dirs_rx.recv() => {
                     let Some(dir) = dir else { break };
                     failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
                 }
                 Some(msg) = raw_rx.recv() => burst.push(msg, tokio::time::Instant::now()),
-                () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => send_burst(&tx, burst.take()),
-                () = tokio::time::sleep(delay), if retry => {
+                () = tokio::time::sleep_until(burst.due.unwrap_or_else(tokio::time::Instant::now)), if burst.due.is_some() => send_burst(&tx, burst.take()),
+                () = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {
                     let down = w.is_none();
                     let now = project_dirs(&projects).collect();
                     let targets = retry_targets(std::mem::take(&mut failed), &projects, now, down);
@@ -269,13 +268,54 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                     if down && w.is_some() {
                         resync(&tx);
                     }
-                    delay = if failed.is_empty() { WATCH_RETRY_FIRST } else { (delay * 2).min(WATCH_RETRY_MAX) };
+                    retry.fired(failed.is_empty());
                 }
             }
             publish_off(&off, &tx, &failed);
         }
     });
     Ok(())
+}
+
+/// When the failed watches are tried again. The deadline is set once and kept, so the file events
+/// that wake the loop do not push it back; it doubles after each failed try.
+pub(super) struct Retry {
+    delay: Duration,
+    at: Option<tokio::time::Instant>,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            delay: WATCH_RETRY_FIRST,
+            at: None,
+        }
+    }
+}
+
+impl Retry {
+    /// The deadline while watches are failing, else none.
+    pub(super) fn due(&mut self, failing: bool) -> Option<tokio::time::Instant> {
+        if !failing {
+            self.at = None;
+            return None;
+        }
+        Some(
+            *self
+                .at
+                .get_or_insert_with(|| tokio::time::Instant::now() + self.delay),
+        )
+    }
+
+    /// A try ran: the next waits `WATCH_RETRY_FIRST` if it worked, else twice as long as this one.
+    pub(super) fn fired(&mut self, ok: bool) {
+        self.at = None;
+        self.delay = if ok {
+            WATCH_RETRY_FIRST
+        } else {
+            (self.delay * 2).min(WATCH_RETRY_MAX)
+        };
+    }
 }
 
 /// How long the first event of a burst waits for the rest before the burst is sent. One write

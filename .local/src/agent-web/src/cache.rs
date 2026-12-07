@@ -8,8 +8,8 @@
 //! answer from memory. Only the first read of a key waits, and requests that arrive together
 //! wait on that one read instead of starting one each. A write this server just made calls
 //! `clear`, which outdates the kept read like an event: the next read is answered from it at
-//! once and refreshes behind, so no reader waits on a write. The page shows its write from the
-//! write route's answer and its own patch, and the `ready` event brings the refreshed read.
+//! once and refreshes behind, so no reader waits on a write. The page shows its write when the
+//! `ready` event brings the refreshed read, or from the write route's answer once it reads it.
 
 use std::fmt::Debug;
 use std::future::Future;
