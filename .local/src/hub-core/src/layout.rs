@@ -18,12 +18,12 @@ pub struct Inner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub id: &'static str,
-    /// The site that shows it, a [`SITES`] id: agent-web's sidebar heading, and the host that
-    /// serves the tab once the hosts split. Each site is one run of `TABS`, so a heading never
-    /// splits the order or moves a digit.
+    /// The site that shows it, a [`SITES`] id: the host that serves the tab. Each site is one run
+    /// of `TABS`, so a site never splits the order or moves a digit.
     pub site: &'static str,
     /// The sidebar heading over the tab inside its site (agent-web's category, "Live", "Health"),
-    /// empty for a site's root tab, which sits first under no heading. Each group is one unbroken
+    /// empty for a root tab titled as its site, which the switcher's link stands for (the
+    /// Overview), first in its site and listed under no heading. Each group is one unbroken
     /// run of its site's tabs (`each_group_is_one_run_inside_its_site`), so a heading never splits
     /// the order or moves a digit. The TUI bar does not draw groups.
     pub group: &'static str,
@@ -38,7 +38,8 @@ pub struct Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
     pub id: &'static str,
-    /// The sidebar heading over the site's tabs.
+    /// The site's name: its link in agent-web's site switcher, and its heading on the bare page
+    /// (no site list), which has no switcher.
     pub title: &'static str,
 }
 
@@ -94,7 +95,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "home",
         site: "work",
-        group: "",
+        group: "Today",
         title: "Home",
         question: "What needs me?",
         sections: &["needs", "proposals"],

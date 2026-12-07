@@ -181,7 +181,7 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 
 /// The sidebar's tabs, from `hub_core::layout`; four carry a count that their own script fills in.
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
-/// sit under their category headings (`Tab.group`, a site's root tab first and under none), and the
+/// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
 /// A site of one tab (the Overview) hides that tab too, rather than list the same name twice.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
@@ -283,8 +283,8 @@ pub fn site_name(site: Option<&crate::sites::Site>) -> String {
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
-/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, the one
-/// the tab headings use, so the front reads Overview, not the brand.
+/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, so the
+/// front reads Overview, not the brand.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
     for s in list.sites() {
