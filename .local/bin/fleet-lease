@@ -62,6 +62,12 @@ UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
 TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_after_merge.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
 # product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
 TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom}"
+# Sentinel's state (watch-companion-loop, a fleet lane): one file set a watch, its verdict and when it
+# was read. The holder pushes its own to every peer after each pass, and a peer's copy carries a
+# `.holder` file naming who pushed it (watch-companion-loop receive). A set with no `.holder` is this
+# machine's own, from a tenure it no longer holds: removed like the textfiles, or every reader here
+# shows its frozen verdicts as current (the workstation read OK from 2026-12-05 on, ar-7981).
+SENTINEL_STATE="${SENTINEL_STATE:-$HOME/.local/state/watch-companion}"
 # The machines `fleet` lives on, first choice first, one a line (content: the private overlay's
 # agentctl/lease-homes). A holder hands `fleet` to the first of them that is ready (fleet-node home) when
 # that is not itself; with no file, or none ready, it keeps it. `tools` has no order: it stays where the
@@ -377,6 +383,10 @@ follow() {
 unpublish() {
   local d f files=$TEXTFILES
   [ "$NAME" = fleet ] || files=$TOOLS_TEXTFILES
+  # For fleet, its own Sentinel state too (no `.holder`); the holder's pushed copy stays.
+  if [ "$NAME" = fleet ] && [ -d "$SENTINEL_STATE" ] && [ ! -e "$SENTINEL_STATE/.holder" ]; then
+    rm -rf "$SENTINEL_STATE" && echo "fleet-lease: removed Sentinel's state: $ME does not hold the $NAME lease"
+  fi
   d=$(prom_textfile_target) || return 0
   # shellcheck disable=SC2086 # a word list
   for f in $files; do

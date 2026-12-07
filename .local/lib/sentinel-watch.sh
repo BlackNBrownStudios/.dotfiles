@@ -6,6 +6,9 @@
 #
 # The writer is watch-companion-loop (private overlay): it stores the verdict in
 # ~/.local/state/watch-companion/<name>.state and the poll time in <name>.lastrun.
+# Only the fleet lease holder polls; it pushes the whole dir to every peer after
+# each pass (a `.holder` file names it there), so a reader on any machine reads
+# this same path and gets the holder's verdicts.
 # A dead sentinel leaves every .state frozen at its last value, so a reader that
 # trusts .state alone shows an unpolled OK as green. Every reader that shows a
 # watch (fleet.sh, fleet-triage triage and health, agent-mqtt-publish ->

@@ -328,6 +328,32 @@ EOS
   assert_line "fleet-lease: removed fleet_bench.prom: b does not hold the fleet lease"
 }
 
+@test "renew removes Sentinel's own state on a machine another holds the fleet lease from; a pushed copy and the holder's stay" {
+  # The workstation kept its own watch-companion state from a tenure it no longer held, and every
+  # reader there showed its 2026-12-05 verdicts as current (ar-7981).
+  systemctl_stub
+  local s="$SANDBOX/state"
+  mkdir -p "$s/a" "$s/b"
+  echo ok > "$s/a/ci.state"
+  echo ok > "$s/b/ci.state"
+  SENTINEL_STATE="$s/a" run on a renew
+  assert_success
+  refute_output --partial Sentinel
+  [ -e "$s/a/ci.state" ]
+  SENTINEL_STATE="$s/b" run on b renew
+  assert_success
+  assert_line "fleet-lease: removed Sentinel's state: b does not hold the fleet lease"
+  [ ! -e "$s/b" ]
+  # The holder's pushed copy carries `.holder` and stays.
+  mkdir -p "$s/b"
+  echo ok > "$s/b/ci.state"
+  echo "a $T0" > "$s/b/.holder"
+  SENTINEL_STATE="$s/b" run on b renew
+  assert_success
+  refute_output --partial Sentinel
+  [ -e "$s/b/ci.state" ]
+}
+
 @test "every textfile a tool here publishes is a singleton's, which renew removes off the holder" {
   # A new writer left out of both would leave a frozen copy behind on each lease handover.
   local singletons f
