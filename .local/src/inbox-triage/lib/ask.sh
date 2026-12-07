@@ -171,6 +171,7 @@ file_line() {
     FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
     link_item "$p" "$out"
+    regate_outbox "$p" "$raw" "$FILED_ID"
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
@@ -198,6 +199,22 @@ link_item() {
     say "$p: $id is the row of item $slug"
   else
     say "$p: $id not linked to item $slug ($(tail -n 1 <<<"$out")): agent-queue link $slug $p:$id${prof:+ profile=$prof}"
+  fi
+}
+
+# regate_outbox <project> <raw> <row id>: a line filed with `#from/<slug>` is the prerequisite a returned row of item <slug>
+# waits on (`agent-queue return --gate outbox/<slug>`), so each open row gated #outbox/<slug> now waits #after/<row id>
+# (`agent-queue outbox-filed`). A line with no `#from/` or no row (a refused or skipped one) changes nothing, and a failed
+# move says so and never fails the filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
+regate_outbox() {
+  local p="$1" slug id="$3" prof out
+  slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
+  [ -n "$slug" ] && [ -n "$id" ] || return 0
+  prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
+  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+    [ -z "$out" ] || say "$p: $id filed from $slug: $(tr '\n' ' ' <<<"$out")"
+  else
+    say "$p: rows gated #outbox/$slug not moved to #after/$id ($(tail -n 1 <<<"$out")): agent-queue outbox-filed $slug $p:$id${prof:+ profile=$prof}"
   fi
 }
 
@@ -362,7 +379,8 @@ ask_context() {
 # it already kept.
 improve_line() {
   local from="$1" raw="$2" text="$3" dest="$4" why="$5"
-  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number) is no
+  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number, a security
+  # fault or broken behaviour; the list is `notes improve`'s, improve.rs health) is no
   # nice-to-have: `notes improve` refuses it with exit 3 and the line stays for a row to be filed.
   local rc=0
   if [ "$DRY" = 1 ]; then

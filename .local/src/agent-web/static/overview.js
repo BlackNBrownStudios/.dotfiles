@@ -19,7 +19,7 @@ const ovst = { data: null, err: null, secs: null, secsErr: null, dir: null, dirE
 function siteHref(site) {
   const to = SITE && SITE.origins && SITE.origins[site];
   if (to && to !== location.origin) return to + "/";
-  return "#" + (TAB_NAMES.find((n) => TAB_SITE[n] === site) || HOME_TAB);
+  return hrefTo("tab", TAB_NAMES.find((n) => TAB_SITE[n] === site) || HOME_TAB);
 }
 const siteHost = (site) => { const to = SITE && SITE.origins && SITE.origins[site]; return to ? to.replace(/^https?:\/\//, "") : ""; };
 
@@ -42,8 +42,8 @@ const refreshDirectory = coalesce(async () => {
 
 const DIR_HEAD = `<tr><th data-role="lead">system</th><th data-role="glance">host</th></tr>`;
 
-// The Directory: its heading counts the systems, then each section's table, and a line naming any
-// host left out because its URL is not one to open.
+// The Directory: its heading counts the systems, then each section's table, a line naming any
+// host left out because its URL is not one to open, and one naming any site the list gives no host.
 function directoryHtml() {
   const d = ovst.dir;
   const n = d ? d.sections.reduce((a, s) => a + s.hosts.length, 0) : null;
@@ -54,8 +54,9 @@ function directoryHtml() {
       tblPanel(DIR_HEAD, s.hosts.map((h) => `<tr><td>${tblLink(h.url, h.name)}</td><td class="muted">${esc(h.host)}</td></tr>`))).join("");
     if (!d.sections.length) body = `<div class="empty">${esc(NO_DATA)}</div>`;
     if (d.skipped.length) body += `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.join(", "))}</div>`;
+    if (d.unlisted.length) body += `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.join(", "))}</div>`;
   } else if (!ovst.dirErr) body = '<div class="empty">Reading...</div>';
-  return secHead("directory", "Directory", n, d && d.skipped.length ? "warn" : "") + err + body;
+  return secHead("directory", "Directory", n, d && (d.skipped.length || d.unlisted.length) ? "warn" : "") + err + body;
 }
 
 // The vitals as one line: the tally (warn while any is off or unread), the Grafana trend, and the

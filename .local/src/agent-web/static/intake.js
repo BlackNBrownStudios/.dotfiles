@@ -39,7 +39,7 @@ const intakeRow = (r) => `<tr><td class="n" title="${esc(new Date(r.when * 1e3).
   `<div class="trail">${r.steps.map(intakeStep).join(" ")}</div></td></tr>`;
 
 function intakeHead(t) {
-  return [t.err, ...t.data.errors.map((e) => `unread: ${e}`)].filter(Boolean).map((e) => errPanel(e, { card: true })).join("");
+  return errPanels(t.data.errors.map((e) => `unread: ${e}`));
 }
 
 function intakeBody(d) {

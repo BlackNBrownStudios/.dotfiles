@@ -114,7 +114,9 @@ docker exec -u kblack0610 "$run" sh -c '
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl agent-panel agent-web hub wt fleet-dispatch; do
+# Every local Rust tool the installer lists (local_rust_tools), read from it, not copied.
+rust_tools=$(bash -c '. "$1/.local/src/installation_scripts/base_functions.sh" && local_rust_tools' _ "$(cd "$(dirname "$0")/.." && pwd)" | cut -d: -f1 | tr '\n' ' ')
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools"' wt fleet-dispatch; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client'
 echo "smoke: ok"

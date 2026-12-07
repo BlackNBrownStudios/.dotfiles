@@ -394,10 +394,18 @@ install_rust() {
     fi
 }
 
+# The local Rust tools, one name:relative-source-dir a line: the one list build_local_rust_tools
+# builds, and what readers outside the installer (home-config's fleet-worker install key) read.
+local_rust_tools() {
+    printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
+        hub-cases:.local/src/hub-core agent-action:.local/src/hub-core timebox:.local/src/timebox
+}
+
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
 # With names (build_local_rust_tools agent-panel agent-web) it builds just those.
+# shellcheck disable=SC2120 # names are passed by hand (agentctl's hint), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
 
@@ -408,10 +416,8 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
-    # name:relative-source-dir pairs
-    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "agent-action:.local/src/hub-core" "timebox:.local/src/timebox")
     local entry name src
-    for entry in "${tools[@]}"; do
+    while IFS= read -r entry; do
         name="${entry%%:*}"
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="$HOME/.dotfiles/${entry#*:}"
@@ -422,7 +428,7 @@ build_local_rust_tools() {
         else
             log_warn "$name build failed; existing binary (if any) left in place."
         fi
-    done
+    done < <(local_rust_tools)
 }
 
 # --- fleet: what an agent session runs (fleet-node install) -----------------
@@ -631,10 +637,10 @@ install_gitleaks_release() {
     return "$rc"
 }
 
-# What a session's host reads its sessions and serves its pages with; hub for fleet-state's
-# `hub needs --page` on the lease peer.
+# Every local Rust tool, not a subset: a node may hold the fleet lease, and the holder runs them all
+# (agent-action for agentctl's fall-through, hub for fleet-state's `hub needs --page`; ar-7433).
 build_fleet_tools() {
-    build_local_rust_tools agent-panel agent-web hub
+    build_local_rust_tools
 }
 
 # This machine's own ssh key, for a machine you sign in to by hand: its own module (sshkey), so a
@@ -1053,7 +1059,7 @@ export -f create_directories update_system
 export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
 export -f install_zsh install_oh_my_zsh install_starship
-export -f install_nvim install_tmux install_kitty install_lazygit install_rust build_local_rust_tools
+export -f install_nvim install_tmux install_kitty install_lazygit install_rust local_rust_tools build_local_rust_tools
 export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools install_kubectl_release install_gitleaks_release build_fleet_tools
 export -f install_kubernetes setup_kubernetes setup_printing setup_sunshine
 export -f install_fonts setup_ssh_key apply_dotfiles setup_dotfiles_private deploy_skills install_npm_packages setup_ai_memory

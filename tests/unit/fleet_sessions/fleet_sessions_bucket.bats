@@ -561,6 +561,9 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
+  # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -893,6 +896,12 @@ exec %q "$@"
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-y is running here"
   refute_line --partial "hc-x"
+  # A red item's watch-wait wording (watch_wait_text, ar-7901) is dropped the same way once its item reads done.
+  jq -c '.sessions[0].blockers[1] = "its item hc-x waits until watch w reads OK, every phase done or queued"' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
   rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
   # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
   git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
@@ -1190,4 +1199,32 @@ exec %q "$@"
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+}
+
+@test "watch_wait_text: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
+  export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
+  watch_route_owned() { return 1; }; watch_quarantine() { return 1; }
+  q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
+    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
+  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
+  run watch_wait_text own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; $(held plain); $(held nopr)"
+  run watch_wait_text own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
+  assert_output "STALLED PR #1 merged, its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # Not its own item: nothing to read.
+  run watch_wait_text moved:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  # A probe that errors refuses the close too (watch_probe), so ERROR waits like TRIP.
+  echo ERROR > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
+  watch_route_owned() { echo alert; }
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  watch_route_owned() { return 1; }
+  # Negative control: the watch reads OK, so the item closes as any other.
+  echo OK > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
 }

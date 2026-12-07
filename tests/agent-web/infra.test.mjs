@@ -67,7 +67,7 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK };
   assert.match(section(c), /^<h2 class="sec warn" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div class="cline warn"><a href="#infra\/runs\?bs=red" [^>]*>2 failed in 24h<\/a><\/div>/);
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
-  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div data-tbl/, "none failed: a plain head and no line");
+  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
   bld.data = was;
 });
 
@@ -126,7 +126,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   Object.assign(ist, { open: {} });
   const h = section(ci);
   assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
-  assert.match(h, /<div class="panel down">[\s\S]*HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
+  assert.match(h, /<div class="pr"><span class="chip sm" style="--c:var\(--b-needs\)">red<\/span><span class="pt">HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
   assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
@@ -137,7 +137,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
   Object.assign(ist, { open: {} });
   const job = { pool: "personal", hosted: true, needs: ["ubuntu-24.04"], missing: [], stuck: false };
   const h = section({ ...ci, red: [], queue: [queued(job)] });
-  assert.ok(!h.includes('class="panel down"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /<td class="wrap">GitHub<\/td>/);
   assert.ok(!h.includes(">nobody<"));
   // Negative control: the same kind and labels off GitHub's runners is nobody's.
@@ -148,7 +148,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
 test("CI runners: a queued job some host can take names it, and is not red", () => {
   Object.assign(ist, { open: {} });
   const h = section({ ...ci, red: [], queue: [queued({ can: [{ host: "razer", state: "idle" }], missing: [], stuck: false })] });
-  assert.ok(!h.includes('class="panel down"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /razer <span class="muted">idle<\/span>/);
 });
 
@@ -328,7 +328,7 @@ const drawPage = (page, d, err) => {
 
 test("a machine page for a name no machine has says so, from the server's 404", () => {
   const h = drawPage("machines/nope", null, "Could not read infra (HTTP 404): no machine named nope. Retry, or check the agent-web log.");
-  assert.match(h, /<div class="panel down">[^<]*no machine named nope/);
+  assert.match(h, /<div class="kb-card err">[^<]*no machine named nope/);
   assert.match(h, /href="#infra\/machines">All machines<\/a>/);
 });
 
@@ -407,7 +407,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
 
 test("a failed refresh keeps the page on screen and says so", () => {
   const h = drawPage("machines/aws-burst-1", machinePage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /refresh failed, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /Sensors/, "the page is still drawn");
 });
 
@@ -422,7 +422,7 @@ const drawPool = (name, d, err) => drawPage("pools/" + name, d, err);
 
 test("a pool page for a name no pool has says so, from the server's 404", () => {
   const h = drawPool("nope", null, "Could not read infra (HTTP 404): no pool named nope. Retry, or check the agent-web log.");
-  assert.match(h, /<div class="panel down">[^<]*no pool named nope/);
+  assert.match(h, /<div class="kb-card err">[^<]*no pool named nope/);
   assert.match(h, /href="#infra\/machines">All pools<\/a>/);
 });
 
@@ -447,7 +447,7 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
 
 test("a failed pool refresh keeps the page on screen and says so", () => {
   const h = drawPool("unity", poolPage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /refresh failed, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /No machine runs its jobs now\./);
   assert.match(h, /Nothing waits for it\./);
 });
@@ -511,21 +511,30 @@ test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's
   assert.match(h, /CI RUNNING[\s\S]*?>5<[\s\S]*?23 queued, 12\/12 runners up; ci rollup RED/);
   assert.match(h, /<a class="kb-tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
   // SPEND (a link to Costs) is the page's own and sits before SESSIONS.
-  assert.ok(h.indexOf(">SPEND<") > h.indexOf(">WATCHES<") && h.indexOf(">SPEND<") < h.indexOf(">SESSIONS<"));
+  assert.ok(h.indexOf(">spend<") > h.indexOf(">WATCHES<") && h.indexOf(">spend<") < h.indexOf(">SESSIONS<"));
+});
+
+// tile() escapes the href it is given, as it is drawn into an attribute; a caller passes it raw.
+test("a tile's href is escaped once, so a quote in it cannot open an attribute", () => {
+  const h = run(`kpis(${JSON.stringify([kpi("WATCHES", "1", "", "warn", '#alerts" onmouseover="x')])})`);
+  assert.doesNotMatch(h, /" onmouseover="/);
+  assert.match(h, /href="#alerts&quot; onmouseover=&quot;x"/);
+  const l = run(`tile("L", "1", "var(--c1)", "", "#a?x=1&y=2")`);
+  assert.match(l, /href="#a\?x=1&amp;y=2"/, "escaped once, never twice");
 });
 
 // ar-5013: the pill is the heart's word and colour; warn domains, which never colour it, follow
 // as a count naming them in its hover, so OK beside amber tiles says why.
-test("the OVERALL pill keeps the heart's verdict and counts the warn domains beside it", () => {
+test("the overall pill keeps the heart's verdict and counts the warn domains beside it", () => {
   const pill = (cc) => run(`overallPill(${JSON.stringify(cc)})`);
   const ok = pill({ "cc:overall_status": { "": 0 }, "cc:domain_status": { ci: 1, k3s: 1, prod: 0, platform: 0 } });
-  assert.match(ok, /--c:var\(--b-done\)"[^>]*>OVERALL OK<\/span>/, "a warn never colours the heart");
+  assert.match(ok, /--c:var\(--b-done\)"[^>]*>overall ok<\/span>/, "a warn never colours the heart");
   assert.match(ok, /<span class="chip sm" style="--c:var\(--b-stalled\)" title="at warn: ci, k3s; Alerts&#39; health chips say why">2 warn<\/span>/);
   // negative control: no warn domain, no count; a red heart stays red with its warns beside it
   assert.doesNotMatch(pill({ "cc:overall_status": { "": 0 }, "cc:domain_status": { ci: 0 } }), /warn<\/span>/);
   const red = pill({ "cc:overall_status": { "": 2 }, "cc:domain_status": { platform: 2, ci: 1 } });
-  assert.match(red, /--c:var\(--b-needs\)"[^>]*>OVERALL RED<\/span>.*title="at warn: ci;[^"]*">1 warn</);
-  assert.match(pill({}), /OVERALL NO DATA/i);
+  assert.match(red, /--c:var\(--b-needs\)"[^>]*>overall red<\/span>.*title="at warn: ci;[^"]*">1 warn</);
+  assert.match(pill({}), />overall no data</);
 });
 
 test("the Runners head and the waiting line are hub_core's glance words, drawn as sent", () => {

@@ -103,6 +103,11 @@ setup() {
   assert_success
 }
 
+@test "agent-web stack.js an opened flow: head, facts, error panels, escaping: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/stack.test.mjs"
+  assert_success
+}
+
 @test "agent-web costs.js: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/costs.test.mjs"
   assert_success

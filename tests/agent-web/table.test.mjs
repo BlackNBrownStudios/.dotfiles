@@ -64,6 +64,20 @@ test("no answer yet waits, a failed first read says why as an error", async () =
   assert.equal(box("tt").innerHTML, `<div class="kb-card err">502 bad gateway</div>`);
 });
 
+test("a failed re-read keeps the last table and says above it that it was not read, and why", async () => {
+  run(`one.err = null; one.data = { table: input, rows: ["a", "b", "c"] }`.replace("input", JSON.stringify(summary)));
+  const real = ctx.fetch;
+  ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "upstream gone" });
+  try { await run("one.refresh()"); } finally { ctx.fetch = real; }
+  const h = box("tt").innerHTML;
+  assert.match(h, /rows a,b,c/, "the last table stays");
+  assert.match(h, /<div id="tt-stale"><div class="kb-card err">Last read kept, not read again: Could not read one \(HTTP 502\): upstream gone\./);
+  assert.ok(h.indexOf("tt-stale") < h.indexOf("rows a,b,c"), "the error sits above the stale table");
+  body = { table: summary, rows: ["a", "b", "c"] };
+  try { await run("one.refresh()"); } finally { body = {}; }
+  assert.match(box("tt").innerHTML, /<div id="tt-stale"><\/div>/, "a good read takes it off");
+});
+
 test("a whole draw keeps the scroller where the reader left it", () => {
   run(`one.err = null; one.data = { table: input, rows: ["a", "b", "c"] }`.replace("input", JSON.stringify(summary)));
   box("tscroll").scrollTop = 40;
@@ -264,18 +278,25 @@ test("static/*.js hand-writes no table.tbl: tblTable and tblPanel draw every one
 test("an open session's action buttons are one fold, and a confirm or a result stays outside it", () => {
   const acts = { hidden: true, innerHTML: "" }, real = doc.getElementById;
   doc.getElementById = (id) => (id === "acts" ? acts : real(id));
-  run(`st.opts = { actions: [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false }, { name: "stop", label: "Stop session", describe: "end it", danger: true }], accounts: [] }`);
-  run("AB.err = null");
-  run(`st.sel = { target: "t1", account: "a", actions: ["interrupt"] }; st.act = { confirm: null, busy: false, msg: "done", err: false }; renderActs()`);
-  assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><button class="btn" data-act="interrupt"[^>]*>Interrupt<\/button> <span class="abar" data-abar="say:t1"><\/span><\/div><\/details><div class="msg">done<\/div>$/, "the Nudge bar sits in the fold, empty until the action rows are read");
-  run(`st.act.confirm = { action: "interrupt", target: "t1" }; renderActs()`);
-  assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
-  assert.match(acts.innerHTML, /data-go/);
-  assert.match(acts.innerHTML, /Interrupt\? This will send Escape\./, "the confirm's words come from the server's options");
-  run(`st.act.confirm = { action: "stop", target: "t1" }; renderActs()`);
-  assert.match(acts.innerHTML, /class="btn primary danger" data-go/, "a danger is the server's flag, not a list in the page");
-  run(`st.sel = null; st.act = { confirm: null, busy: false, msg: "", err: false }`);
-  doc.getElementById = real;
+  const target = { name: "target", kind: "target", required: true };
+  ctx.__rows0 = run("AB.rows");
+  ctx.__rows = [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false, confirm: "once", on: "session", params: [target] },
+    { name: "stop", label: "Stop session", describe: "end it", danger: true, confirm: "twice", on: "session", params: [target] }];
+  try {
+    run(`AB.rows = __rows; AB.err = null; st.accounts = []; st.sel = { target: "t1", account: "a", parked: true, actions: ["interrupt", "stop"] }; renderActs()`);
+    assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:t1"><button class="btn sm" data-abn="interrupt"[^>]*>Interrupt<\/button> <button class="btn sm danger" data-abn="stop"[^>]*>Stop session<\/button><\/span><\/div><\/details>$/, "the buttons are one fold");
+    run(`abPress("session:t1", { abn: "interrupt" })`);
+    assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
+    assert.match(acts.innerHTML, /Interrupt\? This will send Escape\..*data-abgo/s, "the confirm's words come from the server's row");
+    run(`abPress("session:t1", { abno: "" }); abPress("session:t1", { abn: "stop" })`);
+    assert.match(acts.innerHTML, /class="btn sm danger" data-abgo/, "a danger is the server's flag, not a list in the page");
+    run(`delete AB.armed["session:t1"]; AB.msg["session:t1"] = { text: "done" }; renderActs()`);
+    assert.match(acts.innerHTML, /^<div class="actrow"><span class="abar" data-abar="session:t1">.*<div class="msg">done<\/div><\/span><\/div>$/s, "a result stays outside the fold");
+  } finally {
+    run(`delete AB.msg["session:t1"]; delete AB.armed["session:t1"]; AB.rows = __rows0; st.sel = null`);
+    delete ctx.__rows; delete ctx.__rows0;
+    doc.getElementById = real;
+  }
 });
 
 test("a table with no lead keeps its columns", () => {
@@ -503,7 +524,7 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
-  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
+  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">stuck<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">free<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
@@ -513,9 +534,9 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
   ctx.t = { ...summary, state: "agents", states };
-  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
+  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">agents/, "a tap on mine goes back to it");
 });
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
@@ -531,4 +552,71 @@ test("an empty view names the chip and search that hide its rows, and its button
   assert.equal(run(`tblEmpty(t, "")`), '<div class="kb-card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
   assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
+});
+
+// One table: every list of records is a tblTab (search, key:value filters, facets, sort, tiles, pager,
+// the view in the URL). A tblRec, or a tblPanel or tblTable whose head is not tblHead over a served
+// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). OFF_TABLE_ALLOW is
+// today's count per file, and it may only shrink: each phase of the plan
+// why-the-fruck-ddi-tidy-star converts its lists and lowers or deletes its entries. A file not in it
+// draws no list off the shared table.
+const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
+const OFF_TABLE_ALLOW = {
+  "alerts.js": { n: 2, why: P(8) },
+  "ci.js": { n: 4, why: P(8) },
+  "costs.js": { n: 6, why: P(7) },
+  "departments.js": { n: 3, why: P(4) },
+  "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
+  "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
+  "home.js": { n: 1, why: P(3) },
+  "infra.js": { n: 4, why: P(6) },
+  "log.js": { n: 1, why: P(2) },
+  "outbox.js": { n: 2, why: P(2) },
+  "overview.js": { n: 1, why: P(8) },
+  "projects.js": { n: 7, why: P(4) },
+  "releases.js": { n: 9, why: P(5) },
+  "reports.js": { n: 1, why: P(2) },
+  "settings-live.js": { n: 2, why: P(8) },
+  "settings.js": { n: 3, why: P(8) },
+  "sprints.js": { n: 5, why: P(7) },
+  "waiting.js": { n: 1, why: P(3) },
+  "watch.js": { n: 3, why: `${P(3)} friction, ${P(8)} PRs and blockers` },
+};
+const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
+// The first argument of a call, up to its top-level comma or close.
+const firstArg = (s) => { let d = 0, i = 0; for (; i < s.length; i++) { const c = s[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) { if (!d) break; d--; } else if (c === "," && !d) break; } return s.slice(0, i); };
+const offTable = (text) => {
+  const lines = text.split("\n");
+  return lines.flatMap((l, i) => {
+    if (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l)) return [];
+    return Array.from(l.matchAll(OFF_CALL)).filter((m) => m[1] === "tblRec" || !/\btblHead\(/.test(firstArg(lines.slice(i, i + 3).join(" ").slice(m.index + m[0].length)))).map(() => i + 1);
+  });
+};
+
+test("the off-table sweep counts tblRec and a bare-headed tblPanel or tblTable, not one over tblHead, and skips comments", () => {
+  const src = [
+    "const a = tblRec(rows, \"x\", COLS);",
+    "// tblRec(rows) in a comment",
+    "const b = tblPanel(tblHead(t, COLS), rows) + tblPanel(`<tr><th>a</th></tr>`, rows);",
+    "const c = tblPanel(on() ? tblHead(t, A) : tblHead(t, B), rows);",
+    "const d = tblTable(head, rows, \"rdjobs\");",
+  ].join("\n");
+  assert.deepEqual(offTable(src), [1, 3, 5], "a conditional tblHead head is on the table; a literal or variable head is not");
+});
+
+test("every list of records is the shared table: the off-table count per file only falls", () => {
+  const bad = [], got = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js") && f !== "table.js")) {
+    const s = offTable(readFileSync(new URL(f, dir), "utf8"));
+    if (s.length) got[f] = s;
+  }
+  for (const [f, lines] of Object.entries(got)) {
+    const a = OFF_TABLE_ALLOW[f];
+    if (!a) bad.push(`${f}: ${lines.length} list(s) off the shared table at ${lines.join(",")}, none allowed`);
+    else if (lines.length > a.n) bad.push(`${f}: ${lines.length} lists off the shared table, ${a.n} allowed (lines ${lines.join(",")})`);
+    else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, OFF_TABLE_ALLOW says ${a.n}: lower it, the list only shrinks`);
+  }
+  for (const f of Object.keys(OFF_TABLE_ALLOW)) if (!(f in got)) bad.push(`${f}: no list off the shared table left: delete its entry`);
+  assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
+  assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });

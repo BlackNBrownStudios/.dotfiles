@@ -14,6 +14,20 @@ item_watch() {
   key_watch "$2" || return 0
 }
 
+# json_watch <item json> -> item_watch of a queue item's JSON: its tags, and its title or else its task's first line.
+json_watch() {
+  item_watch "$(jq -r '.tags // ""' <<<"$1")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$1")"
+}
+
+# watch_close_held <watch> -> 0 while agent-land and agent-queue move done would refuse to close its red item ok: its
+# last reading (watch-companion-loop's <name>.state under SENTINEL_STATE) is TRIP or ERROR, and neither exemption the
+# close applies holds (watch_route_owned, watch_quarantine). The state file is read first, so a watch that reads OK
+# costs no call: fleet-sessions' close verdict runs it every pass. The close itself still probes live.
+watch_close_held() {
+  case "$(cat "${SENTINEL_STATE:-$HOME/.local/state/watch-companion}/$1.state" 2>/dev/null)" in TRIP | ERROR) ;; *) return 1 ;; esac
+  ! watch_route_owned "$1" >/dev/null && ! watch_quarantine "$1" >/dev/null
+}
+
 # watch_quarantine <watch>: prints "<owner> <until>" and returns 0 while a quarantine on the watch is in force (`watch-companion-loop quarantined` lists only those: name, until, owner, why). Its owner took the red on, so a PR that fixed a side fault does not say the red is gone, and the owner or the quarantine's lapse ends it. 1 when none, when the owner is `-`, and when the loop cannot say, so the probe's red stands. It reads no `.covers` file: a red beyond the quarantined one is the rollup's and triage's to count red and file its own item, and this close is only the item whose own red is the quarantined one.
 watch_quarantine() {
   local list line

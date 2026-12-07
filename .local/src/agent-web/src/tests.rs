@@ -1,145 +1,6 @@
 use super::*;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
-
-/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
-/// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 26] = [
-    "actions",
-    "agents",
-    "alerts",
-    "briefing",
-    "builds",
-    "costs",
-    "epics",
-    "home",
-    "infra",
-    "intake",
-    "judge-eval",
-    "projects",
-    "providers",
-    "queue",
-    "queue-stats",
-    "ranked",
-    "releases-card",
-    "schedules",
-    "session-table",
-    "settings",
-    "settings-live",
-    "shepherd-stats",
-    "stack",
-    "suites-newest",
-    "watch",
-    "worklog",
-];
-/// The caches read on their first open, and why that is fine. Times are each tab's first open
-/// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
-/// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 14] = [
-        (
-            "reports",
-            "Reports, a `notes report list` of local files; the nav badge reads it on page load",
-        ),
-        ("departments", "Projects Coverage, 1492 ms cold"),
-        ("stages", "Projects Ladder, 678 ms cold"),
-        (
-            "suites",
-            "Infra Tests on a run other than a lane's newest, 767 ms cold; each lane's newest is `suites-newest`, read by `keep_newest` when a run lands",
-        ),
-        ("jobs", "Infra Jobs, 619 ms cold"),
-        ("pipelines", "Infra Pipelines, 546 ms cold"),
-        (
-            "queue-candidates",
-            "Queue's Candidates fold, read when it opens",
-        ),
-        (
-            "releases-checks",
-            "Releases' CHECKS cell, two VictoriaMetrics calls, kept 30 s; the page re-reads every minute",
-        ),
-        (
-            "project-checks",
-            "a project page's checks line, one app's groups; the same two calls, kept 30 s",
-        ),
-        (
-            "settings-apps",
-            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
-        ),
-        ("session-capacity", "Sessions' header, read with the table"),
-        ("session-page", "one per session, keyed by the one opened"),
-        (
-            "machine-page",
-            "one per name: nothing to warm before a name is opened",
-        ),
-        (
-            "sprints-across",
-            "one per project, keyed by the Sprint tab opened; its open window draws without it",
-        ),
-    ];
-/// Like `machine-page`: a page per name.
-const PER_NAME: [&str; 2] = ["pool-page", "app-page"];
-
-/// The name each `ReadCache::new`, `EventCache::new` and `infra::Pages::new` in `text` is
-/// given: its last string literal before the `")` that closes it.
-fn cache_names(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for pat in ["Cache::new(", "Pages::new("] {
-        for (at, _) in text.match_indices(pat) {
-            let rest = &text[at..];
-            let Some(end) = rest.find("\")") else {
-                continue;
-            };
-            if rest[..end].contains(';') {
-                continue; // no literal name before the statement ended
-            }
-            let Some(open) = rest[..end].rfind('"') else {
-                continue;
-            };
-            out.push(rest[open + 1..end].to_string());
-        }
-    }
-    out
-}
-
-/// Stack's tab (#2455) shipped with a cache `warm::rest` did not fill: 3.6 to 6.7 s on the first open
-/// after each restart, and agent-web restarts on every landing. A new cache now lands in one of
-/// the lists above, so whoever adds it decides.
-#[test]
-fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
-    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    let mut found = std::collections::BTreeSet::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        // cache.rs's own tests name throwaway caches.
-        if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("cache.rs") {
-            found.extend(cache_names(&std::fs::read_to_string(&p).unwrap()));
-        }
-    }
-    assert!(found.len() > 25, "the scan found the caches: {found:?}");
-    let listed: std::collections::BTreeSet<String> = WARMED
-        .iter()
-        .chain(ON_OPEN.iter().map(|(n, _)| n))
-        .chain(PER_NAME.iter())
-        .map(|n| n.to_string())
-        .collect();
-    let unlisted: Vec<_> = found.difference(&listed).collect();
-    assert!(
-            unlisted.is_empty(),
-            "fill these in warm::rest (or warm::sidebar) and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
-        );
-    let gone: Vec<_> = listed.difference(&found).collect();
-    assert!(
-        gone.is_empty(),
-        "listed but no cache has that name: {gone:?}"
-    );
-    // Negative control: a new tab's cache, in each form, is found. `NEW` is spliced in at run
-    // time so this file's own text holds no cache for the scan above to find.
-    let new_tab = r#"static READ: ReadCache<Tab, 60> = ReadCache::NEW("new-tab");
-            Cache(EventCache::NEW(events.subscribe(), &KINDS, "new-feed"))
-            machines: infra::Pages::NEW("new-page"),
-            fleet: fleet::Cache::NEW(events.subscribe()),"#
-        .replace("NEW", "new");
-    assert_eq!(cache_names(&new_tab), ["new-tab", "new-feed", "new-page"]);
-}
 
 /// The response headers `path` gets from `app` when the browser takes br.
 async fn headers_br(app: Router, path: &str) -> String {
@@ -742,14 +603,12 @@ fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     assert!(serde_json::from_str::<AnswerBody>(r#"{"id":"a","answer":"y","by":"judge"}"#).is_err());
     assert!(serde_json::from_str::<ParkBody>(r#"{"id":"a","unpak":true}"#).is_err());
-    assert!(serde_json::from_str::<ActionBody>(r#"{"acount":"bnb"}"#).is_err());
     assert!(serde_json::from_str::<hub_core::queue::Add>(
         r#"{"project":"p","task":"t","priorty":"low"}"#
     )
     .is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
-    assert!(serde_json::from_str::<ActionBody>("{}").is_ok());
     assert!(serde_json::from_str::<hub_core::queue::Add>(r#"{"project":"p","task":"t"}"#).is_ok());
 }
 
@@ -1114,6 +973,22 @@ mod phone_routes {
     }
 
     #[tokio::test]
+    async fn a_session_action_has_one_write_path_the_action_table() {
+        // The old second path always sent a blank account, which every row but move refused
+        // ("park takes no param 'account'"), and confirmed for the page whatever the row asks.
+        let (app, cookie) = app(None, "ok");
+        let own = [("cookie", cookie.as_str()), ("origin", BASE)];
+        for a in hub_core::session_actions::Action::ALL {
+            let path = format!("/api/session/lab%2Fnone%3A1/{}", a.name());
+            let (code, out) = call(&app, "POST", &path, &own, None, r#"{"account":""}"#).await;
+            assert!(
+                matches!(code, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED),
+                "{path}: {code} {out}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_body_the_route_does_not_take_never_reaches_notes() {
         let (app, _) = app(Some(TOKEN), "fail");
         let b = bearer();
@@ -1473,4 +1348,14 @@ mod hosts {
     }
 }
 
+#[test]
+fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
+    assert!(is_write(&Method::POST, "/api/asks/park"));
+    assert!(is_write(&Method::PUT, "/api/focus"));
+    assert!(is_write(&Method::DELETE, "/api/x"));
+    assert!(!is_write(&Method::POST, "/api/send"), "typing is no write");
+    for m in [Method::GET, Method::HEAD, Method::OPTIONS] {
+        assert!(!is_write(&m, "/api/focus"), "{m} reads");
+    }
+}
 mod handoff;

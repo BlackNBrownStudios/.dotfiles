@@ -48,8 +48,9 @@ fn one_line(text: &str) -> String {
 const HEALTH_EXIT: i32 = 3;
 
 /// Why `text` is health work, not a nice-to-have, or `None`. Health work closes a named
-/// stage-standard criterion, adds a test for shipped behaviour that has none, or fixes a CI, perf
-/// or alerting fault backed by a number; the human wants all of it done, so it never goes to
+/// stage-standard criterion, adds a test for shipped behaviour that has none, fixes a CI, perf
+/// or alerting fault backed by a number, or fixes a security fault or broken behaviour (no number
+/// needed; ar-7912); the human wants all of it done, so it never goes to
 /// `improvements.md` (2026-11-24: 100 such rows were moved there and restored by hand). A false
 /// positive keeps one row on the board; a false negative loses the work, so the lists lean wide.
 fn health(text: &str) -> Option<&'static str> {
@@ -88,14 +89,7 @@ fn health(text: &str) -> Option<&'static str> {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    let has = |phrase: &str| {
-        let p: Vec<&str> = phrase.split(' ').collect();
-        words.windows(p.len()).any(|w| {
-            w.iter()
-                .zip(&p)
-                .all(|(a, b)| a == b || a.strip_suffix('s') == Some(*b))
-        })
-    };
+    let has = |phrase: &str| has_phrase(&words, phrase);
     if STAGE.iter().any(|p| has(p)) {
         return Some("closes a stage-standard criterion");
     }
@@ -125,8 +119,121 @@ fn health(text: &str) -> Option<&'static str> {
     if measured && fault {
         return Some("fixes a CI, perf or alerting fault with a number");
     }
+    fault_now(&words)
+}
+
+/// `phrase` as whole words in `words`, a plural counting as the word (`test` is `tests`).
+fn has_phrase(words: &[&str], phrase: &str) -> bool {
+    let p: Vec<&str> = phrase.split(' ').collect();
+    words.windows(p.len()).any(|w| {
+        w.iter()
+            .zip(&p)
+            .all(|(a, b)| a == b || a.strip_suffix('s') == Some(*b))
+    })
+}
+
+/// Why `words` name a security fault or broken behaviour, which needs no number, or `None`. A row
+/// typed as new work ([`projects::NEW_WORK_TYPES`]) names no fault: `feat(sessions): a watch for
+/// stuck panes` is a feature, and the intake gate admits what this returns.
+fn fault_now(words: &[&str]) -> Option<&'static str> {
+    if words
+        .first()
+        .is_some_and(|w| projects::NEW_WORK_TYPES.contains(w))
+    {
+        return None;
+    }
+    let any = |list: &[&str]| list.iter().any(|p| has_phrase(words, p));
+    if any(&VULN) || (any(&SECRET) && any(&EXPOSED)) {
+        return Some("fixes a security fault");
+    }
+    if any(&BROKEN) {
+        return Some("fixes broken behaviour");
+    }
     None
 }
+
+// A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
+// logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
+// next to the way it got out, so `a token count chip` stays a nicety. Every list is whole words
+// (a plural counts as the word), so `broker` and `printer` are no fault.
+const SECRET: [&str; 8] = [
+    "token",
+    "bearer",
+    "credential",
+    "password",
+    "secret",
+    "api key",
+    "private key",
+    "session cookie",
+];
+const EXPOSED: [&str; 17] = [
+    "leak",
+    "leaked",
+    "leaking",
+    "exposed",
+    "exposure",
+    "logged",
+    "logging",
+    "log",
+    "plaintext",
+    "unredacted",
+    "unencrypted",
+    "hardcoded",
+    "committed",
+    "print",
+    "printed",
+    "printing",
+    "served",
+];
+const VULN: [&str; 12] = [
+    "auth bypass",
+    "bypasses auth",
+    "authentication bypass",
+    "unauthenticated",
+    "sql injection",
+    "command injection",
+    "xss",
+    "csrf",
+    "ssrf",
+    "path traversal",
+    "privilege escalation",
+    "cve",
+];
+// Behaviour broken now, said as such. `breaks`, `logs twice` and `restarts` are left out: the
+// intake gate's negative controls are rows like those that block nobody.
+const BROKEN: [&str; 31] = [
+    "fail",
+    "failed",
+    "failing",
+    "failure",
+    "hang",
+    "hung",
+    "stuck",
+    "broke",
+    "broken",
+    "crash",
+    "crashes",
+    "crashed",
+    "crashing",
+    "panic",
+    "panicked",
+    "exception",
+    "corrupt",
+    "corrupted",
+    "corruption",
+    "deadlock",
+    "deadlocked",
+    "regressed",
+    "unusable",
+    "data loss",
+    "loses data",
+    "does not work",
+    "doesn t work",
+    "not working",
+    "isn t working",
+    "no longer works",
+    "is down",
+];
 
 /// Append `- <text>` to `file` in `dir`, the header first when the file is new. `Ok(false)`
 /// when the line is already there, so a retried write adds nothing. Any `file` but
@@ -391,6 +498,60 @@ mod tests {
             );
         }
         assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 6);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// ar-7912: a security fault or broken behaviour is board work with no number (pmp-345 sat in
+    /// improvements.md on no board), and a nicety that names a secret or a fault word is kept.
+    #[test]
+    fn a_security_fault_or_broken_behaviour_is_refused_with_no_number() {
+        let (root, p, log) = project("fault-now");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for (text, kind) in [
+            (
+                "Square bearer token logged to pmp-api.log on the prod path",
+                "security",
+            ),
+            ("the api key is printed in the deploy output", "security"),
+            ("an auth bypass on the admin route", "security"),
+            (
+                "fix(hub): the session cookie is hardcoded in the page",
+                "security",
+            ),
+            ("the export crashes on an empty board", "broken"),
+            ("saving a note fails and loses data", "broken"),
+            ("the hub is down after a reload", "broken"),
+            ("login failure on mobile Safari", "broken"),
+        ] {
+            assert_eq!(
+                save(&p, &log, "demo", None, text, None).unwrap(),
+                HEALTH_EXIT,
+                "{kind}: {text}"
+            );
+        }
+        assert!(!f.exists(), "a refusal writes nothing");
+        // NEGATIVE CONTROLS: polish, a secret named with no way out, a fault word in no fault (the
+        // intake gate's own negatives among them), whole words only, and a row typed as a feature.
+        let kept = [
+            "tidy the help text wording",
+            "a token count chip on the usage tab",
+            "a show password toggle on the login form",
+            "the menu logs twice",
+            "a reaped item restarts",
+            "add a message broker adapter",
+            "a token printer preview",
+            "error message wording",
+            "feat(sessions): a watch for stuck panes",
+        ];
+        for text in kept {
+            assert_eq!(
+                save(&p, &log, "demo", None, text, None).unwrap(),
+                0,
+                "{text}"
+            );
+        }
+        let n = fs::read_to_string(&f).unwrap().matches("\n- ").count();
+        assert_eq!(n, kept.len());
         let _ = fs::remove_dir_all(&root);
     }
 

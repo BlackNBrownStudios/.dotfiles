@@ -219,13 +219,20 @@ test("answering an ask locks its card until the server replies, takes no second 
   }
 });
 
-test("a sent plan approval draws its button busy, and a failed one shows why beside it", () => {
+test("a plan's Approve is the approve-plan row on the action bar, one bar per session on every surface, and it asks first", () => {
   const a = agent({ actions: ["approve-plan"] });
-  run('askst.sending["ses:lab:w-1"] = "the plan approval"', {});
-  assert.match(run("approveButtons(input)", a), /^<button class="btn sm primary" disabled><span class="spin"><\/span>Approving\.\.\.<\/button>$/);
-  run('delete askst.sending["ses:lab:w-1"]; st.approveErr["lab:w-1"] = "Could not send"', {});
-  assert.match(run("approveButtons(input)", a), /^<span class="err">Could not send<\/span><button class="btn sm primary" data-approve="lab:w-1">Approve plan<\/button>$/);
-  run('delete st.approveErr["lab:w-1"]', {});
+  ctx.__rows0 = run("AB.rows", {});
+  ctx.CSS = { escape: (x) => x };
+  run(`AB.rows = [{ name: "approve-plan", label: "Approve plan", describe: "accept the plan", danger: false, confirm: "once", on: "session", params: [{ name: "target", kind: "target", required: true }] }]`, {});
+  try {
+    const html = run("approveButtons(input)", a);
+    assert.equal(html, '<span class="abar" data-abar="approve:lab:w-1"><button class="btn sm" data-abn="approve-plan" title="accept the plan" >Approve plan</button></span>');
+    assert.equal(run("approveButtons(input)", a), html, "the Waiting card and the Queue row draw the same bar, so they share its confirm and result");
+    run(`abPress("approve:lab:w-1", { abn: "approve-plan" })`, {});
+    assert.match(run("approveButtons(input)", a), /Approve plan\? This will accept the plan\..*data-abgo/s, "a press arms the confirm; nothing is sent yet");
+    // NEGATIVE CONTROL: a session with no plan dialog offers no Approve.
+    assert.equal(run("approveButtons(input)", agent({ actions: [] })), "");
+  } finally { run(`delete AB.armed["approve:lab:w-1"]; AB.rows = __rows0`, {}); delete ctx.__rows0; delete ctx.CSS; }
 });
 
 test("the page's scripts share one global scope with no top-level name declared twice", () => {
@@ -344,4 +351,17 @@ test("a reply to a dialog whose Escape went out but whose text failed says so, a
     doc.querySelectorAll = () => [];
     ctx.fetch = fetch0;
   }
+});
+
+test("a failed read of the parked asks says so in the Parked fold, never an empty list; a good read takes it off", async () => {
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/asks/parked")
+    ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" } : fetch0(url, o));
+  try {
+    vm.runInContext("st.parked = []", ctx);
+    await vm.runInContext("refreshAsks()", ctx);
+    assert.match(vm.runInContext("parkedSection()", ctx), /Parked asks not read: Could not read asks \(HTTP 500\): boom\./);
+  } finally { ctx.fetch = fetch0; }
+  await vm.runInContext("refreshAsks()", ctx);
+  assert.equal(vm.runInContext("parkedSection()", ctx), "", "read, and none parked");
 });

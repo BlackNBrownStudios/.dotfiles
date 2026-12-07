@@ -60,12 +60,13 @@ impl SiteList {
         format!("{}://{}", self.scheme, s.host)
     }
 
-    /// Where the brand goes: the first site, the overview of everything.
+    /// Where the brand goes: the first listed site in `layout::SITES` order, the kblab overview,
+    /// or the next listed site when the list has no kblab host (the Directory names it unlisted).
     pub fn front(&self) -> &Site {
         &self.list.sites[0]
     }
 
-    /// Every site, in the list's order: the site switcher.
+    /// Every site, in `layout::SITES` order: the site switcher.
     pub fn sites(&self) -> &[Site] {
         &self.list.sites
     }

@@ -429,6 +429,24 @@ HOOK
 0 move parked-1 done --status ok --if running"
 }
 
+@test "an item refused because its watch still trips (exit 6) is parked in review, not retried done; a park that fails is logged once (ar-7901)" {
+  stub agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$3" != done ] || { echo "agent-queue: $2 is a red item for watch w" >&2; exit 6; }; [ "$2" != stuck ] || exit 1; exit 0'
+  items='{"idle_min":90,"age_min":300,"close":{"verdict":"after","why":"w","items":["red-1"]}}'
+  doc "[$(crow 1 STALLED after "$items"), $(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")")]"
+  "$SH" check >/dev/null || true
+  run bash -c 'grep -h " move " "$HOME/aq.calls" | sort'
+  assert_output "0 move red-1 done --status ok --if running
+0 move red-1 review --if running
+0 move stuck done --status ok --if running
+0 move stuck review --if running"
+  grep -q 'close: lab/1:1: parked its item red-1 in review, its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/2:1: its item stuck waits on its watch and could not be parked in review' "$FLEET_SHEPHERD_DIR/log.md"
+  # The failed park waits the close timer; the parked item is tried again only while the row still names it.
+  : > "$HOME/aq.calls"; doc "[$(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")")]"
+  "$SH" check >/dev/null || true
+  [ -z "$(grep -h " move " "$HOME/aq.calls")" ]
+}
+
 @test "a session typed its close an hour ago and still due has its window closed, whatever it did since: refused it in manual mode, or worked" {
   # Manual mode refuses /wind-down auto; its prompt is empty, so it is typed like any other.
   manual="${IDLE/bypass permissions on (shift+tab to cycle)/⏸ manual mode on · ? for shortcuts}"

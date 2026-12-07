@@ -28,6 +28,7 @@ mod epics;
 mod feed;
 mod fleet;
 mod focus;
+mod heap;
 mod hosts;
 mod infra;
 mod intake;
@@ -60,7 +61,6 @@ mod worklog;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,21 +69,19 @@ use agent_core::{agent, parked, session};
 use anyhow::Result;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx};
 use hub_core::home::{Home, Need};
-use hub_core::session_actions::{self as actions, Action};
+use hub_core::session_actions::{self as actions, Fail, Failure, Runner};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
 use hub_core::{boards, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::{Stream, StreamExt};
@@ -132,6 +130,8 @@ struct AppState {
     actions: feed::Cache,
     work: worklog::Cache,
     intake: intake::Cache,
+    /// Flow's inbox panel's read (`outbox::review`).
+    inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -175,6 +175,18 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
     (code, msg.into())
 }
 
+/// A command's failure as the page gets it, mapped here once (`hub_core::session_actions::Fail`):
+/// a refusal is the request's fault (400), a command that failed or could not start is the tool
+/// behind this server's (502), and one still running at `RUN_MAX` is a timeout (504).
+fn failed(f: Failure) -> (StatusCode, String) {
+    let code = match f.kind {
+        Fail::Refused => StatusCode::BAD_REQUEST,
+        Fail::Failed | Fail::NotRun => StatusCode::BAD_GATEWAY,
+        Fail::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+    };
+    (code, f.words)
+}
+
 /// The state every handler shares, over one event channel. Its own function so a test builds the
 /// same state `main` serves and drives `router` with it.
 fn new_state(
@@ -196,6 +208,7 @@ fn new_state(
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -218,8 +231,29 @@ fn new_state(
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    heap::runtime()?.block_on(serve())
+}
+
+/// The most heap one command agent-web runs through `System` may take: `AGENT_WEB_CHILD_MEM_MB`
+/// when it is a whole number of at least `MIN_MB`, else `CHILD_MEM_MB`. The default sits above the
+/// largest reader seen (`fleet-bench kpi`, 1.7 GB resident on 2026-12-07) and under the unit's
+/// `MemoryMax`, so one runaway `jq` fails its own read.
+fn child_data_limit() -> u64 {
+    const CHILD_MEM_MB: u64 = 4096; // mechanism: default above the largest reader, see above
+    const MIN_MB: u64 = 256; // mechanism: under this no reader starts, so it is a typo, not a cap
+    let mb = std::env::var("AGENT_WEB_CHILD_MEM_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|mb| *mb >= MIN_MB)
+        .unwrap_or(CHILD_MEM_MB);
+    mb.saturating_mul(1 << 20)
+}
+
+async fn serve() -> Result<()> {
+    // A request is held open while its command runs, so the runner answers at RUN_MAX.
+    actions::answer_within(actions::RUN_MAX);
+    actions::cap_children(child_data_limit());
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
@@ -278,6 +312,8 @@ fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
+        .route("/api/log/intake/hours", get(intake::hours))
+        .route("/api/outbox/review", get(outbox::review))
 }
 
 /// Every route, behind the layers each one needs.
@@ -287,12 +323,10 @@ fn router(state: Shared) -> Router {
         .route("/api/transcript", get(transcript_page))
         .route("/api/screen", get(screen))
         .route("/api/send", post(send))
-        .route("/api/session/{target}/{action}", post(session_action))
         .route("/api/session-options", get(session_options))
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
-        .route("/api/asks", get(asks))
         .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks))
         .route("/api/asks/park", post(park))
@@ -473,17 +507,24 @@ fn guard_writes<S: Clone + Send + Sync + 'static>(app: Router<S>, base: &str) ->
     .layer(DefaultBodyLimit::max(audit::BODY_MAX))
 }
 
+/// A request that writes: every method but a read (a PUT saves the Daily note or the outbox, a
+/// DELETE drops a row), except typing into a pane.
+fn is_write(method: &Method, path: &str) -> bool {
+    ![Method::GET, Method::HEAD, Method::OPTIONS].contains(method) && path != "/api/send"
+}
+
 /// After a write through this server (an answer, a park, a board or session action), the first
 /// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
 /// the write before its file event lands. A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
-    let write = req.method() == axum::http::Method::POST && req.uri().path() != "/api/send";
+    let write = is_write(req.method(), req.uri().path());
     let res = next.run(req).await;
     if write && res.status().is_success() {
         s.live.clear();
         s.home.clear();
         s.watch.clear();
+        s.inbox.clear();
         projects::GATHERED.clear();
     }
     res
@@ -612,45 +653,8 @@ async fn screen(Query(q): Query<TargetQuery>) -> ApiResult<String> {
         .map_err(|e| pane_err(live.host.as_deref(), e))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ActionBody {
-    /// The account a move resumes on.
-    #[serde(default)]
-    account: String,
-}
-
-/// Run one session action. `hub_core::session_actions` checks the target against the live and
-/// parked sessions and the account against the accounts file, then runs the command that owns
-/// the action (claude-acct, agent-queue, tmux); its stderr comes back as the error.
-async fn session_action(
-    State(s): State<Shared>,
-    UrlPath((target, action)): UrlPath<(String, String)>,
-    Json(b): Json<ActionBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let act = Action::parse(&action)
-        .ok_or_else(|| bad(StatusCode::BAD_REQUEST, format!("no action {action}")))?;
-    let out = tokio::task::spawn_blocking(move || {
-        let def = action_table::find(act.name()).ok_or("no such action")?;
-        let params = Args::from([
-            ("target".to_string(), target),
-            ("account".to_string(), b.account),
-        ]);
-        // The page confirmed with the prompt the table words.
-        action_table::run(&def, &params, true, &Ctx::new(&actions::System))
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    // A cancel or a stop changes a queue item, and the sidebar joins the Queue cache's items.
-    s.queue.clear();
-    Ok(Json(
-        serde_json::json!({ "action": act.name(), "output": out }),
-    ))
-}
-
-/// What the page's buttons and confirms say for each action, and the account names a move can
-/// pick (`hub_core::session_actions::options`).
+/// The account names a move can pick (`hub_core::session_actions::options`); the session rows
+/// themselves are the action table's, run through `POST /api/action/{name}`.
 async fn session_options() -> Json<actions::Options> {
     Json(actions::options())
 }
@@ -700,33 +704,14 @@ async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
     }
 }
 
-/// Run `prog` with plain arguments (never a shell), `stdin` piped in when given: its stdout on
-/// success, its stderr as a 400 the page shows otherwise.
-async fn run_cmd(prog: &str, args: &[&str], stdin: Option<&str>) -> ApiResult<String> {
-    let err = |e: std::io::Error| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("{prog}: {e}"));
-    let mut child = tokio::process::Command::new(prog)
-        .args(args)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(err)?;
-    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(text.as_bytes()).await.map_err(err)?;
-    }
-    let out = child.wait_with_output().await.map_err(err)?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(bad(
-            StatusCode::BAD_REQUEST,
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ))
-    }
+/// One `agent-ask` write through the one runner (`System`: answered at `RUN_MAX`, the session
+/// ids dropped); a failure is answered by its kind (`failed`).
+async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
+    tokio::task::spawn_blocking(move || actions::System.attempt(&args, &[]))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(|_| StatusCode::NO_CONTENT)
+        .map_err(failed)
 }
 
 /// The asks `set` names, from the one reader (`boards::ask_list`). A failed `agent-ask` is a 502
@@ -737,11 +722,6 @@ async fn read_asks(set: boards::AskSet) -> ApiResult<Json<Vec<boards::Ask>>> {
         .and_then(|r| r)
         .map(Json)
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// What waits on the human now: a parked ask is left out until its date (agent-ask list --pending).
-async fn asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Pending).await
 }
 
 /// The parked asks, for Home's Parked fold.
@@ -764,8 +744,7 @@ async fn park(Json(b): Json<ParkBody>) -> ApiResult<StatusCode> {
         return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
     }
     let verb = if b.unpark { "unpark" } else { "park" };
-    run_cmd("agent-ask", &[verb, &b.id], None).await?;
-    Ok(StatusCode::NO_CONTENT)
+    ask_write(actions::argv(&["agent-ask", verb, &b.id])).await
 }
 
 #[derive(Deserialize)]
@@ -833,19 +812,7 @@ async fn answer(Json(b): Json<AnswerBody>) -> ApiResult<StatusCode> {
     if answer.is_empty() {
         return Err(bad(StatusCode::BAD_REQUEST, "empty answer"));
     }
-    let out = tokio::process::Command::new("agent-ask")
-        .args(["answer", &b.id, &answer])
-        .output()
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("agent-ask: {e}")))?;
-    if out.status.success() {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(bad(
-            StatusCode::BAD_REQUEST,
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ))
-    }
+    ask_write(actions::argv(&["agent-ask", "answer", &b.id, &answer])).await
 }
 
 async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> {

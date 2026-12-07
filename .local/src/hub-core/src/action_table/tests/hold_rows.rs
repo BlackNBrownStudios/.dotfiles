@@ -40,7 +40,7 @@ pub(super) fn ran(
         holds,
         ..Ctx::new(&fake)
     };
-    let r = run(&find(name).unwrap(), &args(kv), confirmed, &ctx);
+    let r = run(&find(name).unwrap(), &args(kv), confirmed, &ctx).map_err(String::from);
     let said = fake.0.borrow().clone();
     (r, said)
 }

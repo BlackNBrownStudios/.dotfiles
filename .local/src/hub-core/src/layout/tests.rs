@@ -315,7 +315,12 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     assert_eq!(section("history"), Some("history"));
     assert_eq!(section("actions"), Some("actions"));
     assert_eq!(section("forecast"), Some("forecast"));
-    assert_eq!(section("today"), None, "the day view is Log's top");
+    assert_eq!(
+        section("today"),
+        Some("day"),
+        "the TUI's Today is Log's Day, not its first inner tab"
+    );
+    assert_eq!(moved("log", ""), None, "a bare tab moved nowhere");
     assert_eq!(section("outbox"), Some("outbox"));
     assert_eq!(
         section("board"),
@@ -349,10 +354,20 @@ fn a_section_with_its_own_page_size_names_it_and_every_other_pages_at_fold_rows(
         assert_ne!(*n, FOLD_ROWS, "{s} restates the default page size");
         assert_eq!(page_rows(s), *n);
     }
-    assert_eq!(page_rows("actions"), FOLD_ROWS);
-    // Costs has a `table` and a `sessions` section too; Queue's and Sessions' sizes are theirs.
-    assert_eq!(page_rows("table"), FOLD_ROWS);
-    assert_eq!(page_rows("sessions"), FOLD_ROWS);
+    // A shared table scrolls its rows in its panel, so none pages short to fit the screen.
+    for s in [
+        "actions",
+        "table",
+        "sessions",
+        "work",
+        "intake",
+        "board",
+        "rules",
+        "flow/state",
+    ] {
+        assert_eq!(page_rows(s), FOLD_ROWS, "{s} pages short");
+    }
+    assert_eq!(page_rows("jobs"), 200);
     assert_eq!(
         page_rows("candidates"),
         crate::queue::CANDIDATES_SHOWN,
@@ -696,6 +711,23 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
         moved("settings", "settings-apps").map(|(t, s)| (t.id, s)),
         Some(("releases", "flags"))
     );
+}
+
+#[test]
+fn intakes_gates_are_flows_and_settings_has_no_intake() {
+    // The human, 2026-12-07: "dont need anything in settings for this LESS NOISE".
+    let set = resolve("settings").unwrap();
+    let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
+    assert!(!ids.contains(&"intake"), "{ids:?}");
+    assert!(!set.sections.contains(&"set-intake"), "{:?}", set.sections);
+    assert!(resolve("flow").unwrap().sections.contains(&"gates"));
+    for old in ["settings-intake", "set-intake", "intake"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("flow", "gates")),
+            "{old}"
+        );
+    }
 }
 
 #[test]

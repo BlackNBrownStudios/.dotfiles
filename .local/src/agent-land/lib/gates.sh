@@ -316,11 +316,6 @@ shape_gate() {
   esac
 }
 
-# json_watch <item json> -> the watch of a red item for a Sentinel watch (item_watch, lib/watch-item.sh).
-json_watch() {
-  item_watch "$(jq -r '.tags // ""' <<<"$1")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$1")"
-}
-
 # watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe
 # still trips. The PR merged (and autopull ran for dotfiles), so it resolves the watch with this PR,
 # which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red

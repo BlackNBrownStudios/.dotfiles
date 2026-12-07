@@ -503,6 +503,7 @@ impl App {
                 self.read_folds();
             }
             Msg::Inbox(r) => self.got_inbox(*r),
+            Msg::Gates(g) => self.got_gates(*g),
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
