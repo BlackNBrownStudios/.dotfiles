@@ -504,9 +504,13 @@ done_on() {
   worker '2.0 16 1 50'
   headroom_last() { echo '{"max_live": 50, "slots_free": 34}'; }
   machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  remote_open() { return 0; }
   local row; row=$(holder_row '{}')
   assert_equal "$(jq -r .why <<<"$row")" "starts here held: load 28.28 on 28 cores is over the 0.99 pace; workers take them"
   assert_equal "$(jq -r .holder <<<"$row")" true
+  # With no worker open the row names the hold and never says workers take the starts.
+  remote_open() { return 1; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'starts here held: load 28.28 on 28 cores is over the 0.99 pace'
   # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
   machine_why() { :; }
   assert_equal "$(holder_row '{}' | jq -r .why)" ''
