@@ -326,10 +326,10 @@ route_board() {
   # NEGATIVE CONTROL: the ready row and the row on a pending ask are not touched
   run grep -E 'ptask .* (gm-1|gk-3|gk-4)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  # moved, each rbw row reads the open sheet, whose line names its secret, and the row after one takes its root's
-  # state: none moves again
+  # moved, each rbw row waits on its sheet line, unowned until the answer settles it (as gm-8 below), and the row
+  # after one takes its root's state: none moves again
   run moves_of gk-1 gk-2 gk-4 gk-6
-  assert_output $'gk-1 human true -\ngk-2 human true -\ngk-4 waits true -\ngk-6 human true -'
+  assert_output $'gk-1 human false -\ngk-2 human false -\ngk-4 waits false -\ngk-6 human false -'
   # the human answered: start leaves gk-1 a cleared #ask/sheet1 and leave gk-2 #ask/sheet1/left; either is the human's
   # answer on the secret, so neither row goes on the next sheet while the secret is still missing
   sed -i -e 's|#ask/sheet1/line <!-- id:gk-1 -->|#ask/sheet1 <!-- id:gk-1 -->|' -e 's|#ask/sheet1/line <!-- id:gk-2 -->|#ask/sheet1/left <!-- id:gk-2 -->|' "$NOTES_FIXTURE/rows.game.agent"
