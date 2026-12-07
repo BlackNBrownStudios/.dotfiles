@@ -348,7 +348,13 @@ mod tests {
             "- [ ] feat(app): plain #high #requested #c1101",
             "- [ ] chore(deploy): tagged #high #why/runtime-fault #c1105",
         ]);
-        assert_eq!(out, ["chore(deploy): tagged", "feat(app): plain"]);
+        assert_eq!(
+            out,
+            [
+                "chore(deploy): tagged #why/runtime-fault",
+                "feat(app): plain"
+            ]
+        );
         // Negative controls: another reason, and the tag inside the id marker, are no fault.
         assert_eq!(of("- [ ] chore(a): x #high #why/upkeep", d(TODAY)).fault, 1);
         assert_eq!(
