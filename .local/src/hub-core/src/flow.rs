@@ -698,31 +698,27 @@ fn cap_lines(s: &Step, today: &str) -> Vec<String> {
     ]
 }
 
-/// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, held and
-/// refused, when it last promoted and on which machine, the boards it took from, the queue against
-/// the low water that drives the top-up, and the top reasons it held or refused rows. An unread log
-/// says so, never a blank box.
+/// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
+/// and refused, when it last promoted, the lease holder that runs it, the boards it took from, the
+/// queue against the low water that drives the top-up, and the top reasons it held or refused rows.
+/// A missing block says so, never a blank box.
 fn promote_lines(s: &Step) -> Vec<String> {
-    let dur = agent_core::fmt::age_min;
     let Some(p) = s.promote_24h.as_ref() else {
-        return vec!["Promote counts: not read (the chain event log)".into()];
+        return vec!["Promote counts: not read (fleet-bench promote_24h)".into()];
     };
     let mut lines = vec![if p.promoted + p.held + p.refused == 0 {
         "Promoted 24h: none".to_string()
     } else {
         format!(
-            "Promoted 24h: {}, held {}, refused {}",
+            "Promoted 24h: {}, rows held {}, refused {}",
             p.promoted, p.held, p.refused
         )
     }];
-    let on = p
-        .holder
-        .as_deref()
-        .map_or_else(String::new, |h| format!(" on {h}"));
-    match p.last_min {
-        Some(m) => lines.push(format!("Last promoted {} ago{on}", dur(m))),
-        None if !on.is_empty() => lines.push(format!("Promotes{on}")),
-        None => {}
+    if let Some(m) = p.last_min {
+        lines.push(format!("Last promoted {} ago", agent_core::fmt::age_min(m)));
+    }
+    if let Some(h) = &p.holder {
+        lines.push(format!("Runs on the lease holder, {h}"));
     }
     if !p.by_board.is_empty() {
         let boards: Vec<String> = p
@@ -732,16 +728,13 @@ fn promote_lines(s: &Step) -> Vec<String> {
             .collect();
         lines.push(format!("By board: {}", boards.join(", ")));
     }
-    lines.push(match (p.queued, p.low_water) {
-        (_, None) => "Low water: not read (settings dispatch.LOW_WATER)".into(),
-        (_, Some(0)) => "Low water 0: a pass fills only an empty queue".into(),
-        (Some(q), Some(lw)) if q < lw => {
-            format!("Queued {q}, under the low water {lw}: each pass tops it up from the board")
-        }
-        (Some(q), Some(lw)) => {
-            format!("Queued {q}, at or over the low water {lw}: no top-up until it drains")
-        }
-        (None, Some(lw)) => format!("Low water {lw}: a pass tops the queue up to it"),
+    let queued = p
+        .queued
+        .map_or_else(String::new, |q| format!("Queued {q}; "));
+    lines.push(match p.low_water {
+        None => "Low water: not read (settings dispatch.LOW_WATER)".into(),
+        Some(0) => format!("{queued}low water 0: a pass fills only an empty queue"),
+        Some(lw) => format!("{queued}each pass tops the runnable queue up to the low water {lw}"),
     });
     lines.extend(p.why_top.iter().map(|w| {
         let mut a = w.action.clone();

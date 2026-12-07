@@ -805,14 +805,21 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let n = link_at(&r, "promote");
     assert_eq!(n.count, Some(12));
     // A stage with no promote block says its counts were not read, never a blank box.
-    assert_eq!(n.facts, ["Promote counts: not read (the chain event log)"]);
+    assert_eq!(
+        n.facts,
+        ["Promote counts: not read (fleet-bench promote_24h)"]
+    );
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
         ["Failed, 24h: 56 (checks: gate 31, queue doc 25)"]
     );
-    // NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
-    // nothing about a cap: promote has no measure line now.
+}
+
+/// NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
+/// nothing about a cap: promote has no measure line now.
+#[test]
+fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
     let mut p = pipe(0.5);
     let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
@@ -1368,28 +1375,32 @@ fn busy_promote_day() -> crate::pipeline::PromoteDay {
 fn promote_says_what_it_moved_where_it_runs_and_why_rows_waited() {
     let facts = promote_facts(Some(busy_promote_day()));
     let has = |f: &str| facts.iter().any(|x| x == f);
-    assert!(has("Promoted 24h: 279, held 2, refused 1"), "{facts:?}");
-    assert!(has("Last promoted 27m ago on razer-laptop"), "{facts:?}");
+    assert!(
+        has("Promoted 24h: 279, rows held 2, refused 1"),
+        "{facts:?}"
+    );
+    assert!(has("Last promoted 27m ago"), "{facts:?}");
+    assert!(has("Runs on the lease holder, razer-laptop"), "{facts:?}");
     assert!(has("By board: agent-runtime 118, trader 21"), "{facts:?}");
     assert!(
-        has("Queued 90, under the low water 500: each pass tops it up from the board"),
+        has("Queued 90; each pass tops the runnable queue up to the low water 500"),
         "{facts:?}"
     );
     assert!(has("Held 2: promote since 14:12 by human"), "{facts:?}");
     assert!(has("Refused 1: row uc-45: already worked"), "{facts:?}");
 }
 
-/// A full queue, an unread setting and an unread log each say so, never a blank box.
+/// An unread queue, setting or block each say so, never a blank box.
 #[test]
-fn promote_says_a_full_queue_and_each_unread_source() {
+fn promote_says_each_unread_source() {
     use crate::pipeline::PromoteDay;
-    let full = PromoteDay {
-        queued: Some(520),
+    let no_queue = PromoteDay {
+        queued: None,
         ..busy_promote_day()
     };
-    assert!(promote_facts(Some(full))
+    assert!(promote_facts(Some(no_queue))
         .iter()
-        .any(|f| f == "Queued 520, at or over the low water 500: no top-up until it drains"));
+        .any(|f| f == "each pass tops the runnable queue up to the low water 500"));
     let unread = PromoteDay {
         low_water: None,
         ..busy_promote_day()
@@ -1399,7 +1410,7 @@ fn promote_says_a_full_queue_and_each_unread_source() {
         .any(|f| f == "Low water: not read (settings dispatch.LOW_WATER)"));
     assert!(promote_facts(None)
         .iter()
-        .any(|f| f == "Promote counts: not read (the chain event log)"));
+        .any(|f| f == "Promote counts: not read (fleet-bench promote_24h)"));
 }
 
 /// NEGATIVE CONTROL: a quiet day says none, with no board, reason or last-promoted lines.
@@ -1408,9 +1419,10 @@ fn promote_quiet_day_says_none() {
     let facts = promote_facts(Some(crate::pipeline::PromoteDay::default()));
     assert!(facts.iter().any(|f| f == "Promoted 24h: none"), "{facts:?}");
     assert!(
-        !facts
-            .iter()
-            .any(|f| f.starts_with("By board") || f.starts_with("Held") || f.starts_with("Last")),
+        !facts.iter().any(|f| f.starts_with("By board")
+            || f.starts_with("Held")
+            || f.starts_with("Last")
+            || f.starts_with("Runs")),
         "{facts:?}"
     );
 }

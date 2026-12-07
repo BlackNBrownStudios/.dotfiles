@@ -336,6 +336,7 @@ SH
     ev 3600 '{action: "promoted", id: "a-1", from: "app", to: "queued"}'
     ev 2000 '{action: "held", id: "g-3", from: "game", why: "promote since 09:00 by human"}'
     ev 2500 '{action: "held", id: "g-4", from: "game", why: "promote since 09:00 by human"}'
+    ev 2200 '{action: "held", id: "g-3", from: "game", why: "promote since 09:00 by human"}'
     ev 3000 '{action: "refused", id: "g-5", from: "game", why: "row g-5: another item works that row"}'
     ev 90000 '{action: "promoted", id: "g-6", from: "game", to: "queued"}'
     ev 500 '{action: "started", stage: "dispatch", id: "g-1", from: "game"}'
@@ -347,11 +348,11 @@ SH
   export BENCH_SETTINGS_CMD=settings-stub FLEET_LEASE=lease-stub
   run "$SUBJECT" pipeline --json
   assert_success
-  # g-6 is older than 24h and the dispatch start is another stage's
+  # g-6 is older than 24h, the dispatch start is another stage's, and g-3 held twice is one held row
   assert_equal "$(jq -c '.stages[] | select(.stage == "promote") | .promote_24h' <<<"$output")" \
     '{"promoted":3,"held":2,"refused":1,"last_min":10,"by_board":[{"project":"game","n":2},{"project":"app","n":1}],"why_top":[{"action":"held","why":"promote since 09:00 by human","n":2},{"action":"refused","why":"row g-5: another item works that row","n":1}],"low_water":500,"holder":"razer","queued":1}'
   run "$SUBJECT" pipeline
-  assert_line 'promote 24h: 3 promoted, 2 held, 1 refused, last 10m ago on razer; queued 1 against a low water of 500; most: held 2: promote since 09:00 by human; refused 1: row g-5: another item works that row'
+  assert_line 'promote 24h: 3 promoted, 2 held, 1 refused, last 10m ago, lease holder razer; queued 1 against a low water of 500; most: held 2: promote since 09:00 by human; refused 1: row g-5: another item works that row'
   # NEGATIVE CONTROL: no promote event and no setting or lease read gives zero counts and nulls, not an error
   jq -c 'select(.stage != "promote")' "$BENCH_INGEST" 2>/dev/null > "$SANDBOX/kept" || :
   mv "$SANDBOX/kept" "$BENCH_INGEST"
