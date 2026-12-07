@@ -42,3 +42,23 @@ start_runs() {
   assert_line "total 0 in 0s"
   refute_output --partial $'\t'
 }
+
+@test "a wrapper shell whose command line holds the pattern is the sampler's own, not a run" {
+  local pat="pc-wrap-$$-$RANDOM"
+  # the trailing `:` keeps bash from exec'ing the sampler, so the wrapper stays its parent
+  run bash -c "$(printf '%q --secs 0 %q; :' "$PC" "$pat")"
+  assert_success
+  assert_line "total 0 in 0s"
+}
+
+@test "a caller whose command line mentions the pattern is not one run with everything under it" {
+  local up
+  exec {up}<>"$D/up"
+  # the -c text holds "run.sh list", so the caller matches too and is a row of its own; each run.sh under it is still a row
+  UP="$D/up" bash -c 'bash "$1/run.sh" list & bash "$1/run.sh" list & wait # run.sh list' _ "$D" &
+  read -r -t 10 -u "$up"
+  read -r -t 10 -u "$up"
+  run "$PC" --secs 0 'run\.sh list'
+  assert_success
+  [ "$(grep -c $'\tbash run\\.sh list\t<- [0-9]*:bash -c bash' <<<"$output")" -eq 2 ]
+}

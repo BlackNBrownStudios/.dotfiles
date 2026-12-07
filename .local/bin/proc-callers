@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""proc-callers - sample /proc for N seconds and list each run of a command with its callers.
+r"""proc-callers - sample /proc for N seconds and list each run of a command with its callers.
 
 Usage: proc-callers [--secs N] [--proc DIR] <regex>
 
-Each process whose command line (args joined by spaces) matches <regex> is one row: the time it
-started, its pid, its command and its ancestor chain, nearest first ("pid:command <- ..."). A
-match with a matching ancestor is part of that run (a subshell of a script keeps its command line,
-even under a pipe or a process substitution), so it is not a row. A process already running when the sample starts is a row too. After
-the rows, a summary counts the runs per caller (the nearest ancestor that does not match) and
-prints the total.
+Each process whose command line (args joined by spaces) matches <regex> is one row: the time it started, its pid, its command and its ancestor chain, nearest first ("pid:command <- ..."). A run is counted once: a match whose ancestor has the very same command line is that ancestor's subshell (a script's subshell keeps its command line, even under a pipe or a process substitution), so it is not a row. A loop or wrapper whose command line also matches is a row of its own and the caller of each run under it, which is a row too; anchor the pattern on the command to leave such a wrapper out. A process already running when the sample starts is a row too. After the rows, a summary counts the runs per caller (the nearest ancestor that is not the run) and prints the total.
 
-The check it was written for (ar-7869): `proc-callers 'agent-queue list'` for 20 s; an
-agent-mqtt-publish reader is a chain through `run_reader`, and one reader pid per topic per
-READER_TTL is the pass. Unprivileged: it reads only /proc, so a process of another user whose
-cmdline is hidden is skipped.
+Limits: the sampler and its own ancestors are never rows. A subshell whose run exited before the sampler saw it is reparented, so it counts as a run of its own under the reaper (systemd). Unprivileged: it reads only /proc, so a process of another user whose cmdline is hidden is skipped.
+
+The check it was written for (ar-7869): `proc-callers '^\S*bash \S*agent-queue list( |$)'` for 20 s; an agent-mqtt-publish reader is a chain through `run_reader`, and one reader start per topic per READER_TTL is the pass.
 """
 import argparse
 import os
@@ -65,25 +59,20 @@ def brief_cmd(args):
     return s if len(s) <= ARG_MAX else s[: ARG_MAX - 3] + "..."
 
 
-def boot_time(proc):
-    with open(f"{proc}/stat") as f:
-        for line in f:
-            if line.startswith("btime "):
-                return int(line.split()[1])
-    return 0
-
-
 class Sampler:
-    """The runs of <pat> seen so far, keyed by the pid of each run's topmost matching process."""
+    """The runs of <pat> seen so far, keyed by (pid, start ticks) of each run's topmost process."""
 
     def __init__(self, proc, pat):
-        self.proc, self.pat, self.me = proc, pat, str(os.getpid())
-        self.btime, self.hz = boot_time(proc), os.sysconf("SC_CLK_TCK")
+        self.proc, self.pat = proc, pat
+        self.mine = set(self.ancestry(str(os.getpid())))  # the sampler and whatever started it
+        # wall clock of boot: start ticks count from it (finer than /proc/stat's whole-second btime)
+        self.boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+        self.hz = os.sysconf("SC_CLK_TCK")
         self.seen, self.young, self.rows = set(), {}, {}  # young: pid -> rechecks left
 
     def matches(self, pid):
         c = read_cmdline(self.proc, pid)
-        return c is not None and pid != self.me and bool(self.pat.search(" ".join(c)))
+        return c is not None and pid not in self.mine and bool(self.pat.search(" ".join(c)))
 
     def ancestry(self, pid):
         line = [pid]
@@ -95,26 +84,27 @@ class Sampler:
         return line
 
     def record(self, pid):
-        """Count the run <pid> belongs to: its topmost matching ancestor, or itself."""
-        line = self.ancestry(pid)
-        top = max(i for i, p in enumerate(line) if i == 0 or self.matches(p))
+        """Count the run <pid> belongs to: its topmost ancestor with the same command line, or itself."""
+        line, own = self.ancestry(pid), read_cmdline(self.proc, pid)
+        top = max(i for i, p in enumerate(line) if i == 0 or read_cmdline(self.proc, p) == own)
         run = line[top]
         st = read_stat(self.proc, run)
-        if run in self.rows or st is None:
+        if st is None or (run, st[1]) in self.rows:
             return
         chain = []
         for p in line[top + 1 : top + 1 + CHAIN_MAX]:
             c = read_cmdline(self.proc, p)
             chain.append(f"{p}:{brief_cmd(c) if c else '?'}")
         cmd = brief_cmd(read_cmdline(self.proc, run) or ["?"])
-        self.rows[run] = (self.btime + st[1] / self.hz, run, cmd, chain)
+        self.rows[(run, st[1])] = (self.boot + st[1] / self.hz, run, cmd, chain)
 
     def tick(self):
-        """One pass: note new pids, and record each young one that matches now."""
-        for pid in os.listdir(self.proc):
-            if pid.isdigit() and pid not in self.seen:
-                self.seen.add(pid)
-                self.young[pid] = RECHECKS + 1
+        """One pass: note new pids, and record each young one that matches now. A pid gone from
+        /proc leaves seen, so its reuse is a new process."""
+        live = {p for p in os.listdir(self.proc) if p.isdigit()}
+        for pid in live - self.seen:
+            self.young[pid] = RECHECKS + 1
+        self.seen = live
         for pid in list(self.young):
             self.young[pid] -= 1
             if self.matches(pid):
