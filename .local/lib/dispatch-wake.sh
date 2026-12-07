@@ -4,6 +4,7 @@
 #   . dispatch-wake.sh; dispatch_wake <why>
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
+#   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
 #   dispatch_kick_start <why>          start the kick unit now, without a .wake write (dispatch_rewake, beside_reopen)
 #
 # Rewrites ~/.agent/dispatch/.wake, which fleet-dispatch-kick.path watches: each write starts one
@@ -27,9 +28,19 @@ dispatch_wake() {
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
 }
 
-# dispatch_wake_note <dir> <mtime> -- each kick round (cmd_kick) notes in <dir>/.wake-read the .wake mtime it read
-# (stat %y), with its unit run's INVOCATION_ID, which dispatch_rewake compares when that run stops.
+# dispatch_wake_note <dir> <mtime> -- each kick round (cmd_kick), and a pass shutting its window for its starts
+# (beside_shut), notes in <dir>/.wake-read the .wake mtime (stat %y) its queue read serves, with its unit run's
+# INVOCATION_ID.
 dispatch_wake_note() { printf '%s %s\n' "${INVOCATION_ID:--}" "$2" > "$1/.wake-read" 2>/dev/null || true; }
+
+# dispatch_wake_unread <dir> [id] -- rc 0 when <dir>/.wake moved after the read .wake-read notes, and with [id],
+# only when that note is the run [id]'s. No note is no unread wake.
+dispatch_wake_unread() {
+  local id seen
+  read -r id seen < "$1/.wake-read" 2>/dev/null || return 1
+  [ -z "${2:-}" ] || [ "$id" = "$2" ] || return 1
+  [ "$(stat -c %y "$1/.wake" 2>/dev/null)" != "$seen" ]
+}
 
 # dispatch_rewake -- the kick unit's ExecStopPost (agentctl@fleet-dispatch-kick.service.d/rewake.conf): start
 # the unit again when .wake moved after this run's last read. fleet-dispatch-kick.path drops a write that lands
@@ -40,11 +51,10 @@ dispatch_wake_note() { printf '%s %s\n' "${INVOCATION_ID:--}" "$2" > "$1/.wake-r
 # a wake (an ExecCondition skip, a crash, a stand-down) cannot start itself in a loop; a pass in its start
 # phase starts the kick for a stand-down's wake (beside_reopen).
 dispatch_rewake() {
-  local d id seen
+  local d
   [ -n "${INVOCATION_ID:-}" ] || return 0
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch 2>/dev/null)}" || return 0
-  read -r id seen < "$d/.wake-read" 2>/dev/null || return 0
-  [ "$id" = "$INVOCATION_ID" ] && [ "$(stat -c %y "$d/.wake" 2>/dev/null)" != "$seen" ] || return 0
+  dispatch_wake_unread "$d" "$INVOCATION_ID" || return 0
   dispatch_kick_start "the kick stopped before it read the wake"
 }
 

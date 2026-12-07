@@ -260,22 +260,22 @@ beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 # before the write, so nothing read that wake until the next writer or pass (ar-7894).
 beside_reopen() {
   beside_mark || return 1
-  [ -n "${PASS_WAKE_SEEN+x}" ] && [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$PASS_WAKE_SEEN" ] || return 0
+  dispatch_wake_unread "$DIR" || return 0
   dispatch_kick_start "a wake landed while this pass was starting"
 }
 
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
 # room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
-# (pass_wait), so a kick beside the pass runs no further round (ar-6548). The .wake mtime at the shut is
-# PASS_WAKE_SEEN, which beside_reopen compares.
+# (pass_wait), so a kick beside the pass runs no further round (ar-6548). The pass's starts read the room
+# next, so the shut notes that read in .wake-read (dispatch_wake_note), which beside_reopen compares.
 beside_shut() {
   local fd rc=0
   [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
   exec {fd}>"$DIR/.beside"
   flock -n "$fd" || pass_wait "$fd" || rc=1
   rm -f "$DIR/.beside-open"
-  PASS_WAKE_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null)
+  dispatch_wake_note "$DIR" "$(stat -c %y "$DIR/.wake" 2>/dev/null)"
   exec {fd}>&-
   return "$rc"
 }
