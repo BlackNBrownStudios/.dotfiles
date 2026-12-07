@@ -162,16 +162,15 @@ approved_fixture() {
   grep -q 'id:gi-1 ' "$NOTES_FIXTURE/rows.idea.human" || fail "gi-1 left the sheet"
 }
 
-@test "take_approved_rows: moves nothing while promote is held; a full queue still moves the row" {
+@test "take_approved_rows: moves nothing while promote is held, and moves the row once it is lifted" {
   approved_fixture
   stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-03T09:00 by human: audit"; exit 1; }; exit 0'
   GATES_LOADED=''; load_gates
   run take_approved_rows
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human" || fail "a held promote moved a row"
   stub agent-hold 'exit 0'
-  queue_headroom() { echo 0; }
   run take_approved_rows
-  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a full queue kept an approved row on the sheet"
+  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a lifted promote hold kept an approved row on the sheet"
 }
 
 @test "take_approved_rows: a verdict naming a capabilities.md key keeps the row on the sheet; a decision class moves it" {

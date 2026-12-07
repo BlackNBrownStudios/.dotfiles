@@ -20,7 +20,7 @@
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
-#                                    or a queue under the low water (low_water) with rows to pick and no start in twice that,
+#                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
 #                                    (a trainee pool dry that long is printed, and trips nothing)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
@@ -69,8 +69,7 @@
 # (dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
 # takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
 # The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
-# The queue comes first, and the board tops it up while fewer than low_water items are runnable (DISPATCH_LOW_WATER,
-# or the queue cap when that is lower).
+# The queue comes first, and the board tops it up while fewer than DISPATCH_LOW_WATER items are runnable.
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)
 # is one model call per pass against policy.md, cached per row in verdicts.jsonl until the
@@ -262,7 +261,7 @@ LEVEL=$(machine_level)
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
-AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
+AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
 AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the promoted row (its board_row_owner)
 LOG="$DIR/log.md"

@@ -2,7 +2,7 @@
 //! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
 //! (`hub_core::settings_live`), under the same six inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
-//! the registry groups. Intake: today's counts, the intake and queue caps and each project's intake
+//! the registry groups. Intake: today's counts, the daily intake cap, the admission window and each project's intake
 //! and inbox. Projects: each project's dispatch, share and focus. Apps: a pointer, agent-web only.
 //! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
@@ -153,7 +153,7 @@ fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The Intake inner tab: today's counts, the intake and queue caps, then the projects.
+/// The Intake inner tab: today's counts, the daily intake cap and the admission window, then the projects.
 fn intake(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![today(&page.intake, p, w), Line::raw("")];
     match &page.error {
@@ -588,14 +588,14 @@ mod tests {
         }
     }
 
-    /// [`page`] with the queue cap, today's counts and a project with nothing set or counted.
+    /// [`page`] with the admission window, today's counts and a project with nothing set or counted.
     fn intake_page() -> Page {
         let mut pg = page();
         pg.groups.push(Group {
             id: "queue".into(),
             title: Shown::name("Queue"),
             inner: "intake",
-            items: vec![item("queue.cap", "30", false, "", "ok")],
+            items: vec![item("queue.AQ_HELD_DAYS", "7", false, "", "ok")],
         });
         pg.intake = IntakeGroup {
             date: "2026-12-01".into(),
@@ -677,7 +677,7 @@ mod tests {
             "{s}"
         );
         assert!(
-            s.contains("QUEUE  1 settings") && s.contains("queue.cap"),
+            s.contains("QUEUE  1 settings") && s.contains("queue.AQ_HELD_DAYS"),
             "{s}"
         );
         assert!(!s.contains("PACE"), "Fleet's group is not Intake's: {s}");

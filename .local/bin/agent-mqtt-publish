@@ -35,9 +35,10 @@ CACHE="${AGENT_MQTT_CACHE:-$HOME/.local/state/agent-mqtt}"
 # Seconds each slow reader may run (slow_reader). fleet-dispatch stats and the hub readers read the
 # agent-queue store, so a locked store must not hold the publish lock or the --full run past
 # TimeoutStartSec=60 (agent-mqtt-publish.service, private overlay): the lock wait (20s) plus this and
-# its 2s KILL grace leaves 13s for the publishes, which took under 5s on 2026-11-27 (ar-1486).
+# its READER_GRACE KILL grace leaves 13s for the publishes, which took under 5s on 2026-11-27 (ar-1486).
 READER_TIMEOUT="${AGENT_MQTT_READER_TIMEOUT:-25}" # mechanism: a guard that fits the unit's TimeoutStartSec
 [[ "$READER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || READER_TIMEOUT=25
+READER_GRACE=2 # mechanism: seconds between a cut-off reader's TERM and its KILL (timeout -k)
 READER_TTL=45 # seconds: under fleet-state.timer's minute, so the slow readers render at least once a tick
 # The manifest reader: next to this script unless a test or a host names another.
 SENTINEL_MANIFEST="${SENTINEL_MANIFEST:-$(dirname "$(realpath "$0")")/sentinel-manifest}"
@@ -203,22 +204,98 @@ hand_fired() {
     ! grep -qE '^(SCHEDULE=["'"'"']?[^"'"'"' ]|AUTOSTART=["'"'"']?yes)' "$1"
 }
 
-# sent_within <file> <secs> -> rc 0 when outside a dry run <file> is a sent payload younger than <secs>.
-sent_within() { [ "$mode" != dry ] && [ -f "$1" ] && (($(date +%s) - $(date -r "$1" +%s) < $2)); }
+# young <file> <secs> -> rc 0 when <file> exists and was written under <secs> ago.
+young() { [ -f "$1" ] && (($(date +%s) - $(date -r "$1" +%s) < $2)); }
 
-# slow_reader <fd var> <kind/id> <cmd...> -> sets <fd var> to an fd that yields the command's output,
-# started now, cut off after READER_TIMEOUT (then KILLed 2s on) and printed only on success; or, outside
-# a dry run, the last payload sent on that topic when it is younger than READER_TTL. A reader cut off
-# yields that last payload while it is younger than EXPIRE_AFTER, so a slow pass keeps the HA entity
-# instead of deleting it; one that keeps hanging past that drops the topic. A failed reader yields nothing.
+# sent_within <file> <secs> -> rc 0 when outside a dry run <file> is a sent payload younger than <secs>.
+sent_within() { [ "$mode" != dry ] && young "$1" "$2"; }
+
+# rfile <topic> -> the read cache of <topic>'s slow reader: the last output it landed (empty when it failed).
+# Its mtime is the read's, so a repeat read whose payload did not change still counts, which the sent file
+# (rewritten only on a change) did not: hooks re-ran hub bar 3x and hub phone 2x inside READER_TTL (ar-7869).
+# Beside it, <read>.lock is held while the reader runs (the in-flight guard) and its mtime is the last start.
+rfile() { printf '%s/read/%s' "$CACHE" "${1//\//%}"; }
+
+# last_read <read> <sent> -> the last read while younger than EXPIRE_AFTER, else the last send while it is.
+# An empty read (a failed reader) is skipped, so a cut-off pass still keeps the last good document.
+last_read() {
+    if [ -s "$1" ] && young "$1" "$EXPIRE_AFTER"; then cat "$1"
+    elif young "$2" "$EXPIRE_AFTER"; then cat "$2"; fi
+}
+
+# run_reader <lock fd> <secs> <grace> <read> <cmd...>: the reader, run in its own session: lands the output in
+# <read> on success and an empty <read> on a failure (one that is missing or crashed included); cut off at
+# <secs> (timeout's 124, or 137 once KILLed <grace> on) it leaves <read> as it was. Only this process holds
+# the lock: the command runs with <lock fd> closed, so a child it leaves behind cannot hold the reader off.
+run_reader() {
+    local lfd="$1" secs="$2" grace="$3" read="$4" out rc; shift 4
+    out="$(timeout -k "$grace" "$secs" "$@" 2>/dev/null {lfd}>&-)"; rc=$?
+    case "$rc" in 124|137) return 0 ;; esac
+    [ "$rc" = 0 ] || out=''
+    printf '%s' "$out" > "$read.$BASHPID" && mv -f "$read.$BASHPID" "$read"
+}
+
+# start_reader <lock fd> <read> <cmd...>: run_reader detached, holding the lock <lock fd> holds until it
+# exits. Its own session, because agentctl cuts its publish with timeout, which kills the whole process
+# group: a reader killed mid-read was started again by the next hook. It closes every other fd (the
+# publish lock, the snapshot's pipe, the other readers'), so nothing waits on it but the lock. setsid is
+# util-linux, as flock is.
+start_reader() {
+    local lfd="$1"; shift
+    (
+        for f in /proc/"$BASHPID"/fd/*; do
+            n="${f##*/}"
+            [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 2 ] && [ "$n" != "$lfd" ] && eval "exec $n>&-" 2>/dev/null
+        done
+        exec setsid bash -c "$(declare -f run_reader); run_reader \"\$@\"" _ "$lfd" "$READER_TIMEOUT" "$READER_GRACE" "$@"
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+# await_read <read> <lock> <sent> -> the read the reader in flight lands, once it lets go of <lock> (bounded
+# by its own timeout and KILL grace), or last_read when it was cut off and landed nothing.
+await_read() {
+    local w
+    exec {w}>>"$2"
+    if flock -w $((READER_TIMEOUT + READER_GRACE + 1)) "$w" && [ "$1" -nt "$2" ]; then cat "$1"; else last_read "$1" "$3"; fi
+}
+
+# slow_reader <fd var> <kind/id> <cmd...> -> sets <fd var> to an fd that yields the command's output, read
+# at most once per READER_TTL. Each run takes the first that applies:
+#   - a read younger than READER_TTL: that read.
+#   - a reader in flight (another run started it): a diff run takes last_read now; a --full run awaits it.
+#   - a diff run inside READER_TTL of a start that landed nothing (cut off, or killed with its unit's
+#     cgroup): last_read. A --full run starts one anyway, so a dead try never holds the timer's run off.
+#   - else: start the reader (start_reader) and await it.
+# A reader cut off at READER_TIMEOUT yields the last read or send while younger than EXPIRE_AFTER, so a slow
+# pass keeps the HA entity instead of deleting it; one that keeps hanging past that drops the topic. A
+# failed reader yields nothing. A dry run reads now and keeps nothing.
 slow_reader() {
-    local var="$1" sent fd; sent="$(tfile "agents/$HOST_ID/$2")"; shift 2
-    if sent_within "$sent" "$READER_TTL"; then
-        exec {fd}< "$sent"
+    local var="$1" topic="agents/$HOST_ID/$2" sent read lock fd lfd started=false; shift 2
+    if [ "$mode" = dry ]; then
+        exec {fd}< <(out="$(timeout -k "$READER_GRACE" "$READER_TIMEOUT" "$@" 2>/dev/null)" && printf '%s' "$out")
+        printf -v "$var" '%s' "$fd"
+        return 0
+    fi
+    sent="$(tfile "$topic")"; read="$(rfile "$topic")"; lock="$read.lock"
+    if young "$read" "$READER_TTL"; then
+        exec {fd}< "$read"
     else
-        exec {fd}< <(out="$(timeout -k 2 "$READER_TIMEOUT" "$@" 2>/dev/null)"; rc=$?
-            if [ "$rc" = 0 ]; then printf '%s' "$out"
-            elif [ "$rc" -ge 124 ] && sent_within "$sent" "$EXPIRE_AFTER"; then cat "$sent"; fi)
+        # Read before the open below, which creates a first lock and would date a start that never ran.
+        young "$lock" "$READER_TTL" && started=true
+        exec {lfd}>>"$lock"
+        if ! flock -n "$lfd"; then
+            exec {lfd}>&-
+            if [ "$mode" = diff ]; then exec {fd}< <(last_read "$read" "$sent")
+            else exec {fd}< <(await_read "$read" "$lock" "$sent"); fi
+        elif [ "$mode" = diff ] && $started; then
+            exec {lfd}>&-
+            exec {fd}< <(last_read "$read" "$sent")
+        else
+            touch "$lock"
+            start_reader "$lfd" "$read" "$@"
+            exec {lfd}>&-
+            exec {fd}< <(await_read "$read" "$lock" "$sent")
+        fi
     fi
     printf -v "$var" '%s' "$fd"
 }
@@ -252,7 +329,7 @@ watch_manifests() {
 
 # overview_lines <fd> -> the HA sensor lines for `hub phone --json` read from <fd>, the phone widget's
 # rows. They ride as attributes because an HA state over 255 chars is rejected; the state is the worst
-# row. A run within READER_TTL of the last send repeats it (slow_reader), and PROM_TIMEOUT keeps a dead
+# row. A run within READER_TTL of the last read repeats it (slow_reader), and PROM_TIMEOUT keeps a dead
 # Prometheus out of a hooked run. Closes <fd>; prints nothing when the document has no rows.
 overview_lines() {
     local fd="$1" overview
@@ -390,7 +467,7 @@ snapshot() {
 
     # The slow readers (fleet-dispatch stats, hub phone, hub bar, hub projects, agent-web's cards: 2s to 21s at load, each capped
     # at READER_TIMEOUT) start here and run while the runner and watch loops do, so a run costs the slowest,
-    # not the sum (ar-1753). A run within READER_TTL of a reader's last send repeats that send: hooks fire
+    # not the sum (ar-1753). A run within READER_TTL of a reader's last read repeats that read: hooks fire
     # many times a minute, and each re-running the readers under the lock starved the --full run (ar-2310).
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
@@ -578,7 +655,7 @@ main() {
     fi
 
     command -v mosquitto_pub >/dev/null 2>&1 || { say "mosquitto_pub not installed"; return 1; }
-    mkdir -p "$CACHE/sent"
+    mkdir -p "$CACHE/sent" "$CACHE/read"
 
     # One run at a time, so two hooks firing together cannot interleave cache writes. Each
     # waiter re-reads the state after it gets the lock, so the last writer always wins. A

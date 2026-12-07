@@ -608,9 +608,6 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
         match (key, s.measure.filter(|m| *m > 0.0), s.measure_bound) {
-            ("promote", Some(m), Some(b)) => {
-                facts.push(format!("{m} held by the cap in 24h (limit {b})"))
-            }
             ("dispatch", Some(m), Some(b)) => facts.push(format!(
                 "main lane held {}, starved after {}",
                 dur(m),
@@ -621,10 +618,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
             }
             _ => {}
         }
-        // Promote's reasons are the held line above; the rest say theirs.
-        if key != "promote" {
-            facts.extend(why_line(key, s));
-        }
+        facts.extend(why_line(key, s));
     }
     // Land is the move that fails, so its failures are said on it, from the review step's count.
     if key == "land" {
