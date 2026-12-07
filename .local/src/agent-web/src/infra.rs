@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use hub_core::infra::Infra;
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
-use hub_core::table::{Row, View};
+use hub_core::table::{Keys, Row, View};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -92,8 +92,7 @@ impl Default for Cache {
 
 /// One table's rows under its view, and the controls that drew them.
 fn shown<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str) -> Value {
-    let k = |n: &str| q.get(&format!("{pre}{n}")).map_or("", String::as_str);
-    let (rows, table) = View::new::<R>(k("q"), k("s"), k("sort"), k("dir")).summary(rows);
+    let (rows, table) = Keys::of(q, pre).view::<R>().summary(rows);
     json!({ "rows": rows, "table": table })
 }
 

@@ -1,7 +1,7 @@
 ---
 name: fleet-lead
 description: >-
-  Binks, the fleet lead: one pass over every live agent session, routing each due line to its role skill, keeping standing orders, log, pages and rundowns. Use for "what are my agents doing", "where are we", "run a fleet pass". Load: fleet-pace; nudges: shepherd.
+  Binks, the fleet lead: one pass over every live session, routing each due line to its role skill, with standing orders, log, pages, rundowns. Use for "what are my agents doing", "where are we", "run a fleet pass". Load: fleet-pace; nudges: shepherd.
 metadata:
   category: monitoring
   tags: [agents, fleet, coordination, shepherd, binks]

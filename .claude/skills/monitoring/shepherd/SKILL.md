@@ -1,7 +1,7 @@
 ---
 name: shepherd
 description: >-
-  Move every agent session through its plan: buckets (WORKING, STALLED, LANDED, DONE), one nudge per fact, escalation, overdue phases, close verdicts. Use for "which sessions are stuck", "nudge the stalled ones", "which can close", "/shepherd triage". Load is fleet-pace; one pass is fleet-lead.
+  Move every agent session through its plan: buckets, one nudge per fact, escalation, overdue phases, close verdicts. Use for "which sessions are stuck", "nudge the stalled ones", "which can close", "/shepherd triage". Load: fleet-pace; one pass: fleet-lead.
 metadata:
   category: monitoring
   tags: [agents, fleet, shepherd, nudge, delivery]

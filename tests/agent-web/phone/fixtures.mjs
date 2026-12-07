@@ -107,7 +107,7 @@ const flow = {
   grafana: home.grafana,
   line: {
     head: { text: "Bottleneck: up next, 582 items past their bound.", tone: "warn", key: "queued" }, open: "queued", order: ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"], unplaced: [], moves_note: null, as_of: "13:20", stale: false, reading: false, error: null, absent: false, stages_error: null,
-    nodes: RAIL.map(([key, label, table], i) => ({ key, label, count: String(12 - i), subs: key === "queued" ? [{ text: "past bound, +41 in 24h", to: null, hot: true }, { text: "23 ready", to: null, hot: false }] : key === "running" ? [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }] : [], hot: key === "queued", stopped: false, to: table, table, stop: null, facts: [`p90 ${20 + i}m, oldest ${40 + i}m, limit 7h`], problems_n: key === "running" ? 2 : 0, problems: key === "running" ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], moves: key === "running" ? [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }] : [], said: [] })),
+    nodes: RAIL.map(([key, label, table], i) => ({ key, label, count: String(12 - i), subs: key === "queued" ? [{ text: "past bound, +41 in 24h", to: null, hot: true }, { text: "23 ready", to: null, hot: false }] : key === "running" ? [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }] : [], hot: key === "queued", stopped: false, to: table, table, stop: null, facts: [{ label: "Age", value: `p90 ${20 + i}m, oldest ${40 + i}m, limit 7h` }], problems_n: key === "running" ? 2 : 0, problems: key === "running" ? [{ time: "01:16", subject: SLUGS[0], kind: "failed", n: 1, why: TEXT[0], text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { time: "00:42", subject: "inbox line", kind: "left held", n: 1, why: TEXT[1], text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], moves: key === "running" ? [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }] : [], said: [] })),
     links: LINKS.map(([key, from, to], i) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "fleet-dispatch", count: 100 + i * 50, state: key === "dispatch" ? "held" : "on", stop: key === "dispatch" ? "human: verify the gate change" : null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [] })),
   },
 };
@@ -202,6 +202,9 @@ const sprints = {
   rows: PROJECTS.slice(0, 6).map((project, i) => ({ profile: "personal", project, version: `v0.${i + 1}.0`, queued: i % 3 === 2, started: "11-19 14:25", cut: "11-20 15:59", left: i % 3 === 2 ? "queued" : "6h", done: `${i}/5`, finish: "~15:40", late: false, build: "none" })),
   table: { columns: SPRINT_COLS.map((key) => ({ key, role: key === "project" ? "lead" : "" })), links: PROJECTS.slice(0, 6).map((project, i) => ({ version: `#projects/personal%2F${project}/sprint/v0.${i + 1}.0` })) },
   heads: Object.fromEntries(SPRINT_COLS.map((k) => [k, k.toUpperCase()])),
+  past_heads: { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" },
+  last_heads: { project: "PROJECT", version: "VERSION", line: "SCORE" },
+  group_head: "AREA",
   last: PROJECTS.slice(0, 4).map((project, i) => ({ profile: "personal", project, version: `v0.${i}.0`, line: "delivered 4 of 5" })),
 };
 

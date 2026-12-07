@@ -1,7 +1,7 @@
 ---
 name: sentinel
 description: >-
-  Always-on, observe-only monitoring: declarative watches that notify on a state change. Use for "watch/monitor X", "alert me if X", "what are you watching", "stop watching X". It never fixes anything.
+  Always-on, observe-only monitoring: declarative watches that notify on a state change. Use for "watch/monitor X", "alert me if X", "what are you watching", "stop watching X". Never fixes.
 metadata:
   category: monitoring
   tags: [monitoring, watches, observe-only, agentctl]

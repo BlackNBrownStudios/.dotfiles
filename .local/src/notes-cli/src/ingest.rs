@@ -550,6 +550,76 @@ pub fn log_line(e: &Event) -> String {
     format!("{at} {}{id} {place}{lane}{by}: {words}{why}", e.action)
 }
 
+/// The events `notes log` prints: this machine's record of `day` or the last `days`, plus the
+/// agent rows other hosts added or filed then ([`crate::gate::ledger_elsewhere`]), oldest first.
+pub(crate) fn log_events(
+    p: &Profile,
+    day: Option<&str>,
+    days: Option<i64>,
+) -> (Vec<Event>, Vec<Reject>) {
+    let today = chrono::Local::now().date_naive();
+    let (mut events, rejects, span) = match day {
+        Some(d) => {
+            let (e, r) = read_day(p, d);
+            let on = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+            (e, r, on.map(|d| (d, d)))
+        }
+        None => {
+            // `--days 0` or less reads nothing, as it always has.
+            let n = days.unwrap_or(1);
+            let (e, r) = read_since(p, n);
+            let span = (n >= 1).then(|| (today - chrono::Duration::days(n - 1), today));
+            (e, r, span)
+        }
+    };
+    if let Some((from, to)) = span {
+        let more = crate::gate::ledger_elsewhere(p, from, to);
+        if !more.is_empty() {
+            // `import` copies a worker's record into this one word for word, and its ledger line
+            // is that same line, so a row import already delivered is held and not added again.
+            // Only the span's lines are hashed: the record keeps a week.
+            let (lo, hi) = (from.to_string(), to.to_string());
+            let text = fs::read_to_string(path(p)).unwrap_or_default();
+            let held: std::collections::HashSet<&str> = text
+                .lines()
+                .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
+                .collect();
+            let before = events.len();
+            events.extend(
+                more.into_iter()
+                    .filter(|(l, _)| !held.contains(l.as_str()))
+                    .map(|(_, e)| e),
+            );
+            if events.len() > before {
+                by_time(&mut events);
+            }
+        }
+    }
+    (events, rejects)
+}
+
+/// Every intake record of `day` the fleet holds: this machine's, plus the agent rows other hosts
+/// added or filed ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
+pub fn fleet_day(p: &Profile, day: &str) -> Vec<Event> {
+    log_events(p, Some(day), None).0
+}
+
+/// Oldest first, stable: a stamp that does not read takes the one before it, so a malformed line
+/// stays beside its neighbours instead of jumping to the top.
+fn by_time(events: &mut Vec<Event>) {
+    let mut last = None;
+    let mut keyed: Vec<_> = std::mem::take(events)
+        .into_iter()
+        .map(|e| {
+            let at = chrono::DateTime::parse_from_rfc3339(&e.ts).ok().or(last);
+            last = at;
+            (at, e)
+        })
+        .collect();
+    keyed.sort_by_key(|(at, _)| *at);
+    events.extend(keyed.into_iter().map(|(_, e)| e));
+}
+
 /// `notes log`: the events of `day`, or of the last `days`, today when neither is given.
 pub fn log(
     p: &Profile,
@@ -558,11 +628,7 @@ pub fn log(
     filter: &Filter,
     json: bool,
 ) -> anyhow::Result<i32> {
-    let (events, rejects) = match (day, days) {
-        (Some(d), _) => read_day(p, d),
-        (None, Some(n)) => read_since(p, n),
-        (None, None) => read_since(p, 1),
-    };
+    let (events, rejects) = log_events(p, day, days);
     print(events.iter().filter(|e| filter.hits(e)), json)?;
     // A line that does not read has no fields to filter on, so only the unfiltered log has it.
     if json && filter.is_empty() {
