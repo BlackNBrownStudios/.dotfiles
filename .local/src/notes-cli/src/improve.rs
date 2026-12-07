@@ -427,7 +427,10 @@ mod tests {
         let (root, p, log) = project("plan");
         let dir = root.join("lab/projects/current/demo");
         let line = "feat(demo): move it to rust, plan ~/.agent/plans/_live/x.md";
-        assert_eq!(save(&p, &log, "demo", None, line, None).unwrap(), HEALTH_EXIT);
+        assert_eq!(
+            save(&p, &log, "demo", None, line, None).unwrap(),
+            HEALTH_EXIT
+        );
         assert!(!dir.join(IMPROVEMENTS).exists());
         // NEGATIVE CONTROL: the same words without the plan path are kept.
         let ok = "feat(demo): move it to rust";

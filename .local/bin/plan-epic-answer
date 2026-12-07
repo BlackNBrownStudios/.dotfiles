@@ -4,15 +4,15 @@
 # `approve` files the epic as an approval would (plan_epic_propose) and queues the plan's phases; `drop`
 # leaves the plan unqueued. ask-resume runs it with the ask's id last; the answer is read from the ask.
 set -u
-HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+LIB="$(realpath "$(dirname "$0")/../lib")"
 plan="${1:-}" project="${2:-}" ask="${3:-}"
 [ -f "$plan" ] && [ -n "$project" ] && [ -n "$ask" ] || { echo "usage: plan-epic-answer <plan> <project> <ask id>" >&2; exit 2; }
 # shellcheck source=/dev/null
 . "$HOME/.config/shared-hooks/project-name.sh" || exit 1
 # shellcheck source=../lib/plan-phases.sh
-. "${PLAN_PHASES_LIB:-$HERE/../lib/plan-phases.sh}"
+. "${PLAN_PHASES_LIB:-$LIB/plan-phases.sh}"
 # shellcheck source=../lib/agent-store.sh
-. "$HERE/../lib/agent-store.sh"
+. "$LIB/agent-store.sh"
 answer="$("${AGENT_ASK:-agent-ask}" show "$ask" | sed -n 's/^answer: *//p' | head -1)"
 case "$answer" in
   approve) ;;
@@ -22,6 +22,7 @@ esac
 # The human's approve is the approval ExitPlanMode never got: one ledger line, as plan-approved.sh writes it,
 # so reconcile_plans queues the phases a held proposal could not.
 ledger="${PLAN_LEDGER:-$(store_dir plans --write)/approved.jsonl}" || exit 1
+# bounded: the epoch is one integer
 jq -nc --arg plan "$plan" --arg project "$project" --argjson epoch "$(date +%s)" \
   '{epoch: $epoch, plan: $plan, project: $project, session: "", cwd: ""}' >> "$ledger"
 title="$(plan_epic_new "$plan")"
