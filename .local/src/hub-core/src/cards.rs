@@ -11,6 +11,7 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod cap;
 mod health;
 pub use health::health;
 
@@ -67,7 +68,7 @@ pub const FIRST_HEAD: &str = "Where to look first";
 
 /// The rows a drawn card keeps across all its lists (`Card::drawn`), so every card in a grid is
 /// about the same height and the rest are one click away on its tab.
-pub const ROWS_SHOWN: usize = 3;
+pub const ROWS_SHOWN: usize = 3; // mechanism: the card's shape on every surface, not a per-host choice
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
@@ -115,53 +116,14 @@ impl Card {
     }
 
     /// The card as a grid draws it: a chip counting none is left out, since a count of zero
-    /// says nothing is there, and only the headline (`big`) stays when it is zero. Its lists keep
-    /// `ROWS_SHOWN` rows between them, worst first (red, then amber and no data, then green;
-    /// list order within a level), with the last list's first row always among them, since the
-    /// last list is the card's verdict (Queue's Flow); each kept row stays in its own list and
-    /// place, a list left with none is dropped, and `more` counts what was left off. Every reader
-    /// that looks a part up by its label or wants every row (the widget, the phone, the waybar
-    /// chips) takes the whole card, so this is applied only where a grid is drawn: Home, the
-    /// Overview and the site roots, each card's tab listing the rest.
+    /// says nothing is there, and only the headline (`big`) stays when it is zero; its lists keep
+    /// `ROWS_SHOWN` rows (`cap::cap`) and `more` counts the rest. Every reader that looks a part
+    /// up by its label or wants every row (the widget, the phone, the waybar chips) takes the
+    /// whole card, so this is applied only where a grid is drawn: Home, the Overview and the site
+    /// roots, each card's tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
-        let rank = |l: Level| match l {
-            Level::Red => 0,
-            Level::Warn | Level::Nodata => 1,
-            Level::Ok => 2,
-        };
-        // Every row as (level rank, list, place), worst first, then the verdict row moved to the front.
-        let mut at: Vec<(usize, usize, usize)> = self
-            .lists
-            .iter()
-            .enumerate()
-            .flat_map(|(i, l)| {
-                l.rows
-                    .iter()
-                    .enumerate()
-                    .map(move |(j, f)| (rank(f.level), i, j))
-            })
-            .collect();
-        at.sort_unstable();
-        let verdict = self.lists.len().checked_sub(1);
-        if let Some(v) = at.iter().position(|a| Some(a.1) == verdict && a.2 == 0) {
-            let row = at.remove(v);
-            at.insert(0, row);
-        }
-        self.more = at.len().saturating_sub(ROWS_SHOWN);
-        let keep: std::collections::HashSet<(usize, usize)> = at
-            .iter()
-            .take(ROWS_SHOWN)
-            .map(|&(_, i, j)| (i, j))
-            .collect();
-        for (i, l) in self.lists.iter_mut().enumerate() {
-            let mut j = 0;
-            l.rows.retain(|_| {
-                j += 1;
-                keep.contains(&(i, j - 1))
-            });
-        }
-        self.lists.retain(|l| !l.rows.is_empty());
+        self.more = cap::cap(&mut self.lists, ROWS_SHOWN);
         self
     }
 
