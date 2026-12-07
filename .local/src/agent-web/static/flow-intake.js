@@ -14,7 +14,8 @@ const INTAKE_EVENT_IDLE_MS = 5000;
 const fin = { hours: null, err: null, built: false, timer: null };
 
 const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
-const intakeHourOf = (at) => `${String(new Date(at * 1000).getHours()).padStart(2, "0")}:00`;
+// The hour's start as the browser's clock reads it (a zone off by half an hour shows :30).
+const intakeHourOf = (at) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 // Newest hour first; the head row sums the hours shown.
 function intakeHours() {
@@ -72,9 +73,13 @@ function intakeInner() {
 }
 
 // settings.js's render calls this while Flow shows: the panel repaints in place.
+// The field in use keeps focus through the repaint, as on Settings.
 function intakePaint() {
   const el = $("q-gates");
-  if (el) paint(el, intakeInner(), sset.open);
+  if (!el) return;
+  const f = settingsFocus();
+  paint(el, intakeInner(), sset.open);
+  if (f) el.querySelector(f[0])?.focus();
 }
 
 const intakeHoursRead = coalesce(async () => {
@@ -99,6 +104,8 @@ const INTAKE = {
   onEvent(ev) {
     if (ev.kind === "settings" || ev.kind === "resync") settingsRefresh();
     if (ev.kind !== "outbox" && ev.kind !== "resync") return;
-    clearTimeout(fin.timer); fin.timer = setTimeout(intakeHoursRead, INTAKE_EVENT_IDLE_MS);
+    // Today's counts move with the hours, so both are read; a panel left meanwhile reads neither.
+    clearTimeout(fin.timer);
+    fin.timer = setTimeout(() => { if (qIntakeShown()) { settingsRefresh(); intakeHoursRead(); } }, INTAKE_EVENT_IDLE_MS);
   },
 };

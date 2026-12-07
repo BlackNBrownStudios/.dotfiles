@@ -166,8 +166,12 @@ impl QueueView {
     /// the table on its chip, the backlog opens the candidates, the inbox opens its fold, any
     /// other entry leaves them; intake opens its panel, and any other entry shuts it.
     pub fn follow(&mut self, e: hub_core::flow::Pick<'_>) {
+        // A shut panel drops its read, so the next pick reads afresh, as the web's does.
         self.gates_open =
             matches!(e, hub_core::flow::Pick::Link(l) if l.key == crate::flowgates::LINK);
+        if !self.gates_open {
+            self.gates = None;
+        }
         let hub_core::flow::Pick::Node(n) = e else {
             return;
         };

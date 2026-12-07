@@ -77,7 +77,7 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
                         .unwrap_or_default()
                         .with_timezone(&chrono::Local);
                     vec![
-                        cell(at.format("%H:00").to_string(), p.head()),
+                        cell(at.format("%H:%M").to_string(), p.head()),
                         n(h.came_in, false),
                         n(h.admitted, false),
                         n(h.refused, true),
