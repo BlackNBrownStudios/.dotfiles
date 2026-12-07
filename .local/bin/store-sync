@@ -201,7 +201,8 @@ apply_merge_drivers() {
   # one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
   # The PR store's prs/sync.json too (ar-5591): the holder's schedules-sync pass rewrites every repo's entry, while
   # agent-land's `sync-prs` on any machine rewrites one; under `derived` a worker kept its own copy whole, so the
-  # holder's pass was lost and release-links read 17 repos as unsynced for 45m (2026-12-06). Its rows are union.
+  # holder's pass was lost and release-links read 17 repos as unsynced for 45m (2026-12-06).
+  # A worker's one-repo entry is dropped whole and redone by the holder's next pass; the rows, prs/*.jsonl, stay union.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease'

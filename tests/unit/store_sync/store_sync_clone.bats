@@ -323,12 +323,14 @@ SH
   git -C "$SANDBOX/b" config --unset-all merge.lease.driver || :
   git -C "$SANDBOX/b" config merge.derived.driver true
   sed -i '/^prs\/sync.json /d' "$SANDBOX/b/.git/info/attributes"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: derived"
   run git -C "$SANDBOX/b" merge-tree --write-tree HEAD origin/master
   assert_success
   assert_equal "$(git -C "$SANDBOX/b" show "${lines[0]}:prs/sync.json")" '{"repos":{"o/x":"t0","o/y":"t2"}}'
   # With the lease driver the worker takes the holder's pass, and so does the store.
   LEASE_RC=1 run on b
   assert_success
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: lease"
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
   assert_equal "$(show "$ORIGIN" prs/sync.json)" '{"repos":{"o/x":"t1","o/y":"t1"}}'
   assert_equal "$(cat "$SANDBOX/b/prs/sync.json")" '{"repos":{"o/x":"t1","o/y":"t1"}}'
