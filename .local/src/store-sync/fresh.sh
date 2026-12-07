@@ -10,7 +10,10 @@ FRESH_LOCK_WAIT_S=60 # mechanism: a bound on a caller's wait behind one running 
 # decides on it. Fetches origin into a ref of this process's own (refs/store-sync/fresh-<pid>, deleted
 # after), so neither a sync nor another fresh beside it moves the ref it reads, and when origin changed a
 # file of that item since its merge base with HEAD, runs the full foreground sync, waiting at most
-# FRESH_LOCK_WAIT_S on its lock. Origin already in HEAD, or the item untouched there, costs the fetch
+# FRESH_LOCK_WAIT_S on its lock. `--refmap=` keeps the fetch off refs/remotes/origin/<branch>: git
+# otherwise updates that ref too, and a sync fetching beside it failed on "cannot lock ref", logged origin
+# unreachable and merged backup only (cachyos-x8664-main 2026-12-06 14:30 and 14:36, ar-8035).
+# Origin already in HEAD, or the item untouched there, costs the fetch
 # alone. With origin unreachable there is nothing newer to read: it logs that and the caller goes on, and
 # the next sync merges as before. A clone that is not a peer reads nothing. agent-queue runs it before
 # each transition.
@@ -23,7 +26,7 @@ cmd_fresh() {
   [ "$STORE_NAME" = agent ] || die "fresh reads queue items, so only the agent store has them"
   [ -d "$STORE/.git" ] && [ -f "$PEER" ] || return 0
   has_remote origin || return 0
-  if ! err=$(net origin -C "$STORE" fetch -q origin "+refs/heads/$BRANCH:$own" 2>&1); then
+  if ! err=$(net origin -C "$STORE" fetch -q --refmap= origin "+refs/heads/$BRANCH:$own" 2>&1); then
     QUIET=1 log "fresh: fetching origin failed ($(printf '%s' "$err" | tail -n 1 | cut -c1-200)); $slug is decided on this clone's copy"
     g update-ref -d "$own" 2>/dev/null
     return 0
