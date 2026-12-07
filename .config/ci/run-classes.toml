@@ -127,9 +127,16 @@ kind = "hosted-linux"
 label = ["ubuntu-*"]
 
 # ---- a failure only in setup (ar-8046) ----
-# The steps that only set a job up, globs on the step name as above. A failed run whose jobs failed in
-# one of these (or in a rollup gate after them) is `setup_only` on its run row: it never ran the code,
-# so a reader of a branch's red passes over it (.local/lib/ci-run-classes.py says exactly when). A
-# checkout step with its own `name:` needs its name here.
+# steps: the steps that only set a job up, globs on the step name as above. A failed run whose jobs
+# failed in one of these, or in a rollup step after them, is `setup_only` on its run row: it never ran
+# the code, so a reader of a branch's red passes over it (.local/lib/ci-run-classes.py says exactly
+# when). A checkout step with its own `name:` needs its name here. Set up runner is the runner's
+# job-started hook. Initialize containers also fails on a workflow's own broken `services:` entry,
+# which is then hidden too: kept, as a container hook failing it (46507473803) is the commoner case.
+# rollup: the steps of a gate job that only fails because a job it needs failed, from the runs seen
+# (dotfiles gate, playground Checks and PlayMode, platform CI and E2E Summary). A failed step not
+# named here is a real red, so a new gate is missed until it is added, never hidden.
 [setup]
 steps = ["Set up job", "Set up runner", "Initialize containers", "Run actions/checkout*"]
+rollup = ["Every gating job passed", "Every check passed", "Merge gate line", "Gate",
+          "Fail if critical jobs failed", "Evaluate results"]

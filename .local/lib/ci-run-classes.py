@@ -25,10 +25,13 @@ as a whole one.
 A run row carries `setup_only` from the same record (ar-8046): true for a failed run that never ran the code, so
 a reader of a branch's red passes over it as undecided, as it does a cancelled run. That is a run with at least
 one job whose first failed step is a `[setup] steps` glob (a later failed step is an `if: always()` one with
-nothing to work on), no timed-out job, and no other failed job but a rollup: one that started once every job
-that passed or failed in setup had finished, as a gate job with `if: always()` over its needs does. A failed
-job with no steps in its record is a real red, since the exporter can record none for a job that ran for
-minutes. False for any other completed run with a whole record, none while `cost_min` would be.
+nothing to work on), no timed-out job, and no other failed job but a rollup: one whose first failed step is a
+`[setup] rollup` glob and that started once every job that passed or failed in setup had finished, as a gate
+job with `if: always()` over its needs does. The rollup is named, never inferred from its start alone: a job
+that `needs:` a passing one starts after it too, and its test red is real. A failed job with no steps in its
+record is a real red, since the exporter can record none for a job that ran for minutes. False for any other
+completed run with a whole record; none while the record is not whole (the run not completed, its record
+missing, incomplete or empty).
 """
 import fnmatch
 import math
@@ -81,8 +84,8 @@ def read_kinds(doc, path):
 
 
 def read_class_rules(path):
-    """-> ([(class, {key: [lowercase glob]})] in file order, the kind rules, the rates, the [setup] step
-    globs), naming the rule that is wrong."""
+    """-> ([(class, {key: [lowercase glob]})] in file order, the kind rules, the rates, the [setup] steps
+    and rollup globs), naming the rule that is wrong."""
     try:
         with open(path, "rb") as f:
             doc = tomllib.load(f)
@@ -101,9 +104,10 @@ def read_class_rules(path):
             raise ClassRules(f"{where}: unknown key {sorted(extra)[0]} (match on {', '.join(RULE_KEYS)})")
         rules.append((rule["class"], globs(where, rule, RULE_KEYS)))
     setup = doc.get("setup") or {}
-    if not isinstance(setup, dict) or set(setup) - {"steps"}:
-        raise ClassRules(f"{path}: [setup] takes only `steps`")
-    return rules, *read_kinds(doc, path), (globs(f"{path}: [setup]", setup, ("steps",))["steps"] if setup else [])
+    if not isinstance(setup, dict) or set(setup) - {"steps", "rollup"}:
+        raise ClassRules(f"{path}: [setup] takes only `steps` and `rollup`")
+    setup = globs(f"{path}: [setup]", setup, ("steps", "rollup")) if setup else {}
+    return rules, *read_kinds(doc, path), setup.get("steps", []), setup.get("rollup", [])
 
 
 def seconds(job):
@@ -123,7 +127,7 @@ def seconds(job):
 
 class RunClasses:
     def __init__(self, path):
-        (self.rules, self.kinds, self.rates, self.setup), self.memo, self.kmemo = read_class_rules(path), {}, {}
+        (self.rules, self.kinds, self.rates, self.setup, self.rollup), self.memo, self.kmemo = read_class_rules(path), {}, {}
 
     def of(self, row):
         """The class of a run row (or anything with repo, path, workflow and event). Memoised on the
@@ -168,21 +172,23 @@ class RunClasses:
         usd = total("cost_usd")
         return {"cost_min": total("billed_min"), "cost_usd": None if usd is None else round(usd, 4)}
 
-    def in_setup(self, job):
-        """Whether a job failed in setup: its first failed step is a [setup] steps glob."""
+    @staticmethod
+    def failed_in(job, gs):
+        """Whether a job failed with its first failed step one of the globs `gs`."""
         step = next((s for s in job.get("steps") or [] if s.get("conclusion") == "failure"), None)
         return (job.get("conclusion") == "failure" and step is not None
-                and any(fnmatch.fnmatchcase((step.get("name") or "").lower(), g) for g in self.setup))
+                and any(fnmatch.fnmatchcase((step.get("name") or "").lower(), g) for g in gs))
 
     def setup_only(self, run, rec):
         """-> {setup_only} of a run row from its job record (None when the record is not the whole run)."""
         if run.get("status") != "completed" or not rec or not rec.get("complete") or not rec.get("jobs"):
             return {"setup_only": None}
-        setup = [self.in_setup(j) for j in rec["jobs"]]
+        setup = [self.failed_in(j, self.setup) for j in rec["jobs"]]
         done = max((j.get("completed_at") or "" for j, s in zip(rec["jobs"], setup) if s or j.get("conclusion") == "success"), default="")
         return {"setup_only": run.get("conclusion") == "failure" and any(setup)
                 and all(j.get("conclusion") != "timed_out" for j in rec["jobs"])
-                and all((j.get("started_at") or "") >= done for j, s in zip(rec["jobs"], setup) if j.get("conclusion") == "failure" and not s)}
+                and all(self.failed_in(j, self.rollup) and (j.get("started_at") or "") >= done
+                        for j, s in zip(rec["jobs"], setup) if j.get("conclusion") == "failure" and not s)}
 
     def facts(self, run, rec):
         """-> what a run row takes from its job record: cost_min, cost_usd and setup_only."""

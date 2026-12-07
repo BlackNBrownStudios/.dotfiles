@@ -852,7 +852,7 @@ PY
   assert_output ok
 }
 
-@test "setup_only: a failed run whose jobs failed only in setup, or in a rollup after them, is stamped; a test red, a timeout or a stepless job is not (ar-8046)" {
+@test "setup_only: a failed run whose jobs failed only in setup, or in a named rollup after them, is stamped; a test red, a dependent job, a timeout or a stepless job is not (ar-8046)" {
   run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
 import importlib.util, os, sys, tempfile
 spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -874,6 +874,8 @@ assert only(rec(job("fast tier (unit 3/24)", "failure", 2, 3, "Initialize contai
 # NEGATIVE CONTROLS: each of these is a real red
 assert only(rec(fetch, ok, job("fast tier (unit 4/24)", "failure", 2, 8, "Fast tier shard"), gate)) is False  # a test shard red beside it
 assert only(rec(fetch, ok, job("lint", "failure", 4, 5, "Run tests"))) is False  # started before a passing job ended: no rollup
+assert only(rec(fetch, ok, job("integration", "failure", 10, 11, "Run tests"))) is False  # needs a passing job, then fails a test
+assert only(rec(fetch, ok, job("gate", "failure", 10, 11, "Check the summary"))) is False  # a gate step not in [setup] rollup
 assert only(rec(fetch, job("lint", "failure", 2, 8, steps=False), gate)) is False  # no steps recorded: it ran, for all we know
 assert only(rec(fetch, job("slow", "timed_out", 2, 9), gate)) is False  # a timeout is a red of its own
 assert only(rec(job("fast", "failure", 2, 3, "Checkout"), ok, gate)) is False  # a checkout step with its own name is not listed
