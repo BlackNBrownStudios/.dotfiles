@@ -666,8 +666,7 @@ EOF
   # NEGATIVE CONTROL: the build phase after the same item with the same open PR stacks.
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"build\") | \"[\\(.hold // \"\")] \\(.stacked_on)\"'"
   assert_output "[] base=Org/game#7"
-  # The add under way has no file yet: the typed check holds, the untyped phase stacks and is filed.
-  printf '%s\tcheck\tgame\tre-measure\t1\n' "check(game): re-measure" > "$NOTES_FIXTURE/row.parse"
+  # The add under way has no file yet: the check(...) title holds, with no notes parse to open it, the untyped phase stacks and is filed.
   run "$AQ" add --project game --slug measure2 --running --after base --title "check(game): re-measure" "Phase 4 of the plan $SANDBOX/p.md: re-measure"
   assert_failure
   assert_output --partial "waits on after base"

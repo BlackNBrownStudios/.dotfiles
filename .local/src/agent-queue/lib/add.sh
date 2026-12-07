@@ -682,17 +682,6 @@ add_resolve() {
 
 # add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
 add_admit() {
-  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
-  # its title (the line itself when it is untyped) is what land_step reads.
-  local line ctitle
-  line="$(head -1 <<<"${title:-$text}")"
-  ctype='' carea='' ok='' ctitle="$line"
-  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
-    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
-  else
-    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
-  fi
-  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
   # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
   # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
@@ -704,6 +693,17 @@ add_admit() {
     check_after "$after" "$slug"
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
+  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
+  # its title (the line itself when it is untyped) is what land_step reads.
+  local line ctitle
+  line="$(head -1 <<<"${title:-$text}")"
+  ctype='' carea='' ok='' ctitle="$line"
+  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
+    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
+  else
+    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
+  fi
+  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
   # A queue item's landing of its open PR is work under way, not a new idea (land_step).
   under_way=''
   [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1
@@ -918,7 +918,7 @@ cmd_add() {
   add_check_args
   add_resolve
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
+  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "${title:-$(head -1 <<<"$text")}")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit
   add_hold
   add_takes

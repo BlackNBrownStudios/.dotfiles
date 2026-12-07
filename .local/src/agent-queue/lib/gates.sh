@@ -98,20 +98,26 @@ stack_same_checkout() {
 # reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item file: its
 # `plan:` line, its `validate` tag, else its brief (plan_phase_task: a phase promoted from its row). No
 # file: the add under way (AQ_ADD_STACKS, which cmd_add sets). A `check` phase (type: check) never
-# stacks: it measures what is live, so it holds until its after: item closed ok (ar-8044). Any other
-# after: means "once it lands" and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
+# stacks: it measures what is live, so it holds until its after: item closed ok (ar-8044).
+# Any other after: means "once it lands" and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
 # PR #3076, started its dependent at once on #3076's head, three hours before #3076 merged (ar-4537).
 stack_dependent() {
   if [ -n "${1-}" ]; then
     { plan_phase_item "$1" && [ "$(fm_get "$1" type)" != check ]; } || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
-  else [ -n "${AQ_ADD_STACKS-}" ] && [ "${ctype-}" != check ]; fi  # ctype: cmd_add's parsed type, set before any gate reads this
+  else [ -n "${AQ_ADD_STACKS-}" ]; fi
 }
 
-# add_stacks <text> <tags> -- prints 1 when the add under way may stack on its after: item's open PR
-# (stack_dependent's no-file case): a --plan phase (AQ_ITEM_PLAN), a validate item, or a phase brief.
+# add_stacks <text> <tags> <title> -- prints 1 when the add under way may stack on its after: item's open PR
+# (stack_dependent's no-file case): a --plan phase (AQ_ITEM_PLAN), a validate item, or a phase brief. <title> is its first line.
+# A phase whose title is a `check(` row never stacks (is_check_row), so the add-time answer matches the item's `type: check`.
 add_stacks() {
-  if [ -n "${AQ_ITEM_PLAN:-}" ] || [[ " $2 " == *" validate "* ]] || plan_phase_task "$1"; then echo 1; fi
+  if [[ " $2 " == *" validate "* ]]; then echo 1
+  elif ! is_check_row "$3" && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; then echo 1; fi
 }
+
+# is_check_row <row text> -- the text is a `check(<area>): ...` row, the one test of a check by its text (gate --all's
+# board rows and an add's title), where no parsed type exists. A parse failure of `notes row parse` cannot open it.
+is_check_row() { [[ "$1" =~ ^[[:space:]]*check\( ]]; }
 
 # review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
 # (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
@@ -375,7 +381,7 @@ cmd_gate() {
     # Each after/ tag an open row carries whose brief is no plan phase's, or whose text is a `check(` row (ar-8044): that tag never clears as stacked.
     local brief
     while IFS=$'\x1f' read -r t brief; do
-      [ -n "$t" ] && { ! plan_phase_task "$brief" || [[ "$brief" == check\(* ]]; } && NOPHASE[$t]=1
+      [ -n "$t" ] && { ! plan_phase_task "$brief" || is_check_row "$brief"; } && NOPHASE[$t]=1
     done < <(jq -r "$ROW_TAGS_JQ"'.rows[]? | select(.state == "open" or .state == "doing")
       | ([.text // "", (.details // [])[]] | join(" ") | gsub("[\n\u001f]"; " ")) as $b
       | row_tags[] | select(startswith("after/")) | "\(.)\u001f\($b)"' <<<"$board")
