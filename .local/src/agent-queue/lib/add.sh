@@ -260,7 +260,8 @@ file_story() {
 #   cause cause:<id>            a `cause:` tag; a later phase of AQ_ITEM_PLAN (add --plan) is the same work
 #   row   <board>:<row id>      the row it works (`row:`) or takes (`takes:`)
 #   pr    <owner>/<repo>#<N>    a PR in its `pr:` or `open_pr:`; a `validate` item reviews its author's PR and owns none
-#   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file); with a phase, the item
+#   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
+#                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
 # Exits LOCK_BUSY's rc, else 1, with nothing printed, when the queue could not be read: a reader that fails reads no owners.
 live_owner() {

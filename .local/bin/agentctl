@@ -1066,6 +1066,8 @@ _leases_held() {
 #   - on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK starts in a row skipped
 #     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
 #     no other trace
+# Each line but an invalid conf, STALLED or FAILED and the skip streak waits for LIVENESS_FAULT_STREAK
+# passes in a row on the same runner and fault (_fault, skips.sh); a pass without it clears the count.
 # A start a runners hold or its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while
 # it is held and for LIVENESS_HELD_SKIP_S after the skipped fire; past that the missed run is a fault.
 # A hold left on is the hold-age watch's page (agent-hold aged), not liveness's.
@@ -1077,7 +1079,7 @@ cmd_liveness() {
     local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
     local running skipped stopped=0 seed lease
     now=$(date +%s)
-    local hrc=0
+    local hrc=0 FAULT_KEY FAULT_N FAULT_T
     runners_held >/dev/null 2>&1 || hrc=$?
     case $hrc in
         0) stopped=1 ;;
@@ -1089,6 +1091,7 @@ cmd_liveness() {
     local -A held=([fleet]=1 [tools]=1)
     _leases_held || rc=1
     for n in $(list_agent_names); do
+        _fault_load "$n"
         # Read raw first: a switched-off conf is out of scope even when it would not load.
         [ "$(settings_runner_enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
         if ! conf=$(load_agent "$n" 2>&1); then
@@ -1110,7 +1113,7 @@ cmd_liveness() {
         fired=""; seed=""; timer="agentctl-$n.timer"
         if [ -n "$sched" ]; then
             if [ "$(systemd_show "$timer" ActiveState)" != active ]; then
-                printf '%s: timer not armed, it never fires (agentctl reload)\n' "$n"; rc=1; continue
+                _fault "$n" timer-not-armed "$now" '%s: timer not armed, it never fires (agentctl reload)' "$n" && rc=1; continue
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
@@ -1119,7 +1122,7 @@ cmd_liveness() {
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
         if [ "$kind" = persistent ] && [ "$auto" = yes ] && [ "$running" = 0 ]; then
-            printf '%s: persistent runner not running (agentctl start %s)\n' "$n" "$n"; rc=1; continue
+            _fault "$n" not-running "$now" '%s: persistent runner not running (agentctl start %s)' "$n" "$n" && rc=1; continue
         fi
         if [ ! -r "$f" ]; then
             [ "$running" = 1 ] || [ "$skipped" = 1 ] && continue
@@ -1130,7 +1133,7 @@ cmd_liveness() {
                && ! unit_epoch "agentctl@$n.service" InactiveExitTimestamp >/dev/null; then
                 continue
             fi
-            printf '%s: never reported an outcome\n' "$n"; rc=1; continue
+            _fault "$n" never-reported "$now" '%s: never reported an outcome' "$n" && rc=1; continue
         fi
         reported=$((reported + 1))
         case "$(cat "$f")" in
@@ -1138,7 +1141,7 @@ cmd_liveness() {
             STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
-            PENDING) [ "$running" = 1 ] || { printf '%s: PENDING but not running\n' "$n"; rc=1; }; continue ;;
+            PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;
         esac
         # Every start rewrites last-outcome (PENDING in ExecStartPost, the verdict at the
         # end), so an outcome older than the last fire means that fire never became a run.
@@ -1146,9 +1149,8 @@ cmd_liveness() {
         if [ -n "$fired" ] && [ "$running" = 0 ] && [ "$skipped" = 0 ]; then
             ran=$(stat -c %Y "$f")
             if [ $((fired - ran)) -gt 60 ]; then
-                printf '%s: timer fired %s but no run since (last run %s ago, result=%s)\n' \
-                    "$n" "$(date -d "@$fired" '+%a %H:%M')" "$(fmt_dur $((now - ran)))" "$(unit_result "$n")"
-                rc=1
+                _fault "$n" no-run "$now" '%s: timer fired %s but no run since (last run %s ago, result=%s)' \
+                    "$n" "$(date -d "@$fired" '+%a %H:%M')" "$(fmt_dur $((now - ran)))" "$(unit_result "$n")" && rc=1
             fi
         fi
     done

@@ -269,7 +269,7 @@ test("an open session's action buttons are one fold, and a confirm or a result s
   ctx.__rows = [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false, confirm: "once", on: "session", params: [target] },
     { name: "stop", label: "Stop session", describe: "end it", danger: true, confirm: "twice", on: "session", params: [target] }];
   try {
-    run(`AB.rows = __rows; st.accounts = []; st.sel = { target: "t1", account: "a", parked: true, actions: ["interrupt", "stop"] }; renderActs()`);
+    run(`AB.rows = __rows; AB.err = null; st.accounts = []; st.sel = { target: "t1", account: "a", parked: true, actions: ["interrupt", "stop"] }; renderActs()`);
     assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:t1"><button class="btn sm" data-abn="interrupt"[^>]*>Interrupt<\/button> <button class="btn sm danger" data-abn="stop"[^>]*>Stop session<\/button><\/span><\/div><\/details>$/, "the buttons are one fold");
     run(`abPress("session:t1", { abn: "interrupt" })`);
     assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
