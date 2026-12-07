@@ -22,6 +22,9 @@ const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}",
 // hub_core::home::Level::word by tone, in lower case: the word a health pill or chip says (Infra's overall pill,
 // its red CI chip, Alerts' health chips). Written by the same test as LINK_KINDS.
 const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };
+// hub_core::vocab::TILES in lower case: a KPI tile's label by key, which `.kb-tile .tl` uppercases
+// (ui.md rule 6); a page types none (text.test.mjs). Written by the same test as LINK_KINDS.
+const TILE_WORD = { "started": "started", "reaped": "reaped", "filled": "filled", "agree": "agree", "disagree": "disagree", "deferred": "deferred", "pending": "pending", "unscored": "unscored", "state": "state", "next": "next", "runs_14d": "runs 14d", "calls_24h": "calls 24h", "ci_runs": "ci runs", "failed_main": "failed on main", "failed_branch": "failed on branches", "cancelled": "cancelled", "local_gates": "local gates", "merged": "merged", "open": "open", "waiting": "waiting", "sessions": "sessions", "spend": "spend", "fleet_24h": "fleet 24h", "lazer_direct": "lazer direct", "tests": "tests", "all": "all", "stuck": "stuck" };
 // A record's address (rule 8), as Link::href draws it: `hrefTo("runner", name)`. No page spells a
 // `#tab/...` string for a record; tests/agent-web/links.test.mjs fails on one.
 const hrefTo = (kind, id) => {
