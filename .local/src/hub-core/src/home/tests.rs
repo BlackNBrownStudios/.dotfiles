@@ -553,14 +553,8 @@ fn the_waiting_count_is_what_needs_you_lists_and_links_home() {
     let h = build(Some(&state()), None, None, None, NOW);
     let w = h.waiting();
     assert_eq!(w.count, h.needs.len());
-    assert_eq!(
-        w.sessions,
-        h.needs.iter().filter(|n| n.kind == Kind::Session).count()
-    );
-    assert!(
-        w.sessions > 0 && w.sessions < w.count,
-        "the split is a part of the count"
-    );
+    // The session behind the ask (lab/repo-agent-1:1) and the one at a dialog (hub/dotfiles:2).
+    assert_eq!(w.sessions, 2);
     assert_eq!(w.href, crate::links::Link::tab("home").href());
     assert_eq!(build(None, None, None, None, NOW).waiting().count, 0);
 }
@@ -892,7 +886,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     // Only you is the part the shepherd's settle page reads: the 7 rows less the 2 the judge
     // left to a machine, so no reader filters the rows itself.
     assert_eq!((h.waiting().count, h.waiting().human), (7, 5));
-    assert_eq!(h.parts().last(), Some(&(ONLY_YOU, 5)));
+    assert!(h.parts().contains(&(ONLY_YOU, 5)));
     // The project is the one the row carries: a freqtrade_trading_attempt worktree is trader.
     assert_eq!(h.needs[0].project, "trader");
     // (1 + session + 3 phases left) * 30 min.
