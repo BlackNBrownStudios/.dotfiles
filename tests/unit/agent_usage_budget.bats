@@ -227,8 +227,14 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   assert_output FAILED
   run tail -1 "$o/activity.log"
   assert_output --partial "why: agent-usage budget: no ledger at $BUDGET_LEDGER"
+  echo 'x bogus 5' > "$BUDGET_LEDGER"   # a bad ledger line fails after the ledger is found
+  AGENTCTL_NAME=fleet-budget run "$AU" budget --write
+  assert_failure
+  run tail -1 "$o/activity.log"
+  assert_output --partial "outcome=FAILED why: agent-usage budget: $BUDGET_LEDGER:1: want"
   # negative control: a hand run (no AGENTCTL_NAME) records nothing
-  rm -r "$AGENTCTL_STATE_DIR"
+  unset AGENTCTL_NAME
+  rm -r "$AGENTCTL_STATE_DIR" "$BUDGET_LEDGER"
   run "$AU" budget --write
   assert_failure
   [ ! -e "$AGENTCTL_STATE_DIR" ]

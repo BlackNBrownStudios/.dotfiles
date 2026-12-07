@@ -30,7 +30,9 @@ list-price work (the snapshots' fleet_cost.by_session: account, project, origin 
 with no project, or an account with no work, goes to `unattributed`. by_project and by_lane each sum to
 total.spent exactly. `--write` keeps the budget as $BUDGET_JSON, default budget.json in the synced agent store
 `budget`: the fleet-budget runner runs it on the tools lease holder, the one machine with the aws and doctl
-logins, and every machine reads the same file (the watch, the Costs tab on the fleet holder). `check` reads it and exits 1
+logins, and every machine reads the same file (the watch, the Costs tab on the fleet holder). Under agentctl
+($AGENTCTL_NAME set) --write declares the pass WORKED, naming the bills not counted, or FAILED with its reason; a
+hand run declares nothing. Unread bills stay WORKED: `check`'s day-unread need is their verdict. `check` reads it and exits 1
 (the fleet-budget-pace watch) on a file older than 2h, or on any of these, which --json also writes as `needs` for the Costs tab: a capped metered line or product over pace (spend over cap * elapsed share + $15,
 or over 90% of the cap), a metered line whose month projection (AWS's own forecast on aws) passes its cap, or a line unread for 24h (unread_since is carried over from the previous
 file, the only record of how long a reader has failed). Fixed fees are never a trigger: they are spent whole.
@@ -483,7 +485,12 @@ def declare(word, words):
     proof_runner_outcome, which does nothing outside agentctl: a pass that declares none is STALLED."""
     if ENV.get("AGENTCTL_NAME"):
         lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "agent-proof.sh")
-        subprocess.run(["bash", "-c", '. "$1" && proof_runner_outcome "$2" "$3"', "-", lib, word, words], check=False)
+        words = " ".join(str(words).split())[:300]   # one line for activity.log and the liveness page
+        try:
+            subprocess.run(["bash", "-c", '. "$1" && proof_runner_outcome "$2" "$3"', "-", lib, word, words],
+                           check=False, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:   # never hide the pass's own error or exit
+            print(f"agent-usage budget: could not declare {word}: {e}", file=sys.stderr)
 
 
 def main():
@@ -507,9 +514,13 @@ def main():
         d = budget(now)
         if a.write:
             write(d)
-    except BaseException as e:  # a bad ledger line exits through sys.exit too
+    except SystemExit as e:  # a missing ledger or a bad ledger line
+        if a.write and e.code not in (0, None):
+            declare("FAILED", e.code)
+        raise
+    except Exception as e:
         if a.write:
-            declare("FAILED", e.code if isinstance(e, SystemExit) and isinstance(e.code, str) else repr(e))
+            declare("FAILED", f"{type(e).__name__}: {e}")
         raise
     if a.write:
         declare("WORKED", f"{len(d['needs'])} needs" + (f", not counted: {', '.join(d['partial'])}" if d["partial"] else ""))
