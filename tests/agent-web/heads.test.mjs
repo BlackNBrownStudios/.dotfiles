@@ -59,22 +59,50 @@ test("every tab draws a pageHead", () => {
 
 // ui.md rule 7: a create or edit form opens from the page head's action in web-kit's dialog,
 // never drawn inline above a view's tiles. A primary button is that one action, so it is drawn
-// only by pageHead's action (or the dialog's submit, which the kit draws). The few drawn in place
-// are named here with why; `qadd` was the inline composer's class, gone with epic ar-6924.
-// Each allowed one by its file and the line that draws it, so a second primary button in the
-// same file is still refused.
-const PRIMARY_IN_PLACE = {
-  "settings.js": [/data-set=/, "a setting's Set, edited on its own row (ui.md rule 7 covers create forms)"],
-};
+// only by pageHead's action (or the dialog's submit, which the kit draws). A primary is any
+// button class with the word in it, `btn sm primary` and a class built at run time included,
+// which is how the inline board forms passed a `btn primary` match (finding 23). The few drawn
+// in place are named here by the attribute or class of the control that draws them, with why,
+// so an inline form's button, which carries none of them, is still refused. `qadd` was the
+// inline composer's class, gone with epic ar-6924.
+const PRIMARY = /class="(?=[^"]*\bbtn\b)[^>]*?\bprimary\b/;
+const PRIMARY_IN_PLACE = [
+  [/\bdata-set=/, "a setting's Set, edited on its own row (rule 7: a form field sent by its own Set)"],
+  [/class="capask"|\bdata-nyes\b/, "the second click a dangerous action asks (rule 7), the one action of its prompt"],
+  [/class="toast"/, "a toast's Undo, the one action of the toast"],
+  [/\bdata-accept=/, "a proposal row's Accept beside its Reject: the row's yes, not a form"],
+  [/\bdata-open=/, "an active queue item's Open session, its one way to the session"],
+  [/\bdata-f="(?:save|over)"/, "the Focus note's own editor, which is the page in edit mode, not a record form"],
+];
 
-test("no tab draws a create form inline, and only the kit draws a page head or a dialog", () => {
+/** The sweep's complaints for `files` ({name: source}): an inline form, a primary button outside the page head, a hand-built head or dialog. */
+export const inlineForms = (files) => {
   const bad = [];
-  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
-    readFileSync(new URL(f, dir), "utf8").split("\n").forEach((l, i) => {
+  for (const [f, src] of Object.entries(files)) {
+    src.split("\n").forEach((l, i) => {
       if (/\bqadd\b/.test(l)) bad.push(`${f}:${i + 1} inline form`);
-      if (/class="btn primary/.test(l) && !/pageHead\(/.test(l) && !(PRIMARY_IN_PLACE[f] && PRIMARY_IN_PLACE[f][0].test(l))) bad.push(`${f}:${i + 1} primary action outside the page head`);
+      if (PRIMARY.test(l) && !/pageHead\(/.test(l) && !PRIMARY_IN_PLACE.some(([re]) => re.test(l))) bad.push(`${f}:${i + 1} primary action outside the page head`);
       if (/class="kb-phead|<dialog\b/.test(l)) bad.push(`${f}:${i + 1} hand-built head or dialog`);
     });
   }
-  assert.deepEqual(bad, [], "open the form from pageHead's action in kbUi.dialog (ui.md rule 7)");
+  return bad;
+};
+
+test("no tab draws a create form inline, and only the kit draws a page head or a dialog", () => {
+  const files = Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => [f, readFileSync(new URL(f, dir), "utf8")]));
+  assert.deepEqual(inlineForms(files), [], "open the form from pageHead's action in kbUi.dialog (ui.md rule 7)");
+  const lines = Object.values(files).flatMap((src) => src.split("\n")).filter((l) => PRIMARY.test(l));
+  const stale = PRIMARY_IN_PLACE.filter(([re]) => !lines.some((l) => re.test(l))).map(([, why]) => why);
+  assert.deepEqual(stale, [], "an allowed in-place primary no line draws any more: drop its entry");
+});
+
+test("negative control: a small or dynamic primary button in an inline form is refused", () => {
+  const bad = inlineForms({
+    "x.js": [
+      '`<div class="bform"><input name="title"><button class="btn sm primary" data-b="add">Add</button></div>`',
+      '`<button class="btn sm${busy ? "" : " primary"}" data-b="save">Save</button>`',
+      '`<button class="primary btn" data-b="go">Go</button>`',
+    ].join("\n"),
+  });
+  assert.deepEqual(bad, ["x.js:1 primary action outside the page head", "x.js:2 primary action outside the page head", "x.js:3 primary action outside the page head"]);
 });

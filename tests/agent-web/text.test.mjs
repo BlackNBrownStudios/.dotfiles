@@ -139,6 +139,44 @@ test("negative control: an uppercase tile label, an uppercased word and a typed 
   assert.equal(bad.length, 3, bad.join("\n"));
 });
 
+// ui.md rules 6, 15 and 16: a KPI tile's label is a header word, so it is hub_core's (`vocab::TILES`,
+// mirrored into ui.js in lower case as TILE_WORD, or a label the server sends with the figure),
+// never a word a script types as tile()'s first argument.
+export const typedTiles = (files) => {
+  const bad = [];
+  for (const [name, src] of Object.entries(files)) {
+    for (const m of src.matchAll(/\btile\(\s*(["'`])([^"'`]*)\1?/g)) bad.push(`${name}: tile label "${m[2]}" typed`);
+  }
+  return bad;
+};
+
+test("static/*.js types no KPI tile label: TILE_WORD or the server's label does (rules 6, 15, 16)", () => {
+  assert.deepEqual(typedTiles(files()), []);
+});
+
+test("negative control: a typed tile label, a template one and an empty one are refused", () => {
+  const bad = typedTiles({ "x.js": 'tile("fleet 24h", 1); tile(`spend ${w}`, 2); tile("", 3); tile(TILE_WORD.spend, 4); tile(esc(k.name), 5);' });
+  assert.equal(bad.length, 3, bad.join("\n"));
+});
+
+// The same rules for the sprint tables' column headers: sprints.js draws the heads hub_core's
+// tasks::SPRINT_HEADS, sprint_page and project_sprints declare and /api/sprints serves, and
+// types none: no literal word inside a <th> or a data-label, and no [word, class] label map.
+// The other tabs' *_COLS label maps wait on hub_core::table's Column carrying its label.
+export const typedHeads = (src) => {
+  const shapes = [/<th\b[^>]*>[a-z]/g, /data-label="[a-z]/g, /\[\s*"[a-z][^"]*",\s*"[a-z]*"\s*(?:,\s*(?:true|false)\s*)?\]/g];
+  return shapes.flatMap((re) => [...src.matchAll(re)].map((m) => m[0]));
+};
+
+test("sprints.js types no column header: the served heads do (rules 6, 15, 16)", () => {
+  assert.deepEqual(typedHeads(files()["sprints.js"]), []);
+});
+
+test("negative control: a typed th, data-label and label map are refused, a served head is not", () => {
+  const src = '`<th data-role="lead">project</th>`; `<th data-label="area">`; const C = { id: ["id", "", false] }; const P = [["version", "lead"]]; `<th data-label="${esc(h)}">${esc(h)}</th>`';
+  assert.equal(typedHeads(src).length, 4, typedHeads(src).join("\n"));
+});
+
 // One reader of the action table (dashboards rule 8): actbar.js's abLoad reads GET /api/action and
 // every page asks it (abLoad, abRow), so no second copy of the rows can disagree with the bar's.
 const actionReaders = (all) => Object.entries(all).filter(([, src]) => /\bapi\(\s*["'`]\/api\/action["'`]\s*\)/.test(src)).map(([n]) => n);

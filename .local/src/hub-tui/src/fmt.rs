@@ -142,6 +142,44 @@ mod tests {
         assert_eq!(w, "RED");
         assert_eq!(s.bg, None);
         assert!(s.add_modifier.contains(Modifier::BOLD));
-        assert_eq!(p.status(None).1, "NODATA");
+    }
+
+    #[test]
+    fn a_status_chip_says_hub_cores_word_for_its_level() {
+        // One word per level on both surfaces: agent-web mirrors the same `home::Level::word`.
+        let p = Palette::default();
+        for v in [Some(0.0), Some(1.0), Some(2.0), None] {
+            assert_eq!(p.status(v).1, hub_core::home::Level::of(v).word(), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn no_tab_types_a_health_word() {
+        // The words a health chip or head pill says are hub_core's (`home::Level::word`,
+        // `alerts::head_word`); a tab that types its own copy drifts from the web's.
+        let words = ["\"WARN\"", "\"RED\"", "\"NODATA\"", "\"NO DATA\"", "\"NONE FIRING\""];
+        let mut bad = vec![];
+        let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if !name.ends_with(".rs") || name == "tests.rs" {
+                    continue;
+                }
+                let src = std::fs::read_to_string(&path).unwrap();
+                let live = src.split("#[cfg(test)]").next().unwrap_or("");
+                for (i, l) in live.lines().enumerate() {
+                    if words.iter().any(|w| l.contains(w)) {
+                        bad.push(format!("{}:{}", path.display(), i + 1));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "typed health words: {bad:#?}");
     }
 }

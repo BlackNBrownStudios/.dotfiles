@@ -211,6 +211,10 @@ mod tests {
         let none = shown(&Feed::default(), None, at(2));
         assert_eq!(none["rows"], json!([]), "no window, no row");
         assert_eq!(none["heads"]["finish"], "FINISH (7d rate)");
+        // Every sprint table's header words ride the read, so sprints.js types none (ui.md rule 15).
+        assert_eq!(none["past_heads"]["interrupted"], "INTERRUPTED");
+        assert_eq!(none["last_heads"]["line"], "SCORE");
+        assert_eq!(none["group_head"], "AREA");
         let all = shown(&windowed(), None, at(2));
         let row = &all["rows"][0];
         assert_eq!(
@@ -276,6 +280,8 @@ mod tests {
         );
         assert_eq!(out["table"]["total"], 2);
         assert_eq!(out["area_heads"]["pending"], "OPEN");
+        assert_eq!(out["heads"]["group"], "AREA", "the rows' heads are hub_core's");
+        assert_eq!(out["heads"]["interrupt"], "INTERRUPT");
         assert!(out["page"].get("rows").is_none() || out["page"]["rows"] == json!([]));
     }
 }
