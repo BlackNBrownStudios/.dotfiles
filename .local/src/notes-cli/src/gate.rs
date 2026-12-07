@@ -352,13 +352,17 @@ fn local_day(e: &Event) -> Option<chrono::NaiveDate> {
 /// Every host's ledger events whose local day is in `from..=to`. A file is named by its writer's
 /// local day, so a day either side is read too and each event is kept by its own stamp.
 fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) -> Vec<Event> {
-    ledger_events_but(p, from, to, None)
+    ledger_lines_but(p, from, to, None)
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect()
 }
 
-/// The other hosts' ledger events whose local day is in `from..=to`: the rows the gate admitted on
-/// another machine, which this machine's chain event log never holds (it is per machine). `notes
+/// The other hosts' ledger events whose local day is in `from..=to`: the agent rows another machine
+/// added or filed, which this machine's chain event log never holds (it is per machine). `notes
 /// log` adds them, so the intake record (Flow's intake hours, Log's Intake) counts the fleet's
-/// admissions as the cap does; this host's own are in its log already.
+/// rows as the cap does; this host's own are in its log already. Another host's `capped` refusals
+/// are not in the ledger, so they stay per machine.
 ///
 /// Each comes with its ledger line, so the caller can drop one this record already holds: a
 /// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
@@ -371,18 +375,6 @@ pub(crate) fn ledger_elsewhere(
     // A host with no name writes no ledger, so every dir is another host's.
     let mine = ledger_dir(p);
     ledger_lines_but(p, from, to, mine.as_deref())
-}
-
-fn ledger_events_but(
-    p: &Profile,
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
-    skip: Option<&std::path::Path>,
-) -> Vec<Event> {
-    ledger_lines_but(p, from, to, skip)
-        .into_iter()
-        .map(|(_, e)| e)
-        .collect()
 }
 
 fn ledger_lines_but(

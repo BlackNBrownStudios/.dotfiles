@@ -551,7 +551,7 @@ pub fn log_line(e: &Event) -> String {
 }
 
 /// The events `notes log` prints: this machine's record of `day` or the last `days`, plus the
-/// rows other hosts' gates admitted then ([`crate::gate::ledger_elsewhere`]), oldest first.
+/// agent rows other hosts added or filed then ([`crate::gate::ledger_elsewhere`]), oldest first.
 pub(crate) fn log_events(
     p: &Profile,
     day: Option<&str>,
@@ -577,21 +577,29 @@ pub(crate) fn log_events(
         if !more.is_empty() {
             // `import` copies a worker's record into this one word for word, and its ledger line
             // is that same line, so a row import already delivered is held and not added again.
+            // Only the span's lines are hashed: the record keeps a week.
+            let (lo, hi) = (from.to_string(), to.to_string());
             let text = fs::read_to_string(path(p)).unwrap_or_default();
-            let held: std::collections::HashSet<&str> = text.lines().collect();
+            let held: std::collections::HashSet<&str> = text
+                .lines()
+                .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
+                .collect();
+            let before = events.len();
             events.extend(
                 more.into_iter()
                     .filter(|(l, _)| !held.contains(l.as_str()))
                     .map(|(_, e)| e),
             );
-            by_time(&mut events);
+            if events.len() > before {
+                by_time(&mut events);
+            }
         }
     }
     (events, rejects)
 }
 
-/// Every intake record of `day` the fleet holds: this machine's, plus the rows other hosts' gates
-/// admitted ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
+/// Every intake record of `day` the fleet holds: this machine's, plus the agent rows other hosts
+/// added or filed ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
 pub fn fleet_day(p: &Profile, day: &str) -> Vec<Event> {
     log_events(p, Some(day), None).0
 }
