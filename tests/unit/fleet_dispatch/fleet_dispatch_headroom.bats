@@ -133,6 +133,32 @@ load 'main'
   assert_not_called 'wt new'
 }
 
+@test "a holder cap holds this machine's own run units under the pace target; a host it does not name keeps the target, and a malformed cap exits 78 (ar-7433)" {
+  two_items
+  started_item run-one lab:lab-run-1 run
+  printf 'lab-run-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  export FLEET_HOST=holder-a DISPATCH_TARGET_AWAY=6 DISPATCH_HOLDER_MAX_LIVE="other-b:1 holder-a:2"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  assert_equal "$(jq -r '[.max_live, .units_max, .live_runs, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t2\t1\t1\t1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  assert_output --partial "run units: 1/2 used (this machine's holder cap, DISPATCH_HOLDER_MAX_LIVE), 1 free"
+  # Negative control: a host the cap does not name keeps the whole target.
+  FLEET_HOST=third-c run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.units_max, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t5\t2'
+  # A cap above the target is the target.
+  DISPATCH_HOLDER_MAX_LIVE="holder-a:40" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r .units_max <<<"$output")" 6
+  # At the cap the held reason names the run units, not the pace target.
+  DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used\tslots'
+  for bad in holder-a "holder-a:two" "holder-a:1 holder-a:2"; do
+    DISPATCH_HOLDER_MAX_LIVE=$bad run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+    assert_failure 78
+    assert_output --partial 'DISPATCH_HOLDER_MAX_LIVE'
+  done
+}
+
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
   two_items
   export DISPATCH_START_LOAD=1

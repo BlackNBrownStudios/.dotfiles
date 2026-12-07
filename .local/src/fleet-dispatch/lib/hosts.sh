@@ -482,8 +482,8 @@ lease_tenure() {
 
 # holder_row <fails> -> the one `hosts --json`-shaped row for this machine while it holds the fleet lease: it is
 # in the roster but no worker (fleet_peer_rows leaves it out), so without this row its bar line had no cap, free
-# slots or note (ar-7611). Its size and free slots are the pass's headroom (max_live, slots_free, as fleet-assess
-# run_units reads the holder's size), why is the gate that held the pass (headroom `held`), boot this machine's
+# slots or note (ar-7611). Its size and free slots are the pass's headroom (units_max, the holder cap or else the
+# pace target, and slots_free, as fleet-assess run_units reads the holder's size), why is the gate that held the pass (headroom `held`), boot this machine's
 # btime; each null or empty when unread. Nothing on a machine that does not hold the lease.
 holder_row() {
   local hr boot
@@ -492,7 +492,7 @@ holder_row() {
   boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
   jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
     def num: if type == "number" then . else null end;
-    {name: $name, holder: true, max_live: ($hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
+    {name: $name, holder: true, max_live: ($hr.units_max? // $hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
      why: ($hr.held? // "" | tostring), boot: ($b | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
 }
 
@@ -516,10 +516,13 @@ hosts_write() {
 # cmd_hosts [--json] -- who holds the fleet lease (fleet-lease status), then each worker in the
 # roster, as a pass would read it now.
 cmd_hosts() {
-  local rows queue
+  local rows queue cap
   fleet_roster_fetch
   fleet_hosts >/dev/null
   [ "${1:-}" = --json ] || fleet-lease status 2>&1
+  cap=$(holder_cap)
+  [ "${1:-}" = --json ] || [ -z "$cap" ] || ! fleet-lease held >/dev/null 2>&1 ||
+    say "$FLEET_HOST holds the lease and runs at most $cap run units of its own (DISPATCH_HOLDER_MAX_LIVE); the rest place on the workers"
   probe_hosts "$(live_runs)"
   queue=$(agent-queue list --json --state active 2>/dev/null)
   rows=$(host_rows "$queue")

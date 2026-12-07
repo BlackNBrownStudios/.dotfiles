@@ -277,14 +277,14 @@ pick_holds() {
 # 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
 # project while the other 40 waited on account pace, which the message never named.
 pick_item() {
-  local items="$1" it why need free host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
+  local items="$1" it why need free units_max host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
   local shold=0 sfirst='' shost='' swhy='' cwhy mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' sfull slhit=0 cause kind causes=''
   share_state; sprint_rows_ready; sfull=$(sprint_slots_full)   # in this shell: one share count and the sprints a process, their live slots a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
   PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED='' PICK_NOTE=''
-  free=${UNITS_FREE:-$TARGET}
+  units_max=$(holder_units) free=${UNITS_FREE:-$units_max}
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
@@ -312,16 +312,16 @@ pick_item() {
       why="the $free free run units wait for $(runs_now_label "$PICK_RESERVED") $reserved"
     elif [ -n "$kept" ] && [ -z "$why" ] && [ -z "$host" ] && ! runs_now "$it" && ! short_item "$it"; then
       why="the $free free run units wait for $kept, its class under min_live"
-    elif [ -z "$reserved" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && runs_now "$it"; then
+    elif [ -z "$reserved" ] && [ "$uwait" = 1 ] && [ "$need" -le "$units_max" ] && runs_now "$it"; then
       reserved=$(jq -r .slug <<<"$it") PICK_RESERVED=$it
-    elif [ -z "$kept" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && short_item "$it" && [ -z "$(share_why "$it")" ]; then
+    elif [ -z "$kept" ] && [ "$uwait" = 1 ] && [ "$need" -le "$units_max" ] && short_item "$it" && [ -z "$(share_why "$it")" ]; then
       kept=$(jq -r .slug <<<"$it")
     fi
     # The first item the share does not hold that waits only on run units it could fit: the share's
     # let-go leaves those units to it. Without this a light capped item took the one free unit each pass
     # while heavy Unity items waited for two: 86 of 124 fleet Claude starts in 24h to 2026-11-23 went
     # out on the let-go, all 77 local ones with other projects' heavy items queued (ar-4499).
-    if [ "${SHARE_LET_GO:-0}" = 1 ] && [ -z "$uheld" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && [ -z "$(share_why "$it")" ]; then
+    if [ "${SHARE_LET_GO:-0}" = 1 ] && [ -z "$uheld" ] && [ "$uwait" = 1 ] && [ "$need" -le "$units_max" ] && [ -z "$(share_why "$it")" ]; then
       uheld=$(jq -r .slug <<<"$it") uneed=$need
     fi
     if [ -z "$why" ]; then
@@ -422,16 +422,16 @@ preempt_pick() {
   # open worker) it would interrupt a session for a start that cannot run here.
   [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
   PREEMPT_PARKED=1
-  UNITS_FREE=$(( TARGET - $(live_units) ))
+  UNITS_FREE=$(( $(holder_units) - $(live_units) ))
   pick_item "$PICK_RESERVED"
 }
 
-# preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now) TARGET run units
+# preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now) holder_units run units
 # can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
 # stopping there.
 preempt_items() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
-  next_items --points | jq -c --argjson max "$TARGET" \
+  next_items --points | jq -c --argjson max "$(holder_units)" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null
   return 0
@@ -474,7 +474,7 @@ unpark_preempted() {
       say "$held"; [ "$DRY" = 1 ] || logline "$held"
     fi
   fi
-  free=$(( TARGET - $(live_units) - keep ))
+  free=$(( $(holder_units) - $(live_units) - keep ))
   items=$(item_sessions)
   while IFS=$'\t' read -r _ f; do
     key=${f##*/}
