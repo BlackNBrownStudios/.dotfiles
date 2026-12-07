@@ -83,8 +83,10 @@ const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
   `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
-// lands (or when it fails) and fills its Project list once it does.
-const bProjKeys = () => (bst.feed ? bst.feed.projects.map(bProjKey) : []);
+// lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
+// never starts its rows past `chore(stage)` (stages.md).
+const bTakesWork = (p) => p.stage !== "draft";
+const bProjKeys = () => (bst.feed ? bst.feed.projects.filter(bTakesWork).map(bProjKey) : []);
 
 // The add dialog's fields: the row, then where it goes.
 function bFields() {
@@ -149,7 +151,7 @@ function bRow(r, i) {
         `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="${done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142"}">` +
         `<button class="btn sm primary" data-formgo="${i}">${done ? "Mark done" : "Drop"}</button>` + cancel;
     } else if (kind === "move") {
-      const names = [...new Set(bst.feed.projects.map((p) => p.project))].filter((p) => p !== r.project).sort();
+      const names = [...new Set(bst.feed.projects.filter(bTakesWork).map((p) => p.project))].filter((p) => p !== r.project).sort();
       acts = `<div class="opts">` +
         `<select data-movedest="${i}"><option value="">this project</option>${bOpt(names, vals.movedest ?? "")}</select>` +
         `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="version vX.Y.Z (optional with a project)">` +
@@ -263,11 +265,10 @@ function bBody() {
   const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
-    (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
-    (bst.feed.errors || []).map((e) => `<div class="panel down">no forecast or queue state: ${esc(e)}</div>`).join("") +
+    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${e}`)) +
     (rows.length
       ? bEpics() && bEpicGap(t)
-        ? `<div class="panel down">The board feed has no ${esc(bEpicGap(t))} column: restart agent-web to match this page.</div>`
+        ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })
         : tblPanel(bEpics() ? tblHead(bEpicTable(t), E_COLS) : tblHead(t, B_COLS), rows.map(bEpics() ? bEpicLine : bLine))
       : tblEmpty(t, "No rows."));
 }

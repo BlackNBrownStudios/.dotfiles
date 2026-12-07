@@ -942,7 +942,7 @@ test("Costs no longer holds the pace config table, the schedule or the form: tho
 
 test("an unreadable pace config says why in the allowance, and an old server's board draws none", () => {
   const h = show(board({ pace: { error: "settings: cannot read the settings registry", allowance: null } }));
-  assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="panel down">settings: cannot read the settings registry/);
+  assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="kb-card err">settings: cannot read the settings registry/);
   const old = show(board({ pace: undefined }));
   assert.doesNotMatch(old, /sec-allowance/);
   show(board());
