@@ -94,7 +94,6 @@ cmd_sample() {
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
-    budget_step
     [ "$rows_ok" = 1 ] || { report_outcome FAILED "the session rows are unreadable"; return 1; }
     report_outcome NOOP "no live session"
     return 0
@@ -114,15 +113,13 @@ cmd_sample() {
   findings_run "$t"
   epics_step "$t"
   fleet_cost_step
-  budget_step
   report_outcome WORKED "$n sessions, $e estimates, $s scores"
 }
 
 # state_file_step <file> <every min> <timeout s> <name> <cmd...>: run cmd at most every <every> minutes
 # and keep its JSON (it must have .total) as <file>. A failed run keeps the last file and waits the
 # same interval (touch), so a reader's outage (Prometheus, gh, a bill's API) costs one attempt per
-# interval; its as_of_epoch then reads stale on the Costs tab, in the KPI and in
-# `agent-usage budget check`.
+# interval; its as_of_epoch then reads stale on the Costs tab and in the KPI.
 state_file_step() {
   local file=$1 every=$2 limit=$3 name=$4
   shift 4
@@ -142,14 +139,6 @@ state_file_step() {
 fleet_cost_step() {
   # shellcheck disable=SC2086  # the command is words
   state_file_step "$BENCH_FLEET_COST_FILE" "$BENCH_FLEET_COST_EVERY_MIN" "$BENCH_FLEET_COST_TIMEOUT" fleet-cost $BENCH_FLEET_COST_CMD
-}
-
-# budget_step: this month's cash by bill. A bill its reader cannot read is an `unread` line in a fresh
-# file, never the last good figure; BUDGET_JSON points the command at this file, whose unread_since it
-# carries forward (the only record of how long a reader has failed).
-budget_step() {
-  # shellcheck disable=SC2086  # the command is words
-  BUDGET_JSON=$BENCH_BUDGET_FILE state_file_step "$BENCH_BUDGET_FILE" "$BENCH_BUDGET_EVERY_MIN" "$BENCH_BUDGET_TIMEOUT" budget $BENCH_BUDGET_CMD
 }
 
 # epics_step <now>: freeze the epic baselines and write the scores this sample owes. A failure is
