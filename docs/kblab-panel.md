@@ -25,11 +25,11 @@ A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprc
 `kblab-open.desktop` is a link handler that runs `kblab-app route <url>`. A link whose host is the front door's host, or a host under it, opens in the panel like Super+K does. Any other link opens in the `browser` command of `views.conf` (Firefox). It routes only while it is the default browser:
 
 ```sh
-xdg-settings set default-web-browser kblab-open.desktop   # on
-xdg-settings set default-web-browser firefox.desktop      # off
+for s in http https; do gio mime x-scheme-handler/$s kblab-open.desktop; done   # on
+for s in http https; do gio mime x-scheme-handler/$s firefox.desktop; done      # off
 ```
 
-That covers a link opened from a terminal, a note or any app that calls `xdg-open`. A link clicked inside Firefox stays in Firefox, and a link to another site clicked inside a panel window opens a normal window of the panel's Chromium profile.
+`gio mime` writes the default to `~/.config/mimeapps.list`; it is used because `xdg-settings` (xdg-utils) is not installed here. That covers a link any app hands to the default browser through GIO, the desktop portal or `xdg-open`. A link clicked inside Firefox stays in Firefox, and a link to another site clicked inside a panel window opens a normal window of the panel's Chromium profile.
 
 ## Troubleshooting
 
@@ -40,5 +40,5 @@ That covers a link opened from a terminal, a note or any app that calls `xdg-ope
 | A note says `<section> is not served yet` | The section's host is not in `gen-ha-launcher.py --list-sites`. It goes live when home-config serves it. |
 | A site opens a second window | The site was opened at another address (another path, or a hop through its site switcher), so its app id differs. Close the extra window. |
 | A site's window opens outside the panel | Check its app id with `hyprctl clients -j`. It has to end in `-kblab`. |
-| A kblab link opens in Firefox | `xdg-settings get default-web-browser` does not print `kblab-open.desktop`. Set it as in Links from anywhere. |
+| A kblab link opens in Firefox | `gio mime x-scheme-handler/https` does not name `kblab-open.desktop` as the default. Set it as in Links from anywhere. |
 | A deep link opens a new panel window each time | Its path gives it its own app id (see the row on second windows). |
