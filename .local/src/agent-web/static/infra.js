@@ -241,7 +241,7 @@ const spaceCell = (k) => (h) => {
 const SPACE_CELLS = {
   // The machine, and under it its busiest named class (`top`): a phone's biggest class.
   machine: (h, l) => td("", rec2(tblLink(l.machine, h.host), h.host, esc(h.cells.top), h.cells.top)),
-  ...Object.fromEntries(["cores", "free", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk", "runaway"].map((k) => [k, spaceCell(k)])),
+  ...Object.fromEntries(["cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"].map((k) => [k, spaceCell(k)])),
 };
 const INFRA_T = {
   space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores."),

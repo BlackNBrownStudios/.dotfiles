@@ -427,8 +427,8 @@ fn num(v: Option<f64>) -> Cell {
 }
 
 /// One row per machine that reports its cores (`hub_core::workload::HostSpace`): its cores, what
-/// is free, a column per owner class headed by `Space::labels` (a slot no class fills is not
-/// drawn), free memory and disk of the total and a runaway owner, amber where hub-core marks it.
+/// is free, a runaway owner (amber where hub-core marks it), a column per owner class headed by
+/// `Space::labels` (a slot no class fills is not drawn), then free memory and disk of the total.
 /// Narrowing keeps the machine, what is free, a runaway, memory and other longest, then the
 /// busiest classes: other is ahead of every class because it is the cores no owner claims and the
 /// only trace of the classes folded past the cap.
@@ -477,7 +477,7 @@ fn space(d: &Draw, sp: &workload::Space) -> Vec<Line<'static>> {
         Table {
             header,
             keep,
-            right: (1..at("runaway")).collect(),
+            right: (1..cols.len()).filter(|i| *i != at("runaway")).collect(),
             cap: vec![(at("machine"), 20), (at("runaway"), 22)],
             ..Default::default()
         },
