@@ -516,7 +516,9 @@ sessions_figures() {
   run grep -c '^agents/testhost/runner/alpha'$'\t' "$PUBLOG"
   assert_output 0
   [ ! -e "$NOTES_FIXTURE/phone.runs" ]
-  # Negative control: the whole run does read the summaries and delete the runner whose conf went.
+  # Negative control: the whole run does read the summaries and delete the runner whose conf went. The first
+  # run's failed hub phone counts as a read inside READER_TTL (ar-7869), so it is dated past that.
+  age_reads overview "2 minutes ago"
   run "$PUB" --quiet
   assert_success
   [ -e "$NOTES_FIXTURE/phone.runs" ]
@@ -745,6 +747,7 @@ sessions_figures() {
   assert_success
   [ -z "$(payload agents/testhost/summary/cards)" ]
   cards_stub '{"state": "ok", "rows": []}'
+  age_reads cards "2 minutes ago"   # past READER_TTL, so this run reads the new document
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/cards)" ]
@@ -756,6 +759,7 @@ sessions_figures() {
   assert_success
   [ -z "$(payload agents/testhost/summary/overview)" ]
   overview_stub 'echo "{\"state\": \"ok\"}"'
+  age_reads overview "2 minutes ago"   # past READER_TTL, so this run reads the new document
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/overview)" ]
@@ -880,6 +884,7 @@ seed_bar() {
   assert_success
   [ -z "$(payload agents/testhost/summary/bar)" ]
   echo '{"as_of":1}' > "$NOTES_FIXTURE/bar.json"
+  age_reads bar "2 minutes ago"   # past READER_TTL, so this run reads the new document
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/bar)" ]

@@ -270,7 +270,7 @@ await_read() {
 # pass keeps the HA entity instead of deleting it; one that keeps hanging past that drops the topic. A
 # failed reader yields nothing. A dry run reads now and keeps nothing.
 slow_reader() {
-    local var="$1" topic="agents/$HOST_ID/$2" sent read lock fd lfd; shift 2
+    local var="$1" topic="agents/$HOST_ID/$2" sent read lock fd lfd started=false; shift 2
     if [ "$mode" = dry ]; then
         exec {fd}< <(out="$(timeout -k "$READER_GRACE" "$READER_TIMEOUT" "$@" 2>/dev/null)" && printf '%s' "$out")
         printf -v "$var" '%s' "$fd"
@@ -280,12 +280,14 @@ slow_reader() {
     if young "$read" "$READER_TTL"; then
         exec {fd}< "$read"
     else
+        # Read before the open below, which creates a first lock and would date a start that never ran.
+        young "$lock" "$READER_TTL" && started=true
         exec {lfd}>>"$lock"
         if ! flock -n "$lfd"; then
             exec {lfd}>&-
             if [ "$mode" = diff ]; then exec {fd}< <(last_read "$read" "$sent")
             else exec {fd}< <(await_read "$read" "$lock" "$sent"); fi
-        elif [ "$mode" = diff ] && young "$lock" "$READER_TTL"; then
+        elif [ "$mode" = diff ] && $started; then
             exec {lfd}>&-
             exec {fd}< <(last_read "$read" "$sent")
         else
