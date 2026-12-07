@@ -1,0 +1,75 @@
+#!/usr/bin/env bats
+# fleet-dispatch `skipped` events: each row or queue item that waits on a gate is one event on the chain log, its why
+# "gate=<id>[ judge_call=<hex>]" with <id> from the closed list (.config/fleet-dispatch/gates.tsv), written when the
+# gate changes and not on every pass (plan i-want-the-cleaneast-flickering-wave P2).
+# One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
+# shard-seconds: 12 (estimated: three tests, two run passes each; tests/shard.sh reads it until main's table lists this file)
+
+load 'main'
+
+L=.local/src/fleet-dispatch/lib
+
+# skipped -- the skipped events this test wrote, one per line.
+skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null || true; }
+
+@test "every gate id a skipped event can name is in the closed list, and an id outside it writes no event" {
+  cd "$REPO_ROOT"
+  local ids id
+  ids=$( {
+    grep -oE 'kind=[a-z-]+(;|$)' "$L/queue.sh" | sed -E 's/kind=//; s/;$//'
+    grep -h 'item_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
+    grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
+    sed -n '/^gate_id() {/,/^}/p' "$L/pace.sh" | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
+    sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
+  } | sort -u)
+  # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.
+  for id in judge unlisted hold room units pass-cap usage; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
+  while read -r id; do
+    awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
+  done <<<"$ids"
+  run skip_event game "a row" --id gm-1 not-a-gate
+  assert_failure
+  assert_output --partial 'gate not-a-gate is not in'
+  [ -z "$(skipped)" ] || fail "an unknown gate wrote an event: $(skipped)"
+}
+
+@test "a queue item held pass after pass by the same gate writes one skipped event, and a new gate writes one more" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug mine --priority high "fix the game" >/dev/null
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-12-01T09:00:00Z by x: y"; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'held (agent-hold dispatch)'
+  run skipped
+  assert_output 'notes ingest record --stage dispatch --action skipped --from game --item mine --why gate=hold --by fleet-dispatch -- fix the game'
+  # The hold lifts and load holds it instead: one more event, for the machine gate.
+  stub agent-hold 'exit 0'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -n "$(qitem queued mine)" ] || fail "mine started; this step needs it held by load"
+  run skipped
+  assert_line --index 1 --partial '--item mine --why gate=machine --by fleet-dispatch'
+  [ "${#lines[@]}" -eq 2 ] || fail "expected two skipped events, got: $output"
+}
+
+@test "a gated row writes one skipped event across passes; a judge skip names its judge_call and never its reason" {
+  kpi_bar 99
+  export DISPATCH_OFF_PROJECTS=arc
+  project game beta "$SANDBOX/repos/game"
+  project arc beta "$SANDBOX/repos/arc"
+  row arc agent ar-1 "- [ ] fix(arc): the cabinet light $T <!-- id:ar-1 -->"
+  row game agent go-13 "- [ ] fix(game): a judge skip $T <!-- id:go-13 -->"
+  verdict game agent go-13 skip
+  jq -c '.rule = "prod-write" | .reason = "writes prod data" | .judge_call = "0123456789ab"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" \
+    && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run row_state_write
+  assert_success
+  run row_state_write
+  assert_success
+  run skipped
+  assert_line --partial '--from arc --id ar-1 --why gate=project-off --by fleet-dispatch -- fix(arc): the cabinet light'
+  assert_line --partial '--from game --id go-13 --why gate=judge judge_call=0123456789ab --by fleet-dispatch -- fix(game): a judge skip'
+  refute_output --partial 'writes prod data'
+  [ "${#lines[@]}" -eq 2 ] || fail "expected one event per row over two passes, got: $output"
+}

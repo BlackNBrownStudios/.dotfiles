@@ -101,6 +101,7 @@ setup() {
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")

@@ -216,6 +216,11 @@ function settingsLiveClick(b) {
     settingsRender();
     return;
   }
+  if (kind === "quarantine" && !liveReq("quarantine", arg).why) {
+    slive.msg.watch = "Say what the red waits on.";
+    settingsRender();
+    return;
+  }
   if (b.dataset.yes !== undefined || !LIVE_ASKS.has(kind)) { settingsLiveAct(kind, arg); return; }
   slive.ask = `${kind}:${arg}`;
   settingsRender();
