@@ -47,3 +47,13 @@ setup() {
   run cat "$LOG/routed"
   assert_output 'outbox: a new line to file'
 }
+
+@test "a pass for one project (--only) skips the outbox read and still reads that project's inbox" {
+  ONLY=scratch
+  project_inbox() { jq -cn '[{from: "scratch", raw: "- gun", text: "the gun sound is off", details: [], typed: false}]'; }
+  run pass
+  assert_success
+  refute_output --partial 'could not be read'
+  run cat "$LOG/routed"
+  assert_output 'scratch 1'
+}

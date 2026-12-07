@@ -266,7 +266,7 @@ pass() {
   done < <(maps_jq -j --arg re "$ID_LINE_RE" ".[] | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re)))
     | {from: \"outbox\", raw, text} | $fresh | (.text | capture(\$re).id), \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
   all='[]'
-  [ -z "$ONLY" ] && all="$(maps_jq -c --arg re "$ID_LINE_RE" '[.[]
+  [ -n "$ONLY" ] || all="$(maps_jq -c --arg re "$ID_LINE_RE" '[.[]
     | select(((.project | not) or (.raw as $r | $missed | index($r) != null)) and (.text | test($re) | not) and ($asked[.text] | not))
     | {from: "outbox", raw, text, details, typed: false, hint: (.project // ""), near: ($near[.text] // [] | unique)}]' <<<"$ob")" || { maps_failed "the outbox lines"; return 1; }
   while IFS= read -r p; do
