@@ -47,7 +47,7 @@ const COST_TABLES = {
 // prefix routes its events.
 const costBlock = (pre, id, t, hint, rows) => {
   const body = tblPaged(t, rows);
-  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body">${body}</div></div>`;
+  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${body}</div></div>`;
 };
 
 // Every source is a file written nightly or per call; only the token snapshots push (onEvent), so

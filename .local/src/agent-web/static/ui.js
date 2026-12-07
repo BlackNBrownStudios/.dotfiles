@@ -353,6 +353,12 @@ const selectIn = (el) => {
   const a = typeof document !== "undefined" && document.activeElement;
   return a && a.tagName === "SELECT" && !PAINT_PICKED.has(a) && el.contains(a) ? a : null;
 };
+// The panels a shared table scrolls its rows in on a desk (app.css .tbl-body), by their body's id, in
+// el or el itself: paint keeps each one's place across a repaint, as it keeps el's own.
+function tblPanels(el) {
+  const bodies = [...(el.matches?.(".tbl-body") ? [el] : []), ...(el.querySelectorAll?.(".tbl-body") || [])];
+  return bodies.map((b) => [b.id, b.firstElementChild]).filter(([id, p]) => id && p?.classList?.contains("kb-scroll"));
+}
 function paint(el, html, open) {
   // A paint with no map leaves its root unregistered, so folds another tab's html drew there never reach a stale map.
   if (open) PAINT_OPEN.set(el, open); else PAINT_OPEN.delete(el);
@@ -362,10 +368,12 @@ function paint(el, html, open) {
   const last = PAINT_LAST.get(el);
   // The first node guards a root another writer replaced since: only this paint's own result is skipped.
   if (last && last.html === html && last.first === el.firstChild) return;
-  const y = el.scrollTop;
+  const y = el.scrollTop, rows = tblPanels(el).map(([id, p]) => [id, p.scrollTop]);
   if (map) el.querySelectorAll("details[data-k]").forEach((d) => { map[d.dataset.k] = d.open; });
   el.innerHTML = html;
   el.scrollTop = y;
+  const now = new Map(tblPanels(el));
+  for (const [id, top] of rows) if (top && now.has(id)) now.get(id).scrollTop = top;
   PAINT_LAST.set(el, { html, first: el.firstChild });
   stripInView(el);
 }
