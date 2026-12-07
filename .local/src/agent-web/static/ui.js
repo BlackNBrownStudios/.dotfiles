@@ -135,29 +135,30 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // A failure, a refusal most often (a row that moved under kept data), puts every patch back, says
 // why, and marks the invalidates stale too, so the key is read as it really is. The same write
 // while one is in flight (a double click) sends nothing. Resolves the answer ({} when the server
-// sent none), or null: a prompt said no, the same write in flight, or a failure (said, unless o.throws).
+// sent none), or null: a prompt said no, the same write in flight, or a failure (said). With
+// o.throws, the same write in flight and a failure are thrown instead.
 const MUTATING = new Set();
 async function mutate(o) {
   const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
   const b = o.button || null, one = o.repeat ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
-  if ((one && MUTATING.has(one)) || (b && b.getAttribute && b.getAttribute("aria-busy") === "true")) return null;
+  if ((one && MUTATING.has(one)) || (b && b.getAttribute && b.getAttribute("aria-busy") === "true")) {
+    if (o.throws) throw new Error("The same write is still running; try again when it answers.");
+    return null;
+  }
   const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
   const body = o.action && (asks.length || o.ask === true) ? { ...o.params, confirm: true } : o.params;
   if (one) MUTATING.add(one);
   mutateBusy(b, true);
-  const undos = mutatePatch(o.patch);
+  const undos = [];
   try {
+    mutatePatch(o.patch, undos);
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
     if (r.status === 401) signedOut();
     if (o.base && (r.ok || r.status === 409)) return { stale: r.status === 409, doc: await r.json() };
     if (!r.ok) throw await refusal(path, r, "send to");
     const v = (await answerOf(r)) ?? {};
-    for (const [k, fn] of Object.entries(o.into || {})) {
-      const p = queryPeek(k);
-      const next = p && p.data !== undefined ? fn(JSON.parse(JSON.stringify(p.data)), v) : undefined;
-      if (next !== undefined) querySet(p.path, next);
-    }
+    mutateInto(o.into, v);
     return v;
   } catch (e) {
     for (const u of undos.reverse()) u();
@@ -172,13 +173,26 @@ async function mutate(o) {
 }
 // The patches, each with its undo: a kept key at the path it was read at (a key with nothing held
 // has nothing to patch), or the fn a tab off query.js patches its own state with.
-function mutatePatch(patch) {
-  if (!patch) return [];
-  if (typeof patch === "function") return [patch()].filter((u) => typeof u === "function");
-  return Object.entries(patch).flatMap(([k, fn]) => {
+// Each undo goes into `undos` as its patch lands, so a patch that throws still has the earlier ones
+// put back.
+function mutatePatch(patch, undos) {
+  if (!patch) return;
+  if (typeof patch === "function") { const u = patch(); if (typeof u === "function") undos.push(u); return; }
+  for (const [k, fn] of Object.entries(patch)) {
     const p = queryPeek(k);
-    return p && p.data !== undefined ? [queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; })] : [];
-  });
+    if (p && p.data !== undefined) undos.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
+  }
+}
+// The server's record into each kept key. The write is done by now: a fn that throws on an odd
+// answer is reported and the key left to its invalidate, never told as a failed write.
+function mutateInto(into, v) {
+  for (const [k, fn] of Object.entries(into || {})) {
+    try {
+      const p = queryPeek(k);
+      const next = p && p.data !== undefined ? fn(JSON.parse(JSON.stringify(p.data)), v) : undefined;
+      if (next !== undefined) querySet(p.path, next);
+    } catch (e) { (globalThis.reportError || console.error)(e); }
+  }
 }
 function mutateStale(inv) {
   const all = [].concat(inv || []);

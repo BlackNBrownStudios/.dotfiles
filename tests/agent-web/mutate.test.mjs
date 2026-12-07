@@ -170,3 +170,42 @@ test("throws hands the failure to the caller after the rollback; base answers a 
   await p.run("b.then((v) => { globalThis.bv = v; })");
   assert.deepEqual(p.val("bv"), { stale: true, doc: { note: { hash: "h2" } } });
 });
+
+test("a patch that throws frees the button and the write, and puts back the patches before it", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.hold("/api/projects", { n: 1 });
+  p.ctx.btn = el("button");
+  p.run(`globalThis.said = []; globalThis.a = mutate({ route: "/api/board", params: {}, button: btn, say: (m) => said.push(m),
+    patch: { "/api/board": (d) => { d.rows = []; return d; }, "/api/projects": () => { throw new Error("odd shape"); } } })`);
+  await p.settle();
+  assert.equal(await p.run("a"), null);
+  assert.equal(p.sent.length, 0, "nothing sent");
+  assert.equal(p.val(`queryPeek("/api/board").data.rows.length`), 2, "the first patch is put back");
+  assert.match(p.val("said")[0], /odd shape/);
+  assert.equal(p.run("btn.disabled"), false);
+  p.run(`mutate({ route: "/api/board", params: {} })`);
+  await p.settle();
+  assert.equal(p.sent.length, 1, "the same write goes again");
+});
+
+test("with throws, the same write in flight is thrown, never a null the caller reads into", async () => {
+  const p = page();
+  p.run(`mutate({ route: "/api/outbox", method: "PUT", params: { base: "h" }, base: true, throws: true });
+    globalThis.b = mutate({ route: "/api/outbox", method: "PUT", params: { base: "h" }, base: true, throws: true }).catch((e) => "thrown: " + e.message)`);
+  assert.match(await p.run("b"), /^thrown: The same write is still running/);
+  await p.settle();
+  assert.equal(p.sent.length, 1);
+});
+
+test("an into that throws on the answer is not told as a failed write", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.reportError = () => {}; globalThis.said = []; globalThis.a = mutate({ route: "/api/board", params: {}, say: (m) => said.push(m),
+    patch: ${patchA}, into: { "/api/board": () => { throw new Error("odd answer"); } } })`);
+  await p.settle();
+  await p.answer(200, { out: "ok" });
+  assert.deepEqual(await p.run("a"), { out: "ok" });
+  assert.equal(p.val("said").length, 0);
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "doing", "the patch stands");
+});

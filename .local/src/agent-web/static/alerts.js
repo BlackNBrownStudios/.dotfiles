@@ -285,6 +285,7 @@ function alertsSentinel() {
 // again. The page asked already (alActButton), so a row that asks posts its confirm.
 async function alActGo(name, target, button) {
   const key = alActKey(name, target), params = target ? { target } : {};
+  if (alAct.busy === key) return;
   if (name === "resolve") params.pr = alAct.pr.trim();
   alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
   alst.render();
