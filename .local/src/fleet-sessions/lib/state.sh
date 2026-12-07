@@ -686,7 +686,7 @@ json_rows() {
       labels: (if .[25] == "-" then [] else .[25] | split(",") end),
       activity: (if .[26] == "-" then null else .[26] end),
       age_min: (if (.[27] // "-") == "-" then null else .[27] | tonumber end),
-      asks: ((.[28] // "0") | tonumber),
+      asks: ((.[28] // "0") | tonumber), parked_asks: ((.[71] // "0") | tonumber? // 0),
       fact: .[29],
       blockers: (if (.[30] // "-") == "-" then [] else .[30] | split("; ") end),
       prs: ((.[31] // "[]") | fromjson),
@@ -738,9 +738,6 @@ json_rows() {
       model: (if (.[69] // "-") == "-" then null else .[69] end),
       # The harness agent-panel found running (claude, codex, opencode, agy); hub-core prefers the one of the queue item.
       harness: (if (.[70] // "-") == "-" then null else .[70] end),
-      # How many of its asks the human parked (agent-ask park): every one parked is NEEDS on a later step of the human,
-      # which the shepherd does not nudge and hub-core neither lists under Needs you nor flips live (ar-7872).
-      parked_asks: ((.[71] // "0") | tonumber? // 0),
       # A NIGHTLY row the shepherd leaves until then (epoch), in its column 43: the run ledger row of a rate limit, or the settle of a one-run red (main_rows, ar-7198).
       wait_until: (if .[0] != "NIGHTLY" or (.[43] // "-") == "-" then null else .[43] | tonumber end)} | '"$CLOSE_JQ"
 }
