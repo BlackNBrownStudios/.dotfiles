@@ -177,19 +177,20 @@ prs_stub() {
   assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
 }
 
-# adopt_closed <tags> <comment> -- pr_item's fix-crash as adopt-prs files it (from auto:adopt, its row game
-# gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> made a second before the close, an older and a
+# adopt_closed <tags> <comment> [from] -- pr_item's fix-crash as adopt-prs files it (from <from>, default auto:adopt,
+# its row game gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> made a second before the close, an older and a
 # later comment that each cite a decision; gh runs its real -q filter for the close read. Ask ywriLY is answered
-# close, ask keepIT answered keep, ask pendNG pending.
+# close, ask keepIT answered keep, ask pendNG pending, ask othrPR answered close about #99.
 adopt_closed() {
   pr_item CLOSED
   printf 'gm-7\t- [/] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
   f=$(qitem running fix-crash)
-  sed -i "s/^from: .*/from: auto:adopt\nrow: game:gm-7\ntags: $1/; /^lane: human/d; /^profile: /d" "$f"
+  sed -i "s/^from: .*/from: ${3:-auto:adopt}\nrow: game:gm-7\ntags: $1/; /^lane: human/d; /^profile: /d" "$f"
   sheet_asks
   printf 'id: ywriLY\nstatus: answered\nanswered_by: judge\nanswer: close\nquestion: close #12?\n' > "$HOME/.agent/asks/game/ywriLY.md"
   printf 'id: keepIT\nstatus: answered\nanswered_by: judge\nanswer: keep: it still lands\nquestion: close #12?\n' > "$HOME/.agent/asks/game/keepIT.md"
   printf 'id: pendNG\nstatus: pending\nquestion: close #12?\n' > "$HOME/.agent/asks/game/pendNG.md"
+  printf 'id: othrPR\nstatus: answered\nanswered_by: judge\nanswer: close\nquestion: close #99?\n' > "$HOME/.agent/asks/game/othrPR.md"
   jq -n --arg b "$2" '{state: "CLOSED", closedAt: "2026-11-28T14:25:05Z", comments: [
     {body: "an earlier note: superseded by #77", createdAt: "2026-11-25T18:40:34Z"},
     {body: $b, createdAt: "2026-11-28T14:25:04Z"},
@@ -297,9 +298,23 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
 }
 
 @test "reap: a work item's PR closed by decision is no adopt close: it fails and its row goes back to be judged" {
-  adopt_closed cleanup "Superseded by #3608. Decision: ask ywriLY."
+  adopt_closed cleanup "Superseded by #3608. Decision: ask ywriLY." board:game:gm-7
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
   refute_output --partial 'dropped'
   ! grep -q 'closedAt,comments' "$NOTES_FIXTURE/calls.log" || fail "a work item's close comment was read"
+}
+
+@test "reap: an ask answered close about another PR is no decision on this one" {
+  adopt_closed adopt "Closing on ask othrPR."
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'dropped'
+}
+
+@test "reap: an adopt item whose session rewrote its tags is still one by its from:, and the comment cannot end the row's id comment" {
+  adopt_closed needs:cluster "Superseded by #3608 --> see <!-- x"
+  run cmd_reap
+  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608 see x'
+  ! grep -q 'see <!--\|#3608 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "the comment reached the row raw: $(cat "$NOTES_FIXTURE/rows.game.agent")"
 }
