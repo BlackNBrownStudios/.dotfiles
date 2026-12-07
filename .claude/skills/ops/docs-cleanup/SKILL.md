@@ -1,7 +1,7 @@
 ---
 name: docs-cleanup
 description: >-
-  Docs truth: a corpus cleanup pass, one repo's docs against its code (was docs-audit), skill audits and new skills (was skill-refine). Use for "clean up the docs", "docs pass N", "are our docs accurate", "audit the skills", "make a skill for this". Writing docs: docs-write.
+  Docs truth: a corpus cleanup pass, one repo's docs against its code, skill audits and new skills. Use for "clean up the docs", "docs pass N", "are our docs accurate", "audit the skills", "make a skill for this". Writing docs: docs-write.
 metadata:
   category: ops
   tags: [docs, drift, lessons, memory, skills, knowledge, audit, nightly]
