@@ -776,8 +776,21 @@ setup_profile() {
 # Login is NOT automated: `rbw login` needs the Vaultwarden master password
 # interactively, and the resulting session/device state is exactly the kind of
 # ephemeral auth-state we never script. We surface the command instead.
+# rbw 1.15.0 from .local/src/rbw/patched: its README says why and when this goes away.
+install_rbw_patched() {
+    local dir="$HOME/.dotfiles/.local/src/rbw/patched" out="$HOME/.cache/rbw-pkg"
+    if [[ "$(pacman -Q rbw 2>/dev/null)" == "rbw 1.15.0-2.2" ]]; then
+        log_info "rbw 1.15.0-2.2 (patched) already installed"
+        return 0
+    fi
+    mkdir -p "$out"/{build,src,pkg}
+    (cd "$dir" && BUILDDIR="$out/build" PKGDEST="$out/pkg" SRCDEST="$out/src" makepkg -fs --noconfirm) &&
+        sudo pacman -U --noconfirm "$out"/pkg/rbw-1.15.0-2.2-*.pkg.tar.zst
+}
+
 setup_rbw() {
     log_section "Setting up rbw (Bitwarden CLI -> self-hosted Vaultwarden)"
+    install_rbw_patched
 
     if ! command -v rbw &>/dev/null; then
         log_warn "rbw not installed, skipping (expected in PACKAGES_DEV_ARCH)"
