@@ -85,7 +85,7 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   const h = await shown();
   assert.match(h, /data-t="inbox" data-p="home\/agent-runtime" data-v="off"[^>]*>agent-runtime on<\/button>/);
   assert.match(h, /data-t="inbox" data-p="home\/game" data-v="on"[^>]*>game <span class="warn">off<\/span><\/button>/);
-  assert.match(h, /every project in <a class="wl" href="#settings\/intake">Settings<\/a>/);
+  assert.match(h, /every project in <a class="wl" href="#flow\/gates">Flow, intake<\/a>/);
   await click("inbox", 0, { dataset: { t: "inbox", p: "home/game", v: "on" } });
   assert.deepEqual(posts, [["/api/settings/project", { profile: "home", name: "game", field: "inbox", value: "on" }]]);
   assert.match(panel.innerHTML, /game inbox on\./);
@@ -172,5 +172,5 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
   run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); triRender();`);
-  assert.match(panel.innerHTML, /<div class="err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
 });

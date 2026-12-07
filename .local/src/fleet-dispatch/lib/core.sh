@@ -558,7 +558,7 @@ main() {
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).

@@ -377,17 +377,18 @@ fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) ->
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want), a fault happening now (a #why/ at urgent) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want), a fault happening now (a #why/ at urgent) and work already on the board. A fault, security or broken-behaviour row is board work, which `notes improve` refuses (exit 3): it files now with a #why/ at urgent when it is happening now, else after the cap resets tomorrow (inbox-triage keeps its line and retries it). Keep only a nice-to-have with `notes improve {project} -- \"<text>\"`. Nothing was added"
         )
     })
 }
 
 /// What a closed or paused board still takes, and where a refused row goes: a row the human asked
-/// for in this session files with `--want human` (any human channel passes, `asked`); a session's own
-/// follow-up waits in its improve list.
+/// for in this session files with `--want human` (any human channel passes, `asked`); a fault,
+/// security or broken-behaviour row is board work `notes improve` refuses, filed again once the board
+/// reopens; only a session's own nice-to-have waits in its improve list.
 fn still_takes(project: &str) -> String {
     format!(
-        "takes only the person's own words, a fault happening now (a #why/ at urgent) and work already on the board (a `ptask split`, a plan phase): a row the human asked for in this session files with `--want human`; keep a follow-up of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
+        "takes only the person's own words, a fault happening now (a #why/ at urgent) and work already on the board (a `ptask split`, a plan phase): a row the human asked for in this session files with `--want human`; a fault, security or broken-behaviour row is board work, which `notes improve` refuses (exit 3), so file it again once the board reopens; keep only a nice-to-have of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
     )
 }
 
@@ -616,6 +617,8 @@ mod tests {
             "- [ ] chore(views): tidy the chip colours #low #why/upkeep",
             "- [ ] feat(views): a sparkline on the KPI tab #normal #why/feature",
             "- [ ] feat(sessions): a new watch on idle panes #high",
+            // a broken-behaviour word in a feature is no fault (ar-7912)
+            "- [ ] feat(sessions): a watch for stuck panes #high",
             "- [ ] feat(views): a chip it tagged itself #high #requested",
             "- [ ] feat(views): a chip nobody asked for #high #why/requested",
             // a verify pass's rank for a row already on the board, never a new row's evidence
@@ -921,6 +924,8 @@ mod tests {
             "{w}"
         );
         assert!(w.contains("notes improve agent-runtime"), "{w}");
+        assert!(w.contains("broken-behaviour row is board work"), "{w}");
+        assert!(still_takes("agent-runtime").contains("broken-behaviour row is board work"));
         // A cap of 0 takes no row at all; it no longer means no cap.
         assert!(cap_why("agent-runtime", 0, 0).is_some());
     }

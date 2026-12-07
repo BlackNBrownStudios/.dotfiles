@@ -85,6 +85,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/settings-live.js"),
     ),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
+    (
+        "flow-intake.js",
+        JS,
+        include_bytes!("../static/flow-intake.js"),
+    ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("nav.js", JS, include_bytes!("../static/nav.js")),
@@ -242,13 +247,13 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
     let brand = if front.id == id {
         format!(
             "<a class=\"kb-brand\" href=\"/\">{}</a>",
-            esc(front.title.text())
+            esc(hub_core::layout::BRAND)
         )
     } else {
         format!(
             "<a class=\"kb-brand\" href=\"{}\">{}</a>",
             esc(&list.origin(front)),
-            esc(front.title.text())
+            esc(hub_core::layout::BRAND)
         )
     };
     let origins: serde_json::Map<String, serde_json::Value> = list
@@ -265,20 +270,20 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
     page(&nav, &brand, &meta, &site_name(Some(site))).replace(VERSION_MARK, &built().version)
 }
 
-/// The name a page on `site` goes by, as HTML text: its title in the site list, or the bare page's
-/// name with no site. The sign-in page uses it, so each host names itself before sign-in as its
+/// The name a page on `site` goes by, as HTML text: `Site::name` (the brand on the front, the
+/// `layout::SITES` title elsewhere), or the bare page's name with no site. The sign-in page uses it, so each host names itself before sign-in as its
 /// app page does after.
 pub fn site_name(site: Option<&crate::sites::Site>) -> String {
-    site.map_or_else(|| BARE_SITE.to_string(), |s| esc(s.title.text()))
+    site.map_or_else(|| BARE_SITE.to_string(), |s| esc(s.name()))
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
 /// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, the one
-/// the tab headings use, so the front reads Overview, not the brand the list titles it.
+/// the tab headings use, so the front reads Overview, not the brand.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
     for s in list.sites() {
-        let title = hub_core::layout::site(&s.id).map_or(s.title.text(), |l| l.title);
+        let title = s.title();
         let cur = if s.id == id {
             " aria-current=\"true\""
         } else {
@@ -358,16 +363,6 @@ pub async fn headers(mut res: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_site_title_with_a_placeholder_in_it_stays_text() {
-        let text = crate::sites::TEST_LIST
-            .replace(r#""title": "kblab""#, r#""title": "{{nav}}{{brand}}""#);
-        let list = crate::sites::SiteList::parse(&text, "https").unwrap();
-        let page = index_for(&list, "ops", None);
-        assert!(!page.contains("{{"), "a placeholder was left in the page");
-        assert_eq!(page.matches("id=\"tab-infra\"").count(), 1);
-    }
 
     /// The phone render harness (tests/agent-web/phone/render.mjs) serves exactly these pages and CSP.
     #[test]
@@ -631,7 +626,8 @@ mod tests {
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: the layout keeps the rail, that table,
-        // the inbox's waiting lines and the candidates, and the table's page size is `flow/state`'s.
+        // the inbox's waiting lines, the candidates and the intake link's gates, and the table's
+        // page size is `flow/state`'s.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         assert_eq!(
             tab.sections,
@@ -639,7 +635,8 @@ mod tests {
                 "flow",
                 hub_core::flow::STATE_TABLE,
                 hub_core::flow::INBOX_TABLE,
-                "candidates"
+                "candidates",
+                "gates"
             ]
         );
         assert!(hub_core::layout::PAGE_ROWS
