@@ -297,11 +297,13 @@ prs_branches() {
     prs=$(pr_store "$key" --state all 2>/dev/null) || continue
     # One jq over the whole branch list: a clone holds thousands of branches, a process each is minutes.
     # commit is UTC with a Z (jq's date parser takes no offset). Owned: an open PR names the branch, or a
-    # merged PR's head is this very commit.
+    # merged PR's head is this very commit. A PR whose head branch was deleted has a null branch in the
+    # store (Forgejo answers head.ref refs/pull/N/head), which names no branch: as a key it aborted the
+    # whole jq, so tilecast's branches went unread with four such PRs open (2026-12-07).
     git -C "$dir" for-each-ref --no-merged "$base" --format='%(refname:lstrip=3)%09%(objectname)%09%(committerdate:unix)' refs/remotes/origin |
       jq -Rnc --arg r "$repo" --arg base "${base#*/}" --slurpfile prs <(printf '%s' "$prs") '
-        ($prs[0] | {open: (map(select(.state == "OPEN") | {key: .branch, value: 1}) | from_entries),
-                    merged: (map(select(.state == "MERGED") | {key: "\(.branch) \(.head_sha)", value: 1}) | from_entries) }) as $p
+        ($prs[0] | {open: (map(select(.state == "OPEN" and .branch != null) | {key: .branch, value: 1}) | from_entries),
+                    merged: (map(select(.state == "MERGED" and .branch != null) | {key: "\(.branch) \(.head_sha)", value: 1}) | from_entries) }) as $p
         | inputs | split("\t") | {b: .[0], sha: .[1], t: (.[2] | tonumber)}
         | select(.b != $base and .b != "HEAD" and ($p.open[.b] | not) and ($p.merged["\(.b) \(.sha)"] | not))
         | {repo: $r, branch: .b, sha: .sha, commit: (.t | todate), kind: (if .b | startswith("salvage/") then "salvage" else "pushed" end)}'

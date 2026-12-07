@@ -62,7 +62,15 @@ const LIVE_TOAST = {
     const was = `was ${m.mode}, set ${m.by === "hand" ? "by hand" : "by the clock"}`;
     return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
-  hold: (w, arg, req) => (w?.holds?.error ? null : { text: `${req.target} held for ${req.hours} hours (was free).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } }),
+  // A hold over one in force replaces it (agent-hold keeps one file per resource), so it has no Undo:
+  // a release would drop the earlier hold as well. A stage's hold is not in rows but in on_flow.
+  hold: (w, arg, req) => {
+    if (!w?.holds || w.holds.error) return null;
+    const held = w.holds.rows.find((r) => r.resource === req.target);
+    if (!held && (w.holds.on_flow || []).includes(req.target)) return { text: `${req.target} held for ${req.hours} hours (replaced its hold on the Flow tab).` };
+    if (held) return { text: `${req.target} held for ${req.hours} hours (was held by ${held.by}${held.until === "-" ? "" : ` until ${held.until}`}).` };
+    return { text: `${req.target} held for ${req.hours} hours (was free).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } };
+  },
 };
 
 function settingsShowToast(t) {
@@ -78,7 +86,7 @@ const settingsToast = () => slive.toast
 const liveMsg = (sec) => errPanel(slive.msg[sec], { id: `live-msg-${sec}` });
 
 function liveRead(what, err) {
-  return `<div class="panel down">${NOT_READ}: ${what}: ${esc(err)}</div>`;
+  return errPanel(`${NOT_READ}: ${what}: ${err}`, { card: true });
 }
 
 function settingsMode(m) {
@@ -174,7 +182,7 @@ function settingsWatches(d) {
   return secHead("settings-watches", "Watches", w.rows.length, w.tripped ? "bad" : w.paused ? "warn" : "") + note + table;
 }
 
-const settingsLiveBody = (render) => (slive.data ? render(slive.data) : readPanel(slive.err, "Reading the switches..."));
+const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));
 
 const settingsLiveRefresh = coalesce(async () => {
   try { slive.data = await api("/api/settings/live"); slive.err = null; } catch (e) { slive.err = e.message; }
@@ -195,9 +203,11 @@ async function settingsLiveAct(kind, arg, undo = null) {
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
-      try { slive.data = await api("/api/settings/live"); } catch (e) { /* the poll shows it */ }
-      const at = slive.data?.mode?.undo_at;
+      let unread = "";
+      try { slive.data = await api("/api/settings/live"); } catch (e) { unread = e.message; }
+      const at = !unread && slive.data?.mode?.undo_at;
       if (at) toast.undo.body.at = at; else delete toast.undo;
+      if (unread) toast.text += ` No Undo: the mode was not read again: ${unread}`;
     }
     settingsShowToast(toast);
     if (kind === "hold") slive.draft.holdReason = ""; if (kind === "quarantine") { slive.draft.qWhy = ""; slive.qopen = ""; }

@@ -16,7 +16,7 @@ setup() {
   # (rows "branch \t number \t state \t ci \t head \t red \t merged_at \t title \t labels, comma-joined"), no PRs when there is neither,
   # `sync-prs [--wait] <repo>` (the poll catching up) copies $LEDGER_DIR/after_sync_<owner_repo>.tsv over that repo's rows, and fails while $LEDGER_DIR/SYNC_FAIL exists;
   # fails like a stale store while $LEDGER_DIR/PRS_FAIL exists, or PRS_FAIL_<x> for a repo whose
-  # owner_repo name ends in <x>, and lists no
+  # owner_repo name ends in <x>, answers `prs all` (the pass's prefetch) with $LEDGER_DIR/prs_by_repo.json, else {}, and lists no
   # repo (exit 3) while $LEDGER_DIR/PRS_UNLISTED does.
   export LEDGER_DIR="$SANDBOX/ledger"
   mkdir -p "$LEDGER_DIR"
@@ -38,6 +38,7 @@ case "$1" in
       echo "$2: PR store last synced 2026-10-25T09:00:00Z" >&2; exit 1
     done
     [ ! -e "$LEDGER_DIR/PRS_UNLISTED" ] || { echo "$2 is not in the repo list" >&2; exit 3; }
+    if [ "$2" = all ]; then cat "$LEDGER_DIR/prs_by_repo.json" 2>/dev/null || echo '{}'; exit 0; fi
     f="$LEDGER_DIR/prs_${2//\//_}.tsv"; [ -f "$f" ] || f="$LEDGER_DIR/prs.tsv"
     [ -f "$f" ] || { echo '[]'; exit 0; }
     jq -Rn '[inputs | split("\t") | {branch: .[0], number: (.[1] | tonumber), state: .[2], ci: .[3],

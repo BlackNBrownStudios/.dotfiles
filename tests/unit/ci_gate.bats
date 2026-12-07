@@ -628,6 +628,22 @@ for s in steps:
         print(f"{name(s)}: gated on a pick step the job no longer has")
     if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in s.get("if", ""):
         print(f"{name(s)}: runs on a binary cache hit")
+# Each test step runs on exactly one matrix part, and each part runs a test step.
+parts = job.get("strategy", {}).get("matrix", {}).get("part", [])
+ran = set()
+for s in steps:
+    if "test-files" not in s.get("run", ""):
+        continue
+    on = re.fullmatch(r"matrix\.part == '([^']*)'", s.get("if", ""))
+    if not on:
+        print(f"{name(s)}: runs on no matrix part (want if: matrix.part == '<part>' alone)")
+    elif on[1] not in parts:
+        print(f"{name(s)}: runs on part {on[1]}, which the matrix lacks")
+    else:
+        ran.add(on[1])
+for p in parts:
+    if p not in ran:
+        print(f"part {p}: runs no test step")
 key = next((s["with"]["key"] for s in steps if s.get("id") == "bin"), "")
 crates, todo = [], [".local/src/notes-cli"]
 while todo:
@@ -658,9 +674,15 @@ PY
   sed 's/idle+=(notes)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noidle.yml"
   assert_output 'weights does not name notes idle when it picks nothing'
-  sed "/^      - name: Credit propose, on the real notes\$/a\\        if: steps.pick.outputs.run == 'true'" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
+  sed "/^      - name: Credit propose, on the real notes\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
   run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml"
-  assert_output 'Credit propose, on the real notes: gated on a pick step the job no longer has'
+  assert_output "$(printf '%s\n' 'Credit propose, on the real notes: gated on a pick step the job no longer has' 'Credit propose, on the real notes: runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)')"
+  sed "s/if: matrix.part == 'plan'\$/if: matrix.part == 'triage'/" "$WF" >"$BATS_TEST_TMPDIR/nopart.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/nopart.yml"
+  assert_output 'part plan: runs no test step'
+  sed "/^      - name: Board to queue join, on the real notes\$/{n;s/'plan'/'plna'/}" "$WF" >"$BATS_TEST_TMPDIR/badpart.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/badpart.yml"
+  assert_output 'Board to queue join, on the real notes: runs on part plna, which the matrix lacks'
   sed "/^      - name: Build notes\$/{n;s/steps.bin.outputs.cache-hit != 'true'/always()/}" "$WF" >"$BATS_TEST_TMPDIR/hit.yml"
   run notes_faults "$BATS_TEST_TMPDIR/hit.yml"
   assert_output 'Build notes: runs on a binary cache hit'

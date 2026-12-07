@@ -514,6 +514,19 @@ fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
     (dir, proj, rows)
 }
 
+// A picker that files work leaves a draft out, so the feed carries each project's stage.
+#[test]
+fn the_feed_carries_the_sheet_stage() {
+    let dir = sheet(
+        "feed-stage",
+        "# sketch\nVersion: v0.1.0 #draft\n\n## Tasks\n- [ ] one\n",
+    );
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+    let (proj, _) = feed_for_dir("personal", "sketch", &dir, today);
+    assert_eq!(proj.stage.as_deref(), Some("draft"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // The feed is what both board UIs read: both lanes, one count, every open agent row under Board.
 #[test]
 fn the_feed_reads_both_lanes_into_one_count() {
@@ -524,6 +537,7 @@ fn the_feed_reads_both_lanes_into_one_count() {
         "the later row and the closed row are not on the board"
     );
     assert_eq!(proj.version.as_deref(), Some("v0.3.0"));
+    assert_eq!(proj.stage, None, "no stage tag on the sheet");
     let mut with_focus = rows.clone();
     with_focus.push(FeedRow {
         lane: "focus",

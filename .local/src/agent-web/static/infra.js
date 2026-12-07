@@ -18,10 +18,10 @@ const refreshInfra = coalesce(async () => {
   if (st.tab === "infra") renderInfra();
 });
 
-// Status as the cc:* rules give it: 0 ok, 1 warn, 2 red, anything else no data. The colour
-// always comes with its word.
-const STATUS = [["OK", "var(--b-done)"], ["WARN", "var(--b-stalled)"], ["RED", "var(--b-needs)"]];
-const statusOf = (v) => STATUS[v] || [NO_DATA.toUpperCase(), "var(--c-other)"];
+// Status as the cc:* rules give it: 0 ok, 1 warn, 2 red, anything else no data (hub_core
+// home::Level::of). The colour always comes with its word, hub_core's (TONE_WORD).
+const STATUS = [["ok", "var(--b-done)"], ["warn", "var(--b-stalled)"], ["bad", "var(--b-needs)"]];
+const statusOf = (v) => { const [tone, color] = STATUS[v] || ["neutral", "var(--c-other)"]; return [TONE_WORD[tone], color]; };
 
 // cc: "cc:pool_busy" -> {unity: 4, ...} by the series' key label (pool, host, site, or
 // domain/component), or the bare value with no label.
@@ -48,7 +48,7 @@ const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc
 const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
 function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
-  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
+  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("spend", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
   return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
 
@@ -228,11 +228,11 @@ function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
   const tiles = `<div class="kb-tiles roomy">${
-    tile("CI RUNS", t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
-    tile("FAILED ON MAIN", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
-    tile("FAILED ON BRANCHES", t.failed_branch, "var(--b-stalled)")}${
-    tile("CANCELLED", t.cancelled, "var(--c-other)")}${
-    tile("LOCAL GATES", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && esc(ci.local.href))}</div>`;
+    tile("ci runs", t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
+    tile("failed on main", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
+    tile("failed on branches", t.failed_branch, "var(--b-stalled)")}${
+    tile("cancelled", t.cancelled, "var(--c-other)")}${
+    tile("local gates", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && ci.local.href)}</div>`;
   const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
   return `${tiles}<div class="muted fold">${note}</div>`;
 }
@@ -250,8 +250,9 @@ function runnersSection(ci) {
   // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
   const g = ci.glance, head = g ? `<div class="cline">${esc(g.head)}</div>` : "";
   let html = secHead("ci", "Runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
-  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces.
-  if (ci.red.length) html += `<div class="panel down">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">RED</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
+  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
+  // is a live fault, a red row, never the look of a failed read.
+  if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
   return html + INFRA_T.runners.html();
 }
 // A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the
@@ -312,9 +313,7 @@ function infraPageHtml() {
   const d = pgst.data;
   if (!d) return `<div class="bhead"><span>${esc(o.name)}</span>${back}</div>${readPanel(pgst.err, "Loading...")}`;
   let h = `<div class="bhead"><span>${esc(d.head)}</span>${back}</div>`;
-  const errs = pgst.err ? [`refresh failed, showing the last read: ${pgst.err}`, ...d.errors] : d.errors;
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return h + o.p.body(d);
+  return h + stalePanel(pgst.err) + errPanels(d.errors) + o.p.body(d);
 }
 // Each pool one slot colour on the history chart, by name.
 function poolColors(d) {
@@ -540,11 +539,11 @@ function drawInfra() {
   // A run's own page stands in for the Runs table, as a machine's does for Machines.
   if (ciRunId()) { $("ci-runs").hidden = true; paint(el, strip + runPage()); return; }
   const head = (action) => pageHead("", "Infra", null, action);
-  if (!d) { paint(el, strip + head() + `<div class="empty">${ist.err ? esc(ist.err) : "Loading..."}</div>`); return; }
+  if (!d) { paint(el, strip + head() + readPanel(ist.err, "Loading...")); return; }
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + `<div class="panel down">${esc(d.error || "Prometheus did not answer")}</div>` + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head(grafana) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;
@@ -569,7 +568,7 @@ function overallPill(cc) {
   const warn = Object.entries(cc["cc:domain_status"] || {}).filter(([, v]) => v === 1).map(([d]) => d).sort();
   const why = "the health heart: red when a domain is down; a warn domain shows on its tile and Alerts' health chips";
   const warns = warn.length ? ` <span class="chip sm" style="--c:var(--b-stalled)" title="${esc(`at warn: ${warn.join(", ")}; Alerts' health chips say why`)}">${warn.length} warn</span>` : "";
-  return `<span class="chip" style="--c:${color}" title="${why}">OVERALL ${word}</span>${warns}`;
+  return `<span class="chip" style="--c:${color}" title="${why}">overall ${word}</span>${warns}`;
 }
 
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and

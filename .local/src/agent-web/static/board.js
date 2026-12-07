@@ -4,14 +4,16 @@
 // sorts by the view in the showing tab's URL query): the human sheet and the agent board,
 // open ones under their sheet sections (each row's `label`) then the closed ones, each row's
 // `when` its queue state and forecast or its close day and PRs, the hub's words for both; each
-// profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions:
-// add, start, done, drop, move (to a project or a version, an epic saying where its open children
+// profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions.
+// Add, start, done, drop, move (to a project or a version, an epic saying where its open children
 // go), a release sooner or later, edit (new text or words added to the end, and a detail line),
 // priority and tags go through `notes ptask --exact` with the row's raw line (POST /api/board), so
 // a row changed elsewhere since this page read it fails the write, and the page says so and
-// re-reads. A closed row's one action is Reopen, by its id with why the close was false; notes
-// refuses a row that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after each
-// write, on resync, and on Refresh.
+// re-reads. Add and each action that asks for words (done, drop, move, edit, priority, tags,
+// reopen) open a dialog (ui.md rule 7); start and a release sooner or later write at once. A
+// closed row's one action is Reopen, by its id with why the close was false; notes refuses a row
+// that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after
+// each write, on resync, and on Refresh.
 
 const B_LANES = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
@@ -28,8 +30,8 @@ const bst = tblTab({
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, busy: false, msg: "", bad: false,
     draft: { key: "", lane: "human", priority: "normal", to: "", text: "" },
-    // `sel` is the opened row (bSel); `form` the one row whose done, drop, move, edit or tags form
-    // is open: { k, kind }. `controlsKey` is what the add dialog's fields were drawn for.
+    // `sel` is the opened row (bSel); `form` the row action whose dialog is open: { kind, r }, the
+    // row as it was read. `controlsKey` is what the add dialog's fields were drawn for.
     form: null, controlsKey: "",
   },
   body: () => bBody(),
@@ -40,6 +42,7 @@ function bMount(parent) {
   if ($("b-root").parentNode !== $(parent)) $(parent).appendChild($("b-root"));
   if (bst.scope === bScope()) return;
   bst.scope = bScope();
+  if (bst.form) dialogClose(B_FORMS[bst.form.kind].id);
   bst.feed = null; bst.err = null; bst.msg = ""; bst.sel = null; bst.form = null; bst.controlsKey = "";
 }
 
@@ -62,8 +65,6 @@ const refreshBoard = coalesce(async () => {
   if (st.tab === "projects") renderProjects();
 });
 
-// A row's identity across re-reads: its sheet and its exact line.
-const bKey = (r) => r.sheet + "\n" + r.raw;
 // An opened row with an id stays open through a write that rewrites its line; one with no id
 // closes, its line being all that names it.
 const bSel = (r) => r.sheet + "\n" + (r.id || r.raw);
@@ -83,8 +84,10 @@ const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
   `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
-// lands (or when it fails) and fills its Project list once it does.
-const bProjKeys = () => (bst.feed ? bst.feed.projects.map(bProjKey) : []);
+// lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
+// never starts its rows past `chore(stage)` (stages.md).
+const bTakesWork = (p) => p.stage !== "draft";
+const bProjKeys = () => (bst.feed ? bst.feed.projects.filter(bTakesWork).map(bProjKey) : []);
 
 // The add dialog's fields: the row, then where it goes.
 function bFields() {
@@ -119,7 +122,6 @@ function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 
 // The opened row, under its line in the table: its whole text and tags, then its actions.
 function bRow(r, i) {
-  const k = bKey(r);
   const tags = [r.version, r.tier && "tier " + r.tier, r.worker && "worker " + r.worker,
     r.size && "size " + r.size, r.ask && "#ask", ...(r.tags || []).map((t) => "#" + t)]
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
@@ -130,53 +132,7 @@ function bRow(r, i) {
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
   let acts = "";
-  const kids = r.children ? r.children.open : 0;
-  if (bst.form && bst.form.k === k) {
-    const cancel = `<button class="btn sm" data-formcancel="${i}">Cancel</button></div>`;
-    // What was typed is drawn back (bst.form.vals), so a redraw or a refusal keeps it.
-    const kind = bst.form.kind, vals = bst.form.vals, typed = (a, d = "") => esc(vals[a] ?? d);
-    if (kind === "reopen") {
-      acts = `<div class="opts">` +
-        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="what made the close false: the PR was reverted">` +
-        `<button class="btn sm primary" data-formgo="${i}">Reopen</button>` + cancel;
-    } else if (kind === "done" || kind === "drop") {
-      // Every close says how: done with a proof or why it has none, or dropped with why or the
-      // id of the row it duplicates. A dropped row stays on the sheet, ticked, with its reason.
-      const done = kind === "done";
-      const kinds = CLOSE_HOW[kind];
-      acts = `<div class="opts">` +
-        `<select data-formkind="${i}">${bOpt(kinds, vals.formkind ?? kinds[0][0])}</select>` +
-        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="${done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142"}">` +
-        `<button class="btn sm primary" data-formgo="${i}">${done ? "Mark done" : "Drop"}</button>` + cancel;
-    } else if (kind === "move") {
-      const names = [...new Set(bst.feed.projects.map((p) => p.project))].filter((p) => p !== r.project).sort();
-      acts = `<div class="opts">` +
-        `<select data-movedest="${i}"><option value="">this project</option>${bOpt(names, vals.movedest ?? "")}</select>` +
-        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="version vX.Y.Z (optional with a project)">` +
-        // An epic's open children stay behind on a move to another project: closed, or under another row.
-        (kids ? `<input data-movekids="${i}" value="${typed("movekids")}" placeholder="its ${kids} open children: drop, or the row id they go under">` : "") +
-        `<button class="btn sm primary" data-formgo="${i}">Move</button>` + cancel;
-    } else if (kind === "priority") {
-      // A row has one priority; picking another replaces its tag.
-      acts = `<div class="opts">` +
-        `<select data-formprio="${i}">${bOpt(B_PRIORITIES, vals.formprio ?? r.priority)}</select>` +
-        `<button class="btn sm primary" data-formgo="${i}">Set priority</button>` + cancel;
-    } else if (kind === "tag") {
-      // A row has one size, so adding size/m replaces its old one; a release is Move's.
-      acts = `<div class="opts">` +
-        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="add: size/s requested">` +
-        `<input data-formremove="${i}" value="${typed("formremove")}" placeholder="remove: ai">` +
-        `<button class="btn sm primary" data-formgo="${i}">Save tags</button>` + cancel;
-    } else {
-      // New text, or words added to the end (notes leaves the rest of the line as it is), and a
-      // detail line under the row.
-      acts = `<div class="opts">` +
-        `<select data-edithow="${i}">${bOpt([["text", "New text"], ["append", "Add to the end"]], vals.edithow ?? "text")}</select>` +
-        `<input data-forminput="${i}" value="${typed("forminput", r.text)}">` +
-        `<input data-formdetail="${i}" value="${typed("formdetail")}" placeholder="a detail line under it (optional)">` +
-        `<button class="btn sm primary" data-formgo="${i}">Save</button>` + cancel;
-    }
-  } else if (r.state === "done") {
+  if (r.state === "done") {
     // A closed row is the record: its one action is a reopen, when hub-core gives it one.
     acts = (r.actions || []).includes("reopen") ? `<div class="opts"><button class="btn sm" data-reopen="${i}">Reopen...</button></div>` : "";
   } else {
@@ -263,11 +219,10 @@ function bBody() {
   const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
-    (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
-    (bst.feed.errors || []).map((e) => `<div class="panel down">no forecast or queue state: ${esc(e)}</div>`).join("") +
+    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${e}`)) +
     (rows.length
       ? bEpics() && bEpicGap(t)
-        ? `<div class="panel down">The board feed has no ${esc(bEpicGap(t))} column: restart agent-web to match this page.</div>`
+        ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })
         : tblPanel(bEpics() ? tblHead(bEpicTable(t), E_COLS) : tblHead(t, B_COLS), rows.map(bEpics() ? bEpicLine : bLine))
       : tblEmpty(t, "No rows."));
 }
@@ -324,99 +279,133 @@ $("b-root").addEventListener("click", (e) => {
   const t = e.target, rows = bst.feed ? bst.feed.rows : [];
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
-  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen || d.formgo || d.formcancel];
+  const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen];
   if (!r) {
     if (t.closest("a")) return;
     const line = t.closest("tr[data-row]");
     if (!line) return;
     const k = bSel(rows[line.dataset.row]);
     bst.sel = bst.sel === k ? null : k;
-    bst.form = null;
     bst.render();
     return;
   }
-  const k = bKey(r);
   if (d.start) { bWrite(Object.assign({ verb: "start" }, rowTarget(r)), "Queued: it starts when you are away."); return; }
   if (d.promote || d.demote) {
     const verb = d.promote ? "promote" : "demote";
     bWrite(Object.assign({ verb }, rowTarget(r)), d.promote ? "One release sooner." : "One release later.");
     return;
   }
-  const opened = d.done || d.drop || d.move || d.edit || d.prio || d.tag || d.reopen;
-  if (opened) {
-    bst.form = { k, kind: d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : "edit", vals: {} };
-    bst.render();
-    const i = $("b-root").querySelector(`[data-forminput="${opened}"], [data-formprio="${opened}"]`);
-    if (i) i.focus();
-    return;
-  }
-  if (d.formcancel) { bst.form = null; bst.render(); return; }
-  if (d.formgo && bst.form && !bst.busy) {
-    const i = d.formgo, q = (a) => $("b-root").querySelector(`[data-${a}="${i}"]`);
-    const kind = bst.form.kind;
-    if (kind === "priority") {
-      const priority = q("formprio").value;
-      bFormWrite(Object.assign({ verb: "priority", priority }, rowTarget(r)), `Priority ${priority}.`);
-      return;
-    }
-    const v = q("forminput").value.trim();
-    let body, ok;
-    if (kind === "reopen") {
-      if (!v) { bSay("Say what made the close false.", true); return; }
-      body = { verb: "reopen", id: r.id, why: v }; ok = `Reopened ${r.id}.`;
-    } else if (kind === "done" || kind === "drop") {
-      const how = q("formkind").value;
-      if (!v) { bSay(CLOSE_NEED[how], true); return; }
-      body = { verb: kind, [how]: v }; ok = kind === "done" ? "Done." : "Dropped.";
-    } else if (kind === "move") {
-      const dest = q("movedest").value;
-      if (!dest && !v) { bSay("Pick a project, a version, or both.", true); return; }
-      const kidsIn = q("movekids"), children = kidsIn ? kidsIn.value.trim() : "";
-      if (kidsIn && dest && !children) { bSay("Say where its open children go: drop, or a row id.", true); return; }
-      if (children && !dest) { bSay("Open children stay behind only on a move to another project.", true); return; }
-      body = { verb: "move", dest, to: v, children }; ok = dest ? `Moved to ${dest}.` : `Moved to ${v}.`;
-    } else if (kind === "tag") {
-      const rm = q("formremove").value.trim();
-      if (!v && !rm) { bSay("Type a tag to add or remove.", true); return; }
-      body = { verb: "tag", add: v, remove: rm }; ok = "Tags saved.";
-    } else {
-      const how = q("edithow").value, detail = q("formdetail").value.trim();
-      // The text as it was is no change: send only the detail line.
-      const words = how === "text" && v === r.text ? "" : v;
-      if (!words && !detail) { bSay(how === "text" ? "Type the new text or a detail line." : "Type words to add or a detail line.", true); return; }
-      body = { verb: "edit", [how]: words, detail }; ok = "Edited.";
-    }
-    bFormWrite(Object.assign(body, rowTarget(r)), ok);
-  }
+  const kind = d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : d.edit ? "edit" : "";
+  if (kind) bFormOpen(kind, r);
 });
-// An opened row's form write: the form, with what was typed in it, stays until the write is taken.
-async function bFormWrite(body, ok) {
-  const form = bst.form;
-  bst.busy = true;
-  const done = await bWrite(body, ok);
-  bst.busy = false;
-  if (done && bst.form === form) { bst.form = null; bst.render(); }
+
+// A row action that asks for words opens its own dialog (ui.md rule 7), mounted once at the end of
+// <body>, so a re-read of the board under it never wipes what is being typed, and a refusal stays
+// in it with the words. Each is { id, title, submit }.
+const B_FORMS = {
+  reopen: { id: "b-reopen", title: "Reopen row", submit: "Reopen" },
+  done: { id: "b-done", title: "Mark done", submit: "Mark done" },
+  drop: { id: "b-drop", title: "Drop row", submit: "Drop" },
+  move: { id: "b-move", title: "Move row", submit: "Move" },
+  priority: { id: "b-priority", title: "Set priority", submit: "Set priority" },
+  tag: { id: "b-tag", title: "Tags", submit: "Save tags" },
+  edit: { id: "b-edit", title: "Edit row", submit: "Save" },
+};
+
+// A dialog's fields, the row's text first. Every close says how: done with a proof or why it has
+// none, or dropped with why or the id of the row it duplicates (a dropped row stays on the sheet,
+// ticked, with its reason). A move goes to a project, a version or both, and an epic's open
+// children stay behind on a move to another project: closed, or under another row. A row has one
+// priority and one size, so picking another replaces its tag; a release is Move's. An edit is new
+// text or words added to the end (notes leaves the rest of the line as it is), and a detail line.
+function bFormFields(kind, r) {
+  const id = B_FORMS[kind].id, kids = r.children ? r.children.open : 0;
+  const input = (name, label, ph, v = "", focus = false) =>
+    `<label>${label}<input id="${id}-${name}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off"${focus ? " autofocus" : ""}></label>`;
+  const row = `<div class="muted">${esc(r.text)}</div>`;
+  if (kind === "reopen") return row + input("in", "Why the close was false", "the PR was reverted", "", true);
+  if (kind === "done" || kind === "drop") {
+    const done = kind === "done";
+    return row + `<label>How<select id="${id}-how">${bOpt(CLOSE_HOW[kind], CLOSE_HOW[kind][0][0])}</select></label>` +
+      input("in", done ? "Proof, or why it has none" : "Why, or the row it duplicates", done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142", "", true);
+  }
+  if (kind === "move") {
+    const names = [...new Set(bst.feed.projects.filter(bTakesWork).map((p) => p.project))].filter((p) => p !== r.project).sort();
+    return row + `<label>Project<select id="${id}-dest" autofocus><option value="">this project</option>${bOpt(names, "")}</select></label>` +
+      input("in", "Version", "vX.Y.Z, optional with a project") +
+      (kids ? input("kids", `Its ${kids} open children`, "drop, or the row id they go under") : "");
+  }
+  if (kind === "priority") return row + `<label>Priority<select id="${id}-prio" autofocus>${bOpt(B_PRIORITIES, r.priority)}</select></label>`;
+  if (kind === "tag") return row + input("in", "Add", "size/s requested", "", true) + input("rm", "Remove", "ai");
+  return row + `<label>How<select id="${id}-how">${bOpt([["text", "New text"], ["append", "Add to the end"]], "text")}</select></label>` +
+    input("in", "Words", "", r.text, true) + input("detail", "Detail line", "optional");
 }
-// Each field of the open form, as typed, so the next draw keeps it.
-const B_FIELDS = ["forminput", "formremove", "formdetail", "movekids", "movedest", "formkind", "edithow", "formprio"];
-function bKeepField(e) {
-  const ds = e.target.dataset || {}, f = B_FIELDS.find((k) => ds[k] != null);
-  if (f && bst.form) bst.form.vals[f] = e.target.value;
+
+function bFormOpen(kind, r) {
+  const f = B_FORMS[kind], dlg = dialogMount(f.id, f.title, "", { submit: f.submit });
+  if (!dlg.dataset.wired) {
+    dlg.dataset.wired = "1";
+    $(f.id + "-form").addEventListener("submit", (e) => { e.preventDefault(); bFormGo(); });
+    dlg.addEventListener("close", () => { if (bst.form && bst.form.kind === kind) bst.form = null; });
+    if (kind === "edit") dlg.addEventListener("change", bEditHow);
+  }
+  bst.form = { kind, r };
+  $(f.id + "-body").innerHTML = bFormFields(kind, r);
+  dialogOpen(f.id);
 }
-$("b-root").addEventListener("input", bKeepField);
-// Switching the edit between new text and words to add swaps the untouched box (the text, or empty); typed words stay.
-$("b-root").addEventListener("change", (e) => {
-  bKeepField(e);
-  const i = e.target.dataset.edithow, r = i != null && bst.feed ? bst.feed.rows[i] : null;
-  if (!r) return;
-  const box = $("b-root").querySelector(`[data-forminput="${i}"]`);
-  if (!box) return;
+
+// Switching the edit between new text and words to add swaps the untouched box (the text, or
+// empty); typed words stay.
+function bEditHow(e) {
+  const r = bst.form && bst.form.r, box = $("b-edit-in");
+  if (!r || e.target.id !== "b-edit-how" || !box) return;
   const toText = e.target.value === "text";
-  if (box.value === (toText ? "" : r.text)) { box.value = toText ? r.text : ""; if (bst.form) bst.form.vals.forminput = box.value; }
+  if (box.value === (toText ? "" : r.text)) box.value = toText ? r.text : "";
   box.focus();
-});
-$("b-root").addEventListener("keydown", (e) => {
-  if (e.key !== "Enter") return;
-  const i = e.target.dataset.forminput || e.target.dataset.formremove || e.target.dataset.formdetail || e.target.dataset.movekids;
-  if (i != null) { e.preventDefault(); const b = $("b-root").querySelector(`[data-formgo="${i}"]`); if (b) b.click(); }
-});
+}
+
+// The open dialog's write: what is missing, and a refusal, are said in it with what was typed
+// kept; a write that went through closes it and says so under the head.
+async function bFormGo() {
+  const form = bst.form;
+  if (!form || bst.busy) return;
+  const { kind, r } = form, id = B_FORMS[kind].id;
+  const val = (n) => String($(`${id}-${n}`)?.value ?? "").trim();
+  const v = val("in");
+  let body, ok;
+  if (kind === "priority") {
+    const priority = val("prio");
+    body = { verb: "priority", priority }; ok = `Priority ${priority}.`;
+  } else if (kind === "reopen") {
+    if (!v) { dialogSay(id, "Say what made the close false."); return; }
+    body = { verb: "reopen", id: r.id, why: v }; ok = `Reopened ${r.id}.`;
+  } else if (kind === "done" || kind === "drop") {
+    const how = val("how");
+    if (!v) { dialogSay(id, CLOSE_NEED[how]); return; }
+    body = { verb: kind, [how]: v }; ok = kind === "done" ? "Done." : "Dropped.";
+  } else if (kind === "move") {
+    const dest = val("dest"), kids = r.children ? r.children.open : 0, children = kids ? val("kids") : "";
+    if (!dest && !v) { dialogSay(id, "Pick a project, a version, or both."); return; }
+    if (kids && dest && !children) { dialogSay(id, "Say where its open children go: drop, or a row id."); return; }
+    if (children && !dest) { dialogSay(id, "Open children stay behind only on a move to another project."); return; }
+    body = { verb: "move", dest, to: v, children }; ok = dest ? `Moved to ${dest}.` : `Moved to ${v}.`;
+  } else if (kind === "tag") {
+    const rm = val("rm");
+    if (!v && !rm) { dialogSay(id, "Type a tag to add or remove."); return; }
+    body = { verb: "tag", add: v, remove: rm }; ok = "Tags saved.";
+  } else {
+    const how = val("how"), detail = val("detail");
+    // The text as it was is no change: send only the detail line.
+    const words = how === "text" && v === r.text ? "" : v;
+    if (!words && !detail) { dialogSay(id, how === "text" ? "Type the new text or a detail line." : "Type words to add or a detail line."); return; }
+    body = { verb: "edit", [how]: words, detail }; ok = "Edited.";
+  }
+  bst.busy = true;
+  dialogSay(id, "", true, "Saving...");
+  // Closing the dialog leaves the write running; a refusal that comes back after it closed is said
+  // under the head, since the dialog is gone.
+  const done = await bWrite(Object.assign(body, rowTarget(r)), ok, (msg, bad) => (bad && bst.form === form ? dialogSay(id, msg) : bSay(msg, bad)));
+  bst.busy = false;
+  if (done && bst.form === form) { bst.form = null; dialogClose(id); }
+}
+
