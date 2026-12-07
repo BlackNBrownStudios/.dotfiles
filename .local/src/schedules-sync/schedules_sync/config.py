@@ -100,6 +100,9 @@ GH_JOB_TIMEOUT_MIN = 360  # GitHub's default timeout-minutes for a job that sets
 OVERLAP = timedelta(hours=1)  # re-read this far behind the last sync
 FAILED = ("failure", "timed_out")
 GH_CALL_TIMEOUT_S = 60  # a guard: one hung call must not eat the whole pass
+# A pass starts no repo past this many seconds, so a slow forge cannot have the unit's TimeoutStartSec
+# (600) kill it: the repos left keep their last sync and are the next pass's (ar-3605, 2026-12-05).
+PASS_BUDGET_S = int(os.environ.get("SCHEDULES_PASS_BUDGET_S", "480"))
 STALE = timedelta(minutes=30)  # three missed 10-minute passes
 RUN_OPTS = {"--branch", "--since", "--until"}
 # How long a night member's full run may stay unfinished before a nightly: hold stops waiting on
