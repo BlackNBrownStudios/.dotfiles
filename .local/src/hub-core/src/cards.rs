@@ -742,15 +742,8 @@ pub fn health(i: &crate::infra::Infra) -> Card {
                 .unwrap_or("Prometheus did not answer".into()),
         );
     }
-    let up = i.machines.iter().filter(|m| m.state == "up").count();
-    let unread = i.machines.iter().filter(|m| m.state == NO_DATA).count();
     let (d_down, d_warn, d_up) = i.domains();
-    // The big "N of M" is no figure (`widget_doc::figure_value`), so up and the total are parts
-    // too: health_machines_up and health_machines_total, the fleet chip's hover (fleet_pulse.sh).
-    let mut c = Card::new("health", "Health", COUNTED)
-        .bar(up, i.machines.len() - up - unread, unread)
-        .part("Machines up", up, lvl(i.machines.len() - up, Level::Warn))
-        .part("Machines total", i.machines.len(), Level::Ok)
+    let mut c = machines_up(Card::new("health", "Health", COUNTED), &i.machines)
         .part("Domains down", d_down, lvl(d_down, Level::Red))
         .part("Domains warn", d_warn, lvl(d_warn, Level::Warn))
         .part("Domains up", d_up, Level::Ok);
@@ -770,8 +763,6 @@ pub fn health(i: &crate::infra::Infra) -> Card {
     if d_down > 0 {
         c.level = Level::Red;
     }
-    c.big = format!("{up} of {}", i.machines.len());
-    c.unit = "machines up".into();
     let machines = i.machines.iter().filter(|m| m.state != "up").map(|m| {
         let level = if m.state == NO_DATA {
             Level::Red
@@ -791,6 +782,21 @@ pub fn health(i: &crate::infra::Infra) -> Card {
         .filter(|d| d.level == Level::Red)
         .map(|d| row(d.name, "domain down", Level::Red, None));
     c.first(machines.chain(domains).collect::<Vec<_>>())
+}
+
+/// Health's machines: the bar, the big "N of M" machines up, and Machines up and Machines total as
+/// parts, since the big is no figure (`widget_doc::figure_value`): health_machines_up and
+/// health_machines_total, which the waybar fleet chip's hover reads (fleet_pulse.sh).
+fn machines_up(c: Card, machines: &[crate::machines::Machine]) -> Card {
+    let up = machines.iter().filter(|m| m.state == "up").count();
+    let unread = machines.iter().filter(|m| m.state == NO_DATA).count();
+    let mut c = c
+        .bar(up, machines.len() - up - unread, unread)
+        .part("Machines up", up, lvl(machines.len() - up, Level::Warn))
+        .part("Machines total", machines.len(), Level::Ok);
+    c.big = format!("{up} of {}", machines.len());
+    c.unit = "machines up".into();
+    c
 }
 
 /// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
