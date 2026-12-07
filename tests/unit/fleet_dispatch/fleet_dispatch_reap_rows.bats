@@ -445,6 +445,7 @@ rerun_item() {
   run sheet_pick gm-1 'recs' "$ctx";                   assert_output start
   run sheet_pick gm-2 'rest recs' "$ctx";              assert_output sheet
   run sheet_pick gm-1 'gm-1: leave, rest recs' "$ctx"; assert_output leave
+  run sheet_pick gm-1 'gm-1:leave, rest start-all' "$ctx"; assert_output leave   # no space after the colon
   run sheet_pick gm-1 'GM-1 drop' "$ctx";              assert_output drop
   run sheet_pick gm-1 'gm-12 drop, rest start-all' "$ctx"; assert_output start   # gm-12's word is not gm-1's
   run sheet_pick gm-12 'sheet-all' "$ctx";             assert_output sheet

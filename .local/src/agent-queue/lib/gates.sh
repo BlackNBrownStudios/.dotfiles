@@ -638,11 +638,11 @@ timeout "$2" "$1" list --fields folder,name </dev/null 2>/dev/null || exit 4'
 # human's decision (live money, a vendor) is queued behind its ask instead of held by an open
 # session: on 2026-11-06 trader-real-money-plan sat 6h+ refusing to queue phases that would have
 # started on their own. Pending, cancelled, no such ask, an empty answer, an answer naming another
-# option or several, and any other answer to an ask that lists no options all hold. 2026-11-12: three
-# Shape City items failed on free-text answers to e76omL, xTxBqv and zIi8Xc.
+# option or several, any other answer to an ask that lists no options, and free text to a want the ask does not
+# offer all hold. 2026-11-12: three Shape City items failed on free-text answers to e76omL, xTxBqv and zIi8Xc.
 # gate: aq-ask-pending
 ask_pending() {
-  local id="${1%%=*}" want="" f st ans names
+  local id="${1%%=*}" want="" f st ans names o
   [[ "$1" == *=* ]] && want="${1#*=}"
   [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "not an ask id"; return; }
   # No asks root at all (a host whose asks are not synced) says nothing about this ask: never "no such ask", which is dead.
@@ -660,7 +660,13 @@ ask_pending() {
   if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
     # A failed read is no answer naming another option (ask_dead): it holds, and says so.
     names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$id" 2>/dev/null)" || { echo "answered $ans, its option unreadable"; return; }
-    [ -n "$names" ] || return 0
+    # Free text releases only a want the ask offers. A want it does not offer (a decision sheet's line, which
+    # fleet-dispatch settle_sheet_line reads line by line) holds for every answer, so it reads dead and is settled.
+    if [ -z "$names" ]; then
+      while IFS= read -r o; do
+        o="${o%% *}"; case "+${want,,}+" in *"+${o%[.,;:!]}+"*) return 0 ;; esac
+      done < <(ask_options "$id" | tr '[:upper:]' '[:lower:]')
+    fi
     case "$names" in *$'\n'*) ;; *) case "+${want,,}+" in *"+${names,,}+"*) return 0 ;; esac ;; esac
   fi
   echo "answered ${ans:-nothing}, not $want"

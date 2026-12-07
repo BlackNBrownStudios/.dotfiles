@@ -282,6 +282,12 @@ load 'common'
   ask o1 answered 'Neither: shape the whole bowl' human
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = go ]
+  # Free text releases only what the ask offers: a decision sheet's line gate, no option, reads dead on it, so
+  # fleet-dispatch settles each line (plan naur P4); an offered option on the same answer still releases.
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  run "$AQ" gate --json ask/o1/a
+  assert_equal "$(jq -r .state <<<"$output")" clear
   # Negative control: an empty answer still holds.
   ask o1 answered '' human
   run "$AQ" next --json

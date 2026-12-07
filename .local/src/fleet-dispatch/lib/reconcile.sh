@@ -187,14 +187,14 @@ ask_failed_rows() {
 
 # sheet_pick <row id> <answer> <sheet context> -> what the answer on a decision sheet does to that row's line: start,
 # sheet, leave or drop, else nothing (the answer does not decide it). The row's own word first ("gm-4 sheet",
-# "gm-4: leave"; drop only so, by the human's word); else the one bulk option the rest of the answer names, every
+# "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); else the one bulk option the rest of the answer names, every
 # "<id> <word>" pair cut: recs is the line's own recommendation, start-all, sheet-all and leave-all their word.
-SHEET_WORD='[[:space:]]*[:=]?[[:space:]]+(start|sheet|leave|drop)([^a-z0-9_-]|$)'
+SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop)([^a-z0-9_-]|$)'
 sheet_pick() {
   local id=${1,,} a=${2,,} ctx=$3 re rest o b=''
   re="(^|[^a-z0-9_-])$id$SHEET_WORD"
-  [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[2]}"; return 0; }
-  rest=$(sed -E "s/(^|[^a-z0-9_-])[a-z]+-[0-9]+$SHEET_WORD/\1 \3/g" <<<"$a")
+  [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
+  rest=$(sed -E "s/(^|[^a-z0-9_-])[a-z]+-[0-9]+$SHEET_WORD/\1 \4/g" <<<"$a")
   for o in recs start-all sheet-all leave-all; do
     [[ $rest =~ (^|[^a-z0-9_-])$o([^a-z0-9_-]|$) ]] || continue
     [ -z "$b" ] || return 0
@@ -228,7 +228,8 @@ settle_sheet_line() {
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
       sheet_row "$prof" "$p" "$id" " #${t// / #}" ${cap:+"$cap"} || { say "settle_answered_gates: notes would not move $p $id to the human lane"; return 0; }
-      np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 || true ;;
+      np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+        say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
       np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not drop $p row $id ($why)"; return 0; } ;;

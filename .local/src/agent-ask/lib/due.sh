@@ -519,9 +519,10 @@ cmd_recommend() {
 
 # line <id> <text...>: append one line to a pending ask's context, " - <text>", under the ask's lock, so a
 # later item joins an open ask instead of posting a second one (fleet-dispatch's decision sheet, one per
-# board). rc 1, nothing written, when the ask is gone or no longer pending: the caller posts a new one.
+# board). rc 1, nothing written, when the ask is gone or no longer pending: the caller posts a new one. rc 3
+# when the write failed on a pending ask, so the caller does not open a second one beside it.
 cmd_line() {
-  local id="${1:-}" f text
+  local id="${1:-}" f text rc=0
   [ -n "$id" ] && [ $# -ge 2 ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
   shift
   text="$(oneline "$*")"
@@ -531,7 +532,12 @@ cmd_line() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
     [ "$(field "$f" status)" = pending ] || exit 1
-    FM_LOCKED=1 fm_set "$f" context "$(field "$f" context) - $text"
-  ) 9>"$(dirname "$f")/.lock" || { echo "agent-ask: $id is not pending; nothing added" >&2; return 1; }
+    FM_LOCKED=1 fm_set "$f" context "$(field "$f" context) - $text" || exit 3
+  ) 9>"$(dirname "$f")/.lock" || rc=$?
+  case $rc in
+    0) ;;
+    3) echo "agent-ask: could not write $id; nothing added" >&2; return 3 ;;
+    *) echo "agent-ask: $id is not pending; nothing added" >&2; return 1 ;;
+  esac
   queue_changed
 }

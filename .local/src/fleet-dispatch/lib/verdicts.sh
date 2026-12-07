@@ -213,32 +213,41 @@ sheet_open() {
 
 # sheet_join <profile> <project> <row id> <recommendation> <line text> <board json> [old gate] -- put the row on its
 # board's one open decision sheet: a line on the open one (agent-ask line), else a new sheet with it as the first line,
-# and the row gated #ask/<sheet>/line, [old gate] off in the same write. <recommendation> is start, sheet or leave,
-# and may carry ", capability: <key>" (which step is the person's, kept for the move to the human lane). The caller
-# declares `local -A sheet_of=()`, which keeps the sheet each <profile>/<project> joined this run, since <board json>
-# was read before it: sheet_join writes the sheet id there and prints nothing. Called in $(...), it would lose that,
-# and each row would open a sheet of its own. rc 1 when no sheet takes the line or the row cannot be gated; a new
-# sheet left with no row is cancelled.
+# and the row gated #ask/<sheet>/line, [old gate] off in the same write. The gate goes on before the line, so a row the
+# board will not gate leaves no line on any sheet; a gate on a sheet that closed before its line went in reads dead,
+# and the next settle puts the row on the next sheet. <recommendation> is start, sheet or leave, and may carry
+# ", capability: <key>" (which step is the person's, kept for the move to the human lane). The caller declares
+# `local -A sheet_of=()`, which keeps the sheet each <profile>/<project> joined this run, since <board json> was read
+# before it: sheet_join writes the sheet id there and prints nothing. Called in $(...), it would lose that, and each
+# row would open a sheet of its own. rc 1 when no sheet takes the line or the row cannot be gated; a new sheet left
+# with no row is cancelled.
 sheet_join() {
-  local prof=$1 p=$2 id=$3 line aid='' a new=''
-  local -a rm=()
-  [ -z "${7:-}" ] || rm=(--remove "$7")
+  local prof=$1 p=$2 id=$3 line aid a gate=${7:-} rc
   line="$3 ($4): $(tr -cd ' -~' <<<"$5" | sed -E 's/(^| )#[^ ]+//g; s/  +/ /g' | cut -c1-240)"
   for a in ${sheet_of[$prof/$p]:-} $(sheet_open "$prof" "$p" "$6"); do
-    agent-ask line "$a" "$line" </dev/null >/dev/null 2>&1 && { aid=$a; break; }
+    sheet_gate "$prof" "$p" "$id" "ask/$a/line" "$gate" || return 1
+    gate=ask/$a/line rc=0
+    agent-ask line "$a" "$line" </dev/null >/dev/null 2>&1 || rc=$?
+    [ "$rc" != 0 ] || { sheet_of[$prof/$p]=$a; return 0; }
+    # 1: that sheet is closed, so try the next; any other: the sheet is open and the write failed, so open no second one.
+    [ "$rc" = 1 ] || return 1
   done
-  if [ -z "$aid" ]; then
-    aid=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$p" ${prof:+--profile "$prof"} \
-        --options "$SHEET_OPTS" --recommend recs --why "each line's recommendation follows the rule that put its row here" \
-        --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
-    [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-    new=1
-  fi
-  if ! np "$prof" ptask "$p" --agent tag --add "ask/$aid/line" "${rm[@]}" "$id" </dev/null >/dev/null 2>&1; then
-    [ -z "$new" ] || agent-ask cancel "$aid" "fleet-dispatch could not gate row $id on it" </dev/null >/dev/null 2>&1
+  aid=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$p" ${prof:+--profile "$prof"} \
+      --options "$SHEET_OPTS" --recommend recs --why "each line's recommendation follows the rule that put its row here" \
+      --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
+  [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
+  if ! sheet_gate "$prof" "$p" "$id" "ask/$aid/line" "$gate"; then
+    agent-ask cancel "$aid" "fleet-dispatch could not gate row $id on it" </dev/null >/dev/null 2>&1
     return 1
   fi
   sheet_of[$prof/$p]=$aid
+}
+
+# sheet_gate <profile> <project> <row id> <gate> [old gate] -- tag the agent row <gate>, [old gate] off in the same write.
+sheet_gate() {
+  local -a rm=()
+  [ -z "${5:-}" ] || [ "$5" = "$4" ] || rm=(--remove "$5")
+  np "$1" ptask "$2" --agent tag --add "$4" "${rm[@]}" "$3" </dev/null >/dev/null 2>&1
 }
 
 # route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names: route_rows
