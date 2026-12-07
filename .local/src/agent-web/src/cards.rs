@@ -84,7 +84,7 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
     let started = hub_core::jobs::now();
-    let (grid, home) = tokio::join!(grid(s), crate::home_read(s));
+    let (grid, home) = grid(s).await;
     let mut all = home_cards(home);
     all.extend(grid);
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
@@ -135,8 +135,10 @@ fn home_cards(home: Result<hub_core::home::Home, String>) -> Vec<Card> {
     }
 }
 
-/// The grid, a card per tab after the two Home cards.
-async fn grid(s: &Shared) -> Vec<Card> {
+/// The grid, a card per tab after the two Home cards, and the Home build it read: the Sessions
+/// card's Need you is the sessions Home's Needs you stands for (`Home::waiting_sessions`), so the
+/// two cards come from one build and read one number (ar-8059).
+async fn grid(s: &Shared) -> (Vec<Card>, Result<hub_core::home::Home, String>) {
     let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
@@ -152,22 +154,26 @@ async fn grid(s: &Shared) -> Vec<Card> {
     // The Queue card's Flow rows and room parts.
     queue.verdict = Some(verdict);
     let items = queue.items.clone();
-    // The day-log read keeps its last parse until the record changes (`phone::merged_today`).
-    let (releases, pipeline, merged) = tokio::join!(
+    // The day-log read keeps its last parse until the record changes (`phone::merged_today`). The
+    // Home build waits on nothing above, so it runs here beside the slow release read.
+    let (releases, pipeline, merged, built) = tokio::join!(
         RELEASES.get((), off(move || releases::read(&System, &items))),
         off(hub_core::pipeline::read),
         off(hub_core::phone::merged_today),
+        crate::home_read(s),
     );
+    let waits = built.as_ref().map(|h| h.waiting_sessions());
     let merged = merged.ok().flatten();
     // A worker that died is a failed read, said on the Queue card, never no bottleneck.
     let pipeline = pipeline.and_then(|r| r);
-    cards::grid(&cards::Reads {
+    let grid = cards::grid(&cards::Reads {
         sessions: Some(
             sessions
                 .as_ref()
                 .map(|r| r.rows.as_slice())
                 .map_err(String::as_str),
         ),
+        waits: Some(waits.as_ref().map_err(|e| e.as_str())),
         silent: sessions.as_ref().map_or(&[], |r| r.silent.as_slice()),
         board: Some(board),
         queue: Some(Ok(&queue)),
@@ -180,7 +186,8 @@ async fn grid(s: &Shared) -> Vec<Card> {
         releases: got(&releases),
         schedules: got(&schedules),
         projects: got(&projects),
-    })
+    });
+    (grid, built)
 }
 
 #[cfg(test)]

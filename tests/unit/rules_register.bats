@@ -523,16 +523,22 @@ enf_row() {
   enf_row "\"hook:$SANDBOX/gone.sh\""
   enf_row "\"ci:$SANDBOX/gone.yml\""
   enf_row "\"test:$SANDBOX/rules.md::no such test\""
+  printf '#[test]\nfn a_rust_test() {\n}\n' > "$SANDBOX/t.rs"
+  enf_row "\"test:$SANDBOX/t.rs::no_such_fn\""
+  enf_row "\"test:$SANDBOX/t.rs::rust_test\""
   run "$SUBJECT" rules --check
   assert_failure 1
-  assert_equal "$(grep -c 'does not resolve: no such file, or the test name is not in it' <<<"$output")" 3
+  assert_equal "$(grep -c 'does not resolve: no such file, or the test name is not in it' <<<"$output")" 5
 }
 
-@test "rules --check: a test, hook or ci that is there passes, a ~ path resolves under HOME and a test name is found in the file" {
+@test "rules --check: a test, hook or ci that is there passes, a ~ path resolves under HOME and a test name is found in the file, a Rust one as its fn" {
   printf '@test "a named test" {\n}\n' > "$SANDBOX/x.bats"
   mkdir -p "$HOME/.dotfiles/.claude/hooks"
   : > "$HOME/.dotfiles/.claude/hooks/h.sh"
+  printf '#[test]\nfn a_rust_test() {\n}\n' > "$SANDBOX/t.rs"
   enf_row "\"test:$SANDBOX/x.bats::a named test\""
+  enf_row "\"test:$SANDBOX/t.rs::a_rust_test\""
+  enf_row "\"test:$SANDBOX/t.rs\""
   enf_row '"hook:~/.dotfiles/.claude/hooks/h.sh"'
   enf_row "\"ci:$SANDBOX/rules.md\""
   run "$SUBJECT" rules --check
