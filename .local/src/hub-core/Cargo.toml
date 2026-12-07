@@ -26,8 +26,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 project-map = { path = "../project-map" }
 regex = "1"
-# kill(2), to stop a command System runs and every process it started at RUN_MAX.
-libc = "0.2"
 toml = "0.8"
 
 [dev-dependencies]

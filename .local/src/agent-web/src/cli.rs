@@ -2,7 +2,7 @@
 //! `notes put --base`): the page's text goes in on stdin (an argument is capped at 128 KB), and
 //! the exit says what happened. 0 is written, with the new state on stdout; 3 is a stale base,
 //! nothing written, with the current state on stdout; anything else is the CLI's error. It runs
-//! through the one runner (`System::exec`: stopped at `RUN_MAX`, what it said on a refusal kept).
+//! through the one runner (`System::exec`: answered at `RUN_MAX`, what it said on a refusal kept).
 
 use std::process::Output;
 
@@ -66,7 +66,7 @@ pub fn put<T>(
 }
 
 /// Written is 200 with the new state, Stale 409 with the current one, Failed by its kind
-/// (`crate::failed`: 502 for the CLI's error, 504 past `RUN_MAX`).
+/// (`crate::failed`: 502 for the CLI's error, 504 still running at `RUN_MAX`).
 pub fn respond<T: Serialize>(o: Outcome<T>) -> Response {
     match o {
         Outcome::Written(d) => Json(d).into_response(),

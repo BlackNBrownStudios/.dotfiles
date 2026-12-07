@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::action_table::{self, Args, Ctx, Def, Record, SnapshotStatus};
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Fail, System};
 use serde::Deserialize;
 
 use crate::{bad, failed, ApiResult, Shared};
@@ -91,13 +91,16 @@ async fn run(
         action_table::run(&def, &b.params, b.confirm, &Ctx::new(&System)).map(|o| (def.name, o))
     })
     .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(failed)?;
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
-    // re-arms a timer the Sessions header reads.
-    s.queue.clear();
-    s.session_table.clear_capacity();
-    written(on);
+    // re-arms a timer the Sessions header reads. A command that failed or ran out of time may
+    // have written part of its change, so only a refusal, which ran nothing, keeps them.
+    if !matches!(&out, Err(f) if f.kind == Fail::Refused) {
+        s.queue.clear();
+        s.session_table.clear_capacity();
+        written(on);
+    }
+    let out = out.map_err(failed)?;
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))

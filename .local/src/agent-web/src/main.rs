@@ -173,7 +173,7 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
 
 /// A command's failure as the page gets it, mapped here once (`hub_core::session_actions::Fail`):
 /// a refusal is the request's fault (400), a command that failed or could not start is the tool
-/// behind this server's (502), and one stopped at `RUN_MAX` is a timeout (504).
+/// behind this server's (502), and one still running at `RUN_MAX` is a timeout (504).
 fn failed(f: Failure) -> (StatusCode, String) {
     let code = match f.kind {
         Fail::Refused => StatusCode::BAD_REQUEST,
@@ -227,6 +227,8 @@ fn new_state(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // A request is held open while its command runs, so the runner answers at RUN_MAX.
+    actions::answer_within(actions::RUN_MAX);
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
@@ -719,7 +721,7 @@ async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
     }
 }
 
-/// One `agent-ask` write through the one runner (`System`: stopped at `RUN_MAX`, the session
+/// One `agent-ask` write through the one runner (`System`: answered at `RUN_MAX`, the session
 /// ids dropped); a failure is answered by its kind (`failed`).
 async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
     tokio::task::spawn_blocking(move || actions::System.attempt(&args, &[]))

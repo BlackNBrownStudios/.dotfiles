@@ -88,18 +88,33 @@ const ACTION_TARGET: [&str; 4] = ["profile", "target", "line", "session_id"];
 
 /// An `/api/action` row records its target params as the target and every other param it
 /// declares as `to`, read from the row (`action_table::Def::params`), so a new row's params are
-/// recorded with no list here to keep up. A name with no row is `action.refused`.
+/// recorded with no list here to keep up. A name with no row is `action.refused`, with the fields
+/// sent. Free text typed into a session (`fleet-shepherd say`'s `text`) is recorded as its
+/// length, as `/api/send` records it.
 fn action_row(actor: &str, f: &Map<String, Value>) -> Option<Entry> {
     let def = action_table::find(s(f, "name"));
     let action = def
         .as_ref()
         .map_or_else(|| "action.refused".into(), action_table::audit_action);
-    let to: Vec<&str> = def
-        .iter()
-        .flat_map(|d| d.params.iter().map(|p| p.name))
-        .filter(|p| !ACTION_TARGET.contains(p))
+    let sent: Vec<&str> = match &def {
+        Some(d) => d.params.iter().map(|p| p.name).collect(),
+        None => f
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !["name", "confirm"].contains(k))
+            .collect(),
+    };
+    let mut fields = f.clone();
+    if let Some(text) = fields.remove("text") {
+        let chars = text.as_str().map_or(0, |t| t.chars().count());
+        fields.insert("chars".into(), chars.into());
+    }
+    let to: Vec<&str> = sent
+        .into_iter()
+        .map(|k| if k == "text" { "chars" } else { k })
+        .filter(|k| !ACTION_TARGET.contains(k))
         .collect();
-    Some(built(actor, &action, &ACTION_TARGET, &to, f))
+    Some(built(actor, &action, &ACTION_TARGET, &to, &fields))
 }
 
 /// The entry for `action` on `fields`: the `target` fields that are set, joined, and the `to`
@@ -497,12 +512,18 @@ mod tests {
         // is read: a new file that routes is scanned with no list here to keep up. This file and
         // tests.rs hold made-up routes for their own checks.
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files: Vec<_> = std::fs::read_dir(&src)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-            .filter(|p| !["audit.rs", "tests.rs"].iter().any(|n| p.ends_with(n)))
-            .collect();
+        let (mut files, mut dirs) = (vec![], vec![src.clone()]);
+        while let Some(dir) = dirs.pop() {
+            for p in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs")
+                    && !["audit.rs", "tests.rs"].iter().any(|n| p.ends_with(n))
+                {
+                    files.push(p);
+                }
+            }
+        }
         files.sort();
         assert!(
             files.iter().any(|p| p.ends_with("main.rs")),
@@ -549,7 +570,8 @@ mod tests {
                     &format!("/api/action/{}", d.name),
                     body.as_bytes(),
                 );
-                if e.target != "v" && e.to.get(p.name).is_none() {
+                let key = if p.name == "text" { "chars" } else { p.name };
+                if e.target != "v" && e.to.get(key).is_none() {
                     missing.push(format!("{}.{}", d.name, p.name));
                 }
             }
@@ -559,10 +581,26 @@ mod tests {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/action/move",
+            "/api/action/sprint-lock",
             br#"{"target":"t","nope":"v"}"#,
         );
         assert_eq!((e.target.as_str(), &e.to), ("t", &Value::Null));
+        // A name with no row records what was sent; text typed into a session only its length.
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/gone",
+            br#"{"target":"t","hours":"8","confirm":true}"#,
+        );
+        assert_eq!(e.action, "action.refused");
+        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
+        let e = entry(
+            "ken",
+            &Method::POST,
+            "/api/action/shepherd-say",
+            br#"{"target":"t","text":"land #12","confirm":true}"#,
+        );
+        assert_eq!(e.to, serde_json::json!({"chars": 8}));
     }
 
     #[test]

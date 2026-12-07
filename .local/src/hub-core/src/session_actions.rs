@@ -17,7 +17,7 @@
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
@@ -360,12 +360,29 @@ pub fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
 }
 
-/// The longest one command `System` runs may take. At this it is killed with every process it
-/// started, and its caller gets `Fail::TimedOut`, so a hung CLI (a lock it never gets, a host
-/// that answers and stops) ends a request instead of holding it. agent-web is reached through
-/// Cloudflare, which cuts a request at 100 s with a bare 524, so this sits under that, and above
-/// the slowest single read seen under load (agent-queue's list, about 50 s on 2026-12-06).
+/// How long agent-web waits on one command before it answers (`answer_within`), so a hung CLI (a
+/// lock it never gets, a host that answers and stops) ends a request instead of holding it.
+/// agent-web is reached through Cloudflare, which cuts a request at 100 s with a bare 524, so this
+/// sits under that, and above the slowest single read seen under load (agent-queue's list, about
+/// 50 s on 2026-12-06).
 pub const RUN_MAX: Duration = Duration::from_secs(90);
+
+/// The limit `answer_within` set; unset, `System` waits for every command to end.
+static ANSWER_WITHIN: OnceLock<Duration> = OnceLock::new();
+
+/// A server that holds a request open while a command runs (agent-web) calls this once at start:
+/// from then on `System` answers `Fail::TimedOut` for a command still running at `limit` and
+/// leaves it to finish, reaped by its own waiter. Nothing is killed, because a write stopped
+/// halfway (an `agentctl reload` across every runner, a `systemctl stop` that waits out a run)
+/// would leave half a change. The CLI and the hub TUI never call this: they wait for each command
+/// in the terminal's job, so Ctrl-C reaches the command too.
+pub fn answer_within(limit: Duration) {
+    let _ = ANSWER_WITHIN.set(limit);
+}
+
+/// The most of a failed command's stdout its error carries: the first line, cut here. A refusal
+/// said on stdout is one line; a JSON report a check prints before it exits 1 is not an error.
+const STDOUT_SAID_MAX: usize = 300; // mechanism: the size of an error line, not an operator choice
 
 /// Why a command, or an action built of commands, gave no answer. agent-web answers each kind
 /// with its own status (`failed` in its main.rs).
@@ -377,7 +394,7 @@ pub enum Fail {
     Failed,
     /// The command could not be started or waited on.
     NotRun,
-    /// The command ran past `RUN_MAX` and was killed.
+    /// The command was still running at the `answer_within` limit; it was left to finish.
     TimedOut,
 }
 
@@ -409,14 +426,20 @@ impl From<Failure> for String {
     }
 }
 
-/// What a failed command said, worded for a page (`reading::failure`): its stderr, else its
-/// stdout (fleet-shepherd's `say` prints `busy: ...` there before it exits 75), else its exit.
+/// What a failed command said, worded for a page (`reading::failure`): its stderr, else the first
+/// line of its stdout up to `STDOUT_SAID_MAX` (fleet-shepherd's `say` prints `busy: ...` there
+/// before it exits 75), else its exit.
 pub fn said(cmd: &str, out: &Output) -> String {
     let words = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
     let (err, out_words) = (words(&out.stderr), words(&out.stdout));
-    match (err.is_empty(), out_words.is_empty()) {
+    let first = out_words.lines().next().unwrap_or("");
+    let mut cut = first.len().min(STDOUT_SAID_MAX);
+    while !first.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    match (err.is_empty(), first.is_empty()) {
         (false, _) => crate::reading::failure(&err),
-        (true, false) => crate::reading::failure(&out_words),
+        (true, false) => crate::reading::failure(&first[..cut]),
         (true, true) => format!("{cmd}: {}", out.status),
     }
 }
@@ -439,6 +462,12 @@ pub trait Runner {
             .map_err(|e| Failure::new(Fail::Failed, e))
     }
 
+    /// `output` with the kind of failure told apart: one that could not run, or ran past the
+    /// limit. A runner that cannot tell calls every failure not run.
+    fn output_attempt(&self, argv: &[String]) -> Result<(i32, String), Failure> {
+        self.output(argv).map_err(|e| Failure::new(Fail::NotRun, e))
+    }
+
     /// The exit code and stdout, for a command whose non-zero exit still prints its answer
     /// (`project-stage-check --json` exits 1 on a failing row). Err only when it could not run.
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
@@ -459,23 +488,25 @@ pub trait Runner {
 }
 
 /// The real runner: the command with no shell, marked as audited by its caller
-/// (`crate::audit::AUDITED_ENV`), stopped at `RUN_MAX`. A hub action is the human's, so it drops
+/// (`crate::audit::AUDITED_ENV`), answered at the `answer_within` limit when one is set. A hub action is the human's, so it drops
 /// the session and item ids a hub started from a Claude session inherits: with them, agent-queue
 /// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717).
 pub struct System;
 
 impl System {
     /// Run `argv` with `input` on its stdin (none: stdin is empty), for its whole output whatever
-    /// its exit. Err only when it could not run or ran past `RUN_MAX`.
+    /// its exit. Err only when it could not run or ran past the `answer_within` limit.
     pub fn exec(&self, argv: &[String], input: Option<&str>) -> Result<Output, Failure> {
-        exec_within(argv, input, RUN_MAX)
+        exec_within(argv, input, ANSWER_WITHIN.get().copied())
     }
 }
 
-/// `System::exec` with its limit given. The command leads its own process group, so the kill at
-/// `limit` reaches every process it started and the pipes they hold close.
-fn exec_within(argv: &[String], input: Option<&str>, limit: Duration) -> Result<Output, Failure> {
-    use std::os::unix::process::CommandExt;
+/// `System::exec` with its limit given: none waits for the command to end.
+fn exec_within(
+    argv: &[String],
+    input: Option<&str>,
+    limit: Option<Duration>,
+) -> Result<Output, Failure> {
     let (cmd, args) = argv
         .split_first()
         .ok_or_else(|| Failure::new(Fail::Refused, "empty command"))?;
@@ -492,7 +523,6 @@ fn exec_within(argv: &[String], input: Option<&str>, limit: Duration) -> Result<
         .env(crate::audit::AUDITED_ENV, std::process::id().to_string())
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("AGENT_QUEUE_ITEM")
-        .process_group(0)
         .spawn()
         .map_err(not_run)?;
     // Written beside the wait, so input larger than the pipe never blocks the read of the
@@ -504,23 +534,23 @@ fn exec_within(argv: &[String], input: Option<&str>, limit: Duration) -> Result<
             let _ = pipe.write_all(text.as_bytes());
         });
     }
-    let pgid = child.id() as libc::pid_t;
+    let Some(limit) = limit else {
+        return child.wait_with_output().map_err(not_run);
+    };
+    // The waiter owns the child, so one still running at the limit is reaped when it ends.
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
     });
     match rx.recv_timeout(limit) {
         Ok(out) => out.map_err(not_run),
-        Err(_) => {
-            // SAFETY: kill(2) takes two integers and touches no memory of this process. The group
-            // is the child's own (`process_group(0)`); its leader is reaped only by the thread
-            // above, after the group's pipes close, so the id is still this group's.
-            unsafe { libc::kill(-pgid, libc::SIGKILL) };
-            Err(Failure::new(
-                Fail::TimedOut,
-                format!("{cmd}: no answer in {} s; stopped", limit.as_secs()),
-            ))
-        }
+        Err(_) => Err(Failure::new(
+            Fail::TimedOut,
+            format!(
+                "{cmd}: no answer in {} s; it was left running, so read again for its result",
+                limit.as_secs()
+            ),
+        )),
     }
 }
 
@@ -551,44 +581,58 @@ impl Runner for System {
     }
 
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+        self.output_attempt(argv).map_err(String::from)
+    }
+
+    fn output_attempt(&self, argv: &[String]) -> Result<(i32, String), Failure> {
         let out = self.exec(argv, None)?;
         let code = out
             .status
             .code()
-            .ok_or_else(|| format!("{}: {}", argv[0], out.status))?;
+            .ok_or_else(|| Failure::new(Fail::NotRun, format!("{}: {}", argv[0], out.status)))?;
         Ok((code, String::from_utf8_lossy(&out.stdout).into_owned()))
     }
 }
 
-/// A runner that keeps the kind of the first command that failed under it, so a caller whose
-/// error is only words (`Result<_, String>`, most hub-core writes) can tell a refusal made before
-/// anything ran from a command that failed or ran out of time (`failure`).
+/// A runner that keeps each failure under it, so a caller whose error is only words
+/// (`Result<_, String>`, most hub-core writes) can tell a refusal made before anything ran from a
+/// command that failed or ran out of time (`failure`). Best-effort: it knows a failure was the one
+/// returned only by its words.
 pub struct Watched<'a> {
     runner: &'a dyn Runner,
-    first: std::sync::Mutex<Option<Fail>>,
+    seen: std::sync::Mutex<Vec<Failure>>,
 }
 
 impl<'a> Watched<'a> {
     pub fn new(runner: &'a dyn Runner) -> Self {
         Watched {
             runner,
-            first: std::sync::Mutex::new(None),
+            seen: std::sync::Mutex::new(Vec::new()),
         }
     }
 
-    /// `words` as the failure they are: the kind of the first command that failed, else refused,
-    /// since nothing that ran failed.
+    /// `words` as the failure they are: the kind of the last failure under it whose first line
+    /// they carry, so a probe that failed and was let go does not make a later refusal the
+    /// command's; refused when none is in them.
     pub fn failure(&self, words: String) -> Failure {
-        let kind = self.first.lock().unwrap_or_else(|p| p.into_inner());
-        Failure::new(kind.unwrap_or(Fail::Refused), words)
+        let seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        let kind = seen
+            .iter()
+            .rev()
+            .find(|f| {
+                let first = f.words.lines().next().unwrap_or("").trim();
+                !first.is_empty() && words.contains(first)
+            })
+            .map_or(Fail::Refused, |f| f.kind);
+        Failure::new(kind, words)
     }
 
     fn keep<T>(&self, r: Result<T, Failure>) -> Result<T, Failure> {
         if let Err(f) = &r {
-            self.first
+            self.seen
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .get_or_insert(f.kind);
+                .push(f.clone());
         }
         r
     }
@@ -608,14 +652,11 @@ impl Runner for Watched<'_> {
     }
 
     fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
-        let r = self.runner.output(argv);
-        if r.is_err() {
-            self.first
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .get_or_insert(Fail::NotRun);
-        }
-        r
+        self.output_attempt(argv).map_err(String::from)
+    }
+
+    fn output_attempt(&self, argv: &[String]) -> Result<(i32, String), Failure> {
+        self.keep(self.runner.output_attempt(argv))
     }
 
     fn memo(&self) -> Option<&crate::queue::Memo> {
@@ -732,16 +773,21 @@ mod tests {
     use std::cell::RefCell;
 
     #[test]
-    fn a_hung_command_and_what_it_started_are_stopped_at_the_limit() {
+    fn a_command_still_running_at_the_limit_is_answered_and_without_one_is_waited_for() {
         let t = std::time::Instant::now();
-        let hung = argv(&["sh", "-c", "sleep 30 & wait"]);
-        let e = exec_within(&hung, None, Duration::from_millis(300)).unwrap_err();
+        let slow = argv(&["sh", "-c", "sleep 3"]);
+        let e = exec_within(&slow, None, Some(Duration::from_millis(300))).unwrap_err();
         assert_eq!(e.kind, Fail::TimedOut, "{e:?}");
+        assert!(e.words.contains("left running"), "{e:?}");
         assert!(
-            t.elapsed() < Duration::from_secs(5),
+            t.elapsed() < Duration::from_secs(2),
             "held {:?}",
             t.elapsed()
         );
+        // The CLI and the TUI set no limit: the command's own end is the answer.
+        let quick = argv(&["sh", "-c", "echo ok"]);
+        let out = exec_within(&quick, None, None).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
     }
 
     #[test]
@@ -760,6 +806,10 @@ mod tests {
             System.run(&argv(&["sh", "-c", "exit 3"])).unwrap_err(),
             "sh: exit status: 3"
         );
+        // A report printed on stdout is cut to its first line and STDOUT_SAID_MAX bytes.
+        let report = format!("printf '%s\\nrest\\n' {}; exit 1", "x".repeat(400));
+        let e = System.run(&argv(&["sh", "-c", &report])).unwrap_err();
+        assert_eq!(e, "x".repeat(STDOUT_SAID_MAX));
     }
 
     #[test]
@@ -781,15 +831,23 @@ mod tests {
     }
 
     #[test]
-    fn watched_words_are_refused_until_a_command_under_it_fails() {
+    fn watched_words_are_the_kind_of_the_failure_they_carry_else_refused() {
         let w = Watched::new(&System);
         assert_eq!(w.failure("bad slug".into()).kind, Fail::Refused);
-        let _ = w.run(&argv(&["sh", "-c", "exit 1"]));
-        let _ = w.run(&argv(&["/nonexistent/agent-web-test"]));
+        // A probe that failed and was let go leaves a later refusal a refusal.
+        let _ = w.run(&argv(&["sh", "-c", "echo 'no such item' >&2; exit 1"]));
+        assert_eq!(w.failure("bad slug".into()).kind, Fail::Refused);
+        let e = w.run(&argv(&["/nonexistent/agent-web-test"])).unwrap_err();
+        assert_eq!(w.failure(format!("cancel: {e}")).kind, Fail::NotRun);
         assert_eq!(
-            w.failure("agent-queue said no".into()),
-            Failure::new(Fail::Failed, "agent-queue said no")
+            w.failure("agent-queue: no such item".into()).kind,
+            Fail::Failed
         );
+        // `output` keeps its kind too.
+        let e = w
+            .output(&argv(&["/nonexistent/agent-web-test"]))
+            .unwrap_err();
+        assert_eq!(w.failure(e).kind, Fail::NotRun);
     }
 
     /// Records every argv; fails the ones whose first word is in `fail`.
