@@ -202,7 +202,9 @@ file_story() {
       return 0
     fi
   fi
-  [ "${4%-*}" = "$code" ] && of=" #of/$4"
+  # a named epic is tagged whichever board it is on: a verify of another board's epic (hc-1793, ar-4938) was written
+  # with no #of/ when only this board's codes passed (hc-1842)
+  [ -z "$4" ] || of=" #of/$4"
   # The row's words: no markers or #tags of the task's own. The board refuses untyped text, so the
   # row is `notes`'s typed form of them, cut to the board's 80.
   text="$(bare_words <<<"$text")"

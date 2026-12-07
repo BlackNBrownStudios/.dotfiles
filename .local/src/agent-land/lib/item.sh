@@ -425,10 +425,12 @@ after_merge_add() {
   local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
 }
 
+# The title area is deploy for both: `notes ptask` links a typed row to its area system's standing epic, and
+# after-merge is no system, so hc-1787 was written with no #of/ (hc-1842).
 # merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
 # step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
 # project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
