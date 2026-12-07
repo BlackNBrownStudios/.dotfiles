@@ -440,7 +440,11 @@ const SPR_COLS = ["project", "version", "started", "cut", "left", "done", "finis
 const SPR_HEADS = { project: "PROJECT", version: "VERSION", started: "STARTED", cut: "CUT", left: "LEFT", done: "DONE", finish: "FINISH (7d rate)", build: "BUILD" };
 const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", queued: false, started: "11-19 14:25", cut: "11-19 15:59", left: "49m", done: "0/2", finish: "~15:40", late: false, build: "none", ...o });
 const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: "queued", done: "0/1" });
-const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS, ...o });
+// The other tables' heads ride the same read (hub_core::project_sprints PAST_HEADS, LAST_HEADS, sprint_page::GROUP_HEAD).
+const SPR_PAST_HEADS = { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" };
+const SPR_LAST_HEADS = { project: "PROJECT", version: "VERSION", line: "SCORE" };
+const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS,
+  past_heads: SPR_PAST_HEADS, last_heads: SPR_LAST_HEADS, group_head: "AREA", ...o });
 
 test("a failed re-read of the sprints keeps the windows and says above them that they were not read", async () => {
   ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], { last: [] }) };
@@ -513,6 +517,8 @@ test("a project's Sprint tab has its open window, the queued one, and the scored
   assert.match(pastHtml, /<td class="warn">1d late<\/td>/, "a late cut is marked");
   assert.match(pastHtml, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a>/, "a scored version links to its page");
   assert.doesNotMatch(pastHtml, /delivered 4 of 5|data-past/, "no past row folds open");
+  assert.match(pastHtml, /<th data-role="lead" data-label="VERSION">VERSION<\/th><th data-role="" data-label="OPENED">/, "Past's heads are the served ones");
+  assert.match(across, /<tr><th data-role="lead" data-label="AREA">AREA<\/th>/, "the area column's head is the served one");
   assert.ok(ctx.sent.some((x) => x.u === "/api/sprints?scope=bnb%2Fdemo"), "the project's windows are read under its scope");
 });
 

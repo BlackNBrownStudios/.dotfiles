@@ -6,9 +6,9 @@
 # sheet, appending the agent changelog, summarising the frozen note -- has to happen with
 # no TTY to ask.
 #
-# The level argument is where this can go quietly wrong. With none, notes derives the bump from
-# what the version holds (stages.md, "Versions"); a level given overrides it, and a major is
-# only ever asked for.
+# The level argument is where this can go quietly wrong. With none, notes numbers the version it
+# cuts from what that version holds and opens the patch after it (stages.md, "Versions"); a
+# level given bumps the next instead, and a major is only ever asked for.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -215,6 +215,57 @@ LIB
   # and the sheet is untouched: the refusal happens BEFORE notes is asked to roll
   run notes_calls
   refute_output --partial 'projects --release demoapp'
+}
+
+# $1=what `notes projects --version-of <name> --cut` prints, or `fail` for a notes older than --cut.
+# Without it, the stub prints the sheet's number for --cut too.
+with_cut() {
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.stub"
+  cat > "$SANDBOX/bin/notes" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --cut "*) [ '$1' = fail ] && exit 2; printf '%s\\n' '$1'; exit 0 ;; esac
+exec "\$(dirname "\$0")/notes.stub" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/notes"
+}
+
+@test "a no-level roll checks the tag of the number notes cuts, not the sheet's" {
+  # A feature closed in v1.13.2 makes notes cut it as v1.14.0, a version the v1.13.2 tag never
+  # shipped. Checking the sheet's number let that freeze through.
+  with_frozen
+  with_shipping_project demoapp v1.13.2 demoapp-v1.13.2
+  with_cut v1.14.0
+  run "$NOTES_ROLL" personal demoapp
+  assert_failure
+  assert_output --partial 'refusing to freeze v1.14.0'
+  assert_output --partial 'to freeze it as v1.13.2, name the level (patch)'
+  run notes_calls
+  refute_output --partial 'projects --release demoapp'
+  # control: a level names the number, so the sheet's tagged v1.13.2 is what freezes
+  run "$NOTES_ROLL" personal demoapp patch
+  assert_success
+  run notes_calls
+  assert_output --partial 'projects --release demoapp --patch'
+}
+
+@test "a no-level roll REFUSES when notes cannot say what number it cuts" {
+  # NEGATIVE CONTROL: a notes older than --cut must not leave the sheet's number checked.
+  with_frozen
+  with_shipping_project demoapp v1.13.2 demoapp-v1.13.2
+  with_cut fail
+  run "$NOTES_ROLL" personal demoapp
+  assert_failure
+  assert_output --partial 'cannot say what number it cuts'
+  run notes_calls
+  refute_output --partial 'projects --release demoapp'
+}
+
+@test "a no-level roll passes when a tag ships the number notes cuts" {
+  with_frozen
+  with_shipping_project demoapp v1.13.2 demoapp-v1.13.2 demoapp-v1.14.0
+  with_cut v1.14.0
+  run "$NOTES_ROLL" personal demoapp
+  assert_success
 }
 
 @test "the newest tag being higher does not stand in for the one being rolled" {

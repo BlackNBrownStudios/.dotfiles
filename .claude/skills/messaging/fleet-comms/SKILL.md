@@ -1,7 +1,7 @@
 ---
 name: fleet-comms
 description: >-
-  How one agent session talks to another without noise: which channel, when to send, how to word it, sending a review to a peer's plan. Use before any cross-session message or when one arrives. Stopping the fleet for load is fleet-pace.
+  How one agent session talks to another without noise: which channel, when to send, how to word it, a review of a peer's plan. Use before any cross-session message or when one arrives. Stopping the fleet for load: fleet-pace.
 metadata:
   category: messaging
   tags: [agents, coordination, sendmessage, hold]
