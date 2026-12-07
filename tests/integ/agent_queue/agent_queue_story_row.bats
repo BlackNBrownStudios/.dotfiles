@@ -34,10 +34,10 @@ esac
 exec notes-story "$@"
 STUB
   chmod +x "$SANDBOX/bin/notes"
-  run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "fix(menu): verify zz-4938 an outcome"
+  run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "fix(menu): check an outcome"
   assert_success
   run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "-- fix(menu): verify zz-4938 an outcome #low #of/zz-4938"
+  assert_output --partial "-- fix(menu): check an outcome #low #of/zz-4938"
 }
 
 @test "add files a started story row under the item's epic and links it as row:" {
