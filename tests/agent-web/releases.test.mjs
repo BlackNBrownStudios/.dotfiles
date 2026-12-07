@@ -230,10 +230,10 @@ test("an app page whose first read failed says why, never that it shows the last
   run("st.page = 'apps/other'; relst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
   const b = box.innerHTML;
   assert.match(b, /Releases \/ other<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
-  assert.doesNotMatch(b, /Not read again|reading\.\.\./, "nothing of this app was ever read, and the read is not on its way");
+  assert.doesNotMatch(b, /Last read kept|reading\.\.\./, "nothing of this app was ever read, and the read is not on its way");
   // NEGATIVE CONTROL: the same failure over this app's own read keeps it and says so above it.
   run("st.page = 'apps/binks'; relst.render()");
-  assert.match(box.innerHTML, /<div class="kb-card err">Not read again, showing the last read: Could not read releases \(HTTP 502\): gone<\/div>[\s\S]*binks-prod/);
+  assert.match(box.innerHTML, /<div class="kb-card err">Last read kept, not read again: Could not read releases \(HTTP 502\): gone<\/div>[\s\S]*binks-prod/);
   run("relst.err = null; relst.render()");
 });
 
@@ -653,10 +653,10 @@ test("a release page whose first read failed says why, never that it shows the l
   run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
   const b = box.innerHTML;
   assert.match(b, /Releases \/ binks \/ 3<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
-  assert.doesNotMatch(b, /Not read again/, "release 3 was never read");
+  assert.doesNotMatch(b, /Last read kept/, "release 3 was never read");
   // NEGATIVE CONTROL: the same failure over release 2's own read says it shows the last read.
   run("st.page = 'apps/binks/2'; rlst.page = st.page; relst.render()");
-  assert.match(box.innerHTML, /<div class="kb-card err">Not read again, showing the last read: Could not read releases \(HTTP 502\): gone<\/div>/);
+  assert.match(box.innerHTML, /<div class="kb-card err">Last read kept, not read again: Could not read releases \(HTTP 502\): gone<\/div>/);
   run("rlst.err = null");
   relpage = {};
 });

@@ -92,7 +92,7 @@ test("readPanel is the error card for a failed first read and the wait word othe
 
 test("stalePanel says a re-read failed over what is kept, and is nothing when the read was good", () => {
   const run = ui();
-  assert.equal(run('stalePanel("HTTP <502>")'), '<div class="kb-card err">Not read again, showing the last read: HTTP &lt;502&gt;</div>');
+  assert.equal(run('stalePanel("HTTP <502>")'), '<div class="kb-card err">Last read kept, not read again: HTTP &lt;502&gt;</div>');
   assert.equal(run("stalePanel(null)"), "");
 });
 

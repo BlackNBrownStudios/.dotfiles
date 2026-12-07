@@ -584,8 +584,8 @@ test("a failed re-read of the switches keeps them and says above them that they 
   showLive(live());
   run(`slive.err = "Could not read settings (HTTP 502)."; settingsRender()`);
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-card err">Not read again, showing the last read: Could not read settings \(HTTP 502\)\.<\/div>/);
-  assert.ok(h.indexOf("Not read again") < h.indexOf("Machine mode"), "above the switches it kept");
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read settings \(HTTP 502\)\.<\/div>/);
+  assert.ok(h.indexOf("Last read kept") < h.indexOf("Machine mode"), "above the switches it kept");
   run("slive.err = null");
 });
 

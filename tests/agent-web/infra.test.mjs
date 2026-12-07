@@ -407,7 +407,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
 
 test("a failed refresh keeps the page on screen and says so", () => {
   const h = drawPage("machines/aws-burst-1", machinePage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /<div class="kb-card err">Not read again, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /Sensors/, "the page is still drawn");
 });
 
@@ -447,7 +447,7 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
 
 test("a failed pool refresh keeps the page on screen and says so", () => {
   const h = drawPool("unity", poolPage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /<div class="kb-card err">Not read again, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /No machine runs its jobs now\./);
   assert.match(h, /Nothing waits for it\./);
 });

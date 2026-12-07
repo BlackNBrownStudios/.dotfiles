@@ -285,7 +285,7 @@ const errCard = (e) => errPanel(e, { card: true });
 const errPanels = (errs) => (errs || []).filter(Boolean).map(errCard).join("");
 // A page drawn from its last good read whose re-read failed: says so and why (text), above what it
 // kept; nothing when the last read was good.
-const stalePanel = (err) => (err ? errPanel(`Not read again, showing the last read: ${err}`, { card: true }) : "");
+const stalePanel = (err) => (err ? errPanel(`Last read kept, ${NOT_READ} again: ${err}`, { card: true }) : "");
 // A part of a tab that a phone folds to one line, so what needs attention comes first; a wider
 // screen always shows it and never sees the summary (app.css). summary is html and says the part's
 // state, because it is all a phone shows. PFOLD holds what was opened, so no tab keeps its own map.

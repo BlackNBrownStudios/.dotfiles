@@ -179,7 +179,7 @@ test("a failed read says so over the rows it could not replace", () => {
   fresh();
   ast.err = "502";
   run("ast.render()");
-  assert.match(box.innerHTML, /<div id="actions-stale"><div class="kb-card err">Not read again, showing the last read: 502<\/div><\/div>/);
+  assert.match(box.innerHTML, /<div id="actions-stale"><div class="kb-card err">Last read kept, not read again: 502<\/div><\/div>/);
   assert.equal(box.innerHTML.match(/502/g).length, 1, "said once, above the rows, never again in the head");
   assert.match(box.innerHTML, /agent-1/);
 });

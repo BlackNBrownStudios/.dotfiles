@@ -416,13 +416,13 @@ test("a failed re-read of the sprints keeps the windows and says above them that
   vm.runInContext("refreshSprints();", ctx);
   await settle(); await settle();
   const html = box("p-sprints").innerHTML;
-  assert.match(html, /^<div class="kb-card err">Not read again, showing the last read: Could not read sprints \(HTTP 502\): notes down/);
+  assert.match(html, /^<div class="kb-card err">Last read kept, not read again: Could not read sprints \(HTTP 502\): notes down/);
   assert.match(html, /v0\.3\.0/, "the windows last read stay");
   // NEGATIVE CONTROL: a good read takes the line off.
   ctx.answers["/api/sprints"] = sprAnswer([sprRow({})], { last: [] });
   vm.runInContext("refreshSprints();", ctx);
   await settle(); await settle();
-  assert.doesNotMatch(box("p-sprints").innerHTML, /Not read again/);
+  assert.doesNotMatch(box("p-sprints").innerHTML, /Last read kept/);
 });
 
 test("Board shows rows only: the windows are the Sprints tab's", async () => {

@@ -71,7 +71,7 @@ test("a failed re-read keeps the last table and says above it that it was not re
   try { await run("one.refresh()"); } finally { ctx.fetch = real; }
   const h = box("tt").innerHTML;
   assert.match(h, /rows a,b,c/, "the last table stays");
-  assert.match(h, /<div id="tt-stale"><div class="kb-card err">Not read again, showing the last read: Could not read one \(HTTP 502\): upstream gone\./);
+  assert.match(h, /<div id="tt-stale"><div class="kb-card err">Last read kept, not read again: Could not read one \(HTTP 502\): upstream gone\./);
   assert.ok(h.indexOf("tt-stale") < h.indexOf("rows a,b,c"), "the error sits above the stale table");
   body = { table: summary, rows: ["a", "b", "c"] };
   try { await run("one.refresh()"); } finally { body = {}; }
