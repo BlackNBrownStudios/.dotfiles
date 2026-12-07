@@ -23,7 +23,7 @@ candidates_drop() {
 picks() {
   local cands="$1" room="$2"
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  # bounded: the ids of queued triage rows, capped by the triage lane's in-flight limit; project area names, one per project; one line per dispatch policy rule; a numeric setting
+  # bounded: the ids of queued triage rows, capped by the in-flight limit of the triage lane; project area names, one per project; one line per dispatch policy rule; a numeric setting
   jq -sc --slurpfile room <(printf '%s\n' "$room") --argjson triage_queued "$(triage_queued_json "$cands")" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
@@ -832,7 +832,7 @@ t3_rows() {
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
 t3_ready() {
   [ -n "$1" ] || return 0
-  # bounded: the ids of queued triage rows, capped by the triage lane's in-flight limit; one line per dispatch policy rule; project area names, one per project
+  # bounded: the ids of queued triage rows, capped by the in-flight limit of the triage lane; one line per dispatch policy rule; project area names, one per project
   jq -sc --argjson triage_queued "$(triage_queued_json "$1")" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d

@@ -148,7 +148,7 @@ if [ -f "$REG" ]; then
     | $raw' "$REG" >> "$TMP" 2>/dev/null || { rm -f "$TMP"; exit 0; }
 fi
 
-# bounded: a number or flag with a null or zero default; a numeric setting; one session's usage record
+# bounded: a number or flag with a null or zero default; a numeric setting; one session usage record
 jq -nc \
   --arg sid "$SID" \
   --arg project "$PROJECT_NAME" \

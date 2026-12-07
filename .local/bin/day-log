@@ -156,7 +156,7 @@ gather() {
     # merged PRs; one that cannot be read is left out and prints "?".
     donefig='{}'
     for n in shipped checks; do
-      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0][0]' <<< "$donefig")"
+      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$donefig")"
     done
     echo "$donefig" > "$tmp/done"
   fi

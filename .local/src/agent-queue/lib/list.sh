@@ -121,14 +121,14 @@ cmd_mine() {
   local items=""
   if [ -z "$session" ] && [ -n "$sid" ]; then
     items="$(collect running waiting review)" || die "could not read the queue"
-    slugs="$(jq -r --arg s "$sid" '.[] | select((.sessions // "") | split(" ") | index($s[0])) | .slug' <<<"$items")" ||
+    slugs="$(jq -r --arg s "$sid" '.[] | select((.sessions // "") | split(" ") | index($s)) | .slug' <<<"$items")" ||
       die "could not read the queue"
   fi
   [ "$only" -eq 0 ] || [ -n "${slugs:-}" ] || return 1
   if [ -z "${slugs:-}" ]; then
     [ -n "$session" ] || session="$(own_session)" || { [ -n "$sid" ] && return 1; die "not in tmux: pass --session <server>:<session>"; }
     [ -n "$items" ] || items="$(collect running waiting review)" || die "could not read the queue"
-    slugs="$(jq -r --arg s "$session" '.[] | select(.state == "running" and .session == $s[0]) | .slug' <<<"$items")" || die "could not read the queue"
+    slugs="$(jq -r --arg s "$session" '.[] | select(.state == "running" and .session == $s) | .slug' <<<"$items")" || die "could not read the queue"
   fi
   [ -n "$slugs" ] || return 1
   if [ "$(wc -l <<<"$slugs")" -gt 1 ]; then

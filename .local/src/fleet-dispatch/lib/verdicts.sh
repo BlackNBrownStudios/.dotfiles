@@ -449,7 +449,7 @@ cmd_suggest() {
   load_gates; load_pool_idle
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
-  # bounded: the ids of queued triage rows, capped by the triage lane's in-flight limit; project area names, one per project; one line per dispatch policy rule
+  # bounded: the ids of queued triage rows, capped by the in-flight limit of the triage lane; project area names, one per project; one line per dispatch policy rule
   jq -sc --argjson triage_queued "$(triage_queued_json "$cands")" --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
     --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by

@@ -43,6 +43,17 @@ rs() { { printf 'trait T {\n    fn %s(&self);\n}\nfn %s() {\n' "$2" "$2"; for i 
   assert_output 'a.py:1 decide 160->170'
 }
 
+@test "a shell function's # bounded: marker line adds no length; any other added line does (negative control)" {
+  shf a.sh decide 199; a=$(commit)
+  { printf '#!/usr/bin/env bash\ndecide() {\n  # bounded: a count\n'; for i in $(seq 199); do printf '  echo %s\n' "$i"; done; printf '}\n'; } >"$R/a.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  { printf '#!/usr/bin/env bash\ndecide() {\n  # why not\n'; for i in $(seq 199); do printf '  echo %s\n' "$i"; done; printf '}\n'; } >"$R/a.sh"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output 'a.sh:2 decide 201->202'
+}
+
 @test "a long function that shrinks or stays the same is clean (negative control)" {
   py a.py decide 199; a=$(commit)
   py a.py decide 189; b=$(commit)
