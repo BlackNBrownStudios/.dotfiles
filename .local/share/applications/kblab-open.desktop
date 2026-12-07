@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=kblab link router
+Comment=Home-lab links open in the kblab panel, every other link in the browser views.conf names
+Exec=kblab-app route %u
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;

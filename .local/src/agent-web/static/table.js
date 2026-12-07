@@ -32,13 +32,15 @@ function tblSet(query, patch, pre = "") {
 const tblOf = (e) => e.target?.closest?.("[data-tbl]")?.dataset.tbl || "";
 
 // The headers are hidden on a phone, so this dropdown sorts there instead (app.css shows it only
-// at phone width). Each option is `key|dir`; the sorted column also offers its opposite.
+// at phone width). Each option is `key|dir`, worded by the column's served label where it has one
+// (Space's class slots); the sorted column also offers its opposite.
 function tblSort(t) {
   if (!t.columns?.length) return "";
   const opt = (v, label, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
   const flip = (d) => (d === "asc" ? "desc" : "asc");
+  const name = (c) => c.label || c.key;
   return `<select class="tsort" data-tsv title="sort">${opt("|", "default sort", !t.sort)}` + t.columns.map((c) =>
-    opt(`${c.key}|${c.sort || c.next_dir}`, `sort: ${c.key}`, !!c.sort) + (c.sort ? opt(`${c.key}|${flip(c.sort)}`, `sort: ${c.key} reversed`, false) : "")).join("") + `</select>`;
+    opt(`${c.key}|${c.sort || c.next_dir}`, `sort: ${name(c)}`, !!c.sort) + (c.sort ? opt(`${c.key}|${flip(c.sort)}`, `sort: ${name(c)} reversed`, false) : "")).join("") + `</select>`;
 }
 
 // One facet's dropdown: a pill naming the column and what is ticked, opening a checklist of its
