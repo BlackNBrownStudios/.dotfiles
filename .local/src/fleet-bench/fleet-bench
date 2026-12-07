@@ -1308,7 +1308,7 @@ LOOP_WINDOW_S=$((7 * 86400))   # the KPI table's 7d
 # --- canary: a fixed eval set run weekly, so "the agents got better" reads apart from "the task
 # mix changed". A task is one merged PR as data in BENCH_CANARY_DIR/<id>.json: {id, project, pr,
 # base (the commit before it), merge, task (its row text), pts (its size on the board's #pts/ scale,
-# scored by the size rubric, .config/inbox-size/prompt.md; a score row never copies it), accept (the oracle's test names),
+# scored by the size rubric, .config/inbox-size/rubric.md; a score row never copies it), accept (the oracle's test names),
 # oracle: {paths, cmd}}. The oracle is the PR's own tests, laid over the session's tree from
 # merge, so a session can neither see nor edit what scores it. A cmd run from tests/vendor (bats) needs the
 # link canary start, score and verify lay (canary_vendor); by hand, link the main checkout's tests/vendor first. A task with no merged PR (a known-answer

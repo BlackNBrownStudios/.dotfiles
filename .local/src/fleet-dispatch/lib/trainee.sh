@@ -34,7 +34,7 @@ item_points() { jq -r 'first((.points | tostring | select(test("^[0-9]+$"))), ((
 
 # item_band <item json> -> the item's size band (s, m, l, xl) in lower case: its board row's now (`size`,
 # which runnable joins), else its task's #size/ tag (item_size), or nothing. A trainee reads it only when
-# the row has no points: the scoring runner (inbox-size) is off since 2026-11-29, so 218 of 231 rows filed
+# the row has no points: the scoring runner (inbox-size, retired) was off from 2026-11-29, so 218 of 231 rows filed
 # since carry a #size/ tag alone, and the floor took none of them (ar-7427).
 item_band() { local b; b=$(jq -r '.size // empty | ascii_downcase' <<<"$1"); [ -n "$b" ] && echo "$b" || item_size "$1"; }
 

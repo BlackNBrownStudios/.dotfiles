@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the outbox and the area passes: routing, --watch, #ask lines, --retag, --size and --link.
+# agentctl-inbox-triage, the outbox and the area passes: routing, --watch, #ask lines, --retag and --link.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 # shard-seconds: 60 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
@@ -540,18 +540,6 @@ ask_stub() {
   refute_line --regexp 'roll the credits .*#of/'
 }
 
-@test "--backlog: a rewrite may carry a new epic, filed #new before the row goes under it" {
-  systems ui
-  sheet '' '- [ ] pause menu #low <!-- id:sc-1 -->\n'
-  answer '{"n": 1, "action": "rewrite", "row": "feat(ui): a pause menu with resume and quit #size/m", "epic": "epic(ui): a pause menu mid-match"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  grep -qx 'scratch: ui' "$NOTES_FIXTURE/prompt.txt" || fail "the systems never reached the model"
-  run tasks
-  assert_output --regexp 'epic\(ui\): a pause menu mid-match .*#new.*id:sc-2'
-  assert_output --regexp 'feat\(ui\): a pause menu with resume and quit .*#of/sc-2.*id:sc-1'
-}
-
 @test "--backlog --priority: each untagged row gets the model's priority through ptask tag, a tagged row is not asked, a bad answer writes nothing" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n- [ ] the menu flickers #requested #v0.2.0 <!-- id:sc-5 -->\n'
@@ -652,32 +640,14 @@ ask_stub() {
   [ ! -e "$NOTES_FIXTURE/model.log" ]
 }
 
-@test "--backlog --size: each row with no points gets the model's points and their size band, a pointed row or an epic is not asked, an off-scale answer writes nothing" {
-  export INBOX_SIZE_CMD=model-stub
-  sheet '' '- [ ] epic(ui): menus #epic <!-- id:sc-3 -->\n- [ ] the save is slow #size/s <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #pts/2 #size/s <!-- id:sc-7 -->\n  - [ ] a child step <!-- id:sc-8 -->\n'
-  # rows reach the model in sheet order: sc-4, sc-5, sc-6; a second answer for n 1 is ignored
-  answer '{"n": 1, "pts": 5}' '{"n": 1, "pts": 1}' '{"n": 2, "pts": 13}' '{"n": 3, "pts": 4}'
-  CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --size --project scratch
-  assert_success
-  assert_output --partial 'size: scored 2, left 1, refused 0'
-  run notes log --json --action tagged
-  assert_equal "$(jq -sc 'map([.id, .by])' <<<"$output")" '[["sc-4","inbox-size"],["sc-5","inbox-size"]]'
-  refute grep -q 'logo\|epic(ui)\|child step' "$NOTES_FIXTURE/prompt.txt"
-  grep -q 'should be split' "$NOTES_FIXTURE/prompt.txt" || fail "the rubric never reached the model"
-  run tasks
-  assert_output --regexp 'the save is slow #pts/5 #size/m <!-- id:sc-4 -->'
-  refute_output --partial 'slow #size/s'
-  assert_output --regexp 'the menu flickers #pts/13 #size/l <!-- id:sc-5 -->'
-  assert_output --regexp '\[ \] the jump is floaty <!-- id:sc-6 -->'
-}
-
-# NEGATIVE CONTROL: --size with --priority would run two passes' writes under one name; refused.
-@test "--size without --backlog, or with --priority, is refused and asks no model" {
-  run "$TRIAGE" --size
+# NEGATIVE CONTROL: the rewrite and size passes are retired (inbox-backlog, inbox-size), so each is refused and asks no model.
+@test "the retired passes are refused: a plain --backlog and --size" {
+  run "$TRIAGE" --backlog
   assert_failure 2
-  assert_output --partial '--size goes with --backlog'
-  run "$TRIAGE" --backlog --size --priority
+  assert_output --partial '--backlog goes with --priority or --link'
+  run "$TRIAGE" --backlog --size
   assert_failure 2
+  assert_output --partial 'unknown argument: --size'
   [ ! -e "$NOTES_FIXTURE/model.log" ]
 }
 
