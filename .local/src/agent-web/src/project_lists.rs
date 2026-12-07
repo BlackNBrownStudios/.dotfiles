@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use hub_core::departments::Dept;
 use hub_core::page::Page;
 use hub_core::project_lists::{self, DocRow};
@@ -73,6 +74,13 @@ fn dept_list(d: Option<&Dept>, kind: &str, k: Keys) -> Option<Value> {
         "pipes" => shown(d.map_or(&[][..], |d| &d.pipes[..]), k, kind),
         _ => return None,
     })
+}
+
+/// The opened page and its lists: the page route re-reads the kept page the lists answer from.
+pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new()
+        .route("/api/projects/{name}/page", get(crate::projects::page))
+        .route("/api/projects/{name}/lists/{kind}", get(list))
 }
 
 pub async fn list(
