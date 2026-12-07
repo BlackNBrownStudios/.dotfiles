@@ -28,6 +28,9 @@ title="<b>Trader league</b>"
 
 # One instant query, each family tagged with an `s` label. Aggregating by bot folds two exporter
 # pods during a rollout into one series; dry_run takes the min so either pod reporting live counts.
+# The bar's three figures are Prometheus aggregations, so this chip counts nothing itself
+# (dotfiles docs/dashboards.md rule 8; no hub-core card owns the league). A bot is a name with a
+# trader_bot_* series: the watcher also covers accounts that are not league bots.
 q=''
 for s in bot_open_trades bot_profit_pct watch_breached; do
   q+="${q:+ or }label_replace(max by (bot) (trader_$s), \"s\", \"$s\", \"\", \"\")"
@@ -36,29 +39,32 @@ q+=" or label_replace(min by (bot) (trader_bot_dry_run), \"s\", \"bot_dry_run\",
 for s in bankroll_breached ingest_age_seconds; do
   q+=" or label_replace(max (trader_$s), \"s\", \"$s\", \"\", \"\")"
 done
+q+=" or label_replace(sum (max by (bot) (trader_bot_open_trades)), \"s\", \"open\", \"\", \"\")"
+q+=" or label_replace(count (max by (bot) (trader_bot_profit_pct) > 0), \"s\", \"in_profit\", \"\", \"\")"
+q+=" or label_replace(count (max by (bot) ({__name__=~\"trader_bot_(open_trades|profit_pct|dry_run)\"})), \"s\", \"bots\", \"\", \"\")"
 raw="$(prom_q "$q")" || waybar_unknown "$ICON" "$title" "cannot read $PROM_URL"
 
-# The league as one object: the bots with a trader_bot_* series, the watched names breached today
-# (the watcher also covers accounts that are not league bots), the bankroll flag and the ingest age.
+# The league as one object: the figures, per-bot fields by bot, the watched names breached today,
+# the bankroll flag and the ingest age (null when not reported).
 league="$(jq -c '
   [.data.result[] | {s: .metric.s, bot: .metric.bot, v: (.value[1] | tonumber)}] as $r
-  | {bots: ([$r[] | select(.bot != null and (.s | startswith("bot_")))] | group_by(.bot)
-            | map({bot: .[0].bot} + (map({(.s): .v}) | add))),
-     breached: [$r[] | select(.s == "watch_breached" and .v == 1) | .bot] | sort,
-     bankroll: (first($r[] | select(.s == "bankroll_breached") | .v) // 0),
-     ingest: (first($r[] | select(.s == "ingest_age_seconds") | .v) // null)}' <<< "$raw" 2>/dev/null)"
-[ "$(jq '.bots | length' <<< "${league:-null}" 2>/dev/null)" -gt 0 ] 2>/dev/null \
+  | def fig($s): first($r[] | select(.s == $s and .bot == null) | .v);
+  {open: (fig("open") // 0 | floor), up: (fig("in_profit") // 0 | floor), count: (fig("bots") // 0 | floor),
+   bots: (reduce ($r[] | select(.bot != null and (.s | startswith("bot_")))) as $x ({}; .[$x.bot][$x.s] = $x.v)
+          | to_entries | map(.value + {bot: .key})),
+   breached: [$r[] | select(.s == "watch_breached" and .v == 1) | .bot] | sort,
+   bankroll: (fig("bankroll_breached") // 0 | floor),
+   ingest: (fig("ingest_age_seconds") // null)}' <<< "$raw" 2>/dev/null)"
+[ "$(jq '.count' <<< "${league:-null}" 2>/dev/null)" -gt 0 ] 2>/dev/null \
   || waybar_unknown "$ICON" "$title" "no trader_bot_* series on $PROM_URL"
 
 # open, in profit, bots, then the comma lists of live and breached bots, the bankroll flag and the
 # ingest age in whole seconds (- when not reported).
 IFS=$'\t' read -r open up count live breached bankroll ingest < <(jq -r '
-  [(.bots | map(.bot_open_trades // 0) | add | floor),
-   (.bots | map(select((.bot_profit_pct // 0) > 0)) | length),
-   (.bots | length),
-   (.bots | map(select(.bot_dry_run == 0) | .bot) | join(", ") | if . == "" then "-" else . end),
+  [.open, .up, .count,
+   (.bots | map(select(.bot_dry_run == 0) | .bot) | sort | join(", ") | if . == "" then "-" else . end),
    (.breached | join(", ") | if . == "" then "-" else . end),
-   (.bankroll | floor),
+   .bankroll,
    (if .ingest == null then "-" else (.ingest | floor) end)] | @tsv' <<< "$league")
 
 level=0 flags=''

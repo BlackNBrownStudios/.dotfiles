@@ -23,7 +23,8 @@ STUB
 }
 
 # feed [<bot>:<open>:<profit>[:<dry_run>[:<breached>]]]... [bankroll=<0|1>] [ingest=<seconds>]
-# Writes what the tagged query returns: one row per series, its family in the `s` label.
+# Writes what the tagged query returns: one row per series, its family in the `s` label, then the
+# open, in_profit and bots figures Prometheus computes.
 feed() {
   python3 - "$FX/prom.json" "$@" <<'PY'
 import json, sys
@@ -40,6 +41,13 @@ for a in sys.argv[2:]:
         row("bot_open_trades", p[1], p[0]); row("bot_profit_pct", p[2], p[0])
         row("bot_dry_run", p[3], p[0]); row("watch_breached", p[4], p[0])
 if ingest != "none": row("ingest_age_seconds", ingest)
+# The figures Prometheus aggregates: count() of nothing returns no row, as the real query does.
+bots = {r["metric"]["bot"]: r for r in rows if r["metric"].get("bot") and r["metric"]["s"].startswith("bot_")}
+if bots:
+    row("open", sum(float(r["value"][1]) for r in rows if r["metric"]["s"] == "bot_open_trades"))
+    row("bots", len(bots))
+    up = sum(1 for r in rows if r["metric"]["s"] == "bot_profit_pct" and float(r["value"][1]) > 0)
+    if up: row("in_profit", up)
 json.dump({"status": "success", "data": {"resultType": "vector", "result": rows}}, open(sys.argv[1], "w"))
 PY
 }
