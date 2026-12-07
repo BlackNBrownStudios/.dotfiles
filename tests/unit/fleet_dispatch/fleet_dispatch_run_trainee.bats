@@ -300,9 +300,9 @@ load 'fleet_dispatch_run_trainee'
   for k in human dead skip; do
     [ -z "$(agent-queue show "tr-$k" --json 2>/dev/null)" ] || fail "the trainee floor promoted tr-$k"
   done
-  # The run's reap asked the human about the dead row: it waits on that ask, not on its failures.
-  assert_output --partial 'asked about game: tr-dead (failed 2 times, ask '
-  grep -qE '#ask/[A-Za-z0-9_-]+/retry <!-- id:tr-dead -->' "$NOTES_FIXTURE/rows.game.agent" || fail "dead row not gated on the ask"
+  # The run's reap put the dead row on the board's decision sheet: it waits on its line there, not on its failures (plan naur P4).
+  assert_output --partial 'asked about game: tr-dead (failed 2 times, decision sheet '
+  grep -qE '#ask/[A-Za-z0-9_-]+/line <!-- id:tr-dead -->' "$NOTES_FIXTURE/rows.game.agent" || fail "dead row not gated on its sheet line"
   assert_equal "$(jq -r 'select(.key == "tr-dead") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | tail -1)" cleared
   run trainee_rows
   refute_output --partial '"key":"tr-dead"'
