@@ -209,14 +209,16 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("agent-web-kept-{name}-{}", std::process::id()))
+    }
+
     /// A restart: the read a stopped server kept answers the first request at once, and that
     /// request starts one refresh behind it, which lands in the slot.
     #[tokio::test]
     async fn a_cache_loaded_from_its_snapshot_answers_at_once_and_refreshes_once() {
         let mut rx = super::super::tests::announced();
-        let dir = std::env::temp_dir().join(format!("agent-web-kept-{}", std::process::id()));
-        let path = dir.join("kept-test.json");
-        let bad = dir.join("kept-test-bad.json");
+        let dir = scratch("load");
         let before = Kept {
             at: Instant::now(),
             key: "q".to_string(),
@@ -225,8 +227,7 @@ mod tests {
             cleared: 0,
             settled: true,
         };
-        write(&path, &encode(&before).unwrap());
-
+        write(&dir.join("kept-test.json"), &encode(&before).unwrap());
         let cache: ReadCache<u32, 60, String> = ReadCache::new("kept-test");
         cache.keep_in(&dir);
         let reads = Arc::new(AtomicU32::new(0));
@@ -253,30 +254,37 @@ mod tests {
         );
         let landed = cache.get("q".to_string(), read(10)).await.unwrap();
         assert_eq!(*landed, 8, "the refresh the first request started");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        std::fs::write(&bad, br#"{"build":"old","key":"q","value":"not a number"}"#).unwrap();
+    #[test]
+    fn a_snapshot_of_another_type_is_dropped() {
+        let dir = scratch("bad");
+        let bad = dir.join("kept-test-bad.json");
+        write(&bad, br#"{"build":"old","key":"q","value":"not a number"}"#);
         let other: ReadCache<u32, 60, String> = ReadCache::new("kept-test-bad");
         other.keep_in(&dir);
         assert!(
             !bad.exists(),
             "a file another build's type wrote is dropped"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
+    #[test]
+    fn a_snapshot_that_reads_back_different_is_dropped() {
         #[derive(Serialize, Deserialize, PartialEq, Default)]
         struct Lossy {
             #[serde(skip_deserializing)]
             shown: u32,
         }
-        let lossy_path = dir.join("kept-test-lossy.json");
-        std::fs::write(
-            &lossy_path,
-            br#"{"build":"x","key":null,"value":{"shown":3}}"#,
-        )
-        .unwrap();
+        let dir = scratch("lossy");
+        let path = dir.join("kept-test-lossy.json");
+        write(&path, br#"{"build":"x","key":null,"value":{"shown":3}}"#);
         let lossy: ReadCache<Lossy, 60> = ReadCache::new("kept-test-lossy");
         lossy.keep_in(&dir);
         assert!(
-            !lossy_path.exists(),
+            !path.exists(),
             "a type that drops a field when read back is not loaded"
         );
         let _ = std::fs::remove_dir_all(&dir);
