@@ -485,7 +485,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): play tests .*#after/hm-5 <!-- id:gm-4 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): augments in the bag (agent row gm-8) #after/hm-7 <!-- id:hm-8 -->' <<<"$human"
   [[ $agent != *'#after/gm-5'* && $human != *'#after/gm-7'* ]]
-  # an open gate stays though a copy names it; a dead one with no copy stays for starved (stuck_rows)
+  # an open gate stays though a copy names it; a dead one with no copy is route's (row_state's move ungate)
   grep -q '^- \[ \] feat(game): waits on an open row .*#after/gm-1 <!-- id:gm-2 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on a row nobody filed .*#after/gm-404 <!-- id:gm-3 -->' <<<"$agent"
   # NEGATIVE CONTROL: before ar-4768 the copy had to sit on the gated row's own project, so this stayed #after/ap-8
@@ -496,8 +496,10 @@ rerun_item() {
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
   grep -qxF 'notes --profile personal ptask tools --agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
   kpi_bar 99; run row_state_write; assert_success
+  run cmd_route --dry-run
+  assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
   run cmd_starved
-  assert_output --partial 'gm-3 (game, waits): #after/gm-404 never clears: '
+  refute_output --partial 'gm-3 ('
   refute_output --partial 'gm-4 ('
   refute_output --partial 'hm-8 ('
   refute_output --partial 'tl-1 ('
@@ -542,7 +544,7 @@ rerun_item() {
   row game agent gm-32 "- [/] feat(game): matches page shows them $T <!-- id:gm-32 -->"
   row game agent gm-33 "- [x] feat(game): marks schema $T <!-- id:gm-33 -->"
   row game agent gm-34 "- [ ] feat(game): session pull $T #after/hm-30 <!-- id:gm-34 -->"
-  # moved to a file, no row: nowhere to follow, so it stays for starved (stuck_rows) and a person
+  # moved to a file, no row: nowhere to follow, so reap leaves it for route, whose ungate takes it off (ar-7842)
   row game human hm-35 "- [x] feat(game): ingest a clip <!-- id:hm-35 dropped: moved: improvements.md -->"
   row game agent gm-36 "- [ ] feat(game): pin bump for the clip $T #after/hm-35 <!-- id:gm-36 -->"
   # NEGATIVE CONTROL: a drop that names only the gated row itself, or only closed rows, moves nothing
@@ -575,7 +577,10 @@ rerun_item() {
   kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   refute_output --partial 'gm-34 ('
-  assert_output --partial 'gm-36 (game, waits): #after/hm-35 never clears: '
+  refute_output --partial 'gm-36 ('
+  run cmd_route --dry-run
+  assert_line --regexp $'^ungate\tgame\tgm-36\t#after/hm-35 waits on a row dropped or never filed: '
+  refute_output --partial 'gm-34'
 }
 
 @test "reap follows a dead #after/ gate through each dup close to the copy the dropped row's drop names (ar-5747)" {
