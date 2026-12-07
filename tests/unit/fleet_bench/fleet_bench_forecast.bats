@@ -682,6 +682,11 @@ epics_fixture() {
   printf '#!/bin/sh\necho "no event in the record matches" >&2; exit 1\n' > "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT" "$SANDBOX"
   assert_output $'a.md\tnone\nb.md\tnone'
+  # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)
+  printf '#!/bin/sh\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
+  rm "$SANDBOX/p/e.md"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$SUBJECT" "$SANDBOX"
+  assert_output $'a.md\tgm-5'
 }
 
 @test "live_now is latest_live without the phase history, read from the newest sample's file alone, a sealed one included (ar-7871)" {

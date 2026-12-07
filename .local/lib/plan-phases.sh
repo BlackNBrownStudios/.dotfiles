@@ -352,7 +352,9 @@ epic_plans() {
   awk "$_PLAN_SUP_AWK" "${files[@]}" >"$tmp/sup"
   awk -v k=epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}" >"$tmp/epic"
   # a plan with no epic id may name one through its `epic: new` verdict (plan_epic)
-  mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -F'\t' 'NR == FNR { id[$1] = 1; next } !($0 in id)' "$tmp/epic" -)
+  # the ids are read in BEGIN, not by NR == FNR: with no id at all that test would hold for the list too
+  mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -v ef="$tmp/epic" \
+    'BEGIN { while ((getline l < ef) > 0) { split(l, a, "\t"); id[a[1]] = 1 } } !($0 in id)')
   plan_epic_verdicts "${noid[@]}" \
     | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
   awk -v mode=list -v multi=1 -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
