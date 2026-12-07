@@ -324,8 +324,7 @@ cmd_route() {
 exits_pass() {
   pass_mark exits
   row_state_write || return 0
-  # stage_held is rc 0 while the stage is held. #4833 dropped the `!` here, so from 2026-12-07 09:44Z route ran only
-  # under a hold and left every judged human and shaping row unowned (bottleneck P2, ar-8135).
+  # stage_held is rc 0 while held: route runs only while promote is free.
   ! stage_held promote >/dev/null || return 0
   local rc=0
   route_rows "$ROW_STATE" || rc=$?

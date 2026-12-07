@@ -338,8 +338,8 @@ route_board() {
 # 2026-12-07: exits_pass returned before route_rows whenever promote was free, so no pass moved a judged row for 12h.
 @test "exits_pass: a pass routes its record's moves while promote is free, and moves none while promote is held (bottleneck P2, ar-8135)" {
   route_board
-  local held_fn; held_fn=$(declare -f stage_held)
-  stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  # The real stage_held both ways, so the test pins its polarity: agent-hold reads promote's resource held.
+  stub agent-hold '[ "$1 $2" = "check promote" ] && { echo "held: promote since 2026-12-07T09:44:00Z by human: test"; exit 1; }; exit 0'
   : > "$NOTES_FIXTURE/calls.log"
   run exits_pass
   assert_success
@@ -348,7 +348,7 @@ route_board() {
   [ -z "$(qitem queued gr-1)" ] || fail "a held promote shaped gr-1"
   run grep -E '^agent-ask (post|line) |ptask .* tag ' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  eval "$held_fn"
+  stub agent-hold 'exit 0'
   run exits_pass
   assert_success
   assert_output --partial 'routed 3 unowned row(s) to their owner'
