@@ -2,8 +2,7 @@
 # (the tiers line's Today, the feed's totals.agent and each project's agent_open) and hub-core's
 # AGENTS chip (tasks::Row::in_state("agents")). Both suites read this file, so the two counts cannot
 # drift. A held row is an open one whose #at/ gate is still ahead; a parked one is an open row under the
-# human's #hold/row-<id> (a verdict exit hold is the same field, read from verdicts.jsonl and tested
-# apart); a started row is never held or parked.
+# human's #hold/row-<id>; a started row is never held or parked.
 # Columns: lane, state (open, doing, done), row type, gate tag (#at/ or #hold/) or -, on the board (1 or 0).
 agent	open	fix	-	1
 agent	doing	fix	-	1

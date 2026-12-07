@@ -47,10 +47,9 @@ contract_board() {
   row game agent go-9 "- [ ] fix(game): after an unowned row $T #after/go-4 <!-- id:go-9 -->"
   row game agent go-10 "- [ ] fix(game): one half of a cycle $T #after/go-11 <!-- id:go-10 -->"
   row game agent go-11 "- [ ] fix(game): the other half $T #after/go-10 <!-- id:go-11 -->"
-  row game agent go-12 "- [ ] fix(game): sent to its Inbox, back on the board $T <!-- id:go-12 -->"
   row game agent go-13 "- [ ] fix(game): a judge skip with no exit $T <!-- id:go-13 -->"
-  # go-14 was skipped twice, the last with an ask exit stamped: its latest skip's rule says what it is, not the stamp.
-  row game agent go-14 "- [ ] fix(game): skipped, then given its exit $T <!-- id:go-14 -->"
+  # go-14 was skipped twice: its latest skip's rule says what it is.
+  row game agent go-14 "- [ ] fix(game): skipped twice $T <!-- id:go-14 -->"
   board_item gm-2 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   stub agent-ask 'printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 and infra/key20 to rbw?\n"'   # key20 is not key2: an ask names a key as a whole word
   verdict game agent go-13 skip
@@ -59,12 +58,11 @@ contract_board() {
   verdict game agent gm-13 skip
   verdict game agent go-7 skip
   verdict game agent go-8 failed
-  verdict game agent go-12 skip
-  jq -c 'if .key == "go-7" then .rule = "waits" | .reason = "waits on gm-1 landing" elif .key == "go-12" then .exit = "inbox" | .reason = "too vague"
+  jq -c 'if .key == "go-7" then .rule = "waits" | .reason = "waits on gm-1 landing"
     elif .key == "go-8" then .hold = true
     elif .key == "go-13" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   verdict game agent go-14 skip
-  { head -n -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl"; tail -n 1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -c '.exit = "ask" | .rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
+  { head -n -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl"; tail -n 1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -c '.rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
     && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
@@ -72,7 +70,7 @@ contract_board() {
   contract_board
   run cmd_row_state --dry-run
   assert_failure 1
-  assert_line '12 of 26 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
+  assert_line '12 of 25 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
   assert_line '  gm-1 (game): ready, owner dispatch'
   assert_line '  gm-2 (game): started, owner its queue item'
   assert_line '  gm-3 (game): parent, owner its child rows: 1 open child row(s)'
@@ -98,8 +96,6 @@ contract_board() {
   assert_line '  go-9 (game): waits, owner the clearer of its gate: #after/go-4, whose owner is not live [unowned]'
   assert_line '  go-10 (game): waits, owner the clearer of its gate: #after/go-11, whose owner is not live [unowned]'
   assert_line '  go-11 (game): waits, owner the clearer of its gate: #after/go-10, whose owner is not live [unowned]'
-  # A row its inbox exit moved off the board and the human put back is judged afresh: that exit is no longer in force.
-  assert_line '  go-12 (game): ready, owner dispatch'
   # A skip holds the row from dispatch, never ready. A human rule that names no person is shaping, as a plan rule is.
   assert_line '  go-13 (game): shaping, owner a shaping item, by route: judge: prod-write: writes prod data, and it names no person [unowned]'
   assert_line '  go-14 (game): shaping, owner a shaping item, by route: judge: bundle: two tasks in one [unowned]'
@@ -112,7 +108,7 @@ contract_board() {
   refute_line --partial '  none, none: '
   assert_line '  parent, its child rows: 1'
   assert_line '  project off, none while the project is off: 1'
-  assert_line '  ready, dispatch: 5'
+  assert_line '  ready, dispatch: 4'
   assert_line '  shaping, a shaping item, by route: 2 (2 unowned)'
   assert_line '  shaping, the planner: 1'
   assert_line '  started, its queue item: 2 (1 unowned)'
@@ -122,7 +118,7 @@ contract_board() {
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[12,26,26,["cap","key","live","move","owner","profile","project","rule","state","why"]]'
+    '[12,25,25,["cap","key","live","move","owner","profile","project","rule","state","why"]]'
 }
 
 @test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) gets a shaping item by route; a briefed M row is ready" {
@@ -146,7 +142,7 @@ contract_board() {
   assert_line --regexp '^  gs-3 \(game\): shaping, owner a shaping item, by route: #plan, waits on inbox-plan, but inbox-plan is off .+ \[unowned\]$'
   # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
   assert_line '  gs-4 (game): ready, owner dispatch'
-  # An epic sized L is not too big, as dispatch's TOO_BIG_JQ reads it: this fixture's kind policy holds it, not its size.
+  # An epic sized L is not too big, as row-state reads it: this fixture's kind policy holds it, not its size.
   assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, and no ask puts it to the human [unowned]'
   assert_line '  shaping, a shaping item, by route: 3 (3 unowned)'
   assert_line --index -1 'board_unowned_rows=4'

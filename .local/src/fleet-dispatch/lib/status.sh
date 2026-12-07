@@ -571,7 +571,7 @@ row_state_write() {
 # in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
 # hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
 # it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
-# agent-only, one area) and its reason; a skip's exit, which skip_exits stamped, is not read), gates.json (load_gates
+# agent-only, one area) and its reason), gates.json (load_gates
 # by tag, and <tag>@<row> for a grant) and asks.txt (the open asks, read only when an #rbw/ gate waits, since that
 # gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
 row_state_facts() {

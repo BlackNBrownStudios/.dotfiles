@@ -331,7 +331,7 @@ moved_copy() {
 
 # follow_moved_gates -- each open agent- or human-lane row gated #after/<id> on a row that reads dead
 # (dropped, or gone from the board) follows that row to where its work went: the open human-sheet row,
-# of any profile and on any project's sheet, whose text says "(agent row <id>)", which skip_exits filed
+# of any profile and on any project's sheet, whose text says "(agent row <id>)", which the retired skip exits filed
 # on the dropped row's own sheet until it moved the row itself (`notes ptask lane`, id kept, so a gate on it
 # stays live; ar-7495) (a row id is unique across profiles: its code is project-map's, which
 # project-map-doctor keeps unique, and notes never reuses an id; a gate may cross projects and
