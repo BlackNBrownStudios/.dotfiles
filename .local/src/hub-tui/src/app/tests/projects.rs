@@ -1307,3 +1307,41 @@ fn a_query_that_moves_the_selection_to_another_project_rereads_too() {
         "beta"
     );
 }
+
+#[test]
+fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
+    let growing = |a: &App| {
+        let cards = a.widget_cards();
+        let card = cards.iter().find(|c| c.tab == "projects").unwrap();
+        card.parts
+            .iter()
+            .find(|p| p.label == "Growing")
+            .map(|p| p.value.clone())
+    };
+    // A day-log record of today where demo filed more points than it closed, read through the
+    // same `projects::board_flow` `projtab::load` calls on the App's `files.daylog`.
+    let dir = std::env::temp_dir().join(format!("hub-tui-growing-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let today = chrono::Local::now().date_naive();
+    std::fs::write(
+        dir.join(format!("{today}.json")),
+        serde_json::json!({"work": {"board": {
+            "opened_pts": 9, "done_pts": 2, "dropped_pts": 0,
+            "by_project": [{"project": "demo", "opened_pts": 9, "done_pts": 2, "dropped_pts": 0}],
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let flows = hub_core::projects::board_flow(&dir);
+    std::fs::remove_dir_all(&dir).ok();
+    let mut a = app(Tab::Home);
+    a.handle(Msg::Projects(Box::new(projtab::Loaded {
+        flows,
+        ..loaded()
+    })));
+    assert_eq!(growing(&a).as_deref(), Some("1"));
+    // NEGATIVE CONTROL: with no day-log reading the part is left out, never a 0.
+    a.handle(Msg::Projects(Box::new(loaded())));
+    assert_eq!(growing(&a), None);
+}

@@ -76,7 +76,7 @@ function runsTable(o) {
     const stale = `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
     if (!t.data.table) return `<div id="${id}-head">${head(t.data)}</div>${stale}`;
     const b = tblPaged(t.data.table, () => body(t.data));
-    return `<div data-tbl="${RUNS_PRE}"><div id="${id}-head">${head(t.data)}</div>${stale}${tblBar(id, t.data.table, RUNS_HINT)}<div id="${id}-body">${b}</div></div>`;
+    return `<div data-tbl="${RUNS_PRE}"><div id="${id}-head">${head(t.data)}</div>${stale}${tblBar(id, t.data.table, RUNS_HINT)}<div id="${id}-body" class="tbl-body">${b}</div></div>`;
   };
 
   async function openRun(key, r) {
@@ -167,7 +167,7 @@ function runChanges(c) {
 function runTests(t) {
   if (t.note.text) return rsec("Tests", "", rnote(shownFull(t.note)));
   const bad = (t.failed || []).map((f) =>
-    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "NEW" : "failed"}</b> ` +
+    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "new" : "failed"}</b> ` +
     `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message ? `<div class="muted">${esc(f.message)}</div>` : ""}</div>`).join("");
   return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(shownFull(t.says))}</div>` + bad +
     (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(t.compared) + (t.errors || []).map((e) => rnote(e, "warn")).join(""));
@@ -542,7 +542,7 @@ function testsPicker(d) {
 // The tests over every lane, after the suites' state tiles; none before a run has results.
 const testsTiles = (d) => {
   const n = d.totals;
-  return (d.lanes || []).length && n && n.tests ? tile("TESTS", n.tests, n.failed ? "var(--b-needs)" : "var(--b-done)", `${n.failed} failed, ${n.skipped} skipped`) : "";
+  return (d.lanes || []).length && n && n.tests ? tile("tests", n.tests, n.failed ? "var(--b-needs)" : "var(--b-done)", `${n.failed} failed, ${n.skipped} skipped`) : "";
 };
 
 function testsHead(d) {
@@ -640,7 +640,7 @@ tst.block = () => {
   if (!(tst.data.lanes || []).length) return `<div id="tst-head">${testsHead(tst.data)}</div>${stale}<div id="tst-body">${testsBody(tst.data)}</div>` + qtnBlock(tst.data) + flkBlock(tst.data);
   const body = tblBodyFirst(tst.data.table, () => testsBody(tst.data));
   return `<div data-tbl="${TESTS_PRE}"><div id="tst-head">${testsHead(tst.data)}</div>${stale}${tblBar("tst", tst.data.table, TESTS_HINT, testsTiles(tst.data))}` +
-    `<div id="tst-body">${body}</div></div>` + qtnBlock(tst.data) + flkBlock(tst.data);
+    `<div id="tst-body" class="tbl-body">${body}</div></div>` + qtnBlock(tst.data) + flkBlock(tst.data);
 };
 
 // A suite's tests, read when its row opens, on all of them.
