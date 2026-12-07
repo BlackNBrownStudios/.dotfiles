@@ -208,6 +208,29 @@ else
   skipped+=("policy-defaults")
 fi
 
+# RULE 7: a variable handed to jq as --argjson says why it is small. One argv entry caps at 128 KB,
+# so a value that grows with a store, log, board or record ends in "Argument list too long" (inbox-triage
+# twice: #4803, #4855). Data-sized JSON goes on stdin or `--slurpfile name <(printf '%s\n' "$v")`;
+# --argjson keeps a value that cannot grow, marked `# bounded: <why>`. Only a line this change adds is
+# checked, against rule 5's base, so the sites already on main (`tests/lint-argjson.py --all` lists
+# them) block nothing until they are worked down. The planted site is the negative control.
+if command -v python3 >/dev/null 2>&1; then
+  aj_plant=$(mktemp -d)
+  printf 'jq -n --argjson seen "$seen" %s\n' "'\$seen'" >"$aj_plant/planted" # bounded: planted text for the control, never run
+  printf 'jq -n --argjson seen "$seen" %s # bounded: one pass, capped\n' "'\$seen'" >"$aj_plant/marked" # bounded: planted text for the control, never run
+  if tests/lint-argjson.py --all "$aj_plant/planted" >/dev/null 2>&1 \
+    || ! tests/lint-argjson.py --all "$aj_plant/marked" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the argjson lint missed its planted site or refused its marked one (tests/lint-argjson.py is broken)" >&2
+    rc=1
+  elif [ -z "$pd_base" ]; then
+    echo "argjson: no base to read the added lines against (skipped)"
+    skipped+=("argjson")
+  elif ! tests/lint-argjson.py --base "$pd_base" "${FILES[@]}"; then
+    rc=1
+  fi
+  rm -rf "$aj_plant"
+fi
+
 # RULE 6: no retired name comes back. A name .config/skill-drift/retired lists (a removed command,
 # variable or function) is used in no tracked file, code, tests and confs included; `skill-drift
 # --words` holds the match and its exemptions. The planted copy of the list, at a path the list does
