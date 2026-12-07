@@ -250,11 +250,11 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
         })
         .filter(|i| i.lines > 0 || i.off)
         .collect();
+    // A draft is no move target; filtered before the dedup, so a twin past draft under another
+    // profile keeps the name.
+    b.projects.retain(|p| p.stage.as_deref() != Some("draft"));
     b.projects.dedup_by(|a, b| a.project == b.project);
-    r.projects = (b.projects.into_iter())
-        .filter(|p| p.stage.as_deref() != Some("draft"))
-        .map(|p| p.project)
-        .collect();
+    r.projects = b.projects.into_iter().map(|p| p.project).collect();
     Ok(())
 }
 

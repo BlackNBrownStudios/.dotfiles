@@ -22,16 +22,24 @@ fn a_work_repo_is_queueable_only_on_its_work_machine() {
 }
 
 #[test]
-fn a_draft_project_is_not_queueable() {
-    let map = r#"{"paths":{"/a":"dotfiles","/b":"sketch"},"trackers":{}}"#;
-    let reg = project_map::Registry::parse(map).unwrap();
-    let stat = |name: &str, stage: &str| Stats {
+fn a_draft_project_is_not_queueable_unless_another_profile_has_it_past_draft() {
+    let card = |profile: &str, name: &str, stage: &str| Card {
+        profile: profile.into(),
         name: name.into(),
         stage: stage.into(),
         ..Default::default()
     };
-    let stats = [stat("dotfiles", "prod"), stat("sketch", "draft")];
-    assert_eq!(queueable(&reg, "personal", &stats), ["dotfiles"]);
+    let cards = [
+        card("home", "dotfiles", "prod"),
+        card("home", "sketch", "draft"),
+        card("home", "twin", "draft"),
+        card("work", "twin", "alpha"),
+    ];
+    let drafts = draft_names(&cards);
+    assert_eq!(drafts, ["sketch"]);
+    let map = r#"{"paths":{"/a":"dotfiles","/b":"sketch","/c":"twin"},"trackers":{}}"#;
+    let reg = project_map::Registry::parse(map).unwrap();
+    assert_eq!(queueable(&reg, "personal", &drafts), ["dotfiles", "twin"]);
 }
 
 use super::*;

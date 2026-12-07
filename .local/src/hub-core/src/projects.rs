@@ -389,33 +389,39 @@ pub fn machine_profile(runner: &dyn Runner) -> String {
 
 /// The projects a task may be queued for, through the registry: a `paths` value agent-queue
 /// takes as `--project` (`queue::is_slug`), less the work projects a machine on profile
-/// `machine` does not list, and less a project `stats` reads as `draft`, whose rows dispatch
-/// never starts past `chore(stage)` (stages.md).
-pub fn queueable(reg: &project_map::Registry, machine: &str, stats: &[Stats]) -> Vec<String> {
-    let draft = |p: &str| stats.iter().any(|s| s.name == p && s.stage == "draft");
+/// `machine` does not list, and less `drafts` ([`draft_names`]).
+pub fn queueable(reg: &project_map::Registry, machine: &str, drafts: &[String]) -> Vec<String> {
     let mut names = reg.path_projects();
-    names.retain(|p| crate::queue::is_slug(p) && reg.project_visible(p, machine) && !draft(p));
+    names.retain(|p| {
+        crate::queue::is_slug(p) && reg.project_visible(p, machine) && !drafts.contains(p)
+    });
+    names
+}
+
+/// The project names whose every card is a `draft`, whose rows dispatch never starts past
+/// `chore(stage)` (stages.md): no picker that files or queues work offers one. A name with one
+/// card past draft under another profile is kept.
+pub fn draft_names(cards: &[Card]) -> Vec<String> {
+    let mut names: Vec<String> = (cards.iter())
+        .filter(|c| c.stage == "draft")
+        .filter(|c| (cards.iter()).all(|o| o.name != c.name || o.stage == "draft"))
+        .map(|c| c.name.clone())
+        .collect();
+    names.dedup();
     names
 }
 
 /// `queueable` for this machine, from the registry at `paths::map_path()`; empty when it cannot be read,
 /// with the reason on stderr (the server's journal).
-pub fn queueable_here(runner: &dyn Runner) -> Vec<String> {
+pub fn queueable_here(runner: &dyn Runner, drafts: &[String]) -> Vec<String> {
     // The machine's profile does not change while a server runs, so notes is asked once.
     static MACHINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     match project_map::Registry::from_path(&agent_core::paths::map_path()) {
-        Some(reg) => {
-            // A failed read hides no draft rather than every project, and says why.
-            let stats = stats(runner).unwrap_or_else(|e| {
-                eprintln!("queueable projects: {e}");
-                Vec::new()
-            });
-            queueable(
-                &reg,
-                MACHINE.get_or_init(|| machine_profile(runner)),
-                &stats,
-            )
-        }
+        Some(reg) => queueable(
+            &reg,
+            MACHINE.get_or_init(|| machine_profile(runner)),
+            drafts,
+        ),
         None => {
             eprintln!(
                 "queueable projects: cannot read {}",
