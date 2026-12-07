@@ -15,7 +15,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, "busy", or what Queue a fix answered ({ ok, text }). `kept`: per read, when the
 // answer on screen was read while it is still what this browser kept (query.js), and `reading`
 // while the list's read runs; Home says how old it is until each read lands.
-const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, gone: null, scroll: null };
+const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, busy: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null };
 
 // Since last night's answer: a new window offers every fix again; the last good read stays up
 // under a failed one.
@@ -71,7 +71,7 @@ function takeHome(p, path) {
     for (const k of hst.open) if (!keys.has(k)) hst.open.delete(k);
   }
   const want = hst.want;
-  if (want && p.path === path && !p.kept) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
+  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
 }
 
 // Home's four reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
@@ -125,11 +125,12 @@ async function refreshProposals() {
   if (!hst.data || hst.data.proposals_failed) return refreshHome();
   const view = tblParams(st.views.home).toString(), path = "/api/home/proposals" + (view ? "?" + view : "");
   let p;
-  try { p = await query(path, { stale: 0 }); } catch (e) { hst.prop.err = `Proposals ${NOT_READ}: ${e.message}`; return refreshHome(); }
+  try { p = await query(path, { stale: 0 }); } catch (e) { hst.prop.err = hst.prop.readErr = `Proposals ${NOT_READ}: ${e.message}`; return refreshHome(); }
   // A newer search or a full read started since owns the section.
   const mine = queryPeek(path), home = queryPeek("/api/home");
   if (!mine || mine.data !== p || (home && home.fetching > mine.from)) return;
-  hst.prop.err = null;
+  // Clears only the error this read set: an accept's stays up.
+  if (hst.prop.err === hst.prop.readErr) hst.prop.err = null;
   hst.propFrom = mine.from;
   Object.assign(hst.data, p);
   if (st.tab === "home") renderHome();
@@ -440,7 +441,8 @@ function takeAskArg() {
   const m = /^ask\/(.+)$/.exec(st.arg || "");
   hst.gone = null;
   // The Needs you search or chip could hide it, so the link clears them.
-  if (m) { hst.want = m[1]; st.arg = ""; st.views.home = tblSet(st.views.home, { q: "", s: "" }, NEED_PRE); }
+  // Only a read started after the link may say the ask is gone: what is held reads again.
+  if (m) { hst.want = m[1]; hst.wantFrom = queryClock; queryStale("/api/home"); st.arg = ""; st.views.home = tblSet(st.views.home, { q: "", s: "" }, NEED_PRE); }
 }
 TABS.home = {
   show() { takeAskArg(); return homeQ.show(); },

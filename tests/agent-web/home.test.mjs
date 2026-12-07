@@ -771,6 +771,17 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     while (vm.runInContext("hst.want", ctx)) await new Promise((r) => setImmediate(r));
     assert.equal(vm.runInContext("hst.gone", ctx), null, "the stale read did not call a waiting ask gone");
     assert.equal(vm.runInContext("JSON.stringify([...hst.open])", ctx), '["ask:a2"]');
+    // Nor can a fresh answer held from before the link, even one read for that ask: the show draws
+    // it and reads again.
+    vm.runInContext(`hst.open = new Set(); hst.gone = null; st.views.home = ""; hst.want = "a1"; held = homePath(); hst.want = null`, ctx);
+    ctx.input = home({ needs: [] });
+    vm.runInContext(`querySet(held, input)`, ctx);
+    ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
+    vm.runInContext(`st.arg = "ask/a1"`, ctx);
+    const shown = vm.runInContext("TABS.home.show()", ctx);
+    assert.equal(vm.runInContext("hst.gone", ctx), null, "the held answer did not call the ask gone");
+    await shown;
+    assert.equal(vm.runInContext("JSON.stringify([...hst.open])", ctx), '["ask:a1"]', "the read after the link opens it");
   } finally { ctx.fetch = before; doc.querySelector = pick; delete ctx.CSS; vm.runInContext(`hst.open = new Set(); hst.want = null; hst.gone = null; st.tab = "home"; st.arg = ""; st.views.home = ""`, ctx); }
 });
 

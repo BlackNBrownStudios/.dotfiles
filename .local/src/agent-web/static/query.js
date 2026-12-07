@@ -115,11 +115,10 @@ function querySet(path, data) {
 // which shows at once; the undo this returns puts the old answer back unless something replaced
 // the patched one meanwhile (true when it did).
 function queryPatch(path, fn) {
-  const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale };
+  const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
   const next = querySet(path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
   return () => {
     if (e.data !== next) return false;
-    e.seq++;
     Object.assign(e, was);
     if (e.keep) keptWrite(e);
     queryTell(e);

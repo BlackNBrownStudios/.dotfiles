@@ -5,7 +5,7 @@
 #   agentctl-inbox-triage --answer <ask id>
 #   agentctl-inbox-triage [--project <name>] --report [--json] | apply [--only <hash>]... | --change <hash> <json>
 #
-# A project whose page carries #inbox/off (Settings > Projects, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it (an outbox line tagged #p:<it> still moves there, and waits).
+# A project whose page carries #inbox/off (Flow's intake panel, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it (an outbox line tagged #p:<it> still moves there, and waits).
 # A pass starts by splitting lists (`notes outbox split`, `notes ptask <p> split`): two or more checkboxes under a line become one line per ask.
 # A `#ask` or `#investigate` outbox line is a question (a quick answer, a longer look): one read-only call answers it into today's notes inbox and the
 # line leaves the outbox (`notes outbox answer`), so it is never a row.

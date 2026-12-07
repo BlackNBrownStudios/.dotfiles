@@ -355,7 +355,7 @@ function tblTab(o) {
     if (typing !== null) { clearTimeout(typing); typing = null; v = { ...typed, ...v }; }
     if (e.type === "input" && "q" in v) {
       typed = v;
-      typing = setTimeout(() => { typing = null; t.view(typed); }, TBL_SEARCH_MS);
+      typing = setTimeout(() => { typing = null; if (shown()) t.view(typed); }, TBL_SEARCH_MS);
       return;
     }
     t.view(v);
