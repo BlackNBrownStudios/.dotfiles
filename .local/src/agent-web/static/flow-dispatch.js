@@ -49,15 +49,7 @@ function dispatchPaint() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// queue.js calls these: html under the rail, show when dispatch is picked, onEvent on the kinds
-// that move a setting.
+// queue.js draws this under the rail; Flow's reads (queue.js flowQ) read the settings it shows.
 const DISPATCH = {
   html: () => `<div id="q-controls">${dispatchInner()}</div>`,
-  show() {
-    settingsOnFlow();
-    settingsRefresh();
-  },
-  onEvent(ev) {
-    if (ev.kind === "settings" || ev.kind === "resync") settingsRefresh();
-  },
 };

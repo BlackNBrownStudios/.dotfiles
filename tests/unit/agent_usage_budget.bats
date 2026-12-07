@@ -164,7 +164,7 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   assert_output 'gh actions $100 is ahead of pace: past $88 of its $220 cap on day 11'
   BUDGET_NOW="2026-11-11T03:00:00-08:00" run "$AU" budget check
   assert_failure
-  assert_output 'budget.json is 3.0h old (the fleet-bench budget step)'
+  assert_output 'budget.json is 3.0h old (the fleet-budget runner, on the tools lease holder)'
   # the do reader fails: not a trip until it has failed for a day, its first failure carried from file to file
   : > "$FIX/do"; echo '{"usageItems":[]}' > "$FIX/gh-usage"
   "$AU" budget --json > "$BUDGET_JSON.new" && mv "$BUDGET_JSON.new" "$BUDGET_JSON"
@@ -176,6 +176,37 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   BUDGET_NOW="2026-11-12T01:00:00-08:00" run "$AU" budget check
   assert_failure
   assert_output --partial 'do unread since 2026-11-11T00:00'
+}
+
+@test "--write keeps the budget in the synced store budget, where check reads it on any machine, and carries unread_since" {
+  # The red this guards: the file was per machine (~/.local/state/fleet), written on the fleet lease
+  # holder, which has no aws or doctl, and read by the watch on the tools lease holder (2026-12-05).
+  unset BUDGET_JSON
+  local f="$HOME/.agent/budget/budget.json"
+  run "$AU" budget --write
+  assert_success
+  assert_output "wrote $f: 0 needs"
+  run jq -r '[.schema, .total.spent + 0] | @tsv' "$f"
+  assert_output "$(printf '2\t423')"
+  run ls -A "$HOME/.agent/budget"
+  assert_output budget.json   # the temp file was renamed over, never left for a store sync to commit
+  [ ! -e "$HOME/.local/state/fleet/budget.json" ]
+  run "$AU" budget check
+  assert_success
+  assert_output 'budget on pace'
+  # a failed reader's first failure is carried from the store copy into the next write
+  : > "$FIX/do"
+  "$AU" budget --write
+  BUDGET_NOW="2026-11-12T01:00:00-08:00" "$AU" budget --write
+  run jq -r '.lines[] | select(.name == "do") | .unread_since' "$f"
+  assert_output '2026-11-11T00:00:00-08:00'
+  # negative control: check refuses --write, and a missing ledger writes nothing
+  run "$AU" budget check --write
+  assert_failure
+  rm "$BUDGET_LEDGER" "$f"
+  run "$AU" budget --write
+  assert_failure
+  [ ! -e "$f" ]
 }
 
 # aws_budget <type> <time unit> <limit> <actual> [forecast] [currency]: describe-budget's answer
