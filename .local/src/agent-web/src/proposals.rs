@@ -8,7 +8,9 @@ use hub_core::home::{Home, SHOWN};
 use hub_core::proposals::{self, Proposal, StreamRow};
 use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
+use crate::cache::{off, ReadCache};
 use crate::queue::act;
 use crate::{bad, ApiResult};
 
@@ -79,11 +81,23 @@ pub fn rows(open: &[Proposal], q: &ViewQuery) -> ProposalsPage {
 /// answer it (about 1.6s at load 20, agent-queue's two reads being 1.5s of it). This reads
 /// agent-propose alone.
 pub async fn list(Query(q): Query<ViewQuery>) -> ApiResult<Json<ProposalsPage>> {
-    let open = tokio::task::spawn_blocking(|| proposals::read(&hub_core::session_actions::System))
+    let read = async { off(|| proposals::read(&hub_core::session_actions::System)).await? };
+    let open = OPEN
+        .get((), read)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(rows(&open, &q)))
+}
+
+/// The open proposals, kept until agent-propose's store moves (`outdate`, from the watcher) or
+/// this server accepts or rejects one: a search keystroke reads none.
+static OPEN: ReadCache<Vec<Proposal>, OPEN_SECS> = ReadCache::new("proposals");
+// mechanism: a backstop for a missed store event; the event outdates it first
+const OPEN_SECS: u64 = 60;
+
+/// agent-propose's store moved: the next list answers the kept one and reads behind it.
+pub fn outdate() {
+    OPEN.outdate();
 }
 
 #[derive(Deserialize)]
@@ -92,12 +106,25 @@ pub struct IdBody {
     id: String,
 }
 
-pub async fn accept(Json(b): Json<IdBody>) -> ApiResult<StatusCode> {
-    act(move |r| proposals::accept(r, &b.id)).await
+pub async fn accept(Json(b): Json<IdBody>) -> ApiResult<Json<Value>> {
+    decide(b.id, "accepted", proposals::accept).await
 }
 
-pub async fn reject(Json(b): Json<IdBody>) -> ApiResult<StatusCode> {
-    act(move |r| proposals::reject(r, &b.id)).await
+pub async fn reject(Json(b): Json<IdBody>) -> ApiResult<Json<Value>> {
+    decide(b.id, "rejected", proposals::reject).await
+}
+
+/// An accept or reject, answered with the id it decided and its new state, so the page drops
+/// the row from what it holds without a re-read; agent-propose prints no record of its own.
+async fn decide(
+    id: String,
+    state: &'static str,
+    f: fn(&dyn hub_core::session_actions::Runner, &str) -> Result<String, String>,
+) -> ApiResult<Json<Value>> {
+    let target = id.clone();
+    act(move |r| f(r, &id)).await?;
+    OPEN.outdate();
+    Ok(Json(json!({ "id": target, "state": state })))
 }
 
 #[cfg(test)]

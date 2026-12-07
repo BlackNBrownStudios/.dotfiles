@@ -36,10 +36,18 @@ pub struct CardQuery {
     sid: String,
 }
 
-/// The card is read on open, never for every row (dashboards rule 10).
+/// The card opened last, kept for its session: a finished session's outcome row does not change,
+/// and a row opened twice (or the page's re-read on an event) answers from memory.
+static CARD: ReadCache<String, CARD_SECS, String> = ReadCache::new("outcome-card");
+// mechanism: bounds a card kept while its outcome row is rewritten, no operator choice
+const CARD_SECS: u64 = 300;
+
+/// The card is read on open, never for every row (dashboards rule 10). A failure is not kept.
 pub async fn card(Query(q): Query<CardQuery>) -> ApiResult<String> {
-    tokio::task::spawn_blocking(move || outcomes::card(&System, &q.sid))
+    let sid = q.sid.clone();
+    let read = async move { off(move || outcomes::card(&System, &sid)).await? };
+    CARD.get(q.sid, read)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(|c| String::clone(&c))
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
 }

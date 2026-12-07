@@ -95,6 +95,8 @@ pub(super) fn resync(tx: &broadcast::Sender<String>) {
         builds::outdate,
         pipelines::outdate,
         stages::outdate,
+        proposals::outdate,
+        releases::outdate,
     ] {
         outdate();
     }
@@ -127,9 +129,8 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     let claude = session::home().join(".claude");
     let projects = claude.join("projects");
     let (new_dirs, mut new_dirs_rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
-    let (cached_events, mut cached_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (raw, mut raw_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let watched = projects.clone();
-    let events = tx.clone();
     // Cloned for each watcher made, since the first may fail and a retry makes another.
     let handler = move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
@@ -140,16 +141,9 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
             if is_new_project(&ev.kind, p, &watched) {
                 let _ = new_dirs.send(p.clone());
             }
-            match classify(p) {
-                // Costs and Builds keep their read, so the task below drops it before it tells
-                // the page; a refresh that raced ahead would get the old snapshots back.
-                Some(msg) if CACHED_EVENTS.contains(&msg.as_str()) => {
-                    let _ = cached_events.send(msg);
-                }
-                Some(msg) => {
-                    let _ = events.send(msg); // no subscribers is fine
-                }
-                None => {}
+            // The task below gathers each burst (`Burst`) and sends it once.
+            if let Some(msg) = classify(p) {
+                let _ = raw.send(msg);
             }
         }
     };
@@ -256,16 +250,25 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     // because notify must not be called from inside its own event handler.
     tokio::spawn(async move {
         let mut delay = WATCH_RETRY_FIRST;
+        let mut burst = Burst::default();
         loop {
             let retry = !failed.is_empty();
+            let due = burst.due;
             tokio::select! {
                 dir = new_dirs_rx.recv() => {
                     let Some(dir) = dir else { break };
                     failed.extend(connect(&mut w, &make, vec![(dir, flat)]));
                 }
-                Some(msg) = cached_rx.recv() => {
-                    outdate_for(&msg);
-                    let _ = tx.send(msg);
+                Some(msg) = raw_rx.recv() => burst.push(msg, tokio::time::Instant::now()),
+                () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
+                    for msg in burst.take() {
+                        // Costs and Builds keep their read, so it is dropped before the page is
+                        // told; a refresh that raced ahead would get the old snapshots back.
+                        if CACHED_EVENTS.contains(&msg.as_str()) {
+                            outdate_for(&msg);
+                        }
+                        let _ = tx.send(msg); // no subscribers is fine
+                    }
                 }
                 () = tokio::time::sleep(delay), if retry => {
                     let down = w.is_none();
@@ -284,21 +287,54 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     Ok(())
 }
 
+/// How long the first event of a burst waits for the rest before the burst is sent. One write
+/// lands as several file events (a queue move is a create, a rename and a delete), and each sent
+/// event made every open page and every cache of its kind read again; nothing marks a burst's
+/// end, so it is a window. Short, as the page shows the change this much later.
+// mechanism: a coalescing window for one write's file events, not an operator setting
+pub(super) const BURST: Duration = Duration::from_millis(250);
+
+/// The events gathered since the first of a burst, each once, in the order first seen. The window
+/// opens at the first and does not move, so a steady stream (a transcript being written) still
+/// goes out once a `BURST`.
+#[derive(Default)]
+pub(super) struct Burst {
+    pending: Vec<String>,
+    pub(super) due: Option<tokio::time::Instant>,
+}
+
+impl Burst {
+    pub(super) fn push(&mut self, msg: String, now: tokio::time::Instant) {
+        if !self.pending.contains(&msg) {
+            self.pending.push(msg);
+        }
+        self.due.get_or_insert(now + BURST);
+    }
+
+    /// The burst to send, which closes the window.
+    pub(super) fn take(&mut self) -> Vec<String> {
+        self.due = None;
+        std::mem::take(&mut self.pending)
+    }
+}
+
 /// Events may have been missed: every page refetches and every event cache reads afresh.
 pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
 /// A new token snapshot: the Costs tab reads afresh.
 pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
 /// Events whose kept read is dropped before the page is told: a refresh that raced ahead would
 /// get the old snapshot back.
-const CACHED_EVENTS: [&str; 5] = [
+const CACHED_EVENTS: [&str; 7] = [
     COSTS_EVENT,
     BUILDS_EVENT,
     PIPELINES_EVENT,
     STAGES_EVENT,
     SETTINGS_EVENT,
+    PROPOSALS_EVENT,
+    RELEASES_EVENT,
 ];
 
-/// Drop the kept read an event stands for; a token snapshot's is Costs'.
+/// Outdate the kept read an event stands for.
 fn outdate_for(msg: &str) {
     match msg {
         BUILDS_EVENT => builds::outdate(),
@@ -308,9 +344,16 @@ fn outdate_for(msg: &str) {
             settings::outdate();
             costs::outdate();
         }
+        PROPOSALS_EVENT => proposals::outdate(),
+        RELEASES_EVENT => releases::outdate(),
         _ => costs::outdate(),
     }
 }
+
+/// agent-propose's store moved: Home's Proposals section reads afresh.
+pub(super) const PROPOSALS_EVENT: &str = r#"{"kind":"proposals"}"#;
+/// release-state wrote a snapshot: the Releases tab and a project's newest changelog read afresh.
+pub(super) const RELEASES_EVENT: &str = r#"{"kind":"releases"}"#;
 
 pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
@@ -353,7 +396,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return agent_core::paths::has_suffix(p, JSON).then(|| COSTS_EVENT.to_string());
     }
     if boards::is_release_snapshot(&boards::releases_dir(), p) {
-        return Some(r#"{"kind":"releases"}"#.to_string());
+        return Some(RELEASES_EVENT.to_string());
     }
     if hub_core::builds::Paths::from_env().is_ledger_file(p) {
         return Some(BUILDS_EVENT.to_string());
@@ -417,7 +460,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     match ext {
         JSON if parent == "sessions" => Some(r#"{"kind":"sessions"}"#.to_string()),
         JSON if boards::is_proposal_file(&boards::proposals_dir(), p) => {
-            Some(r#"{"kind":"proposals"}"#.to_string())
+            Some(PROPOSALS_EVENT.to_string())
         }
         MD if p.starts_with(hub_core::queue::store_dir()) => {
             Some(r#"{"kind":"queue"}"#.to_string())

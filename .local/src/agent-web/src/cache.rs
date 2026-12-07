@@ -7,7 +7,9 @@
 //! lands, a `ready` event names the cache, and the open page reads again and gets the fresh
 //! answer from memory. Only the first read of a key waits, and requests that arrive together
 //! wait on that one read instead of starting one each. A write this server just made calls
-//! `clear`, after which the next read waits for a fresh answer, so a page shows its own write.
+//! `clear`, which outdates the kept read like an event: the next read is answered from it at
+//! once and refreshes behind, so no reader waits on a write. The page shows its write from the
+//! write route's answer and its own patch, and the `ready` event brings the refreshed read.
 
 use std::fmt::Debug;
 use std::future::Future;
@@ -52,7 +54,7 @@ struct Kept<T, K> {
     value: Arc<T>,
     /// The outdate count when the read started: an event since makes it stale.
     as_of: u64,
-    /// The clear count when the read started: a write since makes it unkept.
+    /// The clear count when the read started: a write since makes it stale.
     cleared: u64,
     /// False for an answer `keep` refused (a failure, an empty read): shown, then read again.
     settled: bool,
@@ -63,7 +65,7 @@ struct Kept<T, K> {
 struct Inner<T, K> {
     kept: Mutex<Option<Kept<T, K>>>,
     /// Bumped by each `clear`, so a write never waits on a read holding the lock, and a read
-    /// that started before the write is not kept after it.
+    /// that started before the write stays stale after it.
     cleared: AtomicU64,
     /// One refresh at a time; a guard resets it, so a refresh that panics does not wedge it.
     refreshing: AtomicBool,
@@ -105,8 +107,8 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
         self.outdated.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Drop the kept read, so the next request waits for a fresh one and shows a write just made.
-    /// It takes no lock: a read in flight is simply not kept.
+    /// A write this server made: the kept read is stale, answered at once and refreshed behind
+    /// by the next request. It takes no lock: a read in flight lands stale and refreshes again.
     pub fn clear(&self) {
         self.inner().cleared.fetch_add(1, Ordering::SeqCst);
     }
@@ -161,6 +163,28 @@ where
             }
             return Ok(value);
         }
+        // A write since the kept read (`clear`): answered at once and refreshed behind, as a
+        // stale read is, so a reader never waits on a write.
+        if let Some(value) = kept
+            .as_ref()
+            .filter(|k| k.key == key)
+            .map(|k| k.value.clone())
+        {
+            if !inner.refreshing.swap(true, Ordering::SeqCst) {
+                drop(kept);
+                let i = inner.clone();
+                tokio::spawn(refresh(
+                    i,
+                    self.name,
+                    key,
+                    now_as_of,
+                    now_cleared,
+                    read,
+                    keep,
+                ));
+            }
+            return Ok(value);
+        }
         // Nothing kept for this key: wait for it, holding the lock so others share the read.
         let at = Instant::now();
         let value = Arc::new(read.await?);
@@ -186,8 +210,9 @@ impl<T, K> Drop for Refreshing<T, K> {
     }
 }
 
-/// One refresh behind a stale answer: kept if no write cleared the cache meanwhile and the slot
-/// still holds the same key, then announced.
+/// One refresh behind a stale answer: kept if the slot still holds the same key, then announced.
+/// A write meanwhile leaves it stale (its `cleared` is the one it started at), so the page's
+/// re-read on the announcement starts the refresh that shows the write.
 async fn refresh<T, K: PartialEq, E: Debug>(
     inner: Arc<Inner<T, K>>,
     name: &'static str,
@@ -217,9 +242,7 @@ async fn refresh<T, K: PartialEq, E: Debug>(
     };
     let inner = &guard.0;
     let mut kept = inner.kept.lock().await;
-    let same = inner.cleared.load(Ordering::SeqCst) == cleared
-        && kept.as_ref().is_some_and(|k| k.key == key);
-    if !same {
+    if !kept.as_ref().is_some_and(|k| k.key == key) {
         return;
     }
     // Timed from when it landed, so a read slower than its TTL is not stale on arrival.
@@ -313,7 +336,7 @@ where
         self.last.get_if(key, off(read), keep).await
     }
 
-    /// Drop the kept read, so a write this server just made shows before its event arrives.
+    /// A write this server made: stale before its event arrives (`ReadCache::clear`).
     pub fn clear(&self) {
         self.last.clear();
     }
@@ -482,17 +505,35 @@ mod tests {
         );
     }
 
+    /// A write once dropped the kept read, so the next request waited on a full refresh (alerts:
+    /// 15 s on razer) to show it. Now it answers at once and the refresh runs behind.
     #[tokio::test]
-    async fn a_clear_makes_the_next_read_wait_for_a_fresh_answer() {
-        let c: ReadCache<u32, 60> = ReadCache::new("test");
+    async fn a_read_after_a_write_answers_the_kept_read_at_once_and_refreshes_behind() {
+        let mut rx = announced();
+        let c: ReadCache<u32, 60> = ReadCache::new("write-test");
         let reads = counter();
         assert_eq!(*c.get((), count(&reads, 1)).await.unwrap(), 1);
         c.clear();
+        // The refresh blocks until released, so an answer that waited on it would hang here.
+        let gate = Arc::new(Notify::new());
+        let g = gate.clone();
+        let r = reads.clone();
+        let slow = async move {
+            r.fetch_add(1, Ordering::SeqCst);
+            g.notified().await;
+            Ok::<_, String>(2)
+        };
+        assert_eq!(*c.get((), slow).await.unwrap(), 1, "the kept read, at once");
+        settle().await;
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "and a refresh started");
+        gate.notify_waiters();
+        landed(&mut rx, "write-test").await;
         assert_eq!(
-            *c.get((), count(&reads, 2)).await.unwrap(),
+            *c.get((), count(&reads, 9)).await.unwrap(),
             2,
-            "a write shows"
+            "the write shows"
         );
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "and is fresh");
     }
 
     #[tokio::test(start_paused = true)]
@@ -530,7 +571,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_outdate_refreshes_behind_and_a_clear_during_it_wins() {
+    async fn an_outdate_refreshes_behind_and_a_clear_during_it_refreshes_again() {
         let c: ReadCache<u32, 60> = ReadCache::new("test");
         let reads = counter();
         assert_eq!(*c.get((), count(&reads, 1)).await.unwrap(), 1);
@@ -543,7 +584,7 @@ mod tests {
         settle().await;
         assert_eq!(*c.get((), count(&reads, 3)).await.unwrap(), 2, "refreshed");
 
-        // A refresh that started before a write must not overwrite the write's fresh read.
+        // A refresh that started before a write lands stale, so the next read refreshes again.
         let gate = Arc::new(Notify::new());
         let g = gate.clone();
         c.outdate();
@@ -553,18 +594,29 @@ mod tests {
         };
         assert_eq!(*c.get((), before).await.unwrap(), 2);
         c.clear();
-        assert_eq!(*c.get((), count(&reads, 5)).await.unwrap(), 5, "the write");
+        assert_eq!(
+            *c.get((), count(&reads, 5)).await.unwrap(),
+            2,
+            "the write: at once"
+        );
+        settle().await;
         gate.notify_waiters();
         settle().await;
         assert_eq!(
             *c.get((), count(&reads, 6)).await.unwrap(),
-            5,
-            "not the old read"
+            40,
+            "the read from before it, stale"
+        );
+        settle().await;
+        assert_eq!(
+            *c.get((), count(&reads, 7)).await.unwrap(),
+            6,
+            "refreshed after the write"
         );
     }
 
     #[tokio::test]
-    async fn a_first_read_a_write_cleared_in_flight_is_not_kept() {
+    async fn a_first_read_a_write_cleared_in_flight_is_stale() {
         let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
         let reads = counter();
         let gate = Arc::new(Notify::new());
@@ -590,8 +642,14 @@ mod tests {
         );
         assert_eq!(
             *c.get((), count(&reads, 2)).await.unwrap(),
+            1,
+            "the next read answers at once"
+        );
+        settle().await;
+        assert_eq!(
+            *c.get((), count(&reads, 3)).await.unwrap(),
             2,
-            "the next read waits for one after the write"
+            "and read one after the write behind it"
         );
     }
 
@@ -700,9 +758,11 @@ mod tests {
         c.clear();
         assert_eq!(
             *c.get((), || 5).await.unwrap(),
-            5,
-            "a clear waits for fresh"
+            3,
+            "a write: the kept read, at once"
         );
+        landed(&mut rx, "event-test").await;
+        assert_eq!(*c.get((), || 6).await.unwrap(), 5, "refreshed behind");
     }
 
     #[tokio::test]
