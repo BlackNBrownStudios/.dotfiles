@@ -26,12 +26,13 @@ _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 : "${FLEET_ROSTER_RETRY_SECS:=60}"   # after a failed fetch, seconds before a read tries again
 
 # fleet_inventory_repo -> home-config's checkout, from the project map. A machine whose map names
-# no home-config checkout has no fleet and says nothing; a project-name.sh that does not load is a
-# fault, said on stderr.
+# no home-config checkout has no fleet and says nothing; a project-name.sh that does not load, or
+# loads without project_repo_path, is a fault, said on stderr.
 fleet_inventory_repo() {
   local pn="${PROJECT_NAME_LIB:-$_fh_lib/../../.config/shared-hooks/project-name.sh}"
-  declare -F project_repo_path >/dev/null || . "$pn" 2>/dev/null || {
-    echo "fleet-hosts: cannot load $pn, so the fleet roster reads as empty" >&2
+  declare -F project_repo_path >/dev/null || . "$pn" 2>/dev/null
+  declare -F project_repo_path >/dev/null || {
+    echo "fleet-hosts: cannot load project_repo_path from $pn, so the fleet roster reads as empty" >&2
     return 1
   }
   local hc; hc=$(project_repo_path home-config 2>/dev/null) && [ -n "$hc" ] || return 1

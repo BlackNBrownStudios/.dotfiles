@@ -97,7 +97,12 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   PROJECT_NAME_LIB="$SANDBOX/gone.sh" run --separate-stderr fleet_hosts
   assert_success
   assert_output ''
-  [[ "$stderr" == *"fleet-hosts: cannot load $SANDBOX/gone.sh, so the fleet roster reads as empty"* ]]
+  [[ "$stderr" == *"fleet-hosts: cannot load project_repo_path from $SANDBOX/gone.sh, so the fleet roster reads as empty"* ]]
+  # One that loads but defines no project_repo_path is the same fault.
+  : > "$SANDBOX/stale.sh"
+  PROJECT_NAME_LIB="$SANDBOX/stale.sh" run --separate-stderr fleet_hosts
+  assert_output ''
+  [[ "$stderr" == *"cannot load project_repo_path from $SANDBOX/stale.sh"* ]]
   # A map that names no home-config checkout is a machine with no fleet: nothing on stderr.
   project_repo_path() { :; }
   unset FLEET_HOSTS_JSON
