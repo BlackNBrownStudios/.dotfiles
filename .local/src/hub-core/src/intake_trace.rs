@@ -655,6 +655,78 @@ pub fn read(runner: &dyn Runner, days: u32) -> Gathered {
     }
 }
 
+/// The hours Flow's intake panel counts back from now.
+pub const HOURS: usize = 12; // mechanism: the panel's height, a half day the table shows in one screen
+
+/// One hour of intake: the lines that came in, what the gate did with them, and how many were
+/// started and finished. Each line counts once per column, in the hour its first such step fell.
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+pub struct Hour {
+    /// Its start, in epoch seconds.
+    pub at: i64,
+    pub came_in: usize,
+    pub admitted: usize,
+    pub refused: usize,
+    pub started: usize,
+    pub done: usize,
+}
+
+/// Which steps a column counts, and the count it bumps.
+type Mark = (fn(&Step) -> bool, fn(&mut Hour));
+
+/// The last `n` hours up to `now`, newest first. A line came in at its first inbox, triage or
+/// gate step, or its row's opening (a line from before the window has none, so it is not counted
+/// as new); it is done at its row's done or its PR's merge, whichever came first.
+pub fn hours(lines: &[Line], now: i64, n: usize) -> Vec<Hour> {
+    let top = now - now.rem_euclid(3600);
+    let mut out: Vec<Hour> = (0..n as i64)
+        .map(|i| Hour {
+            at: top - i * 3600,
+            ..Hour::default()
+        })
+        .collect();
+    let marks: [Mark; 5] = [
+        (
+            |s| {
+                phase_index(s.phase) <= phase_index("gate")
+                    || (s.phase == "row" && s.word.ends_with("opened"))
+            },
+            |h| h.came_in += 1,
+        ),
+        (
+            |s| s.phase == "gate" && s.word == "admitted",
+            |h| h.admitted += 1,
+        ),
+        (
+            |s| s.phase == "gate" && s.tone == Some("bad"),
+            |h| h.refused += 1,
+        ),
+        (
+            |s| s.phase == "dispatch" && s.word.starts_with("started"),
+            |h| h.started += 1,
+        ),
+        (
+            |s| {
+                (s.phase == "row" && s.word == "done")
+                    || (s.phase == "pr" && s.word.starts_with("merged"))
+            },
+            |h| h.done += 1,
+        ),
+    ];
+    for l in lines {
+        for (is, bump) in &marks {
+            let Some(at) = l.steps.iter().filter(|s| is(s)).map(|s| s.at).min() else {
+                continue;
+            };
+            let back = (top - (at - at.rem_euclid(3600))) / 3600;
+            if let Some(h) = usize::try_from(back).ok().and_then(|i| out.get_mut(i)) {
+                bump(h);
+            }
+        }
+    }
+    out
+}
+
 impl Row for Line {
     const COLUMNS: &'static [&'static str] = &["when", "state", "reached", "project", "line"];
     const STATES: &'static [&'static str] = STATES;
@@ -742,6 +814,24 @@ mod tests {
             "not json".to_string(),
         ]
         .join("\n")
+    }
+
+    #[test]
+    fn each_hour_counts_what_came_in_what_the_gate_did_and_what_started_and_finished() {
+        let lines = build(&record());
+        let door = lines.iter().find(|l| l.id == "de-1").unwrap();
+        // 12:30 the same day: the record's lines fall in the 10:00, 11:00 and 12:00 hours.
+        let now = door.steps[0].at + 9000;
+        let got: Vec<[usize; 5]> = hours(&lines, now, 4)
+            .iter()
+            .map(|h| [h.came_in, h.admitted, h.refused, h.started, h.done])
+            .collect();
+        assert_eq!(
+            got,
+            [[1, 0, 0, 0, 0], [1, 0, 1, 0, 0], [1, 1, 0, 1, 1], [0; 5]],
+            "newest first; the capped line counts once though the cap turned it away twice"
+        );
+        assert_eq!(hours(&lines, now, 4)[0].at % 3600, 0);
     }
 
     #[test]

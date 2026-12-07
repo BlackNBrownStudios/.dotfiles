@@ -384,7 +384,8 @@ fn why_head(key: &str) -> &'static str {
     match key {
         "backlog" => "Not picked",
         "dispatch" => "Passes, last hour",
-        "intake" => "Passes, 24h",
+        // A pass is one run of the inbox runners, not a line: what came in is the hours table.
+        "intake" => "Inbox runner runs, 24h",
         _ => "Why",
     }
 }

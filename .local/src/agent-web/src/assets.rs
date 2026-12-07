@@ -85,6 +85,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/settings-live.js"),
     ),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
+    (
+        "flow-intake.js",
+        JS,
+        include_bytes!("../static/flow-intake.js"),
+    ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("nav.js", JS, include_bytes!("../static/nav.js")),
@@ -631,7 +636,8 @@ mod tests {
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: the layout keeps the rail, that table,
-        // the inbox's waiting lines and the candidates, and the table's page size is `flow/state`'s.
+        // the inbox's waiting lines, the candidates and the intake link's gates, and the table's
+        // page size is `flow/state`'s.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         assert_eq!(
             tab.sections,
@@ -639,7 +645,8 @@ mod tests {
                 "flow",
                 hub_core::flow::STATE_TABLE,
                 hub_core::flow::INBOX_TABLE,
-                "candidates"
+                "candidates",
+                "gates"
             ]
         );
         assert!(hub_core::layout::PAGE_ROWS
