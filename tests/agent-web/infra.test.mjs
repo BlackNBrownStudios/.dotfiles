@@ -600,7 +600,7 @@ test("Space is one shared table, a row per machine, its class columns the served
   // The runaway and the low memory are amber, as Rust's `hot` marks them; the rest plain.
   assert.match(h, /<td class=" warn">trader-bot 6\.5c<\/td>/);
   assert.match(h, /<td class="n warn">40\/64G<\/td>/);
-  assert.match(h, /<td class="">-<\/td><td class="n">/, "no runaway is a dash, not amber");
+  assert.match(h, /<td class="n">20\.1<\/td><td class="">-<\/td>/, "no runaway is a dash beside free, not amber");
   assert.match(h, /<td class="n" title="also holds docker">0\.4<\/td>/, "other's hover names what it folds in");
   assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: mac-mini \(no node inventory there\)<\/div>$/);
 });
