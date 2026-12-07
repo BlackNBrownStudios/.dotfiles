@@ -101,21 +101,18 @@ test("tblRec draws each record as a row of cells, a row's own class kept, cells 
 });
 
 // ui.md rules 6 and 16: a column header or KPI tile label is typed in lower case and CSS uppercases
-// it (`.tbl th`, `.kb-tile .tl`), and a health word (RED, WARN, OK, NO DATA) is hub_core's
-// (`home::Level::word`, mirrored into ui.js as TONE_WORD). So no script types an uppercase word or
+// it (`.tbl th`, `.kb-tile .tl`), and a health word is hub_core's (`home::Level::word`, mirrored
+// into ui.js in lower case as TONE_WORD), since a pill is not one of rule 6's two uppercase things. So no script types an uppercase word or
 // uppercases one at run time. NOT_TEXT are the literals that are not UI text: tag names, HTTP
 // methods, acronyms, values the server sends that a script compares with, and names in comments.
 const NOT_TEXT = new Set(["SELECT", "INPUT", "DETAILS", "GET", "POST", "PUT", "TABS", "SHOWN", "COLUMNS", "PR", "CI",
   "log.js TOTAL", "watch.js MERGED", "watch.js WORKING", "projects.js FAIL", "infra.js SESSIONS"]);
-// Alerts' page-head words have no hub_core home yet (the PR lists them as not done).
-const UPPER_LEFT = new Set(["alerts.js FIRING", "alerts.js NONE FIRING"]);
 export const upperWords = (files) => {
   const bad = [];
-  for (const [name, raw] of Object.entries(files)) {
-    const src = raw.replace(/^const TONE_WORD = .*;$/m, "");
+  for (const [name, src] of Object.entries(files)) {
     for (const m of src.matchAll(/["'`]([A-Z][A-Z0-9 ]*[A-Z0-9])["'`]/g)) {
       const at = `${name} ${m[1]}`;
-      if (!NOT_TEXT.has(m[1]) && !NOT_TEXT.has(at) && !UPPER_LEFT.has(at)) bad.push(`${name}: "${m[1]}" typed in upper case`);
+      if (!NOT_TEXT.has(m[1]) && !NOT_TEXT.has(at)) bad.push(`${name}: "${m[1]}" typed in upper case`);
     }
     const ups = (src.match(/(?<!\[0\]|charAt\(0\))\.toUpperCase\(\)/g) || []).length;
     if (ups) bad.push(`${name}: ${ups} word(s) uppercased at run time`);

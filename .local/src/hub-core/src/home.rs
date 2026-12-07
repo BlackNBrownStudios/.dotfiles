@@ -668,7 +668,7 @@ impl Level {
     pub const ALL: [Level; 4] = [Level::Ok, Level::Warn, Level::Red, Level::Nodata];
 
     /// The word a health pill, chip or rollup says for this level: OK, WARN, RED, NO DATA. Infra's
-    /// KPI rollups say it, and agent-web mirrors it (ui.js `TONE_WORD`, keyed by tone).
+    /// KPI rollups say it, and agent-web mirrors it in lower case (ui.js `TONE_WORD`, keyed by tone).
     pub fn word(self) -> String {
         match self {
             Level::Ok => "OK".to_string(),

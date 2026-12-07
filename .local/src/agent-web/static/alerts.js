@@ -61,7 +61,7 @@ function alertsFold(k, title, n, level, inner) {
 }
 
 // The tab's tone as its head words it; a health chip says hub_core's word for its tone (TONE_WORD).
-const ALERT_SAYS = { bad: "FIRING", warn: TONE_WORD.warn, ok: "NONE FIRING", neutral: TONE_WORD.neutral };
+const ALERT_SAYS = { bad: "firing", warn: TONE_WORD.warn, ok: "none firing", neutral: TONE_WORD.neutral };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 

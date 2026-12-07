@@ -770,11 +770,18 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        // A pill says its word in lower case (ui.md rule 6), and the no-data word is written as
+        // ui.js's NO_DATA, the mirror above it, so the page spells that word once.
         let tone_word = hub_core::home::Level::ALL
             .iter()
             .map(|l| {
                 let tone = serde_json::to_value(hub_core::vocab::Level::from(*l)).unwrap();
-                format!("{tone}: \"{}\"", l.word())
+                let word = l.word().to_lowercase();
+                if word == hub_core::reading::NO_DATA {
+                    format!("{tone}: NO_DATA")
+                } else {
+                    format!("{tone}: \"{word}\"")
+                }
             })
             .collect::<Vec<_>>()
             .join(", ");

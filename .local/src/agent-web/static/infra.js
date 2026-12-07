@@ -569,7 +569,7 @@ function overallPill(cc) {
   const warn = Object.entries(cc["cc:domain_status"] || {}).filter(([, v]) => v === 1).map(([d]) => d).sort();
   const why = "the health heart: red when a domain is down; a warn domain shows on its tile and Alerts' health chips";
   const warns = warn.length ? ` <span class="chip sm" style="--c:var(--b-stalled)" title="${esc(`at warn: ${warn.join(", ")}; Alerts' health chips say why`)}">${warn.length} warn</span>` : "";
-  return `<span class="chip" style="--c:${color}" title="${why}">OVERALL ${word}</span>${warns}`;
+  return `<span class="chip" style="--c:${color}" title="${why}">overall ${word}</span>${warns}`;
 }
 
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and
