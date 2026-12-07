@@ -82,6 +82,7 @@ test("Send sends the line under the cursor that typing holds back", async () => 
     puts.push(b);
     return ok(200, { path: "/n/outbox.md", hash: "h" + puts.length, text: b.text, waiting: 2 });
   };
+  area.value = "";
   vm.runInContext(`obx.view = null; obx.wantRead = true; OUTBOX.show();`, ctx);
   await new Promise((r) => setImmediate(r));
   area.value = "one\nhalf a thou";
@@ -116,4 +117,51 @@ test("the tag legend is drawn from the doc's tags, escaped, and nothing when the
   assert.match(h, /<code>&lt;id&gt;: &lt;words&gt;<\/code>/);
   assert.equal(run("tagsHtml(input)", []), "");
   assert.equal(run("tagsHtml(input)", null), "");
+});
+
+const reset = () => vm.runInContext(`obx.view = null; obx.base = ""; obx.baseText = ""; obx.err = null; obx.savedAt = null; obx.wantRead = true; obx.flush = false;`, ctx);
+const okRes = (status, body) => ({ ok: status < 300, status, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" });
+
+test("text typed while the first read is in flight is kept after the doc it read, and saved", async () => {
+  reset();
+  area.value = "";
+  const puts = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  ctx.fetch = async (path, opts) => {
+    if (!opts || !opts.method) { await gate; return okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" }); }
+    const b = JSON.parse(opts.body);
+    puts.push(b);
+    return okRes(200, { path: "/n/outbox.md", hash: "bb", text: b.text, waiting: 2 });
+  };
+  const done = vm.runInContext(`st.tab = "daily"; st.arg = "outbox"; OUTBOX.show(); sync()`, ctx);
+  area.value = "typed meanwhile";
+  release();
+  await done;
+  assert.equal(area.value, "one\ntyped meanwhile", "the read does not overwrite what was typed");
+  assert.deepEqual(puts, [{ base: "aa", text: "one\ntyped meanwhile" }]);
+  // NEGATIVE CONTROL: an empty box simply takes the doc.
+  reset();
+  area.value = "";
+  ctx.fetch = async (path, opts) => (opts && opts.method ? okRes(200, {}) : okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" }));
+  await vm.runInContext(`sync()`, ctx);
+  assert.equal(area.value, "one");
+});
+
+test("an outbox that keeps changing under three saves says so, and the text stays in the box", async () => {
+  reset();
+  area.value = "";
+  let n = 0;
+  ctx.fetch = async (path, opts) => {
+    if (!opts || !opts.method) return okRes(200, { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" });
+    n += 1;
+    return okRes(409, { path: "/n/outbox.md", hash: `h${n}`, text: "one", waiting: 1 });
+  };
+  await vm.runInContext(`sync()`, ctx);
+  area.value = "one\nmine";
+  await vm.runInContext(`sync()`, ctx);
+  assert.equal(n, 3, "three tries");
+  assert.equal(area.value, "one\nmine");
+  assert.match(box("o-said").innerHTML, /class="err">The outbox kept changing while saving/);
+  vm.runInContext(`obx.err = null`, ctx);
 });

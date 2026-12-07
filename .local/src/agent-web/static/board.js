@@ -135,10 +135,11 @@ function bRow(r, i) {
   const kids = r.children ? r.children.open : 0;
   if (bst.form && bst.form.k === k) {
     const cancel = `<button class="btn sm" data-formcancel="${i}">Cancel</button></div>`;
-    const kind = bst.form.kind;
+    // What was typed is drawn back (bst.form.vals), so a redraw or a refusal keeps it.
+    const kind = bst.form.kind, vals = bst.form.vals, typed = (a, d = "") => esc(vals[a] ?? d);
     if (kind === "reopen") {
       acts = `<div class="opts">` +
-        `<input data-forminput="${i}" placeholder="what made the close false: the PR was reverted">` +
+        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="what made the close false: the PR was reverted">` +
         `<button class="btn sm primary" data-formgo="${i}">Reopen</button>` + cancel;
     } else if (kind === "done" || kind === "drop") {
       // Every close says how: done with a proof or why it has none, or dropped with why or the
@@ -146,35 +147,35 @@ function bRow(r, i) {
       const done = kind === "done";
       const kinds = CLOSE_HOW[kind];
       acts = `<div class="opts">` +
-        `<select data-formkind="${i}">${bOpt(kinds, kinds[0][0])}</select>` +
-        `<input data-forminput="${i}" placeholder="${done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142"}">` +
+        `<select data-formkind="${i}">${bOpt(kinds, vals.formkind ?? kinds[0][0])}</select>` +
+        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="${done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142"}">` +
         `<button class="btn sm primary" data-formgo="${i}">${done ? "Mark done" : "Drop"}</button>` + cancel;
     } else if (kind === "move") {
       const names = [...new Set(bst.feed.projects.filter(bTakesWork).map((p) => p.project))].filter((p) => p !== r.project).sort();
       acts = `<div class="opts">` +
-        `<select data-movedest="${i}"><option value="">this project</option>${bOpt(names, "")}</select>` +
-        `<input data-forminput="${i}" placeholder="version vX.Y.Z (optional with a project)">` +
+        `<select data-movedest="${i}"><option value="">this project</option>${bOpt(names, vals.movedest ?? "")}</select>` +
+        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="version vX.Y.Z (optional with a project)">` +
         // An epic's open children stay behind on a move to another project: closed, or under another row.
-        (kids ? `<input data-movekids="${i}" placeholder="its ${kids} open children: drop, or the row id they go under">` : "") +
+        (kids ? `<input data-movekids="${i}" value="${typed("movekids")}" placeholder="its ${kids} open children: drop, or the row id they go under">` : "") +
         `<button class="btn sm primary" data-formgo="${i}">Move</button>` + cancel;
     } else if (kind === "priority") {
       // A row has one priority; picking another replaces its tag.
       acts = `<div class="opts">` +
-        `<select data-formprio="${i}">${bOpt(B_PRIORITIES, r.priority)}</select>` +
+        `<select data-formprio="${i}">${bOpt(B_PRIORITIES, vals.formprio ?? r.priority)}</select>` +
         `<button class="btn sm primary" data-formgo="${i}">Set priority</button>` + cancel;
     } else if (kind === "tag") {
       // A row has one size, so adding size/m replaces its old one; a release is Move's.
       acts = `<div class="opts">` +
-        `<input data-forminput="${i}" placeholder="add: size/s requested">` +
-        `<input data-formremove="${i}" placeholder="remove: ai">` +
+        `<input data-forminput="${i}" value="${typed("forminput")}" placeholder="add: size/s requested">` +
+        `<input data-formremove="${i}" value="${typed("formremove")}" placeholder="remove: ai">` +
         `<button class="btn sm primary" data-formgo="${i}">Save tags</button>` + cancel;
     } else {
       // New text, or words added to the end (notes leaves the rest of the line as it is), and a
       // detail line under the row.
       acts = `<div class="opts">` +
-        `<select data-edithow="${i}">${bOpt([["text", "New text"], ["append", "Add to the end"]], "text")}</select>` +
-        `<input data-forminput="${i}" value="${esc(r.text)}">` +
-        `<input data-formdetail="${i}" placeholder="a detail line under it (optional)">` +
+        `<select data-edithow="${i}">${bOpt([["text", "New text"], ["append", "Add to the end"]], vals.edithow ?? "text")}</select>` +
+        `<input data-forminput="${i}" value="${typed("forminput", r.text)}">` +
+        `<input data-formdetail="${i}" value="${typed("formdetail")}" placeholder="a detail line under it (optional)">` +
         `<button class="btn sm primary" data-formgo="${i}">Save</button>` + cancel;
     }
   } else if (r.state === "done") {
@@ -345,20 +346,19 @@ $("b-root").addEventListener("click", (e) => {
   }
   const opened = d.done || d.drop || d.move || d.edit || d.prio || d.tag || d.reopen;
   if (opened) {
-    bst.form = { k, kind: d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : "edit" };
+    bst.form = { k, kind: d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : "edit", vals: {} };
     bst.render();
     const i = $("b-root").querySelector(`[data-forminput="${opened}"], [data-formprio="${opened}"]`);
     if (i) i.focus();
     return;
   }
   if (d.formcancel) { bst.form = null; bst.render(); return; }
-  if (d.formgo && bst.form) {
+  if (d.formgo && bst.form && !bst.busy) {
     const i = d.formgo, q = (a) => $("b-root").querySelector(`[data-${a}="${i}"]`);
     const kind = bst.form.kind;
     if (kind === "priority") {
       const priority = q("formprio").value;
-      bst.form = null;
-      bWrite(Object.assign({ verb: "priority", priority }, rowTarget(r)), `Priority ${priority}.`);
+      bFormWrite(Object.assign({ verb: "priority", priority }, rowTarget(r)), `Priority ${priority}.`);
       return;
     }
     const v = q("forminput").value.trim();
@@ -388,18 +388,33 @@ $("b-root").addEventListener("click", (e) => {
       if (!words && !detail) { bSay(how === "text" ? "Type the new text or a detail line." : "Type words to add or a detail line.", true); return; }
       body = { verb: "edit", [how]: words, detail }; ok = "Edited.";
     }
-    bst.form = null;
-    bWrite(Object.assign(body, rowTarget(r)), ok);
+    bFormWrite(Object.assign(body, rowTarget(r)), ok);
   }
 });
+// An opened row's form write: the form, with what was typed in it, stays until the write is taken.
+async function bFormWrite(body, ok) {
+  const form = bst.form;
+  bst.busy = true;
+  const done = await bWrite(body, ok);
+  bst.busy = false;
+  if (done && bst.form === form) { bst.form = null; bst.render(); }
+}
+// Each field of the open form, as typed, so the next draw keeps it.
+const B_FIELDS = ["forminput", "formremove", "formdetail", "movekids", "movedest", "formkind", "edithow", "formprio"];
+function bKeepField(e) {
+  const ds = e.target.dataset || {}, f = B_FIELDS.find((k) => ds[k] != null);
+  if (f && bst.form) bst.form.vals[f] = e.target.value;
+}
+$("b-root").addEventListener("input", bKeepField);
 // Switching the edit between new text and words to add swaps the untouched box (the text, or empty); typed words stay.
 $("b-root").addEventListener("change", (e) => {
+  bKeepField(e);
   const i = e.target.dataset.edithow, r = i != null && bst.feed ? bst.feed.rows[i] : null;
   if (!r) return;
   const box = $("b-root").querySelector(`[data-forminput="${i}"]`);
   if (!box) return;
   const toText = e.target.value === "text";
-  if (box.value === (toText ? "" : r.text)) box.value = toText ? r.text : "";
+  if (box.value === (toText ? "" : r.text)) { box.value = toText ? r.text : ""; if (bst.form) bst.form.vals.forminput = box.value; }
   box.focus();
 });
 $("b-root").addEventListener("keydown", (e) => {
