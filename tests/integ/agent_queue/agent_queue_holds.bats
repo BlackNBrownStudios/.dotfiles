@@ -268,6 +268,15 @@ load 'common'
   run "$AQ" add --project game --slug bare --tags "ask:o1" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
+  # A board gate naming no option (a decision sheet's line or project line) is the human's while the ask is
+  # pending (plan mighty-dawn P14); an item tag naming one is still refused (negative control).
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" gate --json ask/o1/project
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" add --project game --slug typo --tags "ask:o1=line" "x"
+  assert_failure
+  assert_output --partial 'that ask offers a,b,c'
   legacy go "tags: ask:o1=a+b" --project game "go"
   # Negative control: an option the tag does not list holds, and says so for row-state (and starved) to read.
   ask o1 answered 'c' human

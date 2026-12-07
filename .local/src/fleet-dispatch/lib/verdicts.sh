@@ -198,35 +198,54 @@ sheet_row() {
 # one open sheet, an approval ask (never judged) that offers start, sheet or leave per line and never drop, since only
 # the human drops a row (notes ptask drop). SHEET_Q opens its question, which is how a reader tells a sheet from any
 # other ask. A row on it is gated #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is
-# settled line by line (settle_sheet_line), never by ask_pending's one answer for every row.
+# settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
+# not list (unlisted_projects) is one line for all its rows, each gated #ask/<sheet>/project (project_join): start the
+# project, or its rows go to its Inbox, with no recommendation (plan mighty-dawn P14).
 SHEET_Q='Decision sheet:'
 SHEET_OPTS='recs=take each line'"'"'s recommendation, in brackets after its row id|start-all=an agent starts every row as it reads, your answer the approval|sheet-all=every row moves to your human sheet|leave-all=every row stays on the agent board as it is, and is not asked again'
-SHEET_CTX='Decision sheet terms: a line is one agent-board row only you can decide; start = an agent starts it as it reads, your answer the approval; sheet = it moves to your human sheet; leave = it stays on the agent board and no sheet asks about it again. Pick one option for every line, or name lines first, like "gm-4 sheet, gm-9 leave, rest recs"; a line your answer does not name goes on the next sheet. Only you drop a row: "gm-4 drop", or notes ptask drop. Lines:'
+SHEET_CTX='Decision sheet terms: a line is one agent-board row only you can decide; start = an agent starts it as it reads, your answer the approval; sheet = it moves to your human sheet; leave = it stays on the agent board and no sheet asks about it again. Pick one option for every line, or name lines first, like "gm-4 sheet, gm-9 leave, rest recs"; a line your answer does not name goes on the next sheet. Only you drop a row: "gm-4 drop", or notes ptask drop. A project line (a project name, then "project") is every row of a project dispatch does not list, with no recommendation: "<project> start" = you start the project (its lab stage, its checkout) and dispatch lists its rows; "<project> inbox" = its rows leave the agent board for the project Inbox, each "reopen <id>" to take it back; leave and sheet act on each of its rows, and recs leaves it for the next sheet. Lines:'
 # sheet_open <profile> <project> <board json> -> the sheets the board may have open: each ask an open agent row of
-# that project and profile is gated #ask/<id>/line on, one a line. Only sheet_join writes such a gate, and agent-ask
-# line refuses an ask that is no longer pending, so sheet_join tries each in turn. The rows' gates are the record;
-# there is no store of its own.
+# that project and profile is gated #ask/<id>/line or #ask/<id>/project on. Only sheet_put writes such a gate, and
+# agent-ask line refuses an ask that is no longer pending, so sheet_put tries each in turn. The rows' gates are the
+# record; there is no store of its own.
 sheet_open() {
   jq -r --arg p "$2" --arg pf "$1" '[.rows[]? | select(.project == $p and (.profile // "") == $pf and .lane == "agent" and .state == "open")
-    | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+/line$")) | split("/")[1]] | unique[]' <<<"$3" 2>/dev/null
+    | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+/(line|project)$")) | split("/")[1]] | unique[]' <<<"$3" 2>/dev/null
 }
 
 # sheet_join <profile> <project> <row id> <recommendation> <line text> <board json> [old gate] -- put the row on its
-# board's one open decision sheet: a line on the open one (agent-ask line), else a new sheet with it as the first line,
-# and the row gated #ask/<sheet>/line, [old gate] off in the same write. The gate goes on before the line, so a row the
-# board will not gate leaves no line on any sheet; a gate on a sheet that closed before its line went in reads dead,
-# and the next settle puts the row on the next sheet. <recommendation> is start, sheet or leave, and may carry
-# ", capability: <key>" (which step is the person's, kept for the move to the human lane). The caller declares
-# `local -A sheet_of=()`, which keeps the sheet each <profile>/<project> joined this run, since <board json> was read
-# before it: sheet_join writes the sheet id there and prints nothing. Called in $(...), it would lose that, and each
-# row would open a sheet of its own. rc 1 when no sheet takes the line or the row cannot be gated; a new sheet left
-# with no row is cancelled.
+# board's one open decision sheet as a line of its own (sheet_put, gate #ask/<sheet>/line). <recommendation> is start,
+# sheet or leave, and may carry ", capability: <key>" (which step is the person's, kept for the move to the human lane).
 sheet_join() {
-  local prof=$1 p=$2 id=$3 line aid a gate=${7:-} rc
-  line="$3 ($4): $(tr -cd ' -~' <<<"$5" | sed -E 's/(^| )#[^ ]+//g; s/  +/ /g' | cut -c1-240)"
-  for a in ${sheet_of[$prof/$p]:-} $(sheet_open "$prof" "$p" "$6"); do
-    sheet_gate "$prof" "$p" "$id" "ask/$a/line" "$gate" || return 1
-    gate=ask/$a/line rc=0
+  sheet_put "$1" "$2" line "$3 ($4): $(sheet_text "$5")" "$6" "${7:-}" "$3"
+}
+
+# project_join <profile> <project> <why> <board json> <row id>... -- the rows of a project dispatch does not list, one
+# line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the project or send its rows
+# to its Inbox, recommending neither, so recs never settles it (sheet_pick).
+project_join() {
+  local prof=$1 p=$2 why=$3 board=$4
+  shift 4
+  sheet_put "$prof" "$p" project "$p (project, start or inbox, no recommendation): rows $*: $(sheet_text "$why")" "$board" "" "$@"
+}
+
+# sheet_text <text> -> a line's text: plain ASCII, no tag, at most 240 characters.
+sheet_text() { tr -cd ' -~' <<<"$1" | sed -E 's/(^| )#[^ ]+//g; s/  +/ /g' | cut -c1-240; }
+
+# sheet_put <profile> <project> <kind> <line> <board json> <old gate> <row id>... -- one line on the board's one open
+# decision sheet (agent-ask line), else a new sheet with it as the first line, each row gated #ask/<sheet>/<kind>,
+# <old gate> off in the same write. The gates go on before the line, so a row the board will not gate leaves no line
+# on any sheet; a gate on a sheet that closed before its line went in reads dead, and the next settle puts the row on
+# the next sheet. The caller declares `local -A sheet_of=()`, which keeps the sheet each <profile>/<project> joined
+# this run, since <board json> was read before it: sheet_put writes the sheet id there and prints nothing. Called in
+# $(...), it would lose that, and each line would open a sheet of its own. rc 1 when no sheet takes the line or a row
+# cannot be gated; a new sheet left with no row is cancelled.
+sheet_put() {
+  local prof=$1 p=$2 kind=$3 line=$4 board=$5 gate=$6 aid a id rc
+  shift 6
+  for a in ${sheet_of[$prof/$p]:-} $(sheet_open "$prof" "$p" "$board"); do
+    for id in "$@"; do sheet_gate "$prof" "$p" "$id" "ask/$a/$kind" "$gate" || return 1; done
+    gate=ask/$a/$kind rc=0
     agent-ask line "$a" "$line" </dev/null >/dev/null 2>&1 || rc=$?
     [ "$rc" != 0 ] || { sheet_of[$prof/$p]=$a; return 0; }
     # 1: that sheet is closed, so try the next; any other: the sheet is open and the write failed, so open no second one.
@@ -236,11 +255,15 @@ sheet_join() {
       --options "$SHEET_OPTS" --recommend recs --why "each line's recommendation follows the rule that put its row here" \
       --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
   [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-  if ! sheet_gate "$prof" "$p" "$id" "ask/$aid/line" "$gate"; then
-    agent-ask cancel "$aid" "fleet-dispatch could not gate row $id on it" </dev/null >/dev/null 2>&1
+  rc=0
+  for id in "$@"; do sheet_gate "$prof" "$p" "$id" "ask/$aid/$kind" "$gate" || break; rc=$(( rc + 1 )); done
+  if [ "$rc" = 0 ]; then
+    agent-ask cancel "$aid" "fleet-dispatch could not gate row $1 on it" </dev/null >/dev/null 2>&1
     return 1
   fi
   sheet_of[$prof/$p]=$aid
+  # A row past the one the board would not gate stays ungated, so the next route names it on a line again.
+  [ "$rc" = $# ]
 }
 
 # sheet_gate <profile> <project> <row id> <gate> [old gate] -- tag the agent row <gate>, [old gate] off in the same write.
@@ -279,14 +302,16 @@ exits_pass() {
 # (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
 # gate reads, ar-1380), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended sheet, the
-# capability the judge named kept on its line), `gate` tags it with the gate its waits skip named, and `link` links an
-# open item's story row to that item (agent-queue link, ar-7563). It posts no ask of its own per row: a start-or-drop
-# ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
+# capability the judge named kept on its line), `gate` tags it with the gate its waits skip named, `link` links an
+# open item's story row to that item (agent-queue link, ar-7563), and `project` puts every such row of a project
+# dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no ask of
+# its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
 # DISPATCH_EXIT_MAX moves a run (0 is no cap). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate cap item gated why raw rec moved=0
-  local -A sheet_of=()
+  local dry='' board rows mv prof p id gate cap item gated why raw rec moved=0 k
+  local -a ids
+  local -A sheet_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
   # raw last: read hands it the rest of the line; no field is empty, since read folds an empty one into its neighbour
@@ -295,7 +320,7 @@ route_rows() {
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "link"))) | $by["\(.project)\t\(.key)"] as $row
+    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (if (.cap // "") == "" then "-" else .cap end), (.item // "-"), (if $gated[.key] then "1" else "-" end),
@@ -321,10 +346,24 @@ route_rows() {
       link)
         agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;
+      project)
+        # One line for all of a project's rows: joined once the loop has them all.
+        proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why
+        moved=$(( moved + 1 ))
+        continue ;;
     esac
     logline "route: $mv $p agent row $id ($why)"
     moved=$(( moved + 1 ))
   done <<<"$rows"
+  for k in "${!proj_ids[@]}"; do
+    # shellcheck disable=SC2086 # one row id a word
+    if project_join "${k%%/*}" "${k#*/}" "${proj_why[$k]}" "$board" ${proj_ids[$k]}; then
+      logline "route: project ${k#*/} agent rows${proj_ids[$k]} on one decision-sheet line (${proj_why[$k]})"
+    else
+      say "route: ${k#*/} agent rows${proj_ids[$k]} did not join one line on its board's decision sheet"
+      read -r -a ids <<<"${proj_ids[$k]}"; moved=$(( moved - ${#ids[@]} ))
+    fi
+  done
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
   return 0
 }

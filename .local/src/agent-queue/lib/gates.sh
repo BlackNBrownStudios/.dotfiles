@@ -415,7 +415,8 @@ cmd_gate() {
     elif gate_queue_tag "$t"; then
       q="$GQ"
       # A tag check_tags refuses (a bad time, an ask that can never release) is dead; the rest hold_for answers.
-      if why="$( (check_tags "$q") 2>&1 >/dev/null)"; then
+      # A board gate is read as AQ_BOARD_GATE: one naming no option of its ask is no typo there (check_tags).
+      if why="$( (AQ_BOARD_GATE=1 check_tags "$q") 2>&1 >/dev/null)"; then
         hold_for "" "$q"
         why="${HOLD/:/ }"
         if [ -z "$HOLD" ]; then st=clear
@@ -875,6 +876,11 @@ check_tags() {
         # With no option named, every answer releases the item, a "stop" among them.
         # A name the ask does not offer can never match an answer, so the item would wait for good.
         # An answer matches on its first word (ask_pending), and a slug may itself contain a +.
+        # A board gate (AQ_BOARD_GATE, gate) names one on purpose: a decision sheet's #ask/<sheet>/line or
+        # /project is the human's while the sheet is pending and reads dead once answered (ask_pending), when
+        # fleet-dispatch settle_sheet_line settles it. Read here as dead, every row on a pending sheet was
+        # unowned (plan mighty-dawn P14).
+        [ -z "${AQ_BOARD_GATE:-}" ] || continue
         opts="$(ask_options "${tag#ask:}")"
         [ -n "$opts" ] || continue
         if [[ "$tag" != *=* ]]; then

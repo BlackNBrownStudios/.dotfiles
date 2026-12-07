@@ -665,6 +665,30 @@ floor_row() {
 # all_open -- candidates without the judged filter: every open, eligible row
 all_open() { VERDICTS=/dev/null cmd_candidates; }
 
+# unlisted_projects <project>... -> `<project>\t<why>` for each named project whose agent rows cmd_candidates leaves
+# out by the project's own gates, in its order: no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no
+# checkout here, or a draft, which lists only its stage rollup rows and the rows under them (draft_scope). A project
+# listed in full prints nothing, so a row it still leaves out (a hold, a plan) is no project's question. row_state
+# reads it: each such row goes on its project's one decision-sheet line (route_rows, plan mighty-dawn P14).
+unlisted_projects() {
+  local prof name sheet _v stage draft repo w
+  local -A why=()
+  for name in "$@"; do why[$name]="it is no lab project of profile $DISPATCH_PROFILES (notes projects)"; done
+  for prof in $DISPATCH_PROFILES; do
+    while IFS=$'\t' read -r name sheet _v _; do
+      [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
+      stage=$(stage_of "$sheet") repo=$(repo_dir "$name")
+      if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
+      elif [ -z "$repo" ]; then w="its project map names no repo"
+      elif [ ! -d "$repo" ]; then w="no checkout of $repo on $(hostname -s 2>/dev/null || echo this machine)"
+      elif [ -n "$draft" ]; then w="it is a draft (stage $stage): only its stage rollup rows and the rows under them dispatch"
+      else w=''; fi
+      why[$name]=$w
+    done < <(notes --profile "$prof" projects 2>/dev/null)
+  done
+  for name in "$@"; do [ -z "${why[$name]}" ] || printf '%s\t%s\n' "$name" "${why[$name]}"; done
+}
+
 # cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
 # DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no new draft row for a worker), with a repo, and not off (off_project); none
 # when no untagged worker reads the agent lane. inbox-triage's lane rule reads it, so a line for one

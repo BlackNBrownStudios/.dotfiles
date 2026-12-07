@@ -299,6 +299,80 @@ route_board() {
   refute_output --partial 'gr-2'
 }
 
+@test "unlisted_projects: each named project dispatch leaves out says why by its own gate; a project listed in full prints nothing (plan mighty-dawn P14)" {
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/sketch"
+  project game beta "$SANDBOX/repos/game"
+  project nostage '' "$SANDBOX/repos/game2"
+  project norepo beta -
+  project nockout beta "$SANDBOX/repos/nockout"
+  project sketch draft "$SANDBOX/repos/sketch"
+  run unlisted_projects game nostage norepo nockout sketch ghost
+  assert_success
+  assert_line $'nostage\tit has no lab stage (draft, dev, alpha, beta, prod)'
+  assert_line $'norepo\tits project map names no repo'
+  assert_line --regexp $'^nockout\tno checkout of .*/repos/nockout on '
+  assert_line $'sketch\tit is a draft (stage draft): only its stage rollup rows and the rows under them dispatch'
+  assert_line --regexp $'^ghost\tit is no lab project of profile '
+  # NEGATIVE CONTROL: game is listed in full, so it prints nothing
+  refute_line --partial 'game'
+  assert_equal "${#lines[@]}" 5
+}
+
+# lab_board -- game (listed, a ready row) beside lab, a project with no lab stage, so dispatch lists none of its rows:
+# lb-1 and lb-2 with no gate, lb-3 the human left on a sheet. agent-ask is the sheet_asks fake.
+lab_board() {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  project lab '' "$SANDBOX/repos/lab"
+  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
+  sheet_asks
+  row game agent gm-1 "- [ ] fix(game): plain and startable $T <!-- id:gm-1 -->"
+  row lab agent lb-1 "- [ ] fix(lab): the first $T <!-- id:lb-1 -->"
+  row lab agent lb-2 "- [ ] fix(lab): the second $T <!-- id:lb-2 -->"
+  row lab agent lb-3 "- [ ] fix(lab): the human left it $T #ask/sheet5/left <!-- id:lb-3 -->"
+}
+# lab_states -> `<key> <state> <live> <move>` per row of lab_board, as row-state reads it
+lab_states() {
+  { cmd_row_state --dry-run --json 2>/dev/null || true; } |
+    jq -r '.rows[] | select(.key | IN("gm-1", "lb-1", "lb-2", "lb-3")) | "\(.key) \(.state) \(.live) \(.move // "-")"' | sort
+}
+
+@test "route: the rows of a project dispatch does not list go on one line of its decision sheet, start or inbox, recommending neither; a listed project's row is untouched (plan mighty-dawn P14)" {
+  lab_board
+  run lab_states
+  assert_output $'gm-1 ready true -\nlb-1 human false project\nlb-2 human false project\nlb-3 human true -'
+  run cmd_route --dry-run
+  assert_success
+  assert_line $'project\tlab\tlb-1\tdispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
+  assert_line $'project\tlab\tlb-2\tdispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
+  assert_equal "${#lines[@]}" 2
+  run grep -E ' (lane|tag|unfile) ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route
+  assert_success
+  assert_output --partial 'routed 2 unowned row(s) to their owner'
+  # one sheet, one line for the project naming both rows, no recommendation; each row gated on that line
+  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
+  grep -qE '^context: Decision sheet terms: .* - lab \(project, start or inbox, no recommendation\): rows lb-[12] lb-[12]: dispatch does not list project lab: it has no lab stage' \
+    "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  grep -q '#ask/sheet1/project <!-- id:lb-1 -->' "$NOTES_FIXTURE/rows.lab.agent" || fail "$(cat "$NOTES_FIXTURE/rows.lab.agent")"
+  grep -q '#ask/sheet1/project <!-- id:lb-2 -->' "$NOTES_FIXTURE/rows.lab.agent"
+  # nothing moves before the human answers: no row leaves the agent board, and the left row keeps its gate alone
+  run grep -E '^notes .*(unfile|lane human|drop|lb-3)' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # NEGATIVE CONTROL: the listed project's row is untouched
+  run grep -E 'ptask game (--agent )?(tag|lane|drop|unfile|done) |gm-1' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # on the line, each row is the human's and live; a second route moves none again and posts nothing
+  run lab_states
+  assert_output $'gm-1 ready true -\nlb-1 human true -\nlb-2 human true -\nlb-3 human true -'
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route
+  run grep -E '^agent-ask (post|line) ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
   route_board
   sheet_asks
