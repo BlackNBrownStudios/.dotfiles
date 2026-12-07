@@ -424,7 +424,8 @@ cmd_requested_stalled() {
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
 # hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
-# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854) and ready; a row no state fits has state and owner none,
+# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854) and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
+# word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
 # `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
@@ -518,6 +519,14 @@ def row_state:
       elif ($open | length) > 0 then gated_state
       elif any($said[]; $sh[.[4:]]) then human(true; "\($why); the human answered start, so dispatch lists it once the project starts")
       else st("human"; "its project line on the decision sheet, by route"; false; $why) + {move: "project"} end;
+  # to_sheet($why; $rule): a row of a listed project no worker or judge reads (a DISPATCH_T3_SKIP word, a kind off, no
+  # worker takes it, ar-7864) goes to the human: its gates first, an answer the human gave on its sheet line is theirs (a
+  # start that cannot start does not sheet it again), else the decision sheet when route can move it.
+  def to_sheet($why; $rule):
+    if ($open | length) > 0 then gated_state
+    elif $asked then human(true; "\($why); the human answered its decision sheet line")
+    elif $movable then sheet($why; $rule; "")
+    else human(false; "\($why), and no ask puts it to the human") end;
   if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
     elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
@@ -531,19 +540,16 @@ def row_state:
         else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif any($open[]; (.t | startswith("after/")) and .st != "dead") then gated_state
-    elif ($r.nobody // "" | startswith("tier3 skip: ")) and ($open | length) == 0 and $movable then
-      sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge"; "")
-    elif ($r.nobody // "" | startswith("tier3 skip: ")) and ($open | length) > 0 then gated_state
+    elif ($r.nobody // "" | startswith("tier3 skip: ")) then
+      to_sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
     elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
-    elif ($off | startswith("kind ")) and $movable and ($open | length) == 0 then sheet("\($off), so no worker or judge reads it on the lane"; "kind"; "")
-    elif ($off | startswith("kind ")) and ($open | length) > 0 then gated_state
-    elif ($off | startswith("kind ")) then human(false; "\($off), and no ask puts it to the human")
+    elif ($off | startswith("kind ")) then to_sheet("\($off), so no worker or judge reads it on the lane"; "kind")
     elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)
     elif ($shape | length) > 0 and ($open | length) > 0 then gated_state
     elif ($shape | length) > 0 and $movable then shape(if $shape == ["#plan"] then $pw else "needs shaping (\($shape | join(", ")))" end)
     elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), and no route moves this row")
     elif $off != "" and ($off | startswith("held by the ") | not) then st("none"; "none"; false; $off)
-    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then st("none"; "none"; false; "no worker takes it: \($r.nobody)")
+    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then to_sheet("no worker takes it: \($r.nobody)"; "nobody")
     elif ($open | length) > 0 then gated_state
     elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
     elif $v.failed == true then human(false; "\($v.why), and no ask puts it to the human")
