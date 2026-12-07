@@ -1,5 +1,5 @@
-//! The priority-lane sweep: a `### Urgent` / `### High` / `### Normal` / `### Low` lane each, then `---` and
-//! `### Done`. Every lane header is emitted even when empty so the columns stay put as drop
+//! The priority-lane sweep: a `### Urgent` / `### High` / `### Normal` / `### Low` lane each, in
+//! Focus a `### Parked` lane ([`md::PARKED`]), then `---` and `### Done`. Every lane header is emitted even when empty so the columns stay put as drop
 //! targets, and an untagged task dropped under one inherits that lane's tag. The tag is the
 //! source of truth; position decides only for a task that has none. Inside a lane the human
 //! groups rows with a blank, a `---`, or a named `#### ` subsection ([`is_subsection`]).
@@ -19,6 +19,10 @@ enum Bucket {
 
 /// The number of lanes: the index of the trailing bucket for lines that are no task.
 const LANES: usize = md::PRIORITIES.len();
+
+/// The Focus bucket for a task carrying [`md::PARKED`], whatever its priority.
+// mechanism: a bucket index, one past the no-task bucket
+const PARKED: usize = LANES + 1;
 
 /// Lane index for an open task, else [`LANES`] (no priority tag).
 fn lane_of(line: &str) -> usize {
@@ -47,6 +51,7 @@ fn is_scaffold(line: &str, layout: Layout) -> bool {
         || md::PRIORITIES
             .iter()
             .any(|(_, _, h)| t.eq_ignore_ascii_case(h))
+        || (layout == Layout::Focus && t.eq_ignore_ascii_case(md::PARKED.1))
         || (layout == Layout::Tasks && TASK_SECTIONS.iter().any(|h| t.eq_ignore_ascii_case(h)))
 }
 
@@ -84,9 +89,13 @@ pub(crate) fn mark_break(gap: &mut Option<&'static str>, b: &'static str) {
     }
 }
 
-/// The lane a scaffold heading opens. `None` for a non-lane scaffold (`---`, `### Done`).
+/// The lane a scaffold heading opens, [`PARKED`] included. `None` for a non-lane scaffold
+/// (`---`, `### Done`).
 fn scaffold_lane(line: &str) -> Option<usize> {
     let t = line.trim_end();
+    if t.eq_ignore_ascii_case(md::PARKED.1) {
+        return Some(PARKED);
+    }
     md::PRIORITIES
         .iter()
         .position(|(_, _, h)| t.eq_ignore_ascii_case(h))
@@ -96,8 +105,8 @@ fn scaffold_lane(line: &str) -> Option<usize> {
 /// in how they EMIT this - the bucketing rule is shared so they cannot disagree about which
 /// lane a task is in.
 struct Buckets {
-    /// One per lane, plus a trailing bucket for lines that are no task: prose on a sheet,
-    /// an authored heading or comment in Focus.
+    /// One per lane, a bucket for lines that are no task ([`LANES`]: prose on a sheet, an
+    /// authored heading or comment in Focus), and Focus's [`PARKED`] tasks.
     open: Vec<Vec<String>>,
     done: Vec<String>,
 }
@@ -118,6 +127,9 @@ fn rebuild(body: &[&str]) -> Vec<String> {
         out.push((*heading).to_string());
         out.extend(in_progress_last(std::mem::take(&mut b.open[i])));
     }
+    out.push(String::new());
+    out.push(md::PARKED.1.to_string());
+    out.extend(in_progress_last(std::mem::take(&mut b.open[PARKED])));
     out.push(String::new());
     out.push("---".to_string());
     out.push("### Done".to_string());
@@ -234,7 +246,7 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
         Layout::Focus => md::FOCUS_DEFAULT_PRIORITY,
         Layout::Tasks => md::DEFAULT_PRIORITY,
     };
-    let mut open: Vec<Vec<String>> = vec![Vec::new(); LANES + 1];
+    let mut open: Vec<Vec<String>> = vec![Vec::new(); PARKED + 1];
     let mut done: Vec<String> = Vec::new();
     let mut cur_lane: Option<usize> = None;
     // Where the last top-level line went, so its indented children follow it.
@@ -246,7 +258,7 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
     // row and its indented note is no break (human, 2026-11-12:
     // "sometimes I need to still organize a group"). The human's own `---` between rows
     // ([`is_group_rule`]) is the same kind of break, kept as a rule.
-    let mut pending: Vec<Option<&'static str>> = vec![None; LANES + 1];
+    let mut pending: Vec<Option<&'static str>> = vec![None; PARKED + 1];
     let mut last_open: Option<usize> = None;
 
     for (n, l) in body.iter().enumerate() {
@@ -306,11 +318,14 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
         } else if md::is_empty_unchecked(l) {
             last = None;
         } else if md::is_task(l) {
+            // A parked Focus task sits in Parked whatever its priority, which it keeps.
+            let parked = layout == Layout::Focus && md::is_parked(l);
             let (i, row) = match md::task_priority(l) {
+                _ if parked => (PARKED, l.to_string()),
                 Some(_) => (lane_of(l), l.to_string()), // the tag is the source of truth
                 None => {
-                    // Untagged: inherit the lane it was dropped under, else take the
-                    // default. A Focus task leaves here TAGGED - an open task with no stated
+                    // Untagged: inherit the lane it was dropped under (`### Parked` gives
+                    // `#parked`), else take the default. A Focus task leaves here TAGGED - an open task with no stated
                     // priority used to sort above `### Urgent`. A sheet row with no lane over
                     // it stays untagged: it is untriaged, and a default `#high` would hide that
                     // (human, 2026-11-09: every row gets a real priority from triage).
@@ -320,7 +335,12 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
                         && (layout == Layout::Focus || cur_lane.is_some())
                         && !crate::epics::is_epic(l);
                     let row = if tag {
-                        md::add_tag(l, md::PRIORITIES[i].1)
+                        let tag = if i == PARKED {
+                            md::PARKED.0
+                        } else {
+                            md::PRIORITIES[i].1
+                        };
+                        md::add_tag(l, tag)
                     } else {
                         l.to_string()
                     };
@@ -375,6 +395,31 @@ mod tests {
 
     fn focus(body: &str) -> String {
         sweep_section(body, |h| h.eq_ignore_ascii_case("Focus")).unwrap()
+    }
+
+    // A #parked row files under `### Parked` whatever its priority, which it keeps; a row typed
+    // there with no tag takes #parked; one whose #parked was removed goes back to its lane; a
+    // parked row checked off goes to Done. tests/integ/notes_save_sweep.bats runs the same input
+    // through markdown.lua.
+    #[test]
+    fn golden_parked_rows_file_under_parked() {
+        let note = "## Focus\n### Urgent\n- [ ] call bob #urgent #parked\n    after the launch\n- [ ] fire #urgent\n### Parked\n- [ ] typed here\n- [ ] unparked #high\n- [x] closed #parked #low\n\n## Notes\n";
+        let expected = "## Focus\n### Urgent\n- [ ] fire #urgent\n\n### High\n- [ ] unparked #high\n\n### Normal\n\n### Low\n\n### Parked\n- [ ] call bob #urgent #parked\n    after the launch\n- [ ] typed here #parked\n\n---\n### Done\n- [x] closed #parked #low\n\n## Notes\n";
+        let out = focus(note);
+        assert_eq!(out, expected);
+        assert!(
+            sweep_section(&out, |h| h == "Focus").is_none(),
+            "idempotent"
+        );
+    }
+
+    // `### Parked` is Focus scaffold only: on a project sheet it is the human's text and a
+    // #parked row keeps its priority section.
+    #[test]
+    fn a_sheet_has_no_parked_lane() {
+        let t = task_body(&["### Parked", "- [ ] a #parked #high"], true);
+        assert_eq!(t.prose, vec!["### Parked"]);
+        assert_eq!(t.open, vec![vec!["- [ ] a #parked #high"]]);
     }
 
     // A sheet row's brief can hold an indented `---` or `### Now`: a note of the row, not the
@@ -475,7 +520,7 @@ mod tests {
     #[test]
     fn golden_blank_lines_group_rows_inside_a_lane() {
         let note = "## Focus\n### High\n- [ ] h1 #high\n### Low\n- [ ] a #low\n- [x] b #low\n\n- [ ] c #urgent\n- [ ] d #low\n\n    its note\n- [ ] e #low\n\n\n- [ ] f #low\n### Urgent\n\n- [ ] u #urgent\n\n- [x] g\n\n- [x] h\n\n## Notes\n";
-        let expected = "## Focus\n### Urgent\n- [ ] c #urgent\n- [ ] u #urgent\n\n### High\n- [ ] h1 #high\n\n### Normal\n\n### Low\n- [ ] a #low\n\n- [ ] d #low\n    its note\n- [ ] e #low\n\n- [ ] f #low\n\n---\n### Done\n- [x] b #low\n- [x] g\n- [x] h\n\n## Notes\n";
+        let expected = "## Focus\n### Urgent\n- [ ] c #urgent\n- [ ] u #urgent\n\n### High\n- [ ] h1 #high\n\n### Normal\n\n### Low\n- [ ] a #low\n\n- [ ] d #low\n    its note\n- [ ] e #low\n\n- [ ] f #low\n\n### Parked\n\n---\n### Done\n- [x] b #low\n- [x] g\n- [x] h\n\n## Notes\n";
         let out = focus(note);
         assert_eq!(out, expected);
         assert!(sweep_section(&out, |h| h.eq_ignore_ascii_case("Focus")).is_none());
@@ -489,7 +534,7 @@ mod tests {
     #[test]
     fn golden_rules_group_rows_inside_a_lane() {
         let note = "## Focus\n### Low\n- [ ] a #low\n---\n\n---\n- [ ] b #low\n\n---\n\n- [ ] c #low\n---\n- [x] d #low\n---\n- [ ] e #low\n---\n### High\n- [ ] h #high\n\n---\n### Done\n\n## Notes\n";
-        let expected = "## Focus\n### Urgent\n\n### High\n- [ ] h #high\n\n### Normal\n\n### Low\n- [ ] a #low\n---\n- [ ] b #low\n---\n- [ ] c #low\n---\n- [ ] e #low\n\n---\n### Done\n- [x] d #low\n\n## Notes\n";
+        let expected = "## Focus\n### Urgent\n\n### High\n- [ ] h #high\n\n### Normal\n\n### Low\n- [ ] a #low\n---\n- [ ] b #low\n---\n- [ ] c #low\n---\n- [ ] e #low\n\n### Parked\n\n---\n### Done\n- [x] d #low\n\n## Notes\n";
         let out = focus(note);
         assert_eq!(out, expected);
         assert!(sweep_section(&out, |h| h.eq_ignore_ascii_case("Focus")).is_none());
@@ -504,7 +549,7 @@ mod tests {
     #[test]
     fn golden_subsections_stay_in_their_lane() {
         let note = "## Focus\n#### loose\n### High\n- [ ] h0 #high\n#### A\n- [/] a1 #high\n- [ ] a2\n- [ ] a3 #low\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n### Low\n- [ ] l #low\n---\n### Done\n\n## Notes\n";
-        let expected = "## Focus\n#### loose\n\n### Urgent\n\n### High\n- [ ] h0 #high\n#### A\n- [ ] a2 #high\n- [/] a1 #high\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n\n### Normal\n\n### Low\n- [ ] a3 #low\n- [ ] l #low\n\n---\n### Done\n\n## Notes\n";
+        let expected = "## Focus\n#### loose\n\n### Urgent\n\n### High\n- [ ] h0 #high\n#### A\n- [ ] a2 #high\n- [/] a1 #high\n#### B\n- [ ] b1 #high\n    its note\n\n#### C\n\n### Normal\n\n### Low\n- [ ] a3 #low\n- [ ] l #low\n\n### Parked\n\n---\n### Done\n\n## Notes\n";
         let out = focus(note);
         assert_eq!(out, expected);
         assert!(sweep_section(&out, |h| h.eq_ignore_ascii_case("Focus")).is_none());
@@ -517,7 +562,7 @@ mod tests {
     #[test]
     fn golden_in_progress_rows_sort_to_the_bottom_of_their_group() {
         let note = "## Focus\n### Urgent\n- [/] p1 #urgent\n    - [ ] p1 child\n- [ ] a #urgent\n- [/] p2 #urgent\n- [ ] b #urgent\n---\n- [/] p3 #urgent\n- [ ] c #urgent\n\n- [/] p4 #urgent\n### Low\n- [ ] l #low\n    - [/] started child\n- [ ] m #low\n\n---\n### Done\n\n## Notes\n";
-        let expected = "## Focus\n### Urgent\n- [ ] a #urgent\n- [ ] b #urgent\n- [/] p1 #urgent\n    - [ ] p1 child\n- [/] p2 #urgent\n---\n- [ ] c #urgent\n- [/] p3 #urgent\n\n- [/] p4 #urgent\n\n### High\n\n### Normal\n\n### Low\n- [ ] l #low\n    - [/] started child\n- [ ] m #low\n\n---\n### Done\n\n## Notes\n";
+        let expected = "## Focus\n### Urgent\n- [ ] a #urgent\n- [ ] b #urgent\n- [/] p1 #urgent\n    - [ ] p1 child\n- [/] p2 #urgent\n---\n- [ ] c #urgent\n- [/] p3 #urgent\n\n- [/] p4 #urgent\n\n### High\n\n### Normal\n\n### Low\n- [ ] l #low\n    - [/] started child\n- [ ] m #low\n\n### Parked\n\n---\n### Done\n\n## Notes\n";
         let out = focus(note);
         assert_eq!(out, expected);
         assert!(sweep_section(&out, |h| h.eq_ignore_ascii_case("Focus")).is_none());
@@ -531,7 +576,7 @@ mod tests {
     #[test]
     fn golden_matches_the_nvim_buffer_sweep_with_markers_and_children() {
         let note = "## Focus\n- [ ] parent #urgent\n    - [ ] child\n    - [x] done child\n- [ ] outlook integration #high\n      needs OAuth2 first\n### Urgent\n- [ ] dropped <!-- pr:307 -->\n\n## Notes\nafter\n";
-        let expected = "## Focus\n### Urgent\n- [ ] parent #urgent\n    - [ ] child\n    - [x] done child\n- [ ] dropped #urgent <!-- pr:307 -->\n\n### High\n- [ ] outlook integration #high\n      needs OAuth2 first\n\n### Normal\n\n### Low\n\n---\n### Done\n\n## Notes\nafter\n";
+        let expected = "## Focus\n### Urgent\n- [ ] parent #urgent\n    - [ ] child\n    - [x] done child\n- [ ] dropped #urgent <!-- pr:307 -->\n\n### High\n- [ ] outlook integration #high\n      needs OAuth2 first\n\n### Normal\n\n### Low\n\n### Parked\n\n---\n### Done\n\n## Notes\nafter\n";
         assert_eq!(focus(note), expected);
     }
 }

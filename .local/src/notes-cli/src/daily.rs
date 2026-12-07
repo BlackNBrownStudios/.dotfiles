@@ -12,6 +12,9 @@
 //!     `LEAD_DAYS` and the master line is consumed; `(every:…)` fires each matching day and
 //!     the master line is kept. Tagging a surfaced task with a far-future date pushes it
 //!     back out to the schedule, which is what makes the date a two-way verb.
+//!   - **parked** (`#parked` in Focus) = set aside but kept in view, under `### Parked`. Its
+//!     `#due` is the follow-up, `PARK_DAYS` out when none was given; that day it returns to
+//!     its priority lane ([`follow_up`]). It never moves to the schedule.
 //!
 //! `scheduled.md` + `recurring.md` merged into `schedule.md`: they were two files for one
 //! idea, differing only in consume-vs-keep, which the TOKEN already decides. Only one of
@@ -305,6 +308,28 @@ pub(crate) fn discover_project_dirs(p: &Profile) -> Vec<(String, PathBuf)> {
 /// before"). While `due > today + LEAD_DAYS` the task waits in the scheduled backlog.
 const LEAD_DAYS: i64 = 2;
 
+/// Days out a task parked with no `#due` gets its follow-up, stamped the first morning it carries.
+// mechanism: the choice is per task, a `#due` on the row; a settings row would put the fleet `settings` CLI under `notes today`, which the phone lacks
+const PARK_DAYS: i64 = 7;
+
+/// A parked Focus task's follow-up, applied as it carries: one with no `#due` gets one
+/// `PARK_DAYS` out, and one whose `#due` has come loses `#parked`, so the sweep puts it back in
+/// its priority lane with the date still on it. Only a top-level row: an indented one moves
+/// with its parent.
+fn follow_up(line: &str, today: NaiveDate) -> String {
+    if !md::is_parked(line) || line.starts_with(char::is_whitespace) {
+        return line.to_string();
+    }
+    match md::find_due(line, today) {
+        None => md::add_tag(
+            line,
+            &md::due_tag(today + chrono::Duration::days(PARK_DAYS), today),
+        ),
+        Some(due) if due <= today => md::unpark(line),
+        Some(_) => line.to_string(),
+    }
+}
+
 /// Drop checked + empty items; day-stamp the rest. Non-task lines pass through.
 fn carry(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<String> {
     lines
@@ -360,7 +385,7 @@ fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<
             if let Some(b) = gap.take() {
                 out.push(b.to_string());
             }
-            out.push(md::stamp_line(l, today, prev_date));
+            out.push(md::stamp_line(&follow_up(l, today), today, prev_date));
             under_open = true;
         } else if under_open && is_note(l) {
             gap = None;
@@ -374,7 +399,8 @@ fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<
 }
 
 /// Partition carried lines into `(keep, defer)`: a task dated more than `LEAD_DAYS`
-/// ahead is deferred to the scheduled backlog; undated, due-soon, and overdue stay.
+/// ahead is deferred to the scheduled backlog; undated, due-soon, overdue and parked stay
+/// (a parked task waits in the note's `### Parked`, where the human can see it).
 fn route_by_due(lines: &[String], today: NaiveDate) -> (Vec<String>, Vec<String>) {
     let horizon = today + chrono::Duration::days(LEAD_DAYS);
     let mut keep = Vec::new();
@@ -394,7 +420,8 @@ fn route_by_due(lines: &[String], today: NaiveDate) -> (Vec<String>, Vec<String>
             continue;
         }
         if !is_note(l) {
-            deferring = md::find_due(l, today).is_some_and(|due| due > horizon);
+            deferring =
+                !md::is_parked(l) && md::find_due(l, today).is_some_and(|due| due > horizon);
         }
         if deferring {
             defer.push(l.clone());
