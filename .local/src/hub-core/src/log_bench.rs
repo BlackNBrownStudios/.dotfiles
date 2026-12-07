@@ -172,7 +172,7 @@ mod tests {
         let ss = sessions(&rec());
         let ask = |q: &str, s: &str| {
             let (rows, t) = View::new::<BenchSession>(q, s, "", "").summary(&ss);
-            (what(&rows.iter().map(|r| *r).collect::<Vec<_>>()), t.shown)
+            (what(&rows), t.shown)
         };
         assert_eq!(ask("", "").1, 3);
         assert_eq!(
