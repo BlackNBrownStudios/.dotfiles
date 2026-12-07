@@ -259,6 +259,11 @@ mod tests {
             "vpg=2 answers page 2"
         );
         assert_eq!(v["judge"]["table"]["pager"]["page"], 2);
+    }
+
+    #[test]
+    fn the_dispatch_view_rides_the_fleet_read_and_counts_every_verdict() {
+        let per = hub_core::layout::page_rows("verdicts");
         let mut f = fleet();
         f.dispatch.recent = (0..per + 3)
             .map(|i| fleet::Verdict {

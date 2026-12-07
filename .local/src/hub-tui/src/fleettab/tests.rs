@@ -20,6 +20,27 @@ fn who_row(tier: u8, name: &str, state: &str, under: &str) -> Who {
     }
 }
 
+/// The dispatch judge as the fleet reads show it.
+fn dispatch_fixture() -> Dispatch {
+    Dispatch {
+        recent: vec![Verdict {
+            project: "dotfiles".into(),
+            key: "fix the flaky bats test".into(),
+            verdict: "dispatch".into(),
+            reason: "clear and small".into(),
+            tier: Some(3.0),
+            clear: Some(true),
+            ts: NOW - 120,
+            ..Default::default()
+        }],
+        counts_24h: [("dispatch".to_string(), 2)].into(),
+        counts_7d: [("dispatch".to_string(), 9), ("skip".to_string(), 4)].into(),
+        partial: true,
+        log_24h: [("started".to_string(), 2), ("reaped".to_string(), 1)].into(),
+        table: None,
+    }
+}
+
 pub fn fixture() -> Fleet {
     Fleet {
         at: NOW,
@@ -110,23 +131,7 @@ pub fn fixture() -> Fleet {
             who_row(2, "idle-one", "off", ""),
             who_row(2, "inbox-triage", "working", ""),
         ],
-        dispatch: Dispatch {
-            recent: vec![Verdict {
-                project: "dotfiles".into(),
-                key: "fix the flaky bats test".into(),
-                verdict: "dispatch".into(),
-                reason: "clear and small".into(),
-                tier: Some(3.0),
-                clear: Some(true),
-                ts: NOW - 120,
-                ..Default::default()
-            }],
-            counts_24h: [("dispatch".to_string(), 2)].into(),
-            counts_7d: [("dispatch".to_string(), 9), ("skip".to_string(), 4)].into(),
-            partial: true,
-            log_24h: [("started".to_string(), 2), ("reaped".to_string(), 1)].into(),
-            table: None,
-        },
+        dispatch: dispatch_fixture(),
         judge: Judge {
             agree: 3,
             disagree: 1,
@@ -549,7 +554,7 @@ pub fn runner_fixture() -> Runner {
             recent: vec![],
         },
         extras: Extras::DispatchVerdicts {
-            dispatch: f.dispatch.clone(),
+            dispatch: Box::new(f.dispatch.clone()),
         },
         ..Default::default()
     }

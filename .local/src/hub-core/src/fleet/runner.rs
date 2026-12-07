@@ -183,7 +183,7 @@ pub enum Extras {
     #[default]
     None,
     /// the dispatch judge (dispatch-judge.conf): the verdict counts and the newest `PAGE_ROWS`.
-    DispatchVerdicts { dispatch: Dispatch },
+    DispatchVerdicts { dispatch: Box<Dispatch> },
     /// The answer judge's tiles and every verdict: a surface cuts them to its view and its
     /// own cap (`Judge::view`; the TUI's `PAGE_ROWS`, agent-web's `RUNNER_ROWS`), so its state tiles count them all.
     AskJudge { judge: Box<Judge> },
@@ -332,7 +332,9 @@ fn runner_with(
         "dispatch-verdicts" => {
             let mut dispatch = read_dispatch(&paths.dispatch, at, &mut errors);
             dispatch.recent.truncate(PAGE_ROWS);
-            Extras::DispatchVerdicts { dispatch }
+            Extras::DispatchVerdicts {
+                dispatch: Box::new(dispatch),
+            }
         }
         "ask-judge" => Extras::AskJudge {
             judge: Box::new(judge),
