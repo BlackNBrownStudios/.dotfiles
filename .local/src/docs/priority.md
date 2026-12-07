@@ -91,14 +91,6 @@ A board row carries a priority word and a `#why/<slug>` from `.config/inbox-tria
 - It keeps the priority a row has. When the model's reason belongs to another priority, the pass says so and writes nothing, so the row stays a default until `--retag` names its priority or the human changes the word. `--retag high` re-judges the open high rows and can lower an agent-lane one; a human row is never lowered (the pass says the lowering and the human decides).
 - The count after each run is `fleet-bench prio-defaults`; each run's figures are in the P4 Results of `~/.agent/plans/_live/priority-reasons-default-count.md`. A re-run can lower it, as the model may answer a mismatched row with a reason of its own priority the next time (2026-11-24: 946 -> 812 on the second run). Stop when a run that did not stop at its budget leaves it flat; the rest is then mismatches for `--retag` or the human.
 
-## Where the scales fall short today
-
-Measured 2026-11-21; each line leaves this table when its fix lands (epic ar-4346, one phase each) and the doc then says only what is true.
-
-| Gap | Phase |
-| --- | --- |
-| Agent plan phases inherit urgent; canary items file as both high and low; the done-item high share is 68-72% | P2 |
-
 ## Checks
 
 - A scale this doc misses shows up as a new hit of `rg -ln "^priority:|^severity:|^PRIORITY=|judge_level" ~/.agent/watches ~/.config/agentctl`: a file that is neither a watch manifest, a runner conf nor a queue item is a new scale and gets a row.

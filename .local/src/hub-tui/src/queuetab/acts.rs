@@ -560,6 +560,7 @@ mod tests {
             stop: None,
             held: None,
             hot: false,
+            question: None,
             facts: vec![],
             problems_n: 0,
             problems: vec![],
