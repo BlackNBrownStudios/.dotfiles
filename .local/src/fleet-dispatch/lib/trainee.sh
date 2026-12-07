@@ -693,11 +693,20 @@ cmd_trainee_pool() {
   trainee_floor_why
   local floor=open floor_why=$FLOOR_WHY
   [ -z "$floor_why" ] || floor=shut
-  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" '
+  # A source one of whose trainee routes is refused reads shut, on the floor's own answer (ladder_route_why),
+  # so the readout and the pass say one thing until the route's window resets.
+  local held='{}' src h
+  for h in "${hs[@]}"; do
+    src=$(harness_source "$h"); [ -n "$src" ] || continue
+    why=$(ladder_route_why "$h") || held=$(jq -c --arg s "$src" --arg w "${why#"$src: "}" '. + {($s): $w}' <<<"$held")
+  done
+  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$held" '
     group_by($H[0].harnesses[.harness].source // "")
     | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
       | {name: (if $s == "" then null else $s end), slots: ($r.max_live // null), basis: ($r.max_live_basis // null),
-         busy: ($r.live // null), room: ($r.room.ok // null), why: ($r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
+         busy: ($r.live // null),
+         room: (if $held[$s] then false else ($r.room.ok // null) end),
+         why: ($held[$s] // $r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
   if [ "${1:-}" = --json ]; then
