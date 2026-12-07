@@ -191,7 +191,7 @@ function propSection(h) {
   const open = openStream(h);
   const streams = tblPanel('<tr><th data-role="lead">stream</th><th data-role="glance">project</th><th class="n">newest</th><th class="n">oldest</th><th class="n">count</th></tr>', (h.streams || []).map((r) => streamRow(r, open)));
   const records = t.q || t.state
-    ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body">${tblPaged(t, () => propBody(h))}</div>` : "";
+    ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body" class="tbl-body">${tblPaged(t, () => propBody(h))}</div>` : "";
   return `<div id="home-prop-head">${propHead(h)}</div>` + streams + records;
 }
 

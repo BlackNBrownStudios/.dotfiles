@@ -538,40 +538,23 @@ pub const TABS: [Tab; 15] = [
 /// its assets test checks.
 pub const FOLD_ROWS: usize = 50;
 
-/// A web page-height setting, not a TUI one: each section here pages at its own size, read with
-/// `page_rows`, so its inner tab stays under three screens at 1400x900 on live data (render.mjs).
-/// The server pages each with its section's data (`table::page`, and `table::page_of` for Log's
-/// rundown cards and the dispatch judge's list), so the page holds no copy. The TUI scrolls
-/// one-line rows with no `+N` key, so it keeps `FOLD_ROWS`. Why each size:
-/// - Work's rows clamp at two lines (54 px at most, so 40 rows and the head stay near 2,550 px);
-///   Work was 9,365 px at 200 rows (2026-11-12).
-/// - Intake's rows hold the line and a trail of step chips that wraps on a phone: 30 rows drew
-///   3,338 px (2026-12-01), so 20.
-/// - A rundown is a card: Rundowns was 6,362 px unpaged (2026-11-12).
-/// - Judges holds two tables of two-line rows, the answer judge's and the dispatch judge's, each
-///   paged here: at 20 each the fixture drew 2,707 px (2026-11-18), so 18.
-/// - Stack's rule text wraps to two lines on a phone: 120 rules drew 6,944 px (2026-11-18).
-/// - Board's 30 rows drew 1,824 px (2026-11-12); Sessions' 342 live rows measured 2,180 px at 20.
-/// - Queue's two-line items measured 2,683 px at 30 of 637 (2026-11-12). The tab is now five
-///   sections: Needs you and Stuck page at 8 and Running, On a PR and Up next at 6, so the fixture's
-///   36 rows (6, 5, 9, 8, 8) draw under the 2,700 px budget (10 and 8 drew 2,781 px, 2026-11-24) and
-///   a live queue's first screen holds Needs you and Stuck. Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
+/// The sections whose page size comes from their data, read with `page_rows`; every other section
+/// pages at `FOLD_ROWS`. Page size is never cut to fit a page's height: a shared table's rows
+/// scroll inside its own panel on a desk (app.css `.tbl-body`), so a tab stays under three screens
+/// at 1400x900 at any page size (render.mjs, dashboards.md rule 4). The server pages each with its
+/// section's data (`table::page`, and `table::page_of` for Log's rundown cards and the dispatch
+/// judge's list), so the page holds no copy. Why each size:
+/// - A rundown is a card, not a table row, so it does not scroll in a panel: Rundowns was 6,362 px
+///   unpaged (2026-11-12).
+/// - Judges' two verdict tables are drawn on Log outside the shared table: at 20 each the fixture
+///   drew 2,707 px (2026-11-18), so 18.
+/// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
 /// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
 /// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
-    ("work", 40),
-    ("intake", 20),
     ("rundowns", 30),
     ("verdicts", 18),
-    ("flows", 30),
-    ("skills", 30),
-    ("agents", 30),
-    ("hooks", 30),
-    ("rules", 30),
-    ("board", 30),
-    ("sessions/sessions", 20),
-    ("flow/state", 8),
     ("candidates", 30),
     ("jobs", 200),
     ("runs", 100),
