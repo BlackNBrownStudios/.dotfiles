@@ -318,10 +318,12 @@ pub fn sessions(
     // Home lists is Need you whatever its bucket, a finished row is Ready to close, every other
     // row is its bucket's part, and a bucket no part names is Other (a NEEDS row Home does not
     // list included), never left out of every part. The parts are disjoint, so Other is what the
-    // rest leave of the ok segment. With Home unread no row is Need you, and the parts are only
-    // what is known.
-    let (wait, rest): (Vec<_>, Vec<_>) =
-        (live.iter().copied()).partition(|r| waits.is_ok_and(|w| w.contains(r.target.as_str())));
+    // rest leave of the ok segment. With Home unread a NEEDS row is unknown: in no part and no
+    // segment, never green, so the parts are only what is known.
+    let (wait, rest): (Vec<_>, Vec<_>) = (live.iter().copied()).partition(|r| match waits {
+        Ok(w) => w.contains(r.target.as_str()),
+        Err(_) => r.bucket == "NEEDS",
+    });
     let n = |b: &str| rest.iter().filter(|r| !r.done && r.bucket == b).count();
     let needs = wait.len();
     let stalled = n("STALLED");
@@ -329,8 +331,8 @@ pub fn sessions(
     // the ok segment: live rows neither finished nor waiting
     let ok = rest.len() - ready - stalled;
     let need_you = match waits {
-        Ok(_) => (needs.to_string(), lvl(needs, Level::Red)),
-        Err(_) => (crate::reading::NOT_READ.to_string(), Level::Nodata),
+        Ok(_) => (needs.to_string(), lvl(needs, Level::Red), needs),
+        Err(_) => (crate::reading::NOT_READ.to_string(), Level::Nodata, 0),
     };
     // What got done today is the Done today card's, so this card counts no ended sessions.
     let mut c = Card::new(
@@ -338,7 +340,7 @@ pub fn sessions(
         "Sessions",
         "live tmux sessions by fleet-sessions bucket",
     )
-    .bar(ok, stalled, needs)
+    .bar(ok, stalled, need_you.2)
     .part("Working", n("WORKING"), Level::Ok)
     .part("Need you", need_you.0, need_you.1)
     .part("Stalled", stalled, lvl(stalled, Level::Warn))
@@ -350,7 +352,7 @@ pub fn sessions(
     .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
-    let look = (wait.iter().map(|r| (r, true))).chain(
+    let look = (wait.iter().filter(|_| waits.is_ok()).map(|r| (r, true))).chain(
         (rest.iter())
             .filter(|r| !r.done && r.bucket == "STALLED")
             .map(|r| (r, false)),

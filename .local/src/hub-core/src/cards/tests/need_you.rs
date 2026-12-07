@@ -59,6 +59,10 @@ fn an_unread_home_leaves_need_you_unknown_never_the_bucket_count() {
     assert_eq!(figs.get("sessions_need_you"), None, "no made-up count");
     // The parts that are known still publish (the shepherd reads sessions_working).
     assert_eq!(figs.get("sessions_working"), Some(&1));
+    // The NEEDS row is unknown, never counted green as Other.
+    assert_eq!(figs.get("sessions_other"), Some(&0));
+    let green = c.bar.iter().find(|s| s.level == Level::Ok).map(|s| s.n);
+    assert_eq!(green, Some(1), "only the working row is green");
     // Through the grid, a surface that passed no Home says the same.
     let g = grid(&Reads {
         sessions: Some(Ok(&rows)),
@@ -80,6 +84,8 @@ fn the_needs_you_card_and_the_sessions_card_read_one_number_from_one_home() {
             // working, and its pending ask is a Question row
             {"target": "hub/c:1", "session_id": "c", "bucket": "WORKING"},
             {"target": "hub/d:1", "session_id": "d", "bucket": "WORKING"},
+            // the fleet's own, at a dialog: a Your turn row, and no session of the Sessions card
+            {"target": "hub/s:1", "session_id": "s", "bucket": "NEEDS", "labels": ["shepherd"], "reason": "waiting on a prompt or permission"},
         ],
         "asks": [{"id": "q1", "project": "p", "kind": "question", "question": "Which?", "claude_session": "c", "created": 1}],
     });
@@ -98,4 +104,19 @@ fn the_needs_you_card_and_the_sessions_card_read_one_number_from_one_home() {
     assert_eq!(part(&s, "Need you"), part(&needs(&home), "Sessions"));
     // Negative control: the raw NEEDS bucket would read 2 as well, but for a and b, not a and c.
     assert!(!waits.contains("hub/b:1") && waits.contains("hub/c:1"));
+    let rows_for = |t: &str| {
+        home.needs
+            .iter()
+            .filter(|n| n.target.as_deref() == Some(t))
+            .count()
+    };
+    assert_eq!(
+        rows_for("hub/s:1"),
+        1,
+        "the shepherd's dialog is a Needs you row"
+    );
+    assert!(
+        !waits.contains("hub/s:1"),
+        "and no session the Sessions card counts"
+    );
 }

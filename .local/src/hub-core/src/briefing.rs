@@ -462,6 +462,24 @@ fn infra(i: &Inputs) -> Area {
     }
 }
 
+/// "N working, N need you, N stalled" as the Sessions card splits the live sessions: Need you is
+/// Home's (`Home::waiting_sessions`), so a session Home lists is in neither other count (ar-8059).
+fn session_split(i: &Inputs) -> String {
+    let docs = i.state["sessions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let vocab = crate::vocab::Vocab::from_state(&i.state);
+    let rows = crate::session_table::rows(docs, &vocab, &Default::default(), &[]);
+    let card = crate::cards::sessions(&rows, Ok(&i.home.waiting_sessions()));
+    let n = |l: &str| {
+        (card.parts.iter())
+            .find(|p| p.label == l)
+            .map(|p| p.value.clone())
+    };
+    let [w, y, s] = ["Working", "Need you", "Stalled"].map(|l| n(l).unwrap_or_default());
+    format!("{w} working, {y} need you, {s} stalled")
+}
+
 fn sessions(i: &Inputs) -> Area {
     if i.state.is_null() {
         return Area {
@@ -472,14 +490,7 @@ fn sessions(i: &Inputs) -> Area {
             link: "#sessions",
         };
     }
-    let n = |k: &str| i.state["counts"][k].as_u64().unwrap_or(0);
-    // Need you is Home's (`Waiting::sessions`), the Sessions card's, never the NEEDS bucket (ar-8059).
-    let mut line = format!(
-        "{} working, {} need you, {} stalled",
-        n("WORKING"),
-        i.home.waiting().sessions,
-        n("STALLED")
-    );
+    let mut line = session_split(i);
     let items: &[Item] = i.queue.as_ref().map_or(&[], |q| &q.items);
     let stuck: Vec<(String, i64)> = i.state["sessions"]
         .as_array()

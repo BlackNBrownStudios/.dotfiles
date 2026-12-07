@@ -712,6 +712,11 @@ pub struct Home {
     pub health: Vec<Chip>,
     /// What could not be read, so a short list never reads as an all-clear.
     pub errors: Vec<String>,
+    /// The tmux targets of the sessions the Sessions card counts: live (`session_table::is_live`)
+    /// and nobody's fleet session (`session_table::is_machine`). `waiting_sessions` keeps only
+    /// these, so the Needs you card's Sessions part counts the set the Sessions card does.
+    #[serde(skip)]
+    pub live_sessions: HashSet<String>,
 }
 
 impl Home {
@@ -737,13 +742,27 @@ impl Home {
     }
 
     /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
-    /// is a row. The Sessions card's Need you counts its live rows in this set (`cards::sessions`),
-    /// so that part and this card's Sessions part are one number (ar-8059).
+    /// is a row, of those the Sessions card counts (`live_sessions`). That card's Need you counts
+    /// its rows in this set (`cards::sessions`), so it and the Sessions part are one number (ar-8059).
     pub fn waiting_sessions(&self) -> HashSet<&str> {
         (self.needs.iter())
             .filter_map(|n| n.target.as_deref())
-            .filter(|t| !t.is_empty())
+            .filter(|t| self.live_sessions.contains(*t))
             .collect()
+    }
+
+    /// An empty Home that knows the state document's live sessions (`live_sessions`).
+    fn seeing(state: Option<&Value>) -> Home {
+        let sessions = state.and_then(|s| s["sessions"].as_array());
+        let live_sessions = (sessions.into_iter().flatten())
+            .filter(|s| crate::session_table::is_live(s) && !crate::session_table::is_machine(s))
+            .filter_map(|s| s["target"].as_str().filter(|t| !t.is_empty()))
+            .map(String::from)
+            .collect();
+        Home {
+            live_sessions,
+            ..Home::default()
+        }
     }
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
@@ -1218,7 +1237,7 @@ pub fn build(
     infra: Option<&Infra>,
     now: i64,
 ) -> Home {
-    let mut h = Home::default();
+    let mut h = Home::seeing(state);
     // None is a read still on its way: that is reading, not "no fleet state yet" (ar-919).
     match state.map(|s| match s {
         Value::Null => Reading::Never,
