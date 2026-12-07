@@ -477,7 +477,7 @@ fn space(d: &Draw, sp: &workload::Space) -> Vec<Line<'static>> {
         Table {
             header,
             keep,
-            right: (1..at("runaway")).collect(),
+            right: (1..cols.len()).filter(|i| *i != at("runaway")).collect(),
             cap: vec![(at("machine"), 20), (at("runaway"), 22)],
             ..Default::default()
         },
