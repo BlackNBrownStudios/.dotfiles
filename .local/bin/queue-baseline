@@ -8,14 +8,15 @@
                                                from the Bash tool calls in the transcripts
   queue-baseline latency [--runs N] [--json]   wall time of the hot read verbs, p50/p95/max, run live
 
-Plan: ~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md (P2 writes the baseline, P10
-and P41 re-measure with the same commands). Env: QB_AQ is the agent-queue binary (default
+Epic ar-8003 (agent-queue as a Rust crate): P2 writes the baseline, P10 and P41 re-measure with
+the same commands, so a counting change here is a change of the baseline. Env: QB_AQ is the agent-queue binary (default
 `agent-queue`), QB_JOURNAL a file of journal lines read instead of journalctl, QB_PROJECTS the
 transcript roots (colon-separated, default ~/.claude/projects), QB_NOW an ISO time standing in
 for now. Script and daemon callers of agent-queue are not counted: no call log exists for them.
 """
 import argparse
 import json
+import math
 import os
 import re
 import statistics
@@ -31,14 +32,18 @@ CONSUMED = re.compile(
     r"(?: over (?P<wall>.+?) wall clock time)?"
     r"(?:, (?P<mem>[\d.]+[KMGT]?) memory peak)?"
 )
-DURATION_PART = re.compile(r"([\d.]+)\s*(d|h|min|ms|us|s)\b")
-DURATION_SECS = {"d": 86400, "h": 3600, "min": 60, "s": 1, "ms": 1e-3, "us": 1e-6}
+DURATION_PART = re.compile(r"([\d.]+)\s*(month|min|ms|us|y|w|d|h|s)\b")
+DURATION_SECS = {"y": 31557600, "month": 2629800, "w": 604800, "d": 86400, "h": 3600, "min": 60, "s": 1, "ms": 1e-3, "us": 1e-6}
 MEM_SCALE = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
 # Read verbs a hub, a panel or a pass calls on every tick; the baseline times each.
 HOT_VERBS = [["list", "--json"], ["list", "--state", "active"], ["stats", "--json"], ["mine"]]
-# A call is agent-queue in command position (after a line start, ; & | or `(`), so prose in a
-# heredoc or an echo that names it is not one.
-CALL = re.compile(r"(?:^|[;&|(])[ \t]*(?:\w+=\S+[ \t]+)*agent-queue[ \t]+(?:--?\S+[ \t]+)*([a-z][a-z-]*)", re.M)
+# A call is agent-queue in command position: after a line start, ; & | or `(`, past shell keywords,
+# a wrapper (timeout N, env assignments) and a path. Prose in an echo or a heredoc body that names
+# it is not one (HEREDOC is cut out first). The verb is the first word, so a flag before it is a miss.
+CALL = re.compile(
+    r"(?:^|[;&|(])[ \t]*(?:(?:if|then|do|else|elif|while|until|!|time|exec|nohup|command)[ \t]+)*"
+    r"(?:timeout[ \t]+\S+[ \t]+)?(?:\w+=\S+[ \t]+)*(?:\S*/)?agent-queue[ \t]+([a-z][a-z-]*)", re.M)
+HEREDOC = re.compile(r"<<-?[ \t]*['\"]?(\w+)['\"]?[^\n]*\n.*?\n[ \t]*\1[ \t]*(?=\n|$)", re.S)
 
 
 def clock():
@@ -58,10 +63,15 @@ def journal_lines(hours):
     if os.environ.get("QB_JOURNAL"):
         return Path(os.environ["QB_JOURNAL"]).read_text().splitlines()
     since = (clock() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
-    out = subprocess.run(
-        ["journalctl", "--user", "--since", since, "-g", "Consumed", "-o", "cat", "--no-pager"],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        out = subprocess.run(
+            ["journalctl", "--user", "--since", since, "-g", "Consumed", "-o", "cat", "--no-pager"],
+            capture_output=True, text=True, check=False,
+        )
+    except OSError as e:
+        sys.exit(f"queue-baseline: cannot run journalctl: {e}")
+    if out.returncode not in (0, 1):
+        sys.exit(f"queue-baseline: journalctl exited {out.returncode}: {out.stderr.strip()}")
     return out.stdout.splitlines()
 
 
@@ -77,6 +87,8 @@ def cmd_cpu(args):
         r["cpu_s"] += duration_secs(m["cpu"])
         r["wall_s"] += duration_secs(m["wall"] or "")
         r["mem_peak_b"] = max(r["mem_peak_b"], mem_bytes(m["mem"] or ""))
+    if not rows:
+        sys.exit("queue-baseline: no Consumed lines in the window; a baseline of 0 would be a lie")
     running = {}
     if not os.environ.get("QB_JOURNAL"):
         running = running_services()
@@ -137,7 +149,7 @@ def transcript_files(since):
 
 def cmd_calls(args):
     since = clock() - timedelta(hours=args.hours)
-    verbs, sessions = defaultdict(int), set()
+    verbs, sessions, seen = defaultdict(int), set(), set()
     for path in transcript_files(since):
         try:
             text = path.read_text(errors="replace")
@@ -152,15 +164,21 @@ def cmd_calls(args):
                 ev = json.loads(line)
                 stamp = datetime.fromisoformat(ev["timestamp"].replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
                 content = ev["message"]["content"]
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if stamp < since or stamp >= clock() or not isinstance(content, list):
                 continue
             for part in content:
-                if part.get("type") == "tool_use" and part.get("name") == "Bash":
-                    for m in CALL.finditer(part.get("input", {}).get("command", "")):
-                        verbs[m.group(1)] += 1
-                        sessions.add(path.name)
+                if not (isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Bash"):
+                    continue
+                # A resumed or forked session copies earlier history into a new file: one call, one id.
+                if part.get("id") in seen:
+                    continue
+                seen.add(part.get("id"))
+                command = part.get("input", {}).get("command", "")
+                for m in CALL.finditer(HEREDOC.sub("", command)):
+                    verbs[m.group(1)] += 1
+                    sessions.add(ev.get("sessionId") or path.name)
     total = sum(verbs.values())
     if args.json:
         print(json.dumps({"hours": args.hours, "calls": total, "per_hour": round(total / args.hours, 2),
@@ -176,25 +194,39 @@ def cmd_latency(args):
     aq = os.environ.get("QB_AQ", "agent-queue")
     rows = {}
     for verb in HOT_VERBS:
-        times = []
-        for _ in range(args.runs):
+        times, failed = [], 0
+        for i in range(args.runs + 1):
             t0 = time.perf_counter()
-            subprocess.run([aq, *verb], capture_output=True, check=False)
-            times.append(time.perf_counter() - t0)
+            try:
+                rc = subprocess.run([aq, *verb], capture_output=True, check=False).returncode
+            except OSError as e:
+                sys.exit(f"queue-baseline: cannot run {aq}: {e}")
+            elapsed = time.perf_counter() - t0
+            if i == 0:
+                continue  # the first run warms the cache and is not timed
+            if rc == 0:
+                times.append(elapsed)
+            else:
+                failed += 1
         times.sort()
-        rows[" ".join(verb)] = {
-            "runs": len(times),
-            "p50_ms": round(1000 * statistics.median(times), 1),
-            "p95_ms": round(1000 * times[min(len(times) - 1, int(0.95 * len(times)))], 1),
-            "max_ms": round(1000 * times[-1], 1),
-        }
+        row = {"runs": len(times), "failed": failed}
+        if times:
+            row.update(
+                p50_ms=round(1000 * statistics.median(times), 1),
+                p95_ms=round(1000 * times[math.ceil(0.95 * len(times)) - 1], 1),
+                max_ms=round(1000 * times[-1], 1),
+            )
+        rows[" ".join(verb)] = row
     if args.json:
         print(json.dumps(rows, indent=1))
         return
     print(f"agent-queue wall time per read verb ({args.runs} runs each, this host, live store)")
     print(f"{'verb':28} {'p50_ms':>8} {'p95_ms':>8} {'max_ms':>8}")
     for verb, r in rows.items():
-        print(f"{verb:28} {r['p50_ms']:>8} {r['p95_ms']:>8} {r['max_ms']:>8}")
+        if "p50_ms" in r:
+            print(f"{verb:28} {r['p50_ms']:>8} {r['p95_ms']:>8} {r['max_ms']:>8}" + (f"  ({r['failed']} failed runs left out)" if r["failed"] else ""))
+        else:
+            print(f"{verb:28} every run exited non-zero: no timing")
 
 
 def main():
@@ -211,6 +243,8 @@ def main():
             p.add_argument("--top", type=int, default=25)
         p.set_defaults(fn=fn)
     args = ap.parse_args()
+    if getattr(args, "hours", 1) <= 0 or getattr(args, "runs", 1) <= 0:
+        ap.error("--hours and --runs must be positive")
     args.fn(args)
 
 
