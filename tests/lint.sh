@@ -212,8 +212,8 @@ fi
 # so a value that grows with a store, log, board or record ends in "Argument list too long" (inbox-triage
 # twice: #4803, #4855). Data-sized JSON goes on stdin or `--slurpfile name <(printf '%s\n' "$v")`;
 # --argjson keeps a value that cannot grow, marked `# bounded: <why>`. Only a line this change adds is
-# checked, against rule 5's base, so the sites already on main (`tests/lint-argjson.py --all` lists
-# them) block nothing until they are worked down. The planted site is the negative control.
+# checked, against rule 5's base (`tests/lint-argjson.py --all` lists every unmarked site in a tree).
+# The planted site is the negative control.
 if command -v python3 >/dev/null 2>&1; then
   aj_plant=$(mktemp -d)
   printf 'jq -n --argjson seen "$seen" %s\n' "'\$seen'" >"$aj_plant/planted" # bounded: planted text for the control, never run

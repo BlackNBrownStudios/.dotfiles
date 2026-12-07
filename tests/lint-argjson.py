@@ -18,9 +18,9 @@ read with its `--argjson`, and a marker may sit on either line. A usage string t
 flag counts as a site: mark it or reword it. FILE is each shell file to read (tests/lint.sh passes the ones
 tests/lint-files.sh selects, which has no .bats file).
 
-With --base REV only a site on a line the tree adds against REV is reported, so the sites already on
-main never block a change (the cleanup row, plan why-does-intake-show-humble-pancake P3, works them
-down). --all reports every unmarked site, which is that row's list. Exit 0 clean, 1 on a finding, 2 on
+With --base REV only a site on a line the tree adds against REV is reported, so a change is judged on
+what it adds. --all reports every unmarked site in the files given (none are left on main since the
+2026-12-07 sweep, plan why-does-intake-show-humble-pancake P3). Exit 0 clean, 1 on a finding, 2 on
 a usage or read error. Why: a rule nothing checks is one the next script writes past.
 """
 import argparse
