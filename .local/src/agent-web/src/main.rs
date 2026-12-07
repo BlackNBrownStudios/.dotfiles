@@ -968,10 +968,15 @@ async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Val
 }
 
 /// The kblab Overview's Directory (`hub_core::sites::List::directory`) from the site list in use,
-/// the last good one while a read fails; a 503 saying why when there is none.
-async fn directory(State(s): State<Shared>) -> ApiResult<Json<hub_core::sites::Directory>> {
+/// the last good one while a read fails, on the shared table: the page of hosts its view keys
+/// (`d` prefix: `dq`, `ds`, `dsort`, `ddir`, `dpg`) keep as `rows`, the `table` that drew them,
+/// and the hosts it left out (`skipped`, `unlisted`). A 503 saying why when there is no list.
+async fn directory(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<serde_json::Value>> {
     match s.sites.current() {
-        Some(list) => Ok(Json(list.directory())),
+        Some(list) => Ok(Json(sites::directory(&list.directory(), &q))),
         None if s.sites.configured() => Err(bad(
             StatusCode::SERVICE_UNAVAILABLE,
             "The site list has not been read yet, so there is no Directory.",
@@ -1311,7 +1316,10 @@ async fn tests_cases(
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
-async fn alerts_board(State(s): State<Shared>, Query(q): Query<alerts::Query>) -> Response {
+async fn alerts_board(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         s.alerts.get(&s.infra, q).await,

@@ -1147,26 +1147,53 @@ mod hosts {
     }
 
     #[tokio::test]
-    async fn the_directory_lists_the_systems_by_section_and_says_why_with_no_list() {
+    async fn the_directory_lists_the_systems_with_their_section_narrows_by_its_keys_and_says_why_with_no_list(
+    ) {
         let (app, cookie) = app();
-        let (code, _, body) = send(
-            &app,
-            "GET",
-            Some("kblab.example"),
-            "/api/directory",
-            &[("cookie", &cookie)],
-        )
-        .await;
-        assert_eq!(code, StatusCode::OK, "{body}");
-        let d: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let titles: Vec<&str> = d["sections"]
+        let read = |q: &'static str| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                let (code, _, body) = send(
+                    &app,
+                    "GET",
+                    Some("kblab.example"),
+                    q,
+                    &[("cookie", &cookie)],
+                )
+                .await;
+                assert_eq!(code, StatusCode::OK, "{body}");
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()
+            }
+        };
+        let d = read("/api/directory").await;
+        let mut titles: Vec<&str> = d["rows"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| s["title"]["text"].as_str().unwrap())
+            .map(|h| h["section"]["text"].as_str().unwrap())
             .collect();
+        titles.dedup();
         assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
-        assert!(!body.contains("ntfy"), "an api host is not listed: {body}");
+        assert!(
+            !d.to_string().contains("ntfy"),
+            "an api host is not listed: {d}"
+        );
+        let all = d["table"]["total"].as_u64().unwrap();
+        // The Directory's own view keys narrow it; the plain ones are not its.
+        let ops = read("/api/directory?dq=section%3AOps").await;
+        let rows = ops["rows"].as_array().unwrap();
+        assert!(
+            !rows.is_empty() && rows.iter().all(|h| h["section"]["text"] == "Ops"),
+            "{ops}"
+        );
+        assert_eq!(
+            ops["table"]["total"].as_u64(),
+            Some(all),
+            "the summary counts every host"
+        );
+        let plain = read("/api/directory?q=section%3AOps").await;
+        assert_eq!(plain["rows"].as_array().unwrap().len() as u64, all);
         let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
         let (code, _, body) = send(
             &app,

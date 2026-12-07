@@ -18,7 +18,7 @@ const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventLis
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
-let dirNow = { sections: [], skipped: [], unlisted: [] };
+let dirNow = null;
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -28,7 +28,7 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path === "/api/directory" ? dirNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path.startsWith("/api/directory") ? dirNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
 const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "overview.js"]);
@@ -47,11 +47,13 @@ const sections = () => [
   { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },
   { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
 ];
-const directory = () => ({ sections: [
-  { id: "media", title: { role: "title", text: "Media" }, hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
-  { id: "ops", title: { role: "title", text: "Ops" }, hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
-], skipped: [], unlisted: [] });
-const draw = async (d, secs = sections(), dir = { sections: [], skipped: [], unlisted: [] }) => {
+// /api/directory: the hosts the view keeps (hub_core::sites::DirHost) and their summary.
+const host = (name, section, h) => ({ name, section: { role: "title", text: section }, host: h, url: `https://${h}` });
+const dirTable = (n) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }],
+  columns: [["name", "lead"], ["section", "glance"], ["host", "glance"]].map(([key, role]) => ({ key, role, sort: null, next_dir: "desc" })), facets: [] });
+const directory = (rows = [host("Jellyfin", "Media", "jf.example"), host("Photos", "Media", "ph.example"), host("Grafana", "Ops", "g.example")]) =>
+  ({ rows, table: dirTable(rows.length), skipped: [], unlisted: [] });
+const draw = async (d, secs = sections(), dir = directory([])) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
   run("st.tab = 'kblab'");
   run("TABS.kblab").show();
@@ -125,21 +127,29 @@ test("a failed vitals read says so under Agents, and the vitals show with the se
   assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
 });
 
-test("the Directory comes last: every system under its section, each opening in a new tab", async () => {
+test("the Directory comes last: one table of every system with its section, each opening in a new tab", async () => {
   const h = await draw(answer(vitals()), sections(), directory());
   assert.ok(reads.includes("/api/directory"), reads.join(" "));
   assert.ok(h.indexOf("sec-ops") < h.indexOf("sec-directory"), "after the cards");
   assert.match(h, /<h2 class="sec" id="sec-directory">Directory <span class="n">3<\/span><\/h2>/);
-  assert.match(h, /<h3 class="sec">Media <span class="n">2<\/span><\/h3>.*Jellyfin.*Photos.*<h3 class="sec">Ops <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">jf.example<\/td>/);
-  assert.match(h, /<th data-role="lead">system<\/th>/, "a phone keeps the name as each row's lead");
+  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">Media<\/td><td class="muted">jf.example<\/td>/);
+  assert.match(h, /<th data-role="lead" data-label="system">/, "a phone keeps the name as each row's lead");
+  assert.match(h, /<div data-tbl="d">.*id="ov-dir-q"/s, "its own search, in the block its keys belong to");
+  assert.doesNotMatch(h, /<h3/, "no table per section");
+});
+
+test("the Directory reads with its own view keys, never the plain ones", async () => {
+  run("st.views.kblab = 'dq=section%3AOps&q=x'");
+  await draw(answer(vitals()), sections(), directory());
+  assert.ok(reads.includes("/api/directory?dq=section%3AOps"), reads.join(" "));
+  run("st.views.kblab = ''");
 });
 
 test("a host left out of the Directory is named, and an empty list says no data", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: ["Status"] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
   assert.match(h, /Left out, no URL to open: Status/);
-  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><div class="empty">no data<\/div>/);
+  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2>.*<div class="empty">no data<\/div>/s);
 });
 
 test("a hub-core site with no host in the list is named as not read", async () => {
@@ -150,9 +160,11 @@ test("a hub-core site with no host in the list is named as not read", async () =
 
 test("a failed Directory read says why and keeps the last list", async () => {
   await draw(answer(vitals()), sections(), directory());
-  run("ovst.dirErr = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
-  assert.match(box.innerHTML, /no site list set, so there is no Directory\., showing the last read/);
+  run("dirT.err = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
+  assert.match(box.innerHTML, /Last read kept, [^:]+ again: This agent-web has no site list set/);
   assert.match(box.innerHTML, /Jellyfin/);
-  run("ovst.dir = null; drawOverview()");
-  assert.doesNotMatch(box.innerHTML, /Jellyfin|showing the last read/);
+  run("dirT.data = null; drawOverview()");
+  assert.match(box.innerHTML, /no site list set, so there is no Directory\./);
+  assert.doesNotMatch(box.innerHTML, /Jellyfin|Last read kept/);
+  run("dirT.err = null");
 });

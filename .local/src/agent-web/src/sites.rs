@@ -13,6 +13,7 @@
 //! The base URL of a request is built from the list's entry the Host names, never from the raw
 //! Host header: a Host that is not in the list gets a 404 and builds nothing.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -113,7 +114,7 @@ impl SiteList {
         &self.list.sites
     }
 
-    /// The kblab Overview's Directory: every system the list names, by section.
+    /// The kblab Overview's Directory: every system the list names, in section order.
     pub fn directory(&self) -> hub_core::sites::Directory {
         self.list.directory()
     }
@@ -265,10 +266,24 @@ async fn fetch(url: &str) -> Result<String> {
 #[cfg(test)]
 pub(crate) use hub_core::sites::TEST_LIST;
 
+/// The Directory as the Overview's shared table views it: the page of hosts the `d`-prefixed view
+/// keys keep (`rows`), the `table` that drew them, and the hosts left out (`skipped`, `unlisted`).
+pub fn directory(d: &hub_core::sites::Directory, q: &HashMap<String, String>) -> serde_json::Value {
+    use hub_core::sites::DirHost;
+    let k = hub_core::table::Keys::of(q, "d");
+    let (mut rows, mut table) = k.view::<DirHost>().summary(&d.hosts);
+    hub_core::table::page(
+        &mut rows,
+        &mut table,
+        k.page(),
+        hub_core::layout::page_rows("kblab/directory"),
+    );
+    serde_json::json!({ "rows": rows, "table": table, "skipped": d.skipped, "unlisted": d.unlisted })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn list() -> SiteList {
         SiteList::parse(TEST_LIST, "https").unwrap()
     }

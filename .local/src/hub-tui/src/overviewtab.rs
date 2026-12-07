@@ -66,20 +66,20 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
         }
         Ok(d) => d,
     };
-    let n: usize = d.sections.iter().map(|s| s.hosts.len()).sum();
     let mut out = vec![Line::from(vec![
         Span::styled("DIRECTORY", p.head()),
-        Span::styled(format!("  {n}"), p.dim()),
+        Span::styled(format!("  {}", d.hosts.len()), p.dim()),
     ])];
-    if d.sections.is_empty() {
+    if d.hosts.is_empty() {
         out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
     }
-    for s in &d.sections {
+    // The hosts come in section order, so each run of one section is its heading's systems.
+    for hosts in d.hosts.chunk_by(|a, b| a.section == b.section) {
         out.push(Line::from(vec![
-            Span::raw(format!("  {}", s.title)),
-            Span::styled(format!("  {}", s.hosts.len()), p.dim()),
+            Span::raw(format!("  {}", hosts[0].section)),
+            Span::styled(format!("  {}", hosts.len()), p.dim()),
         ]));
-        for h in &s.hosts {
+        for h in hosts {
             out.push(clip_line(
                 Line::from(vec![
                     Span::raw(format!("    {:<NAME_W$} ", h.name)),

@@ -5,7 +5,8 @@
 //! that copy. Hostnames are never in this public source, only in the list.
 //!
 //! The Directory, a section of the kblab Overview, is [`List::directory`]: every host a person can
-//! open, grouped by its section. It is the live view of home-config's static front page, which
+//! open, one row each in section order, a table on the shared table (`impl Row for DirHost`). It
+//! is the live view of home-config's static front page, which
 //! nginx serves only while agent-web is unreachable.
 
 use std::collections::HashSet;
@@ -14,6 +15,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::display::Shown;
+use crate::links::Link;
+use crate::table::{Row, Val};
 
 /// One site: a `layout::SITES` id and the host that serves it. Its title and its place come from
 /// `layout::SITES`, the one home of both; a `title` or `order` key in the file is ignored.
@@ -88,28 +91,49 @@ fn each<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
         .collect())
 }
 
-/// One Directory heading and the systems under it.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
-pub struct DirSection {
-    pub id: String,
-    pub title: Shown,
-    pub hosts: Vec<DirHost>,
-}
-
-/// One system the Directory links to.
+/// One system the Directory links to, and the title of the section it is under.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct DirHost {
     pub name: String,
+    pub section: Shown,
     pub host: String,
     pub url: String,
 }
 
-/// The Directory: its sections, the names of hosts left out because their URL is not one a
+/// The Directory on the shared table: one row a system, its section a column and a dropdown, so a
+/// search or a section pick narrows every section at once. The list's order is the default.
+impl Row for DirHost {
+    const COLUMNS: &'static [&'static str] = &["name", "section", "host"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &["section"];
+    const LEAD: &'static str = "name";
+    const GLANCE: &'static [&'static str] = &["section", "host"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "name" => Val::Text(self.name.clone()),
+            "section" => Val::Text(self.section.full().to_string()),
+            "host" => Val::Text(self.host.clone()),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, _state: &str) -> bool {
+        true
+    }
+
+    /// The name opens the system, in a new tab.
+    fn link(&self, col: &str) -> Option<Link> {
+        (col == "name").then(|| Link::Url(self.url.clone()))
+    }
+}
+
+/// The Directory: every host a person can open, by section, the names of hosts left out because their URL is not one a
 /// browser should open (anything but `http://` or `https://`), and the titles of `layout::SITES`
 /// sites the list gives no host, so a bad or missing entry is said, not hidden.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
-    pub sections: Vec<DirSection>,
+    pub hosts: Vec<DirHost>,
     pub skipped: Vec<String>,
     pub unlisted: Vec<String>,
 }
@@ -185,9 +209,9 @@ impl List {
             .collect()
     }
 
-    /// Every host a person can open (no `api` host), under its section in section order, each
+    /// Every host a person can open (no `api` host), by its section in section order, each
     /// section's hosts in the list's order, named by `name` or else its host. A host whose section
-    /// the list does not name goes under a last "Other" heading; a section with no host is left
+    /// the list does not name goes under a last "Other" section; a section with no host is left
     /// out. A host with no URL to open, or an entry that does not read, is named in `skipped`.
     pub fn directory(&self) -> Directory {
         let mut d = Directory {
@@ -196,8 +220,9 @@ impl List {
         };
         let sections = || self.sections.iter().flatten();
         let known: HashSet<&str> = sections().map(|s| s.id.as_str()).collect();
-        // Each shown host under its section's id, None for one the list does not name.
-        let mut by: Vec<(Option<&str>, DirHost)> = vec![];
+        // Each shown host under its section's id, None for one the list does not name, with its
+        // name, host and URL.
+        let mut by: Vec<(Option<&str>, &str, &str, &str)> = vec![];
         for h in &self.hosts {
             let Some(h) = h.as_ref().filter(|h| !h.api) else {
                 if h.is_none() {
@@ -211,14 +236,7 @@ impl List {
                 continue;
             }
             let id = Some(h.section.as_str()).filter(|s| known.contains(s));
-            by.push((
-                id,
-                DirHost {
-                    name: name.clone(),
-                    host: h.host.clone(),
-                    url: h.url.clone(),
-                },
-            ));
+            by.push((id, name, &h.host, &h.url));
         }
         let heads = sections().map(|s| {
             let title = if s.title.is_empty() {
@@ -229,18 +247,16 @@ impl List {
             (Some(s.id.as_str()), title)
         });
         for (id, title) in heads.chain([(None, Shown::name(OTHER))]) {
-            let hosts: Vec<DirHost> = by
-                .iter()
-                .filter(|(of, _)| *of == id)
-                .map(|(_, h)| h.clone())
-                .collect();
-            if !hosts.is_empty() {
-                d.sections.push(DirSection {
-                    id: id.unwrap_or_default().into(),
-                    title,
-                    hosts,
-                });
-            }
+            d.hosts.extend(
+                by.iter()
+                    .filter(|(of, ..)| *of == id)
+                    .map(|(_, name, host, url)| DirHost {
+                        name: name.to_string(),
+                        section: title.clone(),
+                        host: host.to_string(),
+                        url: url.to_string(),
+                    }),
+            );
         }
         d
     }
@@ -304,16 +320,51 @@ pub const TEST_LIST: &str = r#"{
 mod tests {
     use super::*;
 
+    /// The hosts grouped by section, in order, as the Directory used to nest them.
     fn titles(d: &Directory) -> Vec<(&str, Vec<&str>)> {
-        d.sections
-            .iter()
-            .map(|s| {
-                (
-                    s.title.text(),
-                    s.hosts.iter().map(|h| h.name.as_str()).collect(),
-                )
-            })
-            .collect()
+        let mut out: Vec<(&str, Vec<&str>)> = vec![];
+        for h in &d.hosts {
+            match out.last_mut() {
+                Some((t, names)) if *t == h.section.text() => names.push(&h.name),
+                _ => out.push((h.section.text(), vec![&h.name])),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_directory_table_narrows_by_section_and_by_a_word() {
+        use crate::table::View;
+        let d = List::parse(TEST_LIST).unwrap().directory();
+        let names = |q: &str| -> Vec<String> {
+            View::new::<DirHost>(q, "", "", "")
+                .summary(&d.hosts)
+                .0
+                .iter()
+                .map(|h| h.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            names("section:Ops"),
+            ["Ops", "Status"],
+            "a section pick keeps its rows"
+        );
+        assert_eq!(
+            names("mem0"),
+            ["Mem0"],
+            "a bare word finds a row by its text"
+        );
+        assert_eq!(
+            names("").len(),
+            d.hosts.len(),
+            "the one chip keeps every row"
+        );
+        let (_, t) = View::new::<DirHost>("", "", "", "").summary(&d.hosts);
+        assert_eq!(
+            serde_json::to_value(&t).unwrap()["links"][0]["name"],
+            "https://kblab.example",
+            "the name opens the system"
+        );
     }
 
     #[test]
