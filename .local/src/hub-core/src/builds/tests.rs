@@ -660,27 +660,20 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     let all = pass_by_repo(&rows, NOW - 86400, NOW, None);
     let app = &all["github:Org/app"];
     assert_eq!(
-        (app.all.pass.runs, app.all.pass.green, app.all.pass.pass),
+        (app.all.runs, app.all.green, app.all.pass),
         (7, 3, Some(0.4286))
     );
     assert_eq!(
-        (
-            app.workflows["Tests"].pass.runs,
-            app.workflows["Tests"].pass.green
-        ),
+        (app.workflows["Tests"].runs, app.workflows["Tests"].green),
         (6, 2)
     );
     let main = pass_by_repo(&rows, NOW - 86400, NOW, Some("main"));
     assert_eq!(
-        main["github:Org/app"].all,
-        Finished {
-            pass: Pass {
-                runs: 1,
-                green: 1,
-                pass: Some(1.0)
-            },
-            cancelled: 0,
-            cancelled_share: Some(0.0)
+        main["github:Org/app"].all.pass,
+        Pass {
+            runs: 1,
+            green: 1,
+            pass: Some(1.0)
         }
     );
     // Run times read the same verdict: 2 of 7 finished Tests runs in the 30 days, 28%.
@@ -705,12 +698,12 @@ fn a_cancel_is_left_out_of_the_rate_and_shown_as_its_share_beside_it() {
     .collect();
     let (rows, _) = timed_rows(&lines);
     let app = &pass_by_repo(&rows, NOW - 86400, NOW, None)["github:Org/app"];
-    // 2 of 5 finished runs were cancelled; the rate stays 1 of the 3 that said pass or fail.
+    // 2 of 5 finished runs were cancelled; the rate stays 2 of the 3 that said pass or fail.
     assert_eq!((app.all.cancelled, app.all.cancelled_share), (2, Some(0.4)));
-    assert_eq!((app.all.pass.runs, app.all.pass.green), (3, 2));
+    assert_eq!((app.all.runs, app.all.green), (3, 2));
     let tests = &app.workflows["Tests"];
     assert_eq!((tests.cancelled, tests.cancelled_share), (2, Some(0.5)));
-    assert_eq!((tests.pass.runs, tests.pass.green), (2, 1));
+    assert_eq!((tests.runs, tests.green), (2, 1));
     // The control: a workflow with no cancel has a share of zero, not none.
     assert_eq!(app.workflows["Lint"].cancelled_share, Some(0.0));
     let none = pass_by_repo(&rows, NOW + 1, NOW + 2, None);

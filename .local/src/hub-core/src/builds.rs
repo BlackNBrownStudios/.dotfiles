@@ -842,6 +842,13 @@ pub struct Finished {
     pub cancelled_share: Option<f64>,
 }
 
+impl std::ops::Deref for Finished {
+    type Target = Pass;
+    fn deref(&self) -> &Pass {
+        &self.pass
+    }
+}
+
 impl Finished {
     fn add(&mut self, conclusion: Option<&str>) {
         self.pass.add(conclusion);
