@@ -30,12 +30,12 @@ first_step() {
 # reusable workflow that toJSON()s it again asks for a runner labelled with literal quotes, and the
 # job queues forever (skill lint on every dotfiles PR, 2026-12-08).
 @test "every reusable workflow's runs-on reads a JSON string as JSON, like a JSON list" {
-  local wf=$BATS_TEST_DIRNAME/../../.github/workflows f n=0
+  local wf=$BATS_TEST_DIRNAME/../../.github/workflows f line n=0
   for f in "$wf"/*.yml; do
-    grep -q "startsWith(inputs.runs-on" "$f" || continue
-    n=$((n + 1))
-    run grep -c "startsWith(inputs.runs-on[^,]*, '\"')" "$f"
-    [ "$output" != 0 ] || fail "$(basename "$f") toJSON()s a JSON string runs-on again"
+    while IFS= read -r line; do
+      n=$((n + 1))
+      [[ $line == *"startsWith(inputs.runs-on"*", '\"')"* ]] || fail "$(basename "$f") toJSON()s a JSON string runs-on again: $line"
+    done < <(grep -E '^ +runs-on: .*inputs\.runs-on' "$f")
   done
-  ((n >= 4)) || fail "found $n reusable workflows that read inputs.runs-on, expected at least 4"
+  ((n >= 4)) || fail "found $n runs-on lines that read inputs.runs-on, expected at least 4"
 }
