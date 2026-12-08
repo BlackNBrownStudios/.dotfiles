@@ -1411,3 +1411,24 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
     }];
     crate::assert_reads_back(&p);
 }
+
+/// agent-web keeps the board's `notes projects --stats` read across a restart: a written row
+/// loads back whole, its epics' titles and STATUS parts included.
+#[test]
+fn stats_read_back_whole() {
+    let rows: Vec<Stats> = serde_json::from_value(serde_json::json!([{
+        "profile": "personal", "name": "db", "stage": "beta", "prio": "focus",
+        "share": 40, "focus_until": "2026-12-09 10:00", "version": "v1.2.0", "goal": "ship",
+        "progress": {"open": 3, "done": 5, "open_weight": 4, "done_weight": 6, "last_closed": "2026-12-07"},
+        "status": "On track", "status_date": "2026-12-07",
+        "status_parts": {"done": "AI skins (#412).", "needs": "nothing."},
+        "epics": [{"id": "db-1", "title": "feat(data): /book passes the gate", "system": "data",
+            "open": 2, "done": 1, "open_weight": 3, "done_weight": 1}],
+        "target_version": "v1.3.0", "target_on": "2026-12-20",
+        "target_work": {"open_weight": 9, "closed_weight_28d": 4, "filed_weight_28d": 2},
+        "window": {"version": "v1.2.0", "opened": "2026-12-01", "committed": 5},
+        "last_window": {"version": "v1.1.0", "line": "4 of 5"}, "idle_days": 7
+    }]))
+    .unwrap();
+    crate::assert_reads_back(&rows);
+}

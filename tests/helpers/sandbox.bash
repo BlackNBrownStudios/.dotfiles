@@ -192,7 +192,12 @@ sandbox_split_tool() {
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
+    # A binary is about 1 MB and every sandboxed test runs this (sandbox_stubs), in a /tmp that is memory
+    # and keeps each test's directory until the run ends: one copy a run, hard linked into each sandbox.
+    # Nothing writes a binary, so a link cannot write through as a copied folder's file could.
+    local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
+    [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
+    ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
     ln -sfn "../src/$front" "$SANDBOX/bin/$1"
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
