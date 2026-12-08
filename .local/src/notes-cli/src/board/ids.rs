@@ -41,8 +41,9 @@ pub(super) fn rows_by_id(
             .collect()
     };
     let mut out = Vec::new();
-    for lane in [Lane::Human, Lane::Agent] {
-        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
+    let one = crate::agent_sheet::one_sheet(dir);
+    for &sheet in Lane::sheets(dir) {
+        let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
             continue;
         };
         let lines: Vec<&str> = content.lines().collect();
@@ -56,6 +57,7 @@ pub(super) fn rows_by_id(
             .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
         for row in open.chain(done).collect::<Vec<_>>() {
             let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+            let lane = crate::agent_sheet::row_lane(row.1, sheet, one);
             out.push(row_of((profile, project, lane, &v, &path), row, today));
         }
     }
@@ -79,7 +81,8 @@ pub(super) fn rows_by_id(
                 }
                 let human =
                     !agent_note || sheet_span.as_ref().is_some_and(|s| s.contains(&r.start));
-                let lane = if human { Lane::Human } else { Lane::Agent };
+                let sheet = if human { Lane::Human } else { Lane::Agent };
+                let lane = crate::agent_sheet::row_lane(lines[r.start], sheet, one);
                 let row = (r.start + 1, lines[r.start], block(&lines, &r));
                 out.push(row_of(
                     (profile, project, lane, &version, &note),
@@ -226,8 +229,9 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
         }
     }
     for fp in projects {
-        for lane in [Lane::Human, Lane::Agent] {
-            let lines = crate::waiting::sheet_lines(std::path::Path::new(&fp.dir), lane);
+        let dir = std::path::Path::new(&fp.dir);
+        for &lane in Lane::sheets(dir) {
+            let lines = crate::waiting::sheet_lines(dir, lane);
             w.add_sheet((&fp.profile, &fp.project), lane, lines);
         }
     }

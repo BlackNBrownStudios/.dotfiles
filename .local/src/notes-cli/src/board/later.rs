@@ -13,8 +13,9 @@ pub(super) fn later_rows(
     today: chrono::NaiveDate,
 ) -> Vec<FeedRow> {
     let mut out = Vec::new();
-    for lane in [Lane::Human, Lane::Agent] {
-        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
+    let one = crate::agent_sheet::one_sheet(dir);
+    for &sheet in Lane::sheets(dir) {
+        let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
             continue;
         };
         let lines: Vec<&str> = content.lines().collect();
@@ -24,6 +25,7 @@ pub(super) fn later_rows(
             }
             let v = crate::projects::version_or_default(crate::sheet::version_of(l, cur));
             let row = (n, l.trim_end(), md::brief_details(&lines, n - 1));
+            let lane = crate::agent_sheet::row_lane(l, sheet, one);
             out.push(row_of((profile, project, lane, &v, &path), row, today));
         }
     }

@@ -121,12 +121,16 @@ fn link_for(name: &str, vault: &std::path::Path, sheet: Option<&std::path::Path>
 /// than one sheet split by a tag. A board can no longer hide a row from the human's own
 /// list, which is what a filtered human lane did.
 /// Tasks only: an epic is a deliverable, listed by `notes ptask <p> epics` and the web's epics chip.
+/// On one sheet both lanes read the one file, each keeping the rows it owns.
 fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)> {
+    let one = crate::agent_sheet::one_sheet(dir);
     let w = project_tasks::current_rows_for_dir(&lane.dir(dir))?;
     let rows = w.rows.into_iter().map(|r| r.text);
     Some((
         w.version,
-        rows.filter(|t| !crate::epics::is_epic(t)).collect(),
+        rows.filter(|t| !crate::epics::is_epic(t))
+            .filter(|t| !one || crate::agent_sheet::owner_or(t, Lane::Human) == lane)
+            .collect(),
     ))
 }
 
@@ -1199,26 +1203,37 @@ fn feed_for_dir(
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
-    for (lane, name) in [(Lane::Human, "human"), (Lane::Agent, "agent")] {
+    // On one sheet a row's lane is its owner, so `lane` and `open` read the same as on two.
+    let one = crate::agent_sheet::one_sheet(dir);
+    let lane_of = |line: &str, sheet: Lane| crate::agent_sheet::row_lane(line, sheet, one);
+    for &lane in Lane::sheets(dir) {
         let Some(w) = project_tasks::current_rows_for_dir(&lane.dir(dir)) else {
             continue;
         };
         if lane == Lane::Human {
             version = Some(w.version.clone());
-            open = w.rows.len();
+            open = w
+                .rows
+                .iter()
+                .filter(|r| lane_of(&r.text, lane) == lane)
+                .count();
         }
         inbox += w.inbox;
         done_old += w.done_old;
         let o = Origin {
             profile,
             project: Some(project),
-            lane: name,
+            lane: lane.name(),
             version: Some(&w.version),
             sheet: &w.sheet,
             sheet_row: true,
             aim: aim.as_ref(),
         };
         for r in w.rows {
+            let o = Origin {
+                lane: lane_of(&r.text, lane).name(),
+                ..o
+            };
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
@@ -1324,6 +1339,8 @@ fn done_for_dir(
         }
     };
     let mut out = Vec::new();
+    // On one sheet a closed row's lane is its owner, as an open one's is (`feed_for_dir`).
+    let one = crate::agent_sheet::one_sheet(dir);
     let mut take = |o: &Origin, content: &str, ranges: Vec<std::ops::Range<usize>>| {
         let lines: Vec<&str> = content.lines().collect();
         for r in ranges {
@@ -1331,6 +1348,10 @@ fn done_for_dir(
             if md::is_dropped(line) || !recent(line) {
                 continue;
             }
+            let lane = Lane::parse(o.lane).map_or(o.lane, |sheet| {
+                crate::agent_sheet::row_lane(line, sheet, one).name()
+            });
+            let o = &Origin { lane, ..*o };
             let details = lines[r.start + 1..r.end]
                 .iter()
                 .map(|l| l.trim().to_string())
@@ -1338,11 +1359,12 @@ fn done_for_dir(
             out.push(feed_row(o, (r.start + 1, line), details, today));
         }
     };
-    let sheets: &[(Lane, &str)] = match days {
+    let sheets: &[Lane] = match days {
         Closed::Rolled => &[],
-        _ => &[(Lane::Human, "human"), (Lane::Agent, "agent")],
+        _ => Lane::sheets(dir),
     };
-    for &(lane, name) in sheets {
+    for &lane in sheets {
+        let name = lane.name();
         let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
             continue;
         };
@@ -1395,11 +1417,7 @@ fn done_for_dir(
             let o = Origin {
                 profile,
                 project: Some(project),
-                lane: if lane == Lane::Human {
-                    "human"
-                } else {
-                    "agent"
-                },
+                lane: lane.name(),
                 version: version.as_deref(),
                 sheet: &note,
                 sheet_row: true,

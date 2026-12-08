@@ -48,11 +48,24 @@ impl Lane {
     /// The directory whose task sheet this lane reads and writes.
     ///
     /// One parser, two paths: `project_tasks::task_sheet` resolves any dir carrying a
-    /// `## Tasks`, and the agent scaffold carries one deliberately for this reason.
+    /// `## Tasks`, and the agent scaffold carries one deliberately for this reason. A
+    /// [`one_sheet`] project has one path: both lanes are its own sheet, and a row's `#owner/`
+    /// (else human, the file it sits in) tells them apart.
     pub(crate) fn dir(self, project: &Path) -> PathBuf {
         match self {
-            Lane::Human => project.to_path_buf(),
-            Lane::Agent => projects::agent_dir(project),
+            Lane::Agent if !one_sheet(project) => projects::agent_dir(project),
+            _ => project.to_path_buf(),
+        }
+    }
+
+    /// The lanes a reader of both sheets walks for `project`: both, or the human sheet alone in a
+    /// [`one_sheet`] project, so its one file is read once. Such a reader takes each row's lane
+    /// from [`row_lane`].
+    pub(crate) fn sheets(project: &Path) -> &'static [Lane] {
+        if one_sheet(project) {
+            &[Lane::Human]
+        } else {
+            &[Lane::Human, Lane::Agent]
         }
     }
 
@@ -106,6 +119,68 @@ pub(crate) fn owner_or(line: &str, file: Lane) -> Lane {
     owner_of(line).unwrap_or(file)
 }
 
+/// The lane of a row read from sheet `sheet`: that sheet, or on one sheet (`one`, the project's
+/// [`one_sheet`] read once by the caller) the row's owner, since there both lanes are one file.
+pub(crate) fn row_lane(line: &str, sheet: Lane, one: bool) -> Lane {
+    if one {
+        owner_or(line, sheet)
+    } else {
+        sheet
+    }
+}
+
+/// The head line that puts a project in one-sheet mode (plan ar-7683-p4): its own sheet holds
+/// every row, each carrying its `#owner/`, and it has no `agent/README.md`. Written by
+/// `notes ptask <p> one-sheet --apply`.
+pub(crate) const ONE_SHEET: &str = "Sheet: one";
+
+/// Does a sheet's head (the lines above its first `## `) carry the [`ONE_SHEET`] line?
+pub(crate) fn is_marked(content: &str) -> bool {
+    content
+        .lines()
+        .take_while(|l| !l.starts_with("## "))
+        .any(|l| l.trim() == ONE_SHEET)
+}
+
+/// Is `project` on one sheet: its own sheet's head carries [`ONE_SHEET`] and it has no agent
+/// sheet. Both, so an agent sheet written after the move is read, never lost. The stat comes
+/// first: every project still on two sheets answers without reading its sheet.
+pub(crate) fn one_sheet(project: &Path) -> bool {
+    use std::io::BufRead;
+    if sheet_path(project).exists() {
+        return false;
+    }
+    ["README.md", "tasks.md"].iter().any(|n| {
+        let Ok(f) = fs::File::open(project.join(n)) else {
+            return false;
+        };
+        std::io::BufReader::new(f)
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|l| !l.starts_with("## "))
+            .any(|l| l.trim() == ONE_SHEET)
+    })
+}
+
+/// `block` with each open row owned by `lane` when the add lands on a [`one_sheet`] project's
+/// agent lane: there the file no longer says who does a row, so the tag must. A row whose own
+/// tag names an owner keeps it.
+pub(crate) fn stamp_lane(block: Vec<String>, lane: Lane, project: &Path) -> Vec<String> {
+    if lane != Lane::Agent || !one_sheet(project) {
+        return block;
+    }
+    block
+        .into_iter()
+        .map(|l| {
+            if md::is_open_task(&l) && owner_words(&l).is_empty() {
+                md::add_tag(&l, &lane.owner_tag())
+            } else {
+                l
+            }
+        })
+        .collect()
+}
+
 /// `text` owned by `who`: its `#owner/` tag added when it has none. Refuses a text whose own tag
 /// names another owner, so `ptask add --owner` never writes two.
 pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
@@ -148,7 +223,7 @@ fn body(project: &str, home: &str) -> String {
 /// under the agents mid-task.
 pub fn ensure(dir: &Path, project: &str, home: &str) -> Result<bool> {
     let path = sheet_path(dir);
-    if path.exists() {
+    if path.exists() || one_sheet(dir) {
         return Ok(false);
     }
     if let Some(parent) = path.parent() {
@@ -626,7 +701,13 @@ pub fn ensure_pair(
     let Ok(content) = fs::read_to_string(&sheet) else {
         return Ok(());
     };
-    let mut head = vec![link_line(agent_home)];
+    // A one-sheet project has no agent board to link: `with_head` drops the line.
+    let one = one_sheet(dir);
+    let mut head = vec![if one {
+        String::new()
+    } else {
+        link_line(agent_home)
+    }];
     head.extend(docs.lines().map(str::to_string));
     if let Some(out) = with_head(&content, &head) {
         md::write_atomic(&sheet, &out)?;
@@ -648,11 +729,14 @@ fn vault_rel(vault: &Path, file: &Path) -> String {
 }
 
 /// One project's agent sheet, created if absent, with the home link `ensure_all` would give
-/// it.
+/// it; a [`one_sheet`] project's own sheet.
 ///
 /// The on-demand path for `ptask --agent`, and it goes through `ensure` rather than
 /// `project_tasks::ensure_task_sheet`: that one scaffolds a bare sheet with no link home.
 pub fn ensure_for(p: &crate::config::Profile, dir: &Path, project: &str) -> Result<PathBuf> {
+    if one_sheet(dir) {
+        return crate::project_tasks::ensure_task_sheet(dir, project);
+    }
     let home = crate::project_tasks::task_sheet(dir)
         .map(|s| vault_rel(&p.vault, &s))
         .unwrap_or_default();

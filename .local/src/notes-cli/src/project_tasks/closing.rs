@@ -205,6 +205,9 @@ pub fn move_lane(
         Lane::Agent => Lane::Human,
     };
     let proj = projects::project_dir(p, name)?;
+    if crate::agent_sheet::one_sheet(&proj) {
+        return relane(p, log, name, (&proj, id), (from, to), details);
+    }
     let (Some(src_sheet), Some(dest_sheet)) =
         (task_sheet(&from.dir(&proj)), task_sheet(&to.dir(&proj)))
     else {
@@ -239,6 +242,76 @@ pub fn move_lane(
     );
     lane_moved(p, name, id, from, to, &moved.line);
     Ok(0)
+}
+
+/// [`move_lane`] on a [`crate::agent_sheet::one_sheet`] project: both lanes are one file, so the
+/// row stays where it is and its `#owner/` becomes `to`'s, with `details` added to its brief.
+fn relane(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    (proj, id): (&Path, &str),
+    (from, to): (Lane, Lane),
+    details: &[String],
+) -> Result<i32> {
+    let Some(sheet) = task_sheet(proj) else {
+        bail!("'{name}' has no task sheet");
+    };
+    let pick = Pick::new(id, false)?;
+    let content = fs::read_to_string(&sheet)?;
+    let Some(row) = find_open(&content, &pick) else {
+        eprintln!("no open task {id} on {name}'s sheet");
+        return Ok(1);
+    };
+    if crate::agent_sheet::owner_or(&row, Lane::Human) == to {
+        println!("{id} is already on the {} lane", to.name());
+        return Ok(0);
+    }
+    let brief = [brief_of(&content, &row), details.to_vec()].concat();
+    door(p, name, to, &row, &brief, "moved to the agent lane")?;
+    let Some((new, line)) = relane_in(&content, &pick, to, details) else {
+        eprintln!("no open task {id} on {name}'s sheet");
+        return Ok(1);
+    };
+    write_sheet(&sheet, &new)?;
+    log.info(
+        "ptask",
+        &format!(
+            "owner of {id} -> {} in {} ({name})",
+            to.name(),
+            sheet.display()
+        ),
+    );
+    lane_moved(p, name, id, from, to, &line);
+    Ok(0)
+}
+
+/// Pure core of [`relane`]: `content` with the open row `pick` names owned by `to` and `details`
+/// added at the end of its brief, plus its new line. None when no open row matches.
+pub(crate) fn relane_in(
+    content: &str,
+    pick: &Pick,
+    to: Lane,
+    details: &[String],
+) -> Option<(String, String)> {
+    let lines: Vec<&str> = content.lines().collect();
+    let span = md::section_span(&lines, sheet::TASKS)?;
+    let i = span.clone().find(|&i| pick.hits(lines[i]))?;
+    let line = retag(lines[i].trim_end(), &[to.owner_tag()], &[]);
+    let indent = &lines[i][..lines[i].len() - lines[i].trim_start().len()];
+    // The new detail lines close its own brief, above any child row.
+    let end = md::brief_end(&lines, i);
+    let at = (i + 1..end).find(|&j| md::is_task(lines[j])).unwrap_or(end);
+    let mut out: Vec<String> = lines[..i].iter().map(|l| l.to_string()).collect();
+    out.push(line.clone());
+    out.extend(lines[i + 1..at].iter().map(|l| l.to_string()));
+    out.extend(md::brief_lines(indent, details));
+    out.extend(lines[at..].iter().map(|l| l.to_string()));
+    let mut joined = out.join("\n");
+    if content.ends_with('\n') {
+        joined.push('\n');
+    }
+    Some((joined, line.trim().to_string()))
 }
 
 /// After [`move_lane`] wrote both sheets: record the move, say it, and re-point the row's
