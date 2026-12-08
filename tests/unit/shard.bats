@@ -2,6 +2,7 @@
 # tests/shard.sh: the CI fast tier's split across runners. The invariant is that every file of a
 # tier runs in exactly one shard, whatever the weights table says; balance is the second concern.
 # The table itself comes from JUnit (--junit); with none, each file weighs its @test count.
+# shard-seconds: 240 (measured: the every-real-file test alone ran 235 s on shard 22/32, run 47969147176, while the table did not list this file and weighed it 4.8 s)
 
 bats_require_minimum_version 1.5.0
 
