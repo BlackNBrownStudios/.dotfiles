@@ -202,7 +202,10 @@ impl Row for Cut {
     const COLUMNS: &'static [&'static str] = &[
         "app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs",
     ];
-    const STATES: &'static [&'static str] = &["all", "red", "running", "green", "no runs"];
+    /// Every word `release_page::worst` gives a cut, so each cut sits under one chip.
+    const STATES: &'static [&'static str] = &[
+        "all", "red", "running", "queued", "green", "other", "no runs",
+    ];
     const FACETS: &'static [&'static str] = &["app", "state"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
