@@ -49,6 +49,14 @@ nudge() {
   assert_output --partial 'locate-read-nudge: '
 }
 
+@test "a Grep tool hit in content mode pairs too, and a raw U+2028 in a result does not hide it" {
+  call m1 g1 Grep "{\"pattern\":\"foo\",\"path\":\"$F\",\"output_mode\":\"content\"}"
+  result g1 "$(printf '42:foo = 1 \u2028 tail')"
+  call m2 r1 Read "$R30"
+  run nudge r1 Read "$R30"
+  assert_output --partial 'locate-read-nudge: '
+}
+
 @test "negative control: a range far from the hit and a whole-file read get nothing" {
   grep_hit m1
   call m2 r1 Read "{\"file_path\":\"$F\",\"offset\":200,\"limit\":20}"

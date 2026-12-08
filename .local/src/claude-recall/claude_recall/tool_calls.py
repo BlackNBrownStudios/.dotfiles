@@ -322,7 +322,7 @@ def locate_pair(transcript, tool_use_id, name, inp, cwd):
     with open(transcript, "rb") as f:
         size = f.seek(0, os.SEEK_END)
         f.seek(max(0, size - LOCATE_TAIL))
-        lines = f.read().decode(errors="replace").splitlines()[1 if size > LOCATE_TAIL else 0:]
+        lines = f.read().decode(errors="replace").split("\n")[1 if size > LOCATE_TAIL else 0:]  # \n only, as a file reads
     resps, results = _scan_transcript(Path(transcript), set(), lines)[:2]
     recent, written = deque(maxlen=LOCATE_WINDOW), {}
     for i, r in enumerate(resps):
