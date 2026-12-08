@@ -760,11 +760,11 @@ pub(crate) mod tests {
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
         let mut v = TaskView::default();
-        // Board opens on `mine`, the human sheet's open tasks; the agent board and the epics are
-        // the next two chips.
+        // Board opens on `mine`, the open tasks the human owns; the agents' tasks, the epics and
+        // each project's tree are the next three chips.
         let s = text(&f, &v, 120);
         assert!(
-            s.contains("mine 2  agents 1  epics 0  all 4  in progress 0  held 0"),
+            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0  held 0"),
             "{s}"
         );
         v.table.view.state = "all".into();
