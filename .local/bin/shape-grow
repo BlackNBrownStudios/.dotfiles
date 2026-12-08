@@ -95,6 +95,7 @@ rough, but it runs the same way on both sides, so the growth it reports holds.
 """
 import ast
 import fnmatch
+import functools
 import os
 import re
 import subprocess
@@ -329,10 +330,18 @@ def file_hit(was_path, path, text, cap, base, cwd):
     return ('Grow', os.path.basename(path), f'{path} file {was}->{n} lines, over {cap}') if n > was else None
 
 
+@functools.lru_cache(maxsize=None)
+def deleted(base, head, cwd):
+    """(path, path) per file the change deletes (renames followed), read once per run: what it defined
+    went somewhere, so a definition now in another file was moved, not copied."""
+    r = git(['diff', '-z', '-M', '--name-only', '--diff-filter=D', base, head], cwd)
+    return [(p, p) for p in r.stdout.split('\0') if p]
+
+
 def moved_lengths(files, base, head, cwd):
-    """name -> its longest length at <base> in a changed file that no longer defines it at <head>."""
+    """name -> its longest length at <base> in a changed or deleted file that no longer defines it at <head>."""
     out = {}
-    for was_path, path in files:
+    for was_path, path in files + deleted(base, head, cwd):
         new = keyed(funcs(path, blob(head, path, cwd)))
         for name, (_, length) in keyed(funcs(was_path, blob(base, was_path, cwd))).items():
             if name not in new:
@@ -341,10 +350,10 @@ def moved_lengths(files, base, head, cwd):
 
 
 def moved_consts(files, base, head, cwd):
-    """(NAME, value) constants a changed file defined at <base> and defines no more at <head>: where they
-    now stand is a place they were moved to, no copy the change adds."""
+    """(NAME, value) constants a changed or deleted file defined at <base> and defines no more at <head>:
+    where they now stand is a place they were moved to, no copy the change adds."""
     out = set()
-    for was_path, path in files:
+    for was_path, path in files + deleted(base, head, cwd):
         was = blob(base, was_path, cwd)
         lang = kind(was_path, was)
         if lang:
