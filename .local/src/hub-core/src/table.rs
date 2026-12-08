@@ -441,7 +441,31 @@ fn cost_tables() -> impl Iterator<Item = PhoneTable> {
 
 /// Every table that names a phone layout, each Costs cut being one of its own.
 pub fn phone_tables() -> Vec<PhoneTable> {
-    let rows = [
+    row_tables()
+        .into_iter()
+        .chain(fleet_tables())
+        .chain(cost_tables())
+        .collect()
+}
+
+/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
+fn fleet_tables() -> [PhoneTable; 8] {
+    use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
+    [
+        phone_table::<Watch>(),
+        phone_table::<Who>(),
+        phone_table::<AskVerdict>(),
+        phone_table::<Verdict>(),
+        phone_table::<Outcome>(),
+        phone_table::<Call>(),
+        phone_table::<Score>(),
+        phone_table::<Cell>(),
+    ]
+}
+
+/// The phone layout of every `Row` table.
+fn row_tables() -> Vec<PhoneTable> {
+    vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
@@ -464,10 +488,9 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),
-        phone_table::<crate::fleet::runner::Watch>(),
-        phone_table::<crate::fleet::who::Who>(),
-        phone_table::<crate::fleet::AskVerdict>(),
-        phone_table::<crate::fleet::Verdict>(),
+        phone_table::<crate::alerts::Pending>(),
+        phone_table::<crate::reds::Red>(),
+        phone_table::<crate::sites::DirHost>(),
         phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
@@ -478,6 +501,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::releases::App>(),
         phone_table::<crate::builds::Run>(),
         phone_table::<crate::pipelines::Pipeline>(),
+        phone_table::<crate::pipelines::DetailRun>(),
+        phone_table::<crate::run_detail::JobRow>(),
         phone_table::<crate::junit::Suite>(),
         phone_table::<crate::junit::Case>(),
         phone_table::<crate::quarantine::Entry>(),
@@ -491,8 +516,11 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
-    ];
-    rows.into_iter().chain(cost_tables()).collect()
+        phone_table::<crate::settings_live::HoldRow>(),
+        phone_table::<crate::settings_live::WatchRow>(),
+        phone_table::<crate::settings_rows::IntakeSwitches>(),
+        phone_table::<crate::settings_rows::DispatchSwitches>(),
+    ]
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
@@ -575,7 +603,7 @@ pub fn page_of<T>(items: &mut Vec<T>, page: usize, per: usize) -> Option<Pager> 
     Some(Pager { page, pages, per })
 }
 
-/// A list that is not a shared table (Log's rundown cards, Alerts' open fixes) cut to one page: the
+/// A list that is not a shared table (Log's rundown cards) cut to one page: the
 /// count before the cut and where the page sits, which is all the web's pager reads (static/table.js `tblPager`).
 #[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Paged {

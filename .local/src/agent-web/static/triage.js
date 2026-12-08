@@ -29,7 +29,7 @@ const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], sin
 // same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
 // so a filter or a page change keeps them; `busy` names the action running.
 const tri = tblTab({
-  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review", query: true,
+  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review",
   hint: "search, or project:dotfiles source:red -lane:agent",
   shown: () => st.tab === "flow" && !!$("q-inbox"),
   state: { approved: new Set(), busy: "", said: null, built: false, timer: null },
@@ -121,13 +121,13 @@ function triRender() {
   paint(el, triHtml());
 }
 
-// One action-table row, after `ask` when the row asks first (actRun); then reads the review again
+// One action-table row through mutate, after `ask` when the row asks first; then reads the review again
 // and says what the CLI printed or why it refused.
 async function triRun(name, params, ask) {
   tri.busy = name; tri.said = null;
   triRender();
   try {
-    const r = await actRun(name, params, ask);
+    const r = await mutate({ action: name, params, ask, throws: true });
     if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   tri.busy = "";
@@ -140,7 +140,7 @@ async function triSet(key, value) {
   tri.busy = "inbox"; tri.said = null;
   triRender();
   try {
-    await post("/api/settings/project", { profile, name, field: "inbox", value });
+    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   tri.busy = "";
