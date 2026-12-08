@@ -27,9 +27,64 @@ An item's id is `YYMMDD-xxxxxx`. Its `utm` is `utm_source=<channel>&utm_medium=<
 
 Kinds: `post listing email pitch press-kit screenshots mockup` (`KINDS` in `mkt`). A channel is any lowercase word (`reddit`, `steam`, `bluesky`).
 
-## Channels and calendar
+## Marketing lab layout
 
-What gets drafted, for which product and where, is content that lives in the marketing lab project: `channels.yaml` and `calendar.yaml` in the notes tree at `lab/bnb/projects/current/marketing/docs/` (project-map `marketing`, lab `bnb`). Neither file holds UTM tags, because `mkt` builds them per item as described above.
+Every marketing fact has one file, in the notes tree at `lab/bnb/projects/current/marketing/docs/` (project-map `marketing`, lab `bnb`; `MKT_DOCS_DIR` moves it). Anything else that needs the fact links to that file. `mkt doctor` checks the layout.
+
+| File | Holds |
+|---|---|
+| `studio/brand.md` | Studio voice, boilerplate, words never used, and the disclosure rules (creator keys, reviews) |
+| `products/<key>/positioning.md` | Positioning: alternatives, differentiators, value, who it is for, category, plus dated decisions |
+| `products/<key>/claims.yaml` | The claims ledger: every public claim, its status and its evidence |
+| `products/<key>/messaging.yaml` | The pitch and its shorter and longer forms, each citing claim ids |
+| `products/<key>/launch.md` | A launch kit, when the product has one: paste-ready drafts and the gates by claim id |
+| `channels.yaml` | Accounts and the posting mode per product and channel |
+| `calendar.yaml` | Dated events and recurring rules |
+| `strategies.md` | How each strategy runs (when, steps, cadence, cost, what judges it), headed by its id in backticks |
+| `strategies.yaml` | Every strategy as one tracked row: products, mode, status, board row |
+| `metrics.yaml` | Every series marketing is judged by: product, source, how it is read, its reader |
+| `metrics.md` | The weekly numbers sheet for those series |
+| `costs.csv` | Every cost figure with its source and last check |
+
+`<key>` is the product's key in `channels.yaml`. Store and site copy is not here: it lives in the repo that ships it (playground `store/<game>/`, platform `apps/*/mobile/metadata.yaml`) and is written from `messaging.yaml`.
+
+`claims.yaml`:
+
+```yaml
+checked: 2026-12-01            # the last date the live rows were seen
+claims:
+  - id: c1                     # unique in the file, never reused
+    text: $8 a month, model costs included, no API keys
+    status: pending            # live, pending or retired
+    evidence: bnb-platform apps/binks/api/src/llm/user-keys.ts:9-13
+    seen: 2026-12-01           # when the evidence was last checked (live rows)
+    blocked_by: bk-32          # pending rows: what makes it live
+banned:                        # false today; never in copy
+  - local-first, runs locally
+```
+
+`messaging.yaml`:
+
+```yaml
+pitch:                         # the line a post opens with; mkt-drafts reads it
+  text: A fast, clean AI chat on your phone or desktop.
+  claims: [c3, c5]
+forms:                         # other lengths and launch lines
+  - id: tagline-60
+    text: ...
+    claims: [c7, c9]
+    held: true                 # optional: cites a claim that is not live yet; never posted while held
+```
+
+The pitch and every form not `held` cite only `live` claims. A pitch or form that waits on a claim is `held: true`, and it goes live by dropping `held` once the claim is live; a held pitch reaches the drafter as null.
+
+`strategies.yaml` rows: `id` (the backticked id in `strategies.md`), `name`, `products` (product keys, or `games`, `apps`, `saas`, `all`), `mode` (`auto`: a runner does it; `agent-human`: an agent prepares, the human sends or submits; `human`: the human only, an agent at most lists facts), `status` (`running`, `planned`, `parked` or `dropped`), `row` (the board row id, or null) and `why` for any `human` mode.
+
+`metrics.yaml` rows: `id`, `product`, `metric`, `source`, `how` (the console path or API call), `reader` (the command that pulls it, or null when it is read by hand), `status` (`live`, `waiting` with what it waits on, or `n/a`).
+
+### Channels and calendar
+
+Neither file holds UTM tags, because `mkt` builds them per item as described above.
 
 `channels.yaml`:
 
@@ -37,8 +92,7 @@ What gets drafted, for which product and where, is content that lives in the mar
 |---|---|
 | `accounts.<channel>` | `handle` (null when there is no account yet) and `owner`. The last post date is not kept here: `mkt list --project P --json` reads it from the ledger. |
 | `products.<key>` | One entry per product. The key is the project-map tracker name, so it is also `--project` and `utm_campaign`. |
-| `.shape` | `saas`, `mobile-app`, `pc-game` or `mobile-game`. It picks the pipeline in the bnb-studios marketing docs. |
-| `.pitch` | The line a post opens with. It must be true on prod the day the post goes out. |
+| `.shape` | `saas`, `mobile-app`, `pc-game` or `mobile-game`. `strategies.md` says which strategies lead for each shape. |
 | `.links` | Public URLs a draft may link, by name (`home`, `steam`, `appstore`, `play`, `site`). |
 | `.tag_prefix` | The release tag a new version is read from (`release-state`), when the product has one. |
 | `.channels.<channel>` | The posting mode, quoted. `"draft"`: the human posts, then answers with the URL or runs `mkt log`. `"approve"`: `mkt post` sends it once the review is answered `post`, and only when the channel has a `post_<channel>`. `"off"`: nothing is drafted. A channel that is not listed is off. |
@@ -58,6 +112,7 @@ Every channel that a product or an event names is a key of `accounts`. Reddit, H
 - `mkt skip <id> [--by who]` closes an item that will not go out: a revise once its new draft exists, or a draft whose ask was refused. A sent item is refused.
 - `mkt list [--project P] [--state S] [--json]` and `mkt show <id>` read it.
 - `mkt metrics <id> <json>` records how a sent item did, `{"metrics": {"wishlist_adds_7d": 9}, "window": {"from": "2026-11-15", "to": "2026-11-21", "final": true}}`: numbers only, `from` to `to` as days. It prints `recorded`, or `unchanged` and writes nothing when the numbers and window match the last ones. Only a sent item takes it. Nothing calls it on a schedule since `mkt-metrics` was retired (ar-4455): it published no value series, so the Marketing tab's result column stays empty until someone records a number by hand. The numbers are `{name: number}`, such as `wishlist_adds_7d` or `search_clicks_7d`; the tab shows the last event as `9 wishlist adds 7d, so far to 2026-11-16`, and a window that is `final` reads without "so far".
+- `mkt doctor [<docs-dir>]` checks the marketing lab against the layout above and prints one line per problem, then a count: `studio/brand.md` has its `## Voice` section; every product in `channels.yaml` has its `positioning.md`, `claims.yaml` and `messaging.yaml`, and every folder under `products/` has a `channels.yaml` entry; no product in `channels.yaml` carries a `pitch`; claim ids are unique with a known status; the pitch and every form not `held` cite only claim ids that exist and are `live`; every `strategies.yaml` row has a heading with its backticked id in `strategies.md`, a known mode and status, a `why` when the mode is `human`, and known products; every `metrics.yaml` row has its fields and a status opening with `live`, `waiting` or `n/a`. Exit 0 is clean, 1 is a problem, 2 is an unreadable docs dir. The dir defaults to `MKT_DOCS_DIR`, else the directory of `channels.yaml`.
 - `mkt scorecard [--project P] [--json]` is the channel scorecard, rendered from the ledger: one row per project, channel and kind with items sent, sent by hand vs through an adapter (a send `by: mkt`), items still open, the median hours from review ask to verdict, and the first and last send. Skipped items are left out. It replaces a hand-typed metrics sheet (board row mkt-5). Each item's own numbers (see Metrics) are on its row in `mkt show` and the Outbound tables; the scorecard counts sends only. Visits per item (UTM `utm_content`) wait for Umami; until a channel has visits to judge, nothing asks to drop one.
 
 ## Adapters
@@ -101,14 +156,14 @@ Knobs, all env with defaults in the script: `RELEASE_DAYS` 14, `EVENT_DAYS` 14, 
 
 `mkt costs <costs.csv> [--max-age-days N] [--age-only]` lists the marketing benchmark rows due a re-check, one per line (`id`, `item`, why), then a count. A row is due when its `last_checked` is older than N days (183, about 6 months) or not a date, or its `notes` do not open with `verified`; `--age-only` leaves the notes out. Exit 0 means none is due, 1 means some are, and 2 (with an `unreadable:` line) means the file or its header could not be read.
 
-Sentinel runs it monthly with `--age-only` as the watch `mkt-costs-stale` on `~/.notes/lab/bnb/projects/current/bnb-studios/docs/marketing/costs.csv`. It pages once when rows go past their re-check date and once when they are clear again. Rows whose notes are not yet verified wait on the quarterly marketing research refresh (mkt-27, which the human kept at 2027-02-11), so the watch leaves them out: red for them told nothing new for months. A row is cleared by re-checking its source and updating `last_checked` and `notes`, which is that refresh's job; plain `mkt costs` still lists the unverified rows.
+Sentinel runs it monthly with `--age-only` as the watch `mkt-costs-stale` on `~/.notes/lab/bnb/projects/current/marketing/docs/costs.csv`. It pages once when rows go past their re-check date and once when they are clear again. Rows whose notes are not yet verified wait on the quarterly marketing research refresh (mkt-27, which the human kept at 2027-02-11), so the watch leaves them out: red for them told nothing new for months. A row is cleared by re-checking its source and updating `last_checked` and `notes`, which is that refresh's job; plain `mkt costs` still lists the unverified rows.
 
 ## Weekly numbers sheet
 
-`~/.notes/lab/bnb/projects/current/bnb-studios/docs/marketing/metrics.md` is the one sheet of marketing numbers: Play and App Store installs, Steam wishlists and site visits, a row per series and a column per week (Monday to Sunday, newest left). Each series names its source (console path, API, rbw entry) in the sheet's Sources table, which is the only home for them; this section does not repeat it.
+`metrics.md` in the marketing lab docs is the one sheet of marketing numbers: Play and App Store installs, Steam wishlists and site visits, a row per series and a column per week (Monday to Sunday, newest left). Where each series comes from (console path, API, rbw entry, its reader) is its row in `metrics.yaml`, the only home for that; this section does not repeat it.
 
 - A blank cell is not read yet, `n/a` is a source that cannot give it (no public listing, Umami not deployed), and a number that could not be read is never written as 0.
-- Every series is read by hand on the Monday after the week closes. No reader exists: `mkt-metrics` was retired (ar-4455), `store-sales` reads money and not installs, and Search Console waits for the `search_console` rbw entry (ar-3086) and Umami for its deploy (ar-3085). A reader that lands replaces the "by hand" cell of its row in the sheet and nothing else.
+- Every series is read by hand on the Monday after the week closes. No reader exists: `mkt-metrics` was retired (ar-4455), `store-sales` reads money and not installs, and Search Console waits for the `search_console` rbw entry (ar-3086) and Umami for its deploy (ar-3085). A reader that lands sets `reader` and `status: live` on its `metrics.yaml` row and nothing else.
 - It is separate from the ledger's `metrics` event, which holds numbers for one sent item; the sheet holds the weekly totals per store, app and site.
 
 ## Troubleshooting
