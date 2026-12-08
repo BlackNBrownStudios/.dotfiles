@@ -82,7 +82,7 @@ const home = (o = {}) => {
   const needs = ranked(o.needs || []);
   const streams = streamsOf(o.proposals || []);
   const decisions = ranked(o.decisions || []);
-  return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions, decisions_table: ntable(decisions) };
+  return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions };
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
 const shipIt = { id: "a1", project: "p", kind: "question", question: "Ship it?", title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: "", created: now() - 120 };
@@ -104,6 +104,7 @@ test("the Decide fold lists the day's decisions beside Parked, shut, and opens a
   assert.match(fold[0], /data-need="ask:d1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td>.*Pick a gate budget\?/);
   assert.match(fold[0], /data-need="ask:d2"><td class="n">2<\/td>/);
   assert.doesNotMatch(fold[0], /data-tsort/, "the fold's headers do not sort Needs you's table");
+  assert.match(fold[0], /<th class="n"[^>]*data-label="rank">rank<\/th>/, "and carry no sort caret");
   assert.doesNotMatch(html.slice(0, html.indexOf('data-k="decide"')), /data-need="ask:d1"/, "a decision is not a Needs you row");
   assert.ok(html.indexOf('data-k="decide"') > -1 && html.indexOf('data-k="decide"') < html.indexOf("Parked <span"), "Decide sits beside Parked, ahead of it");
   // An opened decision draws its answer card under its row, in the fold.
@@ -798,6 +799,7 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     vm.runInContext(`askst.open = {}; hst.open = new Set(); st.arg = "ask/d9"; takeAskArg()`, ctx);
     await vm.runInContext("refreshHome()", ctx);
     assert.equal(vm.runInContext("JSON.stringify([[...hst.open], askst.open.decide, hst.gone])", ctx), '[["ask:d9"],true,null]');
+    assert.equal(vm.runInContext("hst.unfold", ctx), false, "the fold is marked open once, after the paint");
     ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
     vm.runInContext(`askst.open = {}; st.arg = "ask/gone1"; takeAskArg()`, ctx);
     await vm.runInContext("refreshHome()", ctx);
