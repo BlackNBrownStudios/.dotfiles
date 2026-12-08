@@ -216,7 +216,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: a new condition in pull_ok fails the pin" {
-  sed 's/aq-pull-running; } ||/aq-pull-running; } || [ "$2" = canary ] ||/' "$AQ" > "$BATS_TEST_TMPDIR/aq"
+  sed 's/^\(  \[ -n "\$1" \] && sig+=,running\)$/\1\n  [ "$2" = canary ] \&\& sig+=,canary/' "$AQ" > "$BATS_TEST_TMPDIR/aq"
   run check_conds "$BATS_TEST_TMPDIR/aq"
   assert_failure
   assert_output --partial '> pull_ok;[ "$2" = canary ]'

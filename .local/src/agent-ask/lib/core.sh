@@ -139,6 +139,10 @@ wrap() {
 # panel rows use.
 card_slug() { project_slug "$1"; }
 
+# ask_board <project>: the notes board an ask's rows go on, project_board's (dotfiles -> agent-runtime),
+# else the project's own name when the map names none.
+ask_board() { local b; b="$(project_board "$1" 2>/dev/null)"; printf '%s\n' "${b:-$1}"; }
+
 ask_files() {
   # $1 = project | --all  -> newline list of ask file paths
   if [ "${1:-}" = "--all" ]; then

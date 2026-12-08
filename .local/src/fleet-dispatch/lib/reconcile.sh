@@ -535,7 +535,7 @@ follow_moved_gates() {
 }
 
 repose_ask() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
   local -A A=()
   for f in question kind project options option_notes context recommend recommend_why; do
     A[$f]=$(sed -n "/^$f: */{s///p;q;}" <<<"$ask")
@@ -543,8 +543,14 @@ repose_ask() {
   ctx=${A[context]}
   [[ $ctx != "$REPOSED_MARK"* ]] || return 0
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
-  if ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
+  # The record is the new ask's id, or hold/<name> when post routed the re-post to a hold (below).
+  if [[ $new =~ ^hold/human-[A-Za-z0-9_-]+$ ]]; then gate=$new
+  elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
+  else
+    # An ask filed with no project sits in _unscoped, which post refuses as no canonical project, so the
+    # row's project asks it (ar-5747: IFvaqg on ar-3131 failed on every pass of 2026-12-07).
     q=${A[question]} kind=${A[kind]:-question} ap=${A[project]:-$p}
+    [ "$ap" != _unscoped ] || ap=$p
     # A retry-or-drop ask ask_failed_rows posted (a `cleared` verdict names it) goes back as the gate it
     # is now, so the judge answers it; ones posted before 2026-11-23 were approvals.
     [ "$kind" != approval ] || ! jq -Rne --arg a "$aid" 'any(inputs | fromjson? | objects; .verdict == "cleared" and .ask == $a)' "$VERDICTS" >/dev/null 2>&1 || kind=gate
@@ -557,19 +563,33 @@ repose_ask() {
       for n in "${!os[@]}"; do opts+="${opts:+|}${os[n]}=${ns[n]:-as the asker offered it}"; done
     fi
     ctx="$REPOSED_MARK ask $aid was cancelled (${rsn:-no reason given}) before anyone answered it, and board row $id ($p) waits on this answer.${ctx:+ $ctx}"
+    err=$(mktemp) || { say "settle_answered_gates: no temp file to pose cancelled ask $aid again ($p row $id)"; return 0; }
+    rc=0
     new=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
         ${opts:+--options "$opts"} ${A[recommend]:+--recommend "${A[recommend]}"} ${A[recommend_why]:+--why "${A[recommend_why]}"} \
-        --context "$ctx" -- "$q" </dev/null 2>/dev/null | tail -n 1)
-    [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null ||
-      { say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id"; return 0; }
+        --context "$ctx" -- "$q" </dev/null 2>"$err") || rc=$?
+    new=$(tail -n 1 <<<"$new")
+    # An action is no decision: post routes it to a human-sheet row plus hold human-<id> (route_physical), or
+    # joins one already routed (joined_reply), exit 2 with no id on stdout; both name the hold as "agent-hold
+    # check <hold>" (pinned in agent_ask_post.bats). The row waits on that hold until the human has done it.
+    # Why: read as a failed post, it was posed again every pass, 28 holds and sheet rows for 13uTud (ar-5747).
+    if [ "$rc" = 2 ] && [[ $(<"$err") =~ agent-hold\ check\ (human-[A-Za-z0-9_-]+) ]]; then
+      new="hold/${BASH_REMATCH[1]}" gate=$new
+    elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then
+      gate="ask/$new${g#ask/$aid}"
+    else
+      say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($(tr -cd ' -~' <"$err" | cut -c1-200))"
+      rm -f "$err"; return 0
+    fi
+    rm -f "$err"
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
-      say "settle_answered_gates: could not record ask $new as the re-post of $aid"
+      say "settle_answered_gates: could not record $new as the re-post of $aid"
   fi
-  if np "$prof" ptask "$p" --agent tag --add "ask/$new${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+  if np "$prof" ptask "$p" --agent tag --add "$gate" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
     logline "posed cancelled ask $aid again as $new: $p row $id waits on it"
-    echo "asked again about $p: $id (ask $aid was cancelled, now ask $new)"
+    echo "asked again about $p: $id (ask $aid was cancelled, now #$gate)"
   else
-    say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$new"
+    say "settle_answered_gates: could not retag $p row $id from #$g to #$gate"
   fi
 }
 

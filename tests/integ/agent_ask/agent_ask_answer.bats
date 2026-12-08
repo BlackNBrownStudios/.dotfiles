@@ -508,6 +508,17 @@ relay_fixture() { # <kind> <text> <shown>
   [ ! -e "$wake" ] || fail "an answer the held item does not wait for wrote a wake"
 }
 
+@test "answer: a dead-end answer on a repo with no sheet of its own files its row on the project_board board" {
+  sandbox_runner_on ask-resume
+  registry
+  printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
+  local id; id="$("$AGENT_ASK" post --project dotfiles --options 'go=run it|later=wait' 'free?')"
+  "$AGENT_ASK" answer "$id" later 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called 'notes ptask agent-runtime --agent add'
+  assert_called "chore(ask): free? -> answered: later (ask $id)"
+  refute grep -q 'ptask dotfiles --agent add' "$NOTES_FIXTURE/calls.log"
+}
+
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {
   sandbox_runner_on ask-resume
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"

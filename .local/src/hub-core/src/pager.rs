@@ -574,7 +574,7 @@ mod tests {
             "{}",
             p.text
         );
-        // An ask the judge never levelled (an approval) pages as it did.
+        // An ask the judge never levelled pages as it did.
         assert!(decide(&[ask("", true)], &set(&[]), 0, &cfg())
             .page
             .is_some());
