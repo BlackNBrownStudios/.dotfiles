@@ -11,7 +11,9 @@
 # The picker answers both ways, over the tiers the gate runs (unit, integ, rust, ui, notes): the tests
 # the base's new files pick (its PICK_CHANGED seam), and the tests the head's changes pick (all of ui;
 # notes is the notes job's files). The broad set is on every head's list, so its lines do not count as
-# shared. Not a miss: no picker, a picker that fails or answers the whole tier (the harness), a base
+# shared; the ones the base picked are left in MISS_BROAD for a caller whose head is red, where a
+# broad test may be the red and the move its fix (agent-land catch_up, ar-7175).
+# Not a miss: no picker, a picker that fails or answers the whole tier (the harness), a base
 # change to the gate's own machinery (CI files, lint, the notes binary), a base test file the head's
 # changed files can reach (it is absent from the head's tree, so the picker never sees it), and skills
 # changed on both sides (skill lint reads the whole listing). The head's side is picked only when the
@@ -19,7 +21,8 @@
 # run that outlived main's next merge was re-run until a saturated pool cut it (ar-6019: #3546 went
 # green twice and never landed).
 moved_misses_pick_files() {
-  local top=$1 mb=$2 moved=$3 own=$4 rev=$5 tier mine='' theirs='' picked errf f text moved_tests
+  local top=$1 mb=$2 moved=$3 own=$4 rev=$5 tier mine='' theirs='' picked errf f text moved_tests broad
+  MISS_BROAD=''
   [ -x "$top/tests/pick.sh" ] || return 1
   [ -n "$moved" ] || return 0
   ! grep -qE '^(\.github/|tests/(lint|skill-lint|Dockerfile|docker\.sh|unit-jobs)|\.local/src/notes-cli/)' <<<"$moved" || return 1
@@ -44,7 +47,9 @@ moved_misses_pick_files() {
       done <<<"$moved_tests"
     ) || return 1
   fi
-  theirs=$(grep -vxFf <(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$top/tests/broad.txt" 2>/dev/null; echo) <<<"$theirs" | grep . || true)
+  broad=$(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$top/tests/broad.txt" 2>/dev/null; echo)
+  MISS_BROAD=$(grep -xFf <(printf '%s\n' "$broad") <<<"$theirs" | grep . || true)
+  theirs=$(grep -vxFf <(printf '%s\n' "$broad") <<<"$theirs" | grep . || true)
   [ -n "$theirs" ] || return 0
   for tier in unit integ rust ui notes; do
     if [ "$tier" = ui ]; then picked=$(cd "$top" && tests/pick.sh ui 2>/dev/null) || return 1
