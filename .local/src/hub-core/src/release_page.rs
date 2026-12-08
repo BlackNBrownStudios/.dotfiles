@@ -448,6 +448,26 @@ fn reached_word(x: &Reached) -> String {
     }
 }
 
+/// A cut's runs as its stages ([`depth`]), with no empty one.
+fn stages_of(rs: &[&Run], records: &HashMap<RunKey, Record>) -> Vec<Stage> {
+    let mut stages: Vec<Stage> = STAGES
+        .iter()
+        .enumerate()
+        .map(|(i, l)| Stage {
+            label: (*l).into(),
+            actions: vec![],
+            before_tag: i == 0,
+        })
+        .collect();
+    for r in rs {
+        stages[depth(r)]
+            .actions
+            .push(action(r, records.get(&r.key())));
+    }
+    stages.retain(|s| !s.actions.is_empty());
+    stages
+}
+
 /// `version` of `app` (`0.5.3`, or one cut's tag to draw that cut) as its page, or None when no
 /// tag of the app's line is a cut of it. `records` are the job archive's, by run.
 pub fn build(
@@ -480,21 +500,7 @@ pub fn build(
     workflows.sort();
     let workflows: Vec<String> = workflows.into_iter().map(|(_, _, w)| w).collect();
     let mine = &by_cut[cuts.iter().position(|s| s.tag == shown.tag)?];
-    let mut stages: Vec<Stage> = STAGES
-        .iter()
-        .enumerate()
-        .map(|(i, l)| Stage {
-            label: (*l).into(),
-            actions: vec![],
-            before_tag: i == 0,
-        })
-        .collect();
-    for r in mine {
-        stages[depth(r)]
-            .actions
-            .push(action(r, records.get(&r.key())));
-    }
-    stages.retain(|s| !s.actions.is_empty());
+    let stages = stages_of(mine, records);
     let declared: Vec<_> = app.channels.iter().filter(|c| !c.implicit).collect();
     let channels = declared
         .iter()
@@ -916,10 +922,9 @@ mod tests {
     }
 
     /// The cut run that made the tag (`Cut v<version>`, ucp#3567) is the first stage, drawn before
-    /// the tag, and the cut's wall starts at it; a retry stands for the failed cut before it, and a
-    /// cut that made no tag (it failed) is still a cut on the page, red.
+    /// the tag, and the cut's wall starts at it; a retry stands for the failed cut before it.
     #[test]
-    fn the_cut_run_is_the_first_stage_and_a_failed_cut_shows_with_no_tag() {
+    fn the_cut_run_is_the_first_stage_and_starts_the_wall() {
         let t = 1_700_000_000;
         let a = App {
             project: "game".into(),
@@ -967,16 +972,21 @@ mod tests {
         // The retry began at t+60; the builds ended at t+710.
         assert_eq!(p.cuts[0].wall, Some(650), "the wall starts at the cut");
         assert!(lines(&p).iter().any(|l| l == "  The cut"));
+    }
 
-        let failed = vec![red(timed_run(
-            4,
-            "Cut v0.5.9",
-            "v0.5.9",
-            t + 1000,
-            0,
-            20,
-            1,
-        ))];
+    /// A cut that made no tag (it failed) is still a cut on the page, red, and its jobs are read.
+    #[test]
+    fn a_failed_cut_that_made_no_tag_is_a_cut_on_the_page() {
+        let t = 1_700_000_000;
+        let a = App {
+            project: "game".into(),
+            history: vec![cut("v0.5.8", t + 100, vec![])],
+            ..Default::default()
+        };
+        let mut lost = timed_run(4, "Cut v0.5.9", "v0.5.9", t + 1000, 0, 20, 1);
+        lost.state = "red".into();
+        lost.level = Level::Bad;
+        let failed = vec![lost];
         let p = build(&a, &failed, &HashMap::new(), "0.5.9").expect("a failed cut is a page");
         assert_eq!((p.tag.as_str(), p.at_text.as_str()), ("v0.5.9", "not yet"));
         assert_eq!(p.stages[0].label, "The cut");

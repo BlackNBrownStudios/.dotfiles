@@ -577,8 +577,6 @@ pub struct Graph<'a> {
     bare: Vec<Bare>,
     deployed_by: HashMap<(String, u64), RunRelease>,
     tag_in: HashMap<(String, String), String>,
-    /// Each repo's one `release` line, the project its cuts tag; None when it has several.
-    cut_in: HashMap<String, Option<String>>,
     logged: HashMap<(String, u64), Named>,
 }
 
@@ -593,7 +591,6 @@ impl<'a> Graph<'a> {
             bare: vec![],
             deployed_by: HashMap::new(),
             tag_in: HashMap::new(),
-            cut_in: HashMap::new(),
             logged: HashMap::new(),
             i,
         };
@@ -678,12 +675,6 @@ impl<'a> Graph<'a> {
             for t in &line.tags {
                 g.tag_in
                     .insert((repo.clone(), t.tag.clone()), project.clone());
-            }
-            if line.line == "release" {
-                g.cut_in
-                    .entry(repo)
-                    .and_modify(|p| *p = None)
-                    .or_insert_with(|| Some(project.clone()));
             }
         }
         for r in g.i.channels {
@@ -799,14 +790,22 @@ impl<'a> Graph<'a> {
         on(&r.branch).or_else(|| match named? {
             Named::Tag(t) => on(t),
             Named::Cut(t) => on(t).or_else(|| {
-                let project = self.cut_in.get(&repo)?.clone()?;
                 Some(RunRelease {
-                    project,
+                    project: self.cut_line(&repo)?,
                     tag: t.clone(),
                 })
             }),
             Named::Run(_) => None,
         })
+    }
+
+    /// The project of `repo`'s one `release` line, the line its cuts tag; none with several.
+    fn cut_line(&self, repo: &str) -> Option<String> {
+        let mut of = self.i.lines.iter().filter(|(_, l)| {
+            l.line == "release" && l.repo.as_deref().map(repo_key).as_deref() == Some(repo)
+        });
+        let (project, _) = of.next()?;
+        of.next().is_none().then(|| project.clone())
     }
 
     /// Each run's PRs, owner and release. A run with no release of its own that uploads another
