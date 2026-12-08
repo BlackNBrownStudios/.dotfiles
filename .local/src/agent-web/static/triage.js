@@ -17,7 +17,7 @@
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
 // autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
-// the server's copy (outbox.rs REVIEW_KINDS), plus resync; change both together.
+// the server's copy (outbox.rs REVIEW_KINDS); change both together. A resync reads at once (flowQ).
 const TRI_EVENT_IDLE_MS = 5000;
 // The columns drawn, by the summary's keys (hub_core::intake_review `Row for Line`); `lane` is
 // not drawn, so its facet sits in the bar. The approve box leads the line, the buttons follow the answer.
@@ -121,30 +121,31 @@ function triRender() {
   paint(el, triHtml());
 }
 
-// One action-table row, after `ask` when the row asks first (actRun); then reads the review again
-// and says what the CLI printed or why it refused.
+// One action-table row through mutate, after `ask` when the row asks first; the review is read again
+// (mutate's invalidates) and the panel says what the CLI printed or why it refused.
 async function triRun(name, params, ask) {
   tri.busy = name; tri.said = null;
   triRender();
   try {
-    const r = await actRun(name, params, ask);
+    const r = await mutate({ action: name, params, ask, invalidates: ["/api/outbox/review"], throws: true });
     if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   tri.busy = "";
-  await triRead();
+  triRender();
 }
 
-// A project's inbox switched through Settings' writer, `notes projects` under it; then a read.
+// A project's inbox switched through Settings' writer, `notes projects` under it; the review and the
+// registry are read again.
 async function triSet(key, value) {
   const [profile, name] = key.split("/");
   tri.busy = "inbox"; tri.said = null;
   triRender();
   try {
-    await post("/api/settings/project", { profile, name, field: "inbox", value });
+    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, invalidates: ["/api/outbox/review", "/api/settings"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   tri.busy = "";
-  await triRead();
+  triRender();
 }
 
 // What each row button asks and runs, [row, params, ask]; a prompt said no to runs nothing (null).
@@ -203,20 +204,20 @@ function triChange(e) {
   if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${l.text}" to ${to}'s inbox?`);
 }
 
-// queue.js calls these: html under the rail, show when the inbox is picked (a read now), onEvent
-// on the kinds that move a waiting line or a switch (a read once they go quiet).
+// queue.js calls these: html under the rail, bind when the inbox shows (its listeners, once; Flow's
+// reads read its lines), show to bind and read now, onEvent on the kinds that move a waiting line
+// or a switch (a read once they go quiet).
 const TRIAGE = {
   html: () => `<div id="q-inbox">${triHtml()}</div>`,
-  show() {
-    if (!tri.built) {
-      tri.built = true;
-      $("flow").addEventListener("click", triClick);
-      $("flow").addEventListener("change", triChange);
-    }
-    triRead();
+  bind() {
+    if (tri.built) return;
+    tri.built = true;
+    $("flow").addEventListener("click", triClick);
+    $("flow").addEventListener("change", triChange);
   },
+  show() { TRIAGE.bind(); return triRead(); },
   onEvent(ev) {
-    if (ev.kind !== "outbox" && ev.kind !== "settings" && ev.kind !== "resync") return;
+    if (ev.kind !== "outbox" && ev.kind !== "settings") return;
     clearTimeout(tri.timer); tri.timer = setTimeout(triRead, TRI_EVENT_IDLE_MS);
   },
 };

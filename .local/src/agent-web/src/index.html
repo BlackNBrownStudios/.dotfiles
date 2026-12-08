@@ -54,6 +54,7 @@
   <section id="home" class="board" hidden></section>
   <section id="daily" class="board" hidden><nav id="d-nav" aria-label="Daily"></nav><div id="d-main"><div id="d-note"></div><div id="outbox" hidden></div></div></section>
   <section id="reports" class="board" hidden></section>
+  <section id="agents" class="board" hidden></section>
   <section id="flow" class="board" hidden></section>
   <section id="projects" class="board" hidden><div id="p-strip"></div><div id="p-cards"></div><div id="p-all" hidden></div><div id="p-sprints" hidden></div><div id="p-dtop" hidden><div id="p-deliv"></div></div><div id="p-cov" hidden></div><div id="p-lstages" hidden></div><div id="p-lreqs" hidden></div><div id="p-rows" hidden><div id="p-head"></div><div id="p-pane"></div><div id="p-board" data-pin="rows" hidden><div id="b-root"></div></div><div id="p-build" data-pin="deliverables" hidden></div><div id="p-pane2"></div></div></section>
   <section id="log" class="board" hidden><div id="log-strip"></div><div id="sec-work"><div id="log-work" data-tbl="w"></div></div>
@@ -65,9 +66,11 @@
     <details class="sec-d" id="sec-verdicts" open><summary><h2 class="sec">Judges' verdicts</h2></summary><div id="log-dispatch"></div><div id="log-verdicts"></div></details>
     <details class="sec-d" id="sec-ranked" open><summary><h2 class="sec">Ranked sessions</h2></summary><div id="log-ranked" data-tbl="k"></div></details>
   </section>
+  <section id="ops" class="board" hidden></section>
   <section id="alerts" class="board" hidden></section>
   <section id="infra" class="board" hidden><div id="infra-main"></div><div id="ci-runs"></div><div id="ci-pipelines"></div><div id="ci-tests"></div><div id="jobs"></div></section>
   <section id="schedules" class="board" hidden></section>
+  <section id="tasks" class="board" hidden></section>
   <section id="costs" class="board" hidden></section>
   <section id="stack" class="board" hidden></section>
   <section id="settings" class="board" hidden></section>
@@ -75,6 +78,7 @@
 </main>
 <script src="/static/kb-ui.js?v={{v}}"></script>
 <script src="/static/ui.js?v={{v}}"></script>
+<script src="/static/query.js?v={{v}}"></script>
 <script src="/static/actbar.js?v={{v}}"></script>
 <script src="/static/md.js?v={{v}}"></script>
 <script src="/static/charts.js?v={{v}}"></script>
@@ -97,6 +101,7 @@
 <script src="/static/schedules.js?v={{v}}"></script>
 <script src="/static/queue.js?v={{v}}"></script>
 <script src="/static/board.js?v={{v}}"></script>
+<script src="/static/tasks.js?v={{v}}"></script>
 <script src="/static/ladder.js?v={{v}}"></script>
 <script src="/static/departments.js?v={{v}}"></script>
 <script src="/static/projects.js?v={{v}}"></script>

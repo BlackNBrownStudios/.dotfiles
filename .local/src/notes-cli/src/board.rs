@@ -543,7 +543,12 @@ struct FeedRow {
     profile: String,
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
+    /// The sheet the row sits on, `human` or `agent`. Readers still write back through it
+    /// (`ptask --agent`, verdict keys), so it stays the file until the lane retires (ar-7683 P4).
     lane: &'static str,
+    /// The row's `#owner/<human|agent>` tag, `None` on a row with none, which its sheet owns:
+    /// who does the row is `owner // lane` (README "The task row", owner).
+    owner: Option<&'static str>,
     version: Option<String>,
     state: &'static str,
     /// The row's tag as its word; an epic's is its most urgent open row's, or `empty` with none
@@ -1042,17 +1047,31 @@ fn row_state(line: &str) -> &'static str {
 }
 
 /// A tag another feed field already carries (release, created, done, backlog, tier, worker,
-/// size, points, priority reason, requested), so `tags` leaves it out.
+/// size, points, priority reason, owner, requested), so `tags` leaves it out.
 fn is_field_tag(t: &str) -> bool {
     md::is_version_tag(t)
         || md::is_created_tag(t)
         || md::is_done_tag(t)
         || md::is_backlog_tag(t)
         || md::looks_like_tier(t)
-        || ["worker/", "size/", "pts/", crate::reasons::TAG]
-            .iter()
-            .any(|p| t.starts_with(p))
+        || [
+            "worker/",
+            "size/",
+            "pts/",
+            crate::reasons::TAG,
+            crate::agent_sheet::OWNER,
+        ]
+        .iter()
+        .any(|p| t.starts_with(p))
         || t == "requested"
+}
+
+/// An open agent-owned row (`#owner/agent`, else one on the agent sheet) that needs a brief. The
+/// backfill writes it through the row's `lane`, the sheet that holds it. A focus row has no owner.
+fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
+    Lane::parse(lane).is_some_and(|sheet| crate::agent_sheet::owner_or(line, sheet) == Lane::Agent)
+        && md::is_open_task(line)
+        && crate::projects::needs_brief(line, details)
 }
 
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
@@ -1090,6 +1109,7 @@ fn feed_row(
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
         lane: o.lane,
+        owner: crate::agent_sheet::owner_of(line).map(Lane::name),
         version: o.version.map(str::to_string),
         state: row_state(line),
         priority,
@@ -1116,9 +1136,7 @@ fn feed_row(
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
-        unbriefed: o.lane == "agent"
-            && md::is_open_task(line)
-            && crate::projects::needs_brief(line, &details),
+        unbriefed: unbriefed(o.lane, line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),
@@ -1398,6 +1416,8 @@ fn done_for_dir(
     out
 }
 
+#[cfg(test)]
+mod owner_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

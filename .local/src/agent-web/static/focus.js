@@ -39,19 +39,27 @@ function dropDraft(path) { try { localStorage.removeItem(DRAFT + path); } catch 
 
 const focusTarget = () => st.arg || "daily";
 const focusHref = (t) => hrefTo("note", t);
-const readNote = (t) => api("/api/focus?t=" + encodeURIComponent(t));
+const focusPath = (t) => "/api/focus?t=" + encodeURIComponent(t);
+// The note as it is now, whatever was read before (a write that found its row moved).
+const readNote = (t) => queryFresh(focusPath(t));
 const isDone = (name) => /^done$/i.test(name || "");
 
-const refreshFocus = coalesce(async () => {
-  const t = focusTarget();
-  try {
-    const d = await readNote(t);
-    // A read that finished after the reader moved on is not what the page asks for now.
-    if (t !== focusTarget()) return;
-    fcs.data = d; fcs.err = null;
-  } catch (e) { fcs.err = e.message; }
-  redraw();
+// Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the note reads on every show
+// (stale 0), which a note link or a day button is too, and on Refresh; what this browser kept of
+// the same note draws while it does. A page opened straight on the outbox reads one note, for the
+// nav's places. A read that lands after the reader moved on is not what the page asks for now.
+const focusQ = queryTab("daily", {
+  reads: () => [focusPath(focusTarget())],
+  shown: () => st.tab === "daily" && (!outboxOpen() || !fcs.links),
+  stale: 0,
+  got(p, path) {
+    if (p.data !== undefined && p.path === path) fcs.data = p.data;
+    fcs.err = p.errPath === path ? p.err : null;
+  },
+  draw: () => redraw(),
 });
+// The note read again now; resolves once it landed (an action waits for it before saying how it went).
+const refreshFocus = () => focusQ.refresh();
 // A re-read while editing must not touch what is being typed: only the line under it changes.
 function redraw() {
   if (st.tab !== "daily") return;
@@ -75,11 +83,9 @@ function takeAll() {
 async function takePicks() {
   const t = fcs.take = { busy: true };
   renderFocus();
-  try {
-    const r = await actRun("batch-take", {}, "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.");
-    if (!r) { fcs.take = null; return renderFocus(); }
-    t.out = r.output || "Took each pick.";
-  } catch (e) { t.err = e.message; }
+  const r = await mutate({ action: "batch-take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
+  if (!r && !t.err) { fcs.take = null; return renderFocus(); }
+  if (r) t.out = r.output || "Took each pick.";
   t.busy = false;
   await refreshFocus();
 }
@@ -279,14 +285,14 @@ function endEdit() { if (fcs.edit) dropDraft(fcs.edit.path); fcs.edit = null; re
 function discardEdit() { const e = fcs.edit; if (e && e.text !== e.orig && !confirm("Throw away your edit of " + e.rel + "?")) return; endEdit(); }
 
 // One write of a whole note over the hash it was read at; a 409 answers with it as it is now.
-const putNote = (t, base, text, rel) => putBase("/api/focus", { t, base, text }, rel);
+const putNote = (t, base, text) => mutate({ route: "/api/focus", method: "PUT", params: { t, base, text }, base: true, throws: true });
 
 async function saveEdit(base) {
   const e = fcs.edit;
   if (!e || e.saving) return;
   e.saving = true; e.err = null; renderFocus();
   try {
-    const { doc: v, stale: conflict } = await putNote(e.target, base, e.text, e.rel);
+    const { doc: v, stale: conflict } = await putNote(e.target, base, e.text);
     if (!conflict) {
       dropDraft(e.path); fcs.edit = null; fcs.data = v;
       fcs.saved = { path: v.note.path, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
@@ -323,7 +329,7 @@ async function rowEdit(change, removed, base) {
   let ok = false;
   fcs.busy = true; fcs.undo = null; fcs.did = null;
   try {
-    const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"), v.note.rel);
+    const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"));
     fcs.data = view;
     fcs.err = conflict ? "The note changed somewhere else, so nothing was written; here it is as it is now." : null;
     if (!conflict && removed) fcs.undo = { path: view.note.path, what: removed, text: before, base: view.note.hash };
@@ -427,16 +433,16 @@ function didLine(out) {
 }
 
 const ROW_GONE = /no open focus item matches/;
-// Runs a notes row of the action table with `params`, asking first when the row says to; then
-// reads the note again and says what it printed or why it refused. True when it ran.
-async function runAction(name, params) {
+// Runs a notes row of the action table with `params` through mutate (pending on `button`), asking
+// first when the row says to; then reads the note again and says what it printed or why it refused. True when it ran.
+async function runAction(name, params, button) {
   const a = [...actsOn("daily"), ...actsOn("focus")].find((x) => x.name === name);
   if (!a || refusedBusy()) return false;
   const q = `${a.label}: ${a.describe}?`;
   const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
-  let res = null, err = null;
+  let err = null;
   fcs.busy = true;
-  try { res = await actRun(name, params, ask); } catch (e) { err = e.message; }
+  const res = await mutate({ action: name, params, ask, button, say: (m) => { err = m; } });
   fcs.busy = false;
   if (!res && !err) return false;
   // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,
@@ -575,27 +581,26 @@ $("d-nav").addEventListener("click", (e) => {
 });
 OUTBOX.changed = () => { if (st.tab === "daily") dayNav(); };
 
-// Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the tab reads on every show,
-// which a note link or a day button is too, and on Refresh.
 // `#daily/outbox` swaps the note for the outbox editor (outbox.js OUTBOX), which keeps its own
-// pushed reads.
+// reads.
 TABS.daily = {
   show() {
     $("d-note").hidden = outboxOpen();
     $("outbox").hidden = !outboxOpen();
     dayNav();
     // A page opened straight on the outbox has read no note yet; one read brings the nav's places.
-    if (outboxOpen()) { OUTBOX.show(); if (!fcs.links) refreshFocus(); return; }
+    if (outboxOpen()) { OUTBOX.show(); return focusQ.show(); }
     // A different note than the one drawn starts from its own top.
     if (fcs.data && fcs.data.note.target !== focusTarget().split(/[|#]/)[0].trim()) { fcs.data = null; fcs.copied = false; $("daily").scrollTop = 0; }
     // Another note than the one being edited closes the editor; the draft stays on the device.
     if (fcs.edit && fcs.edit.target !== focusTarget()) fcs.edit = null;
     if (fcs.edit) fcs.edit.drawn = false;
     fcs.menu = null; fcs.did = null;
-    renderFocus(); refreshFocus(); loadActs();
+    loadActs();
+    return focusQ.show();
   },
   onEvent(ev) {
     OUTBOX.onEvent(ev);
-    if (st.tab === "daily" && !outboxOpen() && ev.kind === "resync") refreshFocus();
+    focusQ.onEvent(ev);
   },
 };

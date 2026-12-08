@@ -389,7 +389,7 @@ impl Runner for Fixed {
             return Ok("/nonexistent".into());
         }
         match argv.join(" ").as_str() {
-            "agent-ask list --all --pending" => self.0.clone(),
+            "agent-ask list --all --open" => self.0.clone(),
             // The answered read: the same failure, else none answered.
             "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
             other => panic!("unexpected command: {other}"),
@@ -446,9 +446,11 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     assert_eq!(s["asks"][0]["recommend"], "a");
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     let s = state(&f, &Fixed(Err("agent-ask: not found".into())));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     assert_eq!(
         s["unreadable"],
         json!(["agent-ask"]),
@@ -462,6 +464,39 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     let answered = (vec![live("hub/a:1", '~', None)], vec![]);
     let s = state_with(&f, &Fixed(Ok(tsv.into())), &signals, 0, answered);
     assert_eq!(s["sessions"][0]["bucket"], "WORKING");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn state_splits_one_open_read_into_pending_and_parked() {
+    let dir = std::env::temp_dir().join(format!("hub-core-split-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("surface")).unwrap();
+    let f = dir.join("state.json");
+    std::fs::write(&f, r#"{"sessions":[]}"#).unwrap();
+    let signals = crate::signals::Paths {
+        comms: dir.clone(),
+        confs: dir.clone(),
+        agentctl: dir.clone(),
+        holds: dir.join("holds"),
+    };
+    let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";
+    // R2 is parked, R1 is not (parked_until is empty on an ask that is not parked).
+    let tsv = format!(
+        "{ruled}\n{}\t2026-12-18T02:00:00Z\n",
+        ruled.replacen("R1", "R2", 1)
+    );
+    let s = state_with(&f, &Fixed(Ok(tsv)), &signals, 0, (vec![], vec![]));
+    let ids = |k: &str| -> Vec<String> {
+        s[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_str().unwrap().into())
+            .collect()
+    };
+    assert_eq!(
+        (ids("asks"), ids("parked")),
+        (vec!["R1".into()], vec!["R2".into()])
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

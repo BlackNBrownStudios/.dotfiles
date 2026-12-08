@@ -17,7 +17,7 @@ use hub_core::session_actions::{Runner, System, Watched};
 use hub_core::table::{self, View};
 use serde::Deserialize;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 
 use crate::cache::{EventCache, ReadCache};
@@ -28,6 +28,10 @@ const DONE_DAYS: i64 = hub_queue::DONE_DAYS;
 /// A queue change is an event, so this only bounds a read kept while the watcher is down.
 const QUEUE_SECS: u64 = 60;
 const KINDS: [&str; 1] = ["queue"];
+/// The list and the stats each took 3 to 4 s at the median on razer, and a queue write lands
+/// about every 17 s there, several events apiece: four times the read (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const QUEUE_EVERY: Duration = Duration::from_secs(15);
 
 type Read<T> = Result<T, String>;
 
@@ -50,10 +54,17 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Its kept list and stats survive a restart (`cache/kept.rs`).
+    pub fn keep_across_restarts(&self) {
+        self.list.keep_across_restarts();
+        self.stats.keep_across_restarts();
+    }
+
     pub fn new(events: &broadcast::Sender<String>) -> Self {
         Cache {
-            list: EventCache::new(events.subscribe(), &KINDS, "queue"),
-            stats: EventCache::new(events.subscribe(), &KINDS, "queue-stats"),
+            list: EventCache::new(events.subscribe(), &KINDS, "queue").at_most_every(QUEUE_EVERY),
+            stats: EventCache::new(events.subscribe(), &KINDS, "queue-stats")
+                .at_most_every(QUEUE_EVERY),
             history: EventCache::new(events.subscribe(), &HISTORY_KINDS, "item-history"),
         }
     }
@@ -201,6 +212,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/queue/candidates", get(candidates))
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
+        .route("/api/tasks", get(crate::tasks::get))
 }
 
 /// Every active item plus those finished in the last `DONE_DAYS` days, read through hub-core,
