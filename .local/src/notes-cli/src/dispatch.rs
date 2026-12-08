@@ -66,6 +66,11 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
         cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd)?,
         Cmd::Log {
+            history: Some(id),
+            json,
+            ..
+        } => crate::history::run(prof, &id, json)?,
+        Cmd::Log {
             trace: Some(words),
             json,
             ..
