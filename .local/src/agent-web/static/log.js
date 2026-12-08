@@ -98,22 +98,46 @@ function byHour(rec) {
   return { chart: columns(cols, { height: 110 }), legend: items.length ? legend(items) : "" };
 }
 
-// A session leads with what it works on (its plan's name, hub_core::boards::log_view); on a
-// phone the row is that line plus phase, PRs and hours working, and a tap shows the rest. Its cost is Costs Spend's
+// Sessions with a time record are a table on the shared table (table.js `tblTab`, docs/dashboards.md
+// rule 7): hub_core::log_bench `Row for BenchSession`, served under the view keys `b` for the day
+// shown, so the day's sessions filter by phase or state (merged, stalled, red) and a filtered list
+// is a link. A session leads with what it works on (its plan's name); on a phone the row is that
+// line plus phase, PRs and hours working, and a tap shows the rest. Its cost is Costs Spend's
 // session row, not a column here; the rows still run costliest first.
-function benchTable(rec) {
-  const ss = ((rec.bench || {}).sessions || []).slice().sort((a, b) => (b.cost_usd || 0) - (a.cost_usd || 0));
-  if (!ss.length) return "";
-  const h = (label, role, n) => `<th${n ? ' class="n"' : ""}${role ? ` data-role="${role}"${role === "glance" ? " data-named" : ""}` : ""}>${label}</th>`;
-  const head = h("what", "lead") + h("phase", "glance", 1) + h("PRs", "glance", 1) + h("working", "glance", 1) + h("waiting", "", 1) + h("stalled", "", 1) + h("CI reds", "", 1) + h("peak ctx", "", 1) + h("session");
-  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(s.name || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${s.working_h == null ? "-" : `${s.working_h}h`}</td><td class="n">${s.waiting_h ?? "-"}h</td><td class="n">${s.stalled_h ?? "-"}h</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
-  return secHead("", "Sessions with a time record", ss.length) + tblPanel(`<tr>${head}</tr>`, ss.map(row));
+const BENCH_COLS = {
+  name: ["what", "wrap"], phase: ["phase", "n"], prs: ["PRs", "n"], working: ["working", "n"], waiting: ["waiting", "n"],
+  stalled: ["stalled", "n"], reds: ["CI reds", "n"], ctx: ["peak ctx", "n"], session: ["session"],
+};
+const hrs = (h) => (h == null ? "-" : `${h}h`);
+const logBench = tblTab({
+  tab: "log", id: "lb", el: "log-day", pre: "b", api: "/api/log/bench",
+  shown: () => logShows("day"),
+  hint: "search, or phase:2/4 state:stalled",
+  params: (p) => { if (lst.day) p.set("date", lst.day); },
+  wrap: (h) => `<div data-tbl="b">${h}</div>`,
+  head: (t) => secHead("", "Sessions with a time record", tblCount(t.data.table)),
+  body: (t) => benchBody(t.data),
+  // A day read in flight draws once, with its record.
+  render: () => renderLog(),
+});
+
+function benchBody(d) {
+  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(s.name || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${hrs(s.working_h)}</td><td class="n">${hrs(s.waiting_h)}</td><td class="n">${hrs(s.stalled_h)}</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
+  return d.rows.length ? tblPanel(tblHead(d.table, BENCH_COLS), d.rows.map(row), "", { table: "bench" }) : tblEmpty(d.table, "No sessions.", "empty");
+}
+
+// A day with no session at all draws nothing; a table not yet read, or one that failed, says so.
+function benchPart() {
+  // The rows read for another day are not drawn under this one's header.
+  if (logBench.data?.table) return logBench.moved() || !logBench.data.table.total ? "" : logBench.html();
+  return logBench.err ? errPanel(logBench.err, { card: true }) : "";
 }
 
 function renderLog() {
   const el = $("log-day");
   if (lst.err && !lst.rec) { el.innerHTML = `<div class="empty">${esc(lst.err)}</div>`; return; }
   if (!lst.rec) { el.innerHTML = '<div class="empty">Loading...</div>'; return; }
+  if (logBench.repaint()) return;
   const rec = lst.rec, day = rec.date;
   const ds = lst.hist.map((r) => r.date), i = ds.indexOf(day);
   const total = (rec.usage || []).find((u) => u.project === "TOTAL") || {};
@@ -130,7 +154,7 @@ function renderLog() {
     tile(TILE_WORD.spend, "on Costs", "var(--c2)", "by project, last 24h", withQuery(hrefTo("cost_by", "project"), "w=24h"))}${tile(TILE_WORD.sessions, total.sessions ?? "-", "var(--c3)", "with token use that day")}</div>`;
   if (rec.bench && rec.bench.headline) html += `<div class="headline muted">${esc(rec.bench.headline)}</div>`;
   // Rows before pictures (docs/dashboards.md rule 3): the sessions table, then the charts that sit under it.
-  html += benchTable(rec);
+  html += benchPart();
   const hours = byHour(rec);
   html += `<div class="panel"><h3>Merged by hour ${hours.legend}</h3>${hours.chart}</div>`;
   html += innerWrap("log", "history", `<div id="sec-history">${historyCharts(day)}</div>`);
@@ -156,8 +180,10 @@ document.addEventListener("keydown", (e) => {
 
 // The Day inner tab's reads. The shown day stays up until the next day's record lands; any record
 // written changes the history charts, so a log event reads both again.
-const logQ = queryTab("log-day", {
-  reads: () => [logPath(), LOG_HISTORY],
+const logQ = tblReads(logBench, {
+  tab: "log-day",
+  reads: () => [logPath(), LOG_HISTORY, logBench.path()],
+  keys: ["/api/log", "/api/log/history"],
   got(p, path) {
     if (p.key === "/api/log") {
       if (p.data !== undefined && p.path === path) lst.rec = p.data;

@@ -74,7 +74,7 @@ test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a shee
 });
 
 test("Home: Accept stays pending through the read of Home its answer makes, so the decided row is never offered twice", async () => {
-  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/home/cards": {}, "/api/briefing": {}, "/api/home/chain": {} } });
+  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/home/cards": {}, "/api/briefing": {}, "/api/home/chain": {}, "/api/asks/parked": {} } });
   h.p.run(`propDecide("accept", "a1")`);
   await h.p.settle();
   await h.free();

@@ -2,7 +2,7 @@
 //! lib-caller-sh-69-caller-hand-breezy-prism, ar-7244). The ledger takes three things from it: the states
 //! `notes log --steps` replays into, in order, and each ledger stage with the actions it takes (a stage's
 //! `ledger`, plus `ledger_other`, the writes that are no arrow), which `notes ingest record` checks a
-//! write against. The notes gate takes the `intake` stage's switch from it, its `hold` (`intake_held`).
+//! write against.
 //! It reads `agent_core::stages::file()`: `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
 //! overlay). A unit test with no variable set reads the public fixture `tests/fixtures/flow/flow.json`;
 //! a test that spawns the binary sets the variable to it. With no readable registry there is nothing to
@@ -11,13 +11,11 @@
 
 use std::sync::OnceLock;
 
-/// The registry the ledger reads: states in order and each ledger stage's actions; and each stage's
-/// switch, the agent-hold resource its row names (`hold`), which the notes gate reads for `intake`.
+/// The registry the ledger reads: states in order and each ledger stage's actions.
 #[derive(Debug, PartialEq)]
 pub struct Registry {
     states: Vec<&'static str>,
     ledger: Vec<(String, Vec<String>)>,
-    holds: Vec<(String, String)>,
 }
 
 impl Registry {
@@ -37,15 +35,6 @@ impl Registry {
             .iter()
             .find(|(s, _)| s == stage)
             .map(|(_, a)| a.as_slice())
-    }
-
-    /// The agent-hold resource that switches stage `stage` (its row's `hold`), or `None` when the
-    /// registry names no stage of that id or gives it no hold.
-    pub fn hold(&self, stage: &str) -> Option<&str> {
-        self.holds
-            .iter()
-            .find(|(s, _)| s == stage)
-            .map(|(_, h)| h.as_str())
     }
 
     /// `Ok` when `action` is one ledger stage `stage` takes, else why not, naming what it does take.
@@ -111,13 +100,6 @@ pub fn parse(text: &str) -> Result<Registry, String> {
         return Err("`done` is not the last state".into());
     }
     let arrows = doc["arrows"].as_array().ok_or("arrows is not a list")?;
-    let holds = arrows
-        .iter()
-        .filter_map(|s| match (s["id"].as_str(), s["hold"].as_str()) {
-            (Some(id), Some(h)) if !h.is_empty() => Some((id.to_string(), h.to_string())),
-            _ => None,
-        })
-        .collect();
     let rows = arrows.iter().map(|s| &s["ledger"]).chain(
         doc["ledger_other"]
             .as_array()
@@ -129,11 +111,7 @@ pub fn parse(text: &str) -> Result<Registry, String> {
         let stage = l["stage"].as_str().ok_or("a ledger has no stage")?;
         ledger.push((stage.to_string(), strs(&l["actions"], stage)?));
     }
-    Ok(Registry {
-        states,
-        ledger,
-        holds,
-    })
+    Ok(Registry { states, ledger })
 }
 
 /// The registry every reader uses, loaded once, or why it could not be read.
@@ -160,47 +138,6 @@ pub fn check_write(stage: &str, action: &str) -> Result<(), String> {
     registry()
         .map_err(str::to_string)
         .and_then(|r| r.check(stage, action))
-}
-
-/// The `intake` stage's switch: its hold (the resource flow.json names, `agent-hold set intake`) closes
-/// every board to new agent rows at once, the fleet-wide form of `#intake/paused` (`gate.rs`). `Some` is
-/// the hold's line (`held: intake since <t> by <who>: <reason>`), `None` an open intake. Read once a
-/// process, as the cap is; `agent-hold check --no-caller` so a session's own grant opens nothing. A
-/// registry, hold or check that cannot be read is an error, never a default. A unit test reads it open.
-pub fn intake_held() -> anyhow::Result<Option<String>> {
-    static HELD: OnceLock<Option<String>> = OnceLock::new();
-    if let Some(h) = HELD.get() {
-        return Ok(h.clone());
-    }
-    #[cfg(test)]
-    let held = None;
-    #[cfg(not(test))]
-    let held = {
-        let reg = registry().map_err(|e| anyhow::anyhow!("{e}"))?;
-        let res = reg.hold("intake").ok_or_else(|| {
-            anyhow::anyhow!("the stage registry names no hold for the intake stage")
-        })?;
-        let out = std::process::Command::new("agent-hold")
-            .args(["check", res, "--no-caller"])
-            .output()
-            .map_err(|e| anyhow::anyhow!("cannot run `agent-hold check {res}` (is ~/.local/bin/agent-hold on PATH?): {e}"))?;
-        match out.status.code() {
-            Some(0) => None,
-            Some(1) => {
-                let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                Some(if line.is_empty() {
-                    format!("held: {res}")
-                } else {
-                    line
-                })
-            }
-            _ => anyhow::bail!(
-                "`agent-hold check {res}` failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        }
-    };
-    Ok(HELD.get_or_init(|| held).clone())
 }
 
 /// The runner that files the outbox's automated lines, whose switch [`triage_off`] reads.
@@ -265,15 +202,6 @@ mod tests {
     #[test]
     fn a_dispatch_gate_holding_work_back_is_a_registered_skipped_step() {
         assert_eq!(Registry::fixture().check("dispatch", "skipped"), Ok(()));
-    }
-
-    #[test]
-    fn each_stage_names_its_hold_and_an_unknown_stage_has_none() {
-        let r = Registry::fixture();
-        for s in ["intake", "promote", "dispatch", "land"] {
-            assert_eq!(r.hold(s), Some(s), "{s}");
-        }
-        assert_eq!(r.hold("settle"), None);
     }
 
     #[test]
