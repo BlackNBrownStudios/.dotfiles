@@ -89,6 +89,11 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
 EDIT_TOOLS_RE="$(edit_tools_re)"
+# CANARY_SLUG_RE: a weekly canary eval item's slug (fleet-triage canary_slug): canary-<id>-<ISO week>, then the
+# lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with a model, each
+# with an effort's first two letters. canary_open (lib/bucket.sh) tests it, for the bucket's wording and the item's
+# `canary` in the state doc (collect_item), which the shepherd's takeover reads.
+CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
