@@ -831,12 +831,41 @@ impl Pass {
     }
 }
 
+/// A `Pass` and the runs it leaves out as cancelled. `cancelled_share` is cancelled of the runs
+/// that finished as passed, failed or cancelled (skipped and neutral are in none), so it is
+/// `cancelled / (runs + cancelled)`: `runs` here is the rate's own count and leaves the cancels
+/// out. None when no run was any of the three. The rate stays `verdict`'s (a cancel is neither).
+#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+pub struct Finished {
+    #[serde(flatten)]
+    pub counted: Pass,
+    pub cancelled: usize,
+    pub cancelled_share: Option<f64>,
+}
+
+impl std::ops::Deref for Finished {
+    type Target = Pass;
+    fn deref(&self) -> &Pass {
+        &self.counted
+    }
+}
+
+impl Finished {
+    fn add(&mut self, conclusion: Option<&str>) {
+        self.counted.add(conclusion);
+        self.cancelled += usize::from(conclusion == Some("cancelled"));
+        let ran = self.counted.runs + self.cancelled;
+        self.cancelled_share =
+            (ran > 0).then(|| (self.cancelled as f64 / ran as f64 * 1e4).round() / 1e4);
+    }
+}
+
 /// One repo's pass rate over a window, whole and per workflow (`timed_as`).
 #[derive(Serialize, Default, Debug, Clone, PartialEq)]
 pub struct RepoPass {
     #[serde(flatten)]
-    pub all: Pass,
-    pub workflows: BTreeMap<String, Pass>,
+    pub all: Finished,
+    pub workflows: BTreeMap<String, Finished>,
 }
 
 /// The pass rate of every repo's runs created in `[since, until)`, keyed `<forge>:<repo>`, on

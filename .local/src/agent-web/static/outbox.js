@@ -101,15 +101,28 @@ async function putOutbox(base, text) {
 }
 
 // One read or write at a time: a reply from an older state merged after a newer one would bring
-// back lines the sweep took.
-const sync = coalesce(async () => {
+// back lines the sweep took. Asked again while one runs, it runs once more after, so a burst of
+// changes is one trailing save (no timer). The doc is read fresh each time and never kept in this
+// browser (no queryTab, no `keep`): a box drawn from a kept copy would show lines the sweep has
+// since taken as the reader's own, and the next save would put them back. Its hash is the base a
+// save names, and query.js owns neither that order nor the merge, so this loop is the doc's one
+// path for reads and writes (tabs-app.test.mjs checks no copy is kept).
+let syncing = null, syncAgain = false;
+function sync() {
+  if (syncing) { syncAgain = true; return syncing; }
+  syncing = (async () => {
+    try { do { syncAgain = false; await syncOnce(); } while (syncAgain); } finally { syncing = null; }
+  })();
+  return syncing;
+}
+async function syncOnce() {
   // Send asks for this one save only; a failed read must not leave it on for the next autosave.
   const flush = obx.flush;
   obx.flush = false;
   try {
     if (obx.wantRead || !obx.view) {
       obx.wantRead = false;
-      const v = await api("/api/outbox");
+      const v = await query("/api/outbox", { stale: 0 });
       if (!obx.view) { obx.view = v; obx.baseText = v.doc.text; obx.base = v.doc.hash; firstRead(v.doc.text); }
       else { obx.view = v; adopt(v.doc); }
       renderHandled();
@@ -130,7 +143,7 @@ const sync = coalesce(async () => {
     obx.err = stale ? "The outbox kept changing while saving. Your text is still here; it saves again on the next change." : null;
   } catch (e) { obx.err = e.message; }
   renderStatus();
-});
+}
 
 function soon() {
   clearTimeout(obx.timer);
