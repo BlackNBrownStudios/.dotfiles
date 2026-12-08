@@ -1316,37 +1316,53 @@ mod tests {
         assert!(v["rows"].as_array().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn a_ledger_pass_that_changes_nothing_the_view_reads_is_not_drawn_again() {
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
-        let drawn = Arc::new(AtomicUsize::new(0));
-        // A draw that counts itself, settled or not as asked.
-        let counted = |settled: bool| {
-            let n = drawn.clone();
-            move |_: Sources, _: Query| async move {
-                let body = format!(r#"{{"n":{}}}"#, n.fetch_add(1, SeqCst));
+    type Counter = Arc<std::sync::atomic::AtomicUsize>;
+
+    type Draw = std::pin::Pin<Box<dyn std::future::Future<Output = Drawn> + Send>>;
+
+    /// A draw that counts itself when it runs (not when `shown` builds it), settled or not as asked.
+    fn counted(n: &Counter, settled: bool) -> impl FnOnce(Sources, Query) -> Draw {
+        let n = n.clone();
+        move |_, _| {
+            Box::pin(async move {
+                let body = format!(
+                    r#"{{"n":{}}}"#,
+                    n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                );
                 Drawn { body, settled }
-            }
-        };
-        let of = |b: Builds| Sources {
+            })
+        }
+    }
+
+    fn sources(b: Builds) -> Sources {
+        Sources {
             builds: Arc::new(b),
             flake: Reading::default(),
             registry: None,
-        };
-        let pass = |at: i64| Builds {
+        }
+    }
+
+    fn pass(at: i64) -> Builds {
+        Builds {
             at,
             ..Default::default()
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ledger_pass_that_changes_nothing_the_view_reads_is_not_drawn_again() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
+        let drawn = Counter::default();
         let q = Query::default();
-        let first = shown(&cache, of(pass(1)), q.clone(), counted(true)).await;
-        let again = shown(&cache, of(pass(1)), q.clone(), counted(true)).await;
+        let first = shown(&cache, sources(pass(1)), q.clone(), counted(&drawn, true)).await;
+        let again = shown(&cache, sources(pass(1)), q.clone(), counted(&drawn, true)).await;
         assert_eq!(
             (first.as_str(), again.as_str()),
             (r#"{"at":1,"n":0}"#, r#"{"at":1,"n":0}"#)
         );
         // The collector's next pass: a new read, a new `at`, the same runs and quarantine.
-        let next = shown(&cache, of(pass(2)), q.clone(), counted(true)).await;
+        let next = shown(&cache, sources(pass(2)), q.clone(), counted(&drawn, true)).await;
         assert_eq!(
             next, r#"{"at":2,"n":0}"#,
             "the kept draw, with the new read's age"
@@ -1356,8 +1372,17 @@ mod tests {
             1,
             "a pass that changes nothing draws once"
         );
-        // NEGATIVE CONTROLS: a quarantine change is a new key, and an unsettled draw (a lane that
-        // failed to load) is shown and drawn again behind the next request.
+    }
+
+    /// NEGATIVE CONTROLS for the test above: a quarantine change is a new key, and an unsettled
+    /// draw (a lane that failed to load) is shown and drawn again behind the next request.
+    #[tokio::test]
+    async fn a_quarantine_change_draws_again_and_an_unsettled_body_is_redrawn_behind() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
+        let drawn = Counter::default();
+        let q = Query::default();
+        shown(&cache, sources(pass(1)), q.clone(), counted(&drawn, true)).await;
         let held = || Builds {
             at: 3,
             quarantine: vec![Lane {
@@ -1367,7 +1392,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            shown(&cache, of(held()), q.clone(), counted(false)).await,
+            shown(&cache, sources(held()), q.clone(), counted(&drawn, false)).await,
             r#"{"at":3,"n":1}"#
         );
         assert_eq!(drawn.load(SeqCst), 2, "a quarantine change draws again");
@@ -1379,7 +1404,7 @@ mod tests {
                 settled: true,
             }
         };
-        let late = shown(&cache, of(held()), q.clone(), redraw).await;
+        let late = shown(&cache, sources(held()), q.clone(), redraw).await;
         assert_eq!(
             late, r#"{"at":3,"n":1}"#,
             "the unsettled body is answered once more"
