@@ -177,6 +177,14 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
+        _ => return routes_op(c),
+    }
+    Ok(())
+}
+
+/// The red routes ops (routes.rs).
+fn routes_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
         "watch-row" => {
             let (ctx, w) = routes_ctx(c, Some(1), &[])?;
             print(&line(&ctx.watch_row(&w[0])))?;

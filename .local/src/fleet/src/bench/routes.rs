@@ -455,107 +455,108 @@ impl Ctx {
     /// row's kind plus the value, so one line names one cause per runner or watch; a watch's
     /// `fault:` joins it.
     pub fn triage_route(&mut self, rows: &str) -> String {
-        let mut out = String::new();
-        for row in rows.strip_suffix('\n').unwrap_or(rows).split('\n') {
-            let f = tab_read(row, 3);
-            let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
-            let watch = self.key_watch(&key);
-            let fault = watch
-                .as_ref()
-                .map(|n| self.watch_fault(n))
-                .unwrap_or_default();
-            let with_fault = |s: String| match fault.as_str() {
-                "" => s,
-                f => format!("{s} fault:{f}"),
+        rows.strip_suffix('\n')
+            .unwrap_or(rows)
+            .split('\n')
+            .map(|row| self.route_row(row))
+            .collect()
+    }
+
+    /// One row's routed line (triage_route's loop body).
+    fn route_row(&mut self, row: &str) -> String {
+        let f = tab_read(row, 3);
+        let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
+        let watch = self.key_watch(&key);
+        let fault = watch
+            .as_ref()
+            .map(|n| self.watch_fault(n))
+            .unwrap_or_default();
+        let with_fault = |s: String| match fault.as_str() {
+            "" => s,
+            f => format!("{s} fault:{f}"),
+        };
+        let hit = self.triage_line(&text).and_then(|i| {
+            let fix = self.line(i).fix.replace('#', "no.");
+            self.route_note(i, &fix).map(|note| (i, fix, note))
+        });
+        let Some((i, fix, mut note)) = hit else {
+            let cause = match &watch {
+                Some(n) => short_sha(&with_fault(format!("check(watch):{n}"))),
+                None => "-".into(),
             };
-            let hit = self.triage_line(&text).and_then(|i| {
-                let l = self.line(i);
-                let fix = l.fix.replace('#', "no.");
-                let note = match l.route.as_str() {
-                    "agent" if l.skill == "-" || l.skill.is_empty() => format!("fix: {fix}"),
-                    "agent" => format!("fix with {}: {fix}", l.skill),
-                    "script" => format!("script: {fix}"),
-                    r if r.len() > 6 && r.starts_with("human:") => format!("for the human: {fix}"),
-                    "alert" => String::new(),
-                    r if r.len() > 6 && r.starts_with("owned:") => String::new(),
-                    r => {
-                        say(&format!("triage: {}: no such route: {r}", self.routes));
-                        return None;
-                    }
-                };
-                Some((i, fix, note))
-            });
-            let Some((i, fix, mut note)) = hit else {
-                let cause = match &watch {
-                    Some(n) => short_sha(&with_fault(format!("check(watch):{n}"))),
-                    None => "-".into(),
-                };
-                out += &format!("{key}\t{text}\t{pri}\t-\t{cause}\t\n");
-                continue;
-            };
-            let l = self.line(i);
-            let (route, skill, tags) = (l.route.clone(), l.skill.clone(), l.tags.clone());
-            let mut re = l.re.clone();
-            let g1 = l.ere.group(&text, 1);
-            if !g1.is_empty() {
-                re = match text.find(':') {
-                    Some(c) => format!("{}:{g1}", &text[..c]),
-                    None => re + &g1,
-                };
-            }
-            let cause = short_sha(&with_fault(re));
-            let owned = route.len() > 6 && route.starts_with("owned:");
-            if watch.is_some() {
-                if route == "alert" {
-                    note = format!("agent work, one ask for the human's part: {fix}; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any");
-                } else if owned {
-                    note = format!(
-                        "owned by {}: {fix}; get that work running, or fix it here",
-                        &route[6..]
-                    );
-                }
-            }
-            if !note.is_empty() {
-                text += &format!("; {note}");
-            }
-            if route == "agent" || route == "alert" || owned {
-                // a watch's red loads its manifest's system; an alert's its rule's `system` label,
-                // else the alert watch's
-                let ids = match &watch {
-                    Some(n) => self.watch_system_ids(n),
-                    None => match key.strip_prefix("check(alert): ") {
-                        Some(rest) => {
-                            let a = rest.split(' ').next().unwrap_or("");
-                            match self.alert_system_ids(a) {
-                                s if s.is_empty() => {
-                                    let w = self.alert_watch.clone();
-                                    self.watch_system_ids(&w)
-                                }
-                                s => s,
-                            }
-                        }
-                        None => String::new(),
-                    },
-                };
-                if !ids.is_empty() {
-                    let sk = if skill.is_empty() { "-" } else { &skill };
-                    text += &self.system_note(&ids, sk);
-                }
-            }
-            let mut extra: Vec<&str> = Vec::new();
-            for t in tags.split(is_ifs).filter(|t| !t.is_empty()) {
-                match t {
-                    "-" => {}
-                    t if t.starts_with('#') => text += &format!(" {t}"),
-                    t => extra.push(t),
-                }
-            }
-            out += &format!(
-                "{key}\t{text}\t{pri}\t{route}\t{cause}\t{}\n",
-                extra.join(" ")
+            return format!("{key}\t{text}\t{pri}\t-\t{cause}\t\n");
+        };
+        let l = self.line(i);
+        let (route, skill, tags) = (l.route.clone(), l.skill.clone(), l.tags.clone());
+        let g1 = l.ere.group(&text, 1);
+        let re = match (g1.is_empty(), text.find(':')) {
+            (true, _) => l.re.clone(),
+            (false, Some(c)) => format!("{}:{g1}", &text[..c]),
+            (false, None) => l.re.clone() + &g1,
+        };
+        let cause = short_sha(&with_fault(re));
+        let owned = route.len() > 6 && route.starts_with("owned:");
+        if watch.is_some() && route == "alert" {
+            note = format!("agent work, one ask for the human's part: {fix}; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any");
+        } else if watch.is_some() && owned {
+            note = format!(
+                "owned by {}: {fix}; get that work running, or fix it here",
+                &route[6..]
             );
         }
-        out
+        if !note.is_empty() {
+            text += &format!("; {note}");
+        }
+        if route == "agent" || route == "alert" || owned {
+            let ids = self.red_system_ids(watch.as_deref(), &key);
+            if !ids.is_empty() {
+                let sk = if skill.is_empty() { "-" } else { &skill };
+                text += &self.system_note(&ids, sk);
+            }
+        }
+        let mut extra: Vec<&str> = Vec::new();
+        for t in tags.split(is_ifs).filter(|t| !t.is_empty() && *t != "-") {
+            match t.starts_with('#') {
+                true => text += &format!(" {t}"),
+                false => extra.push(t),
+            }
+        }
+        format!(
+            "{key}\t{text}\t{pri}\t{route}\t{cause}\t{}\n",
+            extra.join(" ")
+        )
+    }
+
+    /// The note route line `i` adds to a row, `None` for a route the table does not know (said).
+    fn route_note(&self, i: usize, fix: &str) -> Option<String> {
+        let l = self.line(i);
+        Some(match l.route.as_str() {
+            "agent" if l.skill == "-" || l.skill.is_empty() => format!("fix: {fix}"),
+            "agent" => format!("fix with {}: {fix}", l.skill),
+            "script" => format!("script: {fix}"),
+            r if r.len() > 6 && r.starts_with("human:") => format!("for the human: {fix}"),
+            "alert" => String::new(),
+            r if r.len() > 6 && r.starts_with("owned:") => String::new(),
+            r => {
+                say(&format!("triage: {}: no such route: {r}", self.routes));
+                return None;
+            }
+        })
+    }
+
+    /// The system ids a red loads: a watch's red its manifest's system; an alert's its rule's
+    /// `system` label, else the alert watch's.
+    fn red_system_ids(&self, watch: Option<&str>, key: &str) -> String {
+        if let Some(n) = watch {
+            return self.watch_system_ids(n);
+        }
+        let Some(rest) = key.strip_prefix("check(alert): ") else {
+            return String::new();
+        };
+        match self.alert_system_ids(rest.split(' ').next().unwrap_or("")) {
+            s if s.is_empty() => self.watch_system_ids(&self.alert_watch),
+            s => s,
+        }
     }
 
     /// fleet-triage `triage --route <key>...`: each key (`<kind> <name>`) with the route, skill and
