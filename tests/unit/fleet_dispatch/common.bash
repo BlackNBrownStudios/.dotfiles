@@ -203,7 +203,7 @@ started_item() {
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
-# `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
+# `tag (--add|--remove <tag>)... <id>` edits the row's tags, `owner <id> <who>` sets its #owner/ tag in place and the feed reads it as `owner`; `log` prints log.jsonl, or fails once log.fail exists.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
@@ -252,6 +252,8 @@ case "${args[0]}" in
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
             marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
+            # who does it, its #owner/<human|agent> tag (null with none), as notes reads it
+            owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // null),
             # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
             dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
@@ -276,7 +278,7 @@ case "${args[0]}" in
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
     [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
-    [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
+    [ -f "$f" ] || [ "${args[2]}" = lane ] || [ "${args[2]}" = owner ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
       # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
@@ -326,10 +328,21 @@ case "${args[0]}" in
         to="${args[3]}"; Q="${args[-1]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
-        printf '%s\n' "$hit" >> "$F/rows.$p.$to"
+        # as notes does (lift_lane), an #owner/ tag is retagged to the lane it moves to
+        printf '%s\n' "$hit" | sed -E "s|#owner/[A-Za-z]+|#owner/$to|" >> "$F/rows.$p.$to"
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new lane
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+      owner)   # owner <id> <human|agent>: the open row's #owner/ tag set in place on whichever sheet holds it, no move and no copy
+        Q="${args[3]}" W="${args[4]}"
+        for g in "$F/rows.$p.human" "$F/rows.$p.agent"; do
+          [ -f "$g" ] && Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { f = 1 } END { exit !f }' "$g" || continue
+          Q="$Q" W="$W" awk -F'\t' -v OFS='\t' '
+            !done && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { done = 1
+              if (!sub(/#owner\/[A-Za-z]+/, "#owner/" ENVIRON["W"], $2)) sub(/ <!--/, " #owner/" ENVIRON["W"] " <!--", $2) }
+            { print }' "$g" > "$g.new" && mv "$g.new" "$g"; exit 0
+        done
+        echo "no open task $Q" >&2; exit 1 ;;
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do

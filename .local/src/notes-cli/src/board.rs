@@ -1066,10 +1066,14 @@ fn is_field_tag(t: &str) -> bool {
         || t == "requested"
 }
 
-/// An open row on the agent sheet that needs a brief: the sheet's, not its owner's, because the
-/// backfill writes the brief through `ptask --agent` (ar-7683 P2 moves it to the owner).
+/// An open agent-owned row (`#owner/agent`, else one on the agent sheet) that needs a brief. The
+/// backfill writes it through the row's `lane`, the sheet that holds it. A focus row has no owner.
 fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
-    lane == "agent" && md::is_open_task(line) && crate::projects::needs_brief(line, details)
+    let who = crate::agent_sheet::owner_of(line).map_or(lane, |l| l.name());
+    lane != "focus"
+        && who == "agent"
+        && md::is_open_task(line)
+        && crate::projects::needs_brief(line, details)
 }
 
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default

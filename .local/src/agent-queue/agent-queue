@@ -684,7 +684,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
   ($outboxed + [$board.rows[].details[]? | select(startswith("item: ")) | ltrimstr("item: ")]) as $waiting
   | ($items | map(select(.row) | (body) as $b | . + {open: (.state != "done"), lines: $b, n: ($b | join("\n") | norm)})
     | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $by
-  | (($board.rows[] | select(.lane == "agent" and all(.details[]; test("^(full|was):"))))
+  | (($board.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and all(.details[]; test("^(full|was):"))))
       | (.raw | norm) as $t | ([.raw, .details[]] | map(held | select(. != ""))) as $on | (.project + ":" + .id) as $key | ($by[$key] // []) as $all
       | ($all | map(select(.n != $t and (. as $i | $t | contains($i.n) | not) and (.n | length) > ($t | length) + 20
             and (.lines | novel($on) | join("\n") | norm | length) > 20))

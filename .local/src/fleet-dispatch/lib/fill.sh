@@ -289,7 +289,7 @@ take_epic() {
     echo "$EPIC_TOOK"
     return 0
   fi
-  [ -n "$(jq -r 'select(.lane == "agent" and .type != "epic") | .id' <<<"$leaves")" ] ||
+  [ -n "$(jq -r 'select(.lane == "agent" and (.owner // .lane) == "agent" and .type != "epic") | .id' <<<"$leaves")" ] ||
     { say "skip $project: epic $id has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)"; return 1; }
   sheet=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
   stage=$(stage_of "$sheet") && [ -n "$stage" ] ||
@@ -303,7 +303,7 @@ take_epic() {
     case "$size" in l | xl) big+=("$k"); continue ;; esac
     [ -z "$(kind_off "$kind")" ] || continue
     taggable+=("$k")
-  done < <(jq -r 'select(.lane == "agent" and .state == "open" and .type != "epic" and .requested != true)
+  done < <(jq -r 'select(.lane == "agent" and (.owner // .lane) == "agent" and .state == "open" and .type != "epic" and .requested != true)
     | [.id, (.type // "-"), ((.size // "-") | ascii_downcase)] | @tsv' <<<"$leaves")
   if [ -n "$repeat" ]; then
     for k in "${taggable[@]}"; do
@@ -538,17 +538,27 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
-  [ "$lane" != human ] || ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" || lane=agent
+  # A queued row is the agent's: off the human sheet, and #owner/agent when it was tagged the human's (ar-7683).
+  row_owner_set "$line" "$lane"
+  [ "$lane" != human ] && [ "$OWNER" != human ] || ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" "$lane" || lane=agent
   promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"; echo "queued $project: $id"
 }
 
-# to_agent_lane <profile> <project> <id> <what> -- move a human row that is now agent work (queued by promote,
-# or answered by the human) to the project's agent board, its id kept; notes re-points an active item's lane
-# (agent-queue rehome), so no agent works a row on the human sheet and the H count holds only what waits on the
-# human (ar-7495). A row notes will not move stays where it is, said as "<what>, but ..."; exit 1.
+# to_agent_lane <profile> <project> <id> <what> <sheet> -- a human-owned row that is now agent work (queued by
+# promote, or answered by the human) becomes the agent's, its id kept. On the human sheet it moves to the project's
+# agent board (notes re-points an active item's lane, agent-queue rehome, and retags an #owner/ tag), so no agent
+# works a row on the human sheet and the H count holds only what waits on the human (ar-7495). On the agent board
+# (tagged #owner/human) it moves nowhere, so its tag flips in place (ptask owner, ar-7683). A row notes will not
+# move or retag stays as it is, said as "<what>, but ..."; exit 1.
 to_agent_lane() {
-  np "$1" ptask "$2" lane agent "$3" >/dev/null 2>&1 </dev/null && return 0
-  say "$4, but notes would not move $3 to the $2 agent board"; return 1
+  if [ "$5" = human ]; then
+    np "$1" ptask "$2" lane agent "$3" >/dev/null 2>&1 </dev/null && return 0
+    say "$4, but notes would not move $3 to the $2 agent board"
+  else
+    np "$1" ptask "$2" owner "$3" agent >/dev/null 2>&1 </dev/null && return 0
+    say "$4, but notes would not retag $3 #owner/agent"
+  fi
+  return 1
 }
 
 # promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
@@ -670,7 +680,7 @@ pull_closed_after() {
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
 }
 
-# take_approved_rows -- an open human-lane row (not an epic or a parent) whose gates all read clear and that
+# take_approved_rows -- an open human-owned row (its #owner/ tag, else the human sheet; not an epic or a parent) whose gates all read clear and that
 # carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so it
 # moves to the agent board on the pass that sees it (`notes ptask <p> lane agent <id>`, same id, its #ask gate
 # kept), whatever the queue's room, and picks starts it there as the committed work a cleared gate makes it. A
@@ -681,19 +691,19 @@ pull_closed_after() {
 # answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local board elig id tags c g gs ok rows v keys d raw pj prof why
+  local board elig id tags c g gs ok rows v keys d raw pj prof sh why
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
   rows=$(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
-    | .rows[]? | select(.lane == "human" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
+    | .rows[]? | select((.owner // .lane) == "human" and .lane != "focus" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
     | select(.project as $p | $elig | index($p))
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
-    | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
+    | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, lane, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
   [ -n "$rows" ] || return 0
   v=$(latest_verdicts)
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
-    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c")
+    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c"); sh=$(jq -r .lane <<<"$c")
     ! re_icase "${raw%%<!--*}" "$DISPATCH_T3_SKIP" || continue
     gs='' ok=''
     for g in $tags; do
@@ -705,7 +715,7 @@ take_approved_rows() {
     why=$(jq -r --argjson keys "$keys" 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
-    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" ||
+    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" ||
       logline "take_approved_rows: human row $id is answered, moved to the $pj agent board"
   done 3<<<"$rows"
 }
@@ -740,7 +750,7 @@ cmd_fill() {
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.lane): \(.key)"' <<<"$unj"
 }
 
-# t3_rows <judged> -> the open agent-lane rows of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
+# t3_rows <judged> -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
 # that a worker may not take because of tier alone: no tier tag below 3 and none of DISPATCH_T3_SKIP
 # (the human-merge list). `order` is the
 # row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
@@ -779,6 +789,8 @@ t3_rows() {
         n=$(( n + 1 ))
         case "$text" in '- [ ]'*) ;; *) continue ;; esac
         [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
+        # A row the human owns (#owner/human) is the human's on any sheet (ar-7683).
+        row_owner_set "$text" agent; [ "$OWNER" = agent ] || continue
         row_tier_set "$text"; t=$TIER
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }

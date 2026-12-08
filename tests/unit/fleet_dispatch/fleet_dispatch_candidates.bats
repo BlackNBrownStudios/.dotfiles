@@ -591,6 +591,27 @@ load 'main'
   assert_equal "$(jq -r '"\(.key) \(.area)"' <<<"$output")" 'ga-2 wilds'
 }
 
+@test "row owner (ar-7683): cleared gates commit an #owner/agent row on the human sheet; an #owner/human row on the agent board is judged, never picked, never a tier-3 row" {
+  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  row game human gh-1 "- [ ] feat(game): the agent's row on the sheet $T #owner/agent #at/0000 <!-- id:gh-1 -->"
+  row game agent ga-2 "- [ ] feat(game): the human's row on the board $T #owner/human #at/0000 <!-- id:ga-2 -->"
+  run cmd_candidates
+  assert_equal "$(jq -r '"\(.lane) \(.key) \(.gated) \(.owner)"' <<<"$output" | sort | paste -sd,)" 'agent ga-2 null human,human gh-1 true agent'
+  run unjudged_rows
+  assert_equal "$(jq -r .key <<<"$output")" ga-2
+  # NEGATIVE CONTROL: with both rows judged skip, only the agent's committed row is picked
+  verdict game human gh-1 skip
+  verdict game agent ga-2 skip
+  run picks "$(all_open)" 2
+  assert_equal "$(jq -r .key <<<"$output")" gh-1
+  # a tier-3 row the human owns is no tier-3 pick; untagged, the same row is
+  row game agent ga-3 "- [ ] feat(game): the human's tier-3 row #owner/human #tier/3 <!-- id:ga-3 -->"
+  row game agent ga-4 "- [ ] feat(game): the agent's tier-3 row #tier/3 <!-- id:ga-4 -->"
+  run t3_rows ''
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" ga-4
+}
+
 @test "row gates: #ask/<id> holds until the ask is answered, the judge's answer too, and the cleared ask goes onto the item" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] feat(game): ship it $T #ask/a1 <!-- id:ga-1 -->"

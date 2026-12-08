@@ -179,7 +179,7 @@ ask_failed_rows() {
       { logline "ask_failed_rows: could not record $p agent row $key's move to sheet $aid, so its hold stays"; continue; }
     logline "put $p agent row $key on decision sheet $aid after $n failures"
     echo "asked about $p: $key (failed $n times, decision sheet $aid)"
-  done < <(jq -r '.rows[]? | select(.state == "open" and .lane == "agent" and .id != null)
+  done < <(jq -r '.rows[]? | select(.state == "open" and .lane == "agent" and (.owner // "agent") == "agent" and .id != null)
     | [.profile // "", .project, .id, ((.text // .raw // "") | gsub("[^ -~]|[#\"]"; ""))[0:120]]
     | join("\u001f")' <<<"$board")
   return 0
