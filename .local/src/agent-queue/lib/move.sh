@@ -52,14 +52,14 @@ cmd_claim() {
   f="$(find_item "$slug")"
   [ -z "$session" ] || fm_set "$f" session "$session"
   [ -z "$window" ] || fm_set "$f" window "$window"
-  [ -z "$session" ] || set_hand_host "$f" "$session"
+  set_hand_host "$f"
   unlock
   [ -z "${AQ_MARK-}" ] || mark_row "$f" "$AQ_MARK"
 }
 
-# set_hand_host <file> <session> -- host: goes with session:, so a stale one from an earlier run never pairs with this machine's session.
+# set_hand_host <file> -- host: is rewritten with each own claim, so a stale one from an earlier run never pairs with this machine's run.
 set_hand_host() {
-  local host; host="$(hand_host "$2")"
+  local host; host="$(hand_host)"
   if [ -n "$host" ]; then fm_set "$1" host "$host"; else header_del "$1" host; fi
 }
 

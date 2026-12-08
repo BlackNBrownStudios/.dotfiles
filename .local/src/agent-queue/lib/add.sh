@@ -660,7 +660,7 @@ add_check_args() {
 add_resolve() {
   # A hand-started session records itself and its window, in a worktree session on any world.
   window='' host=''
-  [ -z "$running" ] || [ -n "$session" ] || { IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host "$session")"; }
+  [ -z "$running" ] || [ -n "$session" ] || { IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; }
   session="$(qualified "$session")" || exit 1
   [ -n "$project" ] || project="$(project_of_cwd)"
   [ -n "$project" ] || die "no --project, and this directory is not a repo project-map knows"
