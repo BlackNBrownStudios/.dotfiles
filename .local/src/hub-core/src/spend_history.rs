@@ -13,6 +13,8 @@ use std::time::SystemTime;
 
 use crate::reading::NO_DATA;
 
+mod table;
+
 /// Day rows shown before the "+N older" line.
 pub const DAY_ROWS: usize = 14;
 /// Calendar days the day chart covers, ending on the newest snapshot.
@@ -124,6 +126,9 @@ pub struct History {
     pub chart: Vec<Bar>,
     /// Every month with a priced day, oldest first: its total, $/day in the tip.
     pub months: Vec<Bar>,
+    /// The period rows' summary once a surface asks for a view (`view`); the TUI draws them whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
 }
 
 /// Parsed snapshot days, by file: a past day's file changes only when a backfill rewrites it, so a
@@ -222,6 +227,7 @@ pub fn build(all: &[Day], today: &str) -> History {
         note: NOTE,
         chart: chart(all, newest),
         months: month_bars(days),
+        table: None,
     }
 }
 
@@ -492,6 +498,10 @@ pub struct DayView {
     pub shown_usd: String,
     /// The session table's controls; None while the groups are shown.
     pub table: Option<Summary>,
+    /// The groups table's controls once a surface asks for a view (`view_groups`); its columns
+    /// head the total and opened group rows too, so it is set while the sessions show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_table: Option<Summary>,
     /// The opened session (`sid`): one bar per chart day, a gap where it cost nothing.
     pub series: Option<Series>,
 }
@@ -925,7 +935,7 @@ fn day_number(date: &str) -> i64 {
 mod tests {
     use super::*;
 
-    fn day(date: &str, usd: f64, est: f64) -> Day {
+    pub(super) fn day(date: &str, usd: f64, est: f64) -> Day {
         Day {
             date: date.into(),
             usd,
@@ -1170,7 +1180,7 @@ mod tests {
         assert_eq!(s(Some("hand"), Some("opencode"), Some("x")), "opencode");
     }
 
-    fn spend_days() -> Vec<Day> {
+    pub(super) fn spend_days() -> Vec<Day> {
         let mut a = day("2026-11-08", 40.0, 0.0);
         a.sessions = vec![sess("s1", 10.0, 10.0, "dotfiles")].into();
         let mut b = day("2026-11-09", 100.0, 0.0);

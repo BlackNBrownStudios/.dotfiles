@@ -595,8 +595,9 @@ struct ProjectsArgs {
     /// (its lines wait, none is dropped), --set on takes it back
     #[arg(long, value_name = "NAME")]
     inbox: Option<String>,
-    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows (they stay
-    /// with the human), --set on puts it back
+    /// Print `on`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set backfill takes them only once no other board has a row
+    /// that qualifies, --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
     /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
@@ -604,7 +605,7 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     share: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off`, `share 30`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`

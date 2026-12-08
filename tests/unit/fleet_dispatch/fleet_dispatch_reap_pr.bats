@@ -590,6 +590,27 @@ OUT
   refute_output --partial 'fix-crash'
 }
 
+# ar-8163 (2026-12-04): dotfiles#4542's escalation met the agent-runtime board's full daily cap (notes exit 6) and was "not filed" every pass.
+@test "reap: a spent PR whose agent board's daily cap is full goes to the human sheet once, never 'not filed'" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  printf '6\ngame has taken its 10 new agent rows for today\n' > "$NOTES_FIXTURE/refuse.game.agent"
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  refute_output --partial 'not filed'
+  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game sheet (the game board refused it: notes exit 6))'
+  assert_output --partial 'fleet-dispatch: the game board did not take the escalation (notes exit 6: game has taken its 10 new agent rows for today), so it goes to the human sheet'
+  assert_called "notes --profile bnb ptask game add fix(ci): PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
+  # filed once: the stamp holds, so the next pass asks no board
+  fix_ended "$h1" FAIL; run cmd_reap
+  refute_output --partial 'fix-crash'
+  assert_equal "$(grep -c 'ptask game add fix(ci)' "$NOTES_FIXTURE/calls.log")" 1
+  # NEGATIVE CONTROL: a reap_stuck row is no escalation, so the same refusal leaves it for the next pass
+  run file_row agent "$(agent-queue show fix-crash --json)" "chore(x): probe"
+  assert_output --partial 'not filed: the game board did not take the row (notes exit 6)'
+}
+
 # No intake hold (the human, 2026-12-07: "there should be no intake hold"): file_row reads none, so an `intake`
 # hold left set stops no row; notes alone decides, and its refusal is still said.
 @test "reap: with an intake hold set a spent PR's row is filed on its board once; a board notes refuses is still said (negative control)" {

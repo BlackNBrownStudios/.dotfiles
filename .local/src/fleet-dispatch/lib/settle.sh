@@ -222,7 +222,7 @@ reap_close_ok() {
   return 1
 }
 
-# file_row <human|agent> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
+# file_row <human|agent|escalate> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
 # the agent board) of the board the item came from, else of the board project_board names for its
 # project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", the form
 # follow_moved_gates reads from a drop reason). Each caller's stamp files a row once; from the
@@ -233,6 +233,9 @@ reap_close_ok() {
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
 # board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
+# An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
+# valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
+# valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).
 file_row() {
   local prof sheet row b out re id='' rc=0 lane=() why=() what=sheet det=() l ef err=''
   [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
@@ -248,11 +251,45 @@ file_row() {
   out=${out%%$'\n'*}   # the new row is the first line notes prints; a detail line under it may carry another id
   re='<!-- id:([A-Za-z0-9_-]+)'
   [[ $out =~ $re ]] && id=${BASH_REMATCH[1]}
+  if [ "$rc" = 6 ] && [ "$1" = escalate ]; then
+    say "the $sheet board did not take the escalation (notes exit 6${err:+: ${err:0:300}}), so it goes to the human sheet: $3"
+    echo "$(file_row human "${@:2}") (the $sheet board refused it: notes exit 6)"
+    return
+  fi
   case "$rc" in
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
     *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
+  esac
+}
+
+# host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
+# worker, 1 when the worker answers and none does, any other rc when it cannot tell: 255 ssh, 124 past the
+# worker panel read's bound (_FH_PANEL_SECS), 3 a worker with no /proc (macOS), where live-sessions.sh would read
+# every Claude as gone. live-sessions.sh goes as text, as fleet_host_panel sends its library, so the worker runs
+# this machine's reader.
+host_claude_live() {
+  local -a ids
+  read -ra ids <<<"$2"
+  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3'$'\n'"$(<"$HERE/../lib/live-sessions.sh")"$'\nlive_session_alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
+}
+
+# host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item
+# that runs on a fleet worker: the worker itself is lost (host_lost, memoised per pass, so the caller asks it again
+# to re-queue the item to a node that answers), or only its Claude is gone. A worker that answers keeps a
+# tmux item (its tmux session is the witness, read before this), but a Claude item that records session ids and
+# no tmux session (a hand session in a hub window or a main checkout) is judged by the worker's own Claude
+# processes, two misses in a row (reap_confirm; a read that cannot tell clears the first). This machine's
+# agent-panel and processes cannot see it: read there, razer-laptop holding the lease settled four live
+# workstation sessions and started a second session on one (2026-12-07, ar-4935 P3).
+host_item_gone() {
+  ! host_lost "$2" || return 0
+  [ -z "$3" ] && [ -n "$4" ] && panel_lists "$6" || return 1
+  host_claude_live "$2" "$4"
+  case $? in
+    1) past_reap_grace "$5" && reap_confirm "$1" "Claude is not running on $2" ;;
+    *) reap_seen "$1"; return 1 ;;
   esac
 }
 
@@ -668,7 +705,7 @@ partial_owned() { jq -e '(.partial_parked // "") != "" and .partial_parked == (.
 
 # partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
 # drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (workflow_gate) stays.
+# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` item's) stays.
 partial_unpark() {
   local clear=(partial_parked= fix_tries= land_tries= fix_human=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
@@ -1293,8 +1330,8 @@ reap_once() {
     # (reap_confirm), and until then the item is left as it is: its Claude is not read as live either.
     # A fleet worker that does not answer says nothing on one reap, so its item stays as it is; one
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
-    # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this
-    # agent-panel's sight: its pane ends with its claude (wt's _prepare), so its tmux session is the witness.
+    # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this agent-panel's
+    # sight: its tmux session is the witness (its pane ends with its claude), else that worker's Claude (host_item_gone).
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
@@ -1310,7 +1347,7 @@ reap_once() {
     # for its batch review) keeps its replay, as a waiting one does for its ask: settle_item would close it.
     elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_lost "$host" || continue; gone=1 lost=$host
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; ! host_lost "$host" || lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     else reap_seen "$slug"
