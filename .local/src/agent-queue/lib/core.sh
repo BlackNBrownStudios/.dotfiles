@@ -84,7 +84,7 @@ find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
 
 # latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
 # path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one
-# finished last (row_last_done too).
+# finished last.
 latest_done() { aq_store latest-done "$1" || store_rc $? || return 0; }
 newest_done() { aq_store newest-done || store_rc $? || return 0; }
 
