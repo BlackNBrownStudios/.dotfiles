@@ -152,6 +152,7 @@ impl<T: Row> Row for &T {
     const COLUMNS: &'static [&'static str] = T::COLUMNS;
     const STATES: &'static [&'static str] = T::STATES;
     const FACETS: &'static [&'static str] = T::FACETS;
+    const HIDE_EMPTY: bool = T::HIDE_EMPTY;
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
     const GLANCE: &'static [&'static str] = T::GLANCE;
@@ -409,10 +410,17 @@ pub fn phone_tables() -> Vec<PhoneTable> {
             glance: crate::costs::CUT_GLANCE,
         }
     });
-    let rows = [
+    row_tables().into_iter().chain(cuts).collect()
+}
+
+/// The phone layout of every `Row` table.
+fn row_tables() -> Vec<PhoneTable> {
+    vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
+        phone_table::<crate::proposals::StreamRow>(),
+        phone_table::<crate::boards::Ask>(),
         phone_table::<crate::queue::QueueRow<'static>>(),
         phone_table::<crate::queue::Candidate>(),
         phone_table::<crate::tasks::Row>(),
@@ -429,6 +437,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::fleet::runner::Watch>(),
         phone_table::<crate::fleet::who::Who>(),
         phone_table::<crate::fleet::AskVerdict>(),
+        phone_table::<crate::fleet::Verdict>(),
+        phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
         phone_table::<crate::stack::Skill>(),
@@ -451,8 +461,11 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
-    ];
-    rows.into_iter().chain(cuts).collect()
+        phone_table::<crate::settings_live::HoldRow>(),
+        phone_table::<crate::settings_live::WatchRow>(),
+        phone_table::<crate::settings_rows::IntakeSwitches>(),
+        phone_table::<crate::settings_rows::DispatchSwitches>(),
+    ]
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
@@ -535,9 +548,8 @@ pub fn page_of<T>(items: &mut Vec<T>, page: usize, per: usize) -> Option<Pager> 
     Some(Pager { page, pages, per })
 }
 
-/// A list that is not a shared table (Log's rundown cards, the dispatch judge's verdicts, Alerts'
-/// open fixes) cut to one page: the count before the cut and where the page sits, which is all
-/// the web's pager reads (static/table.js `tblPager`).
+/// A list that is not a shared table (Log's rundown cards, Alerts' open fixes) cut to one page: the
+/// count before the cut and where the page sits, which is all the web's pager reads (static/table.js `tblPager`).
 #[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Paged {
     pub shown: usize,

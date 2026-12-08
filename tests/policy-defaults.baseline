@@ -259,8 +259,6 @@
 .local/src/fleet-bench/fleet-bench ASK_STALE_DAYS
 .local/src/fleet-bench/fleet-bench BENCH_BANDS_DAYS
 .local/src/fleet-bench/fleet-bench BENCH_BASIS_MIN_N
-.local/src/fleet-bench/fleet-bench BENCH_BUDGET_EVERY_MIN
-.local/src/fleet-bench/fleet-bench BENCH_BUDGET_TIMEOUT
 .local/src/fleet-bench/fleet-bench BENCH_CAL_MAX
 .local/src/fleet-bench/fleet-bench BENCH_CAL_MIN
 .local/src/fleet-bench/fleet-bench BENCH_CAL_MIN_N
@@ -316,7 +314,6 @@
 .local/src/fleet-bench/prio-defaults.sh PRIO_PASS_GAP
 .local/src/fleet-bench/progress.sh BENCH_PROGRESS_SEAL_BYTES
 .local/src/fleet-dispatch/fleet-dispatch KICK_ROUNDS
-.local/src/fleet-dispatch/fleet-dispatch KICK_STARTS
 .local/src/fleet-dispatch/fleet-dispatch KICK_WAIT_S
 .local/src/fleet-dispatch/fleet-dispatch LANE_FALLBACK_TTL
 .local/src/fleet-dispatch/fleet-dispatch PLANNED_REBOOT_WINDOW_S
@@ -369,7 +366,6 @@
 .local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
-.local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh UNITS_FREE
 .local/src/fleet-dispatch/lib/queue.sh BATCH_PASS
 .local/src/fleet-dispatch/lib/queue.sh BATCH_PASS
@@ -380,22 +376,18 @@
 .local/src/fleet-dispatch/lib/queue.sh CHAIN_PASS
 .local/src/fleet-dispatch/lib/queue.sh CHAIN_PASS
 .local/src/fleet-dispatch/lib/queue.sh CHAIN_PASS
-.local/src/fleet-dispatch/lib/queue.sh CHAIN_STARTED
 .local/src/fleet-dispatch/lib/queue.sh DISPATCH_LAUNCH_FAIL_RUN
 .local/src/fleet-dispatch/lib/queue.sh FLOOR_QUIET
 .local/src/fleet-dispatch/lib/queue.sh FLOOR_QUIET
 .local/src/fleet-dispatch/lib/queue.sh HELD_FALLS_THROUGH
 .local/src/fleet-dispatch/lib/queue.sh HELD_FALLS_THROUGH
 .local/src/fleet-dispatch/lib/queue.sh HUMAN_PASS
-.local/src/fleet-dispatch/lib/queue.sh KICK_AT_CAP
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh PASS_AT_CAP
-.local/src/fleet-dispatch/lib/queue.sh PLAN_STARTED
 .local/src/fleet-dispatch/lib/queue.sh PREEMPTED
 .local/src/fleet-dispatch/lib/queue.sh RED_PASS
-.local/src/fleet-dispatch/lib/queue.sh RED_STARTED
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHORT_PASS

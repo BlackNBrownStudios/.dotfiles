@@ -712,6 +712,11 @@ pub struct Home {
     pub health: Vec<Chip>,
     /// What could not be read, so a short list never reads as an all-clear.
     pub errors: Vec<String>,
+    /// The tmux targets of the sessions the Sessions card counts: live (`session_table::is_live`)
+    /// and nobody's fleet session (`session_table::is_machine`). `waiting_sessions` keeps only
+    /// these, so the Needs you card's Sessions part counts the set the Sessions card does.
+    #[serde(skip)]
+    pub live_sessions: HashSet<String>,
 }
 
 impl Home {
@@ -731,12 +736,32 @@ impl Home {
                 .iter()
                 .filter(|n| n.score.as_ref().is_none_or(|s| s.human))
                 .count(),
-            sessions: self
-                .needs
-                .iter()
-                .filter(|n| n.kind == Kind::Session)
-                .count(),
+            sessions: self.waiting_sessions().len(),
             href: crate::links::Link::tab("home").href(),
+        }
+    }
+
+    /// The sessions the rows stand for, by tmux target: one at a dialog, or one whose pending ask
+    /// is a row, of those the Sessions card counts (`live_sessions`). That card's Need you counts
+    /// its rows in this set (`cards::sessions`), so it and the Sessions part are one number (ar-8059).
+    pub fn waiting_sessions(&self) -> HashSet<&str> {
+        (self.needs.iter())
+            .filter_map(|n| n.target.as_deref())
+            .filter(|t| self.live_sessions.contains(*t))
+            .collect()
+    }
+
+    /// An empty Home that knows the state document's live sessions (`live_sessions`).
+    fn seeing(state: Option<&Value>) -> Home {
+        let sessions = state.and_then(|s| s["sessions"].as_array());
+        let live_sessions = (sessions.into_iter().flatten())
+            .filter(|s| crate::session_table::is_live(s) && !crate::session_table::is_machine(s))
+            .filter_map(|s| s["target"].as_str().filter(|t| !t.is_empty()))
+            .map(String::from)
+            .collect();
+        Home {
+            live_sessions,
+            ..Home::default()
         }
     }
 
@@ -771,7 +796,9 @@ impl Home {
     /// reader must tell "none" from "not read".
     pub fn parts(&self) -> Vec<(&'static str, usize)> {
         let mut parts = self.split();
-        parts.push((ONLY_YOU, self.waiting().human));
+        let w = self.waiting();
+        parts.push((ONLY_YOU, w.human));
+        parts.push((SESSIONS, w.sessions));
         parts
     }
 }
@@ -782,13 +809,18 @@ impl Home {
 /// machine's; the shepherd's old jq filter dropped them (`null` is not true).
 pub const ONLY_YOU: &str = "Only you";
 
+/// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
+/// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
+pub const SESSIONS: &str = "Sessions";
+
 /// The count of Needs you rows and the link that opens them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Waiting {
     pub count: usize,
     /// How many of those rows only the human can answer (`Score::human`).
     pub human: usize,
-    /// How many of those rows are sessions waiting on a dialog: the number on Sessions' tab.
+    /// How many sessions those rows stand for (`Home::waiting_sessions`): the Sessions card's Need
+    /// you, and the Needs you card's Sessions part.
     pub sessions: usize,
     pub href: String,
 }
@@ -1205,7 +1237,7 @@ pub fn build(
     infra: Option<&Infra>,
     now: i64,
 ) -> Home {
-    let mut h = Home::default();
+    let mut h = Home::seeing(state);
     // None is a read still on its way: that is reading, not "no fleet state yet" (ar-919).
     match state.map(|s| match s {
         Value::Null => Reading::Never,
