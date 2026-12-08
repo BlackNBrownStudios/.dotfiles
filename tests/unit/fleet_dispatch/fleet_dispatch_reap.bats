@@ -573,6 +573,12 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-6'
   assert_equal "$(agent-queue show verify-gm-5-6 --json | jq -r .project)" game
+  # an automation-off home is the epic's home still: the playground's rollup never takes its verify
+  agent-queue cancel verify-gm-5-6 >/dev/null
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 1}]},
+    {"name": "game", "profile": "bnb", "automation": false, "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
 }
 
 # died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).

@@ -414,12 +414,13 @@ board_row_owner() {
 # story_owner <slug> <board> <row id> -- the story row an add links is refused the same way, exit AQ_EX_OWNED, when
 # another live item works or takes it: an open twin notes hands back (exit 3) or a --row checked before the lock
 # is still one row. ar-8037: an epic two rollups listed queued verify-bar-93-4 and verify-bar-93-1 on bar-258.
+# A --running add is refused too (two items on one row lose a close), and told to claim the owner, as --row is.
 story_owner() {
   local own
   [ -n "$3" ] || return 0
   own="$(live_owner row "$2:$3" "$1")" || die "could not check the queue for an item on row $3"
   own="${own%%$'\t'*}"
-  [ -z "$own" ] || { echo "agent-queue: $1 is not queued: row $3: $own already works that row; its landing closes it" >&2; exit "$AQ_EX_OWNED"; }
+  [ -z "$own" ] || { echo "agent-queue: $1 is not queued: row $3: $own already works that row; its landing closes it${running:+ (a session doing that work records itself on it: agent-queue claim $own)}" >&2; exit "$AQ_EX_OWNED"; }
 }
 
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a

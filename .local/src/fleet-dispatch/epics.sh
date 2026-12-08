@@ -26,9 +26,9 @@ reconcile_epics() {
   lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
   # one line per epic, on its home project, however many rollups list it (landed_epics, ar-8037)
   landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") \
-    --slurpfile map <(cat "$DISPATCH_PROJECT_MAP" 2>/dev/null || echo '{}') "$lib"'
+    --slurpfile map <(jq -c . "$DISPATCH_PROJECT_MAP" 2>/dev/null || echo '{}') "$lib"'
     ($b[0] | kidsof) as $kidsof
-    | [.[] | select(.automation != false)] | landed_epics($kidsof; $map[0] | epic_homes)
+    | landed_epics($kidsof; $map[0] | epic_homes) | select(.automation != false)
     | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do
@@ -55,7 +55,8 @@ reconcile_epics() {
       why=${why:-agent-queue printed no reason}
       held[$why]+="${held[$why]:+ }$id"; nheld[$why]=$(( ${nheld[$why]:-0} + 1 ))
     elif [ "$rc" -eq "$AQ_EX_OWNED" ]; then
-      # a verify of this epic is still live on its row; a leaf landed since only renamed the slug (story_owner)
+      # a live item already works the epic's verify row (an earlier verify, its slug renamed by a leaf landed
+      # since, or any item that took the row): that item's landing closes it, so this pass adds none (story_owner)
       :
     elif [ "$rc" -ne "$AQ_EX_FINISHED" ]; then
       say "could not queue the verify of epic $id on $project: ${out##*$'\n'}"
