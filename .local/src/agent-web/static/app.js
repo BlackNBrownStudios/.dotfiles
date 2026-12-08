@@ -348,7 +348,7 @@ const MOVED = {
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
@@ -680,9 +680,7 @@ function dispatch(ev) {
     // A resync reads the screen once, below with the transcript.
     if (ev.kind === "sessions" && st.view === "screen") loadScreen();
   }
-  if (ev.kind === "asks" || ev.kind === "resync") {
-    refreshAsks();
-  } else if (ev.kind === "queue" || ev.kind === "watch") refreshWaiting();
+  if (["asks", "resync", "queue", "watch"].includes(ev.kind)) refreshWaiting();
   if (ev.kind === "transcript") noteWrite(ev.session);
   // Back from a hidden tab with a session in view: the human is looking at it again.
   if (ev.kind === "resync" && st.sel && viewing(st.sel.session)) markSeen(st.sel.session);
@@ -713,11 +711,13 @@ function connect() {
     const was = conn.down;
     Object.assign(conn, { open: true, down: 0, retrying: false });
     const read = refreshAgents();
-    refreshAsks();
+    refreshWaiting();
     if (st.sel) load();
     // The action table (GET /api/action) is the server binary's own: it changes only with a new
     // one, which drops the stream, and no event names it. So a reopen after a drop reads it again.
     if (was) abRead();
+    // An asks event sent while the stream was down is lost: the tabs that read asks read again.
+    if (was) for (const t of Object.values(TABS)) t.onEvent({ kind: "asks" });
     if (was) catchUp(read); else showConn();
     drawnCheck();
   };
