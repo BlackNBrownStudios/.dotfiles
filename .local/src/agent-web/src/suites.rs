@@ -438,7 +438,7 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
 /// draws the same body but for the flake table's ages. A cold key holds the slot while it draws, a
 /// first look at a picked run's `gh` download included.
 type ShownKey = (
-    FromBuilds,
+    Arc<FromBuilds>,
     Option<Same<flake_read::File>>,
     Option<Same<project_map::Registry>>,
     Query,
@@ -447,7 +447,9 @@ type ShownKey = (
 /// What the view reads of the ledger: its pickable runs and its quarantine, by value. The ledger
 /// is written on each collector pass, a new read with a new `at` and mostly the same runs, and
 /// keyed on the read's identity the tab redrew on every `builds` event (agent-web P7d: 479 ms
-/// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`).
+/// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`). Derived once per
+/// ledger read (`FROM`): `junit::pickable` walks the whole ledger, and run on each request it
+/// held a warm answer at 300 ms to 1.7 s on razer (after-deploy 5110).
 #[derive(PartialEq)]
 struct FromBuilds {
     runs: Vec<PickRun>,
@@ -463,6 +465,23 @@ impl FromBuilds {
             quarantine_error: b.quarantine_error.clone(),
         }
     }
+}
+
+type FromKey = (Same<Builds>, Option<Same<project_map::Registry>>);
+
+static FROM: ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey> = ViewCache::new("tests-runs");
+
+/// `FromBuilds::of` the ledger read `b`, kept in `cache` while `b` and the registry are the same reads.
+async fn from_builds(
+    cache: &ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey>,
+    b: &Arc<Builds>,
+    registry: Option<Arc<project_map::Registry>>,
+) -> Result<Arc<FromBuilds>, String> {
+    let key = (Same::of(b), registry.as_ref().map(Same::of));
+    let b = b.clone();
+    cache
+        .get(key, move || FromBuilds::of(&b, registry.as_deref()))
+        .await
 }
 
 /// `body`, a JSON object drawn with no `at`, with `at` first.
@@ -493,10 +512,16 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
             error: Some(e),
             ..Default::default()
         });
+    let registry = project_map::cached();
+    let from = match from_builds(&FROM, &b, registry.clone()).await {
+        Ok(f) => f,
+        Err(e) => return failed(&["lanes", "repos"], e),
+    };
     let sources = Sources {
         builds: b,
+        from,
         flake,
-        registry: project_map::cached(),
+        registry,
     };
     shown(&SHOWN, sources, q, draw).await
 }
@@ -504,6 +529,8 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
 /// What a view is drawn from, each a kept read.
 struct Sources {
     builds: Arc<Builds>,
+    /// What the view reads of `builds` (`from_builds`).
+    from: Arc<FromBuilds>,
     flake: Reading,
     registry: Option<Arc<project_map::Registry>>,
 }
@@ -519,7 +546,7 @@ where
     F: std::future::Future<Output = Drawn> + Send + 'static,
 {
     let key = (
-        FromBuilds::of(&src.builds, src.registry.as_deref()),
+        src.from.clone(),
         src.flake.file.as_ref().map(Same::of),
         src.registry.as_ref().map(Same::of),
         q.clone(),
@@ -535,12 +562,13 @@ where
 async fn draw(src: Sources, q: Query) -> Drawn {
     let Sources {
         builds: b,
+        from,
         flake,
         registry,
     } = src;
-    let runs = junit::pickable(&b, registry.as_deref());
+    let runs = &from.runs;
     let ids = run_ids(&q.trun);
-    let (repo, why) = choose_repo(&runs, &q.trepo, &ids);
+    let (repo, why) = choose_repo(runs, &q.trepo, &ids);
     let in_repo: Vec<PickRun> = runs
         .iter()
         .filter(|r| Some(r.repo.as_str()) == repo)
@@ -578,7 +606,7 @@ async fn draw(src: Sources, q: Query) -> Drawn {
             builds: &b,
             at: None,
             flake: &flake,
-            runs: &runs,
+            runs,
             repo,
             lanes: read,
             errors: why.into_iter().chain(lost).collect(),
@@ -605,7 +633,10 @@ pub async fn cases(
     let bad = |e: String| (StatusCode::BAD_GATEWAY, e);
     let none = |e: &str| (StatusCode::NOT_FOUND, e.to_string());
     let b = builds::current(items).await.map_err(bad)?;
-    let runs = junit::pickable(&b, project_map::cached().as_deref());
+    let from = from_builds(&FROM, &b, project_map::cached())
+        .await
+        .map_err(bad)?;
+    let runs = &from.runs;
     let run = runs.iter().find(|r| r.id == q.run).ok_or_else(|| {
         none("that run is not among the finished runs of a declared test workflow")
     })?;
@@ -1336,6 +1367,7 @@ mod tests {
 
     fn sources(b: Builds) -> Sources {
         Sources {
+            from: Arc::new(FromBuilds::of(&b, None)),
             builds: Arc::new(b),
             flake: Reading::default(),
             registry: None,
@@ -1413,6 +1445,20 @@ mod tests {
         behind
             .await
             .expect("an unsettled body is drawn again behind the request");
+    }
+
+    #[tokio::test]
+    async fn a_ledger_read_is_walked_once_however_many_requests_read_it() {
+        let cache: ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey> = ViewCache::new("test");
+        let b = Arc::new(pass(1));
+        let first = from_builds(&cache, &b, None).await.unwrap();
+        let again = from_builds(&cache, &b, None).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "the same read answers the kept runs");
+        // negative control: the collector's next pass is a new read, walked again, and the view
+        // key still finds it equal when nothing it reads changed
+        let next = from_builds(&cache, &Arc::new(pass(2)), None).await.unwrap();
+        assert!(!Arc::ptr_eq(&first, &next), "a new ledger read is walked again");
+        assert!(first == next, "the same runs and quarantine are the same view key");
     }
 
     #[test]
