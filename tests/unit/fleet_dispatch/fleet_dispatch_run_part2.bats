@@ -71,6 +71,11 @@ load 'run'
   add_sessions '[{target: "lab/h1", bucket: "NEEDS", reason: "1 pending ask(s)", item: {slug: "h1", is: "own", row: null}}]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.live_runs, .slots_free, .needs] | @tsv' <<<"$output")" $'3\t3\t1'
+  # The holder cap counts it all the same: its Claude keeps its memory and holds its units again when it resumes (ar-7433 P6).
+  FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:6" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.units_max, .live_runs, .slots_free] | @tsv' <<<"$output")" $'6\t3\t1'
+  FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:6" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  assert_output --partial '1 free (the holder cap also counts the sessions waiting on the human or their landing turn)'
   jq -c '(.sessions[] | select(.item.slug == "h1") | .reason) = "1 pending ask(s), carrying on"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.live_runs, .needs] | @tsv' <<<"$output")" $'5\t0'

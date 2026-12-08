@@ -275,18 +275,17 @@ pub struct Ask {
     /// A review sample: hub-core's Needs you (`home::has_decision`) lists no ask that has one.
     pub audit_of: String,
     /// The answer judge's level (`self`, `repo`, `fleet` or `critical`); empty for an ask it never
-    /// levelled (an approval, a gate sent past it, one judged before levels).
+    /// levelled (a gate sent past it, a floor approval, one judged before levels).
     pub judge_level: String,
 }
 
 impl Ask {
-    /// Whether the daily Decisions batch lists it: a question or gate the judge levelled below
-    /// critical. An approval, an ask with no level and a critical one are not batched, since nothing
-    /// shows they can wait a day, and the needs pager pages them (`agent-ask batch`).
+    /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
+    /// approval is batched like any other kind (the judge scores its level and never answers it).
+    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
+    /// and the needs pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.kind != "approval"
-            && self.audit_of.is_empty()
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
