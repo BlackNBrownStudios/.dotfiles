@@ -16,16 +16,11 @@ const sst = tblTab({
 
 const SESSION_COLS = { bucket: ["bucket"], activity: ["activity"], project: ["project"], task: ["task"], by: ["started by"], pr: ["PR/CI"], phases: ["phases", "n"], idle: ["idle", "n"], ctx: ["ctx", "n"], acct: ["acct"], harness: ["harness"], close: ["close"], machine: ["machine"] };
 
-const refreshCapacity = coalesce(async () => {
-  try { sst.cap = await api("/api/sessions/capacity"); sst.capErr = null; } catch (e) { sst.capErr = e.message; }
-  sst.render();
-});
+// Read again (after an action on the header): the shown inner tab reads the key at once.
+const refreshCapacity = () => { queryStale("/api/sessions/capacity"); return sessQ.read(); };
 // The spin-down marker moves only on a spin-down or up, so it is read when the inner tab shows and
 // after a spin here, never on the table's events (each read runs `session-snapshot status`).
-const refreshSnap = coalesce(async () => {
-  try { sst.snap = await api("/api/sessions/snapshot"); sst.snapErr = null; } catch (e) { sst.snapErr = e.message; }
-  sst.render();
-});
+const refreshSnap = () => { queryStale("/api/sessions/snapshot"); return sessQ.read(); };
 
 // Whether the fleet is spun down for a reboot (`session-snapshot status`), with the action that
 // flips it: Spin down asks twice and takes an optional reason, Spin up asks once.
@@ -38,13 +33,6 @@ function snapLine() {
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
   return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(v.text)}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
-// The table's sources move only with what is on screen, so a session open reads only its page.
-function refreshSessions() {
-  if (st.sel) { if (st.view === "page") loadPage(); if (SPLIT.matches) sst.refresh(); return; }
-  sst.refresh();
-  refreshCapacity();
-}
-
 // A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
 // words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
 function capPart(p, i) {
@@ -237,22 +225,30 @@ function pageActs(p) {
   return body ? ovFold("page-acts", "Labels and ledger", body) : "";
 }
 
-const loadPage = coalesce(async () => {
-  const a = st.sel;
-  if (!a || st.view !== "page") return;
-  const id = sessionId(a);
-  const still = () => st.sel && sessionId(st.sel) === id && st.view === "page";
-  let html;
-  try {
-    const p = await api(`/api/sessions/page?t=${encodeURIComponent(id)}`);
-    if (still() && st.sel.paneless) {
-      Object.assign(st.sel, { name: p.name, summary: { text: p.task }, target: p.session_id || st.sel.target });
-      renderHead();
-    }
-    html = pageHtml(p);
-  } catch (e) { html = `<div class="empty">${esc(e.message)}</div>`; }
-  if (still()) abKeep(() => paint($("scroll"), html, wst.open));
-});
+// The open session's Details page, the path its read is at ("" with none open).
+const sessPagePath = () => (st.sel ? `/api/sessions/page?t=${encodeURIComponent(sessionId(st.sel))}` : "");
+// Draws what the page's key holds for the open session, kept or read; a failed re-read keeps the
+// last page under why.
+function drawPage() {
+  const path = sessPagePath(), p = path && st.view === "page" ? queryPeek(path) : null;
+  if (!p) return;
+  const mine = p.data !== undefined && p.path === path, err = p.err && p.errPath === path ? p.err : null;
+  if (!mine && !err) return;
+  if (mine && st.sel.paneless) {
+    Object.assign(st.sel, { name: p.data.name, summary: { text: p.data.task }, target: p.data.session_id || st.sel.target });
+    renderHead();
+  }
+  const html = mine ? stalePanel(err) + pageHtml(p.data) : `<div class="empty">${esc(err)}</div>`;
+  abKeep(() => paint($("scroll"), html, wst.open));
+}
+// Opening the Details view (app.js load) and after a write on it: what is kept draws at once, then
+// the page reads again.
+function loadPage() {
+  if (!sessPagePath() || st.view !== "page") return;
+  drawPage();
+  queryStale(sessPagePath());
+  return sessQ.read();
+}
 
 $("scroll").addEventListener("click", (e) => {
   const d = e.target.dataset || {};
@@ -272,20 +268,39 @@ const sessShows = (id) => st.tab === "sessions" && sessInner() === id;
 const sessArg = () => pageId("sessions", "sessions");
 
 // fleet-state writes every minute and the shepherd on each pass; only the inner tab shown reads
-// its own (rule 10), once when it first shows and again only after an event marked it stale: a
-// session's record, under the Sessions inner tab, reads the table's for its side list and facts.
-const watchFeed = pushed("sessions", ["watch"], refreshWatch, () => sessShows("sessions"));
-const tableFeed = pushed("sessions", ["watch", "queue"], refreshSessions, () => sessShows("sessions"));
-const shepFeed = pushed("sessions", ["shepherd", "sessions"], refreshShepherd, () => sessShows("shepherd"));
+// its own (rule 10), when it shows and again after an event marked it stale. A session's record,
+// under the Sessions inner tab, reads the table's for its side list (from 900px), the facts' watch
+// and, on its Details view, its page; with none open the table reads beside the capacity header,
+// the spin-down marker and the folds' watch.
+const SESS_TABLE = "/api/sessions/table", SESS_PAGE = "/api/sessions/page";
+const sessQ = tblReads(sst, {
+  shown: () => sessShows("sessions"),
+  reads: () => (st.sel
+    ? [SPLIT.matches && sst.path(), "/api/watch", st.view === "page" && sessPagePath()]
+    : [sst.path(), "/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch"]),
+  keys: ["/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch", SESS_PAGE],
+  got(p) {
+    if (p.key === "/api/watch") return watchTake(p);
+    if (p.key === "/api/sessions/capacity") { if (p.data !== undefined) sst.cap = p.data; sst.capErr = p.err; return; }
+    if (p.key === "/api/sessions/snapshot") { if (p.data !== undefined) sst.snap = p.data; sst.snapErr = p.err; }
+  },
+  draw() {
+    renderFacts();
+    if (!st.sel) { sst.render(); sst.after(); return; }
+    renderSide();
+    drawPage();
+  },
+  kinds: { watch: [SESS_TABLE, "/api/sessions/capacity", "/api/watch", SESS_PAGE], queue: [SESS_TABLE, "/api/sessions/capacity", SESS_PAGE] },
+});
 TABS.sessions = {
   show() {
     if (sessArg()) openSession(sessArg()); else overview();
     this.inner(sessInner());
   },
   inner(id) {
-    if (id === "sessions") { sst.render(); refreshSnap(); watchFeed.show(!wst.data); tableFeed.show(!sst.data); }
-    else if (id === "runners") runnersShow();
-    else if (id === "shepherd") { renderShepherd(); shepFeed.show(!shst.data); }
+    if (id === "sessions") return sessQ.show();
+    if (id === "runners") return runnersShow();
+    if (id === "shepherd") return shepSessQ.show();
   },
-  onEvent(ev) { watchFeed.onEvent(ev); shepFeed.onEvent(ev); tableFeed.onEvent(ev); runnersEvent(ev); },
+  onEvent(ev) { sessQ.onEvent(ev); shepSessQ.onEvent(ev); runnersEvent(ev); },
 };
