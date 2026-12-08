@@ -841,19 +841,12 @@ pub fn day_counts(rec: &Value) -> DayCounts {
 /// A day's record as the web Log reads it: every merged and open PR carries its `project`
 /// (`pr_project`, so an older record reads the same), plus `hours` (merges_by_hour) and
 /// `projects` (project_order), so the browser draws the grid and computes neither, and its
-/// `waiting_total` (the count of `waiting`). Each bench session carries `name`, its plan's
-/// (`plans::named`), so a row says what the session works on.
+/// `waiting_total` (the count of `waiting`). The bench's sessions are left out: they are
+/// `log_bench`'s table.
 pub fn log_view<Tz: chrono::TimeZone>(mut rec: Value, tz: &Tz) -> Value {
-    let bench = rec.get_mut("bench").and_then(|b| b.get_mut("sessions"));
-    if let Some(ss) = bench.and_then(Value::as_array_mut) {
-        for s in ss {
-            let name = s["plan"]
-                .as_str()
-                .map(|p| crate::plans::named(&crate::plans::path(p)));
-            if let (Some(o), Some(name)) = (s.as_object_mut(), name) {
-                o.insert("name".into(), name.into());
-            }
-        }
+    // The sessions are the bench table's own read (`log_bench::sessions`), not part of the day.
+    if let Some(o) = rec.get_mut("bench").and_then(Value::as_object_mut) {
+        o.remove("sessions");
     }
     for k in ["merged", "open"] {
         if let Some(a) = rec[k].as_array_mut() {
