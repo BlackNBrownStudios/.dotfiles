@@ -279,6 +279,10 @@ fn a_board_file_change_reads_the_boards_only_where_they_are_drawn() {
     let mut h = app(Tab::Home);
     h.handle(Msg::BoardFiles);
     assert!(h.boards_read.busy && !h.boards_stale);
+    // Flow's done detail draws today's merges by hour from the day record.
+    let mut f = app(Tab::Flow);
+    f.handle(Msg::BoardFiles);
+    assert!(f.boards_read.busy && !f.boards_stale, "Flow");
     let mut i = app(Tab::Infra);
     i.handle(Msg::BoardFiles);
     i.go(Tab::Log);
