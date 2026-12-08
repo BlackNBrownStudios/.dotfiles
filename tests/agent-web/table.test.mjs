@@ -654,9 +654,12 @@ test("tblDrag calls the tab once, with the row and its place, on a drop that mov
   for (const r of rows) r.closest = (sel) => (sel === "table" ? table : r);
   const drops = [];
   vm.runInContext("(root, f) => tblDrag(root, f)", ctx)(root, (id, at) => drops.push([id, { ...at }]));
-  const ev = (tr, y) => ({ target: { closest: () => tr }, clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
+  const ev = (tr, y) => ({ target: tr, clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
   ons.drop(ev(rows[0], 9));
   assert.deepEqual(drops, [], "NEGATIVE CONTROL: a drop with no drag started calls nothing");
+  ons.dragstart({ ...ev(rows[2], 0), target: { closest: () => rows[2] } });
+  ons.drop(ev(rows[0], 2));
+  assert.deepEqual(drops, [], "NEGATIVE CONTROL: a drag that began on a link inside the row is not the row's");
   ons.dragstart(ev(rows[2], 0));
   ons.drop(ev(rows[0], 2));
   assert.deepEqual(drops, [["c", { first: true }]], "c dropped on the top half of a goes first");

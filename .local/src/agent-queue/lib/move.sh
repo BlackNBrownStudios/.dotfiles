@@ -149,8 +149,9 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door pos ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
+      header_del "$f" pos
       phases_resolve "$f" keep-after
       # A new run has not ended yet: the last run's reason goes.
       header_del "$f" end_reason

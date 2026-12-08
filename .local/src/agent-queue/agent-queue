@@ -493,7 +493,7 @@ ORDER='def untagged($t): ((.tags // "") | if type == "array" then join(" ") else
     | if $r == null or (untagged("red") | not) then .
       elif $r == "low" and (untagged("cleanup") | not) then .priority = "high"
       else .priority = $r end;
-  def placed: .state == "queued" and ((.pos // "") | tostring | test("^[0-9]+$"));
+  def placed: .state == "queued" and untagged("red") and ((.pos // "") | tostring | test("^[0-9]+$"));
   def bucket: [untagged("red"), (placed | not), (if placed then (.pos | tonumber) else 0 end), (.priority != "urgent"), untagged("sprint"),
     (human_ask | not), tier, ((chain_high and .hold == null) | not)];
   (if $rowprio == null then . else map(row_prio) end)

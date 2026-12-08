@@ -582,7 +582,7 @@ function tblDrag(root, onDrop) {
   const clear = () => root.querySelectorAll("tr.drop-above, tr.drop-below").forEach((r) => r.classList.remove("drop-above", "drop-below"));
   root.addEventListener("dragstart", (e) => {
     const tr = rowOf(e);
-    if (!tr) return;
+    if (!tr || e.target !== tr) return; // a link or a selection dragged inside the row is not the row
     drag = tr.dataset.drag;
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", drag);

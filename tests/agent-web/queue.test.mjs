@@ -1302,7 +1302,8 @@ test("the ready table's rows drag only in its own order on its first page, and a
   assert.deepEqual(dragged(drawn(answer([item("r1", { state: "running" })], "running"))), [], "NEGATIVE CONTROL: running rows do not drag");
   load(answer(two));
   posted = []; reply = {};
-  const dropEv = (id, y) => ({ target: { closest: () => ({ dataset: { drag: id }, classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ top: 0, height: 10 }), closest: () => ({ querySelectorAll: () => ["q1", "q2", "q3"].map((x) => ({ dataset: { drag: x } })) }) }) }, clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
+  const trs = Object.fromEntries(["q1", "q2", "q3"].map((id) => [id, { dataset: { drag: id }, classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ top: 0, height: 10 }), closest: (sel) => (sel === "table" ? { querySelectorAll: () => Object.values(trs) } : trs[id]) }]));
+  const dropEv = (id, y) => ({ target: trs[id], clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
   fire("dragstart", dropEv("q3", 0));
   fire("drop", dropEv("q1", 2));
   await settle();

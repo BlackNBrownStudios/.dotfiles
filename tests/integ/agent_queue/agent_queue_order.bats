@@ -73,6 +73,24 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   run "$AQ" place a-high
   assert_failure
   assert_output --partial "usage: agent-queue place"
+  "$AQ" add --project game --slug r-red --tags "red cause:x" "r"
+  run "$AQ" place r-red --first
+  assert_failure
+  assert_output --partial "red item keeps its own place"
+}
+
+@test "ar-8246: a start deletes the place, so a requeued item does not jump the queue again" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug b-high "b"
+  "$AQ" place b-high --first
+  grep -q "^pos: 1$" "$(item queued b-high)"
+  "$AQ" move b-high running
+  ! grep -q "^pos:" "$(item running b-high)"
+  "$AQ" move b-high queued
+  assert_equal "$(queued_order)" 'a-high b-high '
+  run "$AQ" place a-high --clear
+  assert_success
+  assert_output "a-high -> no place"
 }
 
 @test "the human's own asks start after urgent and before every unasked high, whatever their priority (snug-bentley P3)" {

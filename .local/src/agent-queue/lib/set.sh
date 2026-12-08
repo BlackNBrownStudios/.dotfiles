@@ -32,8 +32,8 @@ cmd_bump() {
 # item up to that row too (a red keeps its own first place and is never pinned): the table then reads as dropped.
 # pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
 # ahead of every placed one; --clear drops its place. The order is read before the lock (it asks notes), the writes
-# take it, and an item that left queued in between is skipped. A dispatch start or any move out of queued ends a
-# place: ORDER reads pos on a queued item only.
+# take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
+# (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
 cmd_place() {
   local usage="usage: agent-queue place <slug> (--after <slug> | --first | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
   local f snap plan s p
@@ -45,13 +45,16 @@ cmd_place() {
   if [ "$mode" = --clear ]; then
     lock
     f="$(find_item "$slug")"; [[ "$f" == */queued/* ]] || die "nothing queued with slug $slug"
-    fm_set "$f" pos ""
-    item_event item-set "$f" --why "pos cleared"
+    if [ -n "$(fm_get "$f" pos)" ]; then
+      header_del "$f" pos
+      item_event item-set "$f" --why "pos cleared"
+    fi
     echo "$slug -> no place"
     return 0
   fi
   snap="$(collect queued)" || die "could not read the queue"
   jq -e --arg s "$slug" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $slug"
+  jq -e --arg s "$slug" 'any(.[]; .slug == $s and ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null)' <<<"$snap" >/dev/null || die "$slug is red: a red item keeps its own place"
   [ "$mode" = --first ] || jq -e --arg s "$target" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $target"
   plan="$(jq -r --arg x "$slug" --arg a "$target" '
     def red: ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) != null;
