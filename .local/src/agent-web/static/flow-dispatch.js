@@ -72,7 +72,7 @@ function dnowLimits(d) {
   if (d.limits_error) return errPanel(d.limits_error, { card: true });
   const head = `<tr><th data-role="lead">limit</th><th>now</th><th>cap</th><th title="what is left under the cap">room</th><th></th></tr>`;
   const rows = d.limits.map((l) => `<tr${l.binding ? ' class="warn"' : ""}><td class="n">${esc(l.label)}</td><td class="n">${esc(l.now)}</td><td class="n muted">${esc(l.cap || "-")}</td>` +
-    `<td class="n muted">${esc(l.room ?? "-")}</td><td>${l.binding ? '<span class="warn" title="what held the last pass">binding</span>' : `<span class="muted">${esc(l.note)}</span>`}</td></tr>`);
+    `<td class="n muted">${esc(l.room ?? "-")}</td><td>${l.binding ? '<span class="warn" title="what held the last pass">binding</span>' : `<span class="muted">${esc(l.note.text)}</span>`}</td></tr>`);
   return tblPanel(head, rows);
 }
 

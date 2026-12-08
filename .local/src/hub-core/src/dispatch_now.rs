@@ -15,6 +15,7 @@ use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::queue::{Queue, State, Wait};
 use crate::settings_page::ProjectRow;
 
@@ -49,7 +50,7 @@ pub struct Limit {
     pub cap: String,
     pub room: Option<String>,
     pub binding: bool,
-    pub note: String,
+    pub note: Shown,
 }
 
 /// The queue counted once, as the rail counts it: items ready to start, items a gate holds, and
@@ -202,7 +203,7 @@ fn row(
         cap,
         room,
         binding: false,
-        note: note.into(),
+        note: Shown::note(note),
     }
 }
 

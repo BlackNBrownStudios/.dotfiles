@@ -320,9 +320,9 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
     last_pass: { at: "2026-12-07T10:00:00", epoch: now0, outcome: "BLOCKED", reason: "load 5.1 over the 4.0 cap", gate: "headroom", started: 0 },
     pass_error: null, held: "load 5.1 over the 4.0 cap",
     limits: [
-      { key: "pace", label: "pace", now: "3", cap: "5", room: "2", binding: false, note: "under" },
-      { key: "load", label: "load", now: "5.1", cap: "4.0", room: "-1.1", binding: true, note: "" },
-      { key: "share:personal/demo", label: "share personal/demo", now: "2", cap: "3", room: "1", binding: false, note: "33% of starts" },
+      { key: "pace", label: "pace", now: "3", cap: "5", room: "2", binding: false, note: shown("under") },
+      { key: "load", label: "load", now: "5.1", cap: "4.0", room: "-1.1", binding: true, note: shown("") },
+      { key: "share:personal/demo", label: "share personal/demo", now: "2", cap: "3", room: "1", binding: false, note: shown("33% of starts") },
     ], limits_error: null,
     counts: { ready: 4, held: 2, asks: 1 }, counts_error: null,
     waiting: [{ project: "personal/held", dispatch: "off", open: 7 }, { project: "personal/later", dispatch: "backfill", open: 2 }],
