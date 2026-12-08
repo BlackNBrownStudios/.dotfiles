@@ -164,8 +164,9 @@ stack_held() {
 # queued/ (--if review) as a oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
 # the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one agent row tagged
-# #red #escalate (file_row agent: fix-red's root-cause pass, not a third try of the same brief; no
-# human-sheet row and no page since ar-4765, and fleet-triage triage queues one final item if that does not
+# #red #escalate (file_row escalate: fix-red's root-cause pass, not a third try of the same brief; no
+# human-sheet row and no page since ar-4765, unless the agent board's valve refuses the row (ar-8163),
+# and fleet-triage triage queues one final item if that does not
 # hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that row (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
@@ -240,7 +241,7 @@ own_parked_pr() {
   agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local title="fix(ci): PR $pr is $color at ${head:0:12} after $tries fix-ci tries; fix it"
   [ "$owner" = fix ] || title="chore(review): PR $pr is $color at ${head:0:12} after $tries land tries; land it"
-  where=$(file_row agent "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
+  where=$(file_row escalate "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
   agent-queue set "$slug" "note=PR $pr $color at ${head:0:12} after $tries $verb tries; $where" >/dev/null
   case "$where" in "not filed"*) agent-queue set "$slug" "fix_human=$human" >/dev/null ;; esac
   logline "queue item $slug: PR $pr $color at ${head:0:12} after $tries $verb tries, $where"

@@ -75,12 +75,25 @@ harness_ready_why() {
 
 # cmd_harness_ready <harness>... -- one line each: the name when this machine runs it (harness_ready_why),
 # else "<name>: <why>". probe_hosts runs it on each worker that lists fleet_harnesses; an older
-# fleet-dispatch there prints nothing on stdout, so none of them reads ready.
+# fleet-dispatch there prints nothing on stdout, so none of them reads ready. The harnesses are checked at once
+# and said in the order given: in turn, six took 10.9 s of a kick's first probe (agy's ready probe about 4 s, ar-8066).
 cmd_harness_ready() {
-  local h why
+  local h i=0 d
+  local -a pids=()
+  # No temp dir: one at a time, as before, never an empty answer that reads as no harness ready.
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-harness-ready.XXXXXX") || { for h; do harness_ready_line "$h"; done; return 0; }
   for h; do
-    if why=$(harness_ready_why "$h"); then echo "$h"; else echo "$h: $why"; fi
+    harness_ready_line "$h" >"$d/$i" &
+    pids[i]=$! i=$((i + 1))
   done
+  for i in "${!pids[@]}"; do wait "${pids[i]}"; cat "$d/$i" 2>/dev/null; done
+  rm -rf "$d"
+}
+
+# harness_ready_line <harness> -- cmd_harness_ready's line for it.
+harness_ready_line() {
+  local why
+  if why=$(harness_ready_why "$1"); then echo "$1"; else echo "$1: $why"; fi
 }
 
 # cmd_kit -- one line, space-separated: each launcher this machine runs a fleet session on (claude when
@@ -197,10 +210,12 @@ cpuset_count() {
   awk -v s="$1" 'BEGIN { n = split(s, r, ","); for (i = 1; i <= n; i++) c += split(r[i], e, "-") == 2 ? e[2] - e[1] + 1 : 1; print c }'
 }
 
-# probe_hosts <live_runs> [worker] -- one ssh to each placed worker; with <worker>, only that one, placed or not
-# (hand_host_why: a hand start asks the one worker it names).
+# probe_hosts <live_runs> [worker] -- one ssh to each placed worker, all at once; with <worker>, only that one, placed or
+# not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
+# worker's in a row (13 s with two workers, 2026-12-07, ar-8066).
 probe_hosts() {
-  local name place max listed bad repos out h ready why answers mode
+  local name place max listed bad repos out h ready why answers mode d i=0
+  local -a p_name=() p_mode=() p_listed=() p_bad=() p_pid=()
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
   # a worker (kit, harness-ready), and re-read only its load, memory and repos (mode kept): a kick runs up to
   # KICK_ROUNDS probes within a minute or two (ar-7539). A worker no full probe reached gets one again.
@@ -209,13 +224,25 @@ probe_hosts() {
   fleet_hosts >/dev/null
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") || d=''
   while IFS='|' read -r name place max listed bad repos; do
     [ -z "${2:-}" ] || [ "$name" = "$2" ] || continue
     [ "$place" = true ] || [ -n "${2:-}" ] || continue
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     mode=_; [ -z "${HOST_KIT[$name]+x}" ] || mode=kept listed=''
-    # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
-    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'st=$(bash -c ". $HOME/.local/lib/agent-store.sh && store_root" 2>/dev/null); cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -n "$st" && test -f "$st/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -n "$st" && test -e "$st/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; [ "$0" = kept ] || fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' "$mode" $listed 2>/dev/null); then
+    p_name[i]=$name p_mode[i]=$mode p_listed[i]=$listed p_bad[i]=$bad
+    # No temp dir: no probe can be kept, so every worker reads unreachable, as an ssh that failed.
+    if [ -n "$d" ]; then
+      # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
+      { fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'st=$(bash -c ". $HOME/.local/lib/agent-store.sh && store_root" 2>/dev/null); cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -n "$st" && test -f "$st/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -n "$st" && test -e "$st/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; [ "$0" = kept ] || fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' "$mode" $listed 2>/dev/null >"$d/$i"; } &
+      p_pid[i]=$!
+    fi
+    i=$((i + 1))
+  # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
+  done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  for i in "${!p_name[@]}"; do
+    name=${p_name[i]} mode=${p_mode[i]} listed=${p_listed[i]} bad=${p_bad[i]}
+    if [ -n "${p_pid[i]:-}" ] && wait "${p_pid[i]}" && out=$(cat "$d/$i"); then
       HOST_PROBE[$name]=$(sed '/^kit$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_MISSING[$name]=$(sed '1,/^missing$/d; /^harnesses$/,$d' <<<"$out")
       [ "$mode" = _ ] || continue
@@ -232,8 +259,8 @@ probe_hosts() {
     else
       HOST_PROBE[$name]=unreachable
     fi
-  # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
-  done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  done
+  [ -z "$d" ] || rm -rf "$d"
 }
 
 # host_runs <name> <harness> -- the harness's launcher is in that worker's kit (probe_hosts), and
