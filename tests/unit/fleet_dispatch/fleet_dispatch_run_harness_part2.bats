@@ -191,6 +191,23 @@ load 'fleet_dispatch_run_harness'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
 }
 
+# ar-8162 review: two parallel hand starts both read the worker's count before either recorded its session.
+@test "a hand start --host waits on the worker's start lock and refuses when another hand start holds it (ar-8162)" {
+  game_ready
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  worker '2.0 16 1 50'
+  mkdir -p "$FLEET_DISPATCH_DIR/.start"
+  exec 9>"$FLEET_DISPATCH_DIR/.start/host-razer-laptop.lock"
+  flock -n 9
+  DISPATCH_START_WAIT=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
+  exec 9>&-
+  assert_failure
+  assert_output --partial 'start: another hand start on razer-laptop held its lock for 1s; fix-menu stays queued'
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
+}
+
 # ar-2891: on 2026-11-24 razer-laptop sat at 1 live item while 92 heavy or plan items could only run here.
 @test "a heavy item goes to a worker that clones its repo and holds 2 of its units; with 1 free the worker refuses it" {
   project game beta "$SANDBOX/repos/game"
