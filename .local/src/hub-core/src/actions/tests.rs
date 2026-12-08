@@ -41,12 +41,11 @@ const SHEPHERD: &str = "## 2026-10-24 (pass 4)
 - 16:28 UTC 11-04: skipped: escalate NEEDS: hub/dotfiles:11 waiting\tshepherd\t1793809608\tescalate NEEDS: hub/dotfiles:11 waiting: no longer waiting
 ";
 
-const DISPATCH: &str =
-    "- 2026-11-04 08:28 started bnb-agent-1 on lab (run) for bnb: queue item premium-8
-- 2026-11-04 08:31 reaped dotfiles: queue item x running -> waiting
-- 2026-11-04 08:32 refused dotfiles: no room
-not a line
-";
+const DISPATCH: &str = r#"{"ts":"2026-11-04T08:28:00-08:00","action":"started","from":"bnb","to":"lab:bnb-agent-1","text":"Premium tier","by":"fleet-dispatch","stage":"dispatch","item":"premium-8","why":"origin=run sonnet on claude"}
+{"ts":"2026-11-04T08:31:00-08:00","action":"reaped","from":"-","text":"session dotfiles-agent-3 gone","by":"fleet-dispatch","stage":"dispatch","item":"x","why":"item was running"}
+{"ts":"2026-11-04T08:32:00-08:00","action":"skipped","from":"dotfiles","text":"a row","by":"fleet-dispatch","stage":"dispatch","id":"ar-1","why":"gate=load"}
+{"ts":"2026-11-04T08:33:00-08:00","action":"item-moved","from":"dotfiles","text":"x","by":"fleet-dispatch","stage":"queue","item":"x","why":"running -> waiting"}
+"#;
 
 const NOTIFY: &str = "2026-11-04T08:18:29-08:00\turgent\tSentinel: fleet-liveness\t[fleet-liveness] TRIPPED - exit 1
 2026-11-04T08:31:58-08:00\thigh\tSentinel: systemd-user-failed\t[systemd-user-failed] RECOVERED - exit 0
@@ -130,25 +129,26 @@ fn a_shepherd_entry_after_new_year_takes_the_next_year() {
 }
 
 #[test]
-fn dispatch_times_are_local_and_the_verb_is_the_first_word() {
-    let a = parse_dispatch(DISPATCH, &pst()).0;
-    assert_eq!(verbs(&a), ["start", "reap", "refused"]);
+fn dispatch_steps_come_from_the_record_as_the_dispatch_actor_and_queue_writes_are_left_out() {
+    let a = parse_ingest(DISPATCH);
+    assert_eq!(verbs(&a), ["start", "reap", "skipped"]);
+    assert!(a
+        .iter()
+        .all(|a| a.actor == "dispatch" && a.source == "ingest"));
     assert_eq!(a[0].at, utc("2026-11-04T16:28:00Z"), "08:28 at UTC-8");
-    assert!(a[0].text.starts_with("started bnb-agent-1"));
-    let east = parse_dispatch(DISPATCH, &FixedOffset::east_opt(3600).unwrap()).0;
-    assert_eq!(east[0].at, utc("2026-11-04T07:28:00Z"));
+    assert_eq!(
+        a[0].text,
+        "bnb: premium-8: Premium tier on lab:bnb-agent-1 (origin=run sonnet on claude)"
+    );
+    assert_eq!(
+        a[1].text, "x: session dotfiles-agent-3 gone (item was running)",
+        "a missing project (\"-\") is no prefix"
+    );
+    assert_eq!(a[2].text, "dotfiles: ar-1: a row (gate=load)");
 }
 
 #[test]
-fn a_labelled_dispatch_line_names_its_verb_once_and_a_bulleted_note_drops_its_bullet() {
-    let a = parse_dispatch(
-        "- 2026-11-04 08:28 reap: queue item x done (merged)\n- 2026-11-04 08:29 adopt-prs: none\n- 2026-11-04 08:30 : odd\n",
-        &pst(),
-    )
-    .0;
-    assert_eq!(verbs(&a), ["reap", "adopt-prs", ":"]);
-    assert_eq!(a[0].text, "queue item x done (merged)");
-    assert_eq!(a[2].text, ": odd", "a bare colon is not a label");
+fn a_bulleted_shepherd_note_drops_its_bullet() {
     let n = parse_shepherd(
         "## 2026-12-06 10:00 UTC pass\n- 10:01 UTC 12-06: - churn: 52 sessions closed\n",
     )
@@ -455,7 +455,6 @@ fn dir(name: &str) -> PathBuf {
 fn paths(d: &std::path::Path) -> Paths {
     Paths {
         shepherd_log: d.join("shepherd.md"),
-        dispatch_log: d.join("dispatch.md"),
         notify_log: d.join("notify"),
         runs: d.join("runs.jsonl"),
         ingest: d.join("ingest.jsonl"),
@@ -494,7 +493,7 @@ not json"#;
     let d = dir("ingest");
     let p = paths(&d);
     std::fs::write(&p.ingest, rec).unwrap();
-    let g = gather_in(&p, a[2].at, &[], &pst());
+    let g = gather(&p, a[2].at, &[]);
     assert_eq!(verbs(&g.actions), ["sweep", "added", "left"]);
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -504,9 +503,9 @@ fn a_missing_ledger_is_empty_and_an_unreadable_one_is_an_error() {
     let d = dir("missing");
     let p = paths(&d);
     std::fs::write(&p.shepherd_log, "").unwrap();
-    assert_eq!(gather_in(&p, 0, &[], &pst()), Gathered::default());
+    assert_eq!(gather(&p, 0, &[]), Gathered::default());
     std::fs::create_dir(&p.notify_log).unwrap(); // a dir cannot be read as a file
-    let g = gather_in(&p, 0, &[], &pst());
+    let g = gather(&p, 0, &[]);
     assert!(g.actions.is_empty());
     assert_eq!(g.errors.len(), 1, "{:?}", g.errors);
     assert!(g.errors[0].contains("notify"));
@@ -572,12 +571,12 @@ fn gather_merges_every_ledger_newest_first_from_the_cutoff() {
     let d = dir("all");
     let p = paths(&d);
     std::fs::write(&p.shepherd_log, SHEPHERD).unwrap();
-    std::fs::write(&p.dispatch_log, DISPATCH).unwrap();
+    std::fs::write(&p.ingest, DISPATCH).unwrap();
     std::fs::write(&p.notify_log, NOTIFY).unwrap();
     std::fs::write(&p.runs, RUNS).unwrap();
     std::fs::write(&p.audit, AUDIT).unwrap();
     let items = [item("a", None, "2026-11-04T16:30:00Z", None)];
-    let g = gather_in(&p, 0, &items, &pst());
+    let g = gather(&p, 0, &items);
     assert!(
         g.actions.windows(2).all(|w| w[0].at >= w[1].at),
         "newest first"
@@ -599,14 +598,14 @@ fn gather_merges_every_ledger_newest_first_from_the_cutoff() {
     let same: Vec<&str> = g
         .actions
         .iter()
-        .filter(|a| a.source == "dispatch-log" || a.source == "shepherd-log")
+        .filter(|a| a.source == "ingest" || a.source == "shepherd-log")
         .filter(|a| a.at == utc("2026-11-04T16:28:00Z"))
         .map(|a| a.verb.as_str())
         .collect();
     assert_eq!(same, ["start", "skip"], "ties keep the later ledger first");
 
     let since = utc("2026-11-04T16:28:00Z");
-    let late = gather_in(&p, since, &items, &pst());
+    let late = gather(&p, since, &items);
     assert!(late.actions.iter().all(|a| a.at >= since));
     assert_eq!(
         verbs(&late.actions),
@@ -616,8 +615,8 @@ fn gather_merges_every_ledger_newest_first_from_the_cutoff() {
             "queue.bumped",
             "hold.placed",
             "page",
+            "skipped",
             "page",
-            "refused",
             "recovered",
             "reap",
             "queue",
@@ -641,13 +640,6 @@ fn each_parser_keeps_the_lines_it_cannot_read_as_rejects() {
     assert!(
         parse_shepherd("- 00:01 UTC 01-01: nudged a\n").1.is_empty(),
         "no heading, no date"
-    );
-
-    let (_, r) = parse_dispatch(DISPATCH, &pst());
-    assert_eq!(r.len(), 1);
-    assert_eq!(
-        (r[0].text.as_str(), r[0].at),
-        ("not a line", utc("2026-11-04T16:32:00Z"))
     );
 
     let (_, r) = parse_notify(NOTIFY);
@@ -674,7 +666,6 @@ fn clean_ledgers_give_no_rejects() {
             .join("\n")
     };
     assert!(parse_shepherd(&clean(SHEPHERD)).1.is_empty());
-    assert!(parse_dispatch(&clean(DISPATCH), &pst()).1.is_empty());
     assert!(parse_notify(&clean(NOTIFY)).1.is_empty());
 }
 
@@ -683,12 +674,16 @@ fn the_window_keeps_every_action_and_gather_caps_them() {
     let d = dir("window");
     let p = paths(&d);
     let lines: String = (0..MAX_ACTIONS + 5)
-        .map(|i| format!("- 2026-11-04 08:{:02} started s{i}\n", i % 60))
+        .map(|i| {
+            format!(
+                r#"{{"ts":"2026-11-04T08:{:02}:00-08:00","action":"started","from":"bnb","text":"s{i}","stage":"dispatch"}}"#,
+                i % 60
+            ) + "\n"
+        })
         .collect();
-    std::fs::write(&p.dispatch_log, format!("{lines}junk\n")).unwrap();
-    let w = window_in(&p, 0, &[], &pst());
+    std::fs::write(&p.ingest, lines).unwrap();
+    let w = window(&p, 0, &[]);
     assert_eq!(w.actions.len(), MAX_ACTIONS + 5);
-    assert_eq!(w.rejects.len(), 1);
-    assert_eq!(gather_in(&p, 0, &[], &pst()).actions.len(), MAX_ACTIONS);
+    assert_eq!(gather(&p, 0, &[]).actions.len(), MAX_ACTIONS);
     std::fs::remove_dir_all(&d).unwrap();
 }

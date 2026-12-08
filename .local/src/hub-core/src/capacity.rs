@@ -42,6 +42,10 @@ pub struct Capacity {
     pub unlinked: usize,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
+    /// The last pass's `headroom.json` as read, for the dispatch block (`dispatch_now`): one read
+    /// serves the header and the block. Not part of the header's JSON.
+    #[serde(skip)]
+    pub headroom: Option<Value>,
 }
 
 /// The sources as they were read; a source that failed is `None`, and says so in `errors`.
@@ -72,7 +76,13 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
         .filter(|s| !is_machine(s) && s["by"].as_str() == Some("dispatch"))
         .count();
     let hand = live.len() - other - run;
-    let units = h.and_then(|h| Some((h["live_runs"].as_i64()?, h["max_live"].as_i64()?)));
+    // The machine's own run units stop at its holder cap (`units_max`) when one is set; an older pass wrote only `max_live`.
+    let units = h.and_then(|h| {
+        Some((
+            h["live_runs"].as_i64()?,
+            h["units_max"].as_i64().or_else(|| h["max_live"].as_i64())?,
+        ))
+    });
     let units = units.map_or("run units unknown".to_string(), |(u, m)| {
         let per = h.and_then(|h| h["per_pass"].as_i64()).unwrap_or(0);
         format!("{u}/{m} run units, {per} per pass")
@@ -152,6 +162,7 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
         live,
         unlinked,
         errors: src.errors,
+        headroom: src.headroom,
     }
 }
 
@@ -275,6 +286,19 @@ mod tests {
             "4 live: 2 hand, 1 dispatched (2/40 run units, 3 per pass), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
+        // A holder cap under the pace target is the size the header names.
+        let c = build(
+            &sessions(),
+            Sources {
+                headroom: Some(json!({"live_runs":2,"max_live":40,"units_max":6,"per_pass":3})),
+                timers: Some(on()),
+                ..Sources::default()
+            },
+        );
+        assert_eq!(
+            c.parts[0].text,
+            "4 live: 2 hand, 1 dispatched (2/6 run units, 3 per pass), 1 other"
+        );
     }
 
     #[test]

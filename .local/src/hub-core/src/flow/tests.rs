@@ -5,6 +5,8 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod promote;
+
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
@@ -338,7 +340,7 @@ fn a_state_and_an_arrow_say_their_question_from_the_registry() {
     let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
     assert_eq!(
         node_at(&r, "inbox").question.as_deref(),
-        Some("Where does a new line wait until triage files, drops or merges it?")
+        Some("Where does a new line wait until intake routes it?")
     );
     assert_eq!(
         link_at(&r, "dispatch").question.as_deref(),
@@ -634,14 +636,15 @@ fn each_link_switch_says_what_a_click_does() {
         let l = link_at(&r, k);
         (l.state, l.switch, l.hold.as_str())
     };
-    assert_eq!(at("intake"), (LinkState::On, Toggle::Hold, "intake"));
+    // Intake names no hold, so it has no switch to click.
+    assert_eq!(at("intake"), (LinkState::On, Toggle::None, ""));
     assert_eq!(at("promote"), (LinkState::Held, Toggle::Release, "promote"));
     // A session's claim: only its holder lifts it.
     assert_eq!(at("land"), (LinkState::Held, Toggle::Locked, "land"));
-    // A gate pause has no switch: a hold would change nothing it shows.
+    // A gate pause keeps the hold switch: the human stops the stage whatever its gate reads.
     assert_eq!(
         at("dispatch"),
-        (LinkState::Paused, Toggle::None, "dispatch")
+        (LinkState::Paused, Toggle::Hold, "dispatch")
     );
     let json = serde_json::to_value(link_at(&r, "promote")).unwrap();
     assert_eq!(
@@ -697,7 +700,10 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert!(r
         .links
         .iter()
+        .filter(|l| !l.hold.is_empty())
         .all(|l| l.state == LinkState::Held && l.stop.is_some()));
+    // A stage with no hold has no switch to read, so unread holds do not stop it.
+    assert_eq!(link_at(&r, "intake").state, LinkState::On);
     let none = Stages::of(Err("gone".into()), &Holds::default());
     let r = build(None, None, &none);
     assert!(r.nodes.is_empty() && r.links.is_empty());
@@ -875,7 +881,11 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let r = build(Some(&queue()), Some(p), &stages());
     let n = link_at(&r, "promote");
     assert_eq!(n.count, Some(12));
-    assert!(n.facts.is_empty());
+    // A stage with no promote block says its counts were not read, never a blank box.
+    assert_eq!(
+        lines(&n.facts),
+        ["Promote counts: not read (fleet-bench promote_24h)"]
+    );
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
@@ -884,13 +894,21 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
             value: "56 (checks: gate 31, queue doc 25)".into()
         }]
     );
-    // NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
-    // nothing about a cap: promote has no measure line now.
+}
+
+/// NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
+/// nothing about a cap: promote has no measure line now.
+#[test]
+fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
     let mut p = pipe(0.5);
     let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
     let r = build(Some(&queue()), Some(p), &stages());
-    assert!(link_at(&r, "promote").facts.is_empty());
+    let facts = lines(&link_at(&r, "promote").facts);
+    assert!(
+        !facts.iter().any(|f| f.to_lowercase().contains("cap")),
+        "{facts:?}"
+    );
     assert_eq!(
         link_at(&r, "intake").count,
         None,
@@ -1403,4 +1421,79 @@ fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
             "{facts:?}"
         );
     }
+}
+
+/// The rail's count of each state is the row count of the list that state opens: the task list
+/// under the stage's preset (`tasks::preset`), with the waiting part said under running.
+/// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
+fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
+    use crate::tasks::{self, Feed, Row, Sources};
+    let row = |id: &str, lane: &str, state: &str| Row {
+        project: Some("dotfiles".into()),
+        lane: lane.into(),
+        state: state.into(),
+        id: Some(id.into()),
+        closed: (state == "done").then(|| today.to_string()),
+        ..Row::default()
+    };
+    let feed = Feed {
+        today: today.into(),
+        rows: vec![
+            row("ar-1", "agent", "open"),
+            row("ar-2", "agent", "open"),
+            row("ar-3", "human", "open"),
+        ],
+        done: vec![row("ar-4", "agent", "done")],
+        ..Feed::default()
+    };
+    let item = |slug: &str, state| Item {
+        slug: slug.into(),
+        state,
+        project: "dotfiles".into(),
+        ..Item::default()
+    };
+    let items = [
+        item("q", State::Queued),
+        item("r", State::Running),
+        item("w", State::Waiting),
+        item("v", State::Review),
+    ];
+    let rows = tasks::all(&Sources {
+        feed: &feed,
+        items: &items,
+        inbox: &[],
+        candidates: &[],
+        done_since: 0,
+    });
+    (rows, items.to_vec())
+}
+
+#[test]
+fn a_rail_count_is_its_stage_lists_total() {
+    use crate::table::View;
+    use crate::tasks::{self, Row};
+    let today = "2026-12-07";
+    let (rows, items) = listed_tasks(today);
+    let counts = tasks::stage_counts(&rows, today);
+    let q = Queue {
+        items,
+        ..Queue::default()
+    };
+    let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
+    let listed = |s: &str| {
+        let p = tasks::preset(s, today).unwrap();
+        View::new::<Row>(&p, "", "", "").apply(&rows).len()
+    };
+    assert!(!rail.nodes.is_empty());
+    for n in &rail.nodes {
+        assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
+    }
+    let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
+    let waiting = format!("{} waiting", listed("waiting"));
+    assert!(
+        running.subs.iter().any(|s| s.text == waiting),
+        "{:?}",
+        running.subs
+    );
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
 }

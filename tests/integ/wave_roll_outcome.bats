@@ -167,16 +167,22 @@ shipped_at() { # $1=tag the app shipped; the sheet's open version is the same, s
 
 # -- the cadence cut of a project no tag ships --
 
-due() { # $1=due $2=backlog $3=bump: the project's `release` facts in `projects --stats --json`
+due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `projects --stats --json`
   git -C "$REPO" remote get-url origin >/dev/null 2>&1 || git -C "$REPO" remote add origin "$SANDBOX/origin.git"
-  printf '[{"profile":"personal","name":"demoapp","release":{"cadence_days":7,"last_cut":"2026-11-01","due_on":"2026-11-08","due":%s,"backlog":%s,"bump":"%s"}}]\n' \
-    "$1" "$2" "$3" > "$NOTES_FIXTURE/stats.json"
+  printf '[{"profile":"personal","name":"demoapp","release":{"cadence_days":7,"last_cut":"2026-11-01","due_on":"2026-11-08","due":%s,"backlog":%s,"bump":"%s","cut":"%s"}}]\n' \
+    "$1" "$2" "$3" "${4:-v1.0.0}" > "$NOTES_FIXTURE/stats.json"
 }
 
-@test "a sheet project past its cadence with closed rows is cut at the derived bump" {
-  due true false minor
+@test "a sheet project past its cadence with closed rows is cut at the number its own epics derive" {
+  # A feature closed in v1.0.0 numbers it v1.1.0, and the version after it opens as the patch.
+  due true false minor v1.1.0
   run "$WAVE_ROLL" --dry-run demoapp
-  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.0 (cadence 7d, minor'
+  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.1 (cadence 7d, minor, cut as v1.1.0'
+  # NEGATIVE CONTROL: a patch cut as its own number names no renumber.
+  due true false patch
+  run "$WAVE_ROLL" --dry-run demoapp
+  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.0.1 (cadence 7d, patch, carry'
+  due true false minor v1.1.0
   WAVE_ROLL_BIN="$REPO_ROOT/.local/bin/notes-roll" run "$WAVE_ROLL" demoapp
   assert_success
   # notes-roll with no level leaves the bump to notes, and carries the open rows
@@ -209,12 +215,55 @@ due() { # $1=due $2=backlog $3=bump: the project's `release` facts in `projects 
   refute_output --partial 'would roll'
   due true true patch
   run "$WAVE_ROLL" --dry-run demoapp
-  assert_output --partial 'backlog personal/demoapp: v1.0.0 due since 2026-11-08'
+  assert_output --partial 'backlog personal/demoapp: v1.0.0 due since 2026-11-08 with closed rows: would backfill it by week'
   refute_output --partial 'would roll'
   # NEGATIVE CONTROL: the same project due and current is cut.
   due true false patch
   run "$WAVE_ROLL" --dry-run demoapp
   assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.0.1 (cadence 7d, patch'
+}
+
+# 2026-12-07 finance, audio, gungan and marketing sat at v0.0.1 with closed rows: never cut, so
+# no due day, and the pass skipped them while nothing ran the backfill they waited for (ar-7928).
+@test "a backlog is backfilled by week on a real pass, never cut, and logged" {
+  git -C "$REPO" remote add origin "$SANDBOX/origin.git"
+  printf '[{"profile":"personal","name":"demoapp","release":{"cadence_days":7,"last_cut":null,"due_on":null,"due":true,"backlog":true,"bump":"minor"}}]\n' > "$NOTES_FIXTURE/stats.json"
+  run "$WAVE_ROLL" --dry-run demoapp
+  assert_output --partial "backlog personal/demoapp: v1.0.0 never cut with closed rows: would backfill it by week (--repo $REPO)"
+  assert_not_called 'projects --backfill'
+  printf 'demoapp: 9 rows -> 3 versions\ndemoapp backfilled 3 versions, v1.0.0 -> v1.0.3 (9 rows)\n' > "$NOTES_FIXTURE/backfill.out"
+  run "$WAVE_ROLL" demoapp
+  assert_success
+  assert_called "notes --profile personal projects --backfill demoapp --weekly --repo $REPO"
+  refute_output --partial 'would roll'
+  run cat "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  assert_output --partial 'demoapp backfilled 3 versions, v1.0.0 -> v1.0.3 (9 rows) (never cut)'
+  assert_output --partial 'pass done: 0 rolled, 1 backfilled'
+  run cat "$OUTCOME"
+  assert_output WORKED
+}
+
+@test "a backfill with nothing before this week logs nothing; a failed one is loud" {
+  git -C "$REPO" remote add origin "$SANDBOX/origin.git"
+  due true true patch
+  printf 'demoapp: nothing before this week to backfill\n' > "$NOTES_FIXTURE/backfill.out"
+  run "$WAVE_ROLL" demoapp
+  assert_success
+  run cat "$OUTCOME"
+  assert_output NOOP
+  refute grep -q 'demoapp backfilled' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  grep -q 'pass done: 0 rolled, 0 backfilled' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  # NEGATIVE CONTROL: the same backfill refused is a failed pass.
+  touch "$NOTES_FIXTURE/backfill.fail"
+  run "$WAVE_ROLL" demoapp
+  assert_failure
+  grep -q 'FAILED to backfill demoapp v1.0.0 (due since 2026-11-08): .*rows do not add up' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  run cat "$OUTCOME"
+  assert_output STALLED
+  # The same refusal next pass fails again but pages once.
+  run "$WAVE_ROLL" demoapp
+  assert_failure
+  [ "$(grep -c 'backfill failed: demoapp' "$NOTES_FIXTURE/calls.log")" = 1 ]
 }
 
 @test "a game with no tag of its own is cut by the sheet cadence, like an app" {

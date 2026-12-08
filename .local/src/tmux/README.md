@@ -271,6 +271,14 @@ Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch
 | `fleet-dispatch restore` says `no lost server on record` | the server held no conversation at its last record, or a restore already finished (`<server>.restored.json` in `~/.agent/dispatch/panes/`) | one conversation: `fleet-dispatch start --resume`, with its id from `sessions list` |
 | A restored window sits on a mode other than the one it died in | the mode comes from the transcript's last `permissionMode`, so a change with no turn after it is not seen | shift-tab in the window |
 
+#### The ssh agent in a world's panes
+
+On a host with the systemd agent (`.config/environment.d/ssh-agent.conf`), `.tmux.conf` pins `SSH_AUTH_SOCK` to `$XDG_RUNTIME_DIR/ssh-agent.socket` and takes the agent variables out of `update-environment`, so a client that makes or attaches a session cannot change which agent its panes see. A forwarded agent from an ssh login does not reach a pane there; the host's agent does. To use another agent in one session, `tmux set-environment -t <session> SSH_AUTH_SOCK <socket>`: a reload clears only the `-SSH_AUTH_SOCK` marker, never a value. `tests/ui/ssh_agent_env.bats` checks it.
+
+| symptom | cause | fix |
+|---|---|---|
+| An agent session's `ssh -o BatchMode=yes mac-mini true` (or a `git@github.com` fetch) fails with `Permission denied (publickey)` after `Server accepts key`, and `echo $SSH_AUTH_SOCK` is empty | the session's tmux env holds `-SSH_AUTH_SOCK` (`tmux show-environment -t <session> SSH_AUTH_SOCK`), left by an ssh login with no forwarded agent under a config older than the pin, so panes start with no agent and the passphrase key cannot sign (ar-7992) | `tmx reload` clears the marker on every world; a pane started before that keeps its env, so restart its program or open a new window |
+
 ## Projects and worktrees (`Prefix+f`)
 
 `sessionizer.sh` builds its rows from three sources, in this order, deduped:
@@ -422,7 +430,7 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 |---|---|---|---|
 | 1 | resolve the repo, take `~/.local/state/wt/new-<repo>.lock` | background | instant |
 | 2 | `wt: finding a free <repo> slot...` | status line | instant |
-| 3 | `wt_next_slot`: walk agent-1, 2, ... and take the first idle one | background | 0.7s (was 4.5 to 9s, #463) |
+| 3 | `wt_next_slot`: walk agent-1, 2, ... and take the first idle one; claim it (`slot-<name>.claim`, held to exit) and let the repo lock go, so the next `wt new` of the repo picks while this one fetches | background | 0.7s (was 4.5 to 9s, #463) |
 | 4 | `wt: recycle\|fresh <name>, opening it`, create the session, switch to it | status line, then the new session | instant |
 | 5 | `git fetch origin` on the main checkout | the new session's first pane | 2.8s, network |
 | 6 | `git switch -c agent-N-<stamp> origin/<trunk>` in the worktree | pane | 0.2s |

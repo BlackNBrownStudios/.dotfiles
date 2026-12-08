@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-web-shot: which tabs --every-tab shoots, read from an app.js, and which Firefox it starts.
+# agent-web-shot: which tabs --every-tab shoots, read from an app.js, which Firefox it starts, and --login's key and sign-out.
 # tab_list and firefox_bin are pure, so no Firefox and no server: the app.js below is the shape assets.rs writes.
 
 setup() {
@@ -128,5 +128,92 @@ PY
 cookie __Host-agent_web s1d True
 nav about:blank
 nav https://site.example/#releases/apps
-12 False"
+12 None"
+}
+
+@test "agent-web-shot --budget names each page that missed it with its ms, so a deploy check says which tab and how long" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+for ms, drew in ((1834, None), (1000, None), (None, None), (120, "home")):
+    print(shot.over_budget("agents.example #infra", ms, drew, 1000))
+PY
+  assert_success
+  assert_output "agents.example #infra 1834 ms
+None
+agents.example #infra not drawn
+agents.example #infra drew #home (120 ms)"
+}
+
+# --login's key on the agent-web host, run here with HOME a scratch dir: no ssh, no server.
+keys() {
+  HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config" python3 -I - "$BIN" "$@" <<'PY'
+import importlib.machinery, importlib.util, subprocess, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+def run(script, stdin=""):
+    r = subprocess.run(["sh", "-c", script], input=stdin, capture_output=True, text=True)
+    if r.returncode: sys.exit(r.stderr.strip())
+    return r.stdout
+shot.key_session = lambda b, key, name: (print("signin", b, name), f"c-{b}")[1]
+shot.post = lambda url, origin, form=None, cookie=None: print("post", url, origin, cookie)
+try:
+    with shot.signed_in(["https://a.example", "https://b.example"], "__Host-agent_web", run) as c:
+        print("cookies", *c.values())
+        if sys.argv[2:] == ["fail"]: raise RuntimeError("shot failed")
+except RuntimeError as e:
+    print("raised", e)
+PY
+}
+
+@test "agent-web-shot --login mints a key when none exists, signs each base out, and deletes only the key it minted" {
+  run keys
+  assert_success
+  assert_output "signin https://a.example __Host-agent_web
+signin https://b.example __Host-agent_web
+cookies c-https://a.example c-https://b.example
+post https://a.example/logout https://a.example c-https://a.example
+post https://b.example/logout https://b.example c-https://b.example"
+  [ ! -e "$BATS_TEST_TMPDIR/home/.config/agent-web/login.key" ]
+}
+
+@test "agent-web-shot --login uses an existing key and never rewrites or deletes it, and signs out when a shot fails" {
+  mkdir -p "$BATS_TEST_TMPDIR/home/.config/agent-web"
+  k=0123456789abcdef0123456789abcdef0123456789abcdef
+  printf '%s\n' "$k" >"$BATS_TEST_TMPDIR/home/.config/agent-web/login.key"
+  run keys fail
+  assert_success
+  assert_line "post https://b.example/logout https://b.example c-https://b.example"
+  assert_line "raised shot failed"
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/home/.config/agent-web/login.key")" "$k"
+}
+
+@test "agent-web-shot --login refuses a key under 32 characters rather than replacing it" {
+  mkdir -p "$BATS_TEST_TMPDIR/home/.config/agent-web"
+  echo short >"$BATS_TEST_TMPDIR/home/.config/agent-web/login.key"
+  run keys
+  assert_failure
+  assert_output --partial "under 32 characters"
+  refute_output --partial "signin"
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/home/.config/agent-web/login.key")" short
+}
+
+@test "agent-web-shot --login with no --base shoots every host of the site list agent-web keeps on its own host" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+def host(script, stdin=""):
+    assert "sites.json" in script, script
+    return '{"sites":[{"id":"kblab","host":"site.example"},{"id":"agents","host":"agents.site.example"}]}'
+print(*shot.site_bases(host))
+shot.site_bases(lambda script, stdin="": "not json")
+PY
+  assert_failure
+  assert_line --index 0 "https://site.example https://agents.site.example"
+  assert_output --partial "name each --base"
 }

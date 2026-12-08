@@ -32,6 +32,11 @@ def deny(reason):
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 
 
+def context(text):
+    """Print the PostToolUse additionalContext that carries text: a note to the model, never a block."""
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
+
+
 _STORE = {}
 _WARNED = []
 
@@ -140,16 +145,17 @@ def gate(name, reason):
     return reason if mode == "deny" else None
 
 
-def run(decide, name=None):
-    """A hook's entry point: deny when decide(payload) returns a reason. Fail-open, always exit 0.
-    With `name`, hook.<name>.MODE decides: off skips decide, report logs its reason and allows."""
+def run(decide, name=None, emit=deny):
+    """A hook's entry point: deny (or another `emit`, such as context) when decide(payload) returns a
+    reason. Fail-open, always exit 0. With `name`, hook.<name>.MODE decides: off skips decide, report
+    logs its reason and allows."""
     try:
         if not (name and hook_mode(name) == "off"):
             r = decide(json.load(sys.stdin))
             if r and name:
                 r = gate(name, r)
             if r:
-                deny(r)
+                emit(r)
     except Exception:
         pass
     sys.exit(0)

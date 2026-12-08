@@ -3,11 +3,16 @@
 use super::*;
 
 /// `notes projects --version-of <name>` - print the version currently OPEN: what the
-/// project is working towards. NOT the last
-/// version shipped.
-pub fn show_version(p: &Profile, name: &str) -> Result<()> {
+/// project is working towards. NOT the last version shipped. With `--cut`, the number a
+/// release with no level cuts it as ([`cut_version`]).
+pub fn show_version(p: &Profile, name: &str, cut: bool) -> Result<()> {
     let dir = project_dir(p, name)?;
     if let Some(v) = open_version(&dir) {
+        let v = if cut {
+            cut_version(&dir, &crate::epics::Index::of(&dir, Some(v)), v).0
+        } else {
+            v
+        };
         println!("{}", fmt_version(v));
     }
     Ok(())
@@ -270,7 +275,9 @@ pub(super) struct ProjectStats {
     pub(super) intake: &'static str,
     /// `off` while the head carries `#inbox/off` (inbox-triage leaves the project's inbox), else `on`.
     pub(super) inbox: &'static str,
-    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// while it carries `#dispatch/backfill` (dispatch takes its rows once no other board has one
+    /// that qualifies), else `on`.
     pub(super) dispatch: &'static str,
     /// The percent of `#dispatch/share/<percent>`, null with no cap.
     pub(super) share: Option<u32>,
@@ -329,8 +336,9 @@ pub(super) struct ProjectStats {
 }
 
 /// When a project's open version is due to be cut (`stages.md`, "Versions"): its stage's
-/// cadence after the last cut, and only with closed rows in it. Read by `agentctl-wave-roll`,
-/// which cuts it, and by `fleet-bench chain` (`release_overdue`), which flags one left uncut.
+/// cadence after the last cut, and only with closed rows in it; a project never cut is due, as a
+/// backlog, once it has any. Read by `agentctl-wave-roll`, which cuts it or backfills it, and by
+/// `fleet-bench chain` (`release_overdue`), which flags one left uncut.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct ReleaseDue {
     pub cadence_days: i64,
@@ -340,15 +348,18 @@ pub(crate) struct ReleaseDue {
     /// `last_cut` plus the cadence, or the open version's `Target:` day when that comes first
     /// ([`crate::window::due_on`]); `None` when never cut.
     pub due_on: Option<String>,
-    /// Past `due_on` with at least one closed row in the open version.
+    /// At least one closed row in the open version, and past `due_on` or never cut.
     pub due: bool,
-    /// Due and a whole cadence past the cadence's own day, not `due_on`: a promised early cut is
-    /// one window of work, not a backlog. The open version holds more than one window of
-    /// work, which a cadence cut would fold into one version. `agentctl-wave-roll` leaves it
-    /// to `projects --backfill`, which splits it by week, or a hand `notes-roll`.
+    /// Due and never cut, or a whole cadence past the cadence's own day, not `due_on` (a
+    /// promised early cut is one window of work, not a backlog). The open version holds more
+    /// than one window of work, which a cadence cut would fold into one version, so
+    /// `agentctl-wave-roll` runs `projects --backfill`, which splits it by week.
     pub backlog: bool,
-    /// The bump the cut takes, `minor` or `patch` ([`derived_bump`]).
+    /// Whether the cut is a `minor` or a `patch` ([`derived_bump`]).
     pub bump: &'static str,
+    /// The number the open version is cut as ([`cut_version`]): the minor above the last
+    /// frozen version when a feature closed in it, else the open version; `None` with none.
+    pub cut: Option<String>,
 }
 
 /// The day of `dir`'s last cut: the newest `rolled:` stamp across its `versions/` notes. Only
@@ -415,15 +426,21 @@ pub(super) fn release_due(
         .and_then(|c| crate::window::due_on(last, cadence_days, c, target))
         .filter(|_| by_cadence.is_some())
         .or(by_cadence);
-    let bump = match cur.map(|c| derived_bump(ix, c).0) {
-        Some(Bump::Minor) => "minor",
-        _ => "patch",
+    let cut = cur.map(|c| cut_version(dir, ix, c));
+    let bump = if cut.as_ref().is_some_and(|(_, feature)| feature.is_some()) {
+        "minor"
+    } else {
+        "patch"
     };
-    let due = closed > 0 && due_on.is_some_and(|d| d <= today);
+    // A project never cut has no due day, but its closed rows are a backlog: the backfill
+    // dates them by week and stamps the cut the cadence then runs from.
+    let never_cut = last.is_none();
+    let due = closed > 0 && (never_cut || due_on.is_some_and(|d| d <= today));
     // A short window (a day in playtest week) is not "a cadence behind" after two quiet days:
     // the backfill splits by week, so a backlog is more than a week of work.
     let span = cadence_days.max(BACKLOG_FLOOR_DAYS);
-    let backlog = due && by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today);
+    let backlog =
+        due && (never_cut || by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today));
     ReleaseDue {
         cadence_days,
         last_cut: last.map(|d| d.to_string()),
@@ -431,6 +448,7 @@ pub(super) fn release_due(
         due,
         backlog,
         bump,
+        cut: cut.map(|(v, _)| fmt_version(v)),
     }
 }
 

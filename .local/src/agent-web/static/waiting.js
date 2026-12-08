@@ -9,30 +9,34 @@
 // the answer in flight per card key (`ask:<id>`, `ses:<target>`), so a redraw mid-send keeps the
 // card locked and saying what it sent.
 // escaped: by session, the dialog (dialogId) a reply's Escape closed while its text has not gone yet.
-// parkedErr: why the last read of the parked asks failed, which the Parked fold says over what it kept.
-const askst = { open: {}, sending: {}, escaped: {}, parkedErr: null };
+const askst = { open: {}, sending: {}, escaped: {} };
 
 function drawAsks() {
   if (st.tab === "home") renderHome();
 }
-// Only the Parked fold reads asks here: the asks that wait on you are Home's Needs you rows, each
-// carrying its own record (`need.ask`), so no second read of them exists to disagree with it.
-const refreshAsks = coalesce(async () => {
-  const parked = api("/api/asks/parked").then((p) => { st.parked = p; askst.parkedErr = null; }, (e) => { askst.parkedErr = e.message; });
-  await refreshWaiting();
-  await parked;
-  drawAsks();
-});
-
 // The sidebar badge: the server's count of Needs you rows (/api/home/waiting, hub_core
-// Home::waiting), the same number Home lists and Queue and Log link. A read that failed says
-// NOT_READ, never 0, and nothing is drawn before the first answer.
-const refreshWaiting = coalesce(async () => {
-  try { st.waiting = await api("/api/home/waiting"); } catch (e) { st.waiting = null; }
-  renderBadge();
-  if (st.tab === "flow") qst.render();
-  if (st.tab === "infra") renderInfra();
+// Home::waiting), the same number Home lists and Queue and Log link. Read through query.js on every
+// page (the sidebar always shows), and kept, so a page opened again draws the last count at once;
+// a cache it is made from landing (QUERY_READY) reads it again. A read that failed with no count
+// held says NOT_READ, never 0, and nothing is drawn before the first answer.
+const WAITING = "/api/home/waiting";
+function takeWaiting(p) {
+  if (!p) return;
+  if (p.data !== undefined) st.waiting = p.data;
+  else if (p.err) st.waiting = null;
+}
+const waitQ = queryTab("waiting", {
+  shown: () => true,
+  reads: () => [WAITING],
+  got: takeWaiting,
+  draw() {
+    renderBadge();
+    if (st.tab === "flow") qst.render();
+    if (st.tab === "infra") renderInfra();
+  },
 });
+// Resolves when the read has landed.
+const refreshWaiting = () => waitQ.refresh();
 function renderBadge() {
   const w = st.waiting;
   const badge = (n) => w === undefined ? "" : w === null ? `<span class="kb-badge" title="${NOT_READ}">?</span>` : n ? `<span class="kb-badge">${n}</span>` : "";
@@ -40,6 +44,8 @@ function renderBadge() {
   // Sessions' tab shows its own share of that count (Waiting.sessions), not a count of /api/agents.
   $("wait-badge").innerHTML = badge(w?.sessions);
 }
+takeWaiting(queryPeek(WAITING));
+renderBadge();
 
 // The band a Needs you card opens with: its kind label (hub_core::home::NeedKind::label, sent on
 // the row and on a session's `need`), then where and how long, as quiet text. The card's kind
@@ -102,7 +108,7 @@ async function askTrace(e, draw) {
   askst.seen[k] = e.target.open;
   if (!e.target.open || was) return;
   const id = k.slice(6);
-  try { askst.trace[id] = traceHtml(await api(`/api/asks/${encodeURIComponent(id)}/trace`)); }
+  try { askst.trace[id] = traceHtml(await query(`/api/asks/${encodeURIComponent(id)}/trace`)); }
   catch (err) { askst.trace[id] = errPanel(err.message); }
   draw();
 }
@@ -171,13 +177,13 @@ async function answerSession(card, e) {
   const text = e.target.dataset.reply !== undefined ? card.querySelector("[data-free]").value : "";
   if (!key && !text.trim()) return;
   // A key answers the dialog on screen, so no Escape is owed to an earlier one.
-  if (key) { delete askst.escaped[t]; await post("/api/send", { t, key }); }
+  if (key) { delete askst.escaped[t]; await mutate({ route: "/api/send", params: { t, key }, throws: true }); }
   else {
     // An Escape that went out already closed this dialog; a second one would interrupt the turn.
     // Another dialog (or one with no id) is closed first again.
     const dlg = card.dataset.dlg;
-    if (card.dataset.kind !== "text" && !(dlg && askst.escaped[t] === dlg)) { await post("/api/send", { t, key: "Escape" }); askst.escaped[t] = dlg || true; }
-    try { await post("/api/send", { t, text }); }
+    if (card.dataset.kind !== "text" && !(dlg && askst.escaped[t] === dlg)) { await mutate({ route: "/api/send", params: { t, key: "Escape" }, throws: true }); askst.escaped[t] = dlg || true; }
+    try { await mutate({ route: "/api/send", params: { t, text }, throws: true }); }
     catch (x) { throw askst.escaped[t] ? new Error(`The dialog was closed, but the reply did not go: ${x.message}`) : x; }
     delete askst.escaped[t];
   }
@@ -236,11 +242,11 @@ async function answerCard(card, e) {
   if (!answer || !answer.trim()) return;
   const id = card.dataset.id;
   markSending(key, quoted(answer.trim()));
-  try { await post("/api/asks/answer", { id, answer }); }
+  try { await mutate({ route: "/api/asks/answer", params: { id, answer }, throws: true }); }
   catch (x) { markSending(key, "", x.message); return; }
-  // Answered: the server has closed it, so the badge and Home read again (Home's click handler refreshes the list).
+  // Answered: the server has closed it, so the badge reads again (Home's click handler refreshes the list).
   delete askst.sending[key];
-  refreshAsks();
+  refreshWaiting();
 }
 
 // Park an ask off Needs you, or put a parked one back; either way it moves between the lists.
@@ -249,26 +255,52 @@ async function parkAsk(id, unpark) {
   if (askst.sending[key]) return;
   markSending(key, unpark ? "unpark" : "park");
   askst.parkErr = "";
-  try { await post("/api/asks/park", { id, unpark }); }
+  // Done, the row leaves the Parked list now, on a copy (mutate into), never the answer drawn;
+  // Home's queryTab (home.js homeQ) hands the list that copy, and refreshHome below reads the rest.
+  const gone = (d) => {
+    if (!d?.rows?.some((a) => a.id === id)) return undefined;
+    d.rows = d.rows.filter((a) => a.id !== id); d.table.total--; d.table.shown--;
+    return d;
+  };
+  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, into: { [PARKED_API]: gone }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
-  st.parked = st.parked.filter((a) => a.id !== id);
   drawAsks();
-  refreshAsks();
+  refreshWaiting();
   if (typeof refreshHome === "function") refreshHome();
 }
 
-// Home's Parked fold: the asks parked until a date, soonest back first, shut until opened.
+// Home's Parked fold: the asks parked until a date, soonest back first, shut until opened. The
+// shared table (table.js) under its own `p` view keys (pq, ps, psort, pdir, ppg), served by
+// /api/asks/parked (hub_core::parked_asks). Only Home reads it (home.js homeQ): the read runs
+// agent-ask on the server, uncached, so a page on another tab never waits on it.
+// A search in it repaints only its own rows, so typing keeps focus; another table's search leaves
+// it for the next draw (home.js HOME_TABLES).
+const PARKED_PRE = "p", PARKED_API = "/api/asks/parked";
+const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question: ["question"], ask: ["ask"] };
+const pkd = tblTab({
+  tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: PARKED_API, hint: "search, or project:dotfiles",
+  open: () => askst.open, wrap: (h) => `<div data-tbl="${PARKED_PRE}">${h}</div>`,
+  render: () => { if (st.tab === "home" && !pkd.repaint()) renderHome(); },
+  body: (t) => parkedBody(t.data),
+});
+
+// One parked ask: its project, when it comes back, the question and its id beside Unpark.
+const parkedRow = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
+  `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><span class="muted">${esc(a.id)}</span> <button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
+
+const parkedBody = (d) => (d.rows.length ? tblPanel(tblHead(d.table, PARKED_COLS), d.rows.map(parkedRow))
+  : `<div class="panel kb-scroll"><div class="empty">No parked ask matches.</div></div>`);
+
 function parkedSection() {
-  const rows = [...(st.parked || [])].sort((a, b) => (a.parked_until < b.parked_until ? -1 : 1));
-  const unread = askst.parkedErr ? errPanel(`Parked asks ${NOT_READ}: ${askst.parkedErr}`, { card: true }) : "";
-  if (!rows.length) return unread;
-  const row = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
-    `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
-  const table = tblPanel('<tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>', rows.map(row));
+  const t = pkd.data?.table;
+  // Never read: the reason stands alone. Read and none parked: nothing to fold, and a failed
+  // re-read still says so.
+  if (!t) return pkd.err ? errPanel(`Parked asks ${NOT_READ}: ${pkd.err}`, { card: true }) : "";
+  if (!t.total) return stalePanel(pkd.err);
+  // An unpark that failed says why inside the fold, over the rows it kept.
   const err = askst.parkErr ? errPanel(askst.parkErr) : "";
-  // The failed read sits outside the fold, which starts shut, so it is seen over the rows it kept.
-  return unread + cfold("parked", `Parked <span class="muted">${rows.length}</span>`, err + table, askst.open);
+  return cfold("parked", `Parked <span class="muted">${t.total}</span>`, err + pkd.html(), askst.open);
 }
 
 function answerOnEnter(e) {

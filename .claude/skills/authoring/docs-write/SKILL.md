@@ -1,7 +1,7 @@
 ---
 name: docs-write
 description: >-
-  Add or change a repo's docs without bloat: edit the one home, link instead of copying, keep the index. Use for "document this", "update the README", "where should this go in the docs". Checking docs against code: docs-cleanup.
+  Add or change a repo's docs without bloat: edit the one home, link instead of copying, keep the index. Use for "document this", "update the README", "where should this go in the docs". Docs against code: docs-cleanup.
 metadata:
   category: authoring
   tags: [docs, documentation, writing, readme, structure]

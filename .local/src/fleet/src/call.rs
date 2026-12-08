@@ -1,0 +1,47 @@
+//! The call a `store` front parses: an op, its words and its `--flag value` pairs. Each tool's
+//! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
+
+pub const EX_USAGE: i32 = 64; // mechanism: sysexits
+
+/// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
+/// its last.
+pub struct Call {
+    pub op: String,
+    pub words: Vec<String>,
+    pub(crate) flags: Vec<(String, String)>,
+}
+
+impl Call {
+    /// `switches` are the flags that take no value.
+    pub fn parse(args: &[String], switches: &[&str]) -> Result<Call, String> {
+        let op = args.first().ok_or("store: no op")?.clone();
+        let (mut words, mut flags) = (Vec::new(), Vec::new());
+        let mut it = args[1..].iter();
+        while let Some(a) = it.next() {
+            if switches.contains(&a.as_str()) {
+                flags.push((a.clone(), String::new()));
+            } else if a.starts_with("--") {
+                let v = it.next().ok_or(format!("{a} needs a value"))?;
+                flags.push((a.clone(), v.clone()));
+            } else {
+                words.push(a.clone());
+            }
+        }
+        Ok(Call { op, words, flags })
+    }
+
+    pub fn flag(&self, name: &str) -> Option<&str> {
+        self.flags
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub fn word(&self, i: usize, what: &str) -> Result<&str, String> {
+        self.words
+            .get(i)
+            .map(String::as_str)
+            .ok_or(format!("{} needs {what}", self.op))
+    }
+}

@@ -251,13 +251,21 @@ fn verdicts_count_by_window() {
 }
 
 #[test]
-fn log_lines_count_by_verb_since_a_minute() {
-    let text = "# fleet-dispatch\n- 2026-11-02 10:39 started a\n- 2026-11-03 09:00 started b\n- 2026-11-03 09:00 reaped c: gone\n- 2026-11-03 16:09 filled 3 rows\nfree text\n";
+fn dispatch_events_count_by_verb_since_a_time() {
+    let text = r#"{"ts":"2026-11-02T10:39:00-08:00","action":"started","from":"a","stage":"dispatch"}
+{"ts":"2026-11-03T09:00:00-08:00","action":"started","from":"b","stage":"dispatch"}
+{"ts":"2026-11-03T09:00:00-08:00","action":"reaped","from":"c","stage":"dispatch"}
+{"ts":"2026-11-03T09:01:00-08:00","action":"skipped","from":"c","stage":"dispatch"}
+{"ts":"2026-11-03T16:09:00-08:00","action":"promoted","from":"d","stage":"promote"}
+{"ts":"2026-11-03T16:10:00-08:00","action":"settled","from":"d","stage":"land"}
+{"ts":"2026-11-03T16:11:00-08:00","action":"item-moved","from":"d","stage":"queue"}
+free text"#;
     assert_eq!(
-        log_counts(text, "2026-11-03 09:00"),
+        dispatch_counts(text, ts("2026-11-03T09:00:00-08:00").unwrap()),
         BTreeMap::from([
             ("filled".into(), 1),
             ("reaped".into(), 1),
+            ("settled".into(), 1),
             ("started".into(), 1)
         ])
     );
@@ -367,6 +375,43 @@ fn the_verdict_tiles_count_every_verdict_past_the_page() {
     j.view(&View::new::<AskVerdict>("deploy", "", "", ""), 1, 10);
     assert_eq!(j.verdicts.len(), 5);
     assert!(j.table.unwrap().pager.is_none(), "one page is not paged");
+}
+
+#[test]
+fn the_dispatch_verdicts_are_a_table_a_chip_a_facet_and_a_word_each_keep_their_rows() {
+    let v = |project: &str, verdict: &str, key: &str, ts: i64| Verdict {
+        project: project.into(),
+        verdict: verdict.into(),
+        key: key.into(),
+        ts,
+        ..Default::default()
+    };
+    let mut d = Dispatch {
+        recent: vec![
+            v("dotfiles", "dispatch", "fix the flaky test", 30),
+            v("dotfiles", "skip", "write the docs", 20),
+            v("game", "skip", "paint the sky", 10),
+        ],
+        ..Default::default()
+    };
+    let keys = |d: &Dispatch| d.recent.iter().map(|x| x.key.clone()).collect::<Vec<_>>();
+    let mut chip = d.clone();
+    chip.view(&View::new::<Verdict>("", "skip", "", ""), 1, 10);
+    assert_eq!(keys(&chip), ["write the docs", "paint the sky"]);
+    let mut facet = d.clone();
+    facet.view(&View::new::<Verdict>("project:game", "", "", ""), 1, 10);
+    assert_eq!(keys(&facet), ["paint the sky"]);
+    let mut word = d.clone();
+    word.view(&View::new::<Verdict>("flaky", "", "", ""), 1, 10);
+    assert_eq!(keys(&word), ["fix the flaky test"]);
+    let mut sorted = d.clone();
+    sorted.view(&View::new::<Verdict>("", "", "when", "asc"), 1, 2);
+    assert_eq!(keys(&sorted), ["paint the sky", "write the docs"]);
+    let t = sorted.table.as_ref().unwrap();
+    assert_eq!((t.total, t.shown), (3, 3));
+    assert_eq!(t.pager.map(|p| (p.page, p.pages)), Some((1, 2)));
+    d.view(&View::default(), 1, 10);
+    assert_eq!(keys(&d).len(), 3, "the first chip keeps every verdict");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! skips, why and its owner. The code names a row by id (the constants below) at the place it would skip a
 //! check, and asks [`Table::on`]: a row that is absent or `active: false` is no exemption, so the check runs.
 //! With no readable table nothing is exempt and one stderr line says so: a missing table tightens intake,
-//! it never loosens it. The shell reader is `.local/src/agent-queue/lib/admission-table.sh`; both read the same file:
+//! it never loosens it. The other reader is the fleet crate's `src/queue/admission.rs`; both read the same file:
 //! `$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json` (the private overlay). A unit test
 //! with no variable set reads the fixture `tests/fixtures/admission/admission.json`; a test that spawns the
 //! binary sets the variable to it.
@@ -35,17 +35,15 @@ pub const CAP_PERSON: &str = "notes-cap-person";
 pub const CAP_STORY: &str = "notes-cap-story";
 /// The daily cap: a plan's phase row, whose plan came in through a row the cap counted.
 pub const CAP_PLAN: &str = "notes-cap-plan";
-/// The daily cap and the intake hold: a row whose `#why/` is a reason at level urgent, a fault
+/// The daily cap and the per-project pause: a row whose `#why/` is a reason at level urgent, a fault
 /// happening now. A `#why/` at high still waits.
 pub const CAP_URGENT: &str = "notes-cap-urgent";
-/// The daily cap and the intake hold: the rows `ptask split` writes in place of a board row.
+/// The daily cap and the per-project pause: the rows `ptask split` writes in place of a board row.
 pub const CAP_SPLIT: &str = "notes-cap-split";
 /// The cap's count: an epic is no new agent row.
 pub const CAP_EPIC: &str = "notes-cap-epic";
 /// The cap's count: a `--dup` joins an open row.
 pub const CAP_DUP: &str = "notes-cap-dup";
-/// Ingest itself: fleet-bench's own red for a watch on `ingest_bypass`, which files past the outbox and the cap.
-pub const INBOX_BYPASS: &str = "notes-inbox-bypass";
 
 /// The ids of the active rows.
 #[derive(Debug, Default, PartialEq)]
@@ -168,7 +166,6 @@ mod tests {
             CAP_SPLIT,
             CAP_EPIC,
             CAP_DUP,
-            INBOX_BYPASS,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }
