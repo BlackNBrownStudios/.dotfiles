@@ -167,8 +167,9 @@ def sign_in(m, base, cookie):
 
 
 def open_page(m, base, h, label):
-    """Load base/#h fresh and wait for it to draw: (ms, drew), ms None when it did not draw and
-    drew the other tab it drew instead of h's, else None. Each miss is said on stderr."""
+    """Load base/#h fresh and wait for it to draw. Answers (ms, drew): ms is None when the page
+    did not draw; drew is the tab it drew when that is not h's own, else None. Each miss is said
+    on stderr."""
     # A new hash on the same page would not reload it: leave it for a blank page, so each load is fresh.
     m.cmd("WebDriver:Navigate", url="about:blank")
     m.cmd("WebDriver:Navigate", url=f"{base}/#{h}")
@@ -192,7 +193,7 @@ def over_budget(label, ms, drew, budget):
     page that drew another tab never drew this one, so it is not under budget."""
     if ms is None:
         return f"{label} not drawn"
-    if drew:
+    if drew is not None:
         return f"{label} drew #{drew} ({ms} ms)"
     return f"{label} {ms} ms" if ms > budget else None
 

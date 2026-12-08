@@ -12,7 +12,7 @@
 # Prints each pass's `<ms> <host> #<tab>` lines, then one summary line: the slowest tab of each pass
 # when every tab drew within budget, else each tab over it with its ms.
 # Exit 0 every tab within budget, 1 a tab over it (or not drawn, or drawn as another tab), 2 it could
-# not run (no conf, no AGENT_WEB_ADDR in the unit, the server never answered, agent-web-shot failed).
+# not run, or a pass of it could not (no conf, the server never answered, agent-web-shot failed).
 #
 #   AGENT_WEB_DEPLOY_CHECK_CONF  the conf (default: deploy-check.conf beside this file)
 #   AGENT_WEB_SHOT               the agent-web-shot to run (default: this checkout's)
@@ -36,11 +36,12 @@ COLD_MS='' WARM_MS=''
 [ -r "$conf" ] && . "$conf" || die "cannot read $conf"
 [[ "$COLD_MS" =~ ^[0-9]+$ && "$WARM_MS" =~ ^[0-9]+$ ]] || die "$conf sets no numeric COLD_MS and WARM_MS"
 
-# The port from the unit's own AGENT_WEB_ADDR. Only that one word is kept: the unit's environment
-# holds tokens, and nothing else of it is printed.
+# The port from the unit's own AGENT_WEB_ADDR, else agent-web's default (src/main.rs DEFAULT_ADDR).
+# Only that one word is kept: the unit's environment holds tokens, and nothing else of it is printed.
+DEFAULT_PORT=8790
 port=$(systemctl --user show "$UNIT" -p Environment --value 2>/dev/null | tr ' ' '\n' |
   sed -n 's/^AGENT_WEB_ADDR=.*:\([0-9][0-9]*\)$/\1/p' | tail -n 1)
-[ -n "$port" ] || die "$UNIT sets no AGENT_WEB_ADDR=<host>:<port>"
+port=${port:-$DEFAULT_PORT}
 curl -fsS -o /dev/null --max-time 5 --retry "$READY_SECS" --retry-delay 1 --retry-max-time "$READY_SECS" \
   --retry-connrefused "http://127.0.0.1:$port/healthz" 2>/dev/null ||
   die "agent-web did not answer http://127.0.0.1:$port/healthz within ${READY_SECS}s of its restart"
@@ -48,19 +49,21 @@ curl -fsS -o /dev/null --max-time 5 --retry "$READY_SECS" --retry-delay 1 --retr
 # time_pass <name> <budget ms>: one agent-web-shot run; its lines on stdout, and one word in $summary.
 fail=0 summary=()
 time_pass() {
-  local out rc err slow
+  local out rc err slow over
   err=$(mktemp) || die "cannot make a temp file"
   out=$("$SHOT" --login --time --every-tab --budget "$2" 2>"$err")
   rc=$?
   printf '%s\n' "$out"
   if [ "$rc" -ne 0 ]; then
     # agent-web-shot names the pages over budget, each with its ms, on its last stderr line.
-    if grep -q "^agent-web-shot: over $2 ms: " "$err"; then
-      summary+=("$1 $(sed -n "s/^agent-web-shot: //p" "$err" | tail -n 1)")
-      fail=1
+    over=$(sed -n "s/^agent-web-shot: \(over $2 ms: .*\)/\1/p" "$err" | tail -n 1)
+    if [ -n "$over" ]; then
+      summary+=("$1 $over")
+      [ "$fail" -eq 2 ] || fail=1
     else
+      # A pass that could not run outranks one over budget: part of the site was never timed.
       summary+=("$1 pass could not run: $(tail -n 1 "$err")")
-      [ "$fail" -eq 1 ] || fail=2
+      fail=2
     fi
   else
     slow=$(printf '%s\n' "$out" | sort -n | tail -n 1)

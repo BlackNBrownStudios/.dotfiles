@@ -14,7 +14,7 @@ setup() {
   # The unit's environment, a token beside the address, as systemd shows it.
   cat >"$S/bin/systemctl" <<'STUB'
 #!/bin/sh
-echo "PATH=/usr/bin AGENT_WEB_ADDR=0.0.0.0:8790 AGENT_WEB_HA_TOKEN=secret-token-value"
+echo "PATH=/usr/bin AGENT_WEB_ADDR=0.0.0.0:8791 AGENT_WEB_HA_TOKEN=secret-token-value"
 STUB
   cat >"$S/bin/curl" <<STUB
 #!/bin/sh
@@ -42,13 +42,13 @@ STUB
   assert_line --index 0 '640 agents.example #infra'
   assert_line 'agent-web deploy check: cold under 1000 ms, slowest agents.example #infra 640 ms; warm under 300 ms, slowest agents.example #infra 210 ms'
   run cat "$S/calls"
-  assert_line --index 0 --partial 'http://127.0.0.1:8790/healthz'
+  assert_line --index 0 --partial 'http://127.0.0.1:8791/healthz'
   assert_line --index 1 'shot --login --time --every-tab --budget 1000'
   assert_line --index 2 'shot --login --time --every-tab --budget 300'
 }
 
 @test "deploy-check fails naming each tab over budget with its ms, and never prints the unit's environment" {
-  echo 'agent-web-shot: over 300 ms: agents.example #infra 412 ms, ops.example #releases not drawn' >"$S/300.err"
+  printf 'agent-web-shot: over 300 ms: agents.example #infra 412 ms, ops.example #releases not drawn\nfirefox: a late shutdown line\n' >"$S/300.err"
   run "$CHECK"
   assert_failure 1
   assert_line 'agent-web deploy check: cold under 1000 ms, slowest agents.example #infra 640 ms; warm over 300 ms: agents.example #infra 412 ms, ops.example #releases not drawn'
@@ -64,7 +64,7 @@ STUB
   echo 7 >"$S/curl.rc"
   run "$CHECK"
   assert_failure 2
-  assert_output 'agent-web deploy check: agent-web did not answer http://127.0.0.1:8790/healthz within 60s of its restart'
+  assert_output 'agent-web deploy check: agent-web did not answer http://127.0.0.1:8791/healthz within 60s of its restart'
   refute_output --partial 'secret-token-value'
 }
 
@@ -73,4 +73,20 @@ STUB
   run "$CHECK"
   assert_failure 2
   assert_output --partial 'cold pass could not run: agent-web-shot: --login: on razer: no key'
+}
+
+@test "deploy-check exits 2 when a pass could not run, whichever pass was over budget first" {
+  echo 'agent-web-shot: over 1000 ms: agents.example #infra 1834 ms' >"$S/1000.err"
+  echo 'agent-web-shot: --login: on razer: no key' >"$S/300.err"
+  run "$CHECK"
+  assert_failure 2
+  assert_line 'agent-web deploy check: cold over 1000 ms: agents.example #infra 1834 ms; warm pass could not run: agent-web-shot: --login: on razer: no key'
+}
+
+@test "deploy-check waits on agent-web's default port when the unit sets no AGENT_WEB_ADDR" {
+  printf '#!/bin/sh\necho "PATH=/usr/bin AGENT_WEB_HA_TOKEN=secret-token-value"\n' >"$S/bin/systemctl"
+  run "$CHECK"
+  assert_success
+  run cat "$S/calls"
+  assert_line --index 0 --partial 'http://127.0.0.1:8790/healthz'
 }

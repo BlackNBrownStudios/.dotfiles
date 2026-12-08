@@ -519,7 +519,7 @@ deploy_check() {
   chmod +x "$PUB/.local/src/$1/deploy-check"
 }
 
-@test "a restarted unit's crate deploy-check runs after the builds: its last line is said, and a failure is logged" {
+@test "a restarted unit's crate deploy-check runs right after its restart: its last line is said, and a failure is logged" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
   deploy_check agent-web 0 'agent-web deploy check: cold under 1000 ms'

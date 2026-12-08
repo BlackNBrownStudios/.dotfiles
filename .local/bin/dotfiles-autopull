@@ -176,7 +176,8 @@ restart_stale() {
 # deploy_check <crate> -> one line when the crate ships an executable deploy-check, run once
 # its unit restarted on the new binary: the check proves the new build live (agent-web: every tab
 # of the site drawn within its budget, .local/src/agent-web/deploy-check). Its last line says what
-# it found; a failed check's report goes to the log. It never fails the pass.
+# it found; a failed check's report goes to the log. It never fails the pass. It runs inside the
+# pass lock on purpose: a restart by the next pass mid-check would time a server that just started.
 deploy_check() {
   local check="$1/deploy-check" out rc
   [ -x "$check" ] || return 0
@@ -197,9 +198,10 @@ deploy_check() {
 # nothing changed; so this runs every pass, moved or not, and a hand pull heals too. All builds share
 # one BUILD_SECS budget, since agent-land waits on them. A failed build leaves the binary on disk in
 # place, and its report goes to the log; a unit older than that binary is restarted either way, and
-# each restarted unit's crate deploy-check runs once the builds are done (deploy_check).
+# a restarted unit's crate deploy-check runs at once, so its cold pass is cold (deploy_check); the
+# check's time is added back to the deadline, so it never comes out of the build budget.
 attach_rust() {
-  local link target crate bin before out rc left deadline checks=()
+  local link target crate bin before out rc left deadline at
   deadline=$(($(date +%s) + BUILD_SECS))
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
@@ -226,11 +228,13 @@ attach_rust() {
         announce "~: rebuilt $bin (cargo build --release)"
       fi
     fi
-    restart_stale "$bin.service" "$target" "$bin" && checks+=("$crate")
+    if restart_stale "$bin.service" "$target" "$bin"; then
+      at=$(date +%s)
+      deploy_check "$crate"
+      deadline=$((deadline + $(date +%s) - at))
+    fi
   done
   attach_notes "$deadline"
-  # After every build, so a check's minutes never come out of the build budget.
-  for crate in ${checks[@]+"${checks[@]}"}; do deploy_check "$crate"; done
 }
 
 # attach_notes <deadline> -> one line when it published a new notes binary or could not. notes is the
