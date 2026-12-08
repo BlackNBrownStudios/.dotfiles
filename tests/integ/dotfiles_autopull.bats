@@ -511,6 +511,42 @@ unit() {
   assert_not_called 'systemctl --user restart hub.service'
 }
 
+# deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
+# and prints the line, then exits <exit>.
+deploy_check() {
+  printf '#!/bin/sh\necho "deploy-check ran" >>"%s/calls.log"\necho "early line"\necho "%s"\nexit %s\n' \
+    "$NOTES_FIXTURE" "$3" "$2" >"$PUB/.local/src/$1/deploy-check"
+  chmod +x "$PUB/.local/src/$1/deploy-check"
+}
+
+@test "a restarted unit's crate deploy-check runs right after its restart: its last line is said, and a failure is logged" {
+  rust_tool agent-web agent-web 2000
+  unit agent-web active 1000
+  deploy_check agent-web 0 'agent-web deploy check: cold under 1000 ms'
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: restarted agent-web.service on the new agent-web'
+  assert_line '~: agent-web deploy check: cold under 1000 ms'
+  assert_called 'deploy-check ran'
+  deploy_check agent-web 1 'agent-web deploy check: cold over 1000 ms: agents.example #infra 1834 ms'
+  unit agent-web active 1000
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: agent-web deploy check failed (exit 1): agent-web deploy check: cold over 1000 ms: agents.example #infra 1834 ms; report in'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'early line'
+}
+
+@test "negative control: a unit not restarted runs no deploy-check" {
+  rust_tool agent-web agent-web 500
+  unit agent-web active 1000
+  deploy_check agent-web 0 'agent-web deploy check: ran'
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_line --partial 'deploy check'
+  assert_not_called 'deploy-check ran'
+}
+
 @test "a current tool is not restarted, and one built by hand after its unit started is, though the checkout did not move" {
   rust_tool agent-web agent-web 500
   unit agent-web active 1000
@@ -561,6 +597,26 @@ unit() {
   assert_success
   assert_called "in $PUB/.local/src/agent-web"
   assert_not_called "in $SANDBOX/elsewhere"
+}
+
+@test "a link the checkout tracks into a crate's build is built once, before the deploy that would prune the home link to it" {
+  # agent-queue's shape: stow serves ~/.local/bin/q -> the checkout's .local/bin/q, a tracked link
+  # to ../src/fleet/target/release/q that dangles until the crate is built.
+  mkdir -p "$PUB/.local/bin" "$PUB/.local/src/fleet" "$HOME/.local/bin"
+  : >"$PUB/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$PUB/.local/bin/q"
+  ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  # The same binary linked from ~/.local/bin too is still one build.
+  ln -s "$PUB/.local/src/fleet/target/release/q" "$HOME/.local/bin/q2"
+  printf '#!/bin/sh\nprintf "cargo %%s in %%s\\n" "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"\nmkdir -p target/release && : >target/release/q\n' >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\n[ -e "$HOME/.local/bin/q" ] && s=resolves || s=dangles\necho "deploy with q $s" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/deploy-stub"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt q (cargo build --release)'
+  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' "cargo build --release --quiet in $PUB/.local/src/fleet" 'deploy with q resolves')"
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {

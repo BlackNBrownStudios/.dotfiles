@@ -34,14 +34,14 @@
 # against comms-standard (comms-lint --channel pr-body); it never fails the landing. Before that, a *.md or *.txt
 # file at the top of ~/.cache whose text is the merged body (the --body-file a session wrote) is deleted. Each "After deploy: <step>"
 # line of the body, a step that can run only once the change is live, is added as its own item (deploy_steps). One line per step; a leading at:<time> holds it until then.
-# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} step adds one item per role the merge changed, carrying the command the repo's .agent-land/role-targets prints for it (role_targets), or one item for all, and a queued item carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
+# So is each step the repo's own .agent-land/after-merge leaves for a merge that changes its paths (after_merge_steps; a {role} step adds one item per role the merge changed, carrying the command the repo's .agent-land/role-targets prints for it (role_targets), or one item for all, and a queued item that never started carries a merge only when its Roles cover them; each item is tagged needs:cluster, since a step applies live state and only this machine holds the keys for it).
 # The item is --item, else $AGENT_QUEUE_ITEM (set in a session fleet-dispatch started), else the
 # one this session added or claimed (`agent-queue mine`). No item, no landing: every merged PR
 # is a unit of work on the work ledger, so add one first (`agent-queue add --running`). An item
 # taken from the session, not named by --item, takes only a PR in its project's repo, and only one it
 # records or whose body names it on an "Item: <slug>" line (own_item).
 # Exit 0 landed, 1 a step failed, 2 usage, 3 a catch-up merge of origin/<base> that conflicts
-# (before or after the checks): resolve it and re-run; or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: nothing to resolve, re-run, 4 an item stacked on an item that has not closed ok (stack_gate), 5 work waiting on its validate item, a second agent's review (validate_gate): that session lands it on a pass, so the author winds down; 6 a dispatched session waited on its PR's checks past HANDOFF_AFTER and handed the item off to review awaiting that PR (wait_handoff): end the session now with /wind-down, not auto, since dispatch starts a lander or a fix-ci session when the checks finish.; 7 a GitHub PR whose .github/workflows change touches gate-guard.yml or names WORKFLOW_HUMAN's words (secrets, permissions, a write grant), which the human merges: the item records it with pr_owner: human and waits in review (workflow_gate), so the author winds down. A head pushed after the checks waits on its own
+# (before or after the checks): resolve it and re-run; or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: nothing to resolve, re-run, 4 an item stacked on an item that has not closed ok (stack_gate), 5 work waiting on its validate item, a second agent's review (validate_gate): that session lands it on a pass, so the author winds down; 6 a dispatched session waited on its PR's checks past HANDOFF_AFTER and handed the item off to review awaiting that PR (wait_handoff): end the session now with /wind-down, not auto, since dispatch starts a lander or a fix-ci session when the checks finish. A head pushed after the checks waits on its own
 # checks before it merges; the local gate script runs again on a merge of <base> only when the repo's CI
 # doc says it needs one.
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
@@ -75,6 +75,11 @@
 # back (outage_record, lib/outage.sh).
 # --dry-run prints the commands and runs none. No reap: `wt done` from inside the worktree
 # ends the caller's own tmux session, so wind-down releases the worktree.
+
+# Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
+# defaults read it (lib/overlay.sh).
+# shellcheck source=../../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/dotfiles-repos.sh"
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -262,9 +267,9 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # which a busy base outruns every time (#916). A head that is itself a merge-up (CATCHUP_WAITS) says so in
 # its line. Before the checks, the same no-push answer holds for a GitHub base without strict checks (a Forgejo
 # head never takes it): a move that changes no file the head changes, can affect no test the head's run
-# picks, and meets a head with no red check returns 0 with nothing pushed, so the head's own run is the gate
-# (ar-6492). A head whose base's new files can affect no test its own run picked (moved_misses_pick) says
-# so in its line. No head, before or after the gate, lands behind a base whose new commits change a file
+# picks returns 0 with nothing pushed, so the head's own run is the gate (ar-6492).
+# A red head gets the same answer, since that move cannot carry its fix, unless the move picks a broad test (MISS_BROAD) (ar-7175).
+# A head whose base's new files can affect no test its own run picked (moved_misses_pick) says so in its line. No head, before or after the gate, lands behind a base whose new commits change a file
 # the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
 # to its own files (dotfiles #2962 landed 25s after #2963, both on agent-land and agent_land.bats, and
 # main went red until #2965). A clean merge of the same file is no proof, which is why the test is by file; but a
@@ -435,8 +440,6 @@ tier='' body=''
 # status refuse the same way. Why: the human, 2026-11-11, "maybe another agent to validate critical
 # work" (ar-1689); a status on the commit, not a line the author writes, is the proof (ar-5450).
 VALIDATE_WAIT=5
-# HUMAN_MERGE: workflow_gate's exit, a PR the human merges.
-HUMAN_MERGE=7
 # REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
 REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(settings_get land.REVIEW_SHARE)}"
 [[ "$REVIEW_SHARE" =~ ^[1-9][0-9]*$ ]] || { echo "agent-land: the tier-3 review share '$REVIEW_SHARE' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)" >&2; exit 1; }
@@ -496,7 +499,7 @@ if [ "$dry" -eq 1 ]; then
   echo "review: fleet-dispatch item-tier $item  (tier 3: the body needs a \"Review: \" line and the checks must run)"
   [ "$partial" -eq 1 ] || [ -z "$(jq -r '.plan // ""' <<<"$it")" ] ||
     echo "loose: plan_loose_rows $(jq -r .plan <<<"$it") $item  (notes log, then notes board --json --id: an open agent row $item filed that no phase line takes stops the landing)"
-  [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read, and one that changes gate-guard.yml, has a changed line naming one of WORKFLOW_HUMAN's words (secrets, permissions, a write grant, the token, a privileged trigger), or a file with no patch stops here, before the checks, exit $HUMAN_MERGE: agent-queue set $item pr=<it> pr_owner=human, agent-queue move $item review, unless the landing is --partial or the item is done or records another PR; the human merges it; any other waits on a second agent at validate; files or patches it cannot read refuse)"
+  [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows waits on a second agent's review, as validate below)"
   echo "pin: git diff --raw origin/<base>...HEAD  (each submodule pin the PR moves must contain origin/<base>'s pin at that path, read in the submodule's checkout after a git fetch there; one behind it, beside it or not comparable stops here, before the checks, and again on the head that merges; a diff it cannot read, no merge base, stops too)"
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Dup: <row id> <name>...\" line (a copy only) names an open or started row that names each one)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES; still none on such a land while provider-status --json GitHub names an incident on Actions or Webhooks: waits up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s, then on recovery merges up and pushes or runs gh pr close $pr and gh pr reopen $pr, AGENT_LAND_OUTAGE_WAIT)"

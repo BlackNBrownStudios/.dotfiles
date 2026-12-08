@@ -435,7 +435,7 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' 'STATE_DIR="${AGENTCTL_STATE:-$HOME/.local/state/agentctl}"' > "$t/one-old"
   printf '%s\n' 'STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"' > "$t/one-new"
   printf '%s\n' '  printf "%s" "${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"' > "$t/both"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/bin/agent-queue" "$t/landed" "$t/one-old" "$t/one-new" "$t/both"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/agent-queue/agent-queue" "$t/landed" "$t/one-old" "$t/one-new" "$t/both"
   assert_failure
   for f in landed one-old one-new; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/both"
@@ -465,7 +465,9 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' 'x=$(if a; then echo "NEEDS"; else echo "DONE"; fi)' > "$t/hub-core/src/branch.rs"
   # a read of status that never compares it, next to a pr, is not the landed test
   printf '%s\n' "jq -r '.status, .pr' \"\$f\"" > "$t/no-compare"
-  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare"
+  # a column roster that names a few kind words among many other names is not the kinds list
+  printf '%s\n' '"section", "type", "title", "epic", "priority", "state", "when",' '"lane", "stage", "run", "hold", "pr", "ci", "stuck",' > "$t/hub-core/src/columns.rs"
+  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare" "$t/hub-core/src/columns.rs"
   assert_failure
   assert_output --partial "buckets: a copy outside its home"
   assert_output --partial "$t/hub-core/src/cards.rs:1: a list of 4 session-bucket words"
@@ -478,6 +480,7 @@ check_owner_copies() { # <doc> <file>...
   refute_output --partial "pair.rs"
   refute_output --partial "branch.rs"
   refute_output --partial "no-compare"
+  refute_output --partial "columns.rs"
 }
 
 @test "negative controls for debt: a copy not listed, a stale entry, a missing file, a count above the pin and one below it all fail" {

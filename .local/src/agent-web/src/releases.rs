@@ -95,7 +95,7 @@ struct Shown<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     app: Option<&'a App>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    app_links: Option<BTreeMap<&'static str, String>>,
+    app_links: Option<BTreeMap<std::borrow::Cow<'static, str>, String>>,
 }
 
 fn render(s: &Releases, q: &Query) -> String {
