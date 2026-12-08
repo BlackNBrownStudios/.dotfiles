@@ -9,7 +9,7 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
-//! - `finding-limits --defaults JSON`: FINDING_DEFAULTS under the kpi-thresholds lines on stdin.
+//! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
 //! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
 //!   rules read, from the three snapshots, merge_rows' text and the progress samples.
 //! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
