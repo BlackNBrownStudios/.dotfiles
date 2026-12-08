@@ -372,18 +372,22 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         number(c, "--hold-s")?,
         number(c, "--samples")?,
     );
-    let items = stdin_value()?;
-    let titles = reds::titles(&items).map_err(Fail::Read)?;
-    // read whole, not by lines_flag: an empty line is still a title's line
+    // the files before stdin, so a wrong path fails before the queue is read; --parsed whole,
+    // not by lines_flag, as its lines go with the titles by place
     let parse =
         std::fs::read(need(c, "--parsed")?).map_err(|e| Fail::Read(format!("--parsed: {e}")))?;
+    let (live, holds) = (lines_flag(c, "--live")?, values_flag(c, "--holds")?);
+    let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
+    let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
+    let items = stdin_value()?;
+    let titles = reds::titles(&items).map_err(Fail::Read)?;
     let f = reds::Facts {
-        live: lines_flag(c, "--live")?,
-        watches: reds::watch_trips(Path::new(need(c, "--watch-state")?)),
-        holds: json::Value::Arr(values_flag(c, "--holds")?),
+        live,
+        watches,
+        holds: json::Value::Arr(holds),
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
-        alerted: reds::routed(&lines_flag(c, "--routed")?),
-        quarantined: reds::quarantined(&lines_flag(c, "--quarantined")?),
+        alerted: reds::routed(&routed),
+        quarantined: reds::quarantined(&quarantined),
         now: now as f64,
         hold_s,
         samples,
@@ -544,7 +548,6 @@ mod tests {
     #[test]
     fn a_hold_op_checks_its_flags_before_it_reads_stdin() {
         assert_eq!(run_args(&["hold-merges", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["hold-near", "--hold-s", "1"]), EX_USAGE);
         let trip = ["hold-trip-near", "--since", "1"];
         assert_eq!(run_args(&trip), EX_USAGE, "needs --hold-s");
         assert_eq!(

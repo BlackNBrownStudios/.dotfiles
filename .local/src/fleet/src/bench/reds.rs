@@ -418,12 +418,17 @@ pub fn table(rows: &[Value], days: &str) -> R<String> {
 }
 
 /// The text of each red item's title, a newline read as a space, unique and in jq's order: the
-/// lines `notes row parse` and triage_line read (red_titles, routed_titles).
+/// lines `notes row parse` and triage_line read (red_titles, routed_titles). An empty title is
+/// left out: it parses as no row and no route reads it, and as the one line a shell `$(...)`
+/// would drop it, so its parse would answer short.
 pub fn titles(items: &Value) -> R<Vec<String>> {
     let mut out = Vec::new();
     for it in each(items)? {
         if tagged(it, "red")? {
-            out.push(title(it)?.replace('\n', " "));
+            let t = title(it)?.replace('\n', " ");
+            if !t.is_empty() {
+                out.push(t);
+            }
         }
     }
     out.sort();
@@ -702,6 +707,7 @@ mod tests {
         let items = v(r#"[
           {"tags":"red","title":"fix(watch): w1 down\nagain"},
           {"tags":"red","task":"check(red): b is red"},
+          {"tags":"red"},
           {"tags":"red","title":"fix(watch): w1 down\nagain"},
           {"tags":"cleanup","title":"not red"}
         ]"#);
