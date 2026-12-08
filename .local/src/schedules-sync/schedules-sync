@@ -264,7 +264,7 @@ from schedules_sync.ledger import (
     stale_open,
     write_ledger,
 )
-from schedules_sync.nightly import oldest_open, pending, quarantine_pass, repo_failed, run_tags, run_tags_pass, runs, sync_repo, work
+from schedules_sync.nightly import after_ledger, oldest_open, pending, repo_failed, run_tags, runs, sync_repo, work
 from schedules_sync.prs import pr_stale, prs, prune_prs, prune_sync, sync_prs, sync_prs_cmd
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
 
@@ -472,8 +472,7 @@ def main(argv):
         if has_prs(forge, repo) and pr_bad(forge, repo, host, finished=finished):
             bad += 1
     write_json(STATE, {"generated_at": iso(t), "repos": out})
-    quarantine_pass(repos, last, t, spent)
-    run_tags_pass(repos, last, spent)  # after the ledger is written: a run this pass finished is read now
+    after_ledger(repos, last, t, spent)
     print(STATE)
     return 1 if bad else 0
 

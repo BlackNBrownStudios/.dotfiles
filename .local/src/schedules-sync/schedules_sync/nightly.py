@@ -228,6 +228,13 @@ def release_paths(pmap, repo):
     return out
 
 
+def after_ledger(repos, last, t, spent):
+    """The pass's reads once every repo's runs are in the ledger, within what is left of its budget:
+    the quarantine lanes, then the run tags (a run this pass finished is read now)."""
+    quarantine_pass(repos, last, t, spent)
+    run_tags_pass(repos, last, spent)
+
+
 def run_tags_pass(repos, last, spent=lambda: False):
     """The pass's caller of `tag_runs` (ar-8054): each GitHub repo of the list with release
     workflows (`release_paths`) gets the tags of its new untagged dispatched runs, so a re-send
