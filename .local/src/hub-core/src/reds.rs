@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::links::{Kind, Link};
 use crate::queue::{pr_links, ItemLink};
 use crate::session_actions::{self, Runner};
+use crate::table::{Row, Val};
 use crate::vocab::Level;
 
 /// The window: fleet-bench's own default (`REDS_DAYS`), passed so the summary's "in 7d" is true.
@@ -201,6 +202,65 @@ impl Red {
     }
 }
 
+/// Alerts' Fixes on the shared table, over the open fixes then the settled (`Reds::rows`). It opens
+/// on the open ones, worst first; `settled` and `all` are a chip away.
+impl Row for Red {
+    const COLUMNS: &'static [&'static str] = &["outcome", "row", "red", "project", "queued"];
+    const STATES: &'static [&'static str] = &["open", "settled", "all"];
+    const FACETS: &'static [&'static str] = &["outcome", "project"];
+    const LEAD: &'static str = "red";
+    const GLANCE: &'static [&'static str] = &["outcome", "queued"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "outcome" => Val::word(&self.outcome),
+            "row" => Val::word(self.row.as_deref().unwrap_or("")),
+            "red" => Val::word(&self.red),
+            "project" => Val::word(&self.project),
+            "queued" => self.queued_at().map_or(Val::None, |t| Val::Num(t as f64)),
+            _ => Val::None,
+        }
+    }
+
+    fn in_default(&self) -> bool {
+        self.open()
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "settled" => !self.open(),
+            _ => true,
+        }
+    }
+
+    /// The outcome sorts worst first (`OPEN`'s order, then the settled ones), not by spelling.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "outcome" => Val::Num(
+                SETTLED
+                    .iter()
+                    .position(|o| *o == self.outcome)
+                    .map_or(self.rank(), |i| OPEN.len() + 1 + i) as f64,
+            ),
+            c => self.val(c),
+        }
+    }
+
+    fn text(&self) -> String {
+        [
+            self.red.as_str(),
+            &self.project,
+            &self.outcome,
+            &self.slug,
+            self.row.as_deref().unwrap_or(""),
+            self.pr.as_deref().unwrap_or(""),
+            self.cause.as_deref().unwrap_or(""),
+        ]
+        .join("\n")
+        .to_lowercase()
+    }
+}
+
 /// The rows split for the section: the open ones worst first (oldest first within an outcome),
 /// the settled ones newest first, and the one-line summary both surfaces print.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -208,6 +268,14 @@ pub struct Reds {
     pub open: Vec<Red>,
     pub settled: Vec<Red>,
     pub summary: crate::display::Shown,
+}
+
+impl Reds {
+    /// Every fix, the open ones then the settled, each in its order: the rows Alerts' Fixes table
+    /// views.
+    pub fn rows(&self) -> impl Iterator<Item = &Red> {
+        self.open.iter().chain(&self.settled)
+    }
 }
 
 fn argv() -> Vec<String> {
@@ -428,6 +496,52 @@ mod tests {
         assert_eq!(
             r.summary.full(),
             "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route, 1 owned in 7d, fix p50 34m"
+        );
+    }
+
+    #[test]
+    fn the_fixes_table_opens_on_the_open_ones_and_a_chip_facet_or_word_narrows_it() {
+        use crate::table::View;
+        let r = read(&fixed(Ok(OUT))).unwrap();
+        let all: Vec<&Red> = r.rows().collect();
+        let slugs = |q: &str, s: &str| -> Vec<String> {
+            View::new::<&Red>(q, s, "", "")
+                .summary(&all)
+                .0
+                .iter()
+                .map(|r| r.slug.clone())
+                .collect()
+        };
+        assert_eq!(
+            slugs("", ""),
+            ["ar-3", "ar-7", "ar-8", "ar-5", "ar-4", "ar-2"],
+            "open, worst first"
+        );
+        assert_eq!(
+            slugs("", "settled"),
+            ["ar-9", "ar-6", "ar-11", "ar-10", "ar-1"],
+            "the settled chip"
+        );
+        assert_eq!(
+            slugs("outcome:queued", ""),
+            ["ar-2"],
+            "a facet keeps only its rows"
+        );
+        assert_eq!(
+            slugs("playground", "all"),
+            ["ar-2"],
+            "a bare word finds a fix by its red"
+        );
+        let by_outcome = View::new::<&Red>("", "all", "outcome", "asc")
+            .summary(&all)
+            .0;
+        assert_eq!(
+            (
+                by_outcome[0].outcome.as_str(),
+                by_outcome[by_outcome.len() - 1].outcome.as_str()
+            ),
+            ("came back", "owned"),
+            "outcome sorts worst first, the settled after the open"
         );
     }
 

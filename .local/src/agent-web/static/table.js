@@ -17,6 +17,9 @@ function tblParams(query, pre = "") {
   for (const k of TBL_KEYS.map((k) => pre + k)) if (p.get(k)) out.set(k, p.get(k));
   return out;
 }
+// Every one of `pres`' view keys in `query`, for one read that serves several tables (a record
+// page's lists, each under its own prefix).
+const tblViews = (query, pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(query, pre)])).toString();
 
 // The URL query with the patch (tblPatch's plain keys) applied to one table's keys; a blank value
 // drops its key, so the plain view is bare. Any change but a page pick opens page 1, whoever sets it.
@@ -170,6 +173,19 @@ function tblPanel(head, rows, cls = "", o = {}) {
   return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
 }
 
+// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
+// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
+// read (Space's classes); `attrs(r, i)` is what a row's <tr> carries past its tag (a row that opens
+// something).
+function tableRows(d, labelsOf, cells, empty, attrs = () => "") {
+  const t = d.table, rows = d.rows;
+  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
+  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
+  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
+    `<tr${attrs(r, i)}>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
+}
+
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
 // last and nearby pages, next, and which rows are on screen. Each button is a view patch {pg}
 // (tblPatch); page 1 is the bare view. Nothing when every row came.
@@ -230,8 +246,8 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   el     the id of the element it draws into (id), and `on` the one its listener sits on (el);
 //          scroller: the scrolling parent whose scrollTop a whole draw keeps
 //   pre    the view keys' prefix (tblParams), for a tab's second table; its block carries data-tbl
-//   api    the path read with the view keys, plus what params(p, t) adds; with no api the tab reads
-//          itself and `refresh` is that read
+//   api    the path read through query.js with the view keys, plus what params(p, t) adds; with no
+//          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
 //          tiles after the state tiles; days(t): what tblDays draws in the bar
@@ -263,30 +279,31 @@ function tblTab(o) {
     if (o.tail) paint($(id + "-tail"), o.tail(t), open());
   };
   const qs = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString(); };
-  // The path the URL's view reads (o.api), and an answer taken from query.js (queryPeek's shape):
-  // a failed re-read keeps the last rows and says why above them.
-  t.path = () => { const q = qs(); return o.api + (q ? "?" + q : ""); };
+  // The path the URL's view reads (o.api), null with none, and an answer taken from query.js
+  // (queryPeek's shape): a failed re-read keeps the last rows and says why above them. `q` is the
+  // view the rows were read under.
+  t.path = () => { if (!o.api) return null; const q = qs(); return o.api + (q ? "?" + q : ""); };
   t.take = (p) => {
     if (!p) return;
-    if (p.data !== undefined) t.data = p.data;
+    if (p.data !== undefined) { t.data = p.data; t.q = p.path.slice(o.api.length + 1); }
     t.err = p.err;
     if (p.data !== undefined && !p.err && o.got) o.got(t);
   };
-  t.refresh = o.refresh || (o.query ? async () => {
-    // A table on the read layer (query.js): read again whatever its age, then draw what it holds.
+  t.tab = o.tab;
+  t.api = o.api;
+  t.shown = shown;
+  t.after = () => { if (o.after) o.after(t); };
+  // Read again whatever its age (a view change, a write), then draw what it holds when it was read
+  // at this path. A read already out began before the mark, so it lands stale and is read once
+  // more (the write's answer); once, so two readers of the key never loop.
+  t.refresh = o.refresh || (async () => {
     const path = t.path();
-    t.q = qs();
-    queryStale(path);
-    await query(path, { stale: 0 }).catch(() => null);
-    t.take(queryPeek(path));
+    await queryFresh(path).catch(() => null);
+    const p = queryPeek(path);
+    if (p && (p.path === path || p.errPath === path)) t.take(p);
     t.render();
-    if (o.after) o.after(t);
-  } : coalesce(async () => {
-    const q = t.q = qs();
-    try { t.data = await api(o.api + (q ? "?" + q : "")); t.err = null; if (o.got) o.got(t); } catch (e) { t.err = e.message; }
-    t.render();
-    if (o.after) o.after(t);
-  }));
+    t.after();
+  });
   // Whether the URL's view is not the one last read: a link changed it while the table sat unread.
   t.moved = () => qs() !== t.q;
   // A refresh must not take the search box or an open dropdown from under the human: with focus
@@ -361,6 +378,30 @@ function tblTab(o) {
     t.view(v);
   });
   return t;
+}
+
+// A tab, or a part of one, whose reads include shared tables: queryTab (query.js) over them. Each
+// table in `tables` takes its key's answer when it was read at the path the table asks for now
+// (another view's, kept from an earlier search or read by another tab's table on the same key, is
+// not its); o.got hears every other key. o is queryTab's: reads defaults to the tables' paths and
+// draw to each table's render then its after; tab and shown are the first table's unless o names
+// them. Returns queryTab's handle.
+function tblReads(tables, o = {}) {
+  const ts = [].concat(tables), first = ts[0];
+  const own = ts.filter((t) => t.api), mine = (key) => own.find((t) => queryKey(t.api) === key);
+  return queryTab(o.tab || first.tab, {
+    ...o,
+    shown: o.shown || first.shown,
+    reads: o.reads || (() => own.map((t) => t.path())),
+    keys: [...new Set([...own.map((t) => queryKey(t.api)), ...(o.keys || [])])],
+    got(p, path) {
+      const t = mine(p.key);
+      if (!t) { if (o.got) o.got(p, path); return; }
+      const want = t.path();
+      if (p.path === want || p.errPath === want) t.take(p);
+    },
+    draw: o.draw || (() => { for (const t of ts) { t.render(); t.after(); } }),
+  });
 }
 
 // A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each

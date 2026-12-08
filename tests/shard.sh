@@ -43,7 +43,8 @@
 #                                   pool_shards is the tier's pool count, for the split above;
 #                                   with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets
 #                                   more of them until each carries at most B of its load at
-#                                   speed 1, up to three times its <max>
+#                                   speed 1, up to three times its <max> and never past the pool
+#                                   shards a full pick holds (N, or the <max>es summed if fewer)
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
@@ -300,21 +301,36 @@ matrix() {
   # run; with CI_POOL_SHARDS=24 (2026-12-07 18:50Z) a full unit pick put 24 pool shards at about
   # 520 s predicted against the 600 s guard, and 16-21% of pool unit shards were cut there each
   # hour after, against 8% before (ar-7879). A tier the table cannot size (total 0) keeps its count.
+  # The growth stays inside N: N is the ceiling on a run's pool pods, and #4896's first runs put 80
+  # pool shards on the 88-pod arc-repo-room quota and fired CiSmallJobQueuedTooLong (ar-6373), so a
+  # pick never holds more pool shards than a full one would (min of N and the <max>es summed): a
+  # full pick gets no more, and its over-budget shards say so below.
   if [ -n "${SHARD_POOL_SECONDS-}" ] && [ -z "${SHARD_FORK-}" ]; then
     [[ $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
-    local speed=${SHARD_HOSTED_SPEED:-1} need cap
+    local speed=${SHARD_HOSTED_SPEED:-1} want need cap left=-1
     if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
       die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
     fi
+    if [ -n "${SHARD_POOL_MAX-}" ]; then
+      left=$((10#$SHARD_POOL_MAX < full ? 10#$SHARD_POOL_MAX : full))
+      for t in "${!tiers[@]}"; do left=$((left - ks[t])); done
+    fi
     for t in "${!tiers[@]}"; do
       ((ks[t] > 0 && totals[t] > 0)) || continue
-      need=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
+      want=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
         'BEGIN { p = T / B - h * s; n = int(p); if (n < p) n++; print n }')
-      ((need > ks[t])) || continue
-      cap=$((3 * maxes[t] - (ns[t] - ks[t])))
+      ((want > ks[t])) || continue
+      need=$want cap=$((3 * maxes[t] - (ns[t] - ks[t])))
       ((need <= cap)) || need=$cap
+      ((left < 0 || need <= ks[t] + left)) || need=$((ks[t] + left))
+      ((need > ks[t])) || continue
+      ((left < 0)) || left=$((left - (need - ks[t])))
       run=$((run + need - ks[t])) ns[t]=$((ns[t] + need - ks[t])) ks[t]=$need
-      echo "shard.sh: ${tiers[t]}: $need pool shards to keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x" >&2
+      if ((need == want)); then
+        echo "shard.sh: ${tiers[t]}: $need pool shards to keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x" >&2
+      else
+        echo "shard.sh: ${tiers[t]}: $need pool shards, where $want would keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x; a full pick's pool seats or three times the max hold it there" >&2
+      fi
     done
   fi
   [ -z "${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] || {

@@ -4,22 +4,17 @@
 // (slots, waiting jobs, local Unity failures), Runs, Pipelines and Tests (ci.js), and Jobs (jobs.js); what is red and the health chips are on Alerts (alerts.js). /api/infra asks
 // Prometheus the board's own queries; statuses are the cc:* rules, so nothing is judged here.
 
-// Prometheus has no push to a browser, so the open tab re-reads on the board's cadence
-// (REFRESH_SECS=60): the rules evaluate every minute, and faster only redraws the same numbers.
+// Prometheus, files and journald push nothing to a browser, so the open tab re-reads its timed
+// sources on the board's cadence (REFRESH_SECS=60): the rules evaluate every minute, and faster
+// only redraws the same numbers. Runs, Pipelines and Tests are read again on a ledger event instead.
 const INFRA_REFRESH_MS = 60e3;
+const INFRA_TIMED = new Set(["/api/infra", "/api/infra/machine", "/api/infra/pool", "/api/jobs"]);
 // Each fold's open state, which outlives the re-render on every refresh.
 const ist = { data: null, err: null, open: {} };
 
-// The URL's view keys of the tables under `pres`, as a query (blank with none).
-const infraView = (pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(st.views.infra, pre)])).toString();
-
-const refreshInfra = coalesce(async () => {
-  const view = infraView([...Object.values(INFRA_TABLES), PROV_PRE]);
-  try { ist.data = await api("/api/infra" + (view ? "?" + view : "")); ist.err = null; } catch (e) { ist.err = e.message; }
-  // An open page re-reads with the board, so its numbers move and a failed read retries.
-  if (infraPage()) refreshPage();
-  if (st.tab === "infra") renderInfra();
-});
+// The tab's read, its tables' view keys riding along; a view change reads what it moved.
+const infraPath = () => { const view = tblViews(st.views.infra, [...Object.values(INFRA_TABLES), PROV_PRE]); return "/api/infra" + (view ? "?" + view : ""); };
+const refreshInfra = () => TABS.infra.read();
 
 // Status as the cc:* rules give it: 0 ok, 1 warn, 2 red, anything else no data (hub_core
 // home::Level::of). The colour always comes with its word, hub_core's (TONE_WORD).
@@ -202,18 +197,6 @@ const QUEUED_CELLS = {
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
-// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
-// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
-// read (Space's classes).
-function tableRows(d, labelsOf, cells, empty) {
-  const t = d.table, rows = d.rows;
-  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
-  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
-  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
-  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
-    `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
-}
-
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
 // `pre`, read again with `refresh`. `empty` is said when it has no row at all.
 const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
@@ -324,19 +307,14 @@ const infraPage = () => {
   const p = INFRA_PAGES.find((r) => st.page.startsWith(r.word + "/"));
   return p ? { p, name: st.page.slice(p.word.length + 1) } : null;
 };
-// A read that lands after another page opened is dropped; a failed one keeps the last read up.
-// Its lists' view keys ride along, so the server sends each list under its own view.
-const refreshPage = coalesce(async () => {
-  const o = infraPage(), page = st.page;
-  if (!o || pgst.page !== page) return;
-  let data = null, err = null;
-  const view = infraView(Object.values(o.p.tables));
-  try { data = await api(o.p.api(o.name) + (view ? "&" + view : "")); } catch (e) { err = e.message; }
-  if (pgst.page !== page) return;
-  if (data) pgst.data = data;
-  pgst.err = err;
-  if (st.page === page) renderInfra();
-});
+// The open page's read, its lists' view keys riding along, so the server sends each list under its
+// own view; null on the tab's tables. A failed re-read keeps the last read up.
+const pagePath = () => {
+  const o = infraPage();
+  if (!o) return null;
+  const view = tblViews(st.views.infra, Object.values(o.p.tables));
+  return o.p.api(o.name) + (view ? "&" + view : "");
+};
 // Its header, back button and read errors, then its row's body.
 function infraPageHtml() {
   const o = infraPage();
@@ -496,7 +474,7 @@ const PAGE_LISTS = {
 };
 const PAGE_T = Object.fromEntries(INFRA_PAGES.map(({ word, tables }) => [word, Object.fromEntries(
   Object.entries(PAGE_LISTS[word]).map(([name, [cols, cells, empty]]) => [name,
-    infraTab(tables[name], () => pgst.data?.tables?.[name], () => refreshPage(), cols, cells, "search", empty)]))]));
+    infraTab(tables[name], () => pgst.data?.tables?.[name], () => refreshInfra(), cols, cells, "search", empty)]))]));
 // A page list: its table, or only its empty text when it holds no row at all (no bar over nothing).
 function pageList(d, word, name) {
   const v = d.tables[name];
@@ -598,13 +576,13 @@ function drawInfra() {
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;
   const badge = w === null ? ` <span class="chip sm" style="--c:var(--b-needs)" title="${NOT_READ}">waiting on you: ${NOT_READ}</span>`
     : w && w.count > 0 ? ` <a href="${esc(w.href)}" class="chip sm" style="--c:var(--b-needs)">${w.count} waiting on you, on Home</a>` : "";
-  let html = strip + head(grafana) + `<div class="cline">${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></div>`;
+  let html = strip + head(grafana) + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></div>`;
   html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
@@ -647,23 +625,39 @@ function renderInfra() {
 const infraFlagged = (d) => [d && d.ci && (d.ci.red || []).length && "ci", bld.data?.look && "runs", pip.data?.red > 0 && "pipelines",
   tst.data?.totals?.failed_suites > 0 && "tests", d?.providers?.level && d.providers.level !== "ok" && "providers"].filter(Boolean);
 
-const pollInfra = poll("infra", refreshInfra, INFRA_REFRESH_MS);
+// What the open inner tab shows reads; the others draw what they last read (the strip's counts
+// too) and read on their own show. A machine's or a pool's page reads only itself, a run's page its
+// run (ci.js), and every inner tab the Infra read its header and strip come from.
+const infraIn = () => innerOf("infra", st.arg)[0];
+const INFRA_OWN = { runs: () => [bld], pipelines: () => [pip], tests: () => (cas.run ? [tst, cas] : [tst]), jobs: () => [jst] };
+const infraOwn = () => (infraPage() || ciRunId() ? [] : (INFRA_OWN[infraIn()] || (() => []))());
+// An answer is the one asked for when it was read at that path; its error, when it failed there.
+const infraTake = (p, want, to) => { if (p.path === want && p.data !== undefined) to.data = p.data; to.err = p.errPath === want ? p.err : null; };
+const infraQ = queryTab("infra", {
+  reads: () => (infraPage() ? [pagePath()] : ciRunId() ? [runPath()] : [infraPath(), ...infraOwn().map((t) => t.path())]),
+  keys: ["/api/infra", "/api/infra/machine", "/api/infra/pool", "/api/builds", "/api/pipelines", "/api/tests", "/api/tests/cases", "/api/jobs"],
+  got(p) {
+    if (p.key === "/api/infra") infraTake(p, infraPath(), ist);
+    else if (p.key === "/api/infra/machine" || p.key === "/api/infra/pool") { const want = pagePath(); if (want && queryKey(want) === p.key) infraTake(p, want, pgst); }
+    else if (p.key === "/api/builds" && ciRunId()) runGot(p).catch((e) => (globalThis.reportError || console.error)(e));
+    else for (const t of [bld, pip, tst, cas, jst]) if (queryKey(t.api) === p.key && (p.path === t.path() || p.errPath === t.path())) t.take(p);
+  },
+  draw() { renderInfra(); for (const t of infraOwn()) if (t !== cas) t.render(); },
+  kinds: { builds: ["/api/builds", "/api/pipelines", "/api/tests"], pipelines: ["/api/pipelines"] },
+  ms: INFRA_REFRESH_MS,
+  every: (k) => INFRA_TIMED.has(k),
+});
 
 TABS.infra = {
-  // The Jobs section (jobs.js) reads its own source on its own timer; Runs, Pipelines and Tests
-  // (ci.js) read on show and again on each new ledger line (and Pipelines on a state.json write).
+  ...infraQ,
+  // Another page, run or job drops what was read for the last, then the show draws what is kept.
   show() {
     const page = infraPage() ? st.page : "";
-    if (page !== pgst.page) { Object.assign(pgst, { page, data: null, err: null }); if (page) refreshPage(); }
+    if (page !== pgst.page) Object.assign(pgst, { page, data: null, err: null });
     showRunPage();
-    renderInfra(); pollInfra(); showJobs(); bldFeed.show(!bld.data || bld.moved()); pipFeed.show(!pip.data || pip.moved()); tstFeed.show(!tst.data || tst.moved());
-    // A section not read yet says so at once: its read paints it only when it answers (a cold
-    // /api/pipelines takes seconds), and an empty element reads as a broken tab.
-    for (const t of [bld, pip, tst]) if (!t.data) t.render();
+    showJobs();
+    return infraQ.show();
   },
-  // Nothing on this machine changes Prometheus, so file events do not apply; only a resync does.
-  onEvent(ev) {
-    if (ev.kind === "resync" && st.tab === "infra") { refreshInfra(); jst.refresh(); }
-    bldFeed.onEvent(ev); pipFeed.onEvent(ev); tstFeed.onEvent(ev); runFeed.onEvent(ev);
-  },
+  // A strip pick (app.js innerGo) shows that inner tab's own reads.
+  inner: () => infraQ.show(),
 };
