@@ -477,9 +477,20 @@ asker_map() {
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
 # queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
-# its area from start until reap closes it, so a session that ended unreaped still holds it.
+# its area from start until reap closes it, so a session that ended unreaped still holds it, except
+# one in review whose every pr: has its merged: commit, no partial landing left, that reap read gone
+# and could not close ($DIR/stuck/<slug>, which only reap's gone paths write): a red item waiting on its
+# watch (reap_close_ok) works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch for days, and
+# db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
 queue_areas() {
-  agent-queue list --json --state active 2>/dev/null | jq -r 'select(.area) | "\(.project)/\(.area)"' 2>/dev/null
+  local f stuck=()
+  for f in "$DIR"/stuck/*; do [ -e "$f" ] && stuck+=("${f##*/}"); done
+  agent-queue list --json --state active 2>/dev/null | jq -r '
+    def words: [(. // "") | splits("\\s+") | select(. != "")];
+    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+    select(.area)
+    | select((.state == "review" and (.partial // "") != "yes" and (.slug | IN($ARGS.positional[])) and landed) | not)
+    | "\(.project)/\(.area)"' --args ${stuck[@]+"${stuck[@]}"} 2>/dev/null
   return 0
 }
 

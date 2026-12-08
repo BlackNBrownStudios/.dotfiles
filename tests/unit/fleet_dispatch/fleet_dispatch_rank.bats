@@ -157,6 +157,23 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" theask
 }
 
+@test "busy_areas: a review item reap read gone with every PR merged holds no area; an open, partial or live one still does (ar-8064)" {
+  # review_item <slug> <area> <pr> <merged> [partial] [stuck: 1 writes reap's marker]
+  review_item() {
+    started_item "$1" "lab:game-$1" run "$2" '' review
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i merged: $4" -e "/^---\$/i partial: ${5:-}" "$AGENT_QUEUE_DIR"/review/*-"$1".md
+    [ "${6:-}" != 1 ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\nfix(red): PR %s merged but the watch still trips\n' "$3" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+  }
+  review_item gone-merged watch 'o/game#12 o/core#3' 'aaa111 bbb222' '' 1
+  review_item gone-half combat 'o/game#13 o/core#4' 'ccc333' '' 1
+  review_item gone-partial tests 'o/game#14' 'ddd444' yes 1
+  review_item live-merged audio 'o/game#15' 'eee555'
+  review_item gone-nopr ui '' '' '' 1
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/audio","game/combat","game/tests","game/ui"]'
+}
+
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app
