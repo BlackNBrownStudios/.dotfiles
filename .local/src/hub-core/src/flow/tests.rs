@@ -1418,3 +1418,71 @@ fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
         );
     }
 }
+
+/// The rail's count of each state is the row count of the list that state opens: the task list
+/// under the stage's preset (`tasks::preset`), with the waiting part said under running.
+#[test]
+fn a_rail_count_is_its_stage_lists_total() {
+    use crate::table::View;
+    use crate::tasks::{self, Feed, Row, Sources};
+    let today = "2026-12-07";
+    let row = |id: &str, lane: &str, state: &str| Row {
+        project: Some("dotfiles".into()),
+        lane: lane.into(),
+        state: state.into(),
+        id: Some(id.into()),
+        closed: (state == "done").then(|| today.to_string()),
+        ..Row::default()
+    };
+    let feed = Feed {
+        today: today.into(),
+        rows: vec![
+            row("ar-1", "agent", "open"),
+            row("ar-2", "agent", "open"),
+            row("ar-3", "human", "open"),
+        ],
+        done: vec![row("ar-4", "agent", "done")],
+        ..Feed::default()
+    };
+    let item = |slug: &str, state| Item {
+        slug: slug.into(),
+        state,
+        project: "dotfiles".into(),
+        ..Item::default()
+    };
+    let items = [
+        item("q", State::Queued),
+        item("r", State::Running),
+        item("w", State::Waiting),
+        item("v", State::Review),
+    ];
+    let rows = tasks::all(&Sources {
+        feed: &feed,
+        items: &items,
+        inbox: &[],
+        candidates: &[],
+        done_since: 0,
+    });
+    let counts = tasks::stage_counts(&rows, today);
+    let q = Queue {
+        items: items.to_vec(),
+        ..Queue::default()
+    };
+    let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
+    let listed = |s: &str| {
+        let p = tasks::preset(s, today).unwrap();
+        View::new::<Row>(&p, "", "", "").apply(&rows).len()
+    };
+    assert!(!rail.nodes.is_empty());
+    for n in &rail.nodes {
+        assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
+    }
+    let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
+    let waiting = format!("{} waiting", listed("waiting"));
+    assert!(
+        running.subs.iter().any(|s| s.text == waiting),
+        "{:?}",
+        running.subs
+    );
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
+}

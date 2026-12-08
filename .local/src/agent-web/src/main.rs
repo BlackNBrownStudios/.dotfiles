@@ -132,7 +132,7 @@ struct AppState {
     actions: feed::Cache,
     work: worklog::Cache,
     intake: intake::Cache,
-    /// Flow's inbox panel's read (`outbox::review`).
+    /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
@@ -316,7 +316,6 @@ fn log_routes() -> Router<Shared> {
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
-        .route("/api/outbox/review", get(outbox::review))
 }
 
 /// Every route, behind the layers each one needs.
@@ -1132,16 +1131,26 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
 }
 
 /// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds.
+/// registry with its holds, and each stage list's total.
 async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
+    // Each node's count is its stage list's total (`tasks::counts`), the rows its table lists.
+    let (mut queue, verdict, counts) =
+        tokio::join!(s.queue.queue(), queue::verdict(), crate::tasks::counts(&s));
     queue.verdict = Some(verdict);
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
+        // A board that cannot be read gives the rail no counts, never another source's.
+        let counts = counts.unwrap_or_default();
+        let line = hub_core::flow::Rail::build_counted(
+            Some(&queue),
+            Some(&read),
+            &stages,
+            now,
+            Some(&counts),
+        );
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
     })
     .await

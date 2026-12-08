@@ -6,12 +6,14 @@
 //! Each row carries `actions`: the names `flow.json` gives its stage, the same ones the rail
 //! serves, so a row shows what its stage allows wherever it is drawn.
 
-use axum::extract::{Query, State};
+use std::collections::{BTreeMap, HashMap};
+
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use hub_core::intake_review::Line;
+use hub_core::intake_review::{Line, Review};
 use hub_core::layout;
-use hub_core::queue::{Candidate, Item};
+use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow};
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Sources};
 use serde::Deserialize;
@@ -37,7 +39,7 @@ struct Read<'a> {
     inbox: &'a [Line],
     candidates: &'a [Candidate],
     /// The registry's actions by state id, none when it could not be read (`errors` says why).
-    actions: &'a std::collections::BTreeMap<String, Vec<String>>,
+    actions: &'a BTreeMap<String, Vec<String>>,
     /// Why a part could not be read; the rest still shows.
     errors: Vec<String>,
     /// Epoch seconds of the local midnight: the done items shown are today's.
@@ -49,14 +51,17 @@ struct Read<'a> {
 /// told apart by position, never by its name, so the page's reads do not change.
 use tasks::count::EVERY_TASK as FIRST_CHIP;
 
+/// A row as both lists send it: the task, its key, its WHEN words and its stage's actions.
+fn row_json(r: &Read, t: &Row) -> Value {
+    let mut v = json!(t);
+    v["key"] = json!(t.key());
+    v["when"] = json!(t.when());
+    v["actions"] = json!(r.actions.get(&t.stage).cloned().unwrap_or_default());
+    v
+}
+
 fn shown(r: &Read, q: &TasksQuery) -> Value {
-    let rows = tasks::all(&Sources {
-        feed: r.feed,
-        items: r.items,
-        inbox: r.inbox,
-        candidates: r.candidates,
-        done_since: r.midnight,
-    });
+    let rows = rows_of(r);
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut kept, mut table) = view.summary(&rows);
     table::page(
@@ -68,16 +73,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     if let Some(first) = table.states.first_mut() {
         first.name = FIRST_CHIP;
     }
-    let rows: Vec<Value> = kept
-        .iter()
-        .map(|t| {
-            let mut v = json!(t);
-            v["key"] = json!(t.key());
-            v["when"] = json!(t.when());
-            v["actions"] = json!(r.actions.get(&t.stage).cloned().unwrap_or_default());
-            v
-        })
-        .collect();
+    let rows: Vec<Value> = kept.iter().map(|t| row_json(r, t)).collect();
     let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
         "today": r.feed.today,
@@ -88,52 +84,288 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     })
 }
 
+/// The three stores and the registry's actions, each through the cache that already holds it.
+struct Got {
+    feed: std::sync::Arc<Result<Feed, String>>,
+    items: Vec<Item>,
+    inbox: std::sync::Arc<Review>,
+    cands: Option<std::sync::Arc<Candidates>>,
+    actions: BTreeMap<String, Vec<String>>,
+    errors: Vec<String>,
+}
+
+impl Got {
+    async fn read(s: &Shared) -> ApiResult<Got> {
+        let (feed, (items, items_err), inbox, cands) = tokio::join!(
+            crate::board::kept(),
+            s.queue.items(),
+            s.inbox.gathered(),
+            crate::queue::read_candidates()
+        );
+        let feed = feed.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+        if let Err(e) = feed.as_ref() {
+            return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
+        }
+        let mut errors: Vec<String> = items_err.into_iter().chain(inbox.errors.clone()).collect();
+        let cands = cands
+            .map_err(|(_, e)| errors.push(format!("candidates: {e}")))
+            .ok();
+        // The registry is read from disk on each call, so off the runtime's threads.
+        let registry = tokio::task::spawn_blocking(hub_core::stage_switch::registry)
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        let actions = match registry {
+            Ok(reg) => reg
+                .states
+                .into_iter()
+                .filter(|st| !st.actions.is_empty())
+                .map(|st| (st.id, st.actions))
+                .collect(),
+            Err(e) => {
+                errors.push(e);
+                Default::default()
+            }
+        };
+        Ok(Got {
+            feed,
+            items,
+            inbox,
+            cands,
+            actions,
+            errors,
+        })
+    }
+
+    fn of(&self) -> Read<'_> {
+        Read {
+            // `read` refused a feed that is an error.
+            feed: self.feed.as_ref().as_ref().expect("a read feed"),
+            items: &self.items,
+            inbox: &self.inbox.lines,
+            candidates: self.cands.as_ref().map_or(&[], |c| c.rows.as_slice()),
+            actions: &self.actions,
+            errors: self.errors.clone(),
+            midnight: hub_core::text::local_day_start(chrono::Utc::now().timestamp()),
+        }
+    }
+}
+
+fn rows_of(r: &Read) -> Vec<Row> {
+    tasks::all(&Sources {
+        feed: r.feed,
+        items: r.items,
+        inbox: r.inbox,
+        candidates: r.candidates,
+        done_since: r.midnight,
+    })
+}
+
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let (feed, (items, items_err), inbox, cands) = tokio::join!(
-        crate::board::kept(),
-        s.queue.items(),
-        s.inbox.gathered(),
-        crate::queue::read_candidates()
-    );
-    let feed = feed.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    let feed = feed
-        .as_ref()
-        .as_ref()
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e.clone()))?;
-    let mut errors: Vec<String> = items_err.into_iter().chain(inbox.errors.clone()).collect();
-    let candidates = match &cands {
-        Ok(c) => c.rows.as_slice(),
-        Err((_, e)) => {
-            errors.push(format!("candidates: {e}"));
-            &[]
+    let got = Got::read(&s).await?;
+    Ok(Json(shown(&got.of(), &q)))
+}
+
+/// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws: none when
+/// the board could not be read, so the rail says it does not know rather than another count.
+pub async fn counts(s: &Shared) -> Option<BTreeMap<String, u64>> {
+    let got = Got::read(s).await.ok()?;
+    let r = got.of();
+    Some(tasks::stage_counts(&rows_of(&r), &r.feed.today))
+}
+
+/// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
+/// prefix (table.js `pre`), as the page draws them beside the state table.
+fn prefix(stage: &str) -> &'static str {
+    match stage {
+        "inbox" => "i",
+        "backlog" => "c",
+        _ => "",
+    }
+}
+
+/// A queue state as the stage Flow lists it under: waiting is running's waiting part.
+fn stage_of(state: hub_queue::State) -> (&'static str, &'static str) {
+    match state {
+        hub_queue::State::Queued => ("queued", ""),
+        hub_queue::State::Running => ("running", ""),
+        hub_queue::State::Waiting => ("running", "waiting"),
+        hub_queue::State::Review => ("review", ""),
+        hub_queue::State::Done => ("done", ""),
+    }
+}
+
+/// One stage's table on Flow: the list under that stage's preset (`tasks::preset`) and the
+/// search typed over it, sorted in the stage's own order (the queue's for an item's stage, the
+/// rank for the backlog) unless a column is picked, and paged at the size `layout` gives it.
+/// `only` narrows running, on a PR and done to their stuck rows, and running to its waiting part;
+/// `sel` is an item a link opens: its stage is served, with no `pg` on the page that holds it.
+/// Each row carries `detail`, the record its opened view draws: the item's queue view, or the
+/// inbox line with its kept answer. `all`, `stuck` and `waiting` count the tiles under the search;
+/// `needs_you` counts every waiting item, for the tab's badge.
+fn staged(
+    r: &Read,
+    queue: &[QueueRow],
+    asked: &str,
+    q: &HashMap<String, String>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<Value> {
+    let arg = |k: &str| q.get(k).map_or("", String::as_str);
+    let sel_row = Some(arg("sel"))
+        .filter(|s| !s.is_empty())
+        .and_then(|s| queue.iter().find(|x| x.item.slug == s));
+    let (stage, only) = match (sel_row, asked) {
+        (Some(x), _) => stage_of(x.item.state),
+        (None, "waiting") => ("running", "waiting"),
+        _ => (asked, arg("only")),
+    };
+    let today = r.feed.today.as_str();
+    let base = tasks::preset(stage, today)?;
+    let keys = table::Keys::of(q, prefix(stage));
+    let mut rows = rows_of(r);
+    tasks::with_queue(&mut rows, queue);
+    let at: HashMap<&str, usize> = queue
+        .iter()
+        .enumerate()
+        .map(|(n, x)| (x.item.slug.as_str(), n))
+        .collect();
+    rows.sort_by_key(|t| match stage {
+        "backlog" => t.order.map_or(usize::MAX, |n| n as usize),
+        _ => t
+            .item
+            .as_deref()
+            .and_then(|s| at.get(s))
+            .copied()
+            .unwrap_or(usize::MAX),
+    });
+    let typed = |p: &str| format!("{p} {}", keys.q);
+    let view = View::new::<Row>(&typed(&base), "", keys.sort, keys.dir);
+    let (mut kept, mut table) = view.summary(&rows);
+    let all = kept.len();
+    let stuck = kept.iter().filter(|t| t.stuck.is_some()).count();
+    let waits = (stage == "running").then(|| {
+        let p = tasks::preset("waiting", today).unwrap_or_default();
+        View::new::<Row>(&typed(&p), "", keys.sort, keys.dir).apply(&rows)
+    });
+    let waiting = waits.as_ref().map(Vec::len);
+    let only = match only {
+        "stuck" if matches!(stage, "running" | "review" | "done") => {
+            kept.retain(|t| t.stuck.is_some());
+            "stuck"
         }
-    };
-    // The registry is read from disk on each call, so off the runtime's threads.
-    let registry = tokio::task::spawn_blocking(hub_core::stage_switch::registry)
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()));
-    let actions = match registry {
-        Ok(reg) => reg
-            .states
-            .into_iter()
-            .filter(|st| !st.actions.is_empty())
-            .map(|st| (st.id, st.actions))
-            .collect(),
-        Err(e) => {
-            errors.push(e);
-            Default::default()
+        "waiting" if stage == "running" => {
+            kept = waits.unwrap_or_default();
+            "waiting"
         }
+        _ => "",
     };
-    let read = Read {
-        feed,
-        items: &items,
-        inbox: &inbox.lines,
-        candidates,
-        actions: &actions,
-        errors,
-        midnight: hub_core::text::local_day_start(chrono::Utc::now().timestamp()),
+    table.q = keys.q.to_string();
+    table.shown = kept.len();
+    table.states.clear();
+    table.legend = None;
+    table.links = table::links(&kept);
+    let state_table = format!("flow/{}", hub_core::flow::STATE_TABLE);
+    let per = layout::page_rows(match stage {
+        "inbox" => "flow/inbox",
+        "backlog" => "candidates",
+        _ => &state_table,
+    });
+    let sel = sel_row.map(|x| x.item.slug.as_str()).unwrap_or_default();
+    let page = keys.pg.parse().unwrap_or_else(|_| {
+        let at = kept
+            .iter()
+            .position(|t| !sel.is_empty() && t.item.as_deref() == Some(sel));
+        at.map_or(1, |at| at / per + 1)
+    });
+    table::page(&mut kept, &mut table, page, per);
+    let by_slug: HashMap<&str, &QueueRow> =
+        queue.iter().map(|x| (x.item.slug.as_str(), x)).collect();
+    let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
+        .map(|l| ((l.from.as_str(), l.raw.as_str()), l))
+        .collect();
+    let out: Vec<Value> = kept
+        .iter()
+        .map(|t| {
+            let mut v = row_json(r, t);
+            v["held"] = json!(t.held());
+            let item = t.item.as_deref().and_then(|s| by_slug.get(s));
+            if let Some(x) = item {
+                v["detail"] = crate::queue::row_view(x, now);
+            } else if t.stage == "inbox" {
+                let from = t.project.as_deref().unwrap_or("outbox");
+                if let Some(l) = lines.get(&(from, t.raw.as_str())) {
+                    v["detail"] = json!(l);
+                }
+            }
+            v
+        })
+        .collect();
+    let needs_you = r
+        .items
+        .iter()
+        .filter(|i| i.state == hub_queue::State::Waiting)
+        .count();
+    Some(json!({
+        "stage": stage,
+        "preset": base,
+        "today": today,
+        "errors": r.errors,
+        "table": table,
+        "rows": out,
+        "all": all,
+        "stuck": stuck,
+        "waiting": waiting,
+        "only": only,
+        "needs_you": needs_you,
+        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
+    }))
+}
+
+/// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
+/// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
+/// head facts, the inbox the triage panel's: its runner switch, the projects a line moves to, each
+/// project inbox's switch and the kept answers still live.
+pub async fn stage(
+    State(s): State<Shared>,
+    Path(asked): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Value>> {
+    let (got, recent) = tokio::join!(Got::read(&s), s.queue.recent());
+    let got = got?;
+    let now = chrono::Utc::now();
+    // The rows list today's items; a link may name one finished on an earlier day, which `sel`
+    // still opens, so the queue's rows are every item the kept list holds. Its failure is
+    // `got.errors`' already (the same read).
+    let queue = hub_queue::Queue {
+        items: recent.unwrap_or_default(),
+        sessions: hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp()),
+        ..Default::default()
     };
-    Ok(Json(shown(&read, &q)))
+    let qrows = queue.rows(now);
+    let r = got.of();
+    let mut v = staged(&r, &qrows, &asked, &q, now)
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("no stage {asked}")))?;
+    match v["stage"].as_str() {
+        Some("backlog") => {
+            if let Some(c) = &got.cands {
+                v["auto"] = json!(c.auto);
+                v["urgent_blocked"] = json!(c.urgent_blocked);
+                v["uncovered"] = json!(c.uncovered);
+                v["as_of"] = json!(c.as_of(chrono::Local::now()));
+            }
+        }
+        Some("inbox") => {
+            let i = &got.inbox;
+            let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
+                .filter_map(|l| l.hash.as_deref())
+                .collect();
+            v["live"] = json!(live);
+            v["runner_on"] = json!(i.runner_on);
+            v["projects"] = json!(i.projects);
+            v["inboxes"] = json!(i.inboxes);
+        }
+        _ => {}
+    }
+    Ok(Json(v))
 }
 
 #[cfg(test)]
@@ -256,5 +488,197 @@ mod tests {
             facets.contains(&"stage") && facets.contains(&"source"),
             "{facets:?}"
         );
+    }
+
+    fn at(t: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(t)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    /// One item in each queue state (r1 running two hours with no session: stuck), an old done
+    /// item a link may name, an agent and a human backlog row and an inbox line, served as `asked`.
+    fn staged_answer(asked: &str, query: &[(&str, &str)]) -> Value {
+        let now = at("2026-12-07T12:00:00Z");
+        let row = |id: &str, lane: &str| Row {
+            project: Some("dotfiles".into()),
+            lane: lane.into(),
+            state: "open".into(),
+            id: Some(id.into()),
+            text: format!("fix(x): {id}"),
+            raw: format!("- [ ] {id}"),
+            ..Row::default()
+        };
+        let feed = Feed {
+            rows: vec![row("ar-1", "agent"), row("ar-2", "human")],
+            today: "2026-12-07".into(),
+            ..Feed::default()
+        };
+        let all = hub_queue::parse(concat!(
+            r#"{"slug":"q1","state":"queued","project":"dotfiles","queued":"2026-12-07T09:00:00Z","task":"feat(b): up"}"#,
+            "\n",
+            r#"{"slug":"r1","state":"running","project":"dotfiles","started":"2026-12-07T10:00:00Z","task":"fix(d): run"}"#,
+            "\n",
+            r#"{"slug":"w1","state":"waiting","project":"playground","waiting":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
+            "\n",
+            r#"{"slug":"p1","state":"review","project":"dotfiles","started":"2026-12-07T08:30:00Z","pr":"o/r#4","task":"fix(e): pr"}"#,
+            "\n",
+            r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): done"}"#,
+            "\n",
+            r#"{"slug":"old","state":"done","status":"ok","project":"dotfiles","finished":"2026-12-01T10:00:00Z","task":"fix(a): old"}"#,
+        ));
+        let today: Vec<Item> = all.iter().filter(|i| i.slug != "old").cloned().collect();
+        let queue = hub_queue::Queue {
+            items: all,
+            sessions: Some(Default::default()),
+            ..Default::default()
+        };
+        let qrows = queue.rows(now);
+        let inbox = [Line {
+            from: "outbox".into(),
+            lane: None,
+            raw: "- a thought".into(),
+            text: "a thought".into(),
+            source: "capture",
+            since: None,
+            held: None,
+            hash: Some("h1".into()),
+            says: Some("file it".into()),
+            off: false,
+        }];
+        let actions = BTreeMap::new();
+        let r = Read {
+            feed: &feed,
+            items: &today,
+            inbox: &inbox,
+            candidates: &[],
+            actions: &actions,
+            errors: vec![],
+            midnight: hub_core::text::local_day_start(now.timestamp()),
+        };
+        let q: HashMap<String, String> = (query.iter())
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        staged(&r, &qrows, asked, &q, now).expect("a stage")
+    }
+
+    fn items(v: &Value) -> Vec<&str> {
+        (v["rows"].as_array().unwrap().iter())
+            .filter_map(|r| r["item"].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn each_stage_serves_its_presets_rows_with_the_queue_detail() {
+        let v = staged_answer("queued", &[]);
+        assert_eq!(
+            (v["stage"].as_str(), v["preset"].as_str()),
+            (Some("queued"), Some("stage:queued"))
+        );
+        assert_eq!(items(&v), ["q1"]);
+        assert_eq!(
+            v["rows"][0]["detail"]["slug"], "q1",
+            "the item's queue view"
+        );
+        assert_eq!(v["needs_you"], 1);
+        assert_eq!(items(&staged_answer("review", &[])), ["p1"]);
+        let done = staged_answer("done", &[]);
+        assert_eq!(done["preset"], "stage:done closed:2026-12-07");
+        assert_eq!(items(&done), ["d1"], "done lists what closed today");
+    }
+
+    #[test]
+    fn an_unknown_stage_is_none() {
+        let now = at("2026-12-07T12:00:00Z");
+        let feed = Feed::default();
+        let actions = BTreeMap::new();
+        let r = Read {
+            feed: &feed,
+            items: &[],
+            inbox: &[],
+            candidates: &[],
+            actions: &actions,
+            errors: vec![],
+            midnight: 0,
+        };
+        assert!(staged(&r, &[], "nope", &HashMap::new(), now).is_none());
+    }
+
+    #[test]
+    fn running_counts_its_stuck_and_waiting_rows_and_only_narrows_to_them() {
+        let v = staged_answer("running", &[]);
+        assert_eq!(
+            items(&v),
+            ["r1"],
+            "the running rows, the rail's running count"
+        );
+        assert_eq!(
+            (
+                v["all"].as_u64(),
+                v["stuck"].as_u64(),
+                v["waiting"].as_u64()
+            ),
+            (Some(1), Some(1), Some(1))
+        );
+        let stuck = staged_answer("running", &[("only", "stuck")]);
+        assert_eq!(
+            (items(&stuck), stuck["only"].as_str()),
+            (vec!["r1"], Some("stuck"))
+        );
+        let waits = staged_answer("waiting", &[]);
+        assert_eq!(
+            (
+                waits["stage"].as_str(),
+                waits["only"].as_str(),
+                items(&waits)
+            ),
+            (Some("running"), Some("waiting"), vec!["w1"])
+        );
+        let queued = staged_answer("queued", &[("only", "stuck")]);
+        assert_eq!(
+            (queued["only"].as_str(), queued["waiting"].is_null()),
+            (Some(""), true),
+            "no stuck tile on up next"
+        );
+    }
+
+    #[test]
+    fn a_linked_item_picks_its_stage_from_any_day() {
+        let v = staged_answer("queued", &[("sel", "w1")]);
+        assert_eq!(
+            (v["stage"].as_str(), v["only"].as_str()),
+            (Some("running"), Some("waiting"))
+        );
+        assert_eq!(v["sel"]["slug"], "w1");
+        let old = staged_answer("queued", &[("sel", "old")]);
+        assert_eq!(
+            (old["stage"].as_str(), old["sel"]["slug"].as_str()),
+            (Some("done"), Some("old"))
+        );
+        assert!(!items(&old).contains(&"old"), "done lists only today's");
+    }
+
+    #[test]
+    fn the_backlog_and_inbox_read_their_own_keys_and_rows() {
+        let b = staged_answer("backlog", &[("cq", "ar-2")]);
+        assert_eq!(b["preset"], "stage:backlog lane:agent");
+        assert!(
+            b["rows"].as_array().unwrap().is_empty(),
+            "the human row is not the agent backlog"
+        );
+        let b = staged_answer("backlog", &[("q", "ar-2")]);
+        assert_eq!(
+            b["rows"].as_array().unwrap().len(),
+            1,
+            "a plain q is the state table's"
+        );
+        assert_eq!(b["rows"][0]["id"], "ar-1");
+        let i = staged_answer("inbox", &[("iq", "thought")]);
+        assert_eq!(i["table"]["q"], "thought");
+        assert_eq!(
+            i["rows"][0]["detail"]["hash"], "h1",
+            "the line, its kept answer with it"
+        );
+        assert_eq!(i["rows"][0]["answer"], "file it");
     }
 }

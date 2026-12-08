@@ -98,6 +98,9 @@ fn put_item(r: &mut Row, i: &Item) {
     r.started = i.started.clone().filter(|s| !s.is_empty());
     r.account = i.account.clone().filter(|s| !s.is_empty());
     r.source = i.source().map(str::to_string);
+    if i.state == State::Done {
+        r.status = Some(i.status.clone().filter(|s| !s.is_empty()).unwrap_or("ok".into()));
+    }
 }
 
 /// A closed row's item is attached for its facts only; a live item also sets the stage.
@@ -134,6 +137,8 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     r.why = Some(c.why.clone()).filter(|s| !s.is_empty());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.clone();
+    r.order = Some(c.rank as u64);
+    r.start = Some(c.start_label()).filter(|s| !s.is_empty());
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
@@ -156,6 +161,11 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         text: i.task.clone(),
         stage: stage_of(i.state).into(),
         title: Shown::name(&i.title()),
+        // The day it finished, local as the feed's `today`: what `done`'s preset matches.
+        closed: i
+            .finished_at()
+            .filter(|_| i.state == State::Done)
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()),
         ..Row::default()
     };
     put_item(&mut r, i);
@@ -176,6 +186,8 @@ fn line_row(l: &Line) -> Row {
         stage: "inbox".into(),
         source: Some(l.source.to_string()),
         since: day,
+        hold: l.held.clone(),
+        answer: l.says.clone(),
         title: Shown::title(&l.text),
         ..Row::default()
     }
@@ -225,6 +237,58 @@ pub fn all(src: &Sources) -> Vec<Row> {
         rows.push(item_row(i, &profiles));
     }
     rows
+}
+
+/// The `flow.json` states that list tasks, each with a [`preset`].
+pub const PRESET_STAGES: [&str; 7] = [
+    "inbox", "backlog", "queued", "running", "waiting", "review", "done",
+];
+
+/// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
+/// counts it ([`stage_counts`]), and the same words typed on the Tasks tab list the same rows.
+/// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
+/// feed's local day. None for an id that is no stage.
+pub fn preset(stage: &str, today: &str) -> Option<String> {
+    Some(match stage {
+        "backlog" => "stage:backlog lane:agent".to_string(),
+        "done" => format!("stage:done closed:{today}"),
+        s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
+        _ => return None,
+    })
+}
+
+/// Each stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers, so
+/// a count and the list it opens never disagree.
+pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
+    use crate::table::View;
+    PRESET_STAGES
+        .iter()
+        .filter_map(|s| {
+            let q = preset(s, today)?;
+            let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
+            Some((s.to_string(), n as u64))
+        })
+        .collect()
+}
+
+/// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
+/// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
+/// The words are `QueueRow`'s cells, so the two never say it differently.
+pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
+    use crate::table::Row as _;
+    let by: HashMap<&str, &crate::queue::QueueRow> =
+        queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
+    for r in rows {
+        let Some(q) = r.item.as_deref().and_then(|s| by.get(s)) else {
+            continue;
+        };
+        r.order = q.start.map(|n| n as u64);
+        r.r#in = q.timing.in_state;
+        r.run = q.timing.run;
+        r.hold = q.val("hold").shown();
+        r.ci = q.val("ci").shown();
+        r.stuck = q.stuck().then(|| q.state_word().to_string());
+    }
 }
 
 #[cfg(test)]

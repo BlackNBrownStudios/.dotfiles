@@ -648,16 +648,24 @@ mod tests {
     }
 
     #[test]
-    fn the_page_picks_the_states_the_server_lists() {
+    fn each_flow_chip_reads_a_stage_the_server_serves() {
         let js = include_str!("../static/queue.js");
-        let picks: Vec<String> = crate::queue::PICKS
-            .iter()
-            .map(|s| format!("\"{s}\""))
+        let line = js
+            .lines()
+            .find(|l| l.starts_with("const Q_STAGE = {"))
+            .expect("queue.js maps each chip to its stage (Q_STAGE)");
+        let stages: Vec<&str> = line
+            .split(':')
+            .skip(1)
+            .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert!(
-            js.contains(&format!("const Q_PICKS = [{}];", picks.join(", "))),
-            "queue.js Q_PICKS is the states the server's table lists"
-        );
+        assert_eq!(stages.len(), 4, "four chips: {line}");
+        for s in stages {
+            assert!(
+                hub_core::tasks::PRESET_STAGES.contains(&s),
+                "queue.js reads /api/tasks/{s}, a stage the server has no preset for"
+            );
+        }
     }
 
     #[test]
