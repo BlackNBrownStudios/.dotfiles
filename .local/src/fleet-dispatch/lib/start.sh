@@ -414,7 +414,7 @@ start_fresh() {
 }
 
 # start_mark <step> -- add <step>'s seconds since the last mark to cmd_start's st_times, said once it started.
-start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - st_mark ))s"; st_mark=$SECONDS; }
+start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} ))s"; st_mark=$SECONDS; }
 
 # cmd_start -- THE way an agent starts a session, whoever it is: this runner's `run` pass, an
 # agent launching one for a board row, a reboot restore. Each comes out tagged @dispatch on its

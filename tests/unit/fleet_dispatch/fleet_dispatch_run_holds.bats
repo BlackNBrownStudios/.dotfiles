@@ -626,6 +626,7 @@ chain_phase() {
   # The start says each step's seconds, so a slow start names its slow step; the round's one pull is not one (ar-8066).
   assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
   refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*pull'
+  assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }
 
 # ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never

@@ -78,15 +78,22 @@ harness_ready_why() {
 # fleet-dispatch there prints nothing on stdout, so none of them reads ready. The harnesses are checked at once
 # and said in the order given: in turn, six took 10.9 s of a kick's first probe (agy's ready probe about 4 s, ar-8066).
 cmd_harness_ready() {
-  local h why i=0 d
+  local h i=0 d
   local -a pids=()
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-harness-ready.XXXXXX") || return 1
+  # No temp dir: one at a time, as before, never an empty answer that reads as no harness ready.
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-harness-ready.XXXXXX") || { for h; do harness_ready_line "$h"; done; return 0; }
   for h; do
-    { if why=$(harness_ready_why "$h"); then echo "$h"; else echo "$h: $why"; fi; } >"$d/$i" &
+    harness_ready_line "$h" >"$d/$i" &
     pids[i]=$! i=$((i + 1))
   done
   for i in "${!pids[@]}"; do wait "${pids[i]}"; cat "$d/$i" 2>/dev/null; done
   rm -rf "$d"
+}
+
+# harness_ready_line <harness> -- cmd_harness_ready's line for it.
+harness_ready_line() {
+  local why
+  if why=$(harness_ready_why "$1"); then echo "$1"; else echo "$1: $why"; fi
 }
 
 # cmd_kit -- one line, space-separated: each launcher this machine runs a fleet session on (claude when
