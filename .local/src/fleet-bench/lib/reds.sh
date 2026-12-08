@@ -236,6 +236,24 @@ hold_ledger() {
       // (on("prs-only") | "prs-only \(.base)") // $fallback'
 }
 
+# hold_moved <merges> -> the merges, each GitHub repo the run ledger does not list renamed to the slug
+# GitHub answers for it. A merge is recorded under its repo's slug at the time, and a moved repo's
+# old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
+# its merges from before then read "not in the run ledger" and were held against nothing. A repo
+# that did not move, a failed read, or an unreadable list keeps its slug, which hold_reds then names.
+hold_moved() {
+  local listed repo to moved='{}'
+  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
+  [ -n "$listed" ] || { printf '%s\n' "$1"; return 0; }
+  while IFS= read -r repo; do
+    to=$(hold_memo "moved_${repo//\//_}" gh api "repos/$repo" --jq .full_name 2>/dev/null) || continue
+    [ -z "$to" ] || [ "${to,,}" = "${repo,,}" ] || moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
+  # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
+  done < <(jq -r --argjson l "$listed" 'map(.repo) | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
+  # bounded: one old -> new slug pair per moved repo
+  jq -c --argjson m "$moved" 'map(.repo = ($m[.repo] // .repo))' <<<"$1"
+}
+
 # hold_runs <owner/repo> -> the runs main's pushes started, from main_runs (exit 3: the run ledger
 # does not sync the repo; exit 5: it lists the repo for its PRs alone, so no run of it is ever read).
 # A scheduled run is left out: it fails on the environment moving, not on a merge.
@@ -387,6 +405,7 @@ hold_reds() {
     | select((.[0] // "" | test("^[^/# ]+/[^/# ]+#[0-9]+$")) and .[1] != null)
     | {slug: $i.slug, repo: (.[0] | split("#")[0]), n: (.[0] | split("#")[1]), sha: .[1], at: ($i.finished | ep)}]' <<<"$2") || return 1
   [ "$merges" != '[]' ] || return 0
+  merges=$(hold_moved "$merges") || return 1
   if since=$(watch_tripped_since "$w" "$t"); then
     near=$(jq -c --argjson s "$since" --argjson h "$h" 'map(select(.at <= $s and $s - .at <= $h))' <<<"$merges")
     if [ "$near" != '[]' ]; then

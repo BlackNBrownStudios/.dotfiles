@@ -64,7 +64,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kblack0610/.dotfiles
-          ref: ${{ github.repository == 'Kblack0610/.dotfiles' && github.sha || 'main' }}
+          # repository is the Forgejo mirror's name for the private caller there; on GitHub it
+          # redirects to kblack0610-lab/.dotfiles, the public repo since 2026-12-08
+          ref: ${{ github.repository == 'kblack0610-lab/.dotfiles' && github.sha || 'main' }}
           path: .skill-lint
           sparse-checkout: |
             .local/bin
