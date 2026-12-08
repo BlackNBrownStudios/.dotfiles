@@ -11,10 +11,10 @@ kpi_live() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads kpi_live "$@"; return; }
   local PAR PAR_PIDS no
   par_open || return 1
-  par_go asks quiet $BENCH_ASKS_ALL_CMD
-  par_go comms quiet $BENCH_COMMS_CMD kpi --json
-  par_go judge quiet $BENCH_JUDGE_CMD kpi --json
-  par_go owners quiet timeout 60 $BENCH_OWNERS_CMD count --json
+  par_go asks no_stderr $BENCH_ASKS_ALL_CMD
+  par_go comms no_stderr $BENCH_COMMS_CMD kpi --json
+  par_go judge no_stderr $BENCH_JUDGE_CMD kpi --json
+  par_go owners no_stderr timeout 60 $BENCH_OWNERS_CMD count --json
   par_go parity parity_kpi "$1"
   par_go pool pool_reads "$1"
   par_go close close_start_kpi "$1"
@@ -26,8 +26,8 @@ kpi_live() {
     --starts "$CLAUDE_STARTUP_LOG" --calls "$BENCH_CALLS" --pool "$PAR/pool" --close "$PAR/close"
 }
 
-# quiet <cmd>... -> cmd with its stderr dropped: a reader whose failure the store op reports itself.
-quiet() { "$@" 2>/dev/null; }
+# no_stderr <cmd>... -> cmd with its stderr dropped: a reader whose failure the store op reports itself.
+no_stderr() { "$@" 2>/dev/null; }
 
 # pool_reads <now> -> what pool_busy_share is read from: the time average of cc:pool_busy over
 # cc:pool_slots, summed over the pools fleet-dispatch's idle-pool rank term watches (BENCH_CLASSES
@@ -50,7 +50,7 @@ pool_reads() {
 # each read that failed, so its KPIs read null, never 0.
 churn_go() {
   par_go events churn_events
-  par_go merges quiet $BENCH_CHURN_MERGES_CMD
+  par_go merges no_stderr $BENCH_CHURN_MERGES_CMD
 }
 
 # churn_events -> agent-runtime's chain events; fails when the event log cannot be read.
