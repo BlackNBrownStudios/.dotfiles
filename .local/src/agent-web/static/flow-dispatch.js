@@ -7,9 +7,8 @@
 // The writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. The read happens only while the panel is picked (dashboards rule 10).
 
-// The projects' table: its view keys carry this prefix (dpq, dps, ...) in the URL and in
-// /api/settings (settings.rs DISPATCH_PRE). settings.js's read draws it; this keeps its view and its repaint.
-const CONTROLS_PRE = "dp";
+// The projects' table (prefix CONTROLS_PRE, declared in settings.js beside the read that sends it).
+// settings.js's read draws it; this keeps its view and its repaint.
 const CONTROLS_COLS = { project: ["project", "n"], stage: ["stage", "muted"], dispatch: ["dispatch", "", true], share: ["share", "", true], focus: ["focus", "", true] };
 const controlsT = tblTab({
   tab: "flow", id: "flow-dp", el: "flow", pre: CONTROLS_PRE, hint: "search, or dispatch:off", refresh: () => settingsRefresh(),
@@ -17,7 +16,8 @@ const controlsT = tblTab({
   body: () => controlsBody(sset.data.projects), render: () => settingsRender(),
 });
 
-// Each project's dispatch (off: dispatch starts none of its rows), share (the most of the starts
+// Each project's dispatch (off: dispatch starts none of its rows; backfill: only once no other board
+// has a row that qualifies), share (the most of the starts
 // dispatch gives it) and focus (its release windows run as sprints until it ends). A share the pick
 // does not list (set by hand, 33) stays shown as it is.
 function controlsBody(g) {
@@ -27,7 +27,7 @@ function controlsBody(g) {
     const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
     const share = { ...r, share: r.share == null ? "none" : r.share };
     return `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td><td class="muted">${esc(r.stage || "-")}</td>` +
-      settingsToggle(r, "dispatch", ["on", "off"]) +
+      settingsSeg(r, "dispatch", ["on", "backfill", "off"]) +
       settingsSwitch(share, "share", shares) + settingsPrio(r, g.focus_hours || []) + `</tr>`;
   });
   return tblPanel(tblHead(t.table, CONTROLS_COLS), rows);
@@ -36,13 +36,13 @@ function controlsBody(g) {
 function dispatchProjects(g) {
   if (g.error) return errPanel(g.error, { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
 
 // The dispatch groups, then the projects.
 function dispatchControls(d) {
   const groups = d.groups.filter((g) => g.inner === "dispatch").map((g) =>
-    secHead("", g.title.text, g.items.length, "", "h3") + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("");
+    secHead("", g.title.text, g.items.length, "", "h3") + setTable(g.items, settingsRowOpts())).join("");
   return groups + dispatchProjects(d.projects);
 }
 

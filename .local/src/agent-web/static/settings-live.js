@@ -15,13 +15,13 @@
 const SETTINGS_LIVE_MS = 15e3;
 
 const slive = {
-  // The switches, the last refusal per section, the action waiting on its second click ("kind:arg") and the one write in flight.
-  data: null, err: null, msg: {}, ask: "", busy: "",
+  // The switches, the last refusal per section, and the action waiting on its second click ("kind:arg"); a write in flight is mutating("live").
+  data: null, err: null, msg: {}, ask: "",
   // The hold and quarantine forms' drafts, and the watch whose quarantine form is open.
   draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" },
   qopen: "",
-  // The fleet lease's Renew: in flight, what it printed, its refusal.
-  lease: { busy: false, out: "", err: "" },
+  // The fleet lease's Renew: what it printed, its refusal (in flight is mutating("live:renew")).
+  lease: { out: "", err: "" },
   // The toast of the last mode or hold click: its words and the write that undoes it.
   toast: null,
 };
@@ -66,14 +66,17 @@ const liveReq = (kind, arg) => ({
 // The section a write's refusal shows under.
 const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind);
 
+// A write's pending id: the control it was sent from spins until it answers.
+const livePend = (kind, arg) => `live:${kind}:${arg || ""}`;
+
 // A button, or for a dangerous one its second click: "Sure?" with a way out.
 function liveButton(kind, arg, label, cls = "btn") {
-  const key = `${kind}:${arg || ""}`, busy = slive.busy === key;
+  const key = `${kind}:${arg || ""}`;
   const a = ` data-lk="${kind}" data-la="${esc(arg || "")}"`;
   if (LIVE_ASKS.has(kind) && slive.ask === key) {
     return `<span class="capask">Sure? <button class="btn sm primary"${a} data-yes>Yes</button> <button class="btn sm" data-keep>Keep it</button></span>`;
   }
-  return `<button class="${cls}"${a}${busy ? " disabled" : ""}>${busy ? "Working..." : label}</button>`;
+  return `<button class="${cls}"${a}${pendingAttrs(livePend(kind, arg))}>${label}</button>`;
 }
 
 // The toast of a write that went through, from the switches as they were before it, or null when it changed nothing.
@@ -113,7 +116,7 @@ function liveRead(what, err) {
 
 function settingsMode(m) {
   if (m.error) return liveRead("the machine mode", m.error);
-  const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${slive.busy === `mode:${name}` ? " disabled" : ""}>${esc(label)}</button>`;
+  const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${pendingAttrs(livePend("mode", name))}>${esc(label)}</button>`;
   const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
   const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
@@ -152,20 +155,19 @@ function settingsStages(h) {
 // this is for a lease that lapsed or a machine that should take it now.
 function settingsLease() {
   const l = slive.lease;
-  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${l.busy ? " disabled" : ""}>${l.busy ? "Working..." : "Renew lease"}</button></div>` +
+  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${pendingAttrs("live:renew")}>Renew lease</button></div>` +
     (l.out ? `<div class="muted wrap">${l.out.split("\n").map(esc).join("<br>")}</div>` : "") + errPanel(l.err) +
     `<div class="muted fold">The machine holding it runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
 }
 
 async function settingsRenew() {
   const l = slive.lease;
-  l.busy = true; l.err = "";
-  settingsRender();
+  if (mutating("live:renew")) return;
+  l.err = "";
   try {
-    const r = await actRun("renew", {}, "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.");
+    const r = await mutate({ action: "renew", pending: "live:renew", ask: "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.", throws: true });
     if (r) l.out = r.output || "Renewed.";
   } catch (e) { l.err = e.message; }
-  l.busy = false;
   settingsRender();
 }
 
@@ -212,27 +214,32 @@ function settingsWatches(d) {
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));
 
-const settingsLiveRefresh = coalesce(async () => {
-  try { slive.data = await api(settingsLivePath()); slive.err = null; } catch (e) { slive.err = e.message; }
+// Read again now (after a write or a view change); a read of the switches already out shares it.
+async function settingsLiveRefresh() {
+  try { slive.data = await queryFresh(settingsLivePath()); slive.err = null; } catch (e) { slive.err = e.message; }
   settingsRender();
-});
+}
 
-// A write: busy until it answers, the refusal under its section, then the switches are read again.
+// A write: its control pending until it answers, the refusal under its section, then the switches are read again
+// (mutate's invalidates).
 // `undo` is the write an Undo posts: its own body, and no toast of its own.
 async function settingsLiveAct(kind, arg, undo = null) {
-  const sec = liveSection(kind), was = slive.data;
+  const sec = liveSection(kind), was = slive.data, pending = livePend(kind, arg);
+  if (mutating(pending)) return;
   settingsShowToast(null);
-  slive.busy = `${kind}:${arg || ""}`; slive.msg[sec] = ""; slive.ask = "";
+  slive.msg[sec] = ""; slive.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   try {
     const body = undo ? undo.body : liveReq(kind, arg);
-    await (LIVE_ACTIONS[undo ? undo.kind : kind] ? actRun(LIVE_ACTIONS[undo ? undo.kind : kind], body, true) : post(`/api/settings/${LIVE_ROUTES[kind]}`, body));
+    const action = LIVE_ACTIONS[undo ? undo.kind : kind];
+    const reread = ["/api/settings/live"];
+    await mutate(action ? { action, params: body, ask: true, pending, invalidates: reread, throws: true } : { route: `/api/settings/${LIVE_ROUTES[kind]}`, params: body, pending, invalidates: reread, throws: true });
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
       let unread = "";
-      try { slive.data = await api(settingsLivePath()); } catch (e) { unread = e.message; }
+      try { slive.data = await queryFresh(settingsLivePath()); } catch (e) { unread = e.message; }
       const at = !unread && slive.data?.mode?.undo_at;
       if (at) toast.undo.body.at = at; else delete toast.undo;
       if (unread) toast.text += ` No Undo: the mode was not read again: ${unread}`;
@@ -241,9 +248,7 @@ async function settingsLiveAct(kind, arg, undo = null) {
     if (kind === "hold") slive.draft.holdReason = ""; if (kind === "quarantine") { slive.draft.qWhy = ""; slive.qopen = ""; }
   }
   catch (e) { slive.msg[sec] = e.message; }
-  slive.busy = "";
   settingsRender();
-  settingsLiveRefresh();
 }
 
 // The first click of a dangerous button asks, its Yes sends; any other click drops the ask.
@@ -279,5 +284,11 @@ $("settings").addEventListener("click", (e) => {
   else if (b.dataset.renew !== undefined) settingsRenew();
 });
 
-// Read while Switches or Watches shows (settings.js SETTINGS_LIVE), and stopped once neither does.
-const pollSettingsLive = poll("settings", settingsLiveRefresh, SETTINGS_LIVE_MS, () => settingsShows(SETTINGS_LIVE));
+// Read while Switches or Watches shows (settings.js SETTINGS_LIVE), its tick stopped once neither does.
+const settingsLiveQ = queryTab("settings", {
+  shown: () => settingsShows(SETTINGS_LIVE),
+  reads: () => [settingsLivePath()],
+  got(p) { if (p.data !== undefined) slive.data = p.data; slive.err = p.err; },
+  draw: () => settingsRender(),
+  ms: SETTINGS_LIVE_MS,
+});

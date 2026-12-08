@@ -109,6 +109,7 @@ teardown() {
 # every call lands in calls.log; `ptask ... start <id>` fails once closed.<id> exists (no open row);
 # `ptask ... add` prints its row with id lv-9 (lv-<n> counting up from story.seq when that file holds <n>) and exits 0, or, with
 # story.rc set, prints story.out on stderr and exits story.rc (3 is ptask's "already open").
+# `ptask ... epics` prints epics.out (the sheet's open epics, TSV).
 # `ptask ... propose` prints propose.out, else its words unchanged; propose.rc makes it refuse.
 # `ptask ... done` fails once done.rc exists (no open row), `ptask ... run` once run.rc does; `ptask ... list` prints list.out, or fails with list.rc.
 # `log ... --action reopened` prints reopened.jsonl (the row's reopen events), or fails once log.rc exists.
@@ -141,6 +142,7 @@ case " $* " in
   [ ! -e "$NOTES_FIXTURE/done.out" ] || { cat "$NOTES_FIXTURE/done.out" >&2; exit 1; } ;;
 *' run '*) [ ! -e "$NOTES_FIXTURE/run.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
+*' epics '*) cat "$NOTES_FIXTURE/epics.out" 2>/dev/null; exit 0 ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 ' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ -s "$NOTES_FIXTURE/trace" ] || { echo "no event in the record matches" >&2; exit 1; }; cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac

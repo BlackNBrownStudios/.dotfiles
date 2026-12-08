@@ -30,13 +30,23 @@ function cBody(d) {
   return `<div class="kb-card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
 }
 
-function cRead() { if (cShown()) covst.refresh(); }
+// Coverage reads when it shows; what this browser kept draws while it does.
+const covQ = tblReads(covst, { tab: "projects-coverage" });
+const cRead = () => covQ.show();
 
-// An opened product's tabs, by project key: {data} or {err}, read once per open.
+// An opened product's tabs, by project key: {data, err} as query.js holds them (err: the last read
+// failed; data, if any, is the last good one). What this browser kept draws at once, and an open
+// reads them again once they are older than the stale time.
 const deptGot = {};
+const deptPath = (key) => `/api/projects/${encodeURIComponent(key)}/departments`;
+function deptTake(key) {
+  const p = queryPeek(deptPath(key));
+  if (p && (p.data !== undefined || p.err)) deptGot[key] = { data: p.data, err: p.err };
+}
 async function deptRead(key) {
-  try { deptGot[key] = { data: await api(`/api/projects/${encodeURIComponent(key)}/departments`) }; }
-  catch (e) { deptGot[key] = { err: e.message }; }
+  deptTake(key);
+  await query(deptPath(key), { keep: true }).catch(() => null);
+  deptTake(key);
   if (st.tab === "projects" && pst.open === key) renderProjects();
 }
 const deptOf = (key, id) => deptGot[key]?.data?.product?.depts?.find((d) => d.id === id) || null;
@@ -76,10 +86,10 @@ const D_PART = {
 function deptPane(key, id) {
   const got = deptGot[key];
   if (!got) return `<div class="muted">Reading the departments...</div>`;
-  if (got.err) return errPanel(got.err, { card: true });
+  if (!got.data) return errPanel(got.err, { card: true });
   const d = deptOf(key, id);
   if (!d) return `<div class="kb-card muted">${esc(got.data.says || NOT_READ)}</div>`;
   const secs = PROJECT_DEPTS.find((t) => t[0] === id)[2];
-  return `<div class="muted qstats">${esc(d.question)}</div>` +
+  return stalePanel(got.err) + `<div class="muted qstats">${esc(d.question)}</div>` +
     secs.map((s) => D_PART[s.slice(s.lastIndexOf("-"))](d, s)).join("");
 }

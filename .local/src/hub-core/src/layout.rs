@@ -77,11 +77,11 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-pub const TABS: [Tab; 17] = [
+pub const TABS: [Tab; 18] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
     // heading that opens its site's root. Then the Directory, every system the site list names
-    // by its section (`sites::List::directory`).
+    // in one table, its section a facet (`sites::List::directory`).
     Tab {
         id: "kblab",
         site: "kblab",
@@ -188,6 +188,18 @@ pub const TABS: [Tab; 17] = [
                 sections: &["stages", "requirements"],
             },
         ],
+    },
+    // Every task at every stage as one list (`hub_core::tasks::all`, agent-web `/api/tasks`): the
+    // board's rows, the queue's items and the inbox's lines, each a filter of this table away
+    // from the tab that shows it (ar-8178, epic ar-7961).
+    Tab {
+        id: "tasks",
+        site: "work",
+        group: "Plan",
+        title: "Tasks",
+        question: "Which tasks are there, and where is each?",
+        sections: &["table"],
+        inner: &[],
     },
     // The agents site's root, titled as its site, so the site switcher's link is its one entry
     // in the sidebar (as the Overview's is): the agents' headline cards (`cards::site`), red
@@ -586,7 +598,9 @@ pub const FOLD_ROWS: usize = 50;
 /// - Judges' two verdict tables share Log's tab: at 20 each the fixture drew 2,707 px
 ///   (2026-11-18), so 18.
 /// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
-/// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
+/// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200; an
+///   opened run's jobs page as Jobs, so a matrix run is one page and its Steps fold, drawn from
+///   the same rows, lists every job.
 /// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
@@ -815,12 +829,12 @@ pub const PROJECT_PAGE: [Inner; 9] = [
         title: "Overview",
         sections: &["p-needs", "p-flight", "p-systems"],
     },
-    // The project's sprints: the open window with its committed rows, the ones queued behind it,
-    // and the scored past (`hub_core::project_sprints`); the open and queued rows were Board's table.
+    // The project's sprints: its open and queued windows in one table, the scored past
+    // (`hub_core::project_sprints`) and By area across sprints; the windows were Board's table.
     Inner {
         id: "sprint",
         title: "Sprint",
-        sections: &["p-sprint", "p-sprint-queued", "p-sprint-past"],
+        sections: &["p-sprint", "p-sprint-past", "p-sprint-across"],
     },
     Inner {
         id: "rows",
@@ -1028,10 +1042,11 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and the
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, the
 /// Agents and Ops roots, whose cards and vitals the TUI's Overview already draws on one screen
-/// (`hub --tab agents` opens one), so no digit moves.
-pub const OFF_BAR: [&str; 3] = ["daily", "agents", "ops"];
+/// (`hub --tab agents` opens one), and Tasks, whose list the TUI shows as Projects' Board, so no
+/// digit moves.
+pub const OFF_BAR: [&str; 4] = ["daily", "agents", "ops", "tasks"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
 /// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.

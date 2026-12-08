@@ -116,7 +116,8 @@ check_probe signed-in 1 yes
 
 # Every local Rust tool the installer lists (local_rust_tools), read from it, not copied.
 rust_tools=$(bash -c '. "$1/.local/src/installation_scripts/base_functions.sh" && local_rust_tools' _ "$(cd "$(dirname "$0")/.." && pwd)" | cut -d: -f1 | tr '\n' ' ')
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools"' wt fleet-dispatch; do
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools"' wt fleet-dispatch agent-queue; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
-  claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client'
+  claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client
+  agent-queue --version'
 echo "smoke: ok"

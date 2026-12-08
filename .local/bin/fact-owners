@@ -119,6 +119,10 @@ def owned_files():
             t = os.path.realpath(p)
             if any(t == os.path.join(ROOT, s) or t.startswith(os.path.join(ROOT, s) + "/") for s in sm):
                 continue
+            # A link to a built binary (.local/bin/agent-queue -> the fleet crate's target/release)
+            # is no source: its source is the crate, listed on its own, and unbuilt it dangles.
+            if re.match(r"\.local/src/[^/]+/target/", os.path.relpath(t, os.path.realpath(ROOT))):
+                continue
         out.append(os.path.realpath(p) if os.path.islink(p) else p)
     if PRIVATE:
         pl = subprocess.run(["git", "-C", PRIVATE, "ls-files", "--"] + PRIVATE_TREES, capture_output=True, text=True).stdout.split("\n")
@@ -420,8 +424,10 @@ PAIR = re.compile(r'^\s*\(\s*"([^"]*)"\s*,\s*"[^"]*"\s*\),?\s*$')
 BRANCH = re.compile(r"\b(then|else)\s*\(?\s*$")
 
 
+# A line whose quoted strings are mostly other names (a table's column roster that names `epic` and
+# `run`) is not a list of the fact's words: they count only when they are at least half its strings.
 def line_vocab(ln, words):
-    found = set()
+    found, quoted, hits = set(), 0, 0
     p = PAIR.match(ln)
     if p and not all(t in words for t in p.group(1).split()):
         return found
@@ -429,9 +435,11 @@ def line_vocab(ln, words):
         if BRANCH.search(ln[:m.start()]):
             continue
         toks = (m.group(1) or m.group(2) or "").split()
+        quoted += 1
         if toks and all(t in words for t in toks):
+            hits += 1
             found.update(toks)
-    return found
+    return found if 2 * hits >= quoted else set()
 
 
 def code_text(f, tests=False):

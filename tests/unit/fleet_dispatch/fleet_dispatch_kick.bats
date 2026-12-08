@@ -333,36 +333,97 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the kick's own start wrote a wake"
 }
 
-# ar-5068: one kick started 5 items in 2 min 37 s, each start about 15 s past the kick's 15 s of reads, and a
-# timed pass waits KICK_WAIT_S (120 s) for a kick's lock. KICK_STARTS caps a kick; the rest waits.
+# ar-5068: one kick started 5 items in 2 min 37 s, one launch after another, and a timed pass waits KICK_WAIT_S
+# (120 s) for a kick's lock; a cap of one start a kick hid it, and the fleet started one session a minute. A round
+# launches its picks at once (ar-4935).
 five_items() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   export DISPATCH_PER_PASS=0   # no pass cap: the room is the five units the pace target leaves
   export DISPATCH_TARGET_AWAY=5
-  stub wt 'n=$(( $(cat "$NOTES_FIXTURE/wt.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/wt.n"; echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-$n"'
+  wt_counted 'echo "game-agent-$k"'
   local i
   for i in 1 2 3; do agent-queue add --project game --slug "g$i" "game $i" >/dev/null; done
   for i in 1 2; do agent-queue add --project app --slug "a$i" "app $i" >/dev/null; done
 }
 queued_n() { find "$AGENT_QUEUE_DIR/queued" -name '*.md' 2>/dev/null | grep -c .; }
 running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c .; }
+# wt_counted <body>: a wt stub that logs its call and runs <body> with $k, its call's number, counted under a lock
+# (launches run at once, so a bare read-and-write of the count would hand two of them one number).
+wt_counted() {
+  stub wt "k=\$(flock '$SANDBOX/wt.lock' bash -c 'n=\$(( \$(cat \"\$1\" 2>/dev/null || echo 0) + 1 )); echo \$n > \"\$1\"; echo \$n' _ '$SANDBOX/wt.n')
+echo \"wt \$*\" >> \"\$NOTES_FIXTURE/calls.log\"
+$1"
+}
 
-@test "a kick starts at most KICK_STARTS items with room for more, leaves the rest queued, and names the cap (ar-5068)" {
+@test "a kick launches a round's starts at once, and its whole room starts (ar-4935)" {
   five_items
-  KICK_STARTS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
-  assert_success
-  assert_output --partial "kick: started 2, the kick's cap (KICK_STARTS=2); the rest of the room waits for the next wake or pass"
+  # Launches 1 to 3 each say so on in.<k> and hold in wt new until go.<k>: in.3 arrives only while all three
+  # are in wt new at once, which a launch loop that waits on each start never reaches.
+  local k pid
+  for k in 1 2 3; do mkfifo "$SANDBOX/in.$k" "$SANDBOX/go.$k"; done
+  wt_counted "if [ -p '$SANDBOX/in.'\$k ]; then echo in > '$SANDBOX/in.'\$k; cat '$SANDBOX/go.'\$k >/dev/null; fi; echo \"game-agent-\$k\""
+  release() { for k in 1 2 3; do timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.$k" || true; done; }
+  "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  pid=$!
+  for k in 1 2 3; do
+    timeout 30 cat "$SANDBOX/in.$k" >/dev/null || { release; wait "$pid"; fail "launch $k never ran beside the others: $(cat "$SANDBOX/kick.out")"; }
+  done
+  release
+  wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
+  run cat "$SANDBOX/kick.out"
+  assert_equal "$(grep -c 'started queue item' <<<"$output")" 5
   assert_output --regexp 'kick steps: pr waits [0-9]+s, gates '
   refute_output --partial 'under-used'
-  assert_equal "$(running_n)" 2
-  assert_equal "$(queued_n)" 3
-  # Negative control: with no cap the same kick starts all five.
-  KICK_STARTS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
-  assert_success
-  refute_output --partial "kick's cap"
+  refute_output --partial 'could not start'
   assert_equal "$(running_n)" 5
   assert_equal "$(queued_n)" 0
+}
+
+@test "a launch that fails leaves the round's other starts started and gives its units to the next pick (ar-4935)" {
+  five_items
+  export DISPATCH_TARGET_AWAY=3
+  wt_counted 'if [ "$k" = 2 ]; then echo "command too long" >&2; exit 1; fi; echo "game-agent-$k"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'command too long'
+  assert_equal "$(grep -c 'kick: could not start queue item' <<<"$output")" 1
+  # Three units: the round's two starts and the one the next round picks with the failed launch's unit.
+  assert_equal "$(grep -c 'started queue item' <<<"$output")" 3
+  assert_equal "$(running_n)" 3
+  assert_equal "$(queued_n)" 2
+}
+
+@test "a round launches no more than DISPATCH_LAUNCH_FAIL_RUN before one start works, so a broken launch fails that many (ar-4554)" {
+  five_items
+  wt_counted 'echo "tmux: no server" >&2; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_failure
+  assert_equal "$(grep -c 'kick: could not start queue item' <<<"$output")" 3
+  assert_equal "$(grep -c '^wt new' "$NOTES_FIXTURE/calls.log")" 3
+  assert_equal "$(queued_n)" 5
+  # Negative control: launches that work fill the room in the rounds after the first.
+  : > "$NOTES_FIXTURE/calls.log"
+  wt_counted 'echo "game-agent-$k"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(running_n)" 5
+}
+
+@test "each pick of a round reads the room with the round's earlier picks pending on their account (ar-4935)" {
+  five_items
+  acct main:ok
+  # The room stub notes how many starts each ask carried as pending.
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct '[ "$1 ${2:-}" != "room --json" ] || grep -c "^claude" <<<"${CLAUDE_ACCT_PENDING:-}" >> "$NOTES_FIXTURE/pending.log"
+exec claude-acct-room "$@"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(running_n)" 5
+  # Round one picks three (the fail-run cap until a launch works), round two the last two; each pick's own
+  # ask sees the picks before it in its round, never one already launched.
+  run sort -u "$NOTES_FIXTURE/pending.log"
+  assert_output $'0\n1\n2'
 }
 
 # wake_left_unread: .wake moved after the read .wake-read notes, as an exit line leaves it (ar-7894).
@@ -371,15 +432,14 @@ wake_left_unread() {
 }
 
 # ar-6548: on 2026-11-28, 20 closes landed during a kick at its cap, which ended the rounds unread, and the path
-# unit dropped their wakes (it stops watching while the kick runs). The cap is a round's: a moved wake gets a round.
+# unit dropped their wakes (it stops watching while the kick runs). A moved wake gets a round of its own.
 @test "a close that lands during a capped round gets a round of its own; a pass waiting on the lock or the last round ends them (ar-6548)" {
   five_items
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   # The first hold read is a close landing mid-round (agent-queue's wake); the reads after it move nothing.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo \"\$(date +%s) item-moved closed-mid-round\" > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
-  KICK_STARTS=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  DISPATCH_PER_PASS=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  assert_output --partial "kick: started 1, the kick's cap (KICK_STARTS=1)"
   assert_output --partial 'round 2: pr waits '
   refute_output --partial 'round 2: gates'   # the gates are read once a kick (ar-7539)
   assert_output --partial ' item-moved closed-mid-round]'
@@ -390,7 +450,7 @@ wake_left_unread() {
   # Negative control: a pass waiting on the lock ends the rounds, so the kick runs no round 2 and says so.
   # The kick is the waiting pid here, exec'd under the mark, so the mark names a live fleet-dispatch.
   rm -f "$SANDBOX/hold.done"
-  KICK_STARTS=1 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  DISPATCH_PER_PASS=1 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
   assert_output --partial 'a pass waits on the lock: the pass or the next kick reads it'
   wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)
@@ -399,7 +459,7 @@ wake_left_unread() {
   rm -f "$FLEET_DISPATCH_DIR/.pass-wait"
   # A wake that moves every round runs out the rounds, and the last line says the next kick reads it.
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$(date +%s%N) item-moved again\" > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
-  KICK_STARTS=1 KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  DISPATCH_PER_PASS=1 KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=2)'
   wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)
@@ -413,6 +473,8 @@ wake_left_unread() {
 @test "a kick notes the wake it read, and its stop starts the next kick only for a wake it never read (ar-7894)" {
   game_ready
   mkdir -p "$FLEET_DISPATCH_DIR"; echo "1 item-moved first" > "$FLEET_DISPATCH_DIR/.wake"
+  # Under INVOCATION_ID a start's wt new runs through systemd-run (no_inherit): never the host's real one.
+  stub systemd-run 'while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"'
   INVOCATION_ID=run1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial '[wake 1 item-moved first]'
@@ -440,11 +502,14 @@ wake_left_unread() {
 
 # ar-7539: a kick cost about a core. Each round asked every worker for its kit and harnesses again (about 3 s a
 # worker), and the room's counts read the queue 6 or 7 times and asked each worker session over ssh once per count.
-@test "a kick asks each worker for its kit once and its load each round, and its room asks each worker session once a round (ar-7539)" {
+@test "a kick asks each worker for its kit once and its load each round, and its room asks each worker once a round for all its sessions (ar-7539, ar-8066)" {
   game_ready
   worker '2.0 16 1 50'
   remote_item far
-  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # A second session on the same worker: the room asks tmux about both in one ssh (ar-8066).
+  started_item far2 lab:game-agent-2 run
+  sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem running far2)"
+  printf 'game-agent-1\ngame-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   fleet_state 1
   rm -f "$FLEET_DISPATCH_DIR/.wake"
   # A wake that moves every round runs both rounds, and each reads the room.
@@ -455,7 +520,10 @@ wake_left_unread() {
   # Two probes, one a round, so round 2 reads the load after round 1's starts; only the first asks the kit.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" 2
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 1
+  # One ssh a round for both sessions: one a session made it 4.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 2
+  grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session' | grep -q 'lab:game-agent-1 lab:game-agent-2' ||
+    fail "the room's ssh did not ask about both sessions of razer-laptop"
   # Negative control: a timed pass keeps nothing from a kick, so every probe it makes asks the kit.
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

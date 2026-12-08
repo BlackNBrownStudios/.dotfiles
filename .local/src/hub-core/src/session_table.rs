@@ -64,7 +64,7 @@ pub fn is_unlinked(s: &Value) -> bool {
 }
 
 /// Where a row came from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     /// A row of the state document: a session alive now.
@@ -97,7 +97,7 @@ fn runs_on(host: &str) -> String {
 }
 
 /// One row of the table.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionRow {
     /// What the selection follows: the target of a live row, else the item or session id.
     pub key: String,
@@ -1056,7 +1056,8 @@ mod tests {
     fn the_chips_split_the_rows() {
         let r = rows(&state(), &vocab(), &feed(), &[]);
         let v = View::new::<SessionRow>("", "", "", "");
-        let n: Vec<(&str, usize)> = v.states(&r).iter().map(|c| (c.name, c.n)).collect();
+        let chips = v.states(&r);
+        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.name, c.n)).collect();
         assert_eq!(
             n,
             [

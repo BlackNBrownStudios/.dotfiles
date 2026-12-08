@@ -5,7 +5,7 @@
 //! CI job are `waiting`. The KPI tile labels both surfaces draw are here too ([`TILES`]).
 
 pub use agent_core::vocab::Vocab;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The Queue table's STATE words that need saying: an item not started (`queue::State::Queued`),
 /// and a running or review item that is stuck (`queue::QueueRow::state_word`).
@@ -95,7 +95,7 @@ pub fn tile(key: &str) -> &'static str {
 }
 
 /// What one row's state means, for its colour (docs/dashboards.md rule 5).
-#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Bad,
@@ -300,10 +300,14 @@ mod tests {
         let chip = |n: &str| s.states.iter().find(|c| c.name == n).unwrap();
         // `all` is plain; `stuck` holds the one row with no runner, so it is red and carries its
         // legend line; `free` holds none, so it is plain whatever its word.
-        assert_eq!((chip("all").tone, chip("all").means), (None, None));
+        assert_eq!(
+            (chip("all").tone, chip("all").means.as_deref()),
+            (None, None)
+        );
         assert_eq!((chip("stuck").n, chip("stuck").tone), (1, Some(Level::Bad)));
         assert!(chip("stuck")
             .means
+            .as_deref()
             .unwrap()
             .starts_with("the chip for a job"));
         assert_eq!(chip("free").tone, None);

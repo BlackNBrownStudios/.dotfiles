@@ -103,11 +103,16 @@ pr_park_mark() {
 # new session. A fleet worker's row is read and closed on its machine over the one ssh path (pane_run),
 # by its own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
 # neither closed nor paged, and the next check tries again.
-# takeover_blocker <branch> <cwd> <dirty> <item> <host|-> -> why no fresh agent can take the row over,
-# nothing when one can; exit 2, nothing printed, when its worker did not answer over ssh.
+# A canary eval's row (its item's `canary` in the state doc: a canary item still running for the session, in a lane
+# outside a sandbox, fleet-sessions collect_item) is closed with no branch, tree or push check: it runs on a detached HEAD by design, and its diff is a throwaway the score puts
+# aside, not work to save. reap then settles its item by its asks, else failed, as a human closing it after the
+# page did. 6 of the 7 "no branch of its own" pages from 11-20 to 12-07 were canaries, 7h of one trip (ar-5878).
+# takeover_blocker <branch> <cwd> <dirty> <item> <host|-> [canary slug|-] -> why no fresh agent can take the
+# row over, nothing when one can; exit 2, nothing printed, when its worker did not answer over ssh.
 takeover_blocker() {
   local branch="$1" cwd="$2" dirty="$3" item="$4" host="$5" n out rc=0
   [ "$item" != - ] || { echo "no queue item owns it, so no agent would take it over"; return; }
+  [ "${6:--}" = - ] || return 0
   case "$branch" in -|main|master|HEAD) echo "it holds no branch of its own"; return ;; esac
   [ "$dirty" != x ] || { echo "its tree state could not be read"; return; }
   [ "$dirty" = 0 ] || { echo "its tree has uncommitted changes"; return; }
@@ -122,11 +127,11 @@ takeover_blocker() {
 }
 
 takeover_sample() {
-  local sid target pane fact idle branch cwd dirty item at when now why rc n srv host wdc acted=""
+  local sid target pane fact idle branch cwd dirty item canary at when now why rc n srv host wdc acted=""
   local wd="${FLEET_WIND_DOWN:-$SHEPHERD_BIN/../src/tmux/wind-down.sh}"
   now="$(date +%s)"
   touch "$TAKEOVERS" 2>/dev/null || return 0
-  while IFS=$'\t' read -r sid target pane fact idle branch cwd dirty item; do
+  while IFS=$'\t' read -r sid target pane fact idle branch cwd dirty item canary; do
     case "$sid" in ''|*/*|.|..) continue ;; esac
     srv="$(pane_server "$target")"; [ -n "$srv" ] && [[ "$pane" == %* ]] || continue
     at="$(sed -n '/^at: /{s///p;q;}' "$LEDGER/$sid" 2>/dev/null)"
@@ -135,14 +140,19 @@ takeover_sample() {
     awk -F'\t' -v s="$sid" -v f="$fact" '$1 == "page" && $2 == s && $3 == f { found = 1 } END { exit !found }' "$TAKEOVERS" && continue
     host="$(pane_host "$target")"
     [ "$host" = - ] || pane_lib || continue
-    rc=0; why="$(takeover_blocker "$branch" "$cwd" "$dirty" "$item" "$host")" || rc=$?
+    rc=0; why="$(takeover_blocker "$branch" "$cwd" "$dirty" "$item" "$host" "$canary")" || rc=$?
     [ "$rc" != 2 ] || continue
     if [ -z "$why" ]; then
       pane_takes_keys "$host" "$srv" "$pane" || continue
       wdc=("$wd"); [ "$host" = - ] || wdc=(sh -c 'exec "$HOME/.local/src/tmux/wind-down.sh" "$@"' wind-down)
       rc=0; pane_run "$host" "${wdc[@]}" close --server "$srv" --pane "$pane" --sid "$sid" >/dev/null 2>&1 || rc=$?
       [ "$host" = - ] || [ "$rc" != 255 ] || continue
-      if [ "$rc" = 0 ]; then
+      if [ "$rc" = 0 ] && [ "$canary" != - ]; then
+        printf 'close\t%s\t%s\t%s\n' "$canary" "$now" "$sid" >> "$TAKEOVERS"
+        cmd_log "takeover: $target: closed its window, quiet ${idle}m past its nudge; canary $canary has no work to save, reap settles it" >/dev/null
+        acted=$EPOCHSECONDS
+        continue
+      elif [ "$rc" = 0 ]; then
         n="$(awk -F'\t' -v b="$branch" '$1 == "close" && $2 == b { n++ } END { print n + 0 }' "$TAKEOVERS")"
         printf 'close\t%s\t%s\t%s\n' "$branch" "$now" "$sid" >> "$TAKEOVERS"
         cmd_log "takeover: $target: closed its window, quiet ${idle}m past its nudge; item $item takes branch $branch over (try $((n + 1)) of $FLEET_SHEPHERD_TAKEOVER_TRIES)" >/dev/null
@@ -159,7 +169,7 @@ takeover_sample() {
   done < <(jq -r "$FIN_JQ$CLOSE_NUDGE_JQ$CLOSE_REFUSED_JQ$TAKEOVER_JQ"'(.sessions // [])[] | select(takeover_row)
     | select(all(.session_id, .target, .pane; type == "string" and . != "" and (test("[\t\n]") | not)))
     | [.session_id, .target, .pane, ((.fact // "-") | tostring | gsub("[\t\n]"; " ")), ((.idle_min // 0) | floor),
-       (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-")]
+       (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-"), (.item.canary // "-")]
     | map(tostring | if . == "" then "-" else gsub("[\t\n]"; " ") end) | @tsv' "$STATE_FILE" 2>/dev/null)
   [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
