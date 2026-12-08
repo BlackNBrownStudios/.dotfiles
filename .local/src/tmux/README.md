@@ -273,7 +273,7 @@ Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch
 
 #### The ssh agent in a world's panes
 
-On a host with the systemd agent (`.config/environment.d/ssh-agent.conf`), `.tmux.conf` pins `SSH_AUTH_SOCK` to `$XDG_RUNTIME_DIR/ssh-agent.socket` and takes the agent variables out of `update-environment`, so a client that makes or attaches a session cannot change which agent its panes see. A forwarded agent from an ssh login does not reach a pane there; the host's agent does. `tests/ui/ssh_agent_env.bats` checks it.
+On a host with the systemd agent (`.config/environment.d/ssh-agent.conf`), `.tmux.conf` pins `SSH_AUTH_SOCK` to `$XDG_RUNTIME_DIR/ssh-agent.socket` and takes the agent variables out of `update-environment`, so a client that makes or attaches a session cannot change which agent its panes see. A forwarded agent from an ssh login does not reach a pane there; the host's agent does. To use another agent in one session, `tmux set-environment -t <session> SSH_AUTH_SOCK <socket>`: a reload clears only the `-SSH_AUTH_SOCK` marker, never a value. `tests/ui/ssh_agent_env.bats` checks it.
 
 | symptom | cause | fix |
 |---|---|---|

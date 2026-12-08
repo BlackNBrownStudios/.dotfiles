@@ -14,8 +14,9 @@ setup() {
 
   SRV="batsagent$$"
   SOCK="$XDG_RUNTIME_DIR/ssh-agent.socket"
-  sed -n '/^if-shell .*ssh-agent\.socket/,/^}/p' "$REPO_ROOT/.tmux.conf" > "$HOME/agent.conf"
-  [ -s "$HOME/agent.conf" ] || fail "no ssh-agent block in .tmux.conf"
+  # From the list reset through the TERM appends: the order of those lines is part of what is pinned.
+  sed -n '/^set -gu update-environment$/,/^set -ga update-environment TERM_PROGRAM$/p' "$REPO_ROOT/.tmux.conf" > "$HOME/agent.conf"
+  grep -q '^if-shell .*ssh-agent\.socket' "$HOME/agent.conf" || fail "no ssh-agent block in .tmux.conf"
 }
 
 teardown() {
@@ -40,6 +41,9 @@ pane_agent() {
   cat "$out"
 }
 
+# count_word <word> <text> -- how many whitespace-separated words of text equal word.
+count_word() { tr -s ' \n' '\n\n' <<<"$2" | grep -cxF -- "$1" || true; }
+
 @test "with the host agent socket, panes of a session an agentless client made get the agent" {
   make_agent_socket
   t new-session -d -s old
@@ -47,27 +51,48 @@ pane_agent() {
   assert_output -- '-SSH_AUTH_SOCK'
 
   t source-file "$HOME/agent.conf"
-  wait_until "! t show-environment -t old SSH_AUTH_SOCK >/dev/null 2>&1"
+  run t show-environment -t old SSH_AUTH_SOCK
+  assert_failure
   run t show-environment -g SSH_AUTH_SOCK
   assert_output "SSH_AUTH_SOCK=$SOCK"
   run t show-options -gv update-environment
   refute_output --partial SSH_AUTH_SOCK
   refute_output --partial SSH_AGENT_PID
   assert_output --partial SSH_CONNECTION
+  [ "$(count_word TERM "$output")" -eq 1 ] || fail "TERM is not in the list once: $output"
 
   run pane_agent old
   assert_output "$SOCK"
-  # A session made, or attached, by an agentless client after the reload keeps it too.
-  t new-session -d -s new
+}
+
+@test "with the host agent socket, a client bringing another agent does not change the panes'" {
+  make_agent_socket
+  t new-session -d -s old
+  t source-file "$HOME/agent.conf"
+  env SSH_AUTH_SOCK=/elsewhere/agent.sock "$REAL_TMUX" -L "$SRV" -f /dev/null new-session -d -s new
   run pane_agent new
   assert_output "$SOCK"
+}
+
+@test "a reload keeps an agent set on one session on purpose, and the list does not grow" {
+  make_agent_socket
+  t new-session -d -s old
+  t source-file "$HOME/agent.conf"
+  t set-environment -t old SSH_AUTH_SOCK /forwarded/agent.sock
+  t source-file "$HOME/agent.conf"
+  run t show-environment -t old SSH_AUTH_SOCK
+  assert_output "SSH_AUTH_SOCK=/forwarded/agent.sock"
+  run t show-options -gv update-environment
+  [ "$(count_word TERM "$output")" -eq 1 ] || fail "TERM is not in the list once: $output"
 }
 
 @test "with no host agent socket, tmux keeps its default agent variables" {
   t new-session -d -s old
   t source-file "$HOME/agent.conf"
+  t source-file "$HOME/agent.conf"
   run t show-options -gv update-environment
   assert_output --partial SSH_AUTH_SOCK
+  [ "$(count_word TERM "$output")" -eq 1 ] || fail "TERM is not in the list once: $output"
   run t show-environment -t old SSH_AUTH_SOCK
   assert_output -- '-SSH_AUTH_SOCK'
 }
