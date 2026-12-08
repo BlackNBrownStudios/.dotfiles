@@ -66,7 +66,7 @@ verdicts() {
   # session.KEEP_HAND_OPEN, in a version whose program reads it: the setting in force now (an older
   # program does not read it, so the diff shows what the switch changes). An unset one leaves the program's own true.
   if grep -q 'keep_hand_open' <<<"$prog"; then
-    keep="${FLEET_KEEP_HAND_OPEN:-$("$(dirname "$(readlink -f "$0")")/settings" get session.KEEP_HAND_OPEN 2>/dev/null)}"
+    keep="${FLEET_KEEP_HAND_OPEN:-$("$(dirname "$(readlink -f "$0")")/settings" get session.KEEP_HAND_OPEN 2>/dev/null || true)}"
     [ -z "$keep" ] || args+=(--arg keep_hand_open "$keep")
   fi
   out='.close = null | '"$prog"' | {id: (.session_id // .target), target, bucket, v: (.close.verdict // "-"), why: (.close.why // "-")}'

@@ -147,10 +147,14 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 : "${FLEET_CHAT_CLOSE_H:=24}"
 # session.KEEP_HAND_OPEN (who: human, default true): false releases a stay or chat label once the row is DONE
 # (every plan phase ticked or queued, or its work landed) with no open ask, so the quiet timer closes it.
-# The registry row is a private-repo PR that lands after this one, so a registry without it reads as its default, true.
-: "${FLEET_KEEP_HAND_OPEN:=$(settings_get session.KEEP_HAND_OPEN 2>/dev/null)}"
-: "${FLEET_KEEP_HAND_OPEN:=true}"
-[[ "$FLEET_KEEP_HAND_OPEN" == true || "$FLEET_KEEP_HAND_OPEN" == false ]] || { echo "fleet-sessions: FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env)" >&2; exit 1; }
+# A registry that has no such row yet (its private-repo PR lands after the code's) reads as the row's default, true;
+# any other failure of the read stops the tool, as for the thresholds. Drop the "is not a setting" arm once the row is live.
+: "${FLEET_KEEP_HAND_OPEN:=$(settings_get session.KEEP_HAND_OPEN 2>&1)}"
+case "$FLEET_KEEP_HAND_OPEN" in
+  true|false) ;;
+  *"is not a setting"*) FLEET_KEEP_HAND_OPEN=true ;;
+  *) echo "fleet-sessions: FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env): $FLEET_KEEP_HAND_OPEN" >&2; exit 1 ;;
+esac
 for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP; do
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
