@@ -156,8 +156,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/item.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/gates.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/add.sh"
@@ -279,7 +277,7 @@ ACTIVE="queued running waiting review"
 # The one closer, beside this script (TMUX_CLOSE when the script runs from a copy, as in tests).
 TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 
-# take_lock [-s]: every taker passes through .gate and closes it once in. A waiting writer holds the
+# The queue lock (take_lock, lib/core.sh; taken by the store core, queue/lock.rs): every taker passes through .gate and lets it go once in. A waiting writer holds the
 # gate, so a new read queues behind it and the writer waits only for the reads already in. Why: flock
 # lets a shared taker in while an exclusive one waits, so overlapping lists (agent-web, hub, panel,
 # dispatch, about 16 at once under load) held .lock shared without a gap and every write timed out
@@ -292,15 +290,15 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
 # 8>&- (memo, the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
-# can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
+# can tell it from a refusal and take the lock again. Each timeout appends one line to AQ_LOCK_MISS_LOG naming the holders (lock-miss reads it).
 LOCK_BUSY=$EX_TEMPFAIL
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
 AQ_HEADERLESS_LOG="$AQ_DIR/headerless.log"
 
-# item_twins <slug> <file>... -- stop the whole command, from inside a $(...) too (AQ_TWIN_SIG, trapped
-# at the entry point), so no caller reads either copy as the item and an add that asks whether the slug
+# A slug in two active files stops the whole command, from inside a $(...) too (store_rc sends AQ_TWIN_SIG,
+# trapped at the entry point), so no caller reads either copy as the item and an add that asks whether the slug
 # is queued does not read no. The hand repair keeps the copy that is right and deletes the other.
 AQ_TWIN_SIG=USR1
 
@@ -327,7 +325,8 @@ AQ_EX_HELD=5
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
-# A promote's add (--from board:<project>:<id>) whose row another live item already works or takes (live_owner row):
+# A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
+# linked before the lock) another live item already works or takes (live_owner row; board_row_owner, story_owner):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).
@@ -710,6 +709,8 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 # active plan item's phases:, arms the hook itself (phases_resolve). A read sees the store as of this
 # host's last write or store-sync.timer pass; a transition reads origin's copy first (store-sync fresh,
 # below). A verb not in the list syncs, so a new writer is never left unpushed.
+# `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
+[ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
 AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss credit-of overlaps grant-names ask-holds human-work"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done

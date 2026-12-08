@@ -23,13 +23,13 @@ load 'common'
   # when it did not (2026-11-21, ar-4357); it passes --queue-only, so pull-after starts none.
   AGENT_QUEUE_START=0 "$AQ" add --project level --running --slug z1 "parent" >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move z1 done --status ok >/dev/null
-  assert_called 'fleet-dispatch pull-after --queue-only lv-9'
+  assert_called 'fleet-dispatch pull-after --queue-only lv-11'   # ph1 lv-9, f1 lv-10: the stub mints a new id a row
   : > "$NOTES_FIXTURE/calls.log"
   # A pull that fails leaves the rows to the next pass, and the close stands.
   "$AQ" add --project level --running --slug x1 "parent" >/dev/null
   FD_EXIT=1 run "$AQ" move x1 done --status ok
   assert_success
-  assert_output --partial 'the rows after lv-9 were not pulled now, so the next dispatch pass promotes them'
+  assert_output --partial 'the rows after lv-12 were not pulled now, so the next dispatch pass promotes them'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x1.md)" status)" = ok ]
 }
 
@@ -184,7 +184,8 @@ EOF
 }
 
 @test "add --plan: a phase that takes a row is ranked by it, the higher of the plan's priority and the row's" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  # the rows P3 and P4 file are minted past the board's, as notes does: one live item a row (story_owner)
+  story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "urgent"},
                  {project: "level", id: "lv-2", state: "open", priority: "low"},
                  {project: "level", id: "lv-3", state: "done", priority: "urgent"}]}' > "$NOTES_FIXTURE/board.json"
