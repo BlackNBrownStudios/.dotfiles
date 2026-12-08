@@ -37,6 +37,8 @@ The `Check` cell is one of three things:
 - `human`: only the human can attest it, so the gate lists it and never fails on it.
 - anything else: no predicate yet. The gate lists it as TODO with this text, which names what checks it today, if anything.
 
+A HUMAN or TODO row links its evidence: each file in the lab's `docs/evidence/` with a `Stage: <stage>` line and a `Requirement: <text>` line, the row's Requirement cell exactly, is printed after the row as `(evidence: <files>)` and in `--json` as its `evidence` array. The record is a dated measurement or drill an agent wrote (host, SHA, figures, PRs); the human attests a `human` row from it, and it never turns a row into a PASS. A reworded row drops its links until the records name the new text, as a `not_applicable` mark does in `systems.md`.
+
 The `Dept` cell names the department that owns the row, one id from Departments below; the check exits 2 on any other word. `project-stage-check <name> --by-dept` prints a project's rows grouped by it, which is each department's list of what that project has and lacks.
 
 | Stage | Applies | Requirement | Check | Dept |

@@ -7,21 +7,41 @@
   queue-baseline calls [--hours N] [--json]    agent-queue calls per verb that Claude sessions made,
                                                from the Bash tool calls in the transcripts
   queue-baseline latency [--runs N] [--json]   wall time of the hot read verbs, p50/p95/max, run live
+  queue-baseline runtime [--runs N] [--project P] [--json]
+                                               the agent-runtime perf baseline on this host: a dispatch
+                                               pass (run --dry-run), a project page and the projects
+                                               table (hub), and a queue add and close in a scratch store
+  queue-baseline load --home DIR [--projects N] [--rows N] [--plans N] [--project P] [--runs N]
+                      [--writers N] [--json]   the load test at a brief's number: DIR becomes a copy of
+                                               the live lab, plans and queue, raised to N projects, N rows
+                                               on the biggest one and N plan files by the notes and queue
+                                               writers, then the page reads are timed while N writers add
+                                               and close queue items
 
 Epic ar-8003 (agent-queue as a Rust crate): P2 writes the baseline, P10 and P41 re-measure with
-the same commands, so a counting change here is a change of the baseline. Env: QB_AQ is the agent-queue binary (default
-`agent-queue`), QB_JOURNAL a file of journal lines read instead of journalctl, QB_PROJECTS the
-transcript roots (colon-separated, default ~/.claude/projects), QB_NOW an ISO time standing in
-for now. Script and daemon callers of agent-queue are not counted: no call log exists for them.
+the same commands, so a counting change here is a change of the baseline. runtime and load are the
+stage evidence of stages.md (alpha "A perf baseline measured on the real deploy target", beta "a load
+test at the brief's number"), recorded in the agent-runtime lab's docs/evidence/. Neither writes the
+live queue or board: queue writes go to a scratch HOME holding copies of the live agentctl settings,
+admission and flow tables. Env: QB_AQ is the agent-queue binary (default
+`agent-queue`), QB_HUB, QB_DISPATCH and QB_NOTES the hub, fleet-dispatch and notes binaries,
+QB_LIVE_HOME the home the copies come from (default HOME), QB_JOURNAL a file of journal lines read
+instead of journalctl, QB_PROJECTS the transcript roots (colon-separated, default ~/.claude/projects),
+QB_NOW an ISO time standing in for now. Script and daemon callers of agent-queue are not counted: no
+call log exists for them.
 """
 import argparse
 import json
 import math
 import os
 import re
+import shutil
+import socket
 import statistics
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -229,22 +249,268 @@ def cmd_latency(args):
             print(f"{verb:28} every run exited non-zero: no timing")
 
 
+# The env an agent session exports that would make a scratch add another item's child or read the live store.
+SCRATCH_UNSET = ("AGENT_QUEUE_ITEM", "AGENTCTL_STATE", "AGENTCTL_STATE_DIR", "AGENTCTL_NAME", "AGENTCTL_INBOX",
+                 "AGENT_ADMISSION_FILE", "AGENT_FLOW_FILE", "CLAUDE_CONFIG_DIR")
+# The brief's bar for a project page (agent-runtime brief 2026-11-05: "opens in under 2 seconds").
+PAGE_BAR_MS = 2000
+
+
+def tool(var, name):
+    return os.environ.get(var) or name
+
+
+def live_home():
+    return Path(os.environ.get("QB_LIVE_HOME") or Path.home())
+
+
+def timed(argv, env=None):
+    t0 = time.perf_counter()
+    try:
+        rc = subprocess.run(argv, capture_output=True, check=False, env=env).returncode
+    except OSError as e:
+        sys.exit(f"queue-baseline: cannot run {argv[0]}: {e}")
+    return time.perf_counter() - t0, rc
+
+
+def spread(times, failed):
+    """runs, failed and p50/p90/max in ms of the runs that exited 0."""
+    times = sorted(times)
+    row = {"runs": len(times), "failed": failed}
+    if times:
+        row.update(p50_ms=round(1000 * statistics.median(times), 1),
+                   p90_ms=round(1000 * times[math.ceil(0.9 * len(times)) - 1], 1),
+                   max_ms=round(1000 * times[-1], 1))
+    return row
+
+
+def measure(fn, runs):
+    """Run fn(i) runs+1 times; the first warms the cache and is not timed."""
+    times, failed = [], 0
+    for i in range(runs + 1):
+        elapsed, rc = fn(i)
+        if i == 0:
+            continue
+        if rc == 0:
+            times.append(elapsed)
+        else:
+            failed += 1
+    return spread(times, failed)
+
+
+def scratch_env(home):
+    """The env of a scratch HOME: its config holds copies of the live agentctl settings, admission and
+    flow tables, so the deployed agent-queue runs the real config against a store nobody reads."""
+    home = Path(home)
+    cfg = home / ".config/agentctl"
+    cfg.mkdir(parents=True, exist_ok=True)
+    for name in ("settings.json", "admission.json", "flow.json"):
+        src = live_home() / ".config/agentctl" / name
+        if src.exists() and not (cfg / name).exists():
+            shutil.copyfile(src, cfg / name)
+    env = {k: v for k, v in os.environ.items() if k not in SCRATCH_UNSET}
+    env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
+               XDG_STATE_HOME=str(home / ".local/state"), XDG_DATA_HOME=str(home / ".local/share"))
+    return env
+
+
+def queue_cycle(env, project, slug):
+    """One queue add (--running, as a hand session's) and its close; the wall time of both, and the first non-zero exit."""
+    aq = tool("QB_AQ", "agent-queue")
+    t_add, rc = timed([aq, "add", "--running", "--session", "bench:bench", "--priority", "low", "--project", project,
+                       "--slug", slug, "chore(bench): a queue add and close"], env)
+    if rc:
+        return t_add, rc
+    t_close, rc = timed([aq, "move", slug, "done", "--status", "cancelled", "--why", "queue-baseline bench"], env)
+    return t_add + t_close, rc
+
+
+def deployed_sha():
+    out = subprocess.run(["git", "-C", str(live_home() / ".dotfiles"), "rev-parse", "--short=10", "HEAD"],
+                         capture_output=True, text=True, check=False)
+    return out.stdout.strip() or None
+
+
+def header(runs):
+    return {"host": socket.gethostname(), "sha": deployed_sha(), "date": clock().isoformat(timespec="seconds"),
+            "cpus": os.cpu_count(), "load_1m": round(os.getloadavg()[0], 2), "runs": runs}
+
+
+def print_ops(title, h, ops):
+    print(f"{title}: {h['host']} at {h['sha']}, {h['date']}, load {h['load_1m']} on {h['cpus']} cpus, {h['runs']} runs each")
+    print(f"{'op':40} {'p50_ms':>8} {'p90_ms':>8} {'max_ms':>8} {'failed':>6}")
+    for name, r in ops.items():
+        if "p50_ms" in r:
+            print(f"{name:40} {r['p50_ms']:>8} {r['p90_ms']:>8} {r['max_ms']:>8} {r['failed']:>6}")
+        else:
+            print(f"{name:40} every run exited non-zero: no timing")
+
+
+def cmd_runtime(args):
+    hub, disp = tool("QB_HUB", "hub"), tool("QB_DISPATCH", "fleet-dispatch")
+    scratch = tempfile.mkdtemp(prefix="queue-baseline-")
+    try:
+        env = scratch_env(scratch)
+        ops = {
+            "dispatch pass (run --dry-run)": lambda i: timed([disp, "run", "--dry-run"]),
+            "queue add + close (scratch store)": lambda i: queue_cycle(env, args.project, f"qb-{os.getpid()}-{i}"),
+            f"hub projects --page {args.project}": lambda i: timed([hub, "projects", "--page", args.project]),
+            "hub projects --json": lambda i: timed([hub, "projects", "--json"]),
+        }
+        h = header(args.runs)
+        rows = {name: measure(fn, args.runs) for name, fn in ops.items()}
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if args.json:
+        print(json.dumps({**h, "ops": rows}, indent=1))
+        return
+    print_ops("agent-runtime perf baseline", h, rows)
+
+
+def notes_json(env, *argv):
+    out = subprocess.run([tool("QB_NOTES", "notes"), *argv], capture_output=True, text=True, check=False, env=env)
+    if out.returncode:
+        sys.exit(f"queue-baseline: notes {' '.join(argv)} exited {out.returncode}: {out.stderr.strip()[:300]}")
+    return json.loads(out.stdout)
+
+
+def load_counts(env, home):
+    stats = notes_json(env, "projects", "--stats", "--json")
+    # progress counts both lanes, the sheet and the agent board, open and done: the brief's "rows on a project".
+    rows = {p["name"]: int((p.get("progress") or {}).get("open") or 0) + int((p.get("progress") or {}).get("done") or 0)
+            for p in stats}
+    big = max(rows, key=rows.get) if rows else None
+    plans = sum(1 for _ in (Path(home) / ".agent/plans").rglob("*.md"))
+    return {"projects": len(stats), "biggest": big, "biggest_rows": rows.get(big, 0), "plans": plans, "rows": rows,
+            "dirs": {p["name"]: p.get("dir") for p in stats}}
+
+
+def load_seed(home):
+    """Copy the live lab, plans and queue, and the notes and shared-hooks config, into home once."""
+    live, home = live_home(), Path(home)
+    if (home / ".qb-load").exists():
+        return
+    skip = shutil.ignore_patterns(".git")
+    for rel in (".notes/lab", ".agent/plans", ".agent/queue", ".config/notes", ".config/shared-hooks"):
+        src = live / rel
+        if src.exists():
+            shutil.copytree(src, home / rel, ignore=skip, ignore_dangling_symlinks=True, dirs_exist_ok=True)
+    (home / ".qb-load").write_text(clock().isoformat(timespec="seconds") + "\n")
+
+
+def load_raise(env, home, args):
+    """Bring the copy up to the target. Projects are made by `notes projects --new` after their entry goes in
+    the copy's project map. Rows are written straight into the copy's agent board, before its Done section:
+    an agent's `ptask add` goes to the outbox for triage, and filing is not what the brief's number loads."""
+    home = Path(home)
+    notes = tool("QB_NOTES", "notes")
+    c = load_counts(env, home)
+    pmap = home / ".config/shared-hooks/project-map.json"
+    for n in range(c["projects"], args.projects):
+        name = f"loadtest-{n + 1:02d}"
+        if pmap.exists():
+            m = json.loads(pmap.read_text())
+            m.setdefault("trackers", {})[name] = {"lab": "personal", "type": "app", "code": "lt" + chr(ord("a") + n % 26)}
+            pmap.write_text(json.dumps(m, indent=2))
+        rc = subprocess.run([notes, "projects", "--new", name], capture_output=True, env=env).returncode
+        if rc:
+            sys.exit(f"queue-baseline: notes projects --new {name} exited {rc}")
+    project = args.project or c["biggest"]
+    have = c["rows"].get(project, 0)
+    if have < args.rows:
+        if not c["dirs"].get(project):
+            sys.exit(f"queue-baseline: notes lists no project {project} with a dir")
+        board = Path(c["dirs"][project]) / "agent/README.md"
+        lines = board.read_text().splitlines(keepends=True) if board.exists() else []
+        at = next((i for i, ln in enumerate(lines) if ln.strip() == "### Done"), len(lines))
+        day = clock().date().isoformat()
+        new = [f"- [ ] #agent chore(load): synthetic row {n + 1} #size/s #low <!-- id:load-{n + 1} filed:{day} -->\n"
+               for n in range(have, args.rows)]
+        board.parent.mkdir(parents=True, exist_ok=True)
+        board.write_text("".join(lines[:at] + new + lines[at:]))
+    plans = home / ".agent/plans/loadtest"
+    for n in range(c["plans"], args.plans):
+        plans.mkdir(parents=True, exist_ok=True)
+        (plans / f"plan-{n + 1:04d}.md").write_text(f"# load test plan {n + 1}\n\n## Phases\n\n- [ ] one\n")
+    return project
+
+
+def cmd_load(args):
+    home = Path(args.home).expanduser().resolve()
+    if home == live_home().resolve():
+        sys.exit("queue-baseline: --home is the live home; the load test runs on a copy")
+    home.mkdir(parents=True, exist_ok=True)
+    env = scratch_env(home)
+    load_seed(home)
+    before = load_counts(env, home)
+    project = load_raise(env, home, args)
+    reached = load_counts(env, home)
+    hub = tool("QB_HUB", "hub")
+    stop, lock, wtimes, werr = threading.Event(), threading.Lock(), [], [0]
+
+    def writer(w):
+        i = 0
+        while not stop.is_set():
+            elapsed, rc = queue_cycle(env, project, f"qb-load-{os.getpid()}-{w}-{i}")
+            with lock:
+                (wtimes.append(elapsed) if rc == 0 else werr.__setitem__(0, werr[0] + 1))
+            i += 1
+
+    threads = [threading.Thread(target=writer, args=(w,), daemon=True) for w in range(args.writers)]
+    for t in threads:
+        t.start()
+    h = header(args.runs)
+    try:
+        ops = {
+            f"hub projects --page {project}": measure(lambda i: timed([hub, "projects", "--page", project], env), args.runs),
+            "hub projects --json": measure(lambda i: timed([hub, "projects", "--json"], env), args.runs),
+        }
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    ops[f"queue add + close x{args.writers} writers"] = spread(wtimes, werr[0])
+    page = ops[f"hub projects --page {project}"]
+    held = page.get("p90_ms", PAGE_BAR_MS + 1) < PAGE_BAR_MS and page["failed"] == 0 and werr[0] == 0
+    target = {"projects": args.projects, "rows": args.rows, "plans": args.plans, "page_ms": PAGE_BAR_MS}
+    drop = ("rows", "dirs")
+    out = {**h, "home": str(home), "target": target, "before": {k: v for k, v in before.items() if k not in drop},
+           "reached": {k: v for k, v in reached.items() if k not in drop}, "project": project, "held": held, "ops": ops}
+    if args.json:
+        print(json.dumps(out, indent=1))
+        return
+    r = out["reached"]
+    print(f"target: {args.projects} projects, {args.rows} rows on the biggest, {args.plans} plans, a page under {PAGE_BAR_MS} ms")
+    print(f"reached: {r['projects']} projects, {r['biggest_rows']} rows on {r['biggest']}, {r['plans']} plans")
+    print_ops("agent-runtime load test", h, ops)
+    print(f"held: {'yes' if held else 'no'} (page p90 under {PAGE_BAR_MS} ms, no failed read, no failed write)")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="queue-baseline", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("cpu", cmd_cpu), ("calls", cmd_calls), ("latency", cmd_latency)):
+    for name, fn in (("cpu", cmd_cpu), ("calls", cmd_calls), ("latency", cmd_latency), ("runtime", cmd_runtime), ("load", cmd_load)):
         p = sub.add_parser(name)
         p.add_argument("--json", action="store_true")
-        if name == "latency":
+        if name in ("latency", "runtime", "load"):
             p.add_argument("--runs", type=int, default=20)
         else:
             p.add_argument("--hours", type=float, default=24)
         if name == "cpu":
             p.add_argument("--top", type=int, default=25)
+        if name == "runtime":
+            p.add_argument("--project", default="agent-runtime")
+        if name == "load":
+            p.add_argument("--home", required=True)
+            p.add_argument("--project", default=None, help="the project the rows go on and whose page is read (default: the biggest)")
+            p.add_argument("--projects", type=int, default=25)
+            p.add_argument("--rows", type=int, default=600)
+            p.add_argument("--plans", type=int, default=1000)
+            p.add_argument("--writers", type=int, default=4)
         p.set_defaults(fn=fn)
     args = ap.parse_args()
-    if getattr(args, "hours", 1) <= 0 or getattr(args, "runs", 1) <= 0:
-        ap.error("--hours and --runs must be positive")
+    if getattr(args, "hours", 1) <= 0 or getattr(args, "runs", 1) <= 0 or getattr(args, "writers", 1) < 0:
+        ap.error("--hours and --runs must be positive, --writers not negative")
     args.fn(args)
 
 

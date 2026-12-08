@@ -9,7 +9,8 @@
 #
 # Stage mode runs the Requirements rows of stages.md for <stage> (default: the stage its sheet
 # declares) and every stage below, for `base` and the project's type. One PASS, FAIL, HUMAN or
-# TODO line per row, then a `gate:` line; --by-dept groups those lines under each department of
+# TODO line per row, then a `gate:` line; a HUMAN or TODO row names the records under the lab's
+# docs/evidence/ that prove it (`evidence`, --json: evidence); --by-dept groups those lines under each department of
 # stages.md's Departments table, with its met/total. Exit 0 when nothing blocks, 1 when a FAIL blocks (from
 # stages.md's `Enforced from:` date; before it the gate only reports), 2 on usage or an unknown
 # project. --json prints the counts, the gate and each row instead, with the same exit. Callers:
@@ -788,6 +789,31 @@ judge() {
   esac
 }
 
+# evidence <stage> <requirement>: the files under $LAB/docs/evidence/ that name one HUMAN or TODO row,
+# joined by the record separator: each has a `Stage: <stage>` line and a `Requirement: <text>` line
+# holding the row's Requirement cell exactly, as a not_applicable mark names its criterion, so a
+# reworded row drops its link until the record is updated. The record is what the human attests from.
+evidence() {
+  local f out=""
+  [ -n "$LAB" ] || return 0
+  for f in "$LAB"/docs/evidence/*.md; do
+    [ -f "$f" ] || continue
+    grep -qxF "Stage: $1" "$f" && grep -qxF "Requirement: $2" "$f" && out+="${out:+$'\036'}$f"
+  done
+  printf '%s' "$out"
+}
+
+# stage_line <result> <stage> <text> <check> <evidence>: line, then the evidence a row links, ~ for $HOME.
+stage_line() {
+  local out f list=""
+  out="$(line "$1" "$2" "$3" "$4")"
+  if [ -n "$5" ]; then
+    while IFS= read -r -d $'\036' f; do list+="${list:+, }${f/#"$HOME"/\~}"; done <<<"$5"$'\036'
+    out+=" (evidence: $list)"
+  fi
+  printf '%s\n' "$out"
+}
+
 # line <result> <tag> <text> <check> [<why TAB until>]: one report line; a TODO names what checks it
 # today, an N/A the project's reason and the change that ends it.
 # The tag column is a stage (5 wide) or a system id (10 wide).
@@ -949,18 +975,19 @@ while IFS=$'\037' read -r stage app req check dept _; do
   known_dept "$dept" "$req"
   lab_stage_at_least "$TARGET" "$stage" || continue
   applies "$app" || continue
-  r="$(judge "$check")"
-  res+="$stage"$'\t'"$r"$'\t'"$req"$'\t'"$check"$'\t'"$dept"$'\n'
-  [ -n "$JSON$BY_DEPT" ] || line "$r" "$stage" "$req" "$check"
+  r="$(judge "$check")" ev=""
+  case "$r" in HUMAN | TODO) ev="$(evidence "$stage" "$req")" ;; esac
+  res+="$stage"$'\t'"$r"$'\t'"$req"$'\t'"$check"$'\t'"$dept"$'\t'"$ev"$'\n'
+  [ -n "$JSON$BY_DEPT" ] || stage_line "$r" "$stage" "$req" "$check" "$ev"
   [ "$r" != FAIL ] || fails=$((fails + 1))
 done < <(rows "$STAGES_DOC" Requirements | tr '\t' '\037')
 
 if [ -n "$BY_DEPT" ]; then
   while IFS=$'\t' read -r id title _; do
-    grep -q $'\t'"$id"'$' <<<"$res" || continue
+    cut -f5 <<<"$res" | grep -qxF "$id" || continue
     printf '%s\n' "$(awk -F'\t' -v d="$id" -v t="$title" '$5 == d { n++; if ($2 == "PASS") m++ } END { printf "%s: %d/%d met", t, m, n }' <<<"$res")"
-    while IFS=$'\037' read -r stage r req check d; do
-      [ "$d" != "$id" ] || printf '  %s\n' "$(line "$r" "$stage" "$req" "$check")"
+    while IFS=$'\037' read -r stage r req check d ev; do
+      [ "$d" != "$id" ] || printf '  %s\n' "$(stage_line "$r" "$stage" "$req" "$check" "$ev")"
     done < <(tr '\t' '\037' <<<"$res")
   done < <(rows "$STAGES_DOC" Departments)
 fi
@@ -971,7 +998,8 @@ blocks=""
 if [ -n "$JSON" ]; then
   printf '%s' "$res" | jq -R -s --arg name "$NAME" --arg type "$TYPE" --arg stage "$TARGET" \
       --arg from "$enforced_from" --arg blocks "$blocks" '
-    [split("\n")[] | select(length > 0) | split("\t") | {stage: .[0], result: .[1], requirement: .[2], check: .[3], dept: .[4]}] as $r
+    [split("\n")[] | select(length > 0) | split("\t") | {stage: .[0], result: .[1], requirement: .[2], check: .[3], dept: .[4]}
+      + (if (.[5] // "") != "" then {evidence: (.[5] | split("\u001e"))} else {} end)] as $r
     | {project: $name, type: (if $type == "" then null else $type end), stage: $stage,
        met: ($r | map(select(.result == "PASS")) | length), total: ($r | length),
        fail: ($r | map(select(.result == "FAIL")) | length),
