@@ -486,16 +486,23 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
             }
         }
         Value::String(s) => {
-            if let Some(role) = role.filter(|_| !s.trim().is_empty()) {
+            let words = heading_words(s).unwrap_or(s);
+            if let Some(role) = role.filter(|_| !words.trim().is_empty()) {
                 out.push(Text {
                     path: path.to_string(),
                     role,
-                    text: s.clone(),
+                    text: words.to_string(),
                 });
             }
         }
         _ => {}
     }
+}
+
+/// The words of a `### Infra` heading line, the layout a briefing's details group by: the marker
+/// is no text a person reads, the words after it are, so they are graded without it.
+fn heading_words(s: &str) -> Option<&str> {
+    s.trim_start().strip_prefix("### ").map(str::trim)
 }
 
 /// The records `hub ui-text --json` prints, one JSON object per text, stamped `ts` for
@@ -705,6 +712,25 @@ mod tests {
         )));
         assert!(got.contains(&("home.money[0]".into(), Role::Note, "Spent $3".into())));
         assert_eq!(got.len(), 4, "{got:?}");
+    }
+
+    #[test]
+    fn walk_reads_a_heading_without_its_marker() {
+        let page = json!({"details": ["### Infra", "", "  ### Also", "###", "- chain-lag tripped at 14:01", "#1 is a tag"]});
+        let got: Vec<String> = walk("briefing", &page)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "Infra",
+                "Also",
+                "###",
+                "- chain-lag tripped at 14:01",
+                "#1 is a tag"
+            ]
+        );
     }
 
     /// Fakes of the pages agent-web and the TUI draw, built the way the builders build them.
