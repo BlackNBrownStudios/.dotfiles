@@ -43,6 +43,7 @@ mod live_plans;
 mod logging;
 mod md;
 mod meeting;
+mod one_sheet;
 mod outbox;
 mod outbox_cmd;
 mod phone;
@@ -888,6 +889,16 @@ enum PtaskCmd {
         id: String,
         /// Who does it
         who: agent_sheet::Lane,
+    },
+    /// Move the project's agent board into its own sheet: each open row gets its `#owner/`,
+    /// each agent row lands under its parent, the agent inbox joins this one, and the head gets
+    /// `Sheet: one`. Prints what it would do; --apply writes the sheet and removes
+    /// `agent/README.md` (`agent/versions/` stays). Exit 1 when the agent sheet has lines with
+    /// no place on one sheet. Ignores `--agent`
+    OneSheet {
+        /// Write the merged sheet and remove the agent board
+        #[arg(long)]
+        apply: bool,
     },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in

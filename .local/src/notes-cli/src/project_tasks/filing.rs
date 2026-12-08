@@ -1173,6 +1173,7 @@ fn rows_block(
         details,
     )?;
     let block = stamp_wants(block, want, dest.lane);
+    let block = crate::agent_sheet::stamp_lane(block, dest.lane, &dest.proj);
     if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
         bail!("{why}, so nothing was filed");
     }

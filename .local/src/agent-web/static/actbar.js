@@ -80,7 +80,7 @@ function abInner(key) {
     }).join(" ");
     const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
     h = `<span class="capask">${[(a.twice ? "Sure? " : "") + ask, inputs,
-      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo${pendingAttrs(abPend(key))}${!busy && abMissing(key).length ? " disabled" : ""}>Yes, ${label(r).toLowerCase()}</button>`,
+      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo${pendingAttrs(abPend(key), { off: abMissing(key).length > 0 })}>Yes, ${label(r).toLowerCase()}</button>`,
       `<button class="btn sm" data-abno ${busy ? "disabled" : ""}>Cancel</button>`].filter(Boolean).join(" ")}</span>`;
   } else {
     h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
