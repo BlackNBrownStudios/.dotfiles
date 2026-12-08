@@ -80,11 +80,10 @@ case "$1 $2" in
   mv "$NOTES_FIXTURE/review.json.new" "$NOTES_FIXTURE/review.json"
   echo '{}' ;;
 # files: the PR's changed paths, one a line (none when absent); files.fail: the call fails;
-# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout);
-# workflow.lines: what the workflow-patch query (its jq names .patch) prints (nothing when absent)
+# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout)
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
-  case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
+  case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
 'pr list') q="$NOTES_FIXTURE/open.seq" r='[]'; case "$*" in *isDraft*) [ ! -s "$q" ] || { r=$(head -1 "$q"); sed -i 1d "$q"; }; [ "$r" != ERR ] || exit 1; echo "$r" ;; *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;; esac ;;

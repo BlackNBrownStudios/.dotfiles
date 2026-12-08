@@ -2,6 +2,27 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
+/// `new_state` over its own event channel, as `main` builds it: what `app_on` routes, and what a
+/// test of the state alone (`warm::kept`) reads.
+pub(crate) fn state(
+    sessions: auth::Sessions,
+    sites: Arc<sites::Sites>,
+    phone: phone::Config,
+) -> AppState {
+    let (events, _) = broadcast::channel(16);
+    let (stop, stopping) = watch::channel(false);
+    std::mem::forget(stop);
+    new_state(
+        auth::OAuth::for_test(BASE),
+        sessions,
+        sites,
+        phone,
+        events,
+        stopping,
+        WatchOff::default(),
+    )
+}
+
 /// The response headers `path` gets from `app` when the browser takes br.
 async fn headers_br(app: Router, path: &str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -109,6 +130,29 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
     assert!(out.ends_with("answered"), "{out}");
     server.await.unwrap().unwrap();
+}
+
+#[test]
+fn a_view_on_home_leaves_the_decisions_whole() {
+    let state = serde_json::json!({
+        "sessions": [
+            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
+            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
+        ],
+    });
+    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
+    home.decisions = home.needs.split_off(1);
+    let q = HomeQuery {
+        q: "project:zzz".into(),
+        ..Default::default()
+    };
+    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
+    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        out["decisions"].as_array().unwrap().len(),
+        1,
+        "a search on Needs you does not narrow the Decide fold"
+    );
 }
 
 #[test]
@@ -486,7 +530,6 @@ fn classifies_watched_paths() {
     for p in [
         "/h/.local/state/agentctl/runs.jsonl",
         "/h/.agent/dispatch/verdicts.jsonl",
-        "/h/.agent/dispatch/log.md",
     ] {
         assert_eq!(
             classify(Path::new(p)).as_deref(),
@@ -748,9 +791,6 @@ mod phone_routes {
         notes: &str,
         sites: Arc<sites::Sites>,
     ) -> (Router, String) {
-        let (events, _) = broadcast::channel(16);
-        let (stop, stopping) = watch::channel(false);
-        std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
         let cookie = format!(
@@ -758,17 +798,13 @@ mod phone_routes {
             auth::SESSION_COOKIE,
             sessions.create("kblack0610").unwrap()
         );
-        let state = Arc::new(new_state(
-            auth::OAuth::for_test(BASE),
+        let state = Arc::new(state(
             sessions,
             sites,
             phone::Config::new(
                 token.map(String::from),
                 &stubs().join(notes).to_string_lossy(),
             ),
-            events,
-            stopping,
-            WatchOff::default(),
         ));
         (router(state), cookie)
     }

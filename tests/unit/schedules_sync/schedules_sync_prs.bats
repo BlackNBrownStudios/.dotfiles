@@ -587,7 +587,7 @@ EOF
   assert_output --partial '7: log not read'
   assert_output --partial '8: the log names no tag'
   run jq -sc 'map([.id, .tag, .of])' "$XDG_STATE_HOME/ci/run-tags.jsonl"
-  assert_output '[[1,"v1-a",null],[2,null,1],[8,null,null],[9,"v1-d",null]]'
+  assert_output '[[9,"v1-d",null],[8,null,null],[2,null,1],[1,"v1-a",null]]'
   run grep -c '/logs$' "$GHD/calls"
   assert_output 5
   # a second call asks only the log it could not read, and the ledger was never rewritten
@@ -599,6 +599,59 @@ EOF
   [ "$(md5sum < "$LEDGER")" = "$before" ]
   run "$SUBJECT" run-tags o/game
   assert_failure 2
+}
+
+@test "run-tags in the pass (ar-8054): a release workflow's untagged dispatched runs are read once, within the budget, stopped by a shared cause; other files and repos are not" {
+  runs "$(gh_run 1 .github/workflows/release.yml 2025-11-06T10:00:00Z completed success 1 workflow_dispatch)" \
+    "$(gh_run 2 .github/workflows/steam.yml 2025-11-06T10:01:00Z completed success 1 workflow_dispatch)" \
+    "$(gh_run 3 .github/workflows/shots.yml 2025-11-06T10:02:00Z completed success 1 workflow_dispatch)" \
+    "$(gh_run 4 .github/workflows/release.yml 2025-11-06T10:03:00Z completed success 1 push)" \
+    "$(gh_run 5 .github/workflows/test.yml 2025-11-06T10:04:00Z completed success 1 workflow_dispatch)" | page1
+  for r in 1 3 4 5; do logzip "$r" "TAG: v1-a"; done
+  logzip 2 "RUN_ID: 1"
+  # negative control: a tracker that names no release workflow has no log read
+  run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 0
+  [ ! -e "$XDG_STATE_HOME/ci/run-tags.jsonl" ]
+  jq '.trackers.game += {"buildWorkflows": [".github/workflows/release.yml"],
+    "deployWorkflows": {".github/workflows/steam.yml": ["game-steam"], ".github/workflows/shots.yml": "screenshots, not a deploy"}}' \
+    "$PROJECT_MAP" > "$SANDBOX/map" && mv "$SANDBOX/map" "$PROJECT_MAP"
+  # a spent budget leaves the logs to the next pass
+  : > "$GHD/calls"
+  SCHEDULES_PASS_BUDGET_S=0 run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 0
+  [ ! -e "$XDG_STATE_HOME/ci/run-tags.jsonl" ]
+  # a shared cause (the REST reserve) stops the reads at the first: one call, nothing written
+  touch "$GHD/defer"; : > "$GHD/calls"
+  run "$SUBJECT"
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 1
+  [ ! -e "$XDG_STATE_HOME/ci/run-tags.jsonl" ]
+  rm "$GHD/defer"
+  # a log that fails is skipped, the pass stays green, and the next pass asks it alone
+  touch "$GHD/$(key repos/o/game/actions/runs/2/logs).fail"
+  run "$SUBJECT"
+  assert_success
+  assert_output --partial 'o/game run tags: 2: log not read'
+  assert_output --partial 'o/game run tags: 1: tag v1-a'
+  rm "$GHD/$(key repos/o/game/actions/runs/2/logs).fail"
+  : > "$GHD/calls"
+  run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 1
+  run jq -sc 'map([.id, .tag, .of])' "$XDG_STATE_HOME/ci/run-tags.jsonl"
+  assert_output '[[1,"v1-a",null],[2,null,1]]'
+  # each log is read once: the next pass asks none
+  : > "$GHD/calls"
+  run "$SUBJECT"
+  assert_success
+  run grep -c '/logs$' "$GHD/calls"
+  assert_output 0
 }
 
 @test "the service unit sends stderr to the journal, so a failed pass names its repo" {

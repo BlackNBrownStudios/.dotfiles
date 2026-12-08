@@ -159,13 +159,59 @@ load 'main'
   done
 }
 
+@test "a worker's room keeps what its k3s pods book, on its agent cores; no k3s reads as before, and an unread cluster is the whole-machine check, named (ar-8155)" {
+  project game beta "$SANDBOX/repos/game"
+  # No k3s node by that name: 40% free over the 20% floor, load 2 of the 0.7 x 16 = 11.2 pace, open, and no booking named.
+  echo '{"ms-a2": {"cpu": 30, "cpu_alloc": 32, "mem": 90000000000, "mem_alloc": 92000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  worker '2.0 16 1 40'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_success
+  assert_equal "$(jq -r '"\(.why)|\(.booked.cpu) \(.booked.mem_pct)|\(.booked_why)|\(.agent_cores)"' <<<"$output")" '|0 0||null'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  refute_output --partial 'pods book'
+  refute_output --partial 'unread'
+  # 40% free, and its pods book 25% of its memory: 15% is under the floor.
+  echo '{"razer-laptop": {"cpu": 1, "cpu_alloc": 16, "mem": 16000000000, "mem_alloc": 64000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: 40% memory free, less the 25% its k3s pods book (hub booked), is under the 20% floor'
+  assert_output --partial 'its k3s pods book 1 cores and 25% of its memory'
+  # The booked cores count as load on the pace: 2 + 10 is over 11.2, where 2 alone was not.
+  echo '{"razer-laptop": {"cpu": 10, "cpu_alloc": 16, "mem": 0, "mem_alloc": 64000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: load 2.0 plus the 10 cores its k3s pods book (hub booked), on 16 cores, is over the'
+  # An unread cluster keeps the whole-machine check, which is open, and the line says why.
+  echo 1 > "$NOTES_FIXTURE/hub.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r .why <<<"$output")" ''
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial "the cluster's pod bookings are unread (hub booked: http://prom.test did not answer (curl exit status: 7)), so its room is the whole-machine check"
+  rm "$NOTES_FIXTURE/hub.rc" "$NOTES_FIXTURE/hub.booked"
+  # The pace divides by the inventory's agent_cpus, not nproc: load 9 is under 0.7 x 16 but over 0.7 x 12.
+  worker '9.0 16 1 90'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r .why <<<"$output")" ''
+  WORKER_AGENT_CPUS=0-5,8-13 worker '9.0 16 1 90'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r .agent_cores <<<"$output")" 12
+  assert_output --partial 'razer-laptop: load 9.0 on 12 agent cores is over the'
+  # room_share takes the same booking out: 2 + 4 of 11.2 leaves 46; 40% less 25% booked is under the floor.
+  export MAX_LOAD=0.7 DISPATCH_HOST_MEM_MIN_PCT=20
+  run room_share 8 8 2 16 90 4 0
+  assert_output 46
+  run room_share 8 8 0 16 40 0 25
+  assert_output 0
+  run room_share 8 8 0 16 40
+  assert_output 25
+  run cpuset_count 0-5,8-13
+  assert_output 12
+  run cpuset_count 'x'
+  assert_output ''
+}
+
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
   two_items
   export DISPATCH_START_LOAD=1
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  { printf -- '- %s started s1 on agents (hand) for app: queue item a\n' "$(date -d '-1 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s2 on agents (hand) for app: queue item b\n' "$(date -d '-2 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s3 on agents (hand) for app: queue item c\n' "$(date -d '-30 min' '+%Y-%m-%d %H:%M')"; } > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-1 min' a; dispatch_started '-2 min' b; dispatch_started '-30 min' c
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r '[.starting, .load_pending, .load_room] | @tsv' <<<"$output")" "$(printf '2\t2.0\t%s' "$(awk -v c="$(nproc)" 'BEGIN { printf "%g", c * 0.7 - 0.1 - 2 }')")"
@@ -196,7 +242,8 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial "plus $(nproc).0 for 1 started in the last 5 min"
   # the start ages out of the window: the load average has had its minutes
-  sed -i "s/^- [0-9-]* [0-9:]* started /- $(date -d '-6 min' '+%Y-%m-%d %H:%M') started /" "$FLEET_DISPATCH_DIR/log.md"
+  jq -c --arg ts "$(date -d '-6 min' --iso-8601=seconds)" 'if .stage == "dispatch" and .action == "started" then .ts = $ts else . end' \
+    "$NOTES_FIXTURE/log.jsonl" > "$SANDBOX/log.new" && mv "$SANDBOX/log.new" "$NOTES_FIXTURE/log.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'1\t0'
 }
