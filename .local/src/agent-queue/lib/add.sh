@@ -623,8 +623,9 @@ add_plan_cmd() {
     echo "agent-queue: its row $plan_row is left where it is: dispatch promotes it" >&2; exit "$AQ_EX_HELD"
   fi
   plan_add_waiting || return
-  # A --phase add is a session splitting its own phase, which it still works: its plan stays its own.
-  [ -n "$dry$picked" ] || own_plan_pointer "$(realpath "$planf")"
+  # A --phase add from a session that works a phase of this plan is that session splitting its own phase,
+  # which it still works: its plan stays its own.
+  [ -n "$dry" ] || { [ -n "$picked" ] && own_phase_session "$planf"; } || own_plan_pointer "$(realpath "$planf")"
 }
 
 # add_check_args: cmd_add's task text and every option checked, before anything is looked up or written.
@@ -1008,6 +1009,15 @@ own_plan_pointer() {
   printf '# %s: queued as %s\n\nPhase %s of %s\n\nagent-queue add --plan queued this work there (ar-5445): its phases are queue items or its board row. The plan this session wrote is kept as %s.queued.\n\n## Phases\n- [ ] queued: %s\n' \
     "$AGENT_QUEUE_ITEM" "$(basename "$1")" "$n" "$1" "$(basename "$own")" "$name" > "$own"
   echo "agent-queue: $own now points at phase $n of $1 (its text is in $own.queued)" >&2
+}
+
+# own_phase_session <plan>: the calling session's item works a phase of <plan>: its plan: field (own_plan_item),
+# else a task line with add_plan's brief naming that file (a phase promoted from its row, plan_phase_task).
+own_phase_session() {
+  local f
+  own_plan_item "$1" && return 0
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [ -n "$f" ] && plan_phase_task "$(fm_body "$f")" &&
+    [ "$(realpath -m -- "${BASH_REMATCH[3]}")" = "$(realpath -m -- "$1")" ]
 }
 
 # own_plan_item <plan>: the calling session's item ($AGENT_QUEUE_ITEM) is running and a phase of that plan (its plan:).

@@ -26,8 +26,11 @@ plan_landed() {
       line="$(fm_body "$f" | awk 'NR==1')" path=''
       if [[ "$line" =~ $re1 ]]; then ph="${BASH_REMATCH[2]}" path="${BASH_REMATCH[4]}"
       elif [[ "$line" =~ $re2 ]]; then ph="${BASH_REMATCH[3]}" path="${BASH_REMATCH[1]}"
-      elif line="$(fm_body "$f" | grep -m1 -E '^Phases? [0-9]+( and [0-9]+)* of the plan ')" && [[ "$line" =~ $re3 ]]; then
-        ph="${BASH_REMATCH[1]// and /,}" path="${BASH_REMATCH[3]}"; fi
+      else
+        while IFS= read -r line; do
+          [[ "$line" =~ $re3 ]] && { ph="${BASH_REMATCH[1]// and /,}" path="${BASH_REMATCH[3]}"; break; }
+        done < <(fm_body "$f")
+      fi
       [ -n "$path" ] && [ "$(realpath -m -- "${path/#\~/$HOME}")" = "$canon" ] || ph=''
     fi
     for p in ${ph//,/ }; do [[ "$p" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$p" "$(fm_get "$f" slug)"; done
@@ -276,8 +279,10 @@ add_plan_scan() {
   # phase may wait on one.
   landed=()
   [ -n "$repeat" ] || while IFS=$'\t' read -r ln lsl; do landed[$ln]="${landed[$ln]:-$lsl}"; done < <(plan_landed "$planf")
+  local openph
+  openph=" $(cut -f3 <<<"$rows" | paste -sd' ') "
   for p in $picked; do
-    cut -f3 <<<"$rows" | tr ' ' '\n' | grep -qx "$p" || die "--phase $p: $planf has no open phase $p (nothing was added)"
+    [[ "$openph" == *" $p "* ]] || die "--phase $p: $planf has no open phase $p (nothing was added)"
   done
   prev="$after" fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
@@ -307,15 +312,19 @@ add_plan_scan() {
 # phases_holder <phases> -> the live item that holds every one of <phases> (space-separated) of add_plan's
 # plan, by its plan: and phases: or its brief (live_owner plan), whatever its slug and the calling session's
 # own included; nothing when no item holds them. Two items holding a group the plan gives as one item now,
-# or one holding only part of it, refuses the add.
+# one holding only part of it, or a holder whose phases: names more (a group the plan has split since)
+# refuses the add.
 phases_holder() {
-  local p own by='' first=1
+  local p own by='' first=1 f
   for p in $1; do
     own="$(live_owner plan "$planf#$p" "")" || return $?
     own="${own%%$'\t'*}"
     if [ -n "$first" ]; then by="$own" first=''
     elif [ "$own" != "$by" ]; then die "phases $1 of $planf are one item now, but phase ${1%% *} is held by ${by:-no item} and phase $p by ${own:-no item} (nothing was added)"; fi
   done
+  if [ -n "$by" ] && f="$(find_item "$by")" && [ -n "$(fm_get "$f" plan)" ] && [ "$(fm_get "$f" phases)" != "$1" ]; then
+    die "$by is queued with other phases than $planf gives it now: $(fm_get "$f" phases), not $1 (nothing was added)"
+  fi
   printf '%s\n' "$by"
 }
 
