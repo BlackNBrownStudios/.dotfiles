@@ -30,12 +30,7 @@ impl Call {
         {
             return Err(format!("{}: no flag {k}", self.op));
         }
-        self.flags
-            .iter()
-            .rev()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-            .ok_or(format!("{} needs {name}", self.op))
+        self.flag(name).ok_or(format!("{} needs {name}", self.op))
     }
 
     fn words_at_most(&self, n: usize) -> Result<(), String> {

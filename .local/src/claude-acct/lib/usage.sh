@@ -664,7 +664,8 @@ usage_json() {
     read -r slack reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$RESERVE_PCT")
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
     if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
-    lives=$(live_of; pending_lives)
+    # A live_of that fails (the core is unbuilt) is not an idle fleet: stop, never count 0 sessions.
+    lives=$(live_of || exit 1; pending_lives) || return
     while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
         case "$kind" in
             claude) json=$(fetch "$name"); rc=$?; rate=$(session_rate "${1:-}") ;;

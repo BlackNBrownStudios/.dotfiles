@@ -220,13 +220,14 @@ cmd_trust() {
 }
 
 resumed() {
-    local f pid
+    local f pid have
     for f in "$REGISTRY"/*.json; do
         [[ -f "$f" ]] || continue
         [[ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null)" == "$1" ]] || continue
         pid=$(jq -r '.pid // empty' "$f")
         [[ -n "$pid" && "$pid" != "$2" && -d "$PROC/$pid" ]] || continue
-        [[ "$(acct_store config-dir "$pid")" == "$3" ]] || continue
+        have=$(acct_store config-dir "$pid") || continue
+        [[ "$have" == "$3" ]] || continue
         printf '%s %s\n' "$pid" "$(jq -r '.status // "-"' "$f")"
         return 0
     done
@@ -454,13 +455,14 @@ park_locate_claude() {
 # park_check_refusals -- read the claude's registry entry into status, sid, cwd and from, and the move's target (name, to, note), and
 # say why a park or move may not go ahead: shells holds its background shells. 1 once refused.
 park_check_refusals() {
-    local b score why
+    local b score why gate
     status=$(jq -r '.status // empty' "$reg"); sid=$(jq -r '.sessionId // empty' "$reg"); cwd=$(jq -r '.cwd // empty' "$reg")
     [[ -n "$sid" && -d "$cwd" ]] || { refuse "its registry entry $reg has no session id or cwd"; return; }
-    from=$(acct_store config-dir "$pid")
+    from=$(acct_store config-dir "$pid") || { refuse "the claude-acct core could not read pid $pid's account"; return; }
+    gate=$(acct_store gateway "$pid") || { refuse "the claude-acct core could not read pid $pid's gateway"; return; }
     # A claude-lazer pane (a dispatch start routed to Lazer, a `cl --lazer`) is on no account. A move
     # puts it on one on purpose; an unpark would do that unasked, so park refuses.
-    if [[ -n "$(acct_store gateway "$pid")" ]]; then
+    if [[ -n "$gate" ]]; then
         [[ "$verb" == move ]] || { refuse "it runs on the Lazer gateway, not an account; a resume would put it on one (claude-acct move does that on purpose)"; return; }
         from=$GATEWAY_FROM
     fi

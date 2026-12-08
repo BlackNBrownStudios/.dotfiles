@@ -75,6 +75,8 @@ pub fn live(proc: &Path, main: &str) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The address an account's `.claude.json` says it is logged in as; empty when unknown.
+/// Claude writes one `oauthAccount` with a string `emailAddress`; a file that repeats a key or holds
+/// another type reads as unknown here (jq read the last duplicate and printed any type).
 pub fn email_of(claude_json: &Path) -> String {
     std::fs::read_to_string(claude_json)
         .ok()

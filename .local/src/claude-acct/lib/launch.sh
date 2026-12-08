@@ -131,12 +131,14 @@ cmd_pick() {
 
 # acct_name <name|dir> -> the account's name ('' when it is none); empty arg and "-" are main
 acct_name() {
-    local want="${1:-}" name dir
+    local want="${1:-}" name dir have
     [[ "$want" == "-" ]] && want=""
-    want=$(acct_store norm-dir "${want/#\~/$HOME}")
+    # A core that fails (the front unbuilt) answers nothing: no account, never the first one.
+    want=$(acct_store norm-dir "${want/#\~/$HOME}") || return 1
     while IFS=$'\037' read -r name dir; do
         [[ "$name" == "${1:-}" ]] && { printf '%s' "$name"; return 0; }
-        [[ "$(acct_store norm-dir "$dir")" == "$want" ]] && { printf '%s' "$name"; return 0; }
+        have=$(acct_store norm-dir "$dir") || return 1
+        [[ "$have" == "$want" ]] && { printf '%s' "$name"; return 0; }
     done < <(accounts)
     return 1
 }
