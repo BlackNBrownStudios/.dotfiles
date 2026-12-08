@@ -51,11 +51,13 @@ struct Read<'a> {
 /// told apart by position, never by its name, so the page's reads do not change.
 use tasks::count::EVERY_TASK as FIRST_CHIP;
 
-/// A row as both lists send it: the task, its key, its WHEN words and its stage's actions.
+/// A row as both lists send it: the task, its key, its WHEN words, its owner and its stage's
+/// actions.
 fn row_json(r: &Read, t: &Row) -> Value {
     let mut v = json!(t);
     v["key"] = json!(t.key());
     v["when"] = json!(t.when());
+    v["owner"] = json!(t.who());
     v["actions"] = json!(r.actions.get(&t.stage).cloned().unwrap_or_default());
     v
 }
@@ -73,7 +75,15 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     if let Some(first) = table.states.first_mut() {
         first.name = FIRST_CHIP;
     }
-    let rows: Vec<Value> = kept.iter().map(|t| row_json(r, t)).collect();
+    let tree = view.chip_order::<Row>().is_some();
+    let rows: Vec<Value> = kept
+        .iter()
+        .map(|t| {
+            let mut v = row_json(r, t);
+            v["depth"] = json!(if tree { t.depth } else { 0 });
+            v
+        })
+        .collect();
     let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
         "today": r.feed.today,

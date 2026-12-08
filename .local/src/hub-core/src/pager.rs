@@ -1,7 +1,6 @@
 //! The needs pager: one grouped page for the rows of `home::needs` that crossed the bar since
 //! the last one, at most `max_buzz_day` buzzes a day. `hub needs --page` runs it after every
-//! fleet-state pass (`fleet-state.service` ExecStartPost), so an ask pages on the event that
-//! filed it. The bar, the cap and the top count are `[pager.needs]` in comms-lint's
+//! fleet-state pass (`hub-needs-page.service`), so an ask pages on the event that filed it. The bar, the cap and the top count are `[pager.needs]` in comms-lint's
 //! `channels.toml`, beside the buzz priorities (`[report] buzz`) the cap counts against.
 //! `decide` is pure; `run` reads and writes the files around it.
 
