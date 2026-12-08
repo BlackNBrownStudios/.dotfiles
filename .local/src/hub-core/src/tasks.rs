@@ -18,6 +18,14 @@ use crate::table::Val;
 /// only how many are open, linking there.
 pub const LANES: [&str; 2] = ["human", "agent"];
 
+/// The chip that lists each project's open rows as a tree, epic, story, subtask.
+pub const TREE: &str = "tree";
+
+/// How many `parent` links a row's place in the tree follows: the tree is three levels deep
+/// (notes doctor checks it), so this only ends a cycle of `#of/` links.
+// mechanism: a cycle guard past the tree's depth, no operator choice
+const TREE_LINKS: usize = 8;
+
 /// One project, listed even with no open rows so a board can offer `add` on it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,7 +98,10 @@ pub struct Row {
     pub profile: String,
     /// None on a focus row.
     pub project: Option<String>,
+    /// The sheet it sits on (`human`, `agent`, `focus`), which a write names.
     pub lane: String,
+    /// Its `#owner/<human|agent>` tag, None with none: who does it is [`Row::who`].
+    pub owner: Option<String>,
     pub version: Option<String>,
     /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
     pub r#type: Option<String>,
@@ -144,6 +155,12 @@ pub struct Row {
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
+    /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
+    /// project's tree (`tree_order`); set by [`Feed::titles`].
+    #[serde(skip_deserializing)]
+    pub depth: usize,
+    #[serde(skip_deserializing)]
+    pub tree: String,
     /// The `#size/` weight, 1 unsized.
     pub weight: u32,
     /// The day a closed row closed.
@@ -275,8 +292,15 @@ impl Row {
         words.join("  ")
     }
 
+    /// Who does the row: its `#owner/` tag, else the sheet it sits on (notes-cli README, "The
+    /// task row", owner). The `mine` and `agents` chips and the OWNER column read this.
+    pub fn who(&self) -> &str {
+        self.owner.as_deref().unwrap_or(&self.lane)
+    }
+
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
-    /// started, never an epic nor held, or an agent row on the agent board (the AGENTS chip's rule).
+    /// started, never an epic nor held, or an agent row on the agent board. By the sheet, as
+    /// notes counts it, not by [`Row::who`].
     /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.lane.as_str() {
@@ -324,15 +348,17 @@ impl Row {
 /// are query keys, not drawn; `tag:` takes any of a row's tags.
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
-        "section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane",
-        "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
+        "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "tree",
     ];
-    // Three boards first: the human's open tasks (the view Board opens on), the agent board, and
-    // the epics; then every lane's tasks, open and closed, and the slices of them.
+    // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
+    // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
     const STATES: &'static [&'static str] = &[
         "mine",
         "agents",
         "epics",
+        TREE,
         "all",
         "in progress",
         "held",
@@ -342,8 +368,9 @@ impl crate::table::Row for Row {
         "done",
     ];
     const FACETS: &'static [&'static str] = &[
-        "section", "type", "area", "epic", "project", "lane", "priority", "state",
+        "section", "type", "area", "epic", "project", "owner", "priority", "state",
     ];
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[(TREE, "tree")];
     // A row link (`links::Kind::Row`, `id:=<id>`) opens the row on the default chip, open epic or not.
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
@@ -356,7 +383,7 @@ impl crate::table::Row for Row {
             "section" => some(self.section.as_deref()),
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
-            "lane" => text(&self.lane),
+            "owner" => text(self.who()),
             "state" if self.held() => text("held"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
@@ -379,25 +406,27 @@ impl crate::table::Row for Row {
         }
     }
 
-    /// `mine`, the view Board opens on: the human sheet's open tasks. Every chip but `epics` lists
-    /// tasks: an epic is a deliverable, listed on its own chip with what hangs under it. A held row
-    /// is not work that can start, so it lists on `held`. An `id:=` term still finds any row, epic,
-    /// held or agent's, on this chip (`PIN`).
+    /// `mine`, the view Board opens on: the open tasks the human owns. Every chip but `epics` and
+    /// `tree` lists tasks: an epic is a deliverable, listed on its own chip with what hangs under
+    /// it. A held row is not work that can start, so it lists on `held`. An `id:=` term still finds
+    /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
-        self.lane == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
+        self.who() == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            // The agent board: what dispatch pulls from, open or started.
+            // The open tasks an agent owns, open or started.
             "agents" => {
-                self.lane == LANES[1]
+                self.who() == LANES[1]
                     && self.state != "done"
                     && !self.is_epic()
                     && !self.held()
                     && !self.parked
             }
             "epics" => self.is_epic(),
+            // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
+            TREE => self.state != "done",
             "all" => !self.is_epic() && !self.held(),
             "in progress" => self.doing() && !self.is_epic(),
             // Open rows dispatch holds until their `#at/` date: off the default chip, here.
@@ -468,6 +497,7 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
     }
@@ -937,6 +967,53 @@ impl Feed {
                 }
                 _ => None,
             };
+        }
+        self.tree_order();
+    }
+
+    /// Give every row its `depth` and `tree` key: per project, the epics' trees first in sheet
+    /// order, each row under its parent by the `parent` link (`#of/`), siblings in sheet order
+    /// (section, then rank), then the rows under no parent. A parent in another project, or on no
+    /// sheet, or a cycle of links, leaves the row a root of its own.
+    fn tree_order(&mut self) {
+        type Key = (String, String);
+        let place = |r: &Row| format!("{:02}{:020}", section_order(r.section.as_deref()), r.rank);
+        let at = |r: &Row| -> Option<Key> {
+            Some((
+                r.project.as_deref()?.to_lowercase(),
+                r.id.as_deref()?.to_lowercase(),
+            ))
+        };
+        let nodes: std::collections::HashMap<Key, (Option<String>, String)> = self
+            .rows
+            .iter()
+            .chain(&self.done)
+            .filter_map(|r| Some((at(r)?, (r.parent.clone(), place(r)))))
+            .collect();
+        for r in self.rows.iter_mut().chain(&mut self.done) {
+            let project = r.project.as_deref().unwrap_or_default().to_lowercase();
+            let mut path = vec![place(r)];
+            let mut up = r.parent.clone();
+            while let Some(id) = up.take() {
+                if path.len() > TREE_LINKS {
+                    // A cycle of `#of/` links: the row is a root of its own.
+                    path.truncate(1);
+                    break;
+                }
+                if let Some((next, p)) = nodes.get(&(project.clone(), id.to_lowercase())) {
+                    path.push(p.clone());
+                    up = next.clone();
+                }
+            }
+            r.depth = path.len() - 1;
+            let loose = r.depth == 0 && !r.is_epic();
+            path.reverse();
+            r.tree = format!(
+                "{}/{project}/{}/{}",
+                r.profile,
+                u8::from(loose),
+                path.join("/")
+            );
         }
     }
 

@@ -497,6 +497,10 @@ span.warn { color: var(--b-stalled); }
 /* Board and Queue title cells wrap, breaking a long word or PR ref anywhere, so the table never outgrows the screen. */
 .tbl td.btitle, .tbl td.bepic, .tbl td.bwhen { white-space: normal; overflow-wrap: anywhere; }
 .tbl td.btitle { min-width: 28ch; }
+/* The tree chip: a story under its epic, a subtask under its story (board.js bTree). */
+.tbl td.btitle.d1 { padding-left: calc(10px + 3ch); }
+.tbl td.btitle.d2 { padding-left: calc(10px + 6ch); }
+.tbl td.btitle.d3 { padding-left: calc(10px + 9ch); }
 .tbl td.bepic { min-width: 12ch; max-width: 28ch; }
 .tbl td.bwhen { min-width: 9ch; max-width: 18ch; }
 .tbl .bt { font-weight: 600; font-size: var(--fs-md); }

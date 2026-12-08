@@ -99,6 +99,9 @@ pub trait Row {
     /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
     /// for a table whose rows carry no `tone` of their own.
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
+    /// A chip that opens in a column's order, ascending, instead of the table's own: one
+    /// `(chip, column)` each (Board's `tree`). A sort the human picks still wins.
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[];
 
     fn val(&self, col: &str) -> Val;
     /// Whether the row is under the chip `state`, one of `STATES` past the first.
@@ -158,6 +161,7 @@ impl<T: Row> Row for &T {
     const GLANCE: &'static [&'static str] = T::GLANCE;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
     const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
 
     fn val(&self, col: &str) -> Val {
         (*self).val(col)
@@ -673,17 +677,32 @@ impl View {
         *self == View::default()
     }
 
-    /// The rows the query and chip keep: in the sort, or in the table's own order without one.
+    /// The chip's own order (`Row::CHIP_ORDER`), ascending, when no sort is picked.
+    fn chip_order<R: Row>(&self) -> Option<&'static str> {
+        let own = R::CHIP_ORDER.iter().find(|(chip, _)| *chip == self.state);
+        own.filter(|_| self.sort.is_empty()).map(|(_, col)| *col)
+    }
+
+    /// Whether the rows come in a column's order, picked or the chip's own, rather than the
+    /// table's: a surface that names runs of the table's order (Board's sections) names each row.
+    pub fn sorted<R: Row>(&self) -> bool {
+        !self.sort.is_empty() || self.chip_order::<R>().is_some()
+    }
+
+    /// The rows the query and chip keep: in the sort, or the chip's own order, or the table's own
+    /// order without either.
     pub fn apply<'a, R: Row>(&self, rows: &'a [R]) -> Vec<&'a R> {
         let ts = terms::<R>(&self.q);
         let kept = rows
             .iter()
             .filter(|r| keeps(&ts, *r) && on_chip(&ts, *r, &self.state));
-        if self.sort.is_empty() {
-            return kept.collect();
-        }
+        let (sort, dir) = match self.chip_order::<R>() {
+            Some(col) => (col, Dir::Asc),
+            None if self.sort.is_empty() => return kept.collect(),
+            None => (self.sort.as_str(), self.dir),
+        };
         let mut keyed: Vec<(Val, &R)> = kept
-            .map(|r| match r.rank(&self.sort) {
+            .map(|r| match r.rank(sort) {
                 Val::Text(t) => (Val::Text(t.to_lowercase()), r),
                 v => (v, r),
             })
@@ -692,7 +711,7 @@ impl View {
             (Val::None, Val::None) => Ordering::Equal,
             (Val::None, _) => Ordering::Greater,
             (_, Val::None) => Ordering::Less,
-            _ if self.dir == Dir::Asc => a.cmp(b),
+            _ if dir == Dir::Asc => a.cmp(b),
             _ => b.cmp(a),
         });
         keyed.into_iter().map(|(_, r)| r).collect()
