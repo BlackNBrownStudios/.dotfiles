@@ -88,12 +88,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     })
 }
 
-/// The tab's one route.
-pub fn routes() -> axum::Router<Shared> {
-    axum::Router::new().route("/api/tasks", axum::routing::get(get))
-}
-
-async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
+pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
     let (feed, (items, items_err), inbox, cands) = tokio::join!(
         crate::board::kept(),
         s.queue.items(),

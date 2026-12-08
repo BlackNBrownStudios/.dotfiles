@@ -372,7 +372,6 @@ fn router(state: Shared) -> Router {
         .route("/api/pipelines/detail", get(pipelines_detail))
         .route("/api/tests/cases", get(tests_cases))
         .route("/api/board", get(board::feed).post(board::write))
-        .merge(tasks::routes())
         .route("/api/sprints", get(sprints::get))
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
