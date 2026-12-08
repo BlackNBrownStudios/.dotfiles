@@ -99,15 +99,20 @@ pub fn parse(s: &str) -> Option<Value> {
     let mut p = Parser {
         b: s.as_bytes(),
         i: 0,
+        depth: 0,
     };
     let v = p.value()?;
     p.ws();
     (p.i == p.b.len()).then_some(v)
 }
 
+/// Arrays and objects nested deeper than this are no value: a corrupt line cannot recurse the stack away.
+const MAX_DEPTH: usize = 512; // mechanism: a stack guard; the lines read here nest 3 deep
+
 struct Parser<'a> {
     b: &'a [u8],
     i: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -128,14 +133,22 @@ impl Parser<'_> {
     fn value(&mut self) -> Option<Value> {
         self.ws();
         match *self.b.get(self.i)? {
-            b'{' => self.object(),
-            b'[' => self.array(),
+            b'{' | b'[' if self.depth == MAX_DEPTH => None,
+            b'{' => self.nested(Self::object),
+            b'[' => self.nested(Self::array),
             b'"' => self.string().map(Value::Str),
             b't' => self.eat("true").then_some(Value::Bool(true)),
             b'f' => self.eat("false").then_some(Value::Bool(false)),
             b'n' => self.eat("null").then_some(Value::Null),
             _ => self.number(),
         }
+    }
+
+    fn nested(&mut self, f: fn(&mut Self) -> Option<Value>) -> Option<Value> {
+        self.depth += 1;
+        let v = f(self);
+        self.depth -= 1;
+        v
     }
 
     fn object(&mut self) -> Option<Value> {
@@ -274,6 +287,10 @@ mod tests {
         for bad in ["", "{", "[1,]", r#"{"a" 1}"#, "1 2", r#""\q""#, "nul"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
+        let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(parse(&deep(MAX_DEPTH)).is_some());
+        assert_eq!(parse(&deep(MAX_DEPTH + 1)), None);
+        assert_eq!(parse(&"[".repeat(1_000_000)), None);
     }
 
     #[test]

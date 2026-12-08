@@ -245,6 +245,12 @@ fn op_move(c: &Call) -> Result<i32, String> {
 
 /// Run one store op; its exit code.
 pub fn run(args: &[String]) -> i32 {
+    // lock-miss is a user's verb: any bad call of it exits 1, as the bash verb's die did.
+    let bad = if args.first().is_some_and(|a| a == "lock-miss") {
+        EX_NO
+    } else {
+        EX_USAGE
+    };
     let res = Call::parse(args).and_then(|c| {
         let dir = || c.need("--dir").map(PathBuf::from);
         let own: &[&str] = match c.op.as_str() {
@@ -286,17 +292,13 @@ pub fn run(args: &[String]) -> i32 {
                 Ok(0)
             }
             "move" => op_move(&c),
-            // A user's verb: a bad call exits 1, as the bash verb's die did.
-            "lock-miss" => Ok(op_lock_miss(&c).unwrap_or_else(|e| {
-                eprintln!("agent-queue: {e}");
-                EX_NO
-            })),
+            "lock-miss" => op_lock_miss(&c),
             op => Err(format!("store: no op {op}")),
         }
     });
     res.unwrap_or_else(|e| {
         eprintln!("agent-queue: {e}");
-        EX_USAGE
+        bad
     })
 }
 
@@ -339,5 +341,20 @@ mod tests {
                 "{wait}"
             );
         }
+    }
+
+    #[test]
+    fn a_bad_lock_miss_call_exits_1_and_a_bad_store_call_64() {
+        let argv = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        for bad in [
+            "lock-miss --hours",
+            "lock-miss --hours x",
+            "lock-miss --bogus 1",
+            "lock-miss extra",
+        ] {
+            assert_eq!(run(&argv(bad)), EX_NO, "{bad}");
+        }
+        assert_eq!(run(&argv("find --dir")), EX_USAGE);
+        assert_eq!(run(&argv("nope")), EX_USAGE);
     }
 }

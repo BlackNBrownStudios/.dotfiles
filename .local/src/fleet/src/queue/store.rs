@@ -38,12 +38,14 @@ fn names(dir: &Path) -> Vec<String> {
     out
 }
 
-/// The item files in a state dir, oldest first (their names start with when they were added).
+/// The item files in a state dir, oldest first (their names start with when they were added); a
+/// dangling link is none, as the bash glob's `[ -e ]` skipped it.
 pub fn items_in(dir: &Path) -> Vec<PathBuf> {
     names(dir)
         .into_iter()
         .filter(|n| n.ends_with(".md"))
         .map(|n| dir.join(n))
+        .filter(|p| p.exists())
         .collect()
 }
 
@@ -247,6 +249,7 @@ mod tests {
             d.join("running/b.md")
         );
         assert!(!b.exists());
+        std::os::unix::fs::symlink(d.join("gone.md"), d.join("done/2026-12-07/b.md")).unwrap();
         assert_eq!(items_in(&d.join("done/2026-12-07")).len(), 3);
     }
 }
