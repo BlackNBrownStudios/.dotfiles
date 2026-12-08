@@ -663,23 +663,6 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
         (app.all.pass.runs, app.all.pass.green, app.all.pass.pass),
         (7, 3, Some(0.4286))
     );
-    // The one cancelled run is left out of the rate and shown beside it: 1 of the 8 that finished.
-    assert_eq!(
-        (app.all.cancelled, app.all.cancelled_share),
-        (1, Some(0.125))
-    );
-    assert_eq!(
-        (
-            app.workflows["Tests"].cancelled,
-            app.workflows["Tests"].cancelled_share
-        ),
-        (1, Some(0.1429))
-    );
-    assert_eq!(
-        app.workflows["Lint"].cancelled_share,
-        Some(0.0),
-        "the control: no cancel there"
-    );
     assert_eq!(
         (
             app.workflows["Tests"].pass.runs,
@@ -706,6 +689,32 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     // The startup failure counts as red but is not timed: 6 of the 7 have a time.
     assert_eq!(tests.runs, 6);
     assert_eq!(verdict(None), None);
+}
+
+#[test]
+fn a_cancel_is_left_out_of_the_rate_and_shown_as_its_share_beside_it() {
+    let lines: Vec<String> = [
+        (1, "Tests", "success"),
+        (2, "Tests", "failure"),
+        (3, "Tests", "cancelled"),
+        (4, "Tests", "cancelled"),
+        (5, "Lint", "success"),
+    ]
+    .iter()
+    .map(|(i, w, c)| timed(*i, w, c, 60))
+    .collect();
+    let (rows, _) = timed_rows(&lines);
+    let app = &pass_by_repo(&rows, NOW - 86400, NOW, None)["github:Org/app"];
+    // 2 of 5 finished runs were cancelled; the rate stays 1 of the 3 that said pass or fail.
+    assert_eq!((app.all.cancelled, app.all.cancelled_share), (2, Some(0.4)));
+    assert_eq!((app.all.pass.runs, app.all.pass.green), (3, 2));
+    let tests = &app.workflows["Tests"];
+    assert_eq!((tests.cancelled, tests.cancelled_share), (2, Some(0.5)));
+    assert_eq!((tests.pass.runs, tests.pass.green), (2, 1));
+    // The control: a workflow with no cancel has a share of zero, not none.
+    assert_eq!(app.workflows["Lint"].cancelled_share, Some(0.0));
+    let none = pass_by_repo(&rows, NOW + 1, NOW + 2, None);
+    assert!(none.is_empty(), "no run in the window, no repo row");
 }
 
 #[test]
