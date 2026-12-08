@@ -179,6 +179,34 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
+# A review cut by `gh pr checkout --detach`, maybe in another repo's checkout, has no branch; its PR squash-merged
+# at its head, so it was held as "not merged" and archived as unlanded (ar-8262).
+@test "a detached tree at a merged PR's head is reapable, the PR in this repo's store or another's; another head or a store that cannot answer pins it (ar-8262)" {
+  make_squash_candidate
+  git -C "$WT_ROOT/repo-agent-1" checkout --quiet --detach
+  ss_answer prs.all.out "$(printf '[{"number":7,"repo":"me/repo","branch":"feat/x","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"feat/y","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROLS: a merged PR at another head, an open PR at this head, a store that cannot answer
+  ss_answer prs.all.out '[{"number":9,"repo":"me/other","branch":"feat/y","state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"feat/y","state":"OPEN","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"feat/y","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  ss_answer prs.rc 1
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
 @test "a PR the store holds closed unmerged, or none at all, pins the worktree" {
   make_forgejo_candidate
   run wt_reap_reason "$WT_ROOT/repo-agent-1"

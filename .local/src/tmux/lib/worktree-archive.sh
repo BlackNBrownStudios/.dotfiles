@@ -166,7 +166,7 @@ cmd_bundle_state() {
       # remote whatever HEAD's state, so it alone keeps the bundle.
       what=''
       if [ "$n" -gt 0 ] && ! { [ -n "$base" ] && git -C "$main" merge-base --is-ancestor "$head" "$base"; } &&
-        ! { [ -n "$branch" ] && wt_pr_merged_at "$main" "$branch" "$head"; }; then
+        ! wt_pr_merged_at "$main" "$branch" "$head"; then
         what="$n commits"
       fi
       git -C "$main" diff --quiet "$head" "$ref" 2>/dev/null || what="${what:+$what and }uncommitted work"

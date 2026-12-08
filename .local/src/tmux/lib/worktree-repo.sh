@@ -152,7 +152,7 @@ wt_submodule_pushed() {
 # for the merge to land locally would keep worktrees alive for days after they are done.
 #
 # A third: a PR from this branch was MERGED (wt_merged_pr_heads: the PR store, read under the
-# forge the repo lands on), and HEAD is that PR's head, or has moved on from it by clean merges
+# forge the repo lands on; a detached HEAD, any repo's merged PR at HEAD), and HEAD is that PR's head, or has moved on from it by clean merges
 # of the trunk only (wt_nothing_only_here). A squash merge puts a new commit on the trunk, so
 # HEAD is never its ancestor, and the forge deletes the branch, so there is no upstream left
 # either. Without this every squash-merged worktree was held as "not merged" forever
@@ -177,7 +177,7 @@ wt_landed() {
     return 0
   fi
   local branch heads
-  branch=$(git -C "$1" symbolic-ref --short -q HEAD) || return 1
+  branch=$(git -C "$1" symbolic-ref --short -q HEAD) || branch=''
   heads=$(wt_merged_pr_heads "$1" "$branch") && [ -n "$heads" ] || return 1
   # shellcheck disable=SC2086 # one oid a word, each checked to be hex
   wt_nothing_only_here "$1" $heads
@@ -274,17 +274,27 @@ wt_work_reason_fetched() {
   return "$rc"
 }
 
-# wt_merged_pr_heads <dir> <branch> -- the head oid of each MERGED PR from <branch>, one a line, read
-# from the PR store (pr_store) under the key of the forge <dir> lands on (so_checkout_store_key: Forgejo
-# for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18). The store keeps a PR's
-# branch after the forge deletes it, but a Forgejo PR it first read after the merge deleted the branch
-# has none (fj_pr_row), so on Forgejo a merged PR with no branch whose head is <dir>'s HEAD counts too.
-# Fails closed: no jq, no key, a store that cannot answer (stale, unlisted) or an oid that is not hex
-# prints nothing, which keeps a tree; a merge the store has not read yet keeps it until the next gc.
+# wt_merged_pr_heads <dir> <branch> [<head>] -- the head oid of each MERGED PR from <branch>, one a line,
+# read from the PR store (pr_store) under the key of the forge <dir> lands on (so_checkout_store_key:
+# Forgejo for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18). The store keeps a
+# PR's branch after the forge deletes it, but a Forgejo PR it first read after the merge deleted the branch
+# has none (fj_pr_row), so on Forgejo a merged PR with no branch whose head is <head> (default <dir>'s
+# HEAD) counts too. No <branch> (a detached tree, a `gh pr checkout --detach` review) reads every repo's
+# store for a merged PR whose head is <head>: a review cut in another repo's checkout carries that repo's
+# PR, and a squash merge leaves its head on no remote (ar-8262: two such trees held, then archived as
+# 5,186 unlanded commits). Fails closed: no jq, no key, a store that cannot answer (stale, unlisted) or an
+# oid that is not hex prints nothing, which keeps a tree; a merge the store has not read yet keeps it
+# until the next gc.
 wt_merged_pr_heads() {
   local key head by=()
-  panel_have jq && key=$(so_checkout_store_key "$1" 2>/dev/null) || return 1
-  head=$(git -C "$1" rev-parse -q --verify HEAD) || return 1
+  panel_have jq && head=$(git -C "$1" rev-parse -q --verify "${3:-HEAD}^{commit}") || return 1
+  if [ -z "$2" ]; then
+    pr_store all --state merged 2>/dev/null |
+      jq -r --arg h "$head" '.[] | select(.state == "MERGED" and .head_sha == $h) | .head_sha' 2>/dev/null |
+      grep -E '^[0-9a-f]{40,64}$'
+    return 0
+  fi
+  key=$(so_checkout_store_key "$1" 2>/dev/null) || return 1
   [[ "$key" == */*/* ]] || by=(--branch "$2")
   pr_store "$key" --state merged "${by[@]}" 2>/dev/null |
     jq -r --arg b "$2" --arg h "$head" '.[] | select(.state == "MERGED")
@@ -293,10 +303,10 @@ wt_merged_pr_heads() {
   return 0
 }
 
-# wt_pr_merged_at <dir> <branch> <head> -- true when a MERGED PR on <branch> has <head> as its
-# head, by wt_merged_pr_heads' fail-closed answer.
+# wt_pr_merged_at <dir> <branch> <head> -- true when a MERGED PR on <branch> (any branch when empty)
+# has <head> as its head, by wt_merged_pr_heads' fail-closed answer.
 wt_pr_merged_at() {
-  wt_merged_pr_heads "$1" "$2" | grep -qxF "$3"
+  wt_merged_pr_heads "$1" "$2" "$3" | grep -qxF "$3"
 }
 
 # wt_submodule_list <path> -- `<name><TAB><path>` for each submodule in <path>'s .gitmodules.

@@ -1074,3 +1074,27 @@ nrun() {
   echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
 }
+
+# validate-ar-6675-738a7077 reviewed .dotfiles#4130 but stacked on its author's open .dotfiles-private#33, so dispatch
+# cut it in the private checkout; 14 reviews went to the wrong repo before #4682, and the fallback stayed (ar-8262).
+@test "a validate item never stacks on its author's other PRs: its review PR unreadable or merged, it waits on its live author (ar-8262)" {
+  story_notes; stack_gh
+  echo OPEN > "$SANDBOX/pr-8"; rm -f "$SANDBOX/pr-7"
+  "$AQ" add --project level --slug base --running "a" >/dev/null
+  "$AQ" set base pr=Org/tools#8 >/dev/null
+  # The review PR is unreadable (the forge read fails): the item waits, never stacked on tools#8.
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --pr Org/game#7 --tags validate --from auto:validate "review PR 7"
+  assert_success
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
+  # The review PR merged while its author is still live: still no stack on the author's other PR.
+  echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
+  # The author closed ok: the item starts unstacked.
+  "$AQ" move base done --status ok >/dev/null
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
+  # NEGATIVE CONTROL: an item with no review_pr: still stacks on its live author's open PR.
+  "$AQ" add --project level --slug base2 --running "b" >/dev/null
+  "$AQ" set base2 pr=Org/tools#8 >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-b2 --after base2 --tags validate --from auto:validate "review PR 8" >/dev/null
+  assert_equal "$("$AQ" show validate-b2 --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base2=Org/tools#8"
+}

@@ -82,8 +82,6 @@ stack_pr() {
 # after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
 # board-row gate (cmd_gate after/<row>) knows none, and the item it promotes is held by this check. Unresolved
 # on either side counts as the same: the old behaviour.
-# hold_for skips it for a validate item: its author closes only when it lands that PR, so a hold never releases,
-# and fleet-dispatch's stack_base cuts its worktree in the PR's repo instead (ar-2940: validate-ask-du3ev0).
 stack_same_checkout() {
   local repo proj pdir odir
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
@@ -151,9 +149,15 @@ hold_for() {
     after_status "$s"
     case "$AST" in
       ok) ;;
-      "") stack_pr "$s"
-        [ -z "$STK" ] || stack_dependent "$dep" || STK=""
-        [ -z "$STK" ] || [[ " $tags " == *" validate "* ]] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
+      # A validate item with a review_pr: stacks only on that PR (review_stack, above), never on its
+      # author's other PRs, which may live in another repo: 14 reviews were cut in the wrong checkout
+      # (ar-8262). Its review PR unreadable or no longer open, it waits on its live author.
+      "") STK=""
+        if [ -z "$dep" ] || [[ " $tags " != *" validate "* ]] || [ -z "$(fm_get "$dep" review_pr)" ]; then
+          stack_pr "$s"
+          [ -z "$STK" ] || stack_dependent "$dep" || STK=""
+          [ -z "$STK" ] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
+        fi
         if [ -n "$STK" ]; then HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$STK"; else live="$live${live:+ }$s"; fi ;;
       # Any other close releases only if that slug is queued again and closes ok: say so, so the
       # list and the hub show a dead hold apart from a live one.
