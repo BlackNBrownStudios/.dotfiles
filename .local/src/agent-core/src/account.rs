@@ -1,5 +1,6 @@
-//! Which Claude account a session runs on: a port of `config_dir_of`, `norm_dir` and
-//! `name_of` in `.local/lib/accounts.sh`, which owns the accounts file. Read-only here.
+//! Which Claude account a session runs on, and the one reader of the accounts file: hub-core, the
+//! shepherd and the fleet crate read it here, and the bash tools through `claude-acct store
+//! accounts` and `agent-queue store accounts` / `account-name`. Read-only.
 //!
 //! An account is a `CLAUDE_CONFIG_DIR`. The accounts file has one `name dir` per line, `-`
 //! for the default (`~/.claude`) account and `#` for a comment; a process with no
@@ -17,12 +18,14 @@ pub struct Account {
     pub dir: String,
 }
 
-/// `$CLAUDE_ACCT_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts`.
+/// `$CLAUDE_ACCT_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts`; an empty
+/// variable is unset, as bash's `${NAME:-}` reads it.
 pub fn accounts_file() -> PathBuf {
-    if let Some(p) = std::env::var_os("CLAUDE_ACCT_CONFIG") {
+    let var = |n| std::env::var_os(n).filter(|v| !v.is_empty());
+    if let Some(p) = var("CLAUDE_ACCT_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+    let base = var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::session::home().join(".config"));
     base.join("claude-acct").join("accounts")
@@ -35,7 +38,9 @@ pub fn proc_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/proc"))
 }
 
-/// Parse the accounts file text, as claude-acct `accounts` reads it (`~` is `home`).
+/// Parse the accounts file text: `name dir` a line, words split on blanks, a blank or `#` line
+/// skipped, `-` (or no dir) the default account, a leading `~` made `home`. A last line with no
+/// newline is read too.
 pub fn parse(text: &str, home: &Path) -> Vec<Account> {
     text.lines()
         .filter_map(|l| {
@@ -146,10 +151,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_accounts_file_like_claude_acct() {
+    fn parses_the_accounts_file() {
         let home = Path::new("/home/u");
         let got = parse(
-            "# comment\nmain -\n\nalt ~/.claude-personal\nbnb /home/u/.claude-bnb\n",
+            "# comment\nmain -\n\n  alt   ~/.claude-personal  \nbnb /home/u/.claude-bnb\nbare\n#x /y\nb /d/b/\nunended /u",
             home,
         );
         let names: Vec<(&str, &str)> = got
@@ -161,7 +166,10 @@ mod tests {
             [
                 ("main", ""),
                 ("alt", "/home/u/.claude-personal"),
-                ("bnb", "/home/u/.claude-bnb")
+                ("bnb", "/home/u/.claude-bnb"),
+                ("bare", ""),
+                ("b", "/d/b/"),
+                ("unended", "/u")
             ]
         );
     }

@@ -4,6 +4,10 @@
 //! Exit: 0 done; 1 the op's own no (no such item); EX_TEMPFAIL the lock stayed busy (the miss is
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
+//!
+//! `accounts` and `account-name [DIR]` are the Claude accounts file (agent-core's account.rs) for
+//! agent-queue's and fleet-dispatch's bash, which may call no tool but this one (shape-grow
+//! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{admission, asks, lock, miss, store, tags};
 use crate::call::Call;
@@ -424,6 +428,19 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         }
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
+        "accounts" if c.words.is_empty() => {
+            crate::acct::accounts::print_accounts(&agent_core::account::load());
+            Ok(0)
+        }
+        "account-name" if c.words.len() <= 1 => {
+            let dir = c.words.first().map_or("", String::as_str);
+            println!(
+                "{}",
+                agent_core::account::name_of(dir, &agent_core::account::load())
+            );
+            Ok(0)
+        }
+        op @ ("accounts" | "account-name") => Err(format!("store: {op}: too many words")),
         op => Err(format!("store: no op {op}")),
     }
 }

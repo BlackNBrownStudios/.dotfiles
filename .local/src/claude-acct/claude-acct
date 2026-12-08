@@ -128,9 +128,6 @@ set -uo pipefail
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
-# shellcheck source=../lib/accounts.sh
-. "$ACCT_BIN/../lib/accounts.sh"   # ACCOUNTS_FILE, accounts, name_of, dir_of
-SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 # The gateway's url and the harness -> source map (harnesses.json `source`).
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
@@ -138,11 +135,17 @@ TTL="${CLAUDE_ACCT_TTL:-300}"
 NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd, and a route's max_budget
 MAIN_DIR="$HOME/.claude"
 usage() { sed -n '3,/^$/s/^# \{0,1\}//p' "$0"; }
+PROC="${CLAUDE_ACCT_PROC:-/proc}"
 # acct_store <op> [word...] -> `claude-acct store <op>`, the Rust core (the fleet crate's src/acct/): which
-# account a pid runs under (config-dir, gateway), the live claudes (live), an account's email and a dir as
-# accounts() spells it (norm-dir). The front serves it natively and never checks skew; its failure is the
-# caller's (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
+# account a pid runs under (config-dir, gateway), the live claudes (live), an account's email, a dir as
+# accounts() spells it (norm-dir), and the accounts file (accounts, accounts-file: agent-core's account.rs
+# is its one reader). The front serves it natively and never checks skew; its failure is the caller's
+# (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" "${@:2}"; }
+# accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
+accounts() { acct_store accounts; }
+ACCOUNTS_FILE=$(acct_store accounts-file)
+SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 MESSAGES_URL="https://api.anthropic.com/v1/messages"
 
 # --- source readers -------------------------------------------------------------------
@@ -248,7 +251,6 @@ def fleet($now): [.[] | select(.kind == "claude")] as $c
 # Park, unpark, move, cancel-ci and trust are the binary's own (.local/src/fleet/src/acct/park/),
 # and never reach this entry.
 
-PROC="${CLAUDE_ACCT_PROC:-/proc}"
 REGISTRY="$MAIN_DIR/sessions"
 
 # Sourceable for tests; the dispatch runs only when executed.
