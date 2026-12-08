@@ -68,12 +68,15 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     if let Some(first) = table.states.first_mut() {
         first.name = FIRST_CHIP;
     }
+    let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
         .iter()
         .map(|t| {
             let mut v = json!(t);
             v["key"] = json!(t.key());
             v["when"] = json!(t.when());
+            v["owner"] = json!(t.who());
+            v["depth"] = json!(if tree { t.depth } else { 0 });
             v["actions"] = json!(r.actions.get(&t.stage).cloned().unwrap_or_default());
             v
         })

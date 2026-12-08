@@ -20,7 +20,7 @@ const tkt = tblTab({
 });
 
 // Cells run in hub-core's COLUMNS order, as tblHead draws them.
-const TASKS_COLS = { type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], when: ["when"], project: ["project"], lane: ["lane"], id: ["id"], stage: ["stage"], source: ["source"], worker: ["worker"] };
+const TASKS_COLS = { type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"], stage: ["stage"], source: ["source"], worker: ["worker"] };
 const TASKS_SPAN = Object.keys(TASKS_COLS).length;
 const tkDash = (v) => esc(v == null || v === "" ? "-" : v);
 
@@ -34,7 +34,7 @@ function tasksHead(d) {
 // is left out: only Flow knows a close failed, which is when it applies.
 function tasksOpen(r) {
   const meta = [
-    `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`, esc(r.lane), esc(r.stage),
+    `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`, "owner " + esc(r.owner), esc(r.stage),
     r.since ? "since " + esc(r.since) : "", r.started ? "started " + esc(r.started) : "",
     r.id ? `<code>${esc(r.id)}</code>` : "", r.item ? `item <code>${esc(r.item)}</code>` : "",
     r.pr ? "PR " + esc(r.pr) : "", r.account ? "account " + esc(r.account) : "",
@@ -53,9 +53,9 @@ function tasksRow(r, i, t) {
   const L = tblLinks(t, i);
   const epic = r.epic || r.parent ? tblLink(L.epic, r.epic || r.parent) : "-";
   const line = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(r.key)}">` +
-    `<td>${tkDash(r.type)}</td><td>${tkDash(r.area)}</td><td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div></td>` +
+    `<td>${tkDash(r.type)}</td><td>${tkDash(r.area)}</td><td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div></td>` +
     `<td class="bepic">${epic}</td><td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td><td class="bwhen">${tkDash(r.when)}</td>` +
-    `<td>${tkDash(r.project)}</td><td>${tkDash(r.lane)}</td><td><code>${tkDash(r.id)}</code></td>` +
+    `<td>${tkDash(r.project)}</td><td>${tkDash(r.owner)}</td><td><code>${tkDash(r.id)}</code></td>` +
     `<td><b>${esc(r.stage)}</b></td><td>${tkDash(r.source)}</td><td>${tkDash(r.worker)}</td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${TASKS_SPAN}">${tasksOpen(r)}</td></tr>` : line;
 }

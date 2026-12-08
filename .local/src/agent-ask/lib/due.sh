@@ -168,8 +168,8 @@ rejudge() {
 # rejudge_timed_out: judge once more a pending ask whose judge call post's guard ended. Nothing
 # else judged one again but a hand-run sweep, so it stayed the human's: 12 asks from 2026-11-05 to
 # 11-23, 6 of them ended before the model call began (ar-2553). A second timeout is not tried again.
-# One ask a pass: each call can take the guard plus its kill wait, inside fleet-state's
-# TimeoutStartSec, and the pass runs every minute.
+# One ask a pass: each call can take the guard plus its kill wait, inside
+# agent-ask-due.service's TimeoutStartSec, and fleet-state.service starts it every minute.
 rejudge_timed_out() {
   local f why
   # A switched-off judge keeps the error verdict, so the first such ask would be picked every pass.
