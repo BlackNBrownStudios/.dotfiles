@@ -1032,24 +1032,10 @@ async fn home_inputs(
     let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
-        let home = build_home(&p, &queue, &feed, &infra);
+        let home = cards::build_home(&p, &queue, &feed, &infra);
         (home, p.state.clone(), queue)
     })
     .await
-}
-
-/// Home over its own parts and the queue, board and infra reads: the build `/api/home` and the
-/// cards each run.
-fn build_home(
-    p: &HomeParts,
-    queue: &hub_core::queue::Queue,
-    feed: &Result<hub_core::tasks::Feed, String>,
-    infra: &hub_core::infra::Infra,
-) -> Home {
-    let now = hub_core::jobs::now();
-    let mut home = hub_core::home::build(Some(&p.state), Some(queue), Some(feed), Some(infra), now);
-    home.set_proposals(&p.open);
-    home
 }
 
 /// Home's reads that no other tab keeps: the fleet state with its live asks and the open

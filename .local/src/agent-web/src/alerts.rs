@@ -38,7 +38,7 @@ const REDS_EVERY: Duration = Duration::from_secs(60);
 const KINDS: [&str; 1] = ["queue"];
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
 /// A flush that writes no ledger line shows inside this.
-const PENDING_SECS: u64 = 60; // mechanism: a backstop to the actions event, which clears it
+const PENDING_SECS: u64 = 60; // mechanism: a backstop; the actions event outdates it
 const PENDING_KINDS: [&str; 1] = ["actions"];
 
 /// Each table's view-key prefix, the same keys the page keeps in its URL (`Keys::of`). Five tables

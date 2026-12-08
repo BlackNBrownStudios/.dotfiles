@@ -187,14 +187,39 @@ fn kept<T: ?Sized, P: Deref<Target = T>>(r: &Option<Result<P, String>>) -> cards
     r.as_ref().and_then(got)
 }
 
-/// The grid, a card per tab after the two Home cards, and the Home build it read (None while one
-/// of its sources is cold): the Sessions card's Need you is the sessions Home's Needs you stands
-/// for (`Home::waiting_sessions`), so the two cards come from one build and read one number
-/// (ar-8059).
-async fn grid(
-    s: &Shared,
-    wait: Option<Duration>,
-) -> (Vec<Card>, Option<Result<hub_core::home::Home, String>>) {
+/// Home over its own parts and the queue, board and infra reads: the build `/api/home` and the
+/// cards each run.
+pub(crate) fn build_home(
+    p: &crate::HomeParts,
+    queue: &hub_core::queue::Queue,
+    feed: &Result<Feed, String>,
+    infra: &hub_core::infra::Infra,
+) -> hub_core::home::Home {
+    let now = hub_core::jobs::now();
+    let mut home = hub_core::home::build(Some(&p.state), Some(queue), Some(feed), Some(infra), now);
+    home.set_proposals(&p.open);
+    home
+}
+
+/// A card source as the grid holds it: None while it is cold past the wait.
+type Src<T> = Option<Result<T, String>>;
+
+/// The grid's first reads, side by side, each bounded by the wait.
+struct Sources {
+    infra: Src<hub_core::infra::Infra>,
+    queue: Src<hub_core::queue::Queue>,
+    sessions: Src<Arc<crate::sessions::Read>>,
+    alerts: Src<hub_core::alerts::Alerts>,
+    costs: Src<Arc<hub_core::costs::Costs>>,
+    schedules: Src<Arc<hub_core::schedules::Schedules>>,
+    projects: Src<Arc<projects::Projects>>,
+    feed: Src<Arc<Result<Feed, String>>>,
+    parts: Src<Arc<crate::HomeParts>>,
+}
+
+/// Every source but those that wait on another, each bounded by `wait`; the queue carries its
+/// verdict once both landed.
+async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
     let at = |s: &Shared| s.clone();
     let (s1, s2, s3, s4, s5, s6) = (at(s), at(s), at(s), at(s), at(s), at(s));
     let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed, parts) = tokio::join!(
@@ -219,29 +244,49 @@ async fn grid(
             s6.home.get((), crate::HomeParts::read).await
         }),
     );
-    let (sessions, alerts, costs, schedules) =
-        (flat(sessions), flat(alerts), flat(costs), flat(schedules));
-    let (projects, feed, parts) = (flat(projects), flat(feed), flat(parts));
     // The Queue card's Flow rows and room parts.
     if let (Some(Ok(q)), Some(Ok(v))) = (queue.as_mut(), verdict) {
         q.verdict = Some(v);
     }
-    let q = queue.as_ref().and_then(|q| q.as_ref().ok());
-    let items = q.map(|q| q.items.clone());
-    // Home over the same reads: reading while one is cold, failed with the first that failed.
-    let inputs = match (&parts, &feed, q, &infra) {
-        (Some(p), Some(f), Some(q), Some(Ok(i))) => Some(
-            p.clone()
-                .and_then(|p| f.clone().map(|f| (p, f, q.clone(), i.clone()))),
-        ),
-        _ => None,
+    Sources {
+        infra,
+        queue,
+        sessions: flat(sessions),
+        alerts: flat(alerts),
+        costs: flat(costs),
+        schedules: flat(schedules),
+        projects: flat(projects),
+        feed: flat(feed),
+        parts: flat(parts),
+    }
+}
+
+/// Home over the same reads: None (reading) while one is cold, failed with the first that failed.
+async fn home_of(src: &Sources) -> Src<hub_core::home::Home> {
+    let q = src.queue.as_ref().and_then(|q| q.as_ref().ok());
+    let inputs = match (&src.parts, &src.feed, q, &src.infra) {
+        (Some(p), Some(f), Some(q), Some(Ok(i))) => p
+            .clone()
+            .and_then(|p| f.clone().map(|f| (p, f, q.clone(), i.clone()))),
+        _ => return None,
     };
-    let build = async move {
-        match inputs? {
-            Ok((p, f, q, i)) => Some(off(move || crate::build_home(&p, &q, &f, &i)).await),
-            Err(e) => Some(Err(e)),
-        }
-    };
+    match inputs {
+        Ok((p, f, q, i)) => Some(off(move || build_home(&p, &q, &f, &i)).await),
+        Err(e) => Some(Err(e)),
+    }
+}
+
+/// The grid, a card per tab after the two Home cards, and the Home build it read (None while one
+/// of its sources is cold): the Sessions card's Need you is the sessions Home's Needs you stands
+/// for (`Home::waiting_sessions`), so the two cards come from one build and read one number
+/// (ar-8059).
+async fn grid(s: &Shared, wait: Option<Duration>) -> (Vec<Card>, Src<hub_core::home::Home>) {
+    let src = sources(s, wait).await;
+    let items = src
+        .queue
+        .as_ref()
+        .and_then(|q| q.as_ref().ok())
+        .map(|q| q.items.clone());
     // release-state waits on the queue's items. The day-log read keeps its last parse until the
     // record changes (`phone::merged_today`).
     let releases = async move {
@@ -253,7 +298,7 @@ async fn grid(
         releases,
         off(hub_core::pipeline::read),
         off(hub_core::phone::merged_today),
-        build,
+        home_of(&src),
     );
     let waits = built
         .as_ref()
@@ -261,28 +306,28 @@ async fn grid(
     let merged = merged.ok().flatten();
     // A worker that died is a failed read, said on the Queue card, never no bottleneck.
     let pipeline = pipeline.and_then(|r| r);
+    let sessions = src.sessions.as_ref();
     let grid = cards::grid(&cards::Reads {
-        sessions: sessions.as_ref().map(|r| {
+        sessions: sessions.map(|r| {
             r.as_ref()
                 .map(|r| r.rows.as_slice())
                 .map_err(String::as_str)
         }),
         waits: waits.as_ref().map(|w| w.as_ref().map_err(|e| e.as_str())),
         silent: sessions
-            .as_ref()
             .and_then(|r| r.as_ref().ok())
             .map_or(&[], |r| r.silent.as_slice()),
-        board: feed.as_ref().map(board),
-        queue: held(&queue),
+        board: src.feed.as_ref().map(board),
+        queue: held(&src.queue),
         merged: merged.as_deref(),
         now: hub_core::jobs::now(),
         pipeline: Some(&pipeline),
-        alerts: held(&alerts),
-        infra: held(&infra),
-        costs: kept(&costs),
+        alerts: held(&src.alerts),
+        infra: held(&src.infra),
+        costs: kept(&src.costs),
         releases: kept(&releases),
-        schedules: kept(&schedules),
-        projects: kept(&projects),
+        schedules: kept(&src.schedules),
+        projects: kept(&src.projects),
     });
     (grid, built)
 }
