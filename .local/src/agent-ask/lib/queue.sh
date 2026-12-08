@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-ask lib/queue.sh: The queue waits and holders an ask can sit behind, the runner switch, the human floor and the human-cancel check, and the `set:` an answer applies.
+# agent-ask lib/queue.sh: The queue waits and holders an ask can sit behind, the runner switch, the notes board an ask's rows go on, the human floor and the human-cancel check, and the `set:` an answer applies.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ask_runner_off <id>: success when the runner switch runner.<id>.ENABLED is no (agentctl disable <id>, the
@@ -81,3 +81,7 @@ ask_sets_words() {
   printf 'sets %s on its answer, which only the human gives\n' \
     "$(tr '|' '\n' <<<"$s" | sed -n 's/=.*//p' | sort -u | paste -sd, - | sed 's/,/, /g')"
 }
+
+# ask_board <project>: the notes board an ask's rows go on, project_board's (dotfiles -> agent-runtime),
+# else the project's own name when the map names none.
+ask_board() { local b; b="$(project_board "$1" 2>/dev/null)"; printf '%s\n' "${b:-$1}"; }

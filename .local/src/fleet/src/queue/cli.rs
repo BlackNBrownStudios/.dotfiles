@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, lock, miss, store, tags};
+use super::{admission, asks, lock, miss, owners, store, tags};
 use crate::call::Call;
 use crate::clock;
 use std::fs::File;
@@ -123,6 +123,32 @@ fn busy_named(t: &lock::Taker) -> i32 {
     EX_TEMPFAIL
 }
 
+/// `read` under the shared queue lock, taken and let go here, unless the caller holds one
+/// (`--held`) or there is no queue yet (lock_read's rule). `Err` is the exit for a lock that stayed
+/// busy, its miss written.
+fn read_shared<T>(
+    c: &Call,
+    dir: &Path,
+    read: impl FnOnce() -> T,
+) -> Result<Result<T, i32>, String> {
+    if c.flag("--held").is_some() || !dir.is_dir() {
+        return Ok(Ok(read()));
+    }
+    let t = c.taker()?;
+    let f = File::create(dir.join(".lock"))
+        .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
+    Ok(
+        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
+            lock::Took::Held(held) => {
+                let v = read();
+                drop(held);
+                Ok(v)
+            }
+            lock::Took::Busy => Err(busy_named(&t)),
+        },
+    )
+}
+
 /// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
@@ -130,16 +156,10 @@ fn op_find(c: &Call) -> Result<i32, String> {
     let dir: PathBuf = c.need("--dir")?.into();
     let slug = c.word(0, "a slug")?;
     let mut copies = store::active_copies(&dir, slug);
-    if copies.len() > 1 && c.flag("--held").is_none() {
-        let t = c.taker()?;
-        let f = File::create(dir.join(".lock"))
-            .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
-        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
-            lock::Took::Held(held) => {
-                copies = store::active_copies(&dir, slug);
-                drop(held);
-            }
-            lock::Took::Busy => return Ok(busy_named(&t)),
+    if copies.len() > 1 {
+        match read_shared(c, &dir, || store::active_copies(&dir, slug))? {
+            Ok(again) => copies = again,
+            Err(busy) => return Ok(busy),
         }
     }
     if copies.len() > 1 {
@@ -370,6 +390,57 @@ fn op_admission_rows(_: &Call) -> Result<i32, String> {
     }
 }
 
+/// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
+/// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
+/// It reads under the shared lock unless `--held`.
+fn op_owners(c: &Call) -> Result<i32, String> {
+    let dir = Path::new(c.need("--dir")?);
+    let items = match read_shared(c, dir, || owners::active_items(dir))? {
+        Ok(items) => items,
+        Err(busy) => return Ok(busy),
+    };
+    let q = owners::Ask {
+        kind: c.need("--kind")?,
+        value: c.need("--value")?,
+        me: c.flag("--self").unwrap_or(""),
+        own_plan: c.flag("--own-plan").unwrap_or(""),
+    };
+    let found = owners::owners(&items, &q)?;
+    lines(
+        &found
+            .iter()
+            .map(|it| format!("{}\t{}\t{}", it.slug, it.state, it.session))
+            .collect::<Vec<_>>(),
+    );
+    Ok(0)
+}
+
+/// `overlaps [--self "<slug> ..."] [--own-plan <file>] <row id>...`: cmd_overlaps' listing.
+fn op_overlaps(c: &Call) -> Result<i32, String> {
+    if c.words.is_empty() {
+        return Err("overlaps needs a row id".into());
+    }
+    let dir = Path::new(c.need("--dir")?);
+    let items = match read_shared(c, dir, || owners::active_items(dir))? {
+        Ok(items) => items,
+        Err(busy) => return Ok(busy),
+    };
+    let me: Vec<&str> = c
+        .flag("--self")
+        .unwrap_or("")
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let ids: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    lines(&owners::overlaps(
+        &items,
+        &me,
+        c.flag("--own-plan").unwrap_or(""),
+        &ids,
+    ));
+    Ok(0)
+}
+
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -387,6 +458,10 @@ fn own_flags(op: &str) -> &'static [&'static str] {
             "--board-gate",
         ],
         "pull-ok" => &["--signals"],
+        "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
+        "overlaps" => &["--self", "--own-plan", "--held"],
+        "plan-phase" => &["--line"],
+        "row-last-done" => &["--row"],
         _ => &[],
     }
 }
@@ -424,6 +499,15 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         }
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
+        "owners" => op_owners(c),
+        "overlaps" => op_overlaps(c),
+        "plan-phase" => Ok(
+            owners::task_plan_phase(c.need("--line")?).map_or(EX_NO, |(f, n)| {
+                println!("{f}\t{n}");
+                0
+            }),
+        ),
+        "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         op => Err(format!("store: no op {op}")),
     }
 }
@@ -475,6 +559,42 @@ mod tests {
             &SWITCHES,
         )
         .unwrap()
+    }
+
+    /// The exit of `agent-queue store <args>` over the queue in `dir`, as a wrapper calls it.
+    fn exit(dir: &Path, args: &[&str]) -> i32 {
+        let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        v.extend(["--dir".into(), dir.display().to_string()]);
+        run(&v)
+    }
+
+    #[test]
+    fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
+        let s = crate::test_util::Scratch::new("cli-owners");
+        let d = &s.0;
+        crate::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
+        let empty = ["--self", "", "--own-plan", "", "--held"];
+        let owners = |kind: &str, value: &str| {
+            let mut a = vec!["owners", "--kind", kind, "--value", value];
+            a.extend(empty);
+            exit(d, &a)
+        };
+        assert_eq!(
+            owners("row", "ar:ar-1"),
+            0,
+            "empty --self and --own-plan are values"
+        );
+        assert_eq!(owners("row", "--odd"), 0, "a value is never read as a flag");
+        assert_eq!(
+            owners("nope", "x"),
+            EX_USAGE,
+            "an unknown kind is fatal, never a quiet no"
+        );
+        assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
+        assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
+        assert_eq!(exit(d, &["plan-phase", "--line", "P6 of /p/x.md"]), 0);
+        assert_eq!(exit(d, &["plan-phase", "--line", "fix it"]), EX_NO);
+        assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 
     #[test]

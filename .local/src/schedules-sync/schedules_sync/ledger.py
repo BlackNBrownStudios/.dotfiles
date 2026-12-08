@@ -22,6 +22,7 @@ from .config import (
     GH_CALL_TIMEOUT_S,
     JOBS_KEEP,
     JOBS_LEDGER,
+    JOBS_PAGE,
     KEEP,
     KUBECTL,
     LEDGER,
@@ -311,7 +312,7 @@ def gone_attempt(r):
 def fetch_jobs(repo, run, budget):
     """Every job of one GitHub run's attempt, paged -> (jobs, complete), or None when the first
     page fails or the budget ([calls spent, limit]) is spent."""
-    base = f"repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs?per_page=100"
+    base = f"repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs?per_page={JOBS_PAGE}"
     jobs, page = [], 1
     while True:
         if budget[0] >= budget[1]:
