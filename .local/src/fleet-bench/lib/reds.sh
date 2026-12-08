@@ -285,12 +285,12 @@ hold_test() {
 # is its own run's, since the item finishes after the push. The failed bats files narrow that to the
 # merges whose area they are, the ones the Stop hook would pick for what each changed; a red that names none (lint, rust, a timeout) leaves only the merges
 # in last green..first red. The window, the hits since green and the record are the binary's
-# (hold-near, hold-hits, hold-record); the runs reach it by file, since main's push runs pass the
+# (hold-streak-near, -hits, -record); the runs reach it by file, since main's push runs pass the
 # 128 KB one-argument limit (ar-1619).
 hold_streak() {
   local repo=$1 streak=$2 near id failed sha msha m f paths hits unread=0
   local -A body
-  near=$(bench_store hold-near --repo "$repo" --streak <(printf '%s\n' "$streak") --runs <(printf '%s\n' "$3") \
+  near=$(bench_store hold-streak-near --repo "$repo" --streak <(printf '%s\n' "$streak") --runs <(printf '%s\n' "$3") \
     --hold-s "$((HOLD_HOURS * 3600))" <<<"$4") || return 1
   [ -n "$near" ] || return 0
   id=$(jq -r .red.id <<<"$streak")
@@ -311,10 +311,10 @@ hold_streak() {
       done
     done <<<"$near"; exit "$rc") || unread=1
   else
-    hits=$(bench_store hold-hits --streak <(printf '%s\n' "$streak") <<<"$near") || return 1
+    hits=$(bench_store hold-streak-hits --streak <(printf '%s\n' "$streak") <<<"$near") || return 1
   fi
   [ -n "$hits" ] || return "$unread"
-  bench_store hold-record --streak <(printf '%s\n' "$streak") --failed "$failed" <<<"$hits" || return 1
+  bench_store hold-streak-record --streak <(printf '%s\n' "$streak") --failed "$failed" <<<"$hits" || return 1
   return "$unread"
 }
 
@@ -359,7 +359,6 @@ hold_reaching() {
   local m repo msha paths rc=0
   [ -n "$2" ] || return 0
   while IFS= read -r m; do
-    [ -n "$m" ] || continue
     repo=$(jq -r .repo <<<"$m"); msha=$(jq -r .sha <<<"$m")
     awk -F'\t' -v r="${repo,,}" '$1 == r { f = 1 } END { exit !f }' <<<"$2" || continue
     paths=$(hold_memo "files_${repo//\//_}_$msha" commit_paths "$repo" "$msha" 2>/dev/null) ||
@@ -376,19 +375,20 @@ hold_reaching() {
 # A repo or run that cannot be read, or that the run ledger does not hold, says so and
 # counts as nothing, and the return is 1 so a caller that needs "not red" can tell that from "unknown".
 # A repo the ledger lists for its PRs alone (prs-only) has no main to guard: it is skipped quietly.
-# The merges, the trip's window and the record are the binary's (hold-merges, hold-near, hold-record).
+# The merges, one a line, the trip's window and the record are the binary's (hold-merges,
+# hold-trip-near, hold-trip-record).
 hold_reds() {
   local t=$1 merges repo runs rc streak since near hits='' reach w=fleet-liveness h=$((HOLD_HOURS * 3600)) unread=0
   # pr: and merged: are lists in step, one PR per repo (agent-land)
   merges=$(bench_store hold-merges <<<"$2") || return 1
-  [ "$merges" != '[]' ] || return 0
+  [ -n "$merges" ] || return 0
   if since=$(watch_tripped_since "$w" "$t"); then
-    near=$(bench_store hold-near --since "$since" --hold-s "$h" <<<"$merges") || { near=''; unread=1; }
+    near=$(bench_store hold-trip-near --since "$since" --hold-s "$h" <<<"$merges") || { near=''; unread=1; }
     if [ -n "$near" ]; then
       reach=$(liveness_reach) || { say "hold: cannot read the fleet-liveness probe output"; unread=1; }
       hits=$(hold_reaching "$near" "$reach") || unread=1
     fi
-    [ -z "$hits" ] || bench_store hold-record --since "$since" --watch "$w" <<<"$hits" || unread=1
+    [ -z "$hits" ] || bench_store hold-trip-record --since "$since" --watch "$w" <<<"$hits" || unread=1
   fi
   while IFS= read -r repo; do
     rc=0; runs=$(hold_runs "$repo") || rc=$?
@@ -399,7 +399,7 @@ hold_reds() {
     while IFS= read -r streak; do
       hold_streak "$repo" "$streak" "$runs" "$merges" || unread=1
     done < <(jq -c "$MAIN_LIVE | $MAIN_STREAKS"' | select(.green)' <<<"$runs")
-  done < <(jq -r 'map(.repo) | unique[]' <<<"$merges")
+  done < <(jq -r .repo <<<"$merges" | LC_ALL=C sort -u)
   return "$unread"
 }
 
@@ -473,7 +473,8 @@ routed_titles() {
 
 # quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at
 # <now> (watch_quarantined: open, and covering every red line): its red waits on the owner the
-# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
+# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts;
+# reds-json keeps only an all-digit one.
 quarantined_watches() {
   local f n at
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
@@ -481,7 +482,7 @@ quarantined_watches() {
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
-    [[ "$at" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$at" "$n"
+    printf '%s\t%s\n' "$at" "$n"
   done
   return 0
 }
@@ -505,8 +506,8 @@ reds_json() {
   parsed=$(red_titles "$titles") || return 1
   routed=$(routed_titles "$titles")
   quarantined=$(quarantined_watches "$t")
-  holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
-  live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u)
+  holds=$(hold_reds "$t" "$items") || partial=3
+  live=$(reds_live "$holds" | sort -u)
   # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
   # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
   # argument can carry, so they go in as files

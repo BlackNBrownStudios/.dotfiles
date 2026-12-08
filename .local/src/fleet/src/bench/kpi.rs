@@ -62,7 +62,7 @@ const BETTER: [(&str, i8); 26] = [
 type Obj = Vec<(String, Value)>;
 
 /// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-fn put(o: &mut Obj, k: &str, v: Value) {
+pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     match o.iter_mut().find(|(x, _)| x == k) {
         Some(slot) => slot.1 = v,
         None => o.push((k.to_string(), v)),
@@ -70,7 +70,7 @@ fn put(o: &mut Obj, k: &str, v: Value) {
 }
 
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
-fn split(s: &str) -> impl Iterator<Item = &str> {
+pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
 }
 

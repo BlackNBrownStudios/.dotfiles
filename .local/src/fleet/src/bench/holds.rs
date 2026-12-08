@@ -3,26 +3,10 @@
 //! them. reds.sh keeps the reads: the run ledger, the run logs, a merge's files and the liveness
 //! probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
 
+use super::kpi::{put, split};
 use super::reds::{each, ep, key, s, tagged};
 use super::R;
 use crate::json::{head, Value};
-
-/// jq's `tostring`: a string as itself, anything else as its JSON text.
-fn tostring(v: &Value) -> String {
-    match v {
-        Value::Str(t) => t.clone(),
-        other => other.to_json(),
-    }
-}
-
-/// jq's `split(" ")`: an empty string has no part.
-fn words(t: &str) -> Vec<&str> {
-    if t.is_empty() {
-        Vec::new()
-    } else {
-        t.split(' ').collect()
-    }
-}
 
 /// `^[^/# ]+/[^/# ]+#[0-9]+$`: an `owner/repo#N` PR.
 fn pr_ref(t: &str) -> bool {
@@ -59,12 +43,9 @@ pub fn merges(items: &Value) -> R<Vec<Value>> {
         let Some(fin) = ep(key(it, "finished")?)? else {
             continue;
         };
-        let (prs, shas) = (tostring(key(it, "pr")?), tostring(merged));
-        let (prs, shas) = (words(&prs), words(&shas));
-        for i in 0..prs.len().max(shas.len()) {
-            let (Some(pr), Some(sha)) = (prs.get(i), shas.get(i)) else {
-                continue;
-            };
+        // transpose pads the shorter list with null, and a pair with a null side is skipped
+        let (prs, shas) = (key(it, "pr")?.text(), merged.text());
+        for (pr, sha) in split(&prs).zip(split(&shas)) {
             if !pr_ref(pr) {
                 continue;
             }
@@ -109,16 +90,17 @@ pub fn near_streak(
 ) -> R<Vec<Value>> {
     let red_run = key(streak, "red")?;
     let red = ep(key(red_run, "createdAt")?)?;
+    let path = key(red_run, "workflowPath")?;
+    // jq iterates the runs per merge of the repo, so a runs value it cannot iterate fails only then
+    let runs = each(runs);
     let mut out = Vec::new();
     for m in merges {
         if *key(m, "repo")? != s(repo) {
             continue;
         }
         let mut started = Vec::new();
-        for r in each(runs)? {
-            if key(r, "workflowPath")? == key(red_run, "workflowPath")?
-                && key(r, "headSha")? == key(m, "sha")?
-            {
+        for r in runs.clone()? {
+            if key(r, "workflowPath")? == path && key(r, "headSha")? == key(m, "sha")? {
                 started.push(ep(key(r, "createdAt")?)?);
             }
         }
@@ -130,11 +112,7 @@ pub fn near_streak(
         if red.is_some_and(|red| within(t, red, hold_s)) {
             let mut m = m.clone();
             if let Value::Obj(kv) = &mut m {
-                // jq's `.at = t`: the key keeps its place, or is added last
-                match kv.iter_mut().rev().find(|(k, _)| k == "at") {
-                    Some((_, v)) => *v = Value::Num(t),
-                    None => kv.push(("at".into(), Value::Num(t))),
-                }
+                put(kv, "at", Value::Num(t)); // jq's `.at = t`
             }
             out.push(m);
         }

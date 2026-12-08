@@ -4,6 +4,7 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::kpi::put;
 use super::R;
 use crate::clock;
 use crate::json::{self, head, Value};
@@ -85,7 +86,7 @@ pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
 }
 
 /// `.title // .task // ""`, which must be text.
-pub(super) fn title(item: &Value) -> R<&str> {
+fn title(item: &Value) -> R<&str> {
     let t = [item.at("title"), item.at("task")]
         .into_iter()
         .find(|v| v.truthy())
@@ -500,10 +501,7 @@ fn pairs(lines: &[String], read: impl Fn(&str) -> Option<Value>) -> Value {
             continue;
         };
         let Some(v) = read(v) else { continue };
-        match kv.iter_mut().find(|(have, _)| have == k) {
-            Some((_, old)) => *old = v,
-            None => kv.push((k.to_string(), v)),
-        }
+        put(&mut kv, k, v);
     }
     Value::Obj(kv)
 }

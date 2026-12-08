@@ -39,7 +39,7 @@
 //! - `reds-json --live FILE --watch-state DIR --holds FILE --parsed FILE --routed FILE
 //!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
 //!   row a line, from the queue items' array on stdin. `--live` is a file of keys, one a line;
-//!   `--holds` the holds' JSON array; `--parsed` `notes row parse`'s line for each title, in
+//!   `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each title, in
 //!   reds-titles' order; `--routed` `<route> TAB <title>` lines and `--quarantined` `<epoch> TAB
 //!   <watch>` lines; each watch's last trip is read from its `.since` in DIR.
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N`: those rows, read on stdin,
@@ -47,13 +47,17 @@
 //!
 //! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
 //!
-//! - `hold-merges`: the merged cleanups' PRs of the queue items' array on stdin, one compact array.
-//! - `hold-near --hold-s SECONDS (--since EPOCH | --repo R --streak FILE --runs FILE)`: of the
-//!   merges' array on stdin, the ones a fleet-liveness trip at EPOCH counts against, or the ones
-//!   main's red streak in FILE counts against (each at its push run in `--runs`), one a line.
-//! - `hold-hits --streak FILE`: of the merges on stdin, those after the streak's last green.
-//! - `hold-record (--since EPOCH --watch W | --streak FILE --failed TEXT)`: the hold record over
-//!   the merges on stdin, one compact line.
+//! - `hold-merges`: the merged cleanups' PRs of the queue items' array on stdin, one a line.
+//! - `hold-trip-near --since EPOCH --hold-s SECONDS`: of the merges on stdin, the ones a
+//!   fleet-liveness trip at EPOCH counts against, one a line.
+//! - `hold-trip-record --since EPOCH --watch W`: the trip's hold record over the merges on stdin.
+//! - `hold-streak-near --repo R --streak FILE --runs FILE --hold-s SECONDS`: of the merges on
+//!   stdin, the ones main's red streak in FILE counts against, each at its push run in `--runs`.
+//! - `hold-streak-hits --streak FILE`: of the merges on stdin, those after the streak's last green.
+//! - `hold-streak-record --streak FILE --failed TEXT`: the streak's hold record over the merges
+//!   on stdin.
+//!
+//! Each reads its flags before stdin, so a wrong call fails at once.
 //!
 //! The asks ops read ask_rows' array on stdin:
 //!
@@ -370,12 +374,13 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
     );
     let items = stdin_value()?;
     let titles = reds::titles(&items).map_err(Fail::Read)?;
+    // read whole, not by lines_flag: an empty line is still a title's line
     let parse =
         std::fs::read(need(c, "--parsed")?).map_err(|e| Fail::Read(format!("--parsed: {e}")))?;
     let f = reds::Facts {
         live: lines_flag(c, "--live")?,
         watches: reds::watch_trips(Path::new(need(c, "--watch-state")?)),
-        holds: json_flag(c, "--holds")?,
+        holds: json::Value::Arr(values_flag(c, "--holds")?),
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
         alerted: reds::routed(&lines_flag(c, "--routed")?),
         quarantined: reds::quarantined(&lines_flag(c, "--quarantined")?),
@@ -384,7 +389,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         samples,
     };
     let rows = reds::rows(&items, &f).map_err(Fail::Read)?;
-    print(&rows.iter().map(|r| r.to_json() + "\n").collect::<String>())
+    print(&lines_of(&rows))
 }
 
 fn reds_op(c: &Call) -> Result<(), Fail> {
@@ -440,51 +445,34 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
         "hold-merges" => {
             flags_only(c, &[])?;
-            holds::merges(&stdin_value()?).map(|ms| json::Value::Arr(ms).to_json() + "\n")
+            holds::merges(&stdin_value()?).map(|ms| lines_of(&ms))
         }
-        "hold-near" => {
-            flags_only(c, &["--hold-s", "--since", "--repo", "--streak", "--runs"])?;
-            let h = number(c, "--hold-s")?;
-            // every flag is read before stdin, so a wrong call fails at once
-            enum Window<'a> {
-                Trip(f64),
-                Streak(json::Value, json::Value, &'a str),
-            }
-            let window = match c.flag("--since") {
-                Some(_) => Window::Trip(whole::<i64>(c, "--since")? as f64),
-                None => Window::Streak(
-                    json_flag(c, "--streak")?,
-                    json_flag(c, "--runs")?,
-                    need(c, "--repo")?,
-                ),
-            };
-            let ms = stdin_value()?;
-            let ms = reds::each(&ms).map_err(Fail::Read)?;
-            match window {
-                Window::Trip(since) => holds::near_trip(ms, since, h),
-                Window::Streak(s, runs, repo) => holds::near_streak(ms, &s, &runs, repo, h),
-            }
-            .map(|vs| lines_of(&vs))
+        "hold-trip-near" => {
+            flags_only(c, &["--since", "--hold-s"])?;
+            let (since, h) = (whole::<i64>(c, "--since")?, number(c, "--hold-s")?);
+            holds::near_trip(&stdin_values()?, since as f64, h).map(|vs| lines_of(&vs))
         }
-        "hold-hits" => {
+        "hold-trip-record" => {
+            flags_only(c, &["--since", "--watch"])?;
+            let (since, watch) = (whole::<i64>(c, "--since")?, need(c, "--watch")?);
+            Ok(holds::trip_record(since, watch, stdin_values()?).to_json() + "\n")
+        }
+        "hold-streak-near" => {
+            flags_only(c, &["--repo", "--streak", "--runs", "--hold-s"])?;
+            let (repo, h) = (need(c, "--repo")?, number(c, "--hold-s")?);
+            let (streak, runs) = (json_flag(c, "--streak")?, json_flag(c, "--runs")?);
+            holds::near_streak(&stdin_values()?, &streak, &runs, repo, h).map(|vs| lines_of(&vs))
+        }
+        "hold-streak-hits" => {
             flags_only(c, &["--streak"])?;
             let streak = json_flag(c, "--streak")?;
             holds::since_green(&stdin_values()?, &streak).map(|vs| lines_of(&vs))
         }
-        "hold-record" => {
-            flags_only(c, &["--since", "--watch", "--streak", "--failed"])?;
-            match c.flag("--since") {
-                Some(_) => {
-                    let since = whole::<i64>(c, "--since")?;
-                    let watch = need(c, "--watch")?;
-                    Ok(holds::trip_record(since, watch, stdin_values()?))
-                }
-                None => {
-                    let (streak, failed) = (json_flag(c, "--streak")?, need(c, "--failed")?);
-                    holds::streak_record(&streak, failed, stdin_values()?)
-                }
-            }
-            .map(|v| v.to_json() + "\n")
+        "hold-streak-record" => {
+            flags_only(c, &["--streak", "--failed"])?;
+            let failed = need(c, "--failed")?;
+            let streak = json_flag(c, "--streak")?;
+            holds::streak_record(&streak, failed, stdin_values()?).map(|v| v.to_json() + "\n")
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
@@ -550,28 +538,38 @@ mod tests {
             "needs the rows"
         );
         assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
-        // each hold op checks its flags before it reads stdin
+        assert_eq!(run_args(&["reds-titles", "x"]), EX_USAGE);
+    }
+
+    #[test]
+    fn a_hold_op_checks_its_flags_before_it_reads_stdin() {
         assert_eq!(run_args(&["hold-merges", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["hold-near", "--hold-s", "1"]), EX_USAGE);
+        let trip = ["hold-trip-near", "--since", "1"];
+        assert_eq!(run_args(&trip), EX_USAGE, "needs --hold-s");
         assert_eq!(
-            run_args(&["hold-near", "--since", "1"]),
-            EX_USAGE,
-            "needs --hold-s"
+            run_args(&[&trip[..], &["--hold-s", "1", "--repo", "r"]].concat()),
+            EX_USAGE
         );
-        let near = ["hold-near", "--hold-s", "1"];
-        assert_eq!(run_args(&[&near[..], &["--since", "x"]].concat()), EX_USAGE);
-        assert_eq!(run_args(&near), EX_USAGE, "needs --since or --streak");
-        assert_eq!(run_args(&["hold-hits"]), EX_USAGE, "needs --streak");
         assert_eq!(
-            run_args(&["hold-record", "--since", "1"]),
+            run_args(&["hold-trip-record", "--since", "x", "--watch", "w"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&["hold-trip-record", "--since", "1"]),
             EX_USAGE,
             "needs --watch"
         );
-        assert_eq!(run_args(&["hold-record"]), EX_USAGE, "needs --streak");
-        assert_eq!(run_args(&["reds-titles", "x"]), EX_USAGE);
         assert_eq!(
-            run_args(&["reds-json", "--watches", "/w"]),
+            run_args(&["hold-streak-near", "--hold-s", "1"]),
             EX_USAGE,
-            "reads the state dir now"
+            "needs --repo"
+        );
+        assert_eq!(run_args(&["hold-streak-hits"]), EX_USAGE, "needs --streak");
+        assert_eq!(
+            run_args(&["hold-streak-record", "--streak", "/s"]),
+            EX_USAGE,
+            "needs --failed"
         );
     }
 
