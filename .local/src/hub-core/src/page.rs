@@ -560,6 +560,130 @@ fn stage_json<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// The page's own CLI reads, none waiting on another's answer (`read_with` joins them).
+struct Own {
+    criteria: Result<Vec<Criteria>, String>,
+    roadmap: Result<Value, String>,
+    ladder: Result<Vec<String>, String>,
+    /// The next stage and its check, when the ladder names one after `stage`.
+    next: Option<(String, Result<StageOut, String>)>,
+    releases: OwnReleases,
+    sprints: Result<Vec<crate::project_sprints::Past>, String>,
+    space: Result<crate::space::Space, String>,
+}
+
+/// The release-state read, the project's channels in it and the timeline over them.
+struct OwnReleases {
+    rel: crate::releases::Releases,
+    channels: Vec<crate::releases::Release>,
+    timeline: (Option<crate::timeline::Timeline>, Vec<String>),
+}
+
+/// The page's own reads. On a runner that runs on two threads (`Runner::shared`, agent-web's)
+/// they run side by side: one after the other they summed to 4 s on the lease holder at load 8,
+/// and past 20 s under load (ar-7993). Each group is one read, or two where the second needs the
+/// first's answer (the ladder then the next stage's check, release-state then the timeline).
+fn own_reads(runner: &dyn Runner, name: &str, stage: &str, now: i64) -> Own {
+    let Some(r) = runner.shared() else {
+        let ladder = ladder_read(runner);
+        return Own {
+            criteria: criteria_read(runner, name),
+            roadmap: roadmap_read(runner, name),
+            next: next_read(runner, name, stage, &ladder),
+            ladder,
+            releases: releases_read(runner, name, now),
+            sprints: crate::project_sprints::past(runner, name),
+            space: crate::space::read(runner, name),
+        };
+    };
+    std::thread::scope(|s| {
+        let criteria = s.spawn(|| criteria_read(r, name));
+        let roadmap = s.spawn(|| roadmap_read(r, name));
+        let ladder = s.spawn(|| {
+            let ladder = ladder_read(r);
+            let next = next_read(r, name, stage, &ladder);
+            (ladder, next)
+        });
+        let releases = s.spawn(|| releases_read(r, name, now));
+        let sprints = s.spawn(|| crate::project_sprints::past(r, name));
+        let space = crate::space::read(r, name);
+        let (ladder, next) = joined(ladder);
+        Own {
+            criteria: joined(criteria),
+            roadmap: joined(roadmap),
+            ladder,
+            next,
+            releases: joined(releases),
+            sprints: joined(sprints),
+            space,
+        }
+    })
+}
+
+/// A side read's answer; one that panicked panics here, as it would have read in line.
+fn joined<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+}
+
+fn criteria_read(runner: &dyn Runner, name: &str) -> Result<Vec<Criteria>, String> {
+    stage_json::<SystemsOut>(
+        runner,
+        &["project-stage-check", name, "--systems", "--json"],
+    )
+    .map(|o| o.systems)
+}
+
+fn roadmap_read(runner: &dyn Runner, name: &str) -> Result<Value, String> {
+    let argv = ["notes", "projects", "--roadmap", name, "--json"].map(String::from);
+    let out = runner
+        .run(&argv)
+        .map_err(|e| format!("notes projects --roadmap: {e}"))?;
+    serde_json::from_str(&out).map_err(|e| format!("notes projects --roadmap --json: {e}"))
+}
+
+fn ladder_read(runner: &dyn Runner) -> Result<Vec<String>, String> {
+    let out = runner.run(&["notes", "projects", "--stages"].map(String::from))?;
+    Ok(out
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .map(String::from)
+        .collect())
+}
+
+/// The check of the stage after `stage` on the ladder, when it names one.
+fn next_read(
+    runner: &dyn Runner,
+    name: &str,
+    stage: &str,
+    ladder: &Result<Vec<String>, String>,
+) -> Option<(String, Result<StageOut, String>)> {
+    let next = next_on(ladder.as_ref().ok()?, stage)?;
+    let read = stage_json::<StageOut>(
+        runner,
+        &["project-stage-check", name, "--stage", &next, "--json"],
+    );
+    Some((next, read))
+}
+
+fn releases_read(runner: &dyn Runner, name: &str, now: i64) -> OwnReleases {
+    let mut rel = crate::releases::read(runner, &[]);
+    rel.errors.retain(|e| !crate::releases::unrefreshed(e));
+    let channels: Vec<_> = rel
+        .rows
+        .iter()
+        .filter(|r| r.project == name)
+        .cloned()
+        .collect();
+    let timeline = crate::timeline::read(runner, name, channels.clone(), now);
+    OwnReleases {
+        rel,
+        channels,
+        timeline,
+    }
+}
+
 /// Read and join the page for one project at `stage`. `now` is epoch seconds, for ETAs. The
 /// chain is a `fleet-bench epics` read over the whole fleet (its forecast places every queue
 /// item), most of the page's time, so it runs beside the page's other reads.
@@ -591,49 +715,16 @@ pub fn read_with(
         p.errors.push(format!("refusing project name {name:?}"));
         return p;
     }
-    let criteria = match stage_json::<SystemsOut>(
-        runner,
-        &["project-stage-check", name, "--systems", "--json"],
-    ) {
-        Ok(o) => o.systems,
-        Err(e) => {
-            p.errors.push(format!("project-stage-check --systems: {e}"));
-            vec![]
-        }
-    };
-    let roadmap = match runner.run(&[
-        "notes".into(),
-        "projects".into(),
-        "--roadmap".into(),
-        name.into(),
-        "--json".into(),
-    ]) {
-        Ok(o) => match serde_json::from_str::<Value>(&o) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                p.errors
-                    .push(format!("notes projects --roadmap --json: {e}"));
-                None
-            }
-        },
-        Err(e) => {
-            p.errors.push(format!("notes projects --roadmap: {e}"));
-            None
-        }
-    };
-    p.ladder = match runner.run(&["notes".into(), "projects".into(), "--stages".into()]) {
-        Ok(o) => o
-            .lines()
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .map(String::from)
-            .collect::<Vec<String>>(),
-        Err(e) => {
-            p.errors.push(format!("notes projects --stages: {e}"));
-            vec![]
-        }
-    };
+    let own = own_reads(runner, name, stage, now);
+    let criteria = own.criteria.unwrap_or_else(|e| {
+        p.errors.push(format!("project-stage-check --systems: {e}"));
+        vec![]
+    });
+    let roadmap = own.roadmap.map_err(|e| p.errors.push(e)).ok();
+    p.ladder = own.ladder.unwrap_or_else(|e| {
+        p.errors.push(format!("notes projects --stages: {e}"));
+        vec![]
+    });
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
     p.next_says = if p.ladder.iter().any(|s| s == stage) {
         NO_NEXT.into()
@@ -644,12 +735,9 @@ pub fn read_with(
         }
         "next stage  not read".into()
     };
-    if let Some(next) = next_on(&p.ladder, stage) {
+    if let Some((next, read)) = own.next {
         p.next_says = format!("{next}  not read");
-        match stage_json::<StageOut>(
-            runner,
-            &["project-stage-check", name, "--stage", &next, "--json"],
-        ) {
+        match read {
             Ok(o) => {
                 p.next_says = stage_line(&o);
                 p.gate = Some(Gate {
@@ -676,15 +764,12 @@ pub fn read_with(
     }
     // One release-state read serves the badge, the checks, the timeline and the Releases tab;
     // a failed read is said on the page and on the tab, a host with no snapshot on neither.
-    let mut rel = crate::releases::read(runner, &[]);
-    rel.errors.retain(|e| !crate::releases::unrefreshed(e));
+    let OwnReleases {
+        rel,
+        channels,
+        timeline: (timeline, timeline_errors),
+    } = own.releases;
     p.errors.extend(rel.errors.iter().cloned());
-    let channels: Vec<_> = rel
-        .rows
-        .iter()
-        .filter(|r| r.project == name)
-        .cloned()
-        .collect();
     p.releases = crate::releases::project_badge(&channels, name);
     p.release_tab = crate::project_releases::build(
         name,
@@ -692,18 +777,17 @@ pub fn read_with(
         &crate::version_page::labs(project_map::cached().as_deref(), name, &[]),
         roadmap.as_ref(),
     );
-    let sprints = crate::project_sprints::past(runner, name);
-    p.sprint_past = sprints.map_err(|e| p.errors.push(e)).unwrap_or_default();
+    p.sprint_past = own
+        .sprints
+        .map_err(|e| p.errors.push(e))
+        .unwrap_or_default();
     p.alerts = crate::alerts::project_badge_here(name);
     if !channels.is_empty() {
         p.check_groups = crate::app_status::groups(name, &channels);
     }
-    let (timeline, errors) = crate::timeline::read(runner, name, channels, now);
     p.timeline = timeline;
-    p.errors.extend(errors);
-    p.space = crate::space::read(runner, name)
-        .map_err(|e| p.errors.push(e))
-        .ok();
+    p.errors.extend(timeline_errors);
+    p.space = own.space.map_err(|e| p.errors.push(e)).ok();
     let chain = chain().map_err(|e| p.errors.push(e)).ok();
     if let Some(c) = &chain {
         p.flow_line = Some(epics::flow_line(&c.flow));
@@ -1031,6 +1115,38 @@ mod tests {
             p.release_tab.errors
         );
         assert!(p.releases.is_none());
+    }
+
+    /// `Fake` on a runner that says it runs on two threads, as agent-web's does.
+    struct Shared(Fake);
+    impl Runner for Shared {
+        fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+            Some(self)
+        }
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.run(argv)
+        }
+        fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+            self.0.output(argv)
+        }
+    }
+
+    #[test]
+    fn the_own_reads_side_by_side_draw_the_page_read_in_line() {
+        for exit in [0, 1, 2] {
+            let in_line = read(&fake(exit), "game", "alpha", NOW);
+            let shared = Shared(fake(exit));
+            let side = read(&shared, "game", "alpha", NOW);
+            assert_eq!(to_json(&side), to_json(&in_line), "stage-check exit {exit}");
+            let mut seen = shared.0.seen.lock().unwrap().clone();
+            seen.sort();
+            seen.dedup();
+            assert!(
+                seen.iter()
+                    .any(|l| l.starts_with("project-stage-check game --stage beta")),
+                "the next stage's check still follows the ladder: {seen:?}"
+            );
+        }
     }
 
     #[test]
