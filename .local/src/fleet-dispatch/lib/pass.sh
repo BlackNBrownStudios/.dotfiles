@@ -92,7 +92,7 @@ pass_record() {
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
-# starts that fit (free units and workers, up to the target, before PER_PASS), live and target are the pace's
+# starts that fit a runnable item (room_fits: free units and workers, up to the target, before PER_PASS), live and target are the pace's
 # (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
 # null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
 # DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
@@ -111,6 +111,29 @@ room_record() {
   [ "${KICK:-}" = 1 ] && return 0   # the trim runs on timed passes, off the kick path
   [ "$(wc -l < "$f")" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
+}
+
+# room_fits <active items json> <room> -> room, capped at the runnable items (RUNNABLE_JQ) some place takes now: a
+# worker (place_host, the workstation last) or this machine's free units (UNITS_FREE) for an item it runs (here_runs).
+# A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or
+# on a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
+# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). It stops at
+# room and asks once per project, weight, harness and cluster login, so a kick round pays a few lookups.
+room_fits() {
+  local it p w c key need n=0; local -A fit=()
+  [ "$2" -gt 0 ] || { echo 0; return 0; }
+  while IFS= read -r it; do
+    IFS=$'\t' read -r p w < <(jq -r '[.project, (.weight // "light")] | @tsv' <<<"$it")
+    need=$(weight_units "$w"); c=0; ! cluster_login_item "$it" || c=1
+    key="$p $need $c $(host_agent "$it")"
+    if [ -z "${fit[$key]+set}" ]; then
+      fit[$key]=0
+      { place_host "$it" >/dev/null || place_host "$it" last >/dev/null || { [ "$need" -le "$UNITS_FREE" ] && here_runs "$it"; }; } && fit[$key]=1
+    fi
+    n=$(( n + ${fit[$key]} ))
+    [ "$n" -lt "$2" ] || break
+  done < <(jq -c "$RUNNABLE_JQ"'select(.state == "queued" and runnable)' <<<"$1" 2>/dev/null)
+  echo "$n"
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
@@ -168,7 +191,7 @@ pass_room() {
   # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
   gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
   [ "$room" -le "$gap" ] || room=$gap
-  room_record "${ACTIVE_SNAP:-}" "$room"
+  [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
   [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS

@@ -681,6 +681,24 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   assert_equal "$(wc -l < "$f")" "$n"
 }
 
+# ar-4935: room is the starts that fit a runnable item. A worker's free unit is no room for an item that stays here
+# (cloud-ok, as stacked or red), so close_to_start_p90_s owes no start while this machine's units are full.
+@test "room record: a worker's free unit is room only for an item it takes; an item that stays here on full units records room 0 (ar-4935)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  six_of_six_units
+  # the pace has room for more, but this machine's own 6 run units are all held
+  export DISPATCH_TARGET_AWAY=10 FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:6"
+  WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
+  agent-queue add --project game --slug stays-here --priority high --tags cloud-ok "stays here" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -s "$f" ] || fail "no room record: $output"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+  # NEGATIVE CONTROL: the same item with no cloud-ok tag goes to the worker, so its free unit is room
+  agent-queue add --project game --slug goes-out --priority high "goes out" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(head -n 2 "$f" | tail -n 1 | jq -c '[.runnable, .room >= 1]')" '[2,true]'
+}
+
 @test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {
   game_ready
   room_on_floor
