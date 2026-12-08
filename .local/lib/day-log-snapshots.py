@@ -619,7 +619,8 @@ def ci(a):
         none = {"runs": 0, "green": 0, "pass": None}  # a repo with no run that day is absent: 0 runs
         if passes is not None:
             got = passes.get(f"github:{repo}".lower(), none)
-            row["pass"] = {k: got[k] for k in ("runs", "green", "pass")}
+            # cancelled and its share sit beside the rate, which leaves a cancel out (a hub that predates them sends neither)
+            row["pass"] = {k: got[k] for k in ("runs", "green", "pass", "cancelled", "cancelled_share") if k in got}
             row["workflows"] = got.get("workflows", {})
         if on_base[base] is not None:
             got = on_base[base].get(f"github:{repo}".lower(), none)
