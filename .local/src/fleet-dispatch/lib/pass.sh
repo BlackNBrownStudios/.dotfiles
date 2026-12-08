@@ -123,7 +123,7 @@ room_fits() {
   local it p w c key need n=0; local -A fit=()
   [ "$2" -gt 0 ] || { echo 0; return 0; }
   while IFS= read -r it; do
-    IFS=$'\t' read -r p w < <(jq -r '[.project, (.weight // "light")] | @tsv' <<<"$it")
+    read -r p w < <(jq -r '[.project, (.weight // "light")] | join(" ")' <<<"$it")
     need=$(weight_units "$w"); c=0; ! cluster_login_item "$it" || c=1
     key="$p $need $c $(host_agent "$it")"
     if [ -z "${fit[$key]+set}" ]; then
