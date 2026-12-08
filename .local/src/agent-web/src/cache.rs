@@ -49,8 +49,8 @@ tokio::task_local! {
 }
 
 /// Runs a request's handler, and says whether any cache answered it a kept read that a write
-/// this server made since has outdated: the answer may not hold that write yet. Reads made
-/// outside the handler's task (a refresh behind) are not counted.
+/// this server made since has outdated: the answer may not hold that write yet. A read in a task
+/// of its own counts only when its task says so (`within`); a refresh behind never does.
 pub async fn stamped<F: Future>(handler: F) -> (F::Output, bool) {
     READ_BEFORE_WRITE
         .scope(Cell::new(false), async {
@@ -58,6 +58,11 @@ pub async fn stamped<F: Future>(handler: F) -> (F::Output, bool) {
             (out, READ_BEFORE_WRITE.with(Cell::get))
         })
         .await
+}
+
+/// The request in `stamped` was answered a read from before a write.
+fn read_before_write() {
+    let _ = READ_BEFORE_WRITE.try_with(|b| b.set(true));
 }
 
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
@@ -208,7 +213,7 @@ where
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
             // follows and the open page shows it with no further event to prompt it.
             if k.cleared != now_cleared {
-                let _ = READ_BEFORE_WRITE.try_with(|b| b.set(true));
+                read_before_write();
             }
             let settled = k.settled && k.cleared == now_cleared;
             let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
@@ -537,12 +542,12 @@ pub async fn within<T: Send + 'static>(
     let settled = Arc::new(std::sync::atomic::AtomicU8::new(READING));
     let mine = settled.clone();
     let mut fill = tokio::spawn(async move {
-        let v = read.await;
+        let (v, before) = stamped(read).await;
         let swap = mine.compare_exchange(READING, ANSWERED, Ordering::SeqCst, Ordering::SeqCst);
         if swap.is_err() {
             late(&v);
         }
-        v
+        (v, before)
     });
     let joined = match tokio::time::timeout(max, &mut fill).await {
         Ok(j) => j,
@@ -555,7 +560,12 @@ pub async fn within<T: Send + 'static>(
             fill.await
         }
     };
-    Some(joined.map_err(|e| e.to_string()))
+    Some(joined.map_err(|e| e.to_string()).map(|(v, before)| {
+        if before {
+            read_before_write();
+        }
+        v
+    }))
 }
 
 #[cfg(test)]
@@ -843,6 +853,21 @@ mod tests {
         assert!(
             !stamped(async {}).await.1,
             "a request no cache answered is not stamped"
+        );
+        let c = Arc::new(c);
+        c.clear();
+        let c2 = c.clone();
+        let r = count(&reads, 8);
+        let (v, before) = stamped(within(
+            Duration::from_secs(5),
+            async move { c2.get((), r).await },
+            |_| {},
+        ))
+        .await;
+        assert_eq!(
+            (*v.unwrap().unwrap().unwrap(), before),
+            (6, true),
+            "a read in its own task (`within`) stamps the request"
         );
         assert!(
             include_str!("../static/ui.js").contains(&format!("\"{BEFORE_WRITE}\")")),
