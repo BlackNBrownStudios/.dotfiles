@@ -1030,10 +1030,10 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
     run(`abPress("item:r1", { abn: "item-return" })`);
     let h = run(`abInner("item:r1")`);
     assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
-    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" data-off disabled>Yes, return to board<\/button>/, "Yes waits for the why");
     // While its write runs, a redraw draws Yes busy and Cancel off (the layer's pending, not the bar's own).
     run(`MUTATE_PENDING.add("ab:item:r1")`);
-    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1" disabled aria-busy="true">.*data-abno disabled>/);
+    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1"(?: data-off)? disabled aria-busy="true">.*data-abno disabled>/);
     run(`MUTATE_PENDING.delete("ab:item:r1")`);
     posted = [];
     run(`abPress("item:r1", { abgo: "" })`);

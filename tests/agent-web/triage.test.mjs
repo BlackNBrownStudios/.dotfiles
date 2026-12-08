@@ -96,7 +96,7 @@ test("the inbox is the shared table: its bar, sortable headers, state tiles, and
   assert.match(h, /data-fkey="lane"/, "the undrawn lane column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
   assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on/);
-  assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" disabled>Apply 0 approved</);
+  assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
   // The cells follow the server's column order, as the headers do.
   assert.match(row(h, "fix waybar chip"), /fix waybar chip<\/td><td><span class="muted">outbox<\/span><\/td><td>3h00m<\/td><td>human<\/td><td><\/td><td><div class="muted">file on dotfiles: fix\(waybar\): x<\/div>/);
   assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a><\/td><td>10m<\/td><td>follow-up<\/td><td><span class="warn">left: needs a human call<\/span><\/td>/);

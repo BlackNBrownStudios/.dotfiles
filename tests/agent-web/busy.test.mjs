@@ -7,21 +7,23 @@ import assert from "node:assert/strict";
 import { page } from "./tabkit.mjs";
 
 // Writes wait until the test lets them go (refused with `fail`); reads named in `reads` answer at
-// once, the rest wait.
+// once (those also named in `wait` once freeReads lets them go), the rest wait.
 function held(o = {}) {
   const p = page(o.page);
-  const base = p.ctx.fetch, writes = [];
+  const base = p.ctx.fetch, writes = [], waiting = [];
   const ok = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
   p.ctx.fetch = (path, init) => {
     if (init && init.method && init.method !== "GET") return new Promise((done) => writes.push({ path, body: init.body, go: () => done(o.fail ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "refused" } : ok({ output: "done", out: "queued x -> f" })) }));
     const k = Object.keys(o.reads || {}).find((x) => path.split("?")[0] === x);
+    if (k && (o.wait || []).includes(k)) return new Promise((done) => waiting.push(() => done(ok(o.reads[k]))));
     return k ? Promise.resolve(ok(o.reads[k])) : base(path, init);
   };
   p.ctx.confirm = () => true;
   p.ctx.prompt = () => "x";
   if (o.setup) p.run(o.setup);
   const free = async () => { for (const w of writes.splice(0)) w.go(); await p.settle(); };
-  return { p, writes, free };
+  const freeReads = async () => { for (const go of waiting.splice(0)) go(); await p.settle(); };
+  return { p, writes, waiting, free, freeReads };
 }
 
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -69,6 +71,20 @@ test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a shee
     reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", lane: "human", state: "open", raw: "- [ ] x" }] } },
   });
   await midWrite({ id: "fix:W", setup: NIGHT, start: `queueFix("W")`, draw: `nightRow(hst.night.rows[0])` });
+});
+
+test("Home: Accept stays pending through the read of Home its answer makes, so the decided row is never offered twice", async () => {
+  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/home/cards": {}, "/api/briefing": {}, "/api/home/chain": {} } });
+  h.p.run(`propDecide("accept", "a1")`);
+  await h.p.settle();
+  await h.free();
+  assert.ok(h.waiting.length > 0, "Home is read again");
+  assert.match(h.p.run(`propRow(${PROP})`), busy("prop:a1:accept"), "busy until that read lands");
+  h.p.run(`propDecide("accept", "a1")`);
+  await h.p.settle();
+  assert.equal(h.writes.length, 0, "a second click sends nothing");
+  await h.freeReads();
+  assert.doesNotMatch(h.p.run(`propRow(${PROP})`), /aria-busy|disabled/, "free once it has");
 });
 
 test("Home: the sheet row's Close is pending through the read that comes before its write", async () => {

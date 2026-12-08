@@ -206,8 +206,8 @@ async function propDecide(verb, id) {
   if (mutating(`prop:${id}`)) return;
   hst.prop.err = null;
   renderHome();
-  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, pending: `prop:${id}:${verb}`, throws: true }); } catch (e) { hst.prop.err = e.message; }
-  refreshHome();
+  // Pending until Home is read again, so the decided row never offers its buttons twice.
+  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
 }
 
 const needKey = (n) => `${n.kind}:${n.id}`;
@@ -249,10 +249,11 @@ function needAction(n) {
 async function runNeedAction(key, kind, target) {
   const d = NEED_ACTS[kind], a = hst.act[key] ??= {};
   a.err = "";
+  renderHome();
   try {
-    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, pending: needPend(key), throws: true });
+    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, pending: needPend(key), after: refreshHome, throws: true });
     hst.act[key] = null;
-    refreshHome();
+    renderHome();
   // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
   } catch (e) { a.err = e.message; renderHome(); }
 }
@@ -294,6 +295,7 @@ async function closeSheetRow(id, project) {
   const v = (c.why || "").trim();
   if (!v) { c.err = CLOSE_NEED[how]; renderHome(); return; }
   c.err = "";
+  renderHome();
   const params = async () => {
     const got = await query(`/api/board?q=${encodeURIComponent(`id:=${id}`)}#row`, { stale: 0 });
     const r = (got.rows || []).find((x) => x.id === id && (x.project || "") === project && x.state !== "done");
@@ -301,10 +303,10 @@ async function closeSheetRow(id, project) {
     return { verb, [how]: v, ...rowTarget(r) };
   };
   try {
-    await mutate({ route: "/api/board", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], throws: true });
+    await mutate({ route: "/api/board", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
     delete hst.close[id];
     hst.open.delete(`sheet:${id}`);
-    refreshHome();
+    renderHome();
   } catch (e) { c.err = e.message; renderHome(); }
 }
 

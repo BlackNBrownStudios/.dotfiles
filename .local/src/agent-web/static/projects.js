@@ -73,6 +73,7 @@ async function pFocusGo() {
   if (!key) { dialogSay(P_FOCUS_DLG, "Pick a project."); return; }
   const [profile, name] = key.split("/");
   if (mutating(P_FOCUS_DLG)) return;
+  dialogSay(P_FOCUS_DLG, "");
   try {
     await mutate({ route: "/api/projects/prio", pending: P_FOCUS_DLG, params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, invalidates: P_WRITES, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }

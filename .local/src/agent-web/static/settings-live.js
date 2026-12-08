@@ -15,12 +15,12 @@
 const SETTINGS_LIVE_MS = 15e3;
 
 const slive = {
-  // The switches, the last refusal per section, the action waiting on its second click ("kind:arg") and the one write in flight.
+  // The switches, the last refusal per section, and the action waiting on its second click ("kind:arg"); a write in flight is mutating("live").
   data: null, err: null, msg: {}, ask: "",
   // The hold and quarantine forms' drafts, and the watch whose quarantine form is open.
   draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" },
   qopen: "",
-  // The fleet lease's Renew: in flight, what it printed, its refusal.
+  // The fleet lease's Renew: what it printed, its refusal (in flight is mutating("live:renew")).
   lease: { out: "", err: "" },
   // The toast of the last mode or hold click: its words and the write that undoes it.
   toast: null,

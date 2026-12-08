@@ -237,8 +237,8 @@ function alertsWatches(d, html) {
 
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
-// The one action waiting on its asks ("name:target") and how many it had, the one in flight, each
-// action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
+// The one action waiting on its asks ("name:target") and how many it had (one in flight is
+// mutating("al:<key>")), each action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
 const alAct = { ask: "", asks: 0, msg: {}, open: "", pr: "" };
 const alActKey = (name, target) => `${name}:${target || ""}`;
 // `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), to fill Resolve.

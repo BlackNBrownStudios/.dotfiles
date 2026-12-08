@@ -112,7 +112,8 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 //   route        a write route ("/api/board"), sent as o.method (POST unless named)
 //   params       the body, or an async fn giving it for a write that reads first (Home's sheet
 //                close reads its row): the control is pending through that read, and a throw in
-//                it is the write's failure; such a write is told apart from another only by pending
+//                it is the write's failure; such a write is told apart from another only by pending,
+//                so one with no pending is refused
 //   ask          the row's confirm: a prompt, [first, second] for a row that asks twice, or true
 //                when the page already asked (a two-click card), which sends the confirm unasked
 //   pending      the id of the control the write runs from, drawn with pendingAttrs(id): every
@@ -123,6 +124,10 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 //                on a failure
 //   into         { key: fn(copy, answer) }: the changed record the server answered, written into
 //                the kept key (querySet); a fn that returns undefined leaves the key as it is
+//   after        fn(answer) awaited on success before the control is freed, TanStack's onSuccess
+//                returning its refetch: a write whose row the re-read removes (Home's Accept)
+//                stays pending until that read lands, so no second click reaches the old row; a
+//                throw in it is reported, never told as a failed write
 //   invalidates  the keys marked stale once it answers (queryStale): each tab showing one reads
 //                it again, and nothing else is read
 //   say          fn(words): where a failure is told; without one, the page's write toast says it
@@ -141,6 +146,7 @@ const MUTATING = new Set(), MUTATE_PENDING = new Set();
 async function mutate(o) {
   const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
   const id = o.pending || null, one = o.repeat || typeof o.params === "function" ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
+  if (typeof o.params === "function" && !id) throw new Error(`mutate ${path}: a write that reads first needs a pending id`);
   if ((one && MUTATING.has(one)) || (id && MUTATE_PENDING.has(id))) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
@@ -161,6 +167,7 @@ async function mutate(o) {
     const based = o.base && (r.ok || r.status === 409);
     if (!r.ok && !based) throw await refusal(path, r, "send to");
     const v = based ? { stale: r.status === 409, doc: await r.json() } : (await answerOf(r)) ?? {};
+    if (o.after) try { await o.after(v); } catch (e) { (globalThis.reportError || console.error)(e); }
     settled();
     for (const p of pins) p.settle();
     if (!based) mutateInto(o.into, v);
@@ -204,23 +211,24 @@ function mutateStale(inv) {
 // o.pending), and while a write from it runs it is drawn disabled and aria-busy, which app.css
 // spins. A draw reads it each time, so a redraw mid-write keeps the mark. o.lock names a group
 // (an id prefix, as mutating takes it) whose writes disable it too, unspun: one write at a time
-// over a whole panel, only the clicked control spinning. o.off disables it for its own reason.
+// over a whole panel, only the clicked control spinning. o.off disables it for its own reason,
+// drawn as data-off so the mark a write leaves on it keeps it disabled.
 // Every per-tab busy flag lives here: text.test.mjs refuses one, or an aria-busy, anywhere else.
 // mutating(key) is true while a write whose pending id is key, or under it (key + ":..."), runs:
 // TanStack's useIsMutating, whose keys match by prefix the same way.
 const mutating = (key) => { for (const id of MUTATE_PENDING) if (id === key || id.startsWith(key + ":")) return true; return false; };
-const pendingAttrs = (id, o = {}) => ` data-pending="${esc(id)}"${o.lock ? ` data-lock="${esc(o.lock)}"` : ""}` +
+const pendingAttrs = (id, o = {}) => ` data-pending="${esc(id)}"${o.lock ? ` data-lock="${esc(o.lock)}"` : ""}${o.off ? " data-off" : ""}` +
   (MUTATE_PENDING.has(id) ? ' disabled aria-busy="true"' : o.off || (o.lock && mutating(o.lock)) ? " disabled" : "");
 // The controls drawn with id on the page now, and those locked by a group it is under, marked in
-// the click and freed when the write settles (a redraw between draws them through pendingAttrs;
-// one off for its own reason is drawn so again by the redraw its tab makes on the answer).
+// the click and freed when the write settles (a redraw between draws them through pendingAttrs);
+// one off for its own reason (data-off) stays disabled when freed.
 function mutateMark(id, on) {
   for (const b of document.querySelectorAll ? document.querySelectorAll("[data-pending]") : []) {
-    const lock = b.dataset.lock;
+    const lock = b.dataset.lock, off = "off" in b.dataset;
     if (b.dataset.pending === id) {
-      b.disabled = on;
+      b.disabled = on || off;
       if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
-    } else if (lock && (id === lock || id.startsWith(lock + ":"))) b.disabled = on;
+    } else if (lock && (id === lock || id.startsWith(lock + ":"))) b.disabled = on || off;
   }
 }
 // A failure no tab says itself: a toast at the foot of the page until dismissed or the next one.

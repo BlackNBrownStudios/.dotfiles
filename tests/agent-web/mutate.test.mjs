@@ -278,12 +278,15 @@ test("an into that throws on the answer is not told as a failed write", async ()
 
 test("a lock is one write per group: mutating reads the prefix, a sibling drawn or on the page is off with no spinner, and the settle frees it", async () => {
   const p = page();
-  const go = el("button"), other = el("button"), stranger = el("button");
+  const go = el("button"), other = el("button"), stranger = el("button"), off = el("button");
   Object.assign(go.dataset, { pending: "tri:propose", lock: "tri" });
   Object.assign(other.dataset, { pending: "tri:apply", lock: "tri" });
   // "tric" shares the letters, not the group: a lock is matched at a ":" boundary.
   Object.assign(stranger.dataset, { pending: "tric:x", lock: "tric" });
-  p.drawn.splice(0, p.drawn.length, go, other, stranger);
+  // Off for its own reason (pendingAttrs off draws data-off): the settle leaves it off.
+  Object.assign(off.dataset, { pending: "tri:file:h1", lock: "tri", off: "" });
+  off.disabled = true;
+  p.drawn.splice(0, p.drawn.length, go, other, stranger, off);
   p.run(`globalThis.done = mutate({ action: "intake-propose", params: {}, pending: "tri:propose" })`);
   assert.equal(p.run(`mutating("tri")`), true);
   assert.equal(p.run(`mutating("tri:propose")`), true);
@@ -296,8 +299,9 @@ test("a lock is one write per group: mutating reads the prefix, a sibling drawn 
   await p.settle();
   await p.answer(200, { output: "" });
   assert.ok(!go.disabled && !other.disabled && go.getAttribute("aria-busy") === null);
+  assert.ok(off.disabled, "one off for its own reason stays off");
   assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri" })`), ' data-pending="tri:apply" data-lock="tri"');
-  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri", off: true })`), ' data-pending="tri:apply" data-lock="tri" disabled', "off is the control's own reason");
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri", off: true })`), ' data-pending="tri:apply" data-lock="tri" data-off disabled', "off is the control's own reason");
 });
 
 test("params as an async fn: pending through the read before the write, and a throw in it is the write's failure", async () => {
@@ -319,4 +323,31 @@ test("params as an async fn: pending through the read before the write, and a th
   assert.equal(await p.run("failed"), "t-1 is not open");
   assert.equal(p.sent.length, 1, "no write went out");
   assert.ok(!b.disabled && p.run(`mutating("close:t-1")`) === false);
+});
+
+test("after: the control stays pending until the re-read it awaits lands, and a throw in it is no failed write", async () => {
+  const p = page();
+  const b = p.control("prop:a1:accept");
+  p.run(`globalThis.reread = null; globalThis.done = mutate({ route: "/api/proposals/accept", params: { id: "a1" }, pending: "prop:a1:accept", after: () => new Promise((r) => { reread = r; }) })`);
+  await p.settle();
+  await p.answer(200, {});
+  assert.ok(b.disabled && b.getAttribute("aria-busy") === "true", "busy while the re-read is out");
+  assert.equal(p.run(`mutating("prop:a1")`), true);
+  p.run("reread()");
+  await p.settle();
+  assert.ok(!b.disabled && b.getAttribute("aria-busy") === null, "free once it lands");
+  p.run(`globalThis.said = []; globalThis.reportError = () => {}; globalThis.got = mutate({ route: "/api/proposals/accept", params: { id: "a2" }, pending: "prop:a2:accept", say: (m) => said.push(m), after: () => { throw new Error("draw broke"); } })`);
+  await p.settle();
+  await p.answer(200, { ok: 1 });
+  assert.deepEqual(await p.run("got"), { ok: 1 }, "the write is still its answer");
+  assert.equal(p.val("said").length, 0, "and is not told as failed");
+  assert.equal(p.run(`mutating("prop:a2")`), false);
+});
+
+test("a write that reads first with no pending id is refused before anything is read", async () => {
+  const p = page();
+  p.run(`globalThis.why = mutate({ route: "/api/board", params: async () => ({}) }).catch((e) => e.message)`);
+  assert.match(await p.run("why"), /needs a pending id/);
+  await p.settle();
+  assert.deepEqual(p.sent, []);
 });

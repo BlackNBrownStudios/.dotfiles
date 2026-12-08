@@ -73,8 +73,7 @@ function railToast(t, paint) {
 // One hold write (the action table's `hold-set` or `hold-release`), asked first unless it is an
 // Undo, then the rail read again.
 async function railWrite(key, name, body, ask, toast, paint, pending = `rail:${key}`) {
-  if (ask && !confirm(ask)) return;
-  if (mutating("rail")) return;
+  if (mutating("rail") || (ask && !confirm(ask))) return;
   rsw.msg = ""; railToast(null, paint);
   paint();
   try { await mutate({ action: name, params: body, ask: true, pending, throws: true }); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }

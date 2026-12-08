@@ -294,6 +294,7 @@ async function saveEdit(base) {
   e.err = null;
   // Pending before the draw, so the editor draws its Save busy and says it is saving.
   const put = putNote(e.target, base, e.text, "focus:edit");
+  put.catch(() => {}); // told by the await below, even when the draw between throws
   renderFocus();
   try {
     const { doc: v, stale: conflict } = await put;
