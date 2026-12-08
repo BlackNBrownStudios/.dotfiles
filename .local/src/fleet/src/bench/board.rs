@@ -114,13 +114,7 @@ fn day_num(s: &str) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
         return None;
     }
-    // Howard Hinnant's days_from_civil.
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + dd - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
+    Some(clock::days_from_civil(y, m, dd))
 }
 
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.

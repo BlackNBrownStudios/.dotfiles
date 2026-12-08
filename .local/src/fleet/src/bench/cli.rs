@@ -221,14 +221,13 @@ const CHURN: [&str; 6] = [
     "--no-merges",
 ];
 
-/// A file's text, or `None` when `off` says its reader failed.
-fn text_flag(c: &Call, flag: &str, off: &str) -> Result<Option<String>, Fail> {
-    if c.flag(off).is_some() {
+/// A file's text, or `None` when its `--no-` switch says its reader failed.
+fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
+    if c.flag(&format!("--no-{}", &flag[2..])).is_some() {
         return Ok(None);
     }
-    let p = need(c, flag)?;
-    let b = std::fs::read(p).map_err(|e| Fail::Read(format!("{p}: {e}")))?;
-    Ok(Some(String::from_utf8_lossy(&b).into_owned()))
+    let text = outcomes::read(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
+    Ok(Some(text))
 }
 
 /// The churn record over the `<churn>` flags; `None` with `--no-events`, or where churn_rows' jq
@@ -240,8 +239,8 @@ fn churn_in(c: &Call) -> Result<Option<churn::Churn>, Fail> {
     let Ok(ev) = board::values(Path::new(need(c, "--events")?)) else {
         return Ok(None);
     };
-    let cap = text_flag(c, "--cap", "--no-cap")?.and_then(|t| churn::cap(&t));
-    let merges = text_flag(c, "--merges", "--no-merges")?.and_then(|t| churn::merges(&t));
+    let cap = text_flag(c, "--cap")?.and_then(|t| churn::cap(&t));
+    let merges = text_flag(c, "--merges")?.and_then(|t| churn::merges(&t));
     Ok(churn::rows(&ev, merges, cap))
 }
 
@@ -268,7 +267,7 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
     let i = live::Inputs {
         comms: objects_flag(c, "--comms")?,
         judge: objects_flag(c, "--judge")?,
-        asks: text_flag(c, "--asks", "--no-asks")?,
+        asks: text_flag(c, "--asks")?,
         starts: objects_flag(c, "--starts")?,
         calls,
         pool: board::values(Path::new(need(c, "--pool")?)).ok(),

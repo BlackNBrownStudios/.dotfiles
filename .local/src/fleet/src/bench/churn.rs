@@ -9,7 +9,8 @@
 //! admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and
 //! turned away, as `notes ingest cap` counts them.
 
-use super::kpi::{ratio, Obj};
+use super::kpi::{ratio, round_to, Obj};
+use super::live::windows;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -48,7 +49,7 @@ fn session_id(s: &str) -> bool {
 }
 
 /// `. != ""` on `(.k // "")`: set to anything but null, false or "".
-fn set(v: &Value) -> bool {
+pub(super) fn set(v: &Value) -> bool {
     v.truthy() && v.as_str() != Some("")
 }
 
@@ -201,10 +202,6 @@ fn utc_day(t: i64) -> String {
     clock::utc_iso(t)[..10].to_string()
 }
 
-fn round3(x: f64) -> Value {
-    Value::Num((x * 1000.0).round() / 1000.0)
-}
-
 /// CHURN_JQ's churn_kpis: the `d` complete days before the day of `at` (a rate is never read from
 /// a part day), clipped to the record's first day; every KPI null with no record.
 pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
@@ -224,7 +221,7 @@ pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
     };
     let per_day = |known: bool, k: &str| {
         if known && n > 0.0 {
-            round3(sum(k) / n)
+            round_to(sum(k) / n, 3)
         } else {
             Value::Null
         }
@@ -249,11 +246,7 @@ pub fn live(ch: Option<&Churn>, t: i64) -> Obj {
     if ch.is_none() {
         return Vec::new();
     }
-    let (a, b) = (kpis(ch, t, 7), kpis(ch, t, 28));
-    a.into_iter()
-        .zip(b)
-        .map(|((k, x), (_, y))| (k, Value::Obj(vec![("7d".into(), x), ("28d".into(), y)])))
-        .collect()
+    windows(|d| kpis(ch, t, d))
 }
 
 /// cmd_churn's rows: `n` complete days and today so far, oldest first.
