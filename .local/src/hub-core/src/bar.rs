@@ -28,6 +28,12 @@ pub const READY_SENT: usize = 12;
 /// dispatch shows this line wrongly.
 pub const SNAPSHOT_STALE_SECS: i64 = 3600;
 
+/// How old a machine's probe (its row's `probed`) may be before the bar names its reason's age: one
+/// dispatch pass interval (fleet-dispatch.conf SCHEDULE `*:12/15`). A pass or a kick probes each
+/// worker, so a reason older than this is one no probe has re-read since (ar-7915).
+// mechanism: the pass cadence the snapshot is written on, which SCHEDULE sets, not a choice here
+pub const PROBE_STALE_SECS: i64 = 900;
+
 /// The bucket a session is stuck in, which the Machines line counts per host.
 const STUCK: &str = "STALLED";
 
@@ -200,6 +206,8 @@ pub struct Slot {
     pub why: String,
     /// Epoch seconds of its last boot, from the probe.
     pub boot: Option<i64>,
+    /// Epoch seconds its probe ended (the holder's: its headroom's write), which `why` is as old as.
+    pub probed: Option<i64>,
     /// Alerts firing with its name as their label.
     pub alerts: Vec<String>,
     /// Sessions that ended `failed`, and that ended at all, on it in the last 7 days.
@@ -231,7 +239,14 @@ impl Slot {
             parts.push(format!("booted {} ago", agent_core::fmt::age(now - b)));
         }
         if !self.why.is_empty() {
-            parts.push(self.why.clone());
+            match self.probed.filter(|p| now - p > PROBE_STALE_SECS) {
+                Some(p) => parts.push(format!(
+                    "{} (read {} ago)",
+                    self.why,
+                    agent_core::fmt::age(now - p)
+                )),
+                None => parts.push(self.why.clone()),
+            }
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -261,6 +276,7 @@ impl Workers {
                     free: h["free"].as_i64(),
                     why: h["why"].as_str().unwrap_or("").to_string(),
                     boot: h["boot"].as_i64(),
+                    probed: h["probed"].as_i64(),
                     alerts: h["alerts"]
                         .as_array()
                         .map(|a| {

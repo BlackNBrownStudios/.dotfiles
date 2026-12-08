@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 
 use crate::display::{Fact, Shown};
 use crate::home::{self, Running};
@@ -45,7 +46,7 @@ pub struct Progress {
 
 /// The work standing before a targeted version ships, as notes-cli sums it (`TargetWork`
 /// there): the open version and every later one up to the target.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TargetWork {
     pub open_weight: u32,
@@ -78,9 +79,8 @@ pub struct Window {
     /// When the sprint lock was taken, `YYYY-MM-DDTHH:MM`: set while a sprint runs, None for a
     /// window recorded at a cut.
     pub locked: Option<String>,
-    /// Days from today to `due`, negative once past; set by [`Card::from_stats`], never read
-    /// from notes.
-    #[serde(skip_deserializing)]
+    /// Days from today to `due`, negative once past; set by [`Card::from_stats`] over whatever
+    /// notes sent, and read back only from a card the hub wrote (agent-web's kept Projects).
     pub days_left: Option<i64>,
 }
 
@@ -100,8 +100,9 @@ pub struct LastWindow {
     pub line: String,
 }
 
-/// One row of `notes projects --stats --json`: the fields a card shows.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// One row of `notes projects --stats --json`: the fields a card shows. agent-web keeps a read of
+/// them across a restart, so a written one reads back whole (`stats_read_back_whole`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stats {
     pub profile: String,
@@ -115,7 +116,8 @@ pub struct Stats {
     pub intake: String,
     /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
     pub inbox: String,
-    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// while it carries `#dispatch/backfill` (taken once no other board has a row), else `on`.
     pub dispatch: String,
     /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
     pub share: Option<u32>,
@@ -145,7 +147,7 @@ pub struct Stats {
 }
 
 /// One epic as `--stats --json` rolls it up: leaves only, by size weight.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EpicRollup {
     pub id: String,
@@ -190,7 +192,7 @@ pub fn safe_name(s: &str) -> bool {
 
 /// The STATUS block's labelled lines as `notes projects --stats --json` sends them
 /// (`status_parts`). The fields are private: they are read once, by [`Status::of`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatusParts {
     done: String,
@@ -202,8 +204,9 @@ pub struct StatusParts {
 /// A project's agent note: the headline, then a key table of what was done, is being done, comes
 /// next and needs the human. Both surfaces draw it as sent; the numbers (state, waves, window,
 /// gate) are the page's own and are never in it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
     pub headline: Option<Shown>,
     /// One fact per labelled line the note carries, in the order they are written.
     pub rows: Vec<Fact>,
@@ -319,7 +322,7 @@ pub fn set_prio(
 pub const SWITCHES: &[(&str, &[&str])] = &[
     ("intake", &["paused", "open"]),
     ("inbox", &["on", "off"]),
-    ("dispatch", &["on", "off"]),
+    ("dispatch", &["on", "backfill", "off"]),
     ("share", &["none"]),
 ];
 
@@ -334,7 +337,8 @@ fn switch_value_ok(field: &str, value: &str) -> bool {
 /// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
 /// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
-/// none of its rows; a `share` caps its part of the starts.
+/// none of its rows, `dispatch backfill` only once no other board has a row that qualifies; a
+/// `share` caps its part of the starts.
 pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,
@@ -433,7 +437,7 @@ pub fn queueable_here(runner: &dyn Runner, drafts: &[String]) -> Vec<String> {
 }
 
 /// One project's card.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub profile: String,
     pub name: String,
@@ -446,7 +450,7 @@ pub struct Card {
     pub progress: Progress,
     /// Where the current release is, one of [`STATES`] ([`state`]); set by [`build`] once the
     /// queue joins in, empty on a card [`Card::from_stats`] made alone.
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     pub idle_days: i64,
     /// The open version's release window, its `days_left` dated from the card's day; None when
     /// it has no snapshot, which every surface says as `no window`.
@@ -471,7 +475,7 @@ pub struct Card {
     pub status_date: String,
     /// The department inner tabs its page has (`layout::dept_tabs` over its project-map type): all
     /// nine for a game or app, engineering and ops for infra, none for an untyped project.
-    pub dept_tabs: Vec<&'static str>,
+    pub dept_tabs: Vec<Cow<'static, str>>,
     /// The agent sheet's open rows on its board and the human sheet's
     /// feature epics (`tasks::Project::agent_tiers`); None until the feed joins in.
     pub agent_tiers: Option<crate::tasks::Tiers>,
@@ -486,7 +490,7 @@ pub struct Card {
 
 /// A targeted version against the day the work up to it closes at the net rate: what the card,
 /// `hub projects --status` and the Sentinel `release-late` watch read (`hub projects --json`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnTime {
     pub version: String,
     /// The promised day, `YYYY-MM-DD`.
@@ -495,7 +499,7 @@ pub struct OnTime {
     pub eta_on: Option<String>,
     /// `on track`, `late`, [`NEVER`] (the net rate is at or below zero) or `unread` (notes sent
     /// a target but no `target_work`: an older notes, rebuilt with the hub).
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     /// Days `eta_on` falls after `target_on`; 0 unless late.
     pub late_days: i64,
     /// Weight that still fits before `target_on` at the net rate, after the work already aimed
@@ -509,12 +513,21 @@ pub struct OnTime {
 
 /// A version's open feature epics by size points (standing epics are upkeep, left out): the
 /// Projects tab's line per version.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionEpics {
     pub version: String,
     pub epics: u32,
     pub done_weight: u32,
     pub total_weight: u32,
+}
+
+/// The department tabs a card of project-map type `kind` sends (`layout::dept_tabs`), owned so a
+/// kept card reads back.
+pub fn card_tabs(kind: Option<&str>) -> Vec<Cow<'static, str>> {
+    crate::layout::dept_tabs(kind)
+        .into_iter()
+        .map(Cow::Borrowed)
+        .collect()
 }
 
 impl Card {
@@ -545,7 +558,7 @@ impl Card {
             versions: version_epics(&s.epics),
             status: Status::of(&s.status, &s.status_parts),
             status_date: s.status_date.clone(),
-            dept_tabs: crate::layout::dept_tabs(
+            dept_tabs: card_tabs(
                 project_map::cached()
                     .and_then(|r| r.kind(r.lookup(&s.name).unwrap_or(&s.name)))
                     .as_deref(),
@@ -593,7 +606,7 @@ impl crate::table::Row for Card {
         let num = |n: Option<u32>| n.map_or(Val::None, |n| Val::Num(f64::from(n)));
         match col {
             "project" => Val::word(&self.name),
-            "state" => Val::word(self.state),
+            "state" => Val::word(&self.state),
             "profile" => Val::word(&self.profile),
             "stage" => Val::word(&self.stage),
             "version" => self.version.as_deref().map_or(Val::None, Val::word),
@@ -681,7 +694,7 @@ impl crate::table::Row for Card {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Projects {
     pub cards: Vec<Card>,
     /// Active queue items no card could claim, as `project: title`.
@@ -769,7 +782,7 @@ pub fn state_says(c: &Card) -> String {
     let window = window_short(c);
     if c.state.is_empty() {
         window
-    } else if c.window.is_none() && ![LATE, AT_RISK].contains(&c.state) {
+    } else if c.window.is_none() && ![LATE, AT_RISK].contains(&&*c.state) {
         c.state.to_string()
     } else {
         format!("{}, {window}", c.state)
@@ -916,7 +929,7 @@ pub fn on_time_words(c: &Card) -> String {
     let eta = o.eta_on.as_deref().map_or_else(String::new, |e| {
         format!(" (ETA ~{})", crate::text::short_day(e))
     });
-    let verdict = match o.state {
+    let verdict = match &*o.state {
         "late" => format!(
             "late {}{eta}",
             agent_core::fmt::counted(o.late_days as usize, "day")
@@ -940,7 +953,7 @@ pub fn on_time(s: &Stats, today: chrono::NaiveDate) -> Option<OnTime> {
     let mut o = OnTime {
         version,
         target_on: on.to_string(),
-        state: "unread",
+        state: "unread".into(),
         ..OnTime::default()
     };
     let Some(w) = s.target_work else {
@@ -955,7 +968,8 @@ pub fn on_time(s: &Stats, today: chrono::NaiveDate) -> Option<OnTime> {
         None => NEVER,
         Some(_) if o.late_days > 0 => "late",
         Some(_) => "on track",
-    };
+    }
+    .into();
     Some(o)
 }
 
@@ -1174,9 +1188,9 @@ pub fn build(
     let queue_read = queue.is_some_and(|q| q.errors.is_empty());
     for c in &mut cards {
         c.state = if queue_read {
-            self::state(c, today)
+            self::state(c, today).into()
         } else {
-            ""
+            "".into()
         };
     }
     cards.sort_by(|a, b| {
@@ -1191,20 +1205,35 @@ pub fn build(
 
 /// A card's one-line progress, the same words on both surfaces, every number named:
 /// `v0.0.1 window 1/84 rows, due 11-22 (4 days left), closed 103 in 7d, 239 in 28d; no target`.
-/// With no window it says `no window`, and the last cut's score when there was one.
+/// With no window it says `no window`, and the last cut's score when there was one. It is a
+/// sub, so it holds the sub role's cap: the last cut's line is the part cut (with a "..."), so
+/// the closed counts and the on-time verdict always show.
 pub fn summary(c: &Card) -> String {
     let p = &c.progress;
+    let cap = crate::display::Role::Sub.caps().chars;
     let mut s = c.version.clone().unwrap_or_else(|| "no version".into());
+    let tail = format!(
+        ", closed {} in 7d, {} in 28d; {}",
+        p.closed_7d,
+        p.closed_28d,
+        on_time_words(c)
+    );
     if c.window.is_some() {
         s += &format!(" window {}", window_words(c));
     } else {
         s += &format!(" {NO_WINDOW}");
         if let Some(l) = &c.last_window {
-            s += &format!(" (last {}: {})", l.version, l.line);
+            let head = format!(" (last {}: ", l.version);
+            let room = cap.saturating_sub(
+                s.chars().count() + head.chars().count() + tail.chars().count() + 1,
+            );
+            // Too little room for words worth reading: leave the last cut out.
+            if room >= 12 {
+                s += &format!("{head}{})", crate::text::cap(&l.line, room));
+            }
         }
     }
-    s += &format!(", closed {} in 7d, {} in 28d", p.closed_7d, p.closed_28d);
-    s + "; " + &on_time_words(c)
+    crate::text::cap(&(s + &tail), cap)
 }
 
 /// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`.
@@ -1423,7 +1452,7 @@ pub fn to_json(p: &Projects) -> Value {
     v["figures"] = serde_json::json!(crate::widget_doc::figures(&[crate::cards::projects(p)]));
     if let Some(cards) = v["cards"].as_array_mut() {
         for (j, c) in cards.iter_mut().zip(&p.cards) {
-            j["state_level"] = serde_json::to_value(state_level(c.state)).unwrap_or_default();
+            j["state_level"] = serde_json::to_value(state_level(&c.state)).unwrap_or_default();
             j["state_says"] = state_says(c).into();
             j["summary"] = summary(c).into();
             j["window_says"] = window_short(c).into();

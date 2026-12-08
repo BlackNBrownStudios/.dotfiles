@@ -91,7 +91,7 @@ load 'common'
 }
 
 # 2026-11-23: ar-2000-prom-zsh and ar-2000-probe-missing failed while their session was live on razer-laptop (ar-5957).
-@test "--running records host: on a machine that is not the lease holder, and only with a session; the holder and an unknown holder record none" {
+@test "--running records host: on a machine that is not the lease holder, with or without a worktree session; the holder and an unknown holder record none" {
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   export FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
@@ -99,7 +99,7 @@ load 'common'
   assert_success
   [ "$(field "$(item running worker)" session)" = lab:dotfiles-agent-9 ]
   [ "$(field "$(item running worker)" host)" = razer-laptop ]
-  # negative controls: the holder, a holder not known, a session given by name, and no worktree session
+  # negative controls: the holder, a holder not known, and a session given by name
   run "$AQ" add --project game --running --slug holder "on the holder"
   [ -z "$(field "$(item running holder)" host)" ]
   FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
@@ -109,9 +109,12 @@ load 'common'
   [ -z "$(field "$(item running unlisted)" host)" ]
   FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"
   [ -z "$(field "$(item running given)" host)" ]
+  # a hand session in a hub window or a main checkout records no tmux session, so host: is all that tells the
+  # holder's reap where its Claude runs (2026-12-07: razer-laptop settled four live workstation sessions, ar-4935 P3)
   printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
   FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug nosess "a checkout session"
-  [ -z "$(field "$(item running nosess)" host)" ]
+  [ -z "$(field "$(item running nosess)" session)" ]
+  [ "$(field "$(item running nosess)" host)" = razer-laptop ]
 }
 
 @test "a bare session is refused when no world declares @agents, and cancel kills nothing on a value with no server" {
@@ -281,6 +284,21 @@ load 'common'
   FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
   assert_success
   [ "$(field "$(item running onworker)" host)" = razer-laptop ]
+  # a claim from a hub window, with no worktree session, records host: too (ar-4935 P3)
+  "$AQ" add --project game --slug inhub "queued for a hub session"
+  printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
+  FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub run "$AQ" claim inhub
+  assert_success
+  [ "$(field "$(item running inhub)" host)" = razer-laptop ]
+  # its work resumed on the holder by a second own claim: host: follows, so reap reads that machine's Claude
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub2 run "$AQ" claim inhub
+  assert_success
+  [ -z "$(field "$(item running inhub)" host)" ]
+  # a running item with a tmux session keeps the host: that names where that session lives
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-w2 run "$AQ" claim onworker
+  assert_success
+  [ "$(field "$(item running onworker)" host)" = razer-laptop ]
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   "$AQ" add --project game --slug onholder "queued for the holder"
   TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-h run "$AQ" claim onholder
   assert_success
@@ -466,19 +484,21 @@ load 'common'
   [ -z "$(item queued tw)" ]
 }
 
-@test "start_at_add logs each outcome that is not a start: a low item, a dispatch hold and a failed start (ar-4452)" {
+@test "start_at_add says each outcome that is not a start: a low item and a failed start (ar-4452)" {
   story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
   assert_success
-  grep -qF 'start now: l1 is low priority' "$FLEET_DISPATCH_DIR/log.md" || fail "low not logged"
+  assert_output --partial 'l1 is low priority'
   FD_EXIT=1 run "$AQ" add --project game --want human --slug f1 "a start that fails"
-  grep -qF 'start now: f1 could not start now' "$FLEET_DISPATCH_DIR/log.md" || fail "failure not logged"
-  # NEGATIVE CONTROL: a start that works adds no line of its own (fleet-dispatch start logs it).
-  : > "$FLEET_DISPATCH_DIR/log.md"
+  assert_output --partial 'f1 could not start now'
+  # NEGATIVE CONTROL: a start that works says no line of its own (fleet-dispatch start records it).
   run "$AQ" add --project game --want human --slug ok1 "a start that works"
   assert_called 'fleet-dispatch start --item ok1'
-  [ ! -s "$FLEET_DISPATCH_DIR/log.md" ] || fail "a start logged a waiting line"
+  refute_output --partial 'could not start now'
+  refute_output --partial 'waits its turn'
+  # The dispatch log is gone: nothing writes it.
+  [ ! -e "$FLEET_DISPATCH_DIR/log.md" ] || fail "agent-queue wrote the retired dispatch log"
 }
 
 @test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {
@@ -566,10 +586,11 @@ STUB
 @test "an item write with no queue lock dies and writes nothing, and AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
   "$AQ" add --project game --slug solo "one item"
   f="$(item queued solo)"
-  export AQ
-  # The functions without the entry point: a write that holds no lock is refused before it touches the file.
+  # The functions without the entry point, from the bash entry (.local/bin/agent-queue is the Rust
+  # front, which no shell can source): a write that holds no lock is refused before it touches the file.
+  export AQ_SH="$REPO_ROOT/.local/src/agent-queue/agent-queue"
   for w in 'fm_set "$1" note x' 'header_del "$1" priority' 'move_to "$1" running'; do
-    run bash -c '. "$AQ"; '"$w" _ "$f"
+    run bash -c '. "$AQ_SH"; '"$w" _ "$f"
     assert_failure
     assert_output --partial 'was to be written without the queue lock'
   done

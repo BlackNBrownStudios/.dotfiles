@@ -53,7 +53,7 @@ setup_rows() {
   run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys ga-1 $T #rbw/infra/x <!-- id:ga-1 -->"
   assert_success
   ls "$AGENT_QUEUE_DIR"/*/*-ga-1.md >/dev/null || fail "the human's promote queued nothing"
-  run grep -c 'human start past the promote hold: game row ga-1' "$FLEET_DISPATCH_DIR/log.md"
+  run grep -c 'human start past the promote hold: game row ga-1' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
 }
 

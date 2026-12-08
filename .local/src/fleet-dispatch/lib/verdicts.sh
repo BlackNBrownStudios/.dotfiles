@@ -182,7 +182,8 @@ exits_eligible() {
 
 # sheet_row <profile> <project> <row id> <row body> [detail line]... -- move the agent row to the human lane, its id
 # kept (so a row gated #after/ on it still is), with each detail line (the capability that says why it is the
-# human's) and its #worker/ tags off, so no worker takes it there. rc 1 when notes would not move it.
+# human's) and its #worker/ tags off, so no worker takes it there. The move files no copy and retags an #owner/ tag
+# to human (notes lift_lane), so the row's owner and sheet agree (ar-7683). rc 1 when notes would not move it.
 sheet_row() {
   local prof=$1 p=$2 id=$3 body=$4 g
   local -a dargs=()
@@ -335,9 +336,9 @@ exits_pass() {
 # route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
 # each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
-# (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
+# (promote, its slug the row id, tagged `shaping`: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
-# gate reads, ar-1380), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended as row_state's
+# gate reads, ar-1380; the tag's return rule is agent-queue cmd_return's, ar-8042), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended as row_state's
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
@@ -366,7 +367,7 @@ route_rows() {
     case "$mv" in
       shape)
         promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
-          "" "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
+          shaping "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
           { say "route: could not start $p $id as a shaping item"; continue; } ;;
       sheet)
         sheet_join "$prof" "$p" "$id" "$rec" "$why; $raw" "$board" ||
@@ -404,7 +405,7 @@ route_rows() {
 # (a live row has no why, so a link's says what it links).
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
+    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and (.owner // "agent") == "agent" and .state == "open"))
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated

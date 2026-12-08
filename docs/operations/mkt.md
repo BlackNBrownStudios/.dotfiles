@@ -99,9 +99,9 @@ Knobs, all env with defaults in the script: `RELEASE_DAYS` 14, `EVENT_DAYS` 14, 
 
 ## costs.csv check
 
-`mkt costs <costs.csv> [--max-age-days N]` lists the marketing benchmark rows due a re-check, one per line (`id`, `item`, why), then a count. A row is due when its `last_checked` is older than N days (183, about 6 months) or not a date, or its `notes` do not open with `verified`. Exit 0 means none is due, 1 means some are, and 2 (with an `unreadable:` line) means the file or its header could not be read.
+`mkt costs <costs.csv> [--max-age-days N] [--age-only]` lists the marketing benchmark rows due a re-check, one per line (`id`, `item`, why), then a count. A row is due when its `last_checked` is older than N days (183, about 6 months) or not a date, or its `notes` do not open with `verified`; `--age-only` leaves the notes out. Exit 0 means none is due, 1 means some are, and 2 (with an `unreadable:` line) means the file or its header could not be read.
 
-Sentinel runs it monthly as the watch `mkt-costs-stale` on `~/.notes/lab/bnb/projects/current/bnb-studios/docs/marketing/costs.csv`. It pages once when rows go due and once when they are clear again. A row is cleared by re-checking its source and updating `last_checked` and `notes`, which is the quarterly marketing research refresh's job.
+Sentinel runs it monthly with `--age-only` as the watch `mkt-costs-stale` on `~/.notes/lab/bnb/projects/current/bnb-studios/docs/marketing/costs.csv`. It pages once when rows go past their re-check date and once when they are clear again. Rows whose notes are not yet verified wait on the quarterly marketing research refresh (mkt-27, which the human kept at 2027-02-11), so the watch leaves them out: red for them told nothing new for months. A row is cleared by re-checking its source and updating `last_checked` and `notes`, which is that refresh's job; plain `mkt costs` still lists the unverified rows.
 
 ## Weekly numbers sheet
 

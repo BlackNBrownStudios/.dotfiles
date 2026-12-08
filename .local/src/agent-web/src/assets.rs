@@ -85,6 +85,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../static/settings-live.js"),
     ),
+    ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     (
         "flow-intake.js",
@@ -103,6 +104,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
+    ("tasks.js", JS, include_bytes!("../static/tasks.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",
@@ -433,10 +435,17 @@ mod tests {
             col_keys(actions, "const ACTION_COLS = {"),
             hub_core::actions::Action::COLUMNS
         );
-        assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::worklog::Work::COLUMNS
-        );
+        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
+        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
+        let at: Vec<usize> = (work.iter())
+            .map(|k| {
+                hub_core::tasks::Row::COLUMNS
+                    .iter()
+                    .position(|c| c == k)
+                    .unwrap()
+            })
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
@@ -479,13 +488,67 @@ mod tests {
     }
 
     #[test]
-    fn the_candidates_headers_are_hub_cores_columns() {
-        // qCandRow writes its cells in this order, so the map must be COLUMNS, in order.
+    fn the_release_lists_prefixes_are_the_servers() {
+        // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
+        // under releases::TABLES', so the two are one map.
+        let js = include_str!("../static/releases.js");
+        let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
+        let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
+        let pairs: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(pairs, crate::releases::TABLES);
+    }
+
+    #[test]
+    fn the_release_lists_headers_are_hub_cores_columns() {
+        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
         use hub_core::table::Row;
+        let js = include_str!("../static/releases.js");
         assert_eq!(
-            col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {"),
-            hub_core::queue::Candidate::COLUMNS
+            col_keys(js, "const REL_CH_COLS = {"),
+            hub_core::releases::Release::COLUMNS
         );
+        assert_eq!(
+            col_keys(js, "const REL_HIST_COLS = {"),
+            hub_core::release_graph::Shipment::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_BUILD_COLS = {"),
+            hub_core::releases::AppBuild::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_FLAG_COLS = {"),
+            hub_core::release_lists::Flag::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_CUT_COLS = {"),
+            hub_core::release_page::Cut::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_ROW_COLS = {"),
+            hub_core::version_page::Row::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_APP_COLS = {"),
+            hub_core::version_page::AppRelease::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_INC_COLS = {"),
+            hub_core::app_status::Incident::COLUMNS
+        );
+    }
+
+    #[test]
+    fn the_backlog_headers_are_task_list_columns() {
+        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
+        // so each key its map names is a `tasks::Row` column.
+        use hub_core::table::Row;
+        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
+            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
+        }
     }
 
     #[test]
@@ -582,6 +645,20 @@ mod tests {
     }
 
     #[test]
+    fn the_project_lists_are_hub_cores_view_prefixes() {
+        // The page's lists read /api/projects/<name>/lists/<kind> under the prefix hub_core gives the kind.
+        let js = include_str!("../static/projects.js");
+        let at = js.find("const P_LIST_PRE = {").expect("no P_LIST_PRE");
+        let body = &js[at + "const P_LIST_PRE = {".len()..at + js[at..].find("};").unwrap()];
+        let got: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim().trim_matches('"'), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(got, hub_core::project_lists::LISTS);
+    }
+
+    #[test]
     fn the_session_headers_are_hub_cores_columns() {
         // Rule 8, as above; `item`, `source` and `session` are search keys with no column here.
         use hub_core::table::Row;
@@ -647,16 +724,24 @@ mod tests {
     }
 
     #[test]
-    fn the_page_picks_the_states_the_server_lists() {
+    fn each_flow_chip_reads_a_stage_the_server_serves() {
         let js = include_str!("../static/queue.js");
-        let picks: Vec<String> = crate::queue::PICKS
-            .iter()
-            .map(|s| format!("\"{s}\""))
+        let line = js
+            .lines()
+            .find(|l| l.starts_with("const Q_STAGE = {"))
+            .expect("queue.js maps each chip to its stage (Q_STAGE)");
+        let stages: Vec<&str> = line
+            .split(':')
+            .skip(1)
+            .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert!(
-            js.contains(&format!("const Q_PICKS = [{}];", picks.join(", "))),
-            "queue.js Q_PICKS is the states the server's table lists"
-        );
+        assert_eq!(stages.len(), 4, "four chips: {line}");
+        for s in stages {
+            assert!(
+                hub_core::tasks::PRESET_STAGES.contains(&s),
+                "queue.js reads /api/tasks/{s}, a stage the server has no preset for"
+            );
+        }
     }
 
     #[test]
@@ -684,16 +769,16 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real queue columns (`#` is quoted in the map), and its
-        // chip is a state the table lists.
+        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
+        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
         use hub_core::table::Row;
-        let states = hub_core::queue::QueueRow::<'static>::STATES;
         for (sec, key) in [
             ("ready", "ready"),
             ("running", "running"),
+            ("waiting", "waiting"),
             ("on a PR", "\"on a PR\""),
+            ("done", "done"),
         ] {
-            assert!(states.contains(&sec), "{sec} is a chip");
             let head = format!("  {key}: {{");
             let line = js
                 .lines()
@@ -707,13 +792,7 @@ mod tests {
                 .collect();
             assert!(keys.contains(&"title"), "{sec}: {keys:?}");
             for key in keys {
-                assert!(
-                    hub_core::queue::QueueRow::<'static>::COLUMNS
-                        .iter()
-                        .copied()
-                        .any(|c| c == key),
-                    "{sec}: {key}"
-                );
+                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
             }
         }
     }
@@ -1262,6 +1341,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn settings_js_loads_before_the_flow_panels_that_read_its_prefixes() {
+        // flow-intake.js and flow-dispatch.js read GATES_PRE and CONTROLS_PRE, declared in
+        // settings.js, at load: either one listed first throws and drops its whole panel.
+        let at = |s: &str| {
+            INDEX
+                .find(&format!("/static/{s}?"))
+                .unwrap_or_else(|| panic!("{s} not loaded"))
+        };
+        assert!(at("settings.js") < at("flow-intake.js"));
+        assert!(at("settings.js") < at("flow-dispatch.js"));
     }
 
     #[test]

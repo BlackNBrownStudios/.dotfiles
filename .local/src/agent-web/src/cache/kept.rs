@@ -1,6 +1,6 @@
 //! Kept reads that outlive the process. agent-web restarts on each landing that rebuilds it
 //! (`dotfiles-autopull`), and a restart emptied every cache, so the first reads waited seconds.
-//! A cache that opts in (`keep_across_restarts`) writes its kept read to
+//! A cache `warm::kept` lists writes its kept read to
 //! `~/.cache/agent-web/kept/<name>.json` when a refresh lands (at most once per `EVERY`) and at a
 //! graceful stop (`save_on_stop`), and loads it at start as a stale read: answered at once, and
 //! refreshed behind by the first request. The file names the build that wrote it and when; a
@@ -84,11 +84,15 @@ struct In<K, T> {
 }
 
 fn encode<T: Serialize, K: Serialize>(k: &Kept<T, K>) -> Option<Vec<u8>> {
+    encode_parts(&k.key, &*k.value)
+}
+
+fn encode_parts<T: Serialize, K: Serialize>(key: &K, value: &T) -> Option<Vec<u8>> {
     let out = Out {
         build: build(),
         saved: now_secs(),
-        key: &k.key,
-        value: &*k.value,
+        key,
+        value,
     };
     serde_json::to_vec(&out).ok()
 }
@@ -143,19 +147,28 @@ fn parse<T: Serialize + DeserializeOwned, K: DeserializeOwned>(
     }
 }
 
-impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K>
+/// A cache whose read outlives the process: what `warm::kept` lists. Its value type writes and
+/// reads back the same, which hub-core's `assert_reads_back` tests per type.
+pub trait Keep: Sync {
+    /// Its file's name in `dir()`, the cache's own; the warm test reads the list by it.
+    #[cfg(test)]
+    fn name(&self) -> &'static str;
+    /// Load the read kept in `dir` as a stale one, and write it there as refreshes land and at
+    /// the stop.
+    fn keep_in(&self, dir: &Path);
+}
+
+impl<T, const TTL_SECS: u64, K> Keep for ReadCache<T, TTL_SECS, K>
 where
     T: Serialize + DeserializeOwned + Send + Sync + 'static,
     K: Serialize + DeserializeOwned + PartialEq + Send + Sync + 'static,
 {
-    /// Keep this cache's read across a restart, in `dir()`.
-    pub fn keep_across_restarts(&self) {
-        self.keep_in(&dir());
+    #[cfg(test)]
+    fn name(&self) -> &'static str {
+        self.name
     }
 
-    /// Load the read kept in `dir` as a stale one, and write it there as refreshes land and at
-    /// the stop.
-    pub(super) fn keep_in(&self, dir: &Path) {
+    fn keep_in(&self, dir: &Path) {
         let inner = self.inner();
         let path = dir.join(format!("{}.json", self.name));
         if let Some((key, value)) = load::<T, K>(&path) {
@@ -180,10 +193,17 @@ where
                 return;
             }
             *last = Some(Instant::now());
-            if let Some(bytes) = encode(k) {
-                let p = p.clone();
-                tokio::task::spawn_blocking(move || write(&p, &bytes));
-            }
+            // A kept read can run to megabytes (Costs, Worklog), so the value is written to JSON
+            // off the async workers too, not only the file; the key is small.
+            let Ok(key) = serde_json::to_value(&k.key) else {
+                return;
+            };
+            let (value, p) = (Arc::clone(&k.value), p.clone());
+            tokio::task::spawn_blocking(move || {
+                if let Some(bytes) = encode_parts(&key, &*value) {
+                    write(&p, &bytes);
+                }
+            });
         }));
         let weak = Arc::downgrade(&inner);
         let on_stop = move || {
@@ -203,14 +223,18 @@ where
     }
 }
 
-impl<T, const TTL_SECS: u64, K> EventCache<T, TTL_SECS, K>
+impl<T, const TTL_SECS: u64, K> Keep for EventCache<T, TTL_SECS, K>
 where
     T: Serialize + DeserializeOwned + Send + Sync + 'static,
     K: Serialize + DeserializeOwned + PartialEq + Send + Sync + 'static,
 {
-    /// As `ReadCache::keep_across_restarts`.
-    pub fn keep_across_restarts(&self) {
-        self.last.keep_across_restarts();
+    #[cfg(test)]
+    fn name(&self) -> &'static str {
+        self.last.name
+    }
+
+    fn keep_in(&self, dir: &Path) {
+        self.last.keep_in(dir);
     }
 }
 
@@ -234,7 +258,7 @@ mod tests {
     }
 
     /// A restart: the read a stopped server kept answers the first request at once, and that
-    /// request starts one refresh behind it, which lands in the slot.
+    /// request starts one refresh behind it, which lands in the slot, floor or not.
     #[tokio::test]
     async fn a_cache_loaded_from_its_snapshot_answers_at_once_and_refreshes_once() {
         let mut rx = super::super::tests::announced();
@@ -248,7 +272,9 @@ mod tests {
             settled: true,
         };
         write(&dir.join("kept-test.json"), &encode(&before).unwrap());
-        let cache: ReadCache<u32, 60, String> = ReadCache::new("kept-test");
+        // A floor as long as the TTL: the loaded read is refreshed at once all the same.
+        let cache: ReadCache<u32, 60, String> =
+            ReadCache::new("kept-test").at_most_every(Duration::from_secs(60));
         cache.keep_in(&dir);
         let reads = Arc::new(AtomicU32::new(0));
         let gate = Arc::new(tokio::sync::Notify::new());
@@ -274,6 +300,114 @@ mod tests {
         );
         let landed = cache.get("q".to_string(), read(10)).await.unwrap();
         assert_eq!(*landed, 8, "the refresh the first request started");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `sample`, kept under `key` by a stopped server, loads at start: the first request is
+    /// answered with it while the read is still gated, and every request meanwhile shares the one
+    /// refresh it started.
+    async fn loads_and_refreshes_once<T, K>(name: &'static str, key: K, sample: T)
+    where
+        T: Serialize + DeserializeOwned + Clone + Send + Sync + 'static,
+        K: Serialize + DeserializeOwned + PartialEq + Clone + Send + Sync + 'static,
+    {
+        let mut rx = super::super::tests::announced();
+        let dir = scratch(name);
+        let before = Kept {
+            at: Instant::now(),
+            key: key.clone(),
+            value: Arc::new(sample.clone()),
+            as_of: 0,
+            cleared: 0,
+            settled: true,
+        };
+        write(&dir.join(format!("{name}.json")), &encode(&before).unwrap());
+        let cache: ReadCache<T, 60, K> = ReadCache::new(name);
+        cache.keep_in(&dir);
+        let reads = Arc::new(AtomicU32::new(0));
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let read = || {
+            let (reads, gate, v) = (reads.clone(), gate.clone(), sample.clone());
+            async move {
+                reads.fetch_add(1, Ordering::SeqCst);
+                gate.notified().await;
+                Ok::<T, String>(v)
+            }
+        };
+        let json = |v: &T| serde_json::to_value(v).unwrap();
+        for _ in 0..2 {
+            let got = cache.get(key.clone(), read()).await.unwrap();
+            assert_eq!(json(&got), json(&sample), "{name}: the snapshot, at once");
+        }
+        gate.notify_one();
+        super::super::tests::landed(&mut rx, name).await;
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "{name}: one refresh");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The reads P6 of the load-times plan found slow after a restart, each through its own type.
+    /// Their values are hub-core's to fill: its tests round-trip each one (`assert_reads_back`).
+    #[tokio::test]
+    async fn each_slow_read_loads_from_its_snapshot_and_refreshes_once() {
+        use hub_core::{app_flags, builds, costs, epics, intake_review, jobs, queue};
+        use hub_core::{settings_page, stages, tasks, worklog};
+        loads_and_refreshes_once("kept-test-costs", (), costs::Costs::default()).await;
+        loads_and_refreshes_once("kept-test-worklog", (), worklog::Gathered::default()).await;
+        loads_and_refreshes_once("kept-test-settings", (), settings_page::Page::default()).await;
+        loads_and_refreshes_once("kept-test-apps", (), app_flags::Page::default()).await;
+        loads_and_refreshes_once("kept-test-epics", (), Vec::<epics::Chain>::new()).await;
+        loads_and_refreshes_once("kept-test-stages", (), stages::Ladder::default()).await;
+        loads_and_refreshes_once("kept-test-jobs", (), jobs::Jobs::default()).await;
+        loads_and_refreshes_once("kept-test-builds", (), builds::Builds::default()).await;
+        let board: Result<tasks::Feed, String> = Ok(tasks::Feed::default());
+        loads_and_refreshes_once("kept-test-board", (), board).await;
+        let stats: Result<Vec<hub_core::projects::Stats>, String> = Ok(Vec::new());
+        loads_and_refreshes_once("kept-test-board-stats", (), stats).await;
+        loads_and_refreshes_once("kept-test-stack", (), hub_core::stack::Stack::default()).await;
+        loads_and_refreshes_once("kept-test-inbox", (), intake_review::Review::default()).await;
+        let at = Some((
+            std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+            7u64,
+        ));
+        loads_and_refreshes_once("kept-test-candidates", at, queue::Candidates::default()).await;
+    }
+
+    /// Home's parts, the one kept read whose type is agent-web's own (hub-core's are its tests,
+    /// `assert_reads_back`), load from the file their own write leaves.
+    #[test]
+    fn home_parts_load_from_their_own_write() {
+        let parts: crate::HomeParts = serde_json::from_value(serde_json::json!({
+            "state": {"sessions": [{"target": "w:1", "phases_done": 1}]},
+            "open": {"Ok": [{"id": "p-1", "stream": "dream", "project": "dotfiles",
+                "title": "Fold the kept reads into one snapshot type, so a restart loads every hot cache at once (ar-8182)",
+                "created": "2026-12-07T10:00:00Z"}]},
+        }))
+        .unwrap();
+        let dir = scratch("home");
+        let kept = Kept {
+            at: Instant::now(),
+            key: (),
+            value: Arc::new(parts),
+            as_of: 0,
+            cleared: 0,
+            settled: true,
+        };
+        write(&dir.join("kept-test-home.json"), &encode(&kept).unwrap());
+        let home: ReadCache<crate::HomeParts, 60> = ReadCache::new("kept-test-home");
+        home.keep_in(&dir);
+        assert!(
+            dir.join("kept-test-home.json").exists(),
+            "loaded, not dropped as reading back different"
+        );
+        let loaded = home
+            .inner()
+            .kept
+            .try_lock()
+            .unwrap()
+            .as_ref()
+            .map(|k| k.value.clone());
+        let loaded = serde_json::to_value(&*loaded.expect("loaded")).unwrap();
+        assert_eq!(loaded, serde_json::to_value(&*kept.value).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

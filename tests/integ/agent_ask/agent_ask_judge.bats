@@ -123,15 +123,48 @@ human_hold() {
   refute_output --partial 'Always `human`'
 }
 
-@test "judge never sends an approval to the model, and the approval's judge is the human" {
-  fake_judge '{"call":"answer","answer":"approve","reason":"x"}'
+@test "judge scores an approval's level and never answers it: the judge stays the human, the rule gate" {
+  fake_judge "$(SCORE_LEVEL=repo score ship_deploy approve "fine to merge")"
   local id; id="$("$AGENT_ASK" post --project demo --kind approval 'merge #1?')"
   run "$AGENT_ASK" judge "$id"
   assert_success
-  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
+  grep -q -- "## The ask" "$BATS_TEST_TMPDIR/judge.calls"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  assert_line 'judge_rule: gate'
+  assert_line 'judge_level: repo'
+  assert_line --partial 'judge_call:'
+  assert_line --partial 'judge_reason: an approval is the human'
+  refute_line --partial 'answer: approve'
+  refute_line --partial 'judge_settled_by:'
+  # A level once scored stands: another pass makes no second call.
+  local calls; calls="$(grep -c -- '## The ask' "$BATS_TEST_TMPDIR/judge.calls")"
+  run "$AGENT_ASK" judge "$id"
+  assert_success
+  assert_equal "$(grep -c -- '## The ask' "$BATS_TEST_TMPDIR/judge.calls")" "$calls"
+}
+
+@test "judge: judge-eval's own promotion approval is never levelled, whatever the policy floor says" {
+  fake_judge "$(SCORE_LEVEL=self score ship_deploy approve "fine")"
+  local id; id="$("$AGENT_ASK" post --project demo --agent judge-eval --kind approval 'let the judge widen?')"
   run "$AGENT_ASK" show "$id"
   assert_line 'judge: human'
-  refute_line --partial 'answer: approve'
+  assert_line 'judge_rule: gate'
+  refute_line --partial 'judge_level:'
+}
+
+@test "judge: an approval the judge cannot score stays unlevelled, so it pages" {
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/judge"
+  chmod +x "$BATS_TEST_TMPDIR/judge"
+  export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  sandbox_runner_on ask-judge
+  local id; id="$("$AGENT_ASK" post --project demo --kind approval 'merge #3?')"
+  run "$AGENT_ASK" judge "$id"
+  assert_failure
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: error'
+  refute_line --partial 'judge_level:'
 }
 
 @test "judge turns a call the ask cannot carry out into human" {
@@ -481,12 +514,14 @@ ASK-JUDGE-END'
   done
 }
 
-@test "judge: an approval names the gate rule and no call" {
+@test "judge: an approval with the judge off is human under the gate rule, with no call and no level" {
   local id; id="$("$AGENT_ASK" post --project demo --kind approval 'merge #2?')"
   "$AGENT_ASK" judge "$id"
   run "$AGENT_ASK" show "$id"
+  assert_line 'judge: human'
   assert_line 'judge_rule: gate'
   refute_line --partial 'judge_call:'
+  refute_line --partial 'judge_level:'
 }
 
 @test "judge: a human_fact verdict is judged once more with what the human already said; no hits, one call" {

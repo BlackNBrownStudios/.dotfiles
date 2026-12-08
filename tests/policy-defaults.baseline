@@ -179,8 +179,6 @@
 .local/src/agent-queue/agent-queue AGENT_QUEUE_LOCK_WAIT
 .local/src/agent-queue/agent-queue AGENT_QUEUE_PR_TTL
 .local/src/agent-queue/lib/add.sh AGENT_QUEUE_START
-.local/src/agent-queue/lib/item.sh AQ_LOCK_MISS_HOURS
-.local/src/agent-queue/lib/item.sh AQ_LOCK_MISS_MAX
 .local/src/agent-queue/lib/move.sh AGENT_HANDOFF_MAX
 .local/src/agent-queue/lib/move.sh AGENT_QUEUE_START
 .local/src/agent-queue/lib/plan.sh AGENT_QUEUE_START
@@ -249,7 +247,6 @@
 .local/src/agent-web/src/suites.rs LANE_SLOTS
 .local/src/agent-web/src/widget.rs IP_MAX
 .local/src/agent-web/src/widget.rs UA_MAX
-.local/src/agent-web/src/worklog.rs READ_FOR_SECS
 .local/src/claude-acct/claude-acct CLAUDE_ACCT_RATE_TTL
 .local/src/claude-acct/claude-acct CLAUDE_ACCT_TTL
 .local/src/claude-acct/lib/usage.sh CLAUDE_ACCT_AGY_TIMEOUT
@@ -547,7 +544,6 @@
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
 .local/src/hub-core/src/fleet.rs DAY
-.local/src/hub-core/src/fleet.rs LOG_TAIL
 .local/src/hub-core/src/fleet.rs OVERDUE_FLOOR_S
 .local/src/hub-core/src/fleet.rs RECENT_CALLS
 .local/src/hub-core/src/fleet.rs RECENT_VERDICTS

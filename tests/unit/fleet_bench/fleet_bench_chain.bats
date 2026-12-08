@@ -743,6 +743,9 @@ LIB
   # an open epic whose every leaf is done, waiting on proof of its outcome
   jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
   check 'landed_unverified 1 (max 0)'
+  # one a second rollup lists too (the playground's lists each game epic it holds leaves of) counts once (ar-8037)
+  jq -c '.[0].epics[0].open = 0 | . + [{name: "playground", epics: [.[0].epics[0] | .done = 1]}]' "$PJSON.ok" > "$PJSON"
+  check 'landed_unverified 1 (max 0)'
   # negative controls (ar-6771): a standing epic stays open by design, and an open leaf in another project
   # is one the per-project rollup cannot see
   jq -c '.[0].epics[0] += {open: 0, standing: true}' "$PJSON.ok" > "$PJSON"

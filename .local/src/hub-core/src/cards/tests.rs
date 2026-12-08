@@ -1058,7 +1058,7 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 #[test]
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     k.fleet_cost.usd = "$573".into();
     k.budget.needs = vec!["projected over cap".into()];
     let c = costs(&k);
@@ -1129,7 +1129,13 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Sessions counts the sessions the rows stand for: these rows name none.
     assert_eq!(
         parts,
-        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+        [
+            ("Your turn", "4"),
+            ("Only you", "4"),
+            ("Sessions", "0"),
+            ("Decide", "0"),
+            ("Parked", "0")
+        ]
     );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
@@ -1195,7 +1201,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     // A nightly day is not the last 24h: its dearer session is no line.
     k.spend_days = vec![Day {
         sessions: std::sync::Arc::new(vec![sess("big-but-old", 90.0)]),
