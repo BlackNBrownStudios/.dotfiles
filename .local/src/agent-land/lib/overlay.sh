@@ -5,7 +5,7 @@
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
 OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610/.dotfiles}"
-OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}}"
+OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.
 OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a guard on a hung run
@@ -74,7 +74,7 @@ overlay_setup() {
   trap 'rm -rf "$ov_dir"' EXIT
   out=$(git clone -q --shared --no-checkout "$(git rev-parse --path-format=absolute --git-common-dir)" "$ov_dir/pub" 2>&1 &&
     git clone -q --shared --no-checkout "$OVERLAY_PRIVATE" "$ov_dir/priv" 2>&1) || fail overlay "cloning the two trees: $(lastline "$out")"
-  for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "${DOTFILES:-$HOME/.dotfiles}/tests/vendor"; do
+  for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "$PUB/tests/vendor"; do
     [ -n "$v" ] && [ -x "$v/bats-core/bin/bats" ] && [ -d "$v/bats-support" ] && [ -d "$v/bats-assert" ] || continue
     ov_vendor=$v
     return 0
