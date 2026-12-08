@@ -378,7 +378,7 @@ fn titled(title: &str) -> Option<Named> {
 }
 
 /// Every run tag the backfill kept (see [`RunTag`]), and a line when the file did not read. No
-/// file is none kept yet, not an error.
+/// file is none kept yet, not an error; nor is a line with no tag (a log that named none).
 pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -390,7 +390,8 @@ pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| match serde_json::from_str::<RunTag>(l) {
-            Ok(t) if t.id > 0 && (t.tag.is_some() || t.of.is_some()) => Some(t),
+            // A log that named nothing is kept with no tag so it is read once: it joins no run.
+            Ok(t) if t.id > 0 => (t.tag.is_some() || t.of.is_some()).then_some(t),
             _ => {
                 bad += 1;
                 None

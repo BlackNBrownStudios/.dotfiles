@@ -69,7 +69,7 @@ const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, 
   columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
 const data = (o = {}) => ({
   at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
-  firing, rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
+  rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
   watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
   fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
   watches_table: watchesTable, history_table: historyTable, ...o,
@@ -116,7 +116,7 @@ test("a rule firing in many places is one row with its count, and opens its aler
   const page = (img, sev) => alert(`CVEs in ${img}`, { source: "alertmanager", sev, state: "firing", place: `image=${img}`, about: `${img} has 3`, action: "routed to ntfy" });
   const rule = alert("HomelabCriticalVulnerability", { source: "alertmanager", state: "firing", about: "", action: "routed to ntfy", pages: [page("postgres", "high"), page("nginx", "normal")] });
   const c = { ...counts, firing: 1, alertmanager: 1, alertmanager_alerts: 2 };
-  const h = show(data({ firing: [rule], rows: [rule], counts: c }));
+  const h = show(data({ rows: [rule], counts: c }));
   assert.match(h, /<td class="wrap">HomelabCriticalVulnerability <span class="muted">\(2 alerts\)<\/span><\/td>/);
   assert.ok(!h.includes("image=nginx"), "its alerts start closed");
   const tr = { dataset: { key: "alertmanager|HomelabCriticalVulnerability|" } };
@@ -131,18 +131,18 @@ test("a rule firing in many places is one row with its count, and opens its aler
 
 test("a standing hold's row opens to Release, which runs the hold-release action for its resource after a confirm", async () => {
   const hold = alert("hold dispatch", { source: "hold", sev: "high", state: "firing", place: "~/.agent/holds/dispatch (by human)", about: "deploy", action: "release it" });
-  const h = show(data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } }));
+  const h = show(data({ rows: [hold], counts: { ...counts, firing: 1 } }));
   assert.ok(!h.includes("data-hrel"), "closed rows carry no button");
   const tr = { dataset: { key: "hold|hold dispatch|~/.agent/holds/dispatch (by human)" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
   assert.match(box.innerHTML, /<button class="btn sm" data-hrel="dispatch">Release<\/button>/);
   const alertRow = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "x" });
-  show(data({ firing: [alertRow], rows: [alertRow], counts: { ...counts, firing: 1 } }));
+  show(data({ rows: [alertRow], counts: { ...counts, firing: 1 } }));
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
   assert.ok(!box.innerHTML.includes("data-hrel"), "only a hold has one");
   // The hold open again, its answer on query.js as a read leaves it (Release patches that), then
   // Release clicked through the tab's own listener.
-  const withHold = data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } });
+  const withHold = data({ rows: [hold], counts: { ...counts, firing: 1 } });
   const held = () => { show(withHold); ctx.__d = withHold; run("querySet(alst.path(), __d)"); };
   held();
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
@@ -172,7 +172,7 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   assert.equal(withHold.rows.length, 1, "on a copy: the answer read keeps its row");
   assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
   assert.deepEqual(reads, [], "nothing is read before the write answers");
-  server = data({ firing: [], rows: [], counts: { ...counts, firing: 0 } });
+  server = data({ rows: [], counts: { ...counts, firing: 0 } });
   reply(200, { action: "hold-release", output: "" });
   await settle();
   assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the list is read again, behind");
@@ -194,7 +194,7 @@ test("a standing hold's row opens to Release, which runs the hold-release action
 test("a rule firing in one place keeps its row and names its alert's summary", () => {
   const one = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "nginx has 3" });
   const rule = alert("HomelabCriticalVulnerability", { source: "alertmanager", state: "firing", about: "nginx has 3", pages: [one] });
-  const h = show(data({ firing: [rule], rows: [rule], counts: { ...counts, firing: 1, alertmanager: 1, alertmanager_alerts: 1 } }));
+  const h = show(data({ rows: [rule], counts: { ...counts, firing: 1, alertmanager: 1, alertmanager_alerts: 1 } }));
   assert.doesNotMatch(h, /\(1 alerts?\)/, "rows and alerts agree: no second count");
   assert.match(h, /<td class="wrap">HomelabCriticalVulnerability <span class="muted">CVEs in nginx<\/span><\/td>/);
 });
@@ -235,7 +235,7 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
 });
 
 test("a source that failed is an error line, and nothing firing says so", () => {
-  const h = show(data({ tone: "neutral", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
+  const h = show(data({ tone: "neutral", rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
   assert.match(h, /<div class="kb-card err">watches: no such dir<\/div>/);
   assert.match(h, /Nothing is firing\./);
   assert.match(h, /cchip ">no data<\/span>/);
@@ -414,7 +414,7 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   assert.deepEqual(posted.shift(), ["/api/action/sentinel-run", { confirm: true }]);
 
   // A firing watch's Resolve fills the fix PR it knows; the form posts the PR typed or kept.
-  run("alst.sel = alertKey(alst.data.firing[0])");
+  run("alst.sel = alertKey(alst.data.rows[0])");
   run("alst.render()");
   assert.match(box.innerHTML, /data-al-open="f:playground-nightly" data-pr="Kblack0610\/.dotfiles#1170"/);
   press({ "data-al-open": "f:playground-nightly", "data-pr": "Kblack0610/.dotfiles#1170" });

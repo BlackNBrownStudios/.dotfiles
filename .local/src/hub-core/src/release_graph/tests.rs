@@ -511,7 +511,8 @@ fn the_run_tags_file_reads_what_it_can_and_says_what_it_could_not() {
     let (tags, errors) = read_run_tags(&f);
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].tag.as_deref(), Some("v1"));
-    assert!(errors[0].contains("2 unreadable"), "{errors:?}");
+    // id 6 is a log that named no tag (kept so it is read once): no tag, and not unreadable
+    assert!(errors[0].contains("1 unreadable"), "{errors:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
