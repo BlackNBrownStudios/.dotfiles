@@ -42,7 +42,7 @@ ASC_REPORT_VERSION=1_1
 # Pacific time the day after DAY by which Apple has published DAY's report: it says 5am, plus an hour.
 # Before it a 404 is a report not out yet (pending); after it, a fault.
 ASC_OUT_BY=06:00
-# The first days of a month in which Play may not have written the month's report yet. Later a missing
+# Days from the 1st (UTC) in which Play may not have written the month's report yet. Past them a missing
 # report is no sale this month, a wrong bucket or no paid product (docs/operations/store-sales.md).
 PLAY_OUT_DAYS=3
 
@@ -191,7 +191,7 @@ google_play() {
   case "$code" in
     200) unzip -p "$TMP/play.zip" > "$TMP/play.csv" 2>/dev/null || { failed "$name" "$basis" "report is not a zip"; return; }
          parsed "$name" "$basis" play "$TMP/play.csv" ;;
-    404) if [ "$((10#$(date -d "$DAY" +%d)))" -le "$PLAY_OUT_DAYS" ]; then
+    404) if [ "$(now_epoch)" -lt "$(TZ=UTC date -d "$(date -d "$DAY" +%Y-%m-01) + $PLAY_OUT_DAYS days" +%s)" ]; then
            pending "$name" "$basis" "no $obj in the bucket yet"
          else failed "$name" "$basis" "no $obj in the bucket yet"; fi ;;
     *) http_failed "$name" "$basis" "$code" "$TMP/play.zip" ;;

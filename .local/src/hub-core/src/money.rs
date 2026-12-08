@@ -223,8 +223,10 @@ fn amounts(made: &[Amount]) -> String {
 /// yet, or why it was not read.
 pub fn line(s: &Source) -> String {
     if s.pending {
-        let why = s.error.as_deref().unwrap_or_default().trim_end_matches('.');
-        return format!("{}: not out yet, {why}.", s.name);
+        return match s.error.as_deref().map(|e| e.trim_end_matches('.')) {
+            Some(why) if !why.is_empty() => format!("{}: not out yet, {why}.", s.name),
+            _ => format!("{}: not out yet.", s.name),
+        };
     }
     let made = match (&s.made, &s.error) {
         (Some(m), None) => m,
@@ -346,7 +348,12 @@ mod tests {
     fn a_pending_report_says_not_out_yet_and_is_no_fault() {
         let s = Source {
             pending: true,
-            ..src(None, 0, &[], Some("Apple publishes the 2026-11-09 report by 5am Pacific"))
+            ..src(
+                None,
+                0,
+                &[],
+                Some("Apple publishes the 2026-11-09 report by 5am Pacific"),
+            )
         };
         assert_eq!(
             line(&s),

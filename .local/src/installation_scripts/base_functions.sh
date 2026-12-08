@@ -689,12 +689,9 @@ apply_dotfiles() {
 
     cd ~/.dotfiles
 
-    # Remove existing configs
-    [[ -f ~/.bashrc ]] && rm -f ~/.bashrc
-    [[ -f ~/.zshrc ]] && rm -f ~/.zshrc
-    # rustup-init (install_rust) writes its one line to ~/.zshenv; the tracked .zshenv carries it,
-    # and a physical one would abort stow.
-    [[ -f ~/.zshenv ]] && rm -f ~/.zshenv
+    # Remove existing rc files; a physical ~/.zshenv (rustup-init's line, which the tracked one carries) moves aside
+    rm -f ~/.bashrc ~/.zshrc
+    [[ -f ~/.zshenv && ! -L ~/.zshenv ]] && mv -n ~/.zshenv ~/.zshenv.preinstall.bak
 
     # A tree with no git (the fleet-agent image copies one commit's files, not a clone) has no
     # submodules to check out and no hooks to run; the rest applies as it does to a clone.

@@ -112,11 +112,15 @@ src() { jq -c --arg n "$1" '.sources[] | select(.name == $n)' <<<"$output"; }
   play_key
   printf '%s' '{"error":{"code":404,"message":"No such object"}}' > "$SANDBOX/e.json"
   reply play 404 "$SANDBOX/e.json"
-  run "$SS" 2026-11-03
+  # 2026-11-03 23:59 UTC, a minute before PLAY_OUT_DAYS ends
+  now_epoch() { echo 1793750340; }; export -f now_epoch
+  run "$SS" 2026-11-02
   assert_equal "$(src 'Google Play' | jq -c '[.made, .pending, .error]')" \
     '[null,true,"no sales/salesreport_202611.zip in the bucket yet"]'
-  # negative control: by the 4th a missing report is no sale, a wrong bucket or no paid product
-  run "$SS" 2026-11-04
+  # negative control: the deadline is when the run happens, not the day asked about, so a re-run on
+  # the 4th for the 2nd finds no sale, a wrong bucket or no paid product
+  now_epoch() { echo 1793750400; }; export -f now_epoch
+  run "$SS" 2026-11-02
   assert_equal "$(src 'Google Play' | jq -c '[.made, .pending, .error]')" \
     '[null,null,"no sales/salesreport_202611.zip in the bucket yet"]'
 }
