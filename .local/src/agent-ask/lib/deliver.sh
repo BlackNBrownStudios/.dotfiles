@@ -504,30 +504,7 @@ file_board_row() {
 
 # --- the producer half of the loop -----------------------------------------
 #
-# Answered asks whose `resume` command has not been run yet. This is the queue a
-# headless producer drains on its next fire, and it is the ONLY thing that turns an
-# answer into an action - `answer` itself just records and notifies.
-#
-# Three conditions, all required. `status: answered` (not cancelled, not still pending),
-# a non-empty `resume` (an ask with nothing to re-run is a question, not a gate), and an
-# empty `resumed_at` (nobody has consumed it). Anything else is not this queue's business.
-#
-# An ask file written before `resumed_at` existed simply has no such key, and `field`
-# returns empty for a missing key - which reads as "not yet consumed". That is the right
-# default: the whole reason this verb exists is that those asks were never acted on.
-cmd_resumable() {
-  local key="${1:-}"; [ -n "$key" ] || key="$(resolve_project)"
-  local f
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    [ "$(field "$f" status)" = answered ] || continue
-    local r; r="$(field "$f" resume)"
-    [ -n "$r" ] || continue
-    [ -z "$(field "$f" resumed_at)" ] || continue
-    printf '%s\t%s\t%s\t%s\n' \
-      "$(field "$f" id)" "$(field "$f" project)" "$r" "$(field "$f" answer)"
-  done < <(ask_files "$key")
-}
+# `resumable` (the answered asks whose `resume` has not run) is native: fleet src/ask/cli.rs.
 
 # Claim an answered ask: stamp `resumed_at` so it leaves the `resumable` queue.
 #

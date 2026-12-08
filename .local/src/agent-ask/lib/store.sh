@@ -53,7 +53,7 @@ is_parked() { local rc=0; ask_store parked -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
 named_options() { ask_store named-options -- "$1" "$2"; }
 
 # named_options_into <options> <text>: named_options into the array NAMED_OPTIONS.
-# shellcheck disable=SC2034  # NAMED_OPTIONS is read by the callers, in answer.sh and judge.sh
+# shellcheck disable=SC2034  # NAMED_OPTIONS is read by the callers, in judge.sh
 named_options_into() { mapfile -t NAMED_OPTIONS < <(named_options "$1" "$2"); }
 
 # named_option <options> <text>: the one option <text> names; nothing when it names none or more than one.
@@ -62,3 +62,16 @@ named_option() { ask_store named-options --one -- "$1" "$2"; }
 # ask_decision_line <file> <answer said>: the ask's question, the answer and the meaning of the option
 # its first word picks, on one line.
 ask_decision_line() { ask_store decision-line -- "$1" "$2"; }
+
+# The reply readers (fleet src/ask/reply.rs, where each rule and its history live): settle-session,
+# the judge review and the relay proof read the human's reply through them.
+# not_an_answer <message>: true when the message cannot answer a free-text ask (a slash command or
+# a question). A store failure reads as no answer, so the message is never recorded as one.
+not_an_answer() { local rc=0; ask_store not-an-answer -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
+# agrees <message>: true when the reply agrees with a recommendation; a store failure agrees with nothing.
+agrees() { ask_store agrees -- "$1"; }
+# picked_option <options> <message>: the one option the message picks, else nothing.
+picked_option() { ask_store picked -- "$1" "$2"; }
+# quote_picks <ask file> <option> <quote>: true when the human's words pick <option>; else prints
+# why, rc 1 when they name another option, 2 when they name none and miss its note.
+quote_picks() { ask_store quote-picks -- "$1" "$2" "$3"; }
