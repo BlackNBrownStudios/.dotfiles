@@ -2,7 +2,6 @@
 # fleet-dispatch, item tiers, the policy, the gate, the judge and next_items, and how sprint, requested and idle rows rank.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 521 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -659,7 +658,7 @@ J
   # A real pick logs the term.
   DRY=0 JUDGE_RC='' fill_day 1
   [ -n "$(qitem queued gm-9)" ] || fail "gm-9 was not queued: $(ls "$AGENT_QUEUE_DIR/queued")"
-  grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_DIR/log.md" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_DIR/log.md")"
+  grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_JOURNAL" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
 }
 
 @test "idle pool rank: the term breaks ties inside one head of the feed rank (due, priority, #requested), above age, and moves no row past another head; with no pool idle the feed order stands" {

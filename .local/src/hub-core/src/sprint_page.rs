@@ -514,6 +514,59 @@ impl Row for SprintRow {
     }
 }
 
+/// The By area table on a window's page: one line per group, the biggest by points first until
+/// a header click sorts it; PTS sorts by the points delivered.
+impl Row for AreaLine {
+    const COLUMNS: &'static [&'static str] =
+        &["group", "rows", "delivered", "pending", "dropped", "pts"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "group";
+    const GLANCE: &'static [&'static str] = &["rows", "delivered", "pts"];
+
+    fn val(&self, col: &str) -> Val {
+        let n = |v: usize| Val::Num(v as f64);
+        match col {
+            "group" => Val::word(&self.group),
+            "rows" => n(self.rows),
+            "delivered" => n(self.delivered),
+            "pending" => n(self.pending),
+            "dropped" => n(self.dropped),
+            "pts" => Val::word(&self.pts),
+            _ => Val::None,
+        }
+    }
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "pts" => Val::Num(f64::from(self.pts_done)),
+            _ => self.val(col),
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// The By area across sprints table. Its window columns differ per project, and a [`Row`]'s
+/// columns are fixed, so the table's one column is the group: the search and the sort are on it,
+/// and each surface draws a window's cells (`cells`, in `Across::heads` order) after it.
+impl Row for AcrossLine {
+    const COLUMNS: &'static [&'static str] = &["group"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "group";
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "group" => Val::word(&self.group),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +707,32 @@ mod tests {
         assert_eq!(table.total, 5, "the count is the whole window's");
         let (kept, _) = View::new::<SprintRow>("", "dropped", "", "").summary(&p.rows);
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn the_by_area_table_finds_a_group_and_sorts_pts_by_points_delivered() {
+        let p = built();
+        let (kept, table) = View::new::<AreaLine>("engine", "", "", "").summary(&p.by_area);
+        let groups: Vec<&str> = kept.iter().map(|a| a.group.as_str()).collect();
+        assert_eq!(groups, ["Engine"], "a bare word finds a group");
+        assert_eq!(table.total, p.by_area.len());
+        let (kept, _) = View::new::<AreaLine>("", "", "pts", "desc").summary(&p.by_area);
+        assert_eq!(kept[0].pts_done, 3, "Tests delivered 3 points, the most");
+    }
+
+    #[test]
+    fn the_across_table_finds_a_group_and_keeps_its_cells() {
+        let mut a = built();
+        a.version = "v0.5.4".into();
+        let pages = [a, built()];
+        let t = across(&pages, "bnb", "unity");
+        let (kept, table) = View::new::<AcrossLine>("group:Engine", "", "", "").summary(&t.lines);
+        assert_eq!(kept.len(), 1, "a group term keeps only that group");
+        assert_eq!(kept[0].cells.len(), 2, "one cell per window");
+        assert_eq!(table.total, t.lines.len());
+        let (kept, _) = View::new::<AcrossLine>("unsorted", "", "", "").summary(&t.lines);
+        let groups: Vec<&str> = kept.iter().map(|l| l.group.as_str()).collect();
+        assert_eq!(groups, ["Unsorted"], "a bare word finds a group");
     }
 
     #[test]

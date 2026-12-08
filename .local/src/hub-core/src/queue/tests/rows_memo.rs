@@ -456,11 +456,8 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
         ["d", "c", "a", "b"]
     );
     assert_eq!(slugs(View::new::<QueueRow>("", "ready", "", "")), ["b"]);
-    let chips: Vec<(&str, usize)> = View::new::<QueueRow>("project:dotfiles", "", "", "")
-        .states(&rows)
-        .iter()
-        .map(|c| (c.name, c.n))
-        .collect();
+    let states = View::new::<QueueRow>("project:dotfiles", "", "", "").states(&rows);
+    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.name, c.n)).collect();
     assert_eq!(
         chips,
         [
@@ -602,7 +599,7 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
         "a bare word does not read an old hold line"
     );
     let facets = View::default().facets(&rows);
-    let keys: Vec<&str> = facets.iter().map(|f| f.key).collect();
+    let keys: Vec<&str> = facets.iter().map(|f| &*f.key).collect();
     assert_eq!(keys, ["project", "priority"], "the rest are search keys");
 }
 
