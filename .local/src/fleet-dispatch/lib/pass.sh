@@ -118,28 +118,23 @@ room_record() {
 # names whose host_why is clear (its HOST_FREE), else this machine's UNITS_FREE for an item it runs (here_runs).
 # A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or on
 # a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
-# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). One jq read
-# of the queue; the places are asked once per project, weight and the fields host_agent reads (a non-claude item,
-# whose thread may resume here, once per item); it stops at room or when no place has a unit left. A queue jq
-# cannot read leaves room as it was.
+# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). The places
+# are asked once per project, run units, cluster login and harness (host_agent, which says what stays here); it stops
+# at room or when no place has a unit left. A queue jq cannot read leaves room as it was.
 room_fits() {
-  local rows slug w key it need place n=0 left; local -A places=() budget=()
+  local rows slug w p key it need place n=0 left; local -A places=() budget=()
   [ "$2" -gt 0 ] || { echo 0; return 0; }
-  rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | (" " + (.tags // "") + " ") as $t
-    | [.slug, (.weight // "light"), .project, (.agent // "claude"), ((.stacked_on // "") != ""),
-       ([" red ", " cloud-ok ", " trainee-batch ", " needs:cluster "] | map(. as $x | $t | contains($x))),
-       ((.from // "") | startswith("research:"))] | "\(.[0]) \(.[1]) \(.[2:] | tostring)"' <<<"$1" 2>/dev/null) || { echo "$2"; return 0; }
+  rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project)"' <<<"$1" 2>/dev/null) ||
+    { echo "$2"; return 0; }
   budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
   for place in "${!HOST_FREE[@]}"; do budget[$place]=${HOST_FREE[$place]:-0}; left=$(( left + ${budget[$place]} )); done
-  while read -r slug w key; do
+  while read -r slug w p; do
     [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
-    [[ "$key" == *'"claude"'* ]] || key+=" $slug"
-    need=$(weight_units "$w"); key+=" $need"
-    if [ -z "${places[$key]+set}" ]; then
-      it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
-      places[$key]=$(for place in $(host_takers "$it"); do
-          [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
-    fi
+    it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
+    need=$(weight_units "$w")
+    key="$p $need $(cluster_login_item "$it" && echo cluster) $(host_agent "$it")"
+    [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
+        [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
       [ "${budget[$place]:-0}" -ge "$need" ] || continue
       budget[$place]=$(( ${budget[$place]} - need )); left=$(( left - need )); n=$(( n + 1 )); break
