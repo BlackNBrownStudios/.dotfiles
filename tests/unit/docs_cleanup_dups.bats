@@ -115,34 +115,21 @@ STUB
   assert_output "$(printf 'host\tmac-studio\tleft the inventory')"
 }
 
-# gate_queue: an agent-queue whose board's intake gate refuses a runner's row that carries no admitting --why (QUEUE.md "Admission"),
-# and sends one that carries it to the outbox; ADD_ARGS records the add's arguments.
+# gate_queue: an agent-queue whose board's intake gate refuses a runner's row, which is no critical work (QUEUE.md "Admission");
+# ADD_ARGS records the add's arguments.
 gate_queue() {
   cat > "$BIN/agent-queue" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = add ] || { echo "{}"; exit 0; }
 printf '%s\n' "$*" >> "$ADD_ARGS"
-case " $* " in
-  *" --why sot "*) echo "inboxed docs-cleanup-pass-knowledge -> inbox"; exit 5 ;;
-esac
-echo "agent-queue: dotfiles takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask" >&2
+echo "agent-queue: dotfiles takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask" >&2
 exit 6
 STUB
   chmod +x "$BIN/agent-queue"
   export ADD_ARGS="$BATS_TEST_TMPDIR/add.args"
 }
 
-@test "a knowledge pass carries #why/sot, so the intake gate files it instead of keeping it as an improvement (ar-7919)" {
-  gate_queue
-  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
-  assert_success
-  assert_output --partial 'inboxed docs-cleanup-pass-knowledge -> inbox'
-  refute_output --partial 'refused by the board'
-  run cat "$ADD_ARGS"
-  assert_output --partial '--slug docs-cleanup-pass-knowledge --repeat --priority high --tags cleanup --why sot '
-}
-
-@test "negative control: an area with no reason still meets the gate and says so" {
+@test "a pass carries no reason, meets the intake gate and says so" {
   gate_queue
   skill_stub='#!/usr/bin/env bash
 case "$1" in --json) echo "{\"findings\":[{\"type\":\"DEADPATH\"}]}" ;; --docs) echo "{\"drift\":0}" ;; --dups) echo "{\"pairs\":0,\"max\":0,\"over\":0}" ;; esac'

@@ -114,7 +114,7 @@ fn refusal_in(
         None => "it names no reason".into(),
     };
     Some(format!(
-        "{project} takes a session's row only as critical work (an evidenced fault), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
+        "{project} takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
         admitting.join("|")
     ))
 }
@@ -525,8 +525,9 @@ pub struct DayCap {
     pub refused: usize,
 }
 
-/// The projects `notes ingest cap` lists: every gated one (agent-runtime always shows, even on a
-/// quiet day), and any other whose board took or was refused a row in `events`.
+/// The projects `notes ingest cap` lists: every one named in `intake_gated` (it shows even on a
+/// quiet day), and any other whose board took or was refused a row in `events`. The `"*"` entry
+/// names no board, so under it a board shows once it took or was refused a row in the window.
 fn capped_projects<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<String> {
     let mut out = crate::config::intake_gated();
     out.retain(|g| g != crate::config::GATED_ALL);
@@ -569,7 +570,7 @@ pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
             let on_day = fleet.iter().filter(|e| local_day(e) == Some(day));
             let admitted = admitted(on_day, &project);
             // A quiet day of an ungated board is no line; a gated one always is (agent-runtime's KPIs).
-            if refused + admitted == 0 && !gated.contains(&project) {
+            if refused + admitted == 0 && !crate::config::gated_in(&gated, &project) {
                 continue;
             }
             out.push(DayCap {

@@ -232,7 +232,7 @@ reap_close_ok() {
 # line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
-# board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
+# board (intake_gated, every board by default) refuses a row with no evidenced reason (notes exit 6, ar-7558).
 # An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
 # valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
 # valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).

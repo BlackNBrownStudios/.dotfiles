@@ -147,7 +147,7 @@ gated() {
   sheet '' '- the menu lags #from/ar-1\n'
   leave 'menu lags' agent
   answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
-  gated "scratch takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask"
+  gated "scratch takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask"
   run "$PLAN"
   assert_success
   assert_output --partial 'refused 1'
