@@ -108,12 +108,20 @@ row_brief() {
   if [ "$(bare_words <<<"$first")" = "$(bare_words <<<"$1")" ]; then printf '%s' "$rest"; else printf '%s' "$body"; fi
 }
 
+# epic_tag <epic> <board code> <lab profile> <project> -> 0 when a row may be tagged #of/<epic>: the epic's code is the
+# board's, or the board's own sheet holds it open (ar-4938 sits on the home-config sheet, so its verify row got no #of/,
+# hc-1842). An epic of another board that this sheet does not hold stays untagged: notes cannot resolve it.
+epic_tag() {
+  [ -n "$1" ] || return 1
+  [ "${1%-*}" = "$2" ] || notes --profile "$3" ptask "$4" epics 2>/dev/null </dev/null | grep -qF "id:$1 "
+}
+
 # file_story <project> <title> <priority> <epic> <want> <body> [<keep>] [<gates>] [<tags>] [<item>] -> "<board><TAB><profile><TAB><id>" of the story row
 # the item closes on merge, or nothing, or `gated` when the board's intake gate or daily cap (the setting intake.daily_cap, QUEUE.md "Admission")
 # refused the row: a plan's phase or a follow-up past the cap files no row, and its caller files no item either. An item not promoted from the board is still a story on its
 # project's agent board, so a task shows under its feature the moment it is added: one `[/]` row
-# through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic of this
-# project (--epic, or its plan's `epic:` line), else the standing epic of its area's system, which
+# through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic (--epic, or
+# its plan's `epic:` line, on this board's sheet, epic_tag), else the standing epic of its area's system, which
 # `notes ptask` links, at the item's priority, on the board aq_project_board names, with no size: the
 # machine load the item runs at was no estimate. The row is started, so dispatch never promotes it a second time. An open
 # row with the same text is linked instead of written twice, and a --repeat add brings its brief,
@@ -202,7 +210,7 @@ file_story() {
       return 0
     fi
   fi
-  [ "${4%-*}" = "$code" ] && of=" #of/$4"
+  epic_tag "$4" "$code" "$lab" "$project" && of=" #of/$4"
   # The row's words: no markers or #tags of the task's own. The board refuses untyped text, so the
   # row is `notes`'s typed form of them, cut to the board's 80.
   text="$(bare_words <<<"$text")"

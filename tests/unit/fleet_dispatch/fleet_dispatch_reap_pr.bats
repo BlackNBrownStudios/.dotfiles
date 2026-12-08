@@ -504,6 +504,46 @@ OUT
   assert_called "gh run rerun 104 --failed -R o/game"
 }
 
+# ar-8164: a job GitHub failed having run no step (its runner lost before it began) has no steps in the rollup,
+# so the PR read FAIL, not INFRA, and a fix-ci try was spent on a red no fix could clear.
+@test "reap: a PR red only on a job that ran no step and the gate after it is rerun once, no fix try; a failed step is fix-ci's, read once a head" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222 h3=3333333333333333333333333333333333333333
+  pr_item OPEN
+  run cmd_reap
+  steps_gh
+  # a push since reap read the head: the rollup is another head's, so no verdict, no stamp, a fix try as before
+  lost_rollup "$h2"
+  fix_ended "$h1" FAIL MERGEABLE 101 11,13
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.steps_read // "-"')" -
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
+  lost_rollup "$h1"
+  fix_ended "$h1" FAIL MERGEABLE 101 11,13
+  run cmd_reap
+  assert_success
+  assert_output --partial "rerun queue item fix-crash (PR o/game#12 red at ${h1:0:12} on runner timeouts, run 101)"
+  refute_output --partial 'fix-ci queue item'
+  assert_called "gh run rerun 101 --failed -R o/game"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .rerun_tries, .fix_tries // "", .pr_owner // ""] | join("|")')" "review|1 $h1||"
+  # NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's, and the verdict is stamped
+  lost_rollup "$h2" success failure
+  fix_ended "$h2" FAIL MERGEABLE 102 11,13
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h2:0:12}, try 1 of 2)"
+  assert_equal "$(grep -c 'gh run rerun 102' "$NOTES_FIXTURE/calls.log")" 0
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .steps_read)" "$h2 11,13"
+  # an escalated head stays parked pass after pass, and its jobs are read once
+  agent-queue set fix-crash "fix_human=$h3 fix" "fix_tries=2 $h3" >/dev/null
+  lost_rollup "$h3" success failure
+  fix_ended "$h3" FAIL MERGEABLE 103 11,13
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  run cmd_reap
+  assert_equal "$(grep -c 'actions/jobs/11' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .steps_read] | join("|")')" "review|$h3 11,13"
+}
+
 # 2026-11-29: 21 of the last 40 playground heads given a fix-ci try were red only on the merge gate's
 # "re-gate: main changed" line (#3227 spent 7), which the train's next gate clears and no fix can (ar-6427).
 @test "reap: a PR red only on the merge gate's re-gate waits on the gate with no fix try, read once a head; past the wait, fix-ci" {
@@ -650,14 +690,14 @@ hold_intake() { stub agent-hold '[ "$2" != intake ] || { echo "held: intake sinc
   printf '6\ngame has taken its 10 new agent rows for today\n' > "$NOTES_FIXTURE/refuse.game.agent"
   stub agent-hold 'exit 0'
   run cmd_reap
-  assert_equal "$(grep -c 'queue item fix-crash: intake reopened, so its held row went to its board: on the game sheet (the game board refused it: notes exit 6)' "$LOG")" 1
+  assert_equal "$(grep -c 'queue item fix-crash: intake reopened, so its held row went to its board: on the game sheet (the game board refused it: notes exit 6)' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_called "notes --profile bnb ptask game add fix(ci): PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch"
   run cmd_stopped
   refute_output --partial 'Stalled since'
   # NEGATIVE CONTROL: a record written before ar-8163 (no side line) is an agent row, refused as before
   printf '%s\n%s\n' "$(date +%s)" 'chore(x): old probe' > "$FLEET_DISPATCH_DIR/stalled/fix-crash.1"
   run cmd_reap
-  assert_equal "$(grep -c 'intake reopened, so its held row went to its board: not filed' "$LOG")" 1
+  assert_equal "$(grep -c 'intake reopened, so its held row went to its board: not filed' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 
 @test "reap: a held row whose item closed is dropped, never filed" {

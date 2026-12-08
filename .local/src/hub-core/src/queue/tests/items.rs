@@ -502,8 +502,9 @@ fn as_of_names_the_day_once_it_is_not_today() {
     assert_eq!(as_of(at(8, 23), at(9, 9)), "Nov 8 23:07");
 }
 
-#[test]
-fn candidates_count_each_blocked_reason_over_every_row() {
+/// The backlog snapshot the blocked-reason tests read: a full page of clear rows, then one
+/// row per kind of block.
+fn blocked_candidates() -> String {
     let row = |key: &str, prio: u8, blocked: &str, active: bool, project: &str| {
         let b: Vec<&str> = blocked.split('|').filter(|s| !s.is_empty()).collect();
         serde_json::json!({"key": key, "project": project, "prio": prio, "blocked": b,
@@ -536,7 +537,12 @@ fn candidates_count_each_blocked_reason_over_every_row() {
         "trader",
     ));
     lines.push(row("taken", 0, "", false, "game"));
-    let c = parse_candidates(&lines.join("\n"));
+    lines.join("\n")
+}
+
+#[test]
+fn candidates_count_each_blocked_reason_over_every_row() {
+    let c = parse_candidates(&blocked_candidates());
     assert_eq!(
         (c.rows.len(), c.shown().len(), c.more()),
         (CANDIDATES_SHOWN + 5, CANDIDATES_SHOWN, 5),
@@ -575,6 +581,14 @@ fn candidates_count_each_blocked_reason_over_every_row() {
         "alpha; blocked: judge: skip, a dupe; size/l: too big for a pick"
     );
     assert_eq!(c.rows[0].why_line(), "alpha");
+}
+
+/// agent-web keeps the parse across a restart, so its ranks and its file time read back.
+#[test]
+fn the_candidates_parse_reads_back_with_its_ranks_and_file_time() {
+    let mut c = parse_candidates(&blocked_candidates());
+    c.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000));
+    crate::assert_reads_back(&c);
 }
 
 #[test]
@@ -624,7 +638,7 @@ fn the_candidates_table_searches_every_row_and_facets_each_reason() {
         .collect();
     assert_eq!(values, [("judge: skip", 1), ("size/l: too big", 1)]);
     assert_eq!(
-        s.states.iter().map(|c| (c.name, c.n)).collect::<Vec<_>>(),
+        s.states.iter().map(|c| (&*c.name, c.n)).collect::<Vec<_>>(),
         [("agent", 91), ("clear", 90), ("blocked", 1), ("all", 91)]
     );
     assert_eq!(s.links[90]["project"], "#projects/trader");
