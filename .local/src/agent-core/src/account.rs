@@ -38,19 +38,20 @@ pub fn proc_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/proc"))
 }
 
-/// Parse the accounts file text: `name dir` a line, words split on blanks, a blank or `#` line
-/// skipped, `-` (or no dir) the default account, a leading `~` made `home`. A last line with no
-/// newline is read too.
+/// Parse the accounts file text: `name dir` a line, the dir the rest of the line (as bash's
+/// `read -r name dir` reads it, so a dir may hold a space), a blank or `#` line skipped, `-` (or no
+/// dir) the default account, a leading `~` made `home`. A last line with no newline is read too:
+/// the file is hand-edited config, and an editor's last line often has none.
 pub fn parse(text: &str, home: &Path) -> Vec<Account> {
+    const BLANK: [char; 2] = [' ', '\t'];
     text.lines()
         .filter_map(|l| {
-            let mut f = l.split_whitespace();
-            let name = f.next()?;
-            if name.starts_with('#') {
+            let l = l.trim_matches(BLANK);
+            let (name, dir) = l.split_once(BLANK).unwrap_or((l, ""));
+            if name.is_empty() || name.starts_with('#') {
                 return None;
             }
-            let dir = f.next().unwrap_or("");
-            let dir = match dir {
+            let dir = match dir.trim_matches(BLANK) {
                 "-" => String::new(),
                 d => match d.strip_prefix('~') {
                     Some(rest) => format!("{}{rest}", home.display()),
@@ -154,7 +155,7 @@ mod tests {
     fn parses_the_accounts_file() {
         let home = Path::new("/home/u");
         let got = parse(
-            "# comment\nmain -\n\n  alt   ~/.claude-personal  \nbnb /home/u/.claude-bnb\nbare\n#x /y\nb /d/b/\nunended /u",
+            "# comment\nmain -\n\n  alt   ~/.claude-personal  \nbnb /home/u/.claude-bnb\nbare\n#x /y\nb /d/b/\nsp /h/My Claude \nunended /u",
             home,
         );
         let names: Vec<(&str, &str)> = got
@@ -169,6 +170,7 @@ mod tests {
                 ("bnb", "/home/u/.claude-bnb"),
                 ("bare", ""),
                 ("b", "/d/b/"),
+                ("sp", "/h/My Claude"),
                 ("unended", "/u")
             ]
         );

@@ -117,7 +117,7 @@ claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CO
 # The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
 # (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}"; }
+claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act

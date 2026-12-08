@@ -99,14 +99,16 @@ fn dispatch(c: &Call) -> Result<(), String> {
             c.words_at_most(0)?;
             let home = Path::new(c.take("--home")?);
             let text = std::fs::read(agent_core::account::accounts_file()).unwrap_or_default();
-            super::accounts::print_accounts(&agent_core::account::parse(
-                &String::from_utf8_lossy(&text),
-                home,
-            ));
+            let list = agent_core::account::parse(&String::from_utf8_lossy(&text), home);
+            print!("{}", super::accounts::accounts_lines(&list));
         }
         "accounts-file" => {
             c.words_at_most(0)?;
-            emit(agent_core::account::accounts_file().as_os_str().as_encoded_bytes());
+            emit(
+                agent_core::account::accounts_file()
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
         }
         op => return Err(format!("no op {op}")),
     }

@@ -91,14 +91,12 @@ impl Ctx {
     }
 }
 
-/// `name US dir` a line per account, what the bash `accounts` reader (the stores' `accounts` op)
-/// prints: dir empty for the main one.
-pub fn print_accounts(list: &[account::Account]) {
-    use std::io::Write;
-    let mut out = std::io::stdout().lock();
-    for a in list {
-        let _ = writeln!(out, "{}\x1f{}", a.name, a.dir);
-    }
+/// `name US dir` a line per account, what the stores' `accounts` op prints for the bash readers
+/// (`IFS=$'\037' read -r name dir`): dir empty for the main one.
+pub fn accounts_lines(list: &[account::Account]) -> String {
+    list.iter()
+        .map(|a| format!("{}\x1f{}\n", a.name, a.dir))
+        .collect()
 }
 
 /// The command's stdout less its trailing newlines, when it ran and exited 0. Its stdin is null;
@@ -180,6 +178,13 @@ mod tests {
             local: root.join(".local"),
             entry: root.join(".local/src/claude-acct/claude-acct"),
         }
+    }
+
+    #[test]
+    fn accounts_lines_are_name_us_dir_with_main_empty() {
+        let list = account::parse("main -\nalt ~/.claude-alt\n", Path::new("/h"));
+        assert_eq!(accounts_lines(&list), "main\x1f\nalt\x1f/h/.claude-alt\n");
+        assert_eq!(accounts_lines(&[]), "");
     }
 
     #[test]

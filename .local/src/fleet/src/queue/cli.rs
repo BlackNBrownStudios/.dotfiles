@@ -429,7 +429,10 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "accounts" if c.words.is_empty() => {
-            crate::acct::accounts::print_accounts(&agent_core::account::load());
+            print!(
+                "{}",
+                crate::acct::accounts::accounts_lines(&agent_core::account::load())
+            );
             Ok(0)
         }
         "account-name" if c.words.len() <= 1 => {

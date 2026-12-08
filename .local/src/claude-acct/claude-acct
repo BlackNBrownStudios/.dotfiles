@@ -144,7 +144,12 @@ PROC="${CLAUDE_ACCT_PROC:-/proc}"
 acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" "${@:2}"; }
 # accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
 accounts() { acct_store accounts; }
-ACCOUNTS_FILE=$(acct_store accounts-file)
+# A front that cannot say it (unbuilt, or built before the op) stops every verb here, not later as an
+# empty account list and a sources file read from the cwd.
+ACCOUNTS_FILE=$(acct_store accounts-file) && [[ -n "$ACCOUNTS_FILE" ]] || {
+    echo "claude-acct: the front did not name the accounts file; rebuild it: cargo build --release --locked --manifest-path ${ACCT_BIN}/../src/fleet/Cargo.toml" >&2
+    exit 78
+}
 SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 MESSAGES_URL="https://api.anthropic.com/v1/messages"
 
