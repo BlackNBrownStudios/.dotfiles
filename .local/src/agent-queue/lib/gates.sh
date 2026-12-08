@@ -1,42 +1,17 @@
 # shellcheck shell=bash
-# agent-queue lib/gates.sh: Whether a queued item may start: hold_for and every hold it reads (stacked PRs, after: chains, the desk and human presence, rbw, pending asks, nightly, PR state), the tag checks, and the gate verb with its gate lines and grants.
+# agent-queue lib/gates.sh: Whether a queued item may start (hold_for, the Rust evaluator src/queue/hold.rs, and the bash glue it runs: the forge read, the checkout a PR maps to, rbw), the tag checks, and the gate verb with its gate lines and grants.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # start_gate <slug> <after> <tags> <verb> <fix> [<item file>] -- a start by hand (add --running, move
 # running of a queued item) waits on what holds the item, as the queue does: a live or dead after: or a
 # tag gate that is not clear refuses it, naming <fix> (ar-3260). <item file>: the queued item, for
-# stack_dependent; none for an add.
+# the stack check; none for an add.
 # gate: aq-hold-for
 start_gate() {
   local HOLD HOLD_DEAD
   hold_for "$2" "$3" "" "${6-}"
   [ -z "$HOLD_DEAD" ] || die "$1 cannot $4: $HOLD"
   [ -z "$HOLD" ] || die "$1 waits on $HOLD, so it cannot $4: $5"
-}
-
-# grant_names <id> <text> [<plan>] -> the names an agent-hold grant can give this work, space-separated:
-# its row id (or slug), each epic its text names (#of/<id>), and the slug of its plan: <plan> (an item's
-# plan: line), else the plan its brief names (a phase brief, PHASE_BRIEF_RE, or a plan row's,
-# plan_row_plan). A hold:/#hold/ gate clears for a granted name while the hold stays (agent-hold check
-# --for), so a human's narrowing lets the rows of a plan they approved run (ar-5235).
-grant_names() {
-  local out="$1" p="${3-}" e
-  for e in $(grep -oE '(^|[[:space:]])#of/[A-Za-z0-9_.-]+' <<<"$2" | sed 's/.*#of\///'); do
-    [[ " $out " == *" $e "* ]] || out+=" $e"
-  done
-  if [ -z "$p" ]; then
-    if [[ "$2" =~ $PHASE_BRIEF_RE ]]; then p="${BASH_REMATCH[3]}"; else p="$(plan_row_plan "$2")"; fi
-  fi
-  [ -z "$p" ] || out+=" $(basename "$p" .md)"
-  printf '%s' "$out"
-}
-
-# item_grant_names <item file> -> grant_names of a queue item: its row's id (else its slug), its title
-# and brief, its plan: line.
-item_grant_names() {
-  local f="$1" row
-  row="$(item_row "$f")"
-  grant_names "${row:+${row#*:}}$( [ -n "$row" ] || fm_get "$f" slug)" "$(fm_get "$f" title)"$'\n'"$(fm_body "$f")" "$(fm_get "$f" plan)"
 }
 
 # hold_reason <file> -> why a queued item cannot start yet, or nothing when it can.
@@ -48,42 +23,20 @@ hold_reason() {
 
 # after_status <slug> -> sets AST to what an `after:` waits on: empty while the slug has a live item
 # (queued, running or waiting), else its latest done status. A re-queued slug is work again, whatever
-# done/ holds. A listing answers from its index (index_load, and done_side for the latest done item, picked as
-# latest_done picks it); a lone check asks the store.
+# done/ holds. hold_for reads the same in Rust (src/queue/hold.rs after_status).
 after_status() {
   AST=""
-  if [ -n "${LIST_MEMO_ON-}" ]; then
-    [ -n "${QI_LIVE[$1]+x}" ] || AST="${QI_ST[$1]-}"
-  elif [ -z "$(find_item "$1")" ]; then
-    AST="$(done_status "$1")"
-  fi
-}
-
-# stack_pr <slug> -> sets STK to the open PR (owner/repo#N) of the live item <slug>, empty when it has
-# none: a PR it recorded while open (`open_pr:`, which agent-land sets before the checks, or the `pr:`
-# of a --pr-only run) that its forge still reads OPEN. An `after:` on such an item is stacked, not
-# held: the dependent starts on that PR's head (fleet-dispatch cmd_start), and agent-land merges it
-# only once <slug> closed ok.
-stack_pr() {
-  local f ref MEMO_V
-  STK=""
-  f="$(find_item "$1")" || return 0
-  case "$(state_of "$f")" in running | waiting | review) ;; *) return 0 ;; esac
-  for ref in $(fm_get "$f" open_pr) $(fm_get "$f" pr); do
-    [[ "$ref" == */*#* ]] || continue
-    memo "pr:$ref" pr_state "$ref"
-    [ "$MEMO_V" != OPEN ] || { STK="$ref"; return 0; }
-  done
+  [ -n "$(find_item "$1")" ] || AST="$(done_status "$1")"
 }
 
 # stack_same_checkout <PR ref> <project> -- rc 1 when the PR lives in a repo whose checkout is not the
 # project's own: the dependent's worktree is cut in its project's checkout, which holds no commit of
 # that PR, so dispatch's start failed on it every pass and the kick runner read red (ar-5124: hc-956
 # after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
-# board-row gate (cmd_gate after/<row>) knows none, and the item it promotes is held by this check. Unresolved
-# on either side counts as the same: the old behaviour.
-# hold_for skips it for a validate item: its author closes only when it lands that PR, so a hold never releases,
-# and fleet-dispatch's stack_base cuts its worktree in the PR's repo instead (ar-2940: validate-ask-du3ev0).
+# board-row gate (cmd_gate after/<row>) knows none, and the item it promotes is held by this check.
+# Unresolved on either side counts as the same: the old behaviour.
+# Glue: hold_for runs it (`glue same-checkout`) for a stack it found; a validate item skips it, as
+# fleet-dispatch's stack_base cuts its worktree in the PR's repo instead (ar-2940).
 stack_same_checkout() {
   local repo proj pdir odir
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
@@ -93,126 +46,63 @@ stack_same_checkout() {
   [ -z "$pdir" ] || [ -z "$odir" ] || [ "$pdir" = "$odir" ]
 }
 
-# stack_dependent [<item file>] -- the item waiting may stack on its after: item's open PR (hold_for,
-# cmd_gate): a plan phase, which builds on its dependency's code (ar-3852), or a `validate` item, which
-# reviews its author's open PR before it lands (fleet-dispatch validate, ar-1689). An item file: its
-# `plan:` line, its `validate` tag, else its brief (plan_phase_task: a phase promoted from its row). No
-# file: the add under way (AQ_ADD_STACKS, which add_admit sets). Any other after: means "once it lands"
-# and holds until that item closed ok. Why: 2026-11-21 a hand `add --after ucp-2567`, running with open
-# PR #3076, started its dependent at once on #3076's head, three hours before #3076 merged (ar-4537).
-# A phase of type check (its `type:`) measures what is live, so it waits for the landing too: 2026-12-07
-# mighty-dawn P7 (ar-7757) started on #4799's head and had nothing live to measure (ar-8044).
-stack_dependent() {
-  if [ -n "${1-}" ]; then
-    { [ "$(fm_get "$1" type)" != check ] && plan_phase_item "$1"; } || [[ " $(fm_get "$1" tags) " == *" validate "* ]]
-  else [ -n "${AQ_ADD_STACKS-}" ]; fi
-}
-
 # add_stacks <text> <tags> <type> -- prints 1 when the add under way may stack on its after: item's open PR
-# (stack_dependent's no-file case): a validate item, or a --plan phase (AQ_ITEM_PLAN) or phase brief whose
-# row type is no check.
+# (hold_for's stack check for an add, AQ_ADD_STACKS): a validate item, or a --plan phase (AQ_ITEM_PLAN) or
+# phase brief whose row type is no check.
 add_stacks() {
   if [[ " $2 " == *" validate "* ]] || { [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; }; then echo 1; fi
 }
 
-# review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
-# (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
-# It sets rather than prints: hold_for asks it of every item a listing holds, and a fork each cost 1-2 ms (ar-7868).
-# hold_for stacks it there, not on the author's own PRs (stack_pr), which miss it once the author closed on
-# another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750
-# after ar-7557 closed on home-config#2045, was cut in dotfiles, its project's repo (ar-7583).
-review_stack() {
-  local ref MEMO_V AST
-  local -a a
-  read -ra a <<<"$3"
-  [ -n "$1" ] && [[ " $2 " == *" validate "* ]] && [ "${#a[@]}" -eq 1 ] || return 0
-  ref="$(fm_get "$1" review_pr)"
-  [ -n "$ref" ] || return 0
-  after_status "${a[0]}"
-  case "$AST" in ok | "") ;; *) return 0 ;; esac
-  memo "pr:$ref" pr_state "$ref"
-  [ "$MEMO_V" != OPEN ] || HOLD_STACK="${a[0]}=$ref"
+# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
+# hold-pending, stack-pr) with the world it reads: the programs and settings the entry names (AQ_HOLD,
+# AQ_PRESENCE, AQ_SCHEDULES, the PR cache, the desk's start window, the priority words, AGENT_QUEUE_NOW)
+# and the add under way (AQ_ADD_STACKS, AQ_ADD_PROJECT). Its glue is this entry (cmd_glue). Fd 8 is
+# closed: a probe it runs must not keep the queue lock held.
+hold_store() {
+  local op="$1"; shift
+  aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
+    --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" \
+    ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} ${AQ_ADD_STACKS:+--add-stacks} 8>&- || store_rc $?
 }
 
-# hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to hold_reason's answer for these
-# header values, HOLD_DEAD to 1 when that hold can never release (cmd_gate reads it), and
-# HOLD_STACK to "<slug>=<PR>" for each after: slug that is live with an open PR, when the item waiting
-# is a plan phase or validate item (stacked: no hold, stack_dependent). <file> is that item, which also names the human's
-# work in a dead hold; <item file> names it for the stack check alone.
+# hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to why the item with these header values
+# cannot start yet (empty: it can), HOLD_DEAD to 1 when that hold can never release (cmd_gate reads it),
+# and HOLD_STACK to "<slug>=<PR>" for an after: slug that is live with an open PR, when the item waiting is
+# a plan phase that is no check or a validate item (stacked: no hold). <file> is that item, which also
+# names the human's work in a dead hold; <item file> names it for the stack check alone. The rules, each
+# with its why, are src/queue/hold.rs (Eval::hold); a listing asks every queued item's in one call (holds_load).
 # gate: aq-hold-for
 hold_for() {
-  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" hold_why
-  local -a afters
-  HOLD="" HOLD_DEAD="" HOLD_STACK=""; review_stack "$dep" "$tags" "$after"
-  # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
-  # since it never releases. A validate item stacked on the PR it reviews (review_stack) waits on none.
-  read -ra afters <<<"$after"; [ -z "$HOLD_STACK" ] || afters=()
-  for s in "${afters[@]}"; do
-    after_status "$s"
-    case "$AST" in
-      ok) ;;
-      "") stack_pr "$s"
-        [ -z "$STK" ] || stack_dependent "$dep" || STK=""
-        [ -z "$STK" ] || [[ " $tags " == *" validate "* ]] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
-        if [ -n "$STK" ]; then HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$STK"; else live="$live${live:+ }$s"; fi ;;
-      # Any other close releases only if that slug is queued again and closes ok: say so, so the
-      # list and the hub show a dead hold apart from a live one.
-      *) HOLD_DEAD=1 HOLD="after $s closed $AST, dead: it never releases (queue $s again, or set after= without it); who closed it and why: agent-queue show $s"
-        # The human's own work is theirs to drop: say so before a cleanup loop tries (cancel_guard).
-        [ -z "${3-}" ] || ! human_work "$(fm_get "$3" from)" "$tags" || HOLD+="; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
-        return ;;
-    esac
-  done
-  # One worktree has one base: two or more open PRs to stack on is a wait, not a start.
-  case "$HOLD_STACK" in
-    *" "*) for s in $HOLD_STACK; do live="$live${live:+ }${s%%=*}"; done; HOLD_STACK="" ;;
+  local out
+  out="$(printf '%s\x1f%s\x1f%s\x1f%s\n' "$1" "$2" "${3-}" "${4-}" | hold_store hold-for)" || return
+  IFS=$'\x1f' read -r -d $'\x1e' HOLD HOLD_DEAD HOLD_STACK <<<"$out"
+}
+
+# holds_load <key>... -- one hold-for record a key on stdin (<after>\x1f<tags>\x1f<file>\x1f<item file>), and
+# sets HB_WHY[<key>], HB_DEAD[<key>] and HB_STACK[<key>] (hold_for's HOLD, HOLD_DEAD and HOLD_STACK) from
+# one hold-for call, which the caller declares. A listing or a gate --all asks every hold in one evaluation, so
+# a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
+holds_load() {
+  local out why dead stk i=1
+  out="$(hold_store hold-for)" || return
+  while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do
+    HB_WHY[${!i}]="$why" HB_DEAD[${!i}]="$dead" HB_STACK[${!i}]="$stk"
+    i=$((i + 1))
+  done <<<"$out"
+}
+
+# cmd_glue <probe> <arg>... -- the shared bash the hold evaluator runs as a program, until the forge client
+# is ported (plan P43): `pr-state <ref>` (so_pr_view: a Forgejo-canonical repo from Forgejo's API, else gh;
+# empty when it cannot say), `same-checkout <ref> <project>` (stack_same_checkout's exit) and `rbw-listing`.
+cmd_glue() {
+  # gate: none
+  case "${1-}" in
+    pr-state) [ $# -eq 2 ] && so_pr_view "$2" "$(so_pr_dir "$2")" state .state ;;
+    same-checkout) [ $# -eq 3 ] && stack_same_checkout "$2" "$3" ;;
+    rbw-listing) [ $# -eq 1 ] && rbw_listing ;;
+    *) die "usage: agent-queue glue pr-state <ref> | same-checkout <ref> <project> | rbw-listing" ;;
   esac
-  [ -z "$live" ] || { HOLD="after $live"; return; }
-  [ -n "$tags" ] || return 0
-  # AGENT_QUEUE_NOW is HH:MM (today) or YYYY-MM-DDTHH:MM, local time. printf's clock, not date: a
-  # listing asks this for every tagged queued item.
-  stamp="${AGENT_QUEUE_NOW-}"
-  [ -n "$stamp" ] || printf -v stamp '%(%Y-%m-%dT%H:%M)T' -1
-  [[ "$stamp" == *T* ]] || { printf -v now '%(%Y-%m-%d)T' -1; stamp="${now}T$stamp"; }
-  now="${stamp#*T}"
-  # A nightly: hold judges the night of the item's at: date (nightly_pending), else the newest night.
-  nday=""
-  for tag in $tags; do [[ "$tag" =~ ^at:([0-9]{4}-[0-9]{2}-[0-9]{2})T ]] && nday="${BASH_REMATCH[1]}"; done
-  for tag in $tags; do
-    case "$tag" in
-      at:[0-9][0-9]:[0-9][0-9]) [ "${now/:/}" -ge "${tag//[!0-9]/}" ] || { HOLD="$tag"; return; } ;;
-      at:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]) [[ ! "$stamp" < "${tag#at:}" ]] || { HOLD="$tag"; return; } ;;
-      pr:?*/?*#[0-9]*)
-        memo "$tag" pr_state "${tag#pr:}"
-        case "$MEMO_V" in
-          MERGED) ;;
-          # Closed unmerged, it can never release: say so, so the list and the hub show a dead hold.
-          CLOSED) HOLD_DEAD=1 HOLD="$tag closed unmerged, never releases: cancel the item or set its tags without it"; return ;;
-          *) HOLD="$tag not merged"; return ;;
-        esac ;;
-      nightly:?*)
-        memo "nightly:${tag#nightly:}@$nday" nightly_pending "${tag#nightly:}" "$stamp" "$nday"
-        [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; } ;;
-      ask:?*)
-        memo "$tag" ask_pending "${tag#ask:}"
-        [ -z "$MEMO_V" ] || { ! ask_dead "$MEMO_V" || HOLD_DEAD=1; HOLD="$tag ($MEMO_V)${HOLD_DEAD:+, dead: that ask is closed and never releases it; settle-after --all sends it back to its row}"; return; } ;;
-      hold:?*)
-        # An item that passes on a grant takes no desk turn either: the hold stands for the rest.
-        hold_tag "$tag" "${3:-${4-}}" || continue
-        [ -z "$hold_why" ] || { HOLD="$tag ($hold_why)"; return; }
-        [ -n "${DESK_SCAN-}" ] || desk_wait "${tag#hold:}" "$tags" "${3-}"
-        [ -z "$HOLD" ] || return 0 ;;
-      # The board form of a gate (at/..., rbw/...) is read by nothing on an item: it holds with the wrong shape of rbw:
-      # (ar-6837: ci-truth-p4 carried at/2026-11-30/0900 and started five times before its time).
-      at/* | rbw/* | ask/* | pr/* | hold/* | nightly/* | after/* | rbw:*)
-        # A tag edited past check_tags into the wrong shape holds rather than starting before its key.
-        [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || { HOLD_DEAD=1 HOLD="$tag (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"; return; }
-        # One rbw list a listing or gate call, however many rbw: tags it reads.
-        memo rbw rbw_listing
-        MEMO_V="$(rbw_pending "${tag#rbw:}" "$MEMO_V")"
-        [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; } ;;
-    esac
-  done
 }
 
 # gate_queue_tag <board tag> -> sets GQ to the queue tags that gate means (space-separated); returns 1
@@ -239,7 +129,7 @@ gate_board_tag() {
   store_rc "$rc"
 }
 
-# stack_row <row id> -> sets STK to the open PR of the live item working that row (stack_pr) and
+# stack_row <row id> -> sets STK to the open PR of the live item working that row (src/queue/hold.rs stack_pr) and
 # STK_SLUG to its slug; both empty when no live item of that row has one. The caller (cmd_gate)
 # declares ROW_LIVE and ROW_LIVE_READ; the live items' rows are read once into it (row_live_load).
 stack_row() {
@@ -248,7 +138,7 @@ stack_row() {
   row_live_load
   for s in ${ROW_LIVE[$1]-}; do
     STK_SLUG="$s"
-    stack_pr "$STK_SLUG"
+    STK="$(hold_store stack-pr "$STK_SLUG")"
     [ -z "$STK" ] || return 0
   done
   STK_SLUG=""
@@ -322,7 +212,7 @@ rows_state_read() {
 }
 
 # gate_nophase <board json> -> each after/ tag an open row carries whose brief is no plan phase's, or whose
-# type is check (it measures what is live, stack_dependent, ar-8044), one a line: cmd_gate never clears it as stacked.
+# type is check (it measures what is live, ar-8044), one a line: cmd_gate never clears it as stacked.
 gate_nophase() {
   local t brief rtype
   while IFS=$'\x1f' read -r t rtype brief; do
@@ -345,7 +235,7 @@ gate_nophase() {
 # open row carrying it that the hold grants (gate_grants). Exit 0 when every gate is clear, else 3.
 cmd_gate() {
   local usage="usage: agent-queue gate [--json] (--all | <tag>...)"
-  local json="" all="" board="" unread="" t q st why id r via hop rc=0 GQ HOLD HOLD_DEAD stack STK STK_SLUG
+  local json="" all="" board="" unread="" t q st why id r via hop rc=0 GQ stack STK STK_SLUG
   local -a tags=() ids=() held=()
   local -A RS=() NOPHASE=() ROW_LIVE=()
   local ROW_LIVE_READ=''
@@ -363,8 +253,18 @@ cmd_gate() {
     mapfile -t -O "${#tags[@]}" tags < <(jq -r "$ROW_TAGS_JQ"'[.rows[]? | select(.state == "open" or .state == "doing") | row_tags[]] | unique | .[]' <<<"$board")
     while IFS= read -r t; do NOPHASE[$t]=1; done < <(gate_nophase "$board")
   fi
-  local -A LIST_MEMO=()
-  local LIST_MEMO_ON=1
+  # Every tag hold_for answers, in one hold-for call (holds_load): one evaluation reads presence, the
+  # rbw listing and each PR's state once for every tag. A tag check_tags refuses (a bad time, an ask
+  # that can never release) is dead, as a board gate (AQ_BOARD_GATE), and never asked.
+  local -A GQS=() BAD=() HB_WHY=() HB_DEAD=() HB_STACK=()
+  local -a hkeys=()
+  for t in "${tags[@]}"; do
+    t="${t#\#}"
+    [[ "$t" != after/?* ]] && [ -z "${GQS[$t]+x}" ] && [ -z "${BAD[$t]+x}" ] && gate_queue_tag "$t" || continue
+    if why="$( (AQ_BOARD_GATE=1 check_tags "$GQ") 2>&1 >/dev/null)"; then GQS[$t]="$GQ" hkeys+=("$t")
+    else BAD[$t]="${why#agent-queue: }" GQS[$t]="$GQ"; fi
+  done
+  [ "${#hkeys[@]}" -eq 0 ] || holds_load "${hkeys[@]}" < <(for t in "${hkeys[@]}"; do printf '\x1f%s\x1f\x1f\n' "${GQS[$t]}"; done)
   # Every after/ id in one `notes board --json --id` read: it finds a row wherever it sits (open in any
   # version, closed, dropped or dup-closed, either lane, rolled into a version note), which the open
   # board and its done feed do not (2026-11-23: a human row aimed at a later version and two dropped
@@ -388,28 +288,25 @@ cmd_gate() {
           # The row's item is live with an open PR: stacked, which clears the gate for a plan phase (it
           # builds on that PR; agent-land merges it once the item closed ok). `stack` names the item for
           # promote. With --all, only when every open row carrying the tag is a phase; one tag asked
-          # alone, when the add asking stacks (stack_dependent). Any other row waits for the close (ar-4537).
+          # alone, when the add asking stacks (AQ_ADD_STACKS). Any other row waits for the close (ar-4537).
           stack_row "$id"
           if [ -n "$STK" ]; then
-            if { [ -n "$all" ] && [ -z "${NOPHASE[$t]-}" ]; } || { [ -z "$all" ] && stack_dependent; }; then
+            if { [ -n "$all" ] && [ -z "${NOPHASE[$t]-}" ]; } || { [ -z "$all" ] && [ -n "${AQ_ADD_STACKS-}" ]; }; then
               st=clear why="stacked on $STK" stack="$STK_SLUG"
             else why="after ${t#after/}$via (open; its item's open PR $STK is a base only for a plan phase that builds, not a check)"; fi
           fi ;;
         *) if [ -z "$unread" ]; then st=dead why="after ${t#after/}$via: no board row has that id$(after_fix "$id")"
            else st=pending why="after ${t#after/} (notes board --json failed)"; fi ;;
       esac
-    elif gate_queue_tag "$t"; then
-      q="$GQ"
-      # A tag check_tags refuses (a bad time, an ask that can never release) is dead, as a board gate (AQ_BOARD_GATE); the rest hold_for answers.
-      if why="$( (AQ_BOARD_GATE=1 check_tags "$q") 2>&1 >/dev/null)"; then
-        hold_for "" "$q"
-        why="${HOLD/:/ }"
-        if [ -z "$HOLD" ]; then st=clear
-        elif [ -n "$HOLD_DEAD" ]; then st=dead
+    elif [ -n "${GQS[$t]+x}" ]; then
+      q="${GQS[$t]}"
+      if [ -n "${BAD[$t]+x}" ]; then why="${BAD[$t]}" st=dead
+      else
+        why="${HB_WHY[$t]/:/ }"
+        if [ -z "${HB_WHY[$t]}" ]; then st=clear
+        elif [ -n "${HB_DEAD[$t]}" ]; then st=dead
         else st=pending
         fi
-      else
-        why="${why#agent-queue: }" st=dead
       fi
     else
       outbox_gate "$t" || { [ -z "$all" ] || continue; st=none; }
@@ -478,26 +375,26 @@ gate_line() {
 }
 
 # gate_grants <board json> <hold tag>... -- for each held #hold/<res> tag, a clear line naming the row
-# for every open row carrying it that the hold grants by its row, epic or plan (grant_names): one
+# for every open row carrying it that the hold grants by its row, epic or plan (src/queue/hold.rs grant_names): one
 # agent-hold check --for a tag with every such row's names, its answer mapped back to the rows. The
 # tag's own line stays pending, so every other row carrying it still waits; fleet-dispatch reads the
 # row's line first (gate_wait). Why: a narrowing the human made was reason text no gate read, and the
 # rows of a plan they approved sat behind #hold/critical (2026-11-24, ar-5235).
 gate_grants() {
-  local board="$1" t id rt text names all hit q n GQ
+  local board="$1" t id names all hit q n GQ
   shift
   # The names are split into one --for word each, never globbed (a plan path is free text).
   local -; set -f
   local -A NAMES=()
   for t in "$@"; do
     NAMES=() all=""
-    while IFS=$'\x1f' read -r id rt text; do
+    while IFS=$'\x1f' read -r id names; do
       [ -n "$id" ] || continue
-      names="$(grant_names "$id" "$text $rt")"
       NAMES[$id]="$names" all+=" $names"
     done < <(jq -r --arg t "$t" "$ROW_TAGS_JQ"'.rows[]? | select((.state == "open" or .state == "doing") and .id != null)
       | select(row_tags | index($t)) | [row_tags[] | select(startswith("of/")) | "#" + .] as $of
-      | "\(.id)\u001f\($of | join(" "))\u001f\([.text // "", (.details // [])[]] | join(" ") | gsub("[\n\u001f]"; " "))"' <<<"$board")
+      | "\(.id)\u001f\([.text // "", (.details // [])[]] | join(" ") | gsub("[\n\u001f]"; " ")) \($of | join(" "))"' <<<"$board" \
+      | { aq_store grant-names 8>&- || store_rc $?; })
     [ -n "$all" ] || continue
     # shellcheck disable=SC2086 # a word list: one --for name each
     hit="$("$AQ_HOLD" check "${t#hold/}" --no-caller --for $all 2>&1 >/dev/null | sed -n 's/^granted: [^ ]* for //p')"
@@ -514,125 +411,15 @@ gate_grants() {
   done
 }
 
-# desk_class <tags> -> the item's desk:<class>, other when it names none.
-desk_class() {
-  local t
-  for t in $1; do case "$t" in desk:?*) printf '%s' "${t#desk:}"; return ;; esac; done
-  printf other
-}
-
-# human_away -- the human is away (fleet-presence); unread or a missing presence reads as here.
-# Asked once per listing, so every item in it reads the same answer.
-presence_word() { local p; p="$("$AQ_PRESENCE" 2>/dev/null)"; printf '%s' "${p%% *}"; }
-
-human_away() { memo presence presence_word; [ "$MEMO_V" = away ]; }
-
-# desk_starting <resource> -> the slug of an item started on that resource less than
-# AQ_DESK_START_MIN ago, whose session may not have claimed it yet.
-desk_starting() {
-  local f st now
-  now="$(date +%s)"
-  while IFS= read -r f; do
-    [ "$(fm_get "$f" desk_start)" = "$1" ] || continue
-    st="$(date -d "$(fm_get "$f" started)" +%s 2>/dev/null)" || continue
-    [ $((now - st)) -lt $((AQ_DESK_START_MIN * 60)) ] && { fm_get "$f" slug; return; }
-  done < <(items_in "$AQ_DIR/running")
-}
-
-# desk_head <resource> -> "<file>\t<slug>\t<class>" of the queued item that takes the resource next:
-# the best class (agent-hold classes), then priority, then the oldest. Only an item that could start
-# counts: one still held by another tag (at:, after) would keep the desktop from the rest, and a
-# desk:auth item counts only while the human is here.
-desk_head() {
-  local res="$1" f slug after tags pri cls rank p ranks away="" HOLD DESK_SCAN=1
-  ranks="$("$AQ_HOLD" classes 2>/dev/null)"
-  human_away && away=1
-  # One awk reads every queued header (header_rows), not an fm_get per field per item: on 506
-  # queued items that was 1,012 forks, 1.6 s of a 2.7 s listing (ar-2359).
-  while IFS=$'\x1f' read -r f _ slug _ _ after tags _ _ _ _ pri; do
-    [[ " $tags " == *" hold:$res "* ]] || continue
-    cls="$(desk_class "$tags")"
-    [ "$cls" = auth ] && [ -n "$away" ] && continue
-    HOLD=""; hold_for "$after" "$tags" "" "$f"
-    [ -z "$HOLD" ] || continue
-    rank="$(awk -F'\t' -v c="$cls" '$1 == c { print $2 }' <<<"$ranks")"
-    p=$(prio_rank "$pri") || p=1
-    printf '%s\t%s\t%s\t%s\t%s\n' "${rank:-9}" "$p" "$f" "$slug" "$cls"
-  done < <([ ! -d "$AQ_DIR/queued" ] || find "$AQ_DIR/queued" -maxdepth 1 -name '*.md' ! -name '.*' -printf '%T@\t%p\n' | header_rows) |
-    sort -t$'\t' -k1,1n -k2,2n -k3,3 | awk -F'\t' -v OFS='\t' 'NR == 1 { print $3, $4, $5 }'
-}
-
-# desk_wait <resource> <tags> <file> -> sets HOLD while that free resource goes to another waiter
-# first: one start per release, the best-ranked, where every waiter used to start and race for the
-# claim. A desk:auth item waits while the human is away, since nobody can answer its prompt.
-desk_wait() {
-  local head
-  [ -n "$3" ] || return 0
-  if [ "$(desk_class "$2")" = auth ] && human_away; then
-    HOLD="hold:$1 (desk:auth waits for the human, away)"; return
-  fi
-  memo "desk-start:$1" desk_starting "$1"
-  [ -z "$MEMO_V" ] || { HOLD="hold:$1 (behind $MEMO_V, starting)"; return; }
-  memo "desk:$1" desk_head "$1"; head="$MEMO_V"
-  [ -n "$head" ] && [ "${head%%$'\t'*}" != "$3" ] || return 0
-  head="${head#*$'\t'}"
-  HOLD="hold:$1 (behind ${head%%$'\t'*}, ${head#*$'\t'})"
-}
-
 # hold_resource <name> -- an agent-hold resource name: one path segment of letters, digits, . _ -.
 hold_resource() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$1" != . ] && [ "$1" != .. ]; }
 
-# hold_pending <resource> [<names>] -> who holds that agent-hold resource and why, or nothing once it is
-# free or grants one of <names> (grant_names: the work's row, epic and plan ids).
-# Asked as no session (check --no-caller): the session the item will start does not exist yet,
-# so the asker's own claim or grant is not one it would have. A resource a session needs (the
-# mac-mini desktop, claimed by another) is waited on here instead of by a session polling or
-# guessing an at: time: on 2026-11-06 a store-forms item needed mac-desktop while a session with
-# no queue item held it, so there was nothing to put it after:. A failing agent-hold holds.
-hold_pending() {
-  local out rc
-  # shellcheck disable=SC2086 # <names> is a word list: one --for name each
-  out="$("$AQ_HOLD" check "$1" --no-caller ${2:+--for $2} 2>/dev/null)"; rc=$?
-  [ "$rc" -ne 0 ] || return 0
-  [ "$rc" -eq 1 ] && [ -n "$out" ] || { echo "agent-hold check failed, exit $rc"; return; }
-  printf '%s\n' "${out#held: "$1" }"
-}
+# hold_pending <resource> -> who holds that agent-hold resource and why, or nothing once it is free,
+# asked as no session (src/queue/hold.rs hold_pending).
+hold_pending() { hold_store hold-pending "$1"; }
 
-# hold_tag <hold:resource tag> [<item file>] -> sets the caller's hold_why to why agent-hold holds that
-# resource, empty when it is free; returns 1 when it holds but the item passes on a grant to its row,
-# epic or plan (item_grant_names). A hold that grants no name passes none, so its items read no names
-# and ask no check of their own: under a hold on 20 queued items those two forks each cost a listing a
-# second (ar-7706). memo sets the caller's MEMO_V, as in hold_for.
-hold_tag() {
-  local gnames
-  memo "$1" hold_pending "${1#hold:}"
-  hold_why="$MEMO_V"
-  [ -n "$hold_why" ] && [ -n "${2-}" ] || return 0
-  memo "grants:${1#hold:}" hold_grants "${1#hold:}"
-  [ -n "$MEMO_V" ] || return 0
-  gnames="$(item_grant_names "$2")"
-  memo "$1@$gnames" hold_pending "${1#hold:}" "$gnames"
-  hold_why="$MEMO_V"
-  [ -n "$hold_why" ]
-}
-
-# hold_grants <resource> -> the names that agent-hold resource's hold grants (agent-hold grants), or `?`
-# when agent-hold cannot say, so hold_for asks the item's own check as it would for a grant.
-hold_grants() { "$AQ_HOLD" grants "$1" 2>/dev/null || echo "?"; }
-
-# rbw_pending <folder>/<name> <rbw_listing output> -> why that Bitwarden entry still holds an item, or
-# nothing once rbw lists it (folder up to the first /). rbw_listing reads the list: read-only, so it never prompts and never reads a secret: only
-# `rbw unlocked` and `rbw list --fields folder,name`, never get, unlock or sync (Auth-State Safety);
-# rbw-agent's own sync brings a new entry in. Locked, missing or slow rbw (AQ_RBW_TIMEOUT_S, so a hung
-# rbw-agent cannot stall a listing or a dispatch pass), a tools lease holder that does not answer, or no
-# known holder holds, and the list says so. The item that deploys a key
-# is filed with the ask to add it: keys added to rbw for trader on 2026-11-12 sat undeployed until asked.
-rbw_pending() {
-  case "$2" in listed | listed$'\n'*) ;; *) echo "$2"; return ;; esac
-  grep -qxF -- "${1%%/*}"$'\t'"${1#*/}" <<<"${2#listed}" || echo "not in rbw yet"
-}
-
-# rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (rbw_pending). It reads
+# rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (src/queue/hold.rs rbw_pending). Read-only: only
+# `rbw unlocked` and `rbw list --fields folder,name`, never get, unlock or sync (Auth-State Safety). Glue: hold_for runs it. It reads
 # where the vault is, the tools lease holder (fleet_tools_host): here when this machine holds that lease,
 # else over the one ssh path to it (fleet_host_run), one call for both reads. The fleet lease holder that
 # runs dispatch may have no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
@@ -686,35 +473,9 @@ dead_ask_tag() {
 # ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
 ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
 
-# nightly_pending <repo> <local stamp> [<day>] -> what that repo's night set (config/ci/nightly.json night
-# and wide, never a cron) still waits for: the full runs created on <day> (the item's at: date), else each
-# member's newest; nothing when they finished (a night with no run releases once its day is over: the
-# nightly watch's red). A missing or stale state file, no night set, or schedules-sync failing, holds.
-# The day is the at: date so a finished night stays released after midnight.
-nightly_pending() {
-  local out
-  out="$(SCHEDULES_NOW="$(date -d "${2/T/ }" +%s)" "$AQ_SCHEDULES" pending "$1" ${3:+--day "$3"} 2>/dev/null)" && return 0
-  printf '%s\n' "${out:-schedules state unreadable}"
-}
-
-# pr_state <owner/repo#N> -> the PR's state (MERGED, OPEN, CLOSED) from its forge (so_pr_view: a
-# Forgejo-canonical repo, home-config, from Forgejo's API, else gh), or nothing when it cannot say,
-# which holds the item. MERGED never changes, so it is cached for good; any other answer, a failed
-# read included, for AQ_PR_TTL seconds, so a list or a dispatch pass costs one call per PR. Why: a
-# Forgejo PR read through gh failed on every pass, uncached: 5,241 REST calls on 2026-11-14.
-pr_state() {
-  local ref="$1" f state
-  f="$AQ_PR_CACHE/$(printf '%s' "$ref" | tr '/#' '__')"
-  if [ -f "$f" ]; then
-    state="$(cat "$f")"
-    if [ "$state" = MERGED ] || [ $(( $(date +%s) - $(stat -c %Y "$f") )) -lt "$AQ_PR_TTL" ]; then
-      echo "$state"; return
-    fi
-  fi
-  state="$(so_pr_view "$ref" "$(so_pr_dir "$ref")" state .state)" || state=""
-  mkdir -p "$AQ_PR_CACHE" && printf '%s\n' "$state" > "$f"
-  echo "$state"
-}
+# pr_state <owner/repo#N> -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
+# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds).
+pr_state() { hold_store pr-state "$1"; }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
 # (`ptask tag --add`), as unstart_row writes it. Fails when notes does, with the command in GATE_HINT.

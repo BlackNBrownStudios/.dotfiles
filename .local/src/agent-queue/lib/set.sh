@@ -416,14 +416,14 @@ credit_of() {
     | (if length > 1 and .[0].n == .[1].n then "" else .[0].key end) + "\t" + (map(.key) | sort | join(" "))'
 }
 
-# grant-names <slug> -> item_grant_names of that item, space-separated: what agent-land asks
+# grant-names <slug> -> the names an agent-hold grant can give that item (src/queue/hold.rs item_grant_names), space-separated: what agent-land asks
 # agent-hold covers --for, so a hold's grant reads the same names for a PR as for its item's start.
 cmd_grant_names() {
   # gate: none
   [ $# -eq 1 ] || die "usage: agent-queue grant-names <slug>"
   local f; f="$(find_item "$1")"
   [ -n "$f" ] || die "no item $1"
-  item_grant_names "$f"; echo
+  aq_store grant-names "$f" || store_rc $?
 }
 
 cmd_credit_of() {

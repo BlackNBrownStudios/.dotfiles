@@ -225,12 +225,11 @@ slugify() {
 }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
-# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
-# and each project's weight once. Without one it just runs the command, so a check after a
-# move never reads a stale answer. Sets a variable, not stdout, so the cache survives the call.
-# 8>&-: a check runs gh, rbw, agent-ask or agent-hold under the queue lock, and a daemon one of them
-# starts (rbw-agent) would inherit the lock's fd and hold the lock for its whole life, so every
-# writer timed out (2026-11-16, the first rbw call after a boot).
+# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's
+# weight once (weight_of; the holds have their own, src/queue/hold.rs). Without one it just runs the
+# command. Sets a variable, not stdout, so the cache survives the call. 8>&-: a command run under the
+# queue lock must not hold the lock's fd, or a daemon it starts holds the lock for its whole life
+# (2026-11-16, rbw-agent after a boot).
 memo() {
   local k="$1"; shift
   if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi

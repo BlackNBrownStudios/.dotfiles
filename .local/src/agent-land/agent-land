@@ -688,7 +688,7 @@ case "$done_as" in
   [ "$partial" -eq 0 ] || marker=yes
   closing=()
   [ "$partial" -eq 1 ] || closing=("closing_pr=$pr_ref")
-  # A full landing ends the item's open PR; a partial one leaves the item's other PRs open (stack_pr reads it).
+  # A full landing ends the item's open PR; a partial one leaves the item's other PRs open (agent-queue's stack_pr, src/queue/hold.rs, reads it).
   clear_open=open_pr=; [ -z "$marker" ] || clear_open=
   landed_by
   out=$(aq_retry set "$item" "pr=${refs[*]}" "merged=${oids[*]}" "partial=$marker" $clear_open "${closing[@]}" "${lb[@]}" 2>&1) || fail item "$(lastline "$out")"
