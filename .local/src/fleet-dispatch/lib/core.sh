@@ -176,7 +176,7 @@ skip_event() {
   dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
 }
 
-# item_skip <item json> <gate id> -- the queued item waits on <gate id>: a skipped event when that is not the gate its
+# item_skip <item json> <gate id> [text] -- the queued item waits on <gate id>: a skipped event when that is not the gate its
 # last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
 # The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
 item_skip() {
@@ -184,14 +184,16 @@ item_skip() {
   local slug; slug=$(jq -r '.slug // ""' <<<"$1")
   [ -n "$slug" ] || return 0
   [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
-  skip_event "$(jq -r '.project // ""' <<<"$1")" "$(item_headline "$1")" --item "$slug" "$2" || return 0
+  skip_event "$(jq -r '.project // ""' <<<"$1")" "${3:-$(item_headline "$1")}" --item "$slug" "$2" || return 0
   item_skips_put "$slug" "$2"
 }
-# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
-full_skip() {
-  local q=${1:-${NEXT_QUEUED-$(next_items --points)}}
-  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$([ "$2" -gt 0 ] && echo units || echo pace)"
+# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
+head_skip() {
+  local q=${2:-${NEXT_QUEUED-$(next_items --points)}}
+  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
 }
+# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
+full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
