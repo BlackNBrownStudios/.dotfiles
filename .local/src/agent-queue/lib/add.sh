@@ -271,6 +271,7 @@ file_story() {
 #   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
+#         or a task line opening with add_plan's brief ("Phase 4 of the plan <plan>", a phase promoted from its row)
 # The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
 # The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
 # open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
@@ -589,6 +590,7 @@ add_parse_args() {
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
+      --phase) picked+=" ${2:?}"; shift 2 ;;
       --dry-run|--check) dry=1; [ "$1" = --dry-run ] || check=1; shift ;;
       --repeat) repeat=1; shift ;;
       --) shift; task+=("$@"); break ;;
@@ -603,6 +605,11 @@ add_plan_cmd() {
   plan_flags_ok "${#task[@]}" "$want" "$row" "$pr" "$mode" "$running"
   [ -z "$job_run" ] || die "--plan items are queued oneshot items: no --run"
   plan_check_markers "$planf" "$check"
+  # --phase P<n>[,P<m>]: the phases a session split off its own, queued alone (add_plan_scan picks them).
+  local p
+  picked="$(tr ',' ' ' <<<"$picked" | sed -E 's/(^| )[Pp]([0-9])/\1\2/g')"
+  for p in $picked; do [[ "$p" =~ ^[0-9]+$ ]] || die "--phase is a phase number, P<N> or <N>, not $p"; done
+  picked="$(printf '%s\n' $picked | paste -sd' ')"
   # --from board:<project>:<id> is dispatch's promote of a plan row filed before ar-5605 (its brief is
   # plan_row_task's): that row goes on the plan's `rows:` line (add_plan), which agent-land closes with
   # the last phase, so no phase item names it.
@@ -616,12 +623,14 @@ add_plan_cmd() {
     echo "agent-queue: its row $plan_row is left where it is: dispatch promotes it" >&2; exit "$AQ_EX_HELD"
   fi
   plan_add_waiting || return
-  [ -n "$dry" ] || own_plan_pointer "$(realpath "$planf")"
+  # A --phase add is a session splitting its own phase, which it still works: its plan stays its own.
+  [ -n "$dry$picked" ] || own_plan_pointer "$(realpath "$planf")"
 }
 
 # add_check_args: cmd_add's task text and every option checked, before anything is looked up or written.
 add_check_args() {
   [ -z "$dry" ] || die "--dry-run and --check go with --plan"
+  [ -z "$picked" ] || die "--phase goes with --plan"
   if [ "${#task[@]}" -gt 0 ]; then text="${task[*]}"; elif [ -z "$job_run" ] && [ ! -t 0 ]; then text="$(cat)"; fi
   # A row's `item: <slug>` detail (file_story) is for triage, naming the item that filed it: only a promote's brief (--from board:) drops it.
   case "$from" in board:*) text="$(sed -E '/^item: [a-z0-9][a-z0-9.-]*$/d' <<<"${text:-}")" ;; esac
@@ -900,7 +909,7 @@ overlap_settle() {
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
+  local running="" session="" task=() tag planf="" picked="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' shape_sig=''
