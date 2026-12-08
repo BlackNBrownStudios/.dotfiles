@@ -10,6 +10,7 @@ import re
 import shlex
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
@@ -100,6 +101,9 @@ LOCATE_WINDOW = 8
 
 
 LOCATE_CONTEXT = 40  # the widest -C a pair is held to: one call printing 81 lines
+
+
+LOCATE_TEXT = 20000  # chars of a call's result kept to find its hits in
 
 
 LOCATE_HEADS = {"grep", "rg", "ugrep", "ag"}
@@ -299,6 +303,39 @@ def located_by(p, lo, hi, recent, seg, i, since):
     return False
 
 
+def _recent_entry(r, i, name, inp, text):
+    """What the read-discipline window keeps of one call: (seg, response index, the paths a numbered
+    grep named or None, its result's head), the shape located_by reads."""
+    return r["seg"], i, locate_paths(name, inp), text[:LOCATE_TEXT]
+
+
+LOCATE_TAIL = 4 << 20  # transcript bytes locate_pair reads: LOCATE_WINDOW calls back, large results included
+
+
+def locate_pair(transcript, tool_use_id, name, inp, cwd):
+    """For locate-read-nudge.py while call tool_use_id runs: the path it reads that an earlier grep
+    located, by the rule `locate_then_read` counts (located_by over the same LOCATE_WINDOW calls and
+    writes), or None. Reads only the transcript's last LOCATE_TAIL bytes, so a pair older than that is missed."""
+    spans = [s for s in read_spans(name, inp, cwd) if s[2] is not None]
+    if not spans or not tool_use_id:
+        return None
+    with open(transcript, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - LOCATE_TAIL))
+        lines = f.read().decode(errors="replace").split("\n")[1 if size > LOCATE_TAIL else 0:]  # \n only, as a file reads
+    resps, results = _scan_transcript(Path(transcript), set(), lines)[:2]
+    recent, written = deque(maxlen=LOCATE_WINDOW), {}
+    for i, r in enumerate(resps):
+        for tid, n, x in r["calls"]:
+            if tid == tool_use_id:
+                return next((p for p, lo, hi in spans
+                             if located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))), None)
+            for p in write_paths(n, x, r["cwd"]):
+                written[p] = i
+            recent.append(_recent_entry(r, i, n, x, results.get(tid, ("", False))[0]))
+    return None
+
+
 def _task_notice(line, seg, n_resps, notified, noticed, reports):
     """Record a task-notification line: when a task finished, its first notice, an Agent's report."""
     rec = parse_line(line)
@@ -337,12 +374,12 @@ def _take_response(rec, msg, seg, seen_msgs, by_mid, resps):
             r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
 
 
-def _scan_transcript(path, seen_msgs):
-    """Read one transcript -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
+def _scan_transcript(path, seen_msgs, lines=None):
+    """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
-    for line in path.open(errors="replace"):
+    for line in path.open(errors="replace") if lines is None else lines:
         if '"compact_boundary"' in line:
             seg += 1
             continue
@@ -500,7 +537,7 @@ def _walk_call(w, r, i, nxt, later, win, call):
         for p in [p for p in w.spans if path_class(p) != "code"]:
             del w.spans[p]
     _walk_reads(w, r, i, win, name, inp, nctx, err)
-    w.recent.append((r["seg"], i, locate_paths(name, inp), text[:20000]))
+    w.recent.append(_recent_entry(r, i, name, inp, text))
     if name == "Agent" and text:
         w.agent_texts.append((r["seg"], text[:50000]))
     if win:
