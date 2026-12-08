@@ -2,11 +2,14 @@
 
 use super::*;
 
+/// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
+pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
+
 /// One sheet row (1-based line, text, details) as a feed row of `sheet`, read from the lane
 /// `o.2`; with `one`, that sheet is the one sheet and the row's lane is its owner.
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
-    (n, line, details): (usize, &str, Vec<String>),
+    (n, line, details): Row,
     one: bool,
     today: chrono::NaiveDate,
 ) -> FeedRow {
@@ -42,7 +45,9 @@ pub(super) fn rows_by_id(
             .map(|l| l.trim().to_string())
             .collect()
     };
-    let (mut out, one) = (Vec::new(), crate::agent_sheet::one_sheet(dir));
+    let mut out = Vec::new();
+    let one = crate::agent_sheet::one_sheet(dir);
+    let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, one, today);
     for &sheet in Lane::sheets(dir) {
         let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
             continue;
@@ -58,12 +63,7 @@ pub(super) fn rows_by_id(
             .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
         for row in open.chain(done).collect::<Vec<_>>() {
             let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            out.push(row_of(
-                (profile, project, sheet, &v, &path),
-                row,
-                one,
-                today,
-            ));
+            out.push(feed((profile, project, sheet, &v, &path), row));
         }
     }
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
@@ -88,12 +88,7 @@ pub(super) fn rows_by_id(
                     !agent_note || sheet_span.as_ref().is_some_and(|s| s.contains(&r.start));
                 let lane = if human { Lane::Human } else { Lane::Agent };
                 let row = (r.start + 1, lines[r.start], block(&lines, &r));
-                out.push(row_of(
-                    (profile, project, lane, &version, &note),
-                    row,
-                    one,
-                    today,
-                ));
+                out.push(feed((profile, project, lane, &version, &note), row));
             }
         }
     }
