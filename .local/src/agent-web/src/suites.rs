@@ -417,8 +417,11 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
     let Ok(b) = builds::current(items).await else {
         return;
     };
-    let runs = junit::pickable(&b, project_map::cached().as_deref());
-    let (repo, _) = choose_repo(&runs, "", &[]);
+    let Ok(from) = from_builds(&FROM, &b, project_map::cached()).await else {
+        return;
+    };
+    let runs = &from.runs;
+    let (repo, _) = choose_repo(runs, "", &[]);
     let in_repo: Vec<PickRun> = runs
         .iter()
         .filter(|r| Some(r.repo.as_str()) == repo)
@@ -448,8 +451,7 @@ type ShownKey = (
 /// is written on each collector pass, a new read with a new `at` and mostly the same runs, and
 /// keyed on the read's identity the tab redrew on every `builds` event (agent-web P7d: 479 ms
 /// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`). Derived once per
-/// ledger read (`FROM`): `junit::pickable` walks the whole ledger, and run on each request it
-/// held a warm answer at 300 ms to 1.7 s on razer (after-deploy 5110).
+/// ledger read (`FROM`): `junit::pickable` walks the whole ledger.
 #[derive(PartialEq)]
 struct FromBuilds {
     runs: Vec<PickRun>,
@@ -1453,12 +1455,21 @@ mod tests {
         let b = Arc::new(pass(1));
         let first = from_builds(&cache, &b, None).await.unwrap();
         let again = from_builds(&cache, &b, None).await.unwrap();
-        assert!(Arc::ptr_eq(&first, &again), "the same read answers the kept runs");
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the same read answers the kept runs"
+        );
         // negative control: the collector's next pass is a new read, walked again, and the view
         // key still finds it equal when nothing it reads changed
         let next = from_builds(&cache, &Arc::new(pass(2)), None).await.unwrap();
-        assert!(!Arc::ptr_eq(&first, &next), "a new ledger read is walked again");
-        assert!(first == next, "the same runs and quarantine are the same view key");
+        assert!(
+            !Arc::ptr_eq(&first, &next),
+            "a new ledger read is walked again"
+        );
+        assert!(
+            first == next,
+            "the same runs and quarantine are the same view key"
+        );
     }
 
     #[test]
