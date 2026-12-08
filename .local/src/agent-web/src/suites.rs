@@ -438,7 +438,7 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
 /// draws the same body but for the flake table's ages. A cold key holds the slot while it draws, a
 /// first look at a picked run's `gh` download included.
 type ShownKey = (
-    FromBuilds,
+    Arc<FromBuilds>,
     Option<Same<flake_read::File>>,
     Option<Same<project_map::Registry>>,
     Query,
@@ -462,6 +462,37 @@ impl FromBuilds {
             quarantine: b.quarantine.clone(),
             quarantine_error: b.quarantine_error.clone(),
         }
+    }
+}
+
+/// The read and registry a [`FromBuilds`] was worked out from, by identity.
+type FromKey = (Same<Builds>, Option<Same<project_map::Registry>>);
+
+/// The last builds read's [`FromBuilds`], worked out once per read: `junit::pickable` walks every
+/// run of the ledger, and as each request's view key it took about 190 ms of every warm
+/// `/api/tests` on razer (agent-web P8b, after #5110).
+#[derive(Default)]
+struct FromMemo(std::sync::Mutex<Option<(FromKey, Arc<FromBuilds>)>>);
+
+static FROM: FromMemo = FromMemo(std::sync::Mutex::new(None));
+
+impl FromMemo {
+    async fn of(
+        &self,
+        b: &Arc<Builds>,
+        registry: Option<&Arc<project_map::Registry>>,
+        work: fn(&Builds, Option<&project_map::Registry>) -> FromBuilds,
+    ) -> Result<Arc<FromBuilds>, String> {
+        let key = (Same::of(b), registry.map(Same::of));
+        if let Some((k, v)) = &*self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            if *k == key {
+                return Ok(v.clone());
+            }
+        }
+        let (read, reg) = (b.clone(), registry.cloned());
+        let v = Arc::new(off(move || work(&read, reg.as_deref())).await?);
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, v.clone()));
+        Ok(v)
     }
 }
 
@@ -518,8 +549,15 @@ async fn shown<F>(
 where
     F: std::future::Future<Output = Drawn> + Send + 'static,
 {
+    let from = match FROM
+        .of(&src.builds, src.registry.as_ref(), FromBuilds::of)
+        .await
+    {
+        Ok(f) => f,
+        Err(e) => return failed(&["lanes", "repos"], e),
+    };
     let key = (
-        FromBuilds::of(&src.builds, src.registry.as_deref()),
+        from,
         src.flake.file.as_ref().map(Same::of),
         src.registry.as_ref().map(Same::of),
         q.clone(),
@@ -1413,6 +1451,25 @@ mod tests {
         behind
             .await
             .expect("an unsettled body is drawn again behind the request");
+    }
+
+    #[tokio::test]
+    async fn a_builds_read_works_out_its_pickable_runs_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static WORKED: AtomicUsize = AtomicUsize::new(0);
+        fn counted(b: &Builds, r: Option<&project_map::Registry>) -> FromBuilds {
+            WORKED.fetch_add(1, SeqCst);
+            FromBuilds::of(b, r)
+        }
+        let memo = FromMemo::default();
+        let read = Arc::new(pass(1));
+        let first = memo.of(&read, None, counted).await.unwrap();
+        let again = memo.of(&read, None, counted).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "the same read's runs, kept");
+        assert_eq!(WORKED.load(SeqCst), 1, "worked out once per read");
+        // NEGATIVE CONTROL: the collector's next pass is a new read, worked out again.
+        memo.of(&Arc::new(pass(2)), None, counted).await.unwrap();
+        assert_eq!(WORKED.load(SeqCst), 2);
     }
 
     #[test]
