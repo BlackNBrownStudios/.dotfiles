@@ -214,27 +214,34 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   [[ $stderr == *"a full pick is 5 shards and N is 9, so hosted fits 0; this pick has 4, 4 of them on the pool"* ]] || fail "stderr: $stderr"
 }
 
-@test "--matrix keeps at most SHARD_POOL_MAX shards on the pool for a heavy full pick, under every number tests.yml tunes the split by" {
+@test "--matrix puts exactly min(SHARD_POOL_MAX, shards) on the pool for a full pick at tests.yml's FAST_SHARDS, with its SHARD_* numbers in the env" {
   # N (the repo variable CI_POOL_SHARDS) is the ceiling on a run's pool pods: 80 pool shards a run
-  # on the 88-pod arc-repo-room quota fired CiSmallJobQueuedTooLong pool=personal (ar-6373).
-  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" list="$BATS_TEST_TMPDIR/list" n
+  # on the 88-pod arc-repo-room quota fired CiSmallJobQueuedTooLong pool=personal (ar-6373). The
+  # workflow's numbers ride in the env, so a split knob added there is held to N with no edit here.
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" list="$BATS_TEST_TMPDIR/list" tier top i n total=0 args=()
   local -a tuning
   mapfile -t tuning < <(sed -nE 's/^ +(SHARD_[A-Z_]+): ([0-9.]+)( .*)?$/\1=\2/p' "$wf")
-  ((${#tuning[@]} > 0)) || fail "no SHARD_* number in $wf"
+  printf '%s\n' "${tuning[@]}" | grep -q '^SHARD_SECONDS=' || fail "no SHARD_SECONDS number read from $wf"
   : > "$SHARD_WEIGHTS" && : > "$list"
-  for f in a b c d e f; do
-    fixture "unit/$f.bats" "t$f"
-    printf '1000\tunit/%s.bats\n' "$f" >> "$SHARD_WEIGHTS"
-    echo "unit/$f.bats" >> "$list"
-  done
-  for n in 0 1 2 4; do
-    run --separate-stderr env "${tuning[@]}" SHARD_POOL_MAX=$n "$SUBJECT" --matrix "$list" unit=6 integ=1
+  # Each tier gets its most shards' worth of files at 1000 s each, past any SHARD_SECONDS up to
+  # 1000, so the pick is a full one; editors files live in unit/ and editors.txt names them.
+  while read -r tier top; do
+    [[ $top =~ ^[1-9][0-9]*$ ]] || fail "no $tier shard count read from tests.yml's FAST_SHARDS"
+    for ((i = 1; i <= top; i++)); do
+      local f="${tier/editors/unit}/$tier-$i.bats"
+      fixture "$f" "t$i"
+      printf '1000\t%s\n' "$f" >> "$SHARD_WEIGHTS"
+      echo "$f" >> "$list"
+      [ "$tier" != editors ] || echo "$f" >> "$SHARD_DIR/editors.txt"
+    done
+    args+=("$tier=$top") total=$((total + top))
+  done < <(fast_shards "$wf")
+  for n in 0 1 24 $((total + 5)); do
+    run --separate-stderr env "${tuning[@]}" SHARD_POOL_MAX=$n "$SUBJECT" --matrix "$list" "${args[@]}"
     assert_success
-    jq -e --argjson n "$n" '[.[] | select(.runner == "pool")] | length <= $n' <<<"$output" >/dev/null ||
-      fail "N=$n: $(jq '[.[] | select(.runner == "pool")] | length' <<<"$output") shards on the pool; stderr: $stderr"
+    assert_equal "$(jq length <<<"$output")" "$total"
+    assert_equal "N=$n: $(jq '[.[] | select(.runner == "pool")] | length' <<<"$output") on the pool" "N=$n: $((n < total ? n : total)) on the pool"
   done
-  # Negative control: a matrix with N+1 pool shards fails the same check.
-  ! jq -e '[.[] | select(.runner == "pool")] | length <= 1' <<<'[{"runner":"pool"},{"runner":"pool"}]' >/dev/null || fail "two pool shards passed N=1"
 }
 
 @test "the split loads a pool shard at 1/SHARD_HOSTED_SPEED of a hosted one, every file still in exactly one shard" {
