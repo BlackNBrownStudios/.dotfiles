@@ -100,7 +100,9 @@ echo "\$TMPDIR" >>"$S/tmpdirs"
 cat "$S/1000.out"
 STUB
   chmod +x "$S/shot"
-  run "$CHECK"
+  # mktemp's own stderr ("No such file or directory") is the bug's symptom, which fail-before reads
+  # as a missing piece; the check's stdout line is what the fix changes.
+  run bash -c '"$1" 2>/dev/null' _ "$CHECK"
   assert_success
   refute_output --partial 'cannot make a temp'
   run cat "$S/tmpdirs"
