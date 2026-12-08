@@ -1,10 +1,11 @@
 // `notes board --weigh`: which rows of a project's sheets and version notes are the agent's, and
 // how each is weighed.
 use super::*;
+use std::collections::HashSet;
 
 #[test]
 fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
-    let w = |l: &str| weigh(l).map(|w| (w.project, w.id, w.state, w.weight));
+    let w = |l: &str| weigh(l, &HashSet::new()).map(|w| (w.project, w.id, w.state, w.weight));
     let at = "abc123:personal/projects/current/agent-runtime/agent/README.md:";
     // A project dir named `agent`, and `/agent/` in the row text, leave the path split alone.
     assert_eq!(
@@ -61,44 +62,46 @@ fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
     assert_eq!(w(&format!("{v}## Done")), None);
 }
 
-/// A row's owner, not the file it sits in, puts it on the agent board: an `#owner/agent` row on
-/// the human sheet (one sheet, plan ar-7683-p4) and in its version notes weighs as the agent's,
-/// and an `#owner/human` row on the agent sheet does not.
+/// On one sheet (plan ar-7683-p4) a row's owner, not the file it sits in, puts it on the agent
+/// board, as `notes board --json` reads it; on two sheets the file still decides.
 #[test]
-fn weigh_takes_the_rows_the_agent_owns_on_either_sheet() {
-    let w = |l: &str| weigh(l).map(|w| (w.project, w.id, w.state));
-    let human = "abc123:lab/projects/current/audio/README.md:";
+fn weigh_takes_the_rows_the_agent_owns_on_one_sheet() {
+    let audio = "abc123:lab/projects/current/audio/";
+    let synth = "abc123:lab/projects/current/synth/";
+    let input = [
+        format!("{audio}README.md:Sheet: one"),
+        format!("{audio}README.md:- [ ] fix(x): y #owner/agent <!-- id:au-1 -->"),
+        format!("{audio}versions/v0.2.0.md:- fix(x): y #owner/agent <!-- id:au-2 pr:9 -->"),
+        // `/README.md:` in the row text leaves the path split alone.
+        format!(
+            "{audio}README.md:- [ ] docs(x): see a/README.md: here #owner/agent <!-- id:au-3 -->"
+        ),
+        format!("{audio}README.md:- [ ] fix(x): y #owner/human <!-- id:au-4 -->"),
+        format!("{audio}versions/v0.2.0.md:- fix(x): y <!-- id:au-5 -->"),
+        // A project named `agent`: its own sheet is the human's, never an agent sheet of `current`.
+        "abc123:lab/projects/current/agent/README.md:- [ ] a <!-- id:ag-2 -->".to_string(),
+        // Marked, but an agent sheet is still there: two sheets, as `one_sheet` reads it.
+        format!("{synth}README.md:Sheet: one"),
+        format!("{synth}README.md:- [ ] fix(x): y #owner/agent <!-- id:sy-1 -->"),
+        format!("{synth}agent/README.md:- [ ] fix(x): y #owner/human <!-- id:sy-2 -->"),
+    ]
+    .join("\n");
+    let one = one_sheet_dirs(&input);
+    assert_eq!(one, HashSet::from(["abc123:lab/projects/current/audio"]));
+    let got: Vec<_> = input
+        .lines()
+        .filter_map(|l| weigh(l, &one))
+        .map(|w| (w.project, w.id, w.state))
+        .collect();
+    // NEGATIVE CONTROL: the human's rows on one sheet (au-4, au-5), on project `agent` (ag-2), and the human sheet's row on two
+    // sheets (sy-1, its tag unread there) weigh nothing; sy-2 is the agent sheet's.
     assert_eq!(
-        w(&format!(
-            "{human}- [ ] fix(x): y #owner/agent <!-- id:au-1 -->"
-        )),
-        Some(("audio".into(), "au-1".into(), "open"))
-    );
-    assert_eq!(
-        w("abc123:lab/projects/current/audio/versions/v0.2.0.md:- fix(x): y #owner/agent <!-- id:au-2 done:2026-12-01 pr:9 -->"),
-        Some(("audio".into(), "au-2".into(), "done"))
-    );
-    // `/README.md:` in the row text leaves the path split alone.
-    assert_eq!(
-        w(&format!(
-            "{human}- [ ] docs(x): see a/README.md: here #owner/agent <!-- id:au-3 -->"
-        ))
-        .map(|t| t.0),
-        Some("audio".into())
-    );
-    // NEGATIVE CONTROL: the human's rows weigh nothing, whichever sheet holds them.
-    assert_eq!(
-        w(&format!(
-            "{human}- [ ] fix(x): y #owner/human <!-- id:au-4 -->"
-        )),
-        None
-    );
-    assert_eq!(
-        w("lab/projects/current/audio/versions/v0.2.0.md:- fix(x): y <!-- id:au-5 -->"),
-        None
-    );
-    assert_eq!(
-        w("lab/projects/current/audio/agent/README.md:- [ ] fix(x): y #owner/human <!-- id:au-6 -->"),
-        None
+        got,
+        [
+            ("audio".to_string(), "au-1".to_string(), "open"),
+            ("audio".into(), "au-2".into(), "done"),
+            ("audio".into(), "au-3".into(), "open"),
+            ("synth".into(), "sy-2".into(), "open"),
+        ]
     );
 }

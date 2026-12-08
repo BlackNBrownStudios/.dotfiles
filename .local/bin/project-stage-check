@@ -192,9 +192,11 @@ sheet_rows() {
           ((kid[i] || (id[i] in of)) ? 1 : 0) "\t" pr[i] "\t" fr[i] "\t" wa[i] "\t" txt[i]
     }' "${files[@]}")"
   [ -n "$rows" ] || return 0
-  [ -f "$FILE_LAB/agent/README.md" ] || rows="$(while IFS=$'\t' read -r st ln rest; do
-    [ "$ln" = agent ] || { row_owner_set "${rest##*$'\t'}" "$ln"; ln=$OWNER; }
-    printf '%s\t%s\t%s\n' "$st" "$ln" "$rest"
+  # Every field before the text is never empty (`-` when unset), so the split holds; the text, a
+  # tab in it or not, is all of the last one.
+  [ -f "$FILE_LAB/agent/README.md" ] || rows="$(while IFS=$'\t' read -r st ln f3 f4 f5 f6 f7 f8 f9 txt; do
+    [ "$ln" = agent ] || { row_owner_set "$txt" "$ln"; ln=$OWNER; }
+    printf '%s\t' "$st" "$ln" "$f3" "$f4" "$f5" "$f6" "$f7" "$f8" "$f9"; printf '%s\n' "$txt"
   done <<<"$rows")"
   # Each `was:` line on a line of its own, after its row's number; it is row words without the
   # marker, so it parses as an open row. A row with none keeps `-`.

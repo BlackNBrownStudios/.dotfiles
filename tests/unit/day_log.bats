@@ -94,7 +94,8 @@ EOF
   # notes board --weigh: the built notes when the notes CI job names one (NOTES_BIN), so the board
   # cases prove the real contract there; else notes-stub, the same JSON for the shapes these cases
   # write (`#pts/N`, else 1; a `dropped:` or `dup:` marker; a version note's rows are closed; a row
-  # is the agent's by its `#owner/`, else by the sheet it sits on).
+  # is the agent's by the sheet it sits on, or by its `#owner/` on a project on one sheet: the
+# `Sheet: one` line and no agent sheet row).
   if [ -n "${NOTES_BIN:-}" ]; then
     export DAYLOG_NOTES_CMD="$NOTES_BIN"
   else
@@ -102,13 +103,15 @@ EOF
     cat > "$SANDBOX/bin/notes-stub" <<'EOF'
 #!/usr/bin/env python3
 import json, re, sys
-for e in sys.stdin.read().splitlines():
-    m = re.search(r"([^/:]+)(/agent)?/(README\.md|versions/[^/:]+\.md):(.*)$", e)
+lines = [re.search(r"([^/:]+)(/agent)?/(README\.md|versions/[^/:]+\.md):(.*)$", e) for e in sys.stdin.read().splitlines()]
+one = {m[1] for m in lines if m and not m[2] and m[3] == "README.md" and m[4].strip() == "Sheet: one"}
+one -= {m[1] for m in lines if m and m[2] and m[3] == "README.md"}
+for m in lines:
     row = m and re.match(r"\s*- (\[(.)\] )?.*<!-- id:([a-z]{2,4}-\d+)", m[4])
     if not row or (m[3] == "README.md") != bool(row[1]):
         continue
     owner = re.search(r"#owner/(human|agent)", m[4])
-    if (owner[1] if owner else "agent" if m[2] else "human") != "agent":
+    if (owner[1] if owner and m[1] in one else "agent" if m[2] else "human") != "agent":
         continue
     pts = re.search(r"#pts/(\d+)", m[4])
     closed = m[3] != "README.md" or row[2] in "xX"

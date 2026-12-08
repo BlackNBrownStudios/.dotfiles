@@ -61,11 +61,13 @@ DIR = Path(ENV["DAYLOG_DIR"])
 WEEKS = DIR / "weeks"
 WINDOW = 7
 CALL_TIMEOUT = 3600   # a guard, so a hung read fails its section instead of stalling the nightly
-# Both sheets and the version notes a release cut rolls their closed rows into: on one sheet
-# (plan ar-7683-p4) the agent's rows sit in README.md, and `notes board --weigh` keeps the ones
-# the agent owns.
-SHEETS = ("*/projects/current/*/README.md", "*/projects/current/*/versions/*.md",
-          "*/projects/current/*/agent/README.md", "*/projects/current/*/agent/versions/*.md")
+# Both sheets and the version notes a release cut rolls their closed rows into, each at its own
+# depth (glob magic: `*` stops at `/`, so a project's docs/README.md is no sheet). On one sheet
+# (plan ar-7683-p4) the agent's rows sit in README.md; `notes board --weigh` keeps the ones the
+# agent owns, reading a project's `Sheet: one` line (ONE_SHEET) to know it is on one sheet.
+SHEETS = tuple(f":(glob)**/projects/current/*/{f}" for f in
+               ("README.md", "versions/*.md", "agent/README.md", "agent/versions/*.md"))
+ONE_SHEET = "^Sheet: one$"
 
 
 def cmd(name):
@@ -137,7 +139,7 @@ def rows_at(epoch):
     head = commit.stdout.strip()
     if not head:
         return {}
-    found = notes_git("grep", "-E", "<!-- id:", head, "--", *SHEETS)
+    found = notes_git("grep", "-E", "-e", "<!-- id:", "-e", ONE_SHEET, head, "--", *SHEETS)
     if found.returncode > 1:
         raise OSError(found.stderr.strip())
     try:
