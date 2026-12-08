@@ -116,7 +116,9 @@ urgent_rows() {
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
 # waits while that board has no room (read by cap_load before this) and is asked again once it has,
-# whenever the script changed. A line left for the planner (`plan: `, leave_for_plan) is the
+# whenever the script changed. Only a hold that names the gate (`past the gate`, route.sh) counts:
+# a line held before 2026-12-08, when the cap was asked first, has never met the gate, so it is asked
+# again. A line left for the planner (`plan: `, leave_for_plan) is the
 # planner's until it plans the line (a later `planned` record of the same words), so no sweep asks
 # it again; the same words typed again after that are new. held: the seen lines whose newest record
 # is a cap hold the board still has no room for. near: for an outbox line asked
@@ -129,7 +131,7 @@ record_seen() {
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cn --argjson since "$since" --argjson rooms "${CAP_ROOMS:-null}" "$JQ_EPOCH"'
     def full: (.why // "") as $w
-      | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
+      | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) new agent rows past the gate")?) as $h
       | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber));
     [inputs | select((.action == "refused" or .action == "left" or .action == "planned") and (.text | type) == "string")] as $r
     | {seen: ([$r[] | if .action == "planned" then {key: ((.from // "") + "\t" + .text), value: false}

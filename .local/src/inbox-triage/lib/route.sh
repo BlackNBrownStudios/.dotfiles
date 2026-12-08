@@ -5,18 +5,19 @@
 
 # file_routed <src> <raw> <text> <project> <epic> <n> <row>... <args>...: file_line for one routed
 # line, its n rows (`--as`) under <epic> when it names one. A new epic goes on its sheet before its
-# rows and is dropped again when the intake gate refuses them, so no epic is left with none. notes
-# asks the evidence gate before the daily quota (the board's cap): a line the gate refuses is kept
-# as an improvement, and only a line it admits is held in its inbox by the cap, HELD_WHY set. 0 filed, 2 held, or kept as an improvement because
-# the gate refused it (QUEUE.md "Admission"), 3 left in the Inbox by the board's door (DOOR_WHY,
-# QUEUE.md "Board contract"), 1 not filed.
+# rows and is dropped again when the intake gate refuses them, so no epic is left with none; on a
+# board with no room today no epic is made, since its rows cannot be filed.
+# notes asks the evidence gate before the daily quota (the board's cap): a line the gate refuses is
+# kept as an improvement, and only a line it admits is held in its inbox by the cap, HELD_WHY set.
+# Returns 0 filed; 2 held, or kept as an improvement (QUEUE.md "Admission"); 3 left in the Inbox by
+# the board's door (DOOR_WHY, QUEUE.md "Board contract"); 1 not filed.
 file_routed() {
   local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc new=0; shift 6
   local -a rows=("${@:1:k}") as=(); shift "$k"
   HELD_WHY=""
   agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
   # Only when a row would go under it (a split's rows all carry their own parent).
-  if [ -n "$epic" ] && unparented "${rows[@]}"; then
+  if [ -n "$epic" ] && unparented "${rows[@]}" && ! { [ "$new" -gt 0 ] && cap_full "$p" "$new"; }; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
     idf="$(mktemp)"
     epic_new "$p" "$(clean 150 <<<"$epic")" >"$idf" && { eid="$(<"$idf")"; [ -n "$EPIC_TWIN" ] || made="$eid"; }
@@ -32,13 +33,13 @@ file_routed() {
   [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "intake gate"): its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the board refused them"
   [ "$rc" = "$GATE_RC" ] || return 3
-  # Exit 6 is the evidence gate or the board's cap, told apart by notes' own words (gate.rs `refusal`,
-  # which runs first): the gate's refusal is kept as an improvement, the cap's holds a critical line.
-  # No cap check runs before notes, so a line on a full board still meets the gate (the human,
-  # 2026-12-08: a non-critical line goes to improvements, never waits in the inbox).
-  if [ "$new" -gt 0 ] && [[ "$GATE_ERR" != *"takes a session's row only as an evidenced fault"* ]]; then
-    say "$p: held, $(head -n 1 <<<"$GATE_ERR" | clean 160): $raw"
-    hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake.daily_cap)"; return 2
+  # Exit 6 is the evidence gate or the board's cap, told apart by notes' own words (gate.rs
+  # `GATE_MARK`, pinned by its test; the gate runs first): the gate's refusal is kept as an
+  # improvement, the cap's holds a critical line. No cap check runs before notes, so a line on a full
+  # board still meets the gate (the human, 2026-12-08: a non-critical line never waits in the inbox).
+  if [ "$new" -gt 0 ] && [[ "$FILE_GATE_WHY" != *"takes a session's row only as an evidenced fault"* ]]; then
+    say "$p: held, the board's daily cap is reached (intake.daily_cap): $raw"
+    hold "$src" "$text" "cap $p: no room today for $new new agent rows past the gate (intake.daily_cap)"; return 2
   fi
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
