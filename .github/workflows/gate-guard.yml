@@ -65,10 +65,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: ${{ inputs.overlay && '/*' || '/.github/' }}
       # The checker from dotfiles main, never the PR's copy.
+      # The public dotfiles repo: kblack0610-lab/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
-          # The Forgejo mirror of this repo keeps the old name; the private overlay calls this from there.
           ref: main
           path: guard
           persist-credentials: false
