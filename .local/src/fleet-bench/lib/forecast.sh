@@ -105,9 +105,7 @@ progress_pace() {
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
   local t="$1" queue="${2:-}" items="${3:-}" f=null live names iphases sc="$SCORES" map=/dev/null slots
-  if [ "${4:-}" != items ]; then
-    f=$(bench_store flow --rows <(progress_cat) --from "$((t - BENCH_WINDOW_H * 3600))" --to "$t") || return 1
-  fi
+  [ "${4:-}" = items ] || { f=$(bench_store flow --rows <(progress_cat) --from "$((t - BENCH_WINDOW_H * 3600))" --to "$t") || return 1; }
   live=$(bench_read live_now)
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
@@ -125,9 +123,7 @@ forecast_json() {
      --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" "${CAL_ARGS[@]}" --slurpfile map "$map" \
      --slurpfile live <(printf '%s\n' "$live") --slurpfile pace <(bench_read progress_pace) \
      --slurpfile s "$sc" "$JQ_LIB"'
-    $nm[0] as $names
-    | $fl[0] as $f
-    | $ipf[0] as $ip
+    $nm[0] as $names | $fl[0] as $f | $ipf[0] as $ip
     | ($s | map(select(.done_epoch >= $t - $win * 3600) | .ratio // empty) | median) as $r24
     | ($live | schedule($t; $r24 // 1; $names)) as $sch
     | ($sch | map(.left) | add // 0) as $open

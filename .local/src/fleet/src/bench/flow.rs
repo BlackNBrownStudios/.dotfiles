@@ -259,8 +259,6 @@ fn group_steps<'a>(r: &[&Row<'a>], s: &[Start], last: f64) -> Vec<Step<'a>> {
                 .then_with(|| json::cmp(a.sid, b.sid))
         })
         .expect("a plan has the start of its own group");
-    let o = r0.open().unwrap_or(0.0).max(0.0);
-    let new = first.sid == r0.sid && first.epoch == r0.epoch;
     let z = Step {
         epoch: r0.epoch,
         sid: r0.sid,
@@ -276,10 +274,28 @@ fn group_steps<'a>(r: &[&Row<'a>], s: &[Start], last: f64) -> Vec<Step<'a>> {
         began: first.epoch,
         prev_end: None,
     };
+    let mut out = vec![open_step(r0, s, first, &z)];
+    out.extend(r.windows(2).map(|w| tick_step(w[0], w[1], &z)));
+    if rl.epoch < last && !s.iter().any(|x| x.epoch > r0.epoch) {
+        let left = rl.open().unwrap_or(0.0).max(0.0);
+        out.push(Step {
+            epoch: rl.epoch,
+            left,
+            ..z
+        });
+    }
+    out
+}
+
+/// A group's first step: its plan starts here, new when no session started the plan before it,
+/// else resumed with the open phases and the end of the session that held it last.
+fn open_step<'a>(r0: &Row<'a>, s: &[Start], first: &Start, z: &Step<'a>) -> Step<'a> {
+    let o = r0.open().unwrap_or(0.0).max(0.0);
+    let new = first.sid == r0.sid && first.epoch == r0.epoch;
     let before = |x: &&Start| {
         x.epoch < r0.epoch || (x.epoch == r0.epoch && json::cmp(x.sid, r0.sid) == Ordering::Less)
     };
-    let mut out = vec![Step {
+    Step {
         start: 1.0,
         open: if new { o } else { 0.0 },
         resumed: if new { 0.0 } else { o },
@@ -290,30 +306,20 @@ fn group_steps<'a>(r: &[&Row<'a>], s: &[Start], last: f64) -> Vec<Step<'a>> {
             max(s.iter().filter(before).map(|x| x.last))
         },
         ..z.clone()
-    }];
-    for w in r.windows(2) {
-        let (p, c) = (w[0], w[1]);
-        let (dt, dd) = (
-            c.total.unwrap_or(0.0) - p.total.unwrap_or(0.0),
-            c.done.unwrap_or(0.0) - p.done.unwrap_or(0.0),
-        );
-        out.push(Step {
-            epoch: c.epoch,
-            ticked: dd.max(0.0),
-            added: dt.max(0.0),
-            removed: (-dt).max(0.0),
-            ..z.clone()
-        });
     }
-    if rl.epoch < last && !s.iter().any(|x| x.epoch > r0.epoch) {
-        let left = rl.open().unwrap_or(0.0).max(0.0);
-        out.push(Step {
-            epoch: rl.epoch,
-            left,
-            ..z
-        });
+}
+
+/// The step of sample `c` after `p`: the phases ticked, added and removed between them.
+fn tick_step<'a>(p: &Row<'a>, c: &Row<'a>, z: &Step<'a>) -> Step<'a> {
+    let dt = c.total.unwrap_or(0.0) - p.total.unwrap_or(0.0);
+    let dd = c.done.unwrap_or(0.0) - p.done.unwrap_or(0.0);
+    Step {
+        epoch: c.epoch,
+        ticked: dd.max(0.0),
+        added: dt.max(0.0),
+        removed: (-dt).max(0.0),
+        ..z.clone()
     }
-    out
 }
 
 /// flow($a; $b): what came in and what went out between `a` and `b`. dropped is the open phases
@@ -418,6 +424,26 @@ pub fn flow_text(f: &Value) -> String {
             t("out_per_h")
         ),
     ];
+    out.extend(balance_lines(f));
+    let d = num("out_per_h") - num("net_in_per_h");
+    out.push(if d > 0.0 {
+        format!("  net: draining {}/h", json::num(round2(d)))
+    } else {
+        format!(
+            "  net: not draining (in {}/h, out {}/h)",
+            t("net_in_per_h"),
+            t("out_per_h")
+        )
+    });
+    out.extend(breakdown_lines(f));
+    out.iter().map(|l| l.clone() + "\n").collect()
+}
+
+/// flow text's in, open, abandoned and resumed lines.
+fn balance_lines(f: &Value) -> Vec<String> {
+    let num = |k: &str| f.at(k).as_f64().unwrap_or(0.0);
+    let t = |k: &str| f.at(k).text();
+    let mut out = Vec::new();
     let less = if num("abandoned") > 0.0 {
         format!(", less {} abandoned", t("abandoned"))
     } else {
@@ -451,16 +477,12 @@ pub fn flow_text(f: &Value) -> String {
     if num("resumed_plans") > 0.0 {
         out.push(format!("  resumed: {} phases in {} plans another session left, taken up again and not counted in again", t("resumed"), t("resumed_plans")));
     }
-    let d = num("out_per_h") - num("net_in_per_h");
-    out.push(if d > 0.0 {
-        format!("  net: draining {}/h", json::num(round2(d)))
-    } else {
-        format!(
-            "  net: not draining (in {}/h, out {}/h)",
-            t("net_in_per_h"),
-            t("out_per_h")
-        )
-    });
+    out
+}
+
+/// flow text's line per project, then one per hour when `f` has them.
+fn breakdown_lines(f: &Value) -> Vec<String> {
+    let mut out = Vec::new();
     for p in f.at("by_project").items() {
         out.push(format!(
             "  {}: {} out, {} in, {} removed",
@@ -482,7 +504,7 @@ pub fn flow_text(f: &Value) -> String {
             g("done")
         ));
     }
-    out.iter().map(|l| l.clone() + "\n").collect()
+    out
 }
 
 /// A number a baseline must hold, or what is missing.
@@ -713,20 +735,26 @@ pub fn forecast_score(log: &Log, b: &Value, t: f64, hz: f64) -> Result<Option<Va
     } else {
         t
     };
+    Ok(Some(score_obj(b, t, m, end, &ends, &flow(log, m, end))))
+}
+
+/// A resolved baseline's score: `ends` holds each scheduled session's end and how it ended, `end`
+/// the last of them, or `t` when some are still open, and `f` the flow from `m` to `end`.
+fn score_obj(b: &Value, t: f64, m: f64, end: f64, ends: &[(Option<f64>, &str)], f: &Obj) -> Value {
+    let open = ends.iter().filter(|(e, _)| e.is_none()).count();
     let ratio = |p: &Value| match p.as_f64() {
         Some(p) if p > m => n(round2((end - m) / (p - m))),
         _ => Value::Null,
     };
     let (p50, slow) = (b.at("last_p50"), b.at("last_slow"));
     let how = |h: &str| n(ends.iter().filter(|e| e.1 == h).count() as f64);
-    let f = flow(log, m, end);
     let fa = |k: &str| {
         f.iter()
             .find(|(x, _)| x == k)
             .map_or(Value::Null, |(_, v)| v.clone())
     };
     let done = open == 0;
-    Ok(Some(Value::Obj(vec![
+    Value::Obj(vec![
         ("label".into(), b.at("label").clone()),
         ("made_epoch".into(), b.at("made_epoch").clone()),
         ("scored_epoch".into(), n(t)),
@@ -767,7 +795,7 @@ pub fn forecast_score(log: &Log, b: &Value, t: f64, hz: f64) -> Result<Option<Va
             "in_per_h_frozen".into(),
             b.at("drain").at("in_per_h").clone(),
         ),
-    ])))
+    ])
 }
 
 #[cfg(test)]
