@@ -141,11 +141,12 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
 test("an inbox switch marks the review and Settings' registry stale (it shows the inbox too)", async () => {
   await shown();
   run(`querySet("/api/settings", { groups: [] })`);
+  assert.equal(run(`queryPeek(TRI_API).stale`), false, "the inbox was just read");
   const b = { dataset: { t: "inbox", p: "home/game", v: "on" }, disabled: false, tagName: "BUTTON" };
   for (const f of on.click) await f({ target: { closest: () => b } });
   for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
   assert.equal(run(`queryPeek("/api/settings").stale`), true, "Settings reads again on its next show");
-  assert.equal(run(`queryPeek("/api/outbox/review").stale`), true, "the review is due a read: the panel's queryTab reads it");
+  assert.equal(run(`queryPeek(TRI_API).stale`), true, "the inbox is due a read: the panel's queryTab reads it");
 });
 
 test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line only drops", async () => {

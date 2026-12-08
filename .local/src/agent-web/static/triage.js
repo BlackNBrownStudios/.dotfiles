@@ -134,7 +134,7 @@ async function triRun(name, params, ask) {
   tri.busy = name; tri.said = null;
   triRender();
   try {
-    const r = await mutate({ action: name, params, ask, invalidates: ["/api/outbox/review"], throws: true });
+    const r = await mutate({ action: name, params, ask, invalidates: [TRI_API], throws: true });
     if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   tri.busy = "";
@@ -148,7 +148,7 @@ async function triSet(key, value) {
   tri.busy = "inbox"; tri.said = null;
   triRender();
   try {
-    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, invalidates: ["/api/outbox/review", "/api/settings"], throws: true });
+    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   tri.busy = "";
