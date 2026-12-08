@@ -1,0 +1,12 @@
+[Unit]
+Description=Answer due asks: armed waits passed, checks that pass, expiry (agent-ask assume-due)
+
+[Service]
+Type=oneshot
+# A singleton: only the machine holding the fleet lease runs it, any other skips (fleet-lease).
+ExecCondition=%h/.local/bin/fleet-lease agent-ask-due
+# fleet-state.service starts it each pass without waiting, so its ask checks (each up to
+# AGENT_ASK_CHECK_TIMEOUT, run one after another) and its one judge retry never hold the tick past
+# that unit's timeout (ar-646). A start while one runs joins it, so passes never pile up.
+ExecStart=%h/.local/bin/agent-ask assume-due
+TimeoutStartSec=300

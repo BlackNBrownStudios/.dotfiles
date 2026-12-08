@@ -54,3 +54,41 @@ starts() { wc -l < "$BATS_TEST_TMPDIR/starts"; }
   assert_failure
   assert_output --partial 'm old: check fleet-state.service'
 }
+
+# inline_riders <unit file> -> each ExecStartPre or ExecStartPost that runs inside the unit's start timeout
+# and is not one of its bounded steps, one a line; a `systemctl --user start --no-block <unit>` hands its
+# work to that unit and is checked there instead (it must exist and be lease-gated).
+inline_riders() {
+  local u="$1" dir line cmd other
+  dir="$(dirname "$u")"
+  while IFS= read -r line; do
+    cmd="${line#*=}"; cmd="${cmd#-}"
+    case "$cmd" in
+      '%h/.local/bin/fleet-dispatch record' | '%h/.local/bin/pool-test-failures sync') ;;
+      '/usr/bin/systemctl --user start --no-block '*.service)
+        other="$dir/${cmd##* }"
+        grep -q "^ExecCondition=%h/.local/bin/fleet-lease " "$other" 2>/dev/null || echo "$cmd: no lease-gated unit" ;;
+      *) echo "$cmd" ;;
+    esac
+  done < <(grep -E '^ExecStart(Pre|Post)=' "$u")
+}
+
+@test "fleet-state.service: its start timeout holds the tick and bounded steps only; ask checks and the pager run in their own units (ar-646)" {
+  run inline_riders "$REPO_ROOT/.config/systemd/user/fleet-state.service"
+  assert_success
+  assert_output ''
+  grep -qx 'ExecStart=%h/.local/bin/agent-ask assume-due' "$REPO_ROOT/.config/systemd/user/agent-ask-due.service"
+  grep -qx 'ExecStart=%h/.local/bin/hub needs --page' "$REPO_ROOT/.config/systemd/user/hub-needs-page.service"
+  # Negative control: the 2026-12-07 unit ran both inside the timeout, and a hand-off to a unit with no
+  # lease gate is named too.
+  local d="$BATS_TEST_TMPDIR/units"
+  mkdir -p "$d"
+  printf '%s\n' '[Service]' 'ExecStartPre=-%h/.local/bin/fleet-dispatch record' \
+    'ExecStartPre=-%h/.local/bin/agent-ask assume-due' \
+    'ExecStartPre=-/usr/bin/systemctl --user start --no-block ungated.service' \
+    'ExecStart=%h/.local/bin/fleet-sessions tick' 'ExecStartPost=-%h/.local/bin/hub needs --page' > "$d/fleet-state.service"
+  printf '%s\n' '[Service]' 'ExecStart=/bin/true' > "$d/ungated.service"
+  run inline_riders "$d/fleet-state.service"
+  assert_output "$(printf '%s\n' '%h/.local/bin/agent-ask assume-due' \
+    '/usr/bin/systemctl --user start --no-block ungated.service: no lease-gated unit' '%h/.local/bin/hub needs --page')"
+}
