@@ -211,7 +211,7 @@ $("scroll").addEventListener("scroll", () => { if (!$("jump").hidden && atBottom
 // event moves `at` to the end drawn and marks the key stale. query.js shares a read out, and a mark
 // while one is out reads once more after it lands (from the end that read brought), so a storm of
 // writes costs one trailing read and the last write is never missed; a read that lands unmarked
-// starts nothing. A failed read says so under the conversation until the next one lands. The
+// clears `at`, so no later mark or show reads an old end. A failed read says so under the conversation until the next one lands. The
 // transcript stays in memory only.
 const newer = { at: null, rev: 0 };
 const newerPath = () => (st.sel && st.view === "transcript" && newer.at !== null ? `/api/transcript?t=${encodeURIComponent(st.sel.target)}&after=${newer.at}#newer` : null);
@@ -226,7 +226,8 @@ const newerQ = queryTab("transcript", {
     if (page.start !== st.end) { load(); return; } // fell too far behind: server sent the newest page
     const stick = atBottom($("scroll"));
     st.end = page.end;
-    if (p.stale) newer.at = st.end;
+    newer.at = p.stale ? st.end : null; // marked while out: read on from the new end; else nothing left to read
+    const box = $("newer-err"); if (box) box.innerHTML = ""; // a read landed: no error to show
     if (page.events.length) {
       convoAppend($("convo"), page.events);
       if (stick) toBottom($("scroll")); else jumpShow(true);

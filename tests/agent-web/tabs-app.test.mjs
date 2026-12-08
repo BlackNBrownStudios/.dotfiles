@@ -133,6 +133,17 @@ test("new events read from the last end drawn: a storm while one read is out cos
   assert.deepEqual(p.reads(from).slice(2), [NEWER(4)], "the next event reads again from the end drawn");
 });
 
+test("a read of new events that lands unmarked leaves nothing to read: a later stale mark or show never reads the old end and reloads", async () => {
+  const p = await convo();
+  p.run("loadNewer()");
+  await p.answer({ [NEWER(2)]: { start: 2, end: 4, events: [] } });
+  const from = p.sent.length;
+  p.run(`queryStale("${NEWER(2)}#newer"); showView("transcript")`);
+  await p.settle();
+  assert.deepEqual(p.reads(from), [], "no read of the old end, so no whole-conversation reload");
+  assert.equal(p.run("st.end"), 4);
+});
+
 test("a failed read of new events says so under the conversation, and the next read that lands clears it", async () => {
   const p = await convo();
   p.run("loadNewer()");
