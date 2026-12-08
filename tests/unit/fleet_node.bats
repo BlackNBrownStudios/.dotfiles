@@ -82,9 +82,11 @@ owners_all() {
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  # The tracked link into the fleet crate's build: a front whose --version passes.
-  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agent-queue"
-  chmod +x "$HOME/.local/bin/agent-queue"
+  # The tracked links into the fleet crate's build: fronts whose --version passes.
+  for name in agent-queue claude-acct; do
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
+    chmod +x "$HOME/.local/bin/$name"
+  done
   export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
   mkdir -p "$HOME/.agent/watches"

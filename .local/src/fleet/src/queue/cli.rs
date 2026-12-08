@@ -6,6 +6,7 @@
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
 use super::{admission, asks, lock, miss, store, tags};
+use crate::call::Call;
 use crate::clock;
 use std::fs::File;
 use std::io::{BufRead, Write};
@@ -13,18 +14,10 @@ use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
 pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
-pub const EX_USAGE: i32 = 64; // mechanism: sysexits
+pub use crate::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
-
-/// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
-/// its last.
-pub struct Call {
-    pub op: String,
-    pub words: Vec<String>,
-    flags: Vec<(String, String)>,
-}
 
 const SWITCHES: [&str; 3] = ["--shared", "--held", "--board-gate"];
 /// The flags every wrapper passes, whatever the op reads of them.
@@ -45,31 +38,6 @@ fn whole(s: &str) -> Option<u64> {
 }
 
 impl Call {
-    pub fn parse(args: &[String]) -> Result<Call, String> {
-        let op = args.first().ok_or("store: no op")?.clone();
-        let (mut words, mut flags) = (Vec::new(), Vec::new());
-        let mut it = args[1..].iter();
-        while let Some(a) = it.next() {
-            if SWITCHES.contains(&a.as_str()) {
-                flags.push((a.clone(), String::new()));
-            } else if a.starts_with("--") {
-                let v = it.next().ok_or(format!("{a} needs a value"))?;
-                flags.push((a.clone(), v.clone()));
-            } else {
-                words.push(a.clone());
-            }
-        }
-        Ok(Call { op, words, flags })
-    }
-
-    pub fn flag(&self, name: &str) -> Option<&str> {
-        self.flags
-            .iter()
-            .rev()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-    }
-
     /// Refuse a flag that is neither common nor one of `own`.
     fn only(&self, own: &[&str]) -> Result<(), String> {
         match self
@@ -84,13 +52,6 @@ impl Call {
 
     fn need(&self, name: &str) -> Result<&str, String> {
         self.flag(name).ok_or(format!("{} needs {name}", self.op))
-    }
-
-    fn word(&self, i: usize, what: &str) -> Result<&str, String> {
-        self.words
-            .get(i)
-            .map(String::as_str)
-            .ok_or(format!("{} needs {what}", self.op))
     }
 
     fn pid(&self, name: &str) -> Result<u32, String> {
@@ -491,7 +452,7 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         EX_USAGE
     };
-    let res = Call::parse(args).and_then(|c| {
+    let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // lock-miss is a user's verb: it says its own usage.
         if c.op != "lock-miss" {
             c.only(own_flags(&c.op))?;
@@ -509,7 +470,11 @@ mod tests {
     use super::*;
 
     fn call(args: &str) -> Call {
-        Call::parse(&args.split(' ').map(String::from).collect::<Vec<_>>()).unwrap()
+        Call::parse(
+            &args.split(' ').map(String::from).collect::<Vec<_>>(),
+            &SWITCHES,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -523,7 +488,7 @@ mod tests {
             (c.flag("--held"), c.flag("--dir"), c.flag("--x")),
             (Some(""), Some("/r"), None)
         );
-        assert!(Call::parse(&["find".into(), "--dir".into()]).is_err());
+        assert!(Call::parse(&["find".into(), "--dir".into()], &SWITCHES).is_err());
     }
 
     #[test]

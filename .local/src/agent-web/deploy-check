@@ -31,6 +31,13 @@ READY_SECS=60
 
 die() { echo "agent-web deploy check: $1"; exit 2; }
 
+# A temp dir of its own under /tmp, for its files and agent-web-shot's, removed on exit. Not the
+# caller's TMPDIR: autopull started from fleet-state inherits TMPDIR=%t/fleet-state, which systemd
+# removes when that unit stops, and four checks on 2026-12-07 exited 2 "cannot make a temp file".
+TMPDIR=$(mktemp -d /tmp/agent-web-deploy-check.XXXXXX) || die "cannot make a temp dir in /tmp"
+export TMPDIR
+trap 'rm -rf "$TMPDIR"' EXIT
+
 COLD_MS='' WARM_MS=''
 # shellcheck source=deploy-check.conf
 [ -r "$conf" ] && . "$conf" || die "cannot read $conf"

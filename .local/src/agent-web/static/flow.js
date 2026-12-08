@@ -34,12 +34,12 @@ function railNode(n, open) {
     n.subs.map(railSub).join("") + `</button>`;
 }
 
-// A link's switch (hub-core `Toggle`): `on` holds it, `held` releases it, a session's claim is
-// `held` with no button (its holder releases it), and a gate pause or unread holds draw only the
-// state word, since a hold would change nothing there.
+// A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
+// a session's claim is `held` with no button (its holder releases it), and unread holds draw only
+// the state word.
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
-  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is on: hold it">on</button>`;
+  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
   if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(l.label)} is held: release it">held</button>`;
   if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
@@ -98,10 +98,10 @@ function railClick(t, r, paint) {
   if (l.switch === "hold" && b.dataset.until === RAIL_UNTIL) {
     railWrite(l.key, "hold-set", { ...held, hours: RAIL_UNTIL },
       `Hold ${l.label} until you release it? Nothing moves ${l.path} until you release it here or with agent-hold release ${l.hold} --by human; the hold-age watch reminds you after 7 days.`,
-      { text: `${l.label} held until released (was on).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
+      { text: `${l.label} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
   } else if (l.switch === "hold") {
     railWrite(l.key, "hold-set", held, `Hold ${l.label} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
-      { text: `${l.label} held for ${RAIL_HOLD.hours} hours (was on).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
+      { text: `${l.label} held for ${RAIL_HOLD.hours} hours (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
   } else if (l.switch === "release") {
     railWrite(l.key, "hold-release", free, `Release ${l.label}? Work moves ${l.path} again.`,
       // Its Undo is a new hold of Flow's own span: the old hold's end and reason are gone with it.

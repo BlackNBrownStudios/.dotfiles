@@ -25,6 +25,7 @@ agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
 agent-queue	store_hook	.local/src/agent-queue/lib/core.sh
+agent-queue	fresh_item	.local/src/agent-queue/lib/core.sh
 agent-queue	lock	.local/src/agent-queue/lib/core.sh
 agent-queue	lock_read	.local/src/agent-queue/lib/core.sh
 agent-queue	unlock	.local/src/agent-queue/lib/core.sh
@@ -517,13 +518,6 @@ agent-ask	join_ask	.local/src/agent-ask/lib/judge.sh
 agent-ask	add_reopen	.local/src/agent-ask/lib/judge.sh
 agent-ask	ask_text	.local/src/agent-ask/lib/judge.sh
 agent-ask	judge_record	.local/src/agent-ask/lib/judge.sh
-claude-acct	usage	.local/src/claude-acct/lib/core.sh
-claude-acct	accounts	.local/src/claude-acct/lib/core.sh
-claude-acct	email_of	.local/src/claude-acct/lib/core.sh
-claude-acct	norm_dir	.local/src/claude-acct/lib/core.sh
-claude-acct	config_dir_of	.local/src/claude-acct/lib/core.sh
-claude-acct	gateway_of	.local/src/claude-acct/lib/core.sh
-claude-acct	env_of	.local/src/claude-acct/lib/core.sh
 claude-acct	usage_probe	.local/src/claude-acct/lib/usage.sh
 claude-acct	source_host	.local/src/claude-acct/lib/usage.sh
 claude-acct	read_remote	.local/src/claude-acct/lib/usage.sh
