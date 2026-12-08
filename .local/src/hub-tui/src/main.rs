@@ -111,7 +111,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           Needs you card's whole numbers (needs_headline, needs_only_you, needs_decide, needs_parked, ...)
           --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
-          repage window (fleet-state.service runs it after every pass); a decision (an ask
+          repage window (hub-needs-page.service runs it after every fleet-state pass); a decision (an ask
           below critical, a plan approval) waits for the briefing's daily Decisions batch
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
