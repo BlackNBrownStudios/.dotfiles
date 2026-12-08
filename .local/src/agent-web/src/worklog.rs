@@ -1,34 +1,20 @@
 //! Log's Work table: `GET /api/tasks/work`, the finished agent tasks on the one task list
 //! (`hub_core::tasks::finished`, ar-8180). The whole finished history is one superset read kept in the
-//! event cache (the queue's own kept list reaches back a week), narrowed here by the URL's day
+//! queue's event cache (`queue::Cache::ever`; its other list reaches back a week), narrowed here by the URL's day
 //! window and the table's view, so a keystroke re-reads nothing. A live task is Flow's, so none is
 //! a row here.
 
-use crate::cache::EventCache;
 use axum::extract::{Query, State};
 use axum::Json;
 use chrono::NaiveDate;
-use hub_core::queue::{self as hub_queue, Item};
-use hub_core::session_actions::System;
+use hub_core::queue::Item;
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Row};
 use hub_core::worklog::Window;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::broadcast;
 
 use crate::Shared;
-
-/// The event kinds that mean the queue or a day-log record was written.
-const KINDS: [&str; 2] = ["queue", "log"];
-/// The backstop for a read no event outdated, should the watcher be down.
-const READ_FOR_SECS: u64 = 30;
-/// A read of every item ever finished is a costly one, so the floor sits just under the TTL
-/// (`cache::EVENT_FLOOR`).
-// mechanism: a bound on how often a costly read reruns, no operator choice
-const READ_EVERY: Duration = Duration::from_secs(20);
 
 /// The list the tab shows: what finished, by an agent. `stage:done` leaves out the live items, the
 /// Flow tab's, and the human's own rows.
@@ -47,30 +33,6 @@ pub struct Q {
     wpg: String,
     #[serde(default)]
     wday: String,
-}
-
-/// Every item, any state, or why the queue could not be read.
-type Read = Result<Vec<Item>, String>;
-
-pub struct Cache(EventCache<Read, READ_FOR_SECS>);
-
-impl Cache {
-    pub fn new(events: broadcast::Receiver<String>) -> Self {
-        Cache(EventCache::new(events, &KINDS, "worklog").at_most_every(READ_EVERY))
-    }
-
-    /// The kept superset read, which the tab narrows and `warm::rest` fills at start. A failed
-    /// read is answered and read again on the next request.
-    pub async fn gathered(&self) -> Arc<Read> {
-        self.0
-            .get_if(
-                (),
-                || hub_queue::list_since(&System, "all", "2000-01-01"),
-                |r| r.is_ok(),
-            )
-            .await
-            .unwrap_or_else(|e| Arc::new(Err(e)))
-    }
 }
 
 /// Failed work first, then the newest: the order a view draws until a header says otherwise.
@@ -120,7 +82,7 @@ fn shown(items: &[Item], errors: Vec<String>, q: &Q, today: NaiveDate) -> Value 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
     let today = chrono::Local::now().date_naive();
     let mut errors = vec![];
-    let items = s.work.gathered().await;
+    let items = s.queue.ever().await;
     let items = match items.as_ref() {
         Ok(i) => i.as_slice(),
         Err(e) => {

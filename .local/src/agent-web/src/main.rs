@@ -130,7 +130,6 @@ struct AppState {
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
-    work: worklog::Cache,
     intake: intake::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
@@ -211,7 +210,6 @@ fn new_state(
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
-        work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
