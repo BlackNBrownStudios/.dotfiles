@@ -662,6 +662,20 @@ fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
             .collect::<Vec<_>>(),
         [json!("a1"), json!("a2")]
     );
+    // A decision standing for the item (the Decide fold's row) is found too, after the rows to
+    // act on now: Flow answers it in place like any other.
+    let mut day = h.clone();
+    day.decisions = vec![Need {
+        id: "d1".into(),
+        ..day.needs[0].clone()
+    }];
+    assert_eq!(
+        day.needs_for("asked")
+            .iter()
+            .map(|v| v["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!("a1"), json!("d1")]
+    );
     // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
     assert!(rows_for("busy").is_empty());
     assert!(rows_for("nope").is_empty());
