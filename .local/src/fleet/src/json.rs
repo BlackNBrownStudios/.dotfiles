@@ -261,7 +261,7 @@ mod tests {
     fn parses_what_jq_c_writes_and_writes_it_back() {
         for line in [
             r#"{"ts":"2026-12-07T21:00:05+00:00","wait":10,"locks":[".lock holds WRITE 4242"],"procs":[{"file":".lock","pid":4242,"cmd":"a \"b\"\tc"}]}"#,
-            r#"[1,2.5,-3,true,false,null,"é"]"#,
+            "[1,2.5,-3,true,false,null,\"\u{e9}\"]",
             "{}",
         ] {
             let v = parse(line).unwrap_or_else(|| panic!("{line}"));
@@ -278,7 +278,10 @@ mod tests {
 
     #[test]
     fn reads_escapes_and_surrogate_pairs() {
-        assert_eq!(parse(r#""😀 \n""#), Some(Value::Str("\u{1f600} \n".into())));
+        assert_eq!(
+            parse("\"\u{1f600} \\n\""),
+            Some(Value::Str("\u{1f600} \n".into()))
+        );
         assert_eq!(parse(r#""\ud83d""#), Some(Value::Str("\u{fffd}".into())));
         assert_eq!(quote("a\"\\\n\u{1}"), r#""a\"\\\n\u0001""#);
         assert_eq!(num(4242.0), "4242");
