@@ -15,6 +15,7 @@
 //! the sheet at the row. This file writes nothing: it hands the app a `tasks::Write`, and a row
 //! edited since the read fails in `notes` and the page re-reads.
 
+use hub_core::table::View;
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
@@ -434,8 +435,9 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
     }
 }
 
-/// `tree` steps the title in by the row's depth, on the tree chip in its own order.
-fn row(r: &Row, section: String, tree: bool, p: Palette) -> Vec<Cell> {
+/// On the tree chip in its own order, the title steps in by the row's depth.
+fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
+    let tree = view.state == tasks::TREE && view.sort.is_empty();
     let prio = prio_style(&r.priority, p);
     let state = if r.state == "doing" {
         cell("doing", p.good())
@@ -523,17 +525,15 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
         out.push(Line::styled("No rows match.", p.dim()));
         return (out, None);
     }
-    let sorted = v.table.view.sorted::<Row>();
-    let tree = v.table.view.state == tasks::TREE && v.table.view.sort.is_empty();
     let (mut t, starts) = Table {
         header: HEADER.to_vec(),
         rows: rows
             .iter()
             .zip(tasks::section_labels(
                 &rows.iter().map(|r| **r).collect::<Vec<_>>(),
-                sorted,
+                v.table.view.sorted::<Row>(),
             ))
-            .map(|(r, s)| row(r, s, tree, p))
+            .map(|(r, s)| row(r, s, &v.table.view, p))
             .collect(),
         // Indices are HEADER's: the area stays with the title, the type and points drop first.
         keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 13, 11, 12, 15, 14],

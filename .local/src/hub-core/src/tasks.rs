@@ -21,11 +21,6 @@ pub const LANES: [&str; 2] = ["human", "agent"];
 /// The chip that lists each project's open rows as a tree, epic, story, subtask.
 pub const TREE: &str = "tree";
 
-/// How many `parent` links a row's place in the tree follows: the tree is three levels deep
-/// (notes doctor checks it), so this only ends a cycle of `#of/` links.
-// mechanism: a cycle guard past the tree's depth, no operator choice
-const TREE_LINKS: usize = 8;
-
 /// One project, listed even with no open rows so a board can offer `add` on it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -909,114 +904,6 @@ impl Feed {
         rows
     }
 
-    /// Give every row its [`row_title`] (plan files under `home`), each row
-    /// under an epic that epic's title, and each epic its [`Children`], counted over the open
-    /// and the closed rows by their `of/<id>` tags (the closed count from `closed_of`, which no
-    /// window cuts).
-    pub fn titles(&mut self, home: &str) {
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            let (title, summary) = row_title(home, &r.text);
-            (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
-        }
-        let by: std::collections::HashMap<(String, String), String> = self
-            .rows
-            .iter()
-            .chain(&self.done)
-            .filter_map(|r| {
-                Some((
-                    (r.project.clone()?.to_lowercase(), r.id.clone()?),
-                    r.title.full().to_string(),
-                ))
-            })
-            .collect();
-        // The rows link (`Kind::Children`) is the `of/<id>` tag filter, so the count reads the
-        // same tag: a row with a second `#of/` tag counts under each epic, and another project's
-        // row counts too. A sub-epic lists on the epics chip, not among the epic's rows, so it is
-        // not counted.
-        let mut kids: std::collections::HashMap<String, Children> =
-            std::collections::HashMap::new();
-        for (r, closed) in self
-            .rows
-            .iter()
-            .map(|r| (r, false))
-            .chain(self.done.iter().map(|r| (r, true)))
-            .filter(|(r, _)| !r.is_epic())
-        {
-            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
-                let c = kids.entry(e.to_lowercase()).or_default();
-                if closed {
-                    c.done += 1;
-                } else {
-                    c.open += 1;
-                }
-            }
-        }
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            r.epic = match (r.project.as_deref(), r.parent.as_deref()) {
-                (Some(p), Some(e)) => by.get(&(p.to_lowercase(), e.to_string())).cloned(),
-                _ => None,
-            };
-            r.children = match (r.is_epic(), r.id.as_deref()) {
-                (true, Some(id)) => {
-                    let id = id.to_lowercase();
-                    let mut c = kids.get(&id).copied().unwrap_or_default();
-                    if let Some(closed) = &self.closed_of {
-                        c.done = closed.get(&id).copied().unwrap_or_default();
-                    }
-                    Some(c)
-                }
-                _ => None,
-            };
-        }
-        self.tree_order();
-    }
-
-    /// Give every row its `depth` and `tree` key: per project, the epics' trees first in sheet
-    /// order, each row under its parent by the `parent` link (`#of/`), siblings in sheet order
-    /// (section, then rank), then the rows under no parent. A parent in another project, or on no
-    /// sheet, or a cycle of links, leaves the row a root of its own.
-    fn tree_order(&mut self) {
-        type Key = (String, String);
-        let place = |r: &Row| format!("{:02}{:020}", section_order(r.section.as_deref()), r.rank);
-        let at = |r: &Row| -> Option<Key> {
-            Some((
-                r.project.as_deref()?.to_lowercase(),
-                r.id.as_deref()?.to_lowercase(),
-            ))
-        };
-        let nodes: std::collections::HashMap<Key, (Option<String>, String)> = self
-            .rows
-            .iter()
-            .chain(&self.done)
-            .filter_map(|r| Some((at(r)?, (r.parent.clone(), place(r)))))
-            .collect();
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            let project = r.project.as_deref().unwrap_or_default().to_lowercase();
-            let mut path = vec![place(r)];
-            let mut up = r.parent.clone();
-            while let Some(id) = up.take() {
-                if path.len() > TREE_LINKS {
-                    // A cycle of `#of/` links: the row is a root of its own.
-                    path.truncate(1);
-                    break;
-                }
-                if let Some((next, p)) = nodes.get(&(project.clone(), id.to_lowercase())) {
-                    path.push(p.clone());
-                    up = next.clone();
-                }
-            }
-            r.depth = path.len() - 1;
-            let loose = r.depth == 0 && !r.is_epic();
-            path.reverse();
-            r.tree = format!(
-                "{}/{project}/{}/{}",
-                r.profile,
-                u8::from(loose),
-                path.join("/")
-            );
-        }
-    }
-
     /// Put each active queue item's state on the rows its `row:` (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
         let mut by: std::collections::HashMap<(&str, &str), &'static str> =
@@ -1559,4 +1446,5 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 pub mod count;
 #[cfg(test)]
 mod tests;
+mod tree;
 pub mod waiting;

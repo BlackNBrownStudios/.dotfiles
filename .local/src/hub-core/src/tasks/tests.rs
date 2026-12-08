@@ -1342,9 +1342,9 @@ fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet()
 // The tree chip: per project, each epic then the rows under it, a story's subtasks under the
 // story, siblings in sheet order, then the rows under no epic; done rows and other projects'
 // parents never place an open row.
-#[test]
-fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
-    use crate::table::View;
+/// Two epics with a story and a subtask, loose rows, a row under a closed epic, one under a
+/// parent on no sheet, a cycle of `#of/` links and another project's row.
+fn tree_feed() -> Feed {
     let fake = Fake {
         out: Ok(r#"{"today":"2026-12-07","rows":[
                 {"project":"ar","lane":"agent","id":"ar-9","section":"next","rank":1,"text":"fix(x): loose"},
@@ -1364,7 +1364,13 @@ fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
                 {"project":"ar","lane":"agent","id":"ar-7","section":"done","state":"done","text":"feat(x): closed","parent":"ar-1"}]}"#),
         calls: RefCell::default(),
     };
-    let f = feed(&fake).unwrap();
+    feed(&fake).unwrap()
+}
+
+#[test]
+fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
+    use crate::table::View;
+    let f = tree_feed();
     let rows = f.board_rows(None);
     let view = View::new::<Row>("", "tree", "", "");
     assert!(view.sorted::<Row>(), "Board names each row's section");
