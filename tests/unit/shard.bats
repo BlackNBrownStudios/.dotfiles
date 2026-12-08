@@ -467,6 +467,12 @@ shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats
   assert_output "$(printf '%s\n' unit/d.bats unit/c.bats)"
   [[ $stderr == *'unit/d.bats is not in the table; it weighs the p90, 8s'* ]]
   [[ $stderr == *'unit 2/2: 2 files, predicted 9s of 19s'* ]]
+  # nearest-rank p90 of ten rows is the ninth, not the max: d weighs 9 of 1..10
+  : > "$SHARD_WEIGHTS"
+  for i in $(seq 1 10); do printf '%s\tunit/w%s.bats\n' "$i" "$i" >> "$SHARD_WEIGHTS"; done
+  run --separate-stderr "$SUBJECT" unit 1/1
+  assert_success
+  [[ $stderr == *'unit/d.bats is not in the table; it weighs the p90, 9s'* ]] || fail "stderr: $stderr"
   # no table: a has three tests, the rest one each, so a alone balances b+c+d
   fixture unit/a.bats one two three
   unset SHARD_WEIGHTS

@@ -274,7 +274,7 @@ matrix() {
     [ "$tier" != editors ] || kind=editors
     total=0 n=1 heavy=0
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
-    # its 1 s p90 would size a full pick to a shard or two that run into the job's cap.
+    # its 1 s default would size a full pick to a shard or two that run into the job's cap.
     if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$(pfx "$tier")" '!/^#/ && substr($2, 1, length(tier)) == tier { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
       n=$max
     elif [ -n "$files" ]; then
