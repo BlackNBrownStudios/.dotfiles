@@ -3,7 +3,8 @@
 //! the fleet state twice. It reads the runs, calls, day records and Prometheus, none of which
 //! pushes, so it is cached as the gauge read is (pipeline.rs) and Home's own refresh re-reads it.
 //! It is kept across a restart (`warm::kept`): cold under load it took 9 s, and Home waited on it
-//! (plan why-are-load-times-jiggly-breeze, P7d).
+//! (plan why-are-load-times-jiggly-breeze, P7d). Right after a restart Home shows the kept answer,
+//! written at the stop, until the refresh behind it lands, as every kept read does.
 
 use std::future::Future;
 
