@@ -904,7 +904,7 @@ cancels_by() {
 @test "a new push cancels the branch's older runs: tests and fleet-agent by ref, gate guard by PR number (ar-6899)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows" f
   for f in tests fleet-agent; do cancels_by "$wf/$f.yml" ref; done
-  # gate-guard runs on pull_request_target, where github.ref is the base: its group is the PR number.
+  # gate-guard's callers run it on pull_request_target, where github.ref is the base: its group is the PR number.
   cancels_by "$wf/gate-guard.yml" pr
   # Negative controls: no cancel line, a group on the ref, and a ref workflow with its cancel dropped are each caught.
   grep -v 'cancel-in-progress: true' "$wf/gate-guard.yml" >"$BATS_TEST_TMPDIR/nocancel.yml"
@@ -916,6 +916,22 @@ cancels_by() {
   sed '/cancel-in-progress/d' "$wf/tests.yml" >"$BATS_TEST_TMPDIR/tests-nocancel.yml"
   run cancels_by "$BATS_TEST_TMPDIR/tests-nocancel.yml" ref
   assert_failure
+}
+
+# own_triggers <file>: the event names under the workflow's top-level on:, one per line.
+own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
+
+@test "gate guard runs on pull_request in this public repo: GitHub blocks pull_request_target there, every run a startup_failure (ar-7916)" {
+  local gg="$BATS_TEST_DIRNAME/../../.github/workflows/gate-guard.yml"
+  run own_triggers "$gg"
+  assert_line pull_request
+  assert_line workflow_call
+  refute_line pull_request_target
+  # Negative control: the trigger before the fix is caught.
+  sed 's/^  pull_request:$/  pull_request_target:/' "$gg" >"$BATS_TEST_TMPDIR/prt.yml"
+  run own_triggers "$BATS_TEST_TMPDIR/prt.yml"
+  assert_line pull_request_target
+  refute_line pull_request
 }
 @test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
