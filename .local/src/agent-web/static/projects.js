@@ -272,6 +272,7 @@ function pOpened(c) {
     if (pg.flow_line) html += `<div class="cline">flow: ${esc(pg.flow_line)}</div>`;
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
     html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
+    if (pg.read_at) html += `<div class="cline muted">page read ${esc(stamp(pg.read_at))}</div>`;
     html += pActions(c, pg);
     html += errPanels(pg.errors);
   }
@@ -537,15 +538,25 @@ async function pFlags(name) {
   if (st.tab === "projects" && pst.open) renderProjects();
 }
 
-// Read the opened card's page, once per open (it runs fleet-bench and the stage check). The browser
-// keeps it, so a card opened again draws its last page at once while it reads; a failed read says so
-// under the page held.
+// Read the opened card's page, once per open and on each `project-page` ready (the server keeps
+// each project's page, projects.rs). The browser keeps it, so a card opened again draws its
+// last page at once while it reads; a failed read says so under the page held. An answer that the
+// page is still reading (a cold read past the server's wait) keeps what is drawn until its ready.
+const pIsPage = (d) => d !== undefined && !(d && d.reading);
 async function pReadPage(name) {
   const path = `/api/projects/${encodeURIComponent(name)}/page`, held = queryPeek(path);
-  if (!pst.page[name] && held && held.data !== undefined) pst.page[name] = { data: held.data };
-  try { pst.page[name] = { data: await query(path, { stale: 0, keep: true }) }; }
-  catch (e) { pst.page[name] = { data: pst.page[name]?.data, err: e.message }; }
+  if (!pst.page[name] && held && pIsPage(held.data)) pst.page[name] = { data: held.data };
+  try {
+    const d = await query(path, { stale: 0, keep: true });
+    pst.page[name] = { data: pIsPage(d) ? d : pst.page[name]?.data };
+  } catch (e) { pst.page[name] = { data: pst.page[name]?.data, err: e.message }; }
   if (st.tab === "projects" && pst.open) renderProjects();
+}
+
+// A kept page landed on the server (app.js `dispatch`): the open page reads again from memory.
+function pPageReady() {
+  const c = pst.open && pCard(pst.open);
+  if (c && st.tab === "projects") pReadPage(c.name);
 }
 
 // The list, then what no card claims.
