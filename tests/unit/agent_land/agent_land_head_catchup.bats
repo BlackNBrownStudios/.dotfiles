@@ -245,6 +245,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
   echo true >"$NOTES_FIXTURE/checks.red"
   printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.seq"
+  echo Checks >"$NOTES_FIXTURE/checks.failed"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks; pushing no catch-up head (no strict checks on main)"
