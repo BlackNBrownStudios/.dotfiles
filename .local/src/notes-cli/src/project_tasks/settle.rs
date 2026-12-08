@@ -262,8 +262,9 @@ pub(super) fn close_spent_parents(
     Ok(())
 }
 
-/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes,
-/// then those of the projects it versions, each as (sheet, project, lane).
+/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes (one
+/// on one sheet, [`Lane::sheets`]), then those of the projects it versions, each as (sheet,
+/// project, lane).
 pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, String, Lane)>> {
     let dir = projects::project_dir(p, name)?;
     let mut dirs = vec![(dir.clone(), name.to_string())];
@@ -275,7 +276,7 @@ pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, Strin
     }));
     let mut out = Vec::new();
     for (d, n) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(&d) {
             if let Some(sheet) = task_sheet(&lane.dir(&d)) {
                 out.push((sheet, n.clone(), lane));
             }

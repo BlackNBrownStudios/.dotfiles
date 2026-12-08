@@ -47,14 +47,16 @@ pub struct Cache {
     /// day reads again.
     list: EventCache<Read<Vec<Item>>, QUEUE_SECS, String>,
     stats: EventCache<Read<Stats>, QUEUE_SECS>,
+    /// `list --state all` from the first day, Log > Work's superset (`ever`).
+    ever: EventCache<Read<Vec<Item>>, QUEUE_SECS>,
     /// The History fold opened last, kept for its slug (`history`).
     history: EventCache<Read<hub_core::item_history::History>, QUEUE_SECS, String>,
 }
 
 impl Cache {
-    /// Its list and stats, kept across a restart (`warm::kept`).
-    pub(crate) fn keep(&self) -> [&dyn Keep; 2] {
-        [&self.list, &self.stats]
+    /// Its list, stats and all-history list, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> [&dyn Keep; 3] {
+        [&self.list, &self.stats, &self.ever]
     }
 
     pub fn new(events: &broadcast::Sender<String>) -> Self {
@@ -62,8 +64,20 @@ impl Cache {
             list: EventCache::new(events.subscribe(), &KINDS, "queue").at_most_every(QUEUE_EVERY),
             stats: EventCache::new(events.subscribe(), &KINDS, "queue-stats")
                 .at_most_every(QUEUE_EVERY),
+            ever: EventCache::new(events.subscribe(), &KINDS, "queue-ever")
+                .at_most_every(QUEUE_EVERY),
             history: EventCache::new(events.subscribe(), &HISTORY_KINDS, "item-history"),
         }
+    }
+
+    /// Every item of any state, finished history included, what Log > Work narrows by its day
+    /// window. A failed read is answered and read again on the next request. `warm::rest` fills it.
+    pub async fn ever(&self) -> Arc<Read<Vec<Item>>> {
+        let read = || hub_queue::list_since(&System, "all", "2000-01-01");
+        self.ever
+            .get_if((), read, Result::is_ok)
+            .await
+            .unwrap_or_else(|e| Arc::new(Err(e)))
     }
 
     async fn stats(&self) -> Kept<Stats> {
@@ -231,6 +245,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
         .route("/api/tasks", get(crate::tasks::get))
+        .route("/api/tasks/work", get(crate::worklog::get))
         .route("/api/tasks/{stage}", get(crate::tasks::stage))
 }
 

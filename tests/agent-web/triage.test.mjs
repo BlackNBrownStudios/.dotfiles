@@ -96,7 +96,7 @@ test("the inbox is the shared table: its bar, sortable headers, state tiles, and
   assert.match(h, /data-fkey="lane"/, "the undrawn lane column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
   assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on/);
-  assert.match(h, /data-t="apply" disabled>Apply 0 approved</);
+  assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
   // The cells follow the server's column order, as the headers do.
   assert.match(row(h, "fix waybar chip"), /fix waybar chip<\/td><td><span class="muted">outbox<\/span><\/td><td>3h00m<\/td><td>human<\/td><td><\/td><td><div class="muted">file on dotfiles: fix\(waybar\): x<\/div>/);
   assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a><\/td><td>10m<\/td><td>follow-up<\/td><td><span class="warn">left: needs a human call<\/span><\/td>/);
@@ -153,24 +153,24 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
   const h = await shown();
   const kept = row(h, "fix waybar chip"), bare = row(h, "new idea"), inbox = row(h, "P6 review"), off = row(h, "jump");
   assert.doesNotMatch(kept, /disabled/);
-  assert.match(bare, /data-t="file" data-i="1" disabled/);
-  assert.match(bare, /data-t="move" data-i="1" aria-label="move to"><option value="">Move to...<\/option><option value="agent-runtime">/);
+  assert.match(bare, /data-t="file" data-i="1"[^>]* disabled/);
+  assert.match(bare, /data-t="move" data-i="1" aria-label="move to"[^>]*><option value="">Move to...<\/option><option value="agent-runtime">/);
   assert.doesNotMatch(inbox, /data-t="move"/, "notes outbox move takes outbox lines only");
-  assert.match(inbox, /data-t="drop" data-i="2">Drop</, "a project line drops through its sheet");
+  assert.match(inbox, /data-t="drop" data-i="2"[^>]*>Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
-  assert.match(off, /data-t="approve" data-i="3" aria-label="approve" disabled/);
-  assert.match(off, /data-t="drop" data-i="3">Drop</, "a drop needs no sweep");
+  assert.match(off, /data-t="approve" data-i="3" aria-label="approve"[^>]* disabled/);
+  assert.match(off, /data-t="drop" data-i="3"[^>]*>Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
-  assert.match(agent, /data-t="sheet" data-i="4" disabled/);
-  assert.match(agent, /data-t="drop" data-i="4">Drop</);
+  assert.match(agent, /data-t="sheet" data-i="4"[^>]* disabled/);
+  assert.match(agent, /data-t="drop" data-i="4"[^>]*>Drop</);
 });
 
 test("approved lines apply together through intake-apply, after its one ask", async () => {
   await shown();
   await click("approve", 0, { checked: true });
   await click("approve", 2, { checked: true });
-  assert.match(panel.innerHTML, /data-t="apply">Apply 2 approved</);
+  assert.match(panel.innerHTML, /data-t="apply" data-pending="tri:apply" data-lock="tri">Apply 2 approved</);
   await click("apply");
   assert.deepEqual(posts, [["/api/action/intake-apply", { only: "0123456789,abcdefabcd", confirm: true }]]);
   assert.equal(asks.length, 1);

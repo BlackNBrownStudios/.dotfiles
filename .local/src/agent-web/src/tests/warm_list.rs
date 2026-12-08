@@ -22,6 +22,7 @@ const WARMED: [&str; 31] = [
     "projects",
     "providers",
     "queue",
+    "queue-ever",
     "queue-stats",
     "queue-verdict",
     "ranked",
@@ -34,7 +35,6 @@ const WARMED: [&str; 31] = [
     "stack",
     "suites-newest",
     "watch",
-    "worklog",
 ];
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s

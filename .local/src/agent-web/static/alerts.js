@@ -254,9 +254,9 @@ function alertsWatches(d, html) {
 
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
-// The one action waiting on its asks ("name:target") and how many it had, the one in flight, each
-// action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
-const alAct = { ask: "", asks: 0, busy: "", msg: {}, open: "", pr: "" };
+// The one action waiting on its asks ("name:target") and how many it had (one in flight is
+// mutating("al:<key>")), each action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
+const alAct = { ask: "", asks: 0, msg: {}, open: "", pr: "" };
 const alActKey = (name, target) => `${name}:${target || ""}`;
 // `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), to fill Resolve.
 const prRef = (url) => { const m = /\/([^/]+\/[^/]+)\/pulls?\/(\d+)/.exec(url || ""); return m ? `${m[1]}#${m[2]}` : ""; };
@@ -269,8 +269,7 @@ function alActButton(name, target, label = "") {
   if (alAct.ask === key) {
     return `<span class="capask">${alAct.asks > 1 ? "Really?" : "Sure?"} <span class="muted">${esc(d.describe)}</span> <button class="btn sm primary"${a}>Yes</button> <button class="btn sm" data-al-keep>Keep it</button></span>`;
   }
-  const busy = alAct.busy === key;
-  return `<button class="btn sm"${a} title="${esc(d.describe)}"${busy ? " disabled" : ""}>${busy ? "Working..." : esc(label || d.label)}</button>`;
+  return `<button class="btn sm"${a} title="${esc(d.describe)}"${pendingAttrs(`al:${key}`)}>${esc(label || d.label)}</button>`;
 }
 
 // What the last run of this action said: its refusal, or what the CLI printed.
@@ -312,19 +311,18 @@ function alertsSentinel() {
 // again. The page asked already (alActButton), so a row that asks posts its confirm.
 async function alActGo(name, target) {
   const key = alActKey(name, target), params = target ? { target } : {};
-  if (alAct.busy === key) return;
+  if (mutating(`al:${key}`)) return;
   if (name === "resolve") params.pr = alAct.pr.trim();
-  alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
+  alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
   alst.render();
   const r = await mutate({
-    action: name, params, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null,
+    action: name, params, pending: `al:${key}`, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null,
     invalidates: ["/api/alerts"], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
   });
   if (r) {
     alAct.msg[key] = { ok: true, text: r.output || `${abRow(name)?.label || name}: done.` };
     if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
   }
-  alAct.busy = "";
   alst.render();
 }
 

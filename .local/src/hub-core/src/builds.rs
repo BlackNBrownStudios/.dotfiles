@@ -719,8 +719,12 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
 /// run id or sha in a name drops with the `of` before it (`Tests (delta of 42614501160)` is
 /// `Tests (delta)`), as does a tag after `of` (`Release builds of v0.5.0-x7`, `of web-v1.1.0`
 /// are `Release builds`), so one workflow's runs pool, and a bracket drops this run's arguments
-/// (`without_args`).
+/// (`without_args`). A cut's name carries its version and commit (`Cut v0.5.8 at <sha>`), so
+/// every cut is `Cut`.
 pub fn timed_as(workflow: &str, path: &str) -> String {
+    if crate::release_graph::cut_version(workflow).is_some() {
+        return "Cut".into();
+    }
     if path.starts_with("dynamic/dependabot/") {
         let eco = workflow.split_whitespace().next().unwrap_or_default();
         return format!("Dependabot ({eco})");
