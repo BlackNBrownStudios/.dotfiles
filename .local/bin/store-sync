@@ -279,10 +279,10 @@ apply_merge_drivers() {
 # requeue ends the run the other side's header edit was about (the fleet home set `routed:` on a
 # running ar-3010 while razer-laptop's requeue cleared it, 2026-11-23, ar-3439). With no requeue, a
 # side whose `status:` this merge changed closed the item and wins the same way (ar-4219, ar-3439).
-# When both sides moved `status:` to one value (two closes), every key set two ways takes the value of
+# When neither side requeued and both moved `status:` to one value (two closes), every key set two ways takes the value of
 # the side with the earlier `finished:`, the item's real close (now_utc writes it fixed-width UTC, so the
 # strings sort by time); the later close re-recorded a landing that had happened. Why: hc-1128 closed ok
-# 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439).
+# 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439). Equal `finished:` stamps conflict.
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
@@ -318,11 +318,11 @@ cmd_merge_item() {
                 ro = (2, "requeued") in v && v[2, "requeued"] != rb
                 rt = (3, "requeued") in v && v[3, "requeued"] != rb
                 sb = (1, "status") in v ? v[1, "status"] : SUBSEP
+                both = (2, "status") in v && (3, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
+                if (both && !ro && !rt && (2, "finished") in v && (3, "finished") in v) e = v[2, "finished"] < v[3, "finished"] ? 2 : v[2, "finished"] > v[3, "finished"] ? 3 : 0
                 if (!ro && !rt) {
                   ro = (2, "status") in v && v[2, "status"] != sb
                   rt = (3, "status") in v && v[3, "status"] != sb }
-                both = (2, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
-                if (both && (2, "finished") in v && (3, "finished") in v) e = v[2, "finished"] <= v[3, "finished"] ? 2 : 3
                 for (j = 1; j <= n; j++) {
                   k = order[j]; b = (1, k) in v ? v[1, k] : SUBSEP
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP

@@ -563,6 +563,13 @@ EOF
   assert_success
   run cat "$SANDBOX/f/.sync/lost/"queue__running__k3.md.lost-*
   assert_line 'note: set on e'
+  # two closes in one second name no earlier close, so each host would keep its own: they conflict instead
+  peer g; run_item g k4; peer h
+  close_run g k4 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run h k4 2026-11-27T01:54:41Z 'landed_by: s2=o#9'
+  on g --now; run on h --now
+  assert_success
+  run cat "$SANDBOX/h/.sync/lost/"queue__done__2026-11-26__k4.md.lost-*
+  assert_line 'landed_by: s1=o#9'
 }
 
 @test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {

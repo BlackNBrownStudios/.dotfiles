@@ -21,7 +21,7 @@ wt_archive_refs_clear() {
 # The bundle holds that commit and its history minus what any remote has, at
 # $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle; `wt revive <bundle>` puts it back. The tree
 # goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
-# claimed, a submodule holds work, a nested repo is no submodule), 2 when its state cannot be read or the bundle could not be
+# claimed, a submodule holds work, a nested repo is no submodule, a bundle over WT_ARCHIVE_MAX_MB), 2 when its state cannot be read or the bundle could not be
 # written or verified.
 cmd_archive() {
   local path name work rc occ main repo out sub lock
@@ -113,7 +113,7 @@ wt_archive_tree() {
   fi
   # The archive is in the ~/.agent store, whose GitHub backup takes no file over 100 MB: two 160 MB bundles failed
   # every backup push and each failed push held the sync lock for minutes (2026-12-08, ar-3439). The tree stays held.
-  mb=$(($(stat -c %s "$file") / 1048576)) max=${WT_ARCHIVE_MAX_MB:-50} # mechanism: half the 100 MB GitHub takes a file
+  mb=$(($(wc -c < "$file") / 1048576)) max=${WT_ARCHIVE_MAX_MB:-50} # mechanism: half the 100 MB GitHub takes a file
   [ "$mb" -le "$max" ] || { rm -f "$file"; panel_fail "kept $name: its bundle is $mb MB, over the $max MB a store file may be; push its work, or remove what it does not need"; return 1; }
 
   # The bundle holds the work, so the removal is forced past the edits it saved; another tool's
