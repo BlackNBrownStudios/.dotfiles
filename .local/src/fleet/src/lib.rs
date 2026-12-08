@@ -2,7 +2,10 @@
 //! (the strangler plan, `~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md`): its
 //! front runs a ported verb natively and execs the bash entry for every other.
 
+pub mod clock;
 pub mod hash;
+pub mod json;
+pub mod queue;
 
 pub mod front {
     use std::path::{Path, PathBuf};
@@ -62,15 +65,14 @@ pub mod front {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{front, hash};
+pub(crate) mod test_util {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// A fresh scratch dir per test, removed on drop.
-    struct Scratch(PathBuf);
+    /// A fresh scratch dir per test, removed on drop; `name` is unique per test.
+    pub struct Scratch(pub PathBuf);
     impl Scratch {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let p = std::env::temp_dir().join(format!("fleet-test-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
@@ -83,10 +85,18 @@ mod tests {
         }
     }
 
-    fn write(p: &Path, body: &str) {
+    pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, body).unwrap();
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_util::{write, Scratch};
+    use super::{front, hash};
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
     /// `<root>/.local/src/agent-queue/{agent-queue,lib/a.sh,lib/b.sh}`, and the path the binary
     /// would have in the same checkout.
