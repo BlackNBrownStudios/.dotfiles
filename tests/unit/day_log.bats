@@ -93,7 +93,9 @@ EOF
   export DAYLOG_NOTES_DIR="$SANDBOX/notes"
   # notes board --weigh: the built notes when the notes CI job names one (NOTES_BIN), so the board
   # cases prove the real contract there; else notes-stub, the same JSON for the shapes these cases
-  # write (`#pts/N`, else 1; a `dropped:` or `dup:` marker; a version note's rows are closed).
+  # write (`#pts/N`, else 1; a `dropped:` or `dup:` marker; a version note's rows are closed; a row
+  # is the agent's by the sheet it sits on, or by its `#owner/` on a project on one sheet: the
+# `Sheet: one` line and no agent sheet row).
   if [ -n "${NOTES_BIN:-}" ]; then
     export DAYLOG_NOTES_CMD="$NOTES_BIN"
   else
@@ -101,14 +103,19 @@ EOF
     cat > "$SANDBOX/bin/notes-stub" <<'EOF'
 #!/usr/bin/env python3
 import json, re, sys
-for e in sys.stdin.read().splitlines():
-    m = re.search(r"([^/:]+)/agent/(README\.md|versions/[^/:]+\.md):(.*)$", e)
-    row = m and re.match(r"\s*- (\[(.)\] )?.*<!-- id:([a-z]{2,4}-\d+)", m[3])
-    if not row or (m[2] == "README.md") != bool(row[1]):
+lines = [re.search(r"([^/:]+)(/agent)?/(README\.md|versions/[^/:]+\.md):(.*)$", e) for e in sys.stdin.read().splitlines()]
+one = {m[1] for m in lines if m and not m[2] and m[3] == "README.md" and m[4].strip() == "Sheet: one"}
+one -= {m[1] for m in lines if m and m[2] and m[3] == "README.md"}
+for m in lines:
+    row = m and re.match(r"\s*- (\[(.)\] )?.*<!-- id:([a-z]{2,4}-\d+)", m[4])
+    if not row or (m[3] == "README.md") != bool(row[1]):
         continue
-    pts = re.search(r"#pts/(\d+)", m[3])
-    closed = m[2] != "README.md" or row[2] in "xX"
-    state = "open" if not closed else "dropped" if re.search(r"dropped:|dup:", m[3]) else "done"
+    owner = re.search(r"#owner/(human|agent)", m[4])
+    if (owner[1] if owner and m[1] in one else "agent" if m[2] else "human") != "agent":
+        continue
+    pts = re.search(r"#pts/(\d+)", m[4])
+    closed = m[3] != "README.md" or row[2] in "xX"
+    state = "open" if not closed else "dropped" if re.search(r"dropped:|dup:", m[4]) else "done"
     print(json.dumps({"project": m[1], "id": row[3], "state": state, "weight": int(pts[1]) if pts else 1}))
 EOF
   fi
@@ -673,6 +680,21 @@ EOF
   DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   run rec -c '.work.board | [.done, .done_pts, .dropped, .open_end]' 2026-10-28
   assert_output '[1,5,0,1]'
+}
+
+@test "board: a row the one-sheet move carries into README.md stays on the board, and the human's rows there never join it (ar-8201)" {
+  local dir="$DAYLOG_NOTES_DIR/lab/projects/current/demo"
+  sheet_commit 2026-10-28T02:00:00Z '- [ ] moves #pts/3 <!-- id:dm-1 -->\n- [ ] moves and ships #pts/2 <!-- id:dm-2 -->'
+  printf '%s\n' '# demo' 'Sheet: one' '' '## Tasks' '- [ ] moves #pts/3 #owner/agent <!-- id:dm-1 -->' \
+    '- [x] moves and ships #pts/2 #owner/agent <!-- id:dm-2 pr:4 -->' '- [ ] the human row #pts/8 <!-- id:dm-3 -->' \
+    '- [ ] the human, tagged #pts/5 #owner/human <!-- id:dm-4 -->' > "$dir/README.md"
+  git -C "$DAYLOG_NOTES_DIR" rm -q "$dir/agent/README.md"
+  git -C "$DAYLOG_NOTES_DIR" add -A
+  GIT_COMMITTER_DATE=2026-10-28T20:00:00Z GIT_AUTHOR_DATE=2026-10-28T20:00:00Z git -C "$DAYLOG_NOTES_DIR" -c user.name=t -c user.email=t@t commit -qm move
+  DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
+  # NEGATIVE CONTROL: dm-3 and dm-4 are the human's, so nothing opened; the move itself closes nothing.
+  run rec -c '.work.board | del(.by_project)' 2026-10-28
+  assert_output '{"opened":0,"closed":1,"done":1,"dropped":0,"open_end":1,"opened_pts":0,"done_pts":2,"dropped_pts":0,"open_pts":3}'
 }
 
 @test "board: by_project splits the day per sheet project, the most open points first" {

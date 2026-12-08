@@ -23,6 +23,7 @@ mod cli;
 mod costs;
 mod deliverables;
 mod departments;
+mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
 mod feed;
