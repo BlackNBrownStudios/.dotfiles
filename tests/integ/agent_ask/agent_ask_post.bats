@@ -281,7 +281,7 @@ load 'common'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "sweep: a pending action ask post left with the human becomes a run row at #high; a resume, a queue hold, no key or a held credential stays" {
+@test "sweep: a pending action ask post left with the human becomes a run row at #high; a resume, a queue hold, no key, a held or unreadable credential or a live asker stays" {
   sandbox_runner_on ask-judge
   queue_stub
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
@@ -326,7 +326,17 @@ load 'common'
   fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
   id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
   stays "$id"
+  # a locked vault reads a held credential as none, so it is not routed either
   touch "$NOTES_FIXTURE/locked"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
+  stays "$id"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  # a live asking session may be waiting on the ask, so the sweep leaves it
+  printf '#!/usr/bin/env bash\necho "{\\"session_id\\":\\"sid-live\\"}"\n' > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" CLAUDE_CODE_SESSION_ID=sid-live "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  stays "$id"
+  rm -f "$SANDBOX/bin/agent-panel"
   # a queue item waiting on the ask: answering it releases work, so it is not cancelled
   printf '#!/usr/bin/env bash\n[ "$1" = ask-holds ] && printf "item-1\\t%%s\\topt\\n" "$HELD_ASK"\nexit 0\n' > "$BATS_TEST_TMPDIR/aq-held"
   chmod +x "$BATS_TEST_TMPDIR/aq-held"
@@ -369,7 +379,9 @@ load 'common'
   run "$AGENT_ASK" post --project demo 'a Steam partner login?'
   assert_failure 2
   rm -rf "$HOME/.agent/asks/demo"
-  # negative control: a human-only key passes the check, and the unheld credential is routed to a row
+  # negative control: a human-only key passes the check, and with an unlocked vault holding nothing
+  # for it the credential is routed to a row
+  rm -f "$NOTES_FIXTURE/locked"; : > "$NOTES_FIXTURE/rbw.list"
   run --separate-stderr "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
   assert_failure 2
   [[ "$stderr" == *"Filed sheet row"* ]]
@@ -381,6 +393,13 @@ load 'common'
   # a prose mention of capability: before the key line does not hide the key
   run "$AGENT_ASK" post --project demo --context $'no capability: sso here, a plain partner login\ncapability: outside-credential' 'a Steam partner login?'
   assert_failure 2
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a locked vault reads every held credential as none, so nothing is routed
+  touch "$NOTES_FIXTURE/locked"
+  run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: another type needs no key
   fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"

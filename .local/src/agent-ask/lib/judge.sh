@@ -255,7 +255,8 @@ post_settle() {
 # route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
 # 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
 # for every other post) for a credential we hold, an action ask that names no human-only capability
-# key, or a physical action, 1 when the ask is not routed. <extra> is non-empty for
+# key, or an action (a physical one, or a credential no check holds: a sheet row, route_physical),
+# 1 when the ask is not routed. <extra> is non-empty for
 # a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
 # answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
 route_knowledge() {
@@ -266,8 +267,9 @@ route_knowledge() {
     credential_or_account)
       # The question only: the context of an ask for an outside account often names a
       # service we run, and a refusal there would keep the real ask from the human.
-      if held="$(held_credential "$(field "$f" question)")" &&
-          close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null; then
+      if held="$(held_credential "$(field "$f" question)")"; then
+        # A held credential is never a human row: when the close fails the ask stays as it is.
+        close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null || return 1
         echo "agent-ask post: no ask filed: this asks for $held. If the credential you need is another service's, name only that one in the ask." >&2
         return 2
       fi ;;
@@ -282,15 +284,21 @@ route_knowledge() {
       fi ;;
   esac
   case "$type" in
-    credential_or_account | human_physical_action) route_physical "$f" post && return 2 ;;
+    human_physical_action) route_physical "$f" post && return 2 ;;
+    # With the vault locked a held credential reads as none, so only an unlocked one is routed.
+    credential_or_account) ! rbw_locked && route_physical "$f" post && return 2 ;;
   esac
   return 1
 }
 
+# rbw_locked: the rbw vault cannot be read, so held_credential's "no match" says nothing.
+# shellcheck disable=SC2086 # a word list
+rbw_locked() { ! timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1; }
+
 # reroute_action <file>: the same route for a pending action ask that post left with the human (the
 # hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
 # and rejudge call it. A plain question only, as at post, and one no queue item waits on (its answer
-# releases that work, so the ask stays). It refuses nothing: an unkeyed action, a held credential
+# releases that work, so the ask stays) and one no live session asked (it may be waiting on the ask). It refuses nothing: an unkeyed action, a held credential
 # or an unreadable queue leave the ask as it is, since no asker is at the other end of a refusal.
 # Succeeds when the ask was routed.
 reroute_action() {
@@ -299,9 +307,12 @@ reroute_action() {
   [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" blocker)$(field "$f" audit_of)$(field "$f" resume)" ] || return 1
   case "$(field "$f" judge_type)" in
     human_physical_action) ;;
-    credential_or_account) ! held_credential "$(field "$f" question)" >/dev/null 2>&1 || return 1 ;;
+    credential_or_account) ! rbw_locked && ! held_credential "$(field "$f" question)" >/dev/null 2>&1 || return 1 ;;
     *) return 1 ;;
   esac
+  # A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
+  local sid
+  while IFS= read -r sid; do [ -z "$(live_row "$sid")" ] || return 1; done < <(ask_sessions "$f")
   load_queue_asks
   [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$(field "$f" id)" || return 1
   keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
@@ -349,7 +360,7 @@ route_physical() {
   # shellcheck disable=SC2086 # a word list
   if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask \
       "the human must: $q (agent-ask $id, a row on the $project sheet); release when done" >/dev/null 2>&1; then
-    echo "agent-ask post: a physical action, but hold $hold could not be set; the ask stays with the human" >&2
+    echo "agent-ask $when: an action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
   row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>/dev/null)" || rc=$?
@@ -357,7 +368,7 @@ route_physical() {
   if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask post: a physical action, but no row could be added to the $project sheet; the ask stays with the human" >&2
+    echo "agent-ask $when: an action, but no row could be added to the $project sheet; the ask stays with the human" >&2
     return 1
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
@@ -365,10 +376,10 @@ route_physical() {
   if ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask post: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
+    echo "agent-ask $when: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  echo "agent-ask post: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+  echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
 }
 
 ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }

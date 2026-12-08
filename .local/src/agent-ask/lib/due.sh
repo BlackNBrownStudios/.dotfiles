@@ -159,7 +159,7 @@ rejudge() {
   if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
-  elif reroute_action "$f" 2>/dev/null; then
+  elif reroute_action "$f"; then
     said=routed
   elif ans="$(live_answer "$f")"; then
     if ! live_due "$f" "$ans"; then said="armed $ans"
