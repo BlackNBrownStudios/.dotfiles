@@ -2,13 +2,11 @@
 # agent-land lib/overlay.sh: overlay_gate, a public dotfiles PR waits for the private row it needs (hc-1859).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# shellcheck source=../../../lib/dotfiles-repos.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/dotfiles-repos.sh"
-
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
 OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610/.dotfiles}"
-OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
+# Empty: overlay_gate takes $PRIV of lib/dotfiles-repos.sh, which the entry sources after this lib.
+OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.
 OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a guard on a hung run
@@ -28,7 +26,8 @@ overlay_gate() {
   [ "${me,,}" = "${OVERLAY_REPO,,}" ] || return 0
   ov_suites=$(git show "$head:$OVERLAY_WORKFLOW" 2>/dev/null | grep -oE 'public/tests/[A-Za-z0-9_/.-]+\.bats' | sed 's#^public/##' | sort -u) || true
   [ -n "$ov_suites" ] || die "overlay: $OVERLAY_WORKFLOW at ${head:0:8} names no public/tests/*.bats suite to run against private main"
-  [ -d "$OVERLAY_PRIVATE" ] && [ "$(git -C "$OVERLAY_PRIVATE" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -q "$OVERLAY_PRIVATE")" ] ||
+  : "${OVERLAY_PRIVATE:=$PRIV}"
+  is_repo_root "$OVERLAY_PRIVATE" ||
     die "overlay: no private checkout at $OVERLAY_PRIVATE, so #$pr cannot be checked against private main; land it from a machine that has one"
   ov_main=$(overlay_fetch main) || die "overlay: fetching private main failed, nothing touched: $(lastline "$ov_main"); re-run"
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail overlay "the merge base of HEAD and $remote/$base: $(lastline "$mb")"

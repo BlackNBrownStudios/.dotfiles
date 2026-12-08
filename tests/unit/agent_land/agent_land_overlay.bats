@@ -55,6 +55,8 @@ land() {
   . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/src/agent-land/lib/overlay.sh"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/lib/dotfiles-repos.sh"
   pr_open_naming() { cat "$T/hits.json"; }
   dry=1 pr=42 pr_ref=${1:-o/r#42} item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
   overlay_gate

@@ -123,6 +123,8 @@ plan_store_ready || exit 2
 . "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/moved-misses-pick.sh
 . "$LAND_BIN/../lib/moved-misses-pick.sh"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$LAND_BIN/../lib/dotfiles-repos.sh"   # PUB, PRIV, is_repo_root: the two repos overlay_gate checks a landing across
 # shellcheck source=../lib/pr-slug.sh
 . "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by
 # Once its PR is merged (pr_landed, set past the refusals), a failure left only the record, and a
