@@ -436,7 +436,11 @@ cmd_handoff() {
 # un-started, is started again, after the queue lock is let go. Only a failed close is reopened: an ok
 # one may have started the items after: it (pull_after) and a cancel closed its session, so either is
 # new work under the slug. A reap that parked a live item in waiting/ needs none: the next reap that
-# lists its Claude moves it back to running.
+# lists its Claude moves it back to running. A returned close (end_reason: returned, cmd_return) is
+# reopened too: a return parks unfinished work on its row, as reap's ask_home does for a session that
+# ended on an ask, whose resume then lands under the item (agent-land --item, ar-8222). It is refused
+# when that row is no longer open (returned_open) or another live item works it now, the caller's own
+# aside (an ask-resume run's item shares the row); its cancel stamps come off.
 cmd_reopen() {
   local usage="usage: agent-queue reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]"
   local slug="${1:?$usage}" to=running why="" unland="" f dest status note row prof flag=() refs=() oids=() kr=() ko=() i cp
@@ -452,9 +456,22 @@ cmd_reopen() {
   case "$to" in running | waiting) ;; *) die "reopen goes to running or waiting, not $to" ;; esac
   case "$why" in *$'\n'*) die "--why is one line" ;; esac
   [ -z "$unland" ] || [[ "$unland" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--unland takes <owner>/<repo>#<N>, not $unland"
+  # The row is read before the lock: notes may call agent-queue (cmd_move lets the lock go for it too).
+  local returned='' own
+  f="$(latest_done "$slug")"
+  if [ -z "$unland" ] && [ -n "$f" ] && is_returned "$f"; then returned_open "$f"; returned=1; fi
   lock
   [ -z "$(find_item "$slug")" ] || die "$slug is still active: nothing to reopen"
   f="$(latest_done "$slug")"; [ -n "$f" ] || die "no finished item: $slug"
+  if [ -n "$returned" ]; then
+    is_returned "$f" || die "$slug closed again while its row was read: run the reopen again"
+    row="$(item_row "$f")"
+    if [ -n "$row" ]; then
+      own="$(live_owner row "$row" "${AGENT_QUEUE_ITEM:-}")" || die "could not check the queue for an item on row ${row#*:}"
+      own="${own%%$'\t'*}"
+      [ -z "$own" ] || die "$slug was returned to its row ${row#*:}, and $own works that row now: land under it (agent-land <N> --item $own)"
+    fi
+  fi
   set_owners "$slug" "$f" "tags=$(fm_get "$f" tags)" "plan=$(fm_get "$f" plan)" "phases=$(fm_get "$f" phases)"
   status="$(fm_get "$f" status)" note="$(fm_get "$f" note)"
   if [ -n "$unland" ]; then
@@ -476,9 +493,10 @@ cmd_reopen() {
     cp="$(fm_get "$f" closing_pr)"
     [ "${cp,,}" != "${unland,,}" ] || header_del "$f" closing_pr
   else
-    [ "$status" = failed ] || die "$slug closed $status, not failed: that is new work under the slug (agent-queue add${status:+ --repeat})${status:+, or --unland <owner>/<repo>#<N> when it closed on a PR that was not its work}"
+    [ "$status" = failed ] || [ -n "$returned" ] || die "$slug closed $status, not failed: that is new work under the slug (agent-queue add${status:+ --repeat})${status:+, or --unland <owner>/<repo>#<N> when it closed on a PR that was not its work}"
   fi
   header_del "$f" status finished outcome
+  [ -z "$returned" ] || { header_del "$f" end_reason cancelled_by cancel_why cancel_as cancel_cause; status=returned; }
   [ "$to" = running ] || fm_set "$f" waiting "$(now_utc)"
   fm_set "$f" note "reopened from done ($status${unland:+, unlanded $unland}${note:+: $note})${why:+: $why}"
   dest="$(move_to "$f" "$to")" || die "could not move $f"
@@ -500,6 +518,22 @@ cmd_reopen() {
     die "$slug is $to, but its board row ${row#*:} on ${row%%:*} could not be started again: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} start ${row#*:}"
   mark_row "$dest" run
   echo "$slug: board row ${row#*:} started again"
+}
+
+# is_returned <done file> -> rc 0 when the item closed returned to its board row (cmd_return), not cancelled for good.
+is_returned() { [ "$(fm_get "$1" status)" = cancelled ] && [ "$(fm_get "$1" end_reason)" = returned ]; }
+
+# returned_open <done file> -- dies unless the row a returned item went back to is still open on its board: a
+# row dropped or closed since is no work to reopen. An item with no row has nothing to read.
+returned_open() {
+  local row prof feed
+  row="$(item_row "$1")" prof="$(fm_get "$1" profile)"
+  [ -n "$row" ] || return 0
+  feed="$(notes ${prof:+--profile "$prof"} board --json --id "${row#*:}" 2>/dev/null)" ||
+    die "could not read board row ${row#*:} on ${row%%:*}: try again once notes answers"
+  jq -e --arg p "${row%%:*}" --arg k "${row#*:}" \
+    'any(.rows[]?; .project == $p and .id == $k and (.state == "open" or .state == "doing"))' <<<"$feed" >/dev/null 2>&1 ||
+    die "$(fm_get "$1" slug) was returned to its row ${row#*:} on ${row%%:*}, which is no longer open (closed or dropped): nothing to reopen"
 }
 
 # kind_exits -> kinds.json (fleet-dispatch's DISPATCH_KINDS) as {kind: exit}; {} when it is unreadable,

@@ -350,8 +350,28 @@ it=$(aq_retry show "$item" --json 2>/dev/null) || show_rc=$?
 # A landed item (outcome landed) takes more PRs: its `pr:` holds one <owner>/<repo>#<N> per repo, space separated,
 # and `merged:` their merge commits in the same order, so a task split across repos lands each on
 # its one item. Which repo this PR is in needs gh, so once_done checks it after the PR is read.
-case "$(jq -r 'if .state == "done" and .outcome == "landed" then "done-ok" else .state end' <<<"$it")" in
+# An item returned to its board row (end_reason: returned) is unfinished work parked there, as reap's ask_home
+# parks a session that ended on an ask; the ask's resume lands under it (ar-8222: OtPvmy's resume read
+# "done cancelled, not open" on ar-2567). It is reopened, its row started again, and claimed for this session
+# so reap reads it live while the checks run; agent-queue reopen refuses a row closed or worked by another item.
+case "$(jq -r 'if .state == "done" and .outcome == "landed" then "done-ok"
+  elif .state == "done" and .status == "cancelled" and .end_reason == "returned" then "returned" else .state end' <<<"$it")" in
 running | waiting | review | queued | done-ok) ;;
+returned)
+  if [ "$dry" -eq 1 ]; then
+    echo "item: $item was returned to its board row; a landing reopens it (agent-queue reopen $item)"
+  else
+    # A reopen that moved the item but could not start its row again exits 1 with the item running: that row
+    # is a line to act on, not a stop, since the landing closes it.
+    out=$(aq_retry reopen "$item" --why "agent-land #$pr lands it: the session that returned it ended on its ask" 2>&1) ||
+      [ "$(aq_retry show "$item" --json 2>/dev/null | jq -r '.state // empty')" = running ] ||
+      die "queue item $item was returned to its board row and could not be reopened, so nothing merged: $(lastline "$out")"
+    echo "item: reopened $item, returned to its board row, to land #$pr under it${out:+ ($(lastline "$out"))}"
+    [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || aq_retry claim "$item" >/dev/null 2>&1 ||
+      echo "item: could not record this session on $item (agent-queue claim)" >&2
+    it=$(aq_retry show "$item" --json 2>/dev/null) || die "queue item $item was reopened but could not be read again: re-run"
+  fi
+  ;;
 *) die "queue item $item is $(jq -r '.state + " " + (.status // "")' <<<"$it"), not open" ;;
 esac
 # With no --repo, the item's own pr:<owner>/<repo>#<pr> names the repo: the bare number alone would
