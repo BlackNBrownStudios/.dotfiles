@@ -286,16 +286,25 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   ADB_NOISE=1 run "$SUBJECT" --status
   assert_success
   assert_line "s21 S21SERIAL adb=ok sim=READY sms=ok"
+  ADB_NOISE=1 ADB_DENY="ONEPLUS" run "$SUBJECT"
+  assert_failure 3
+  assert_output --partial "oneplus refused the SMS read"
 }
 
 @test "a newer code-less text with a phone number does not yield its last digits" {
   sms S21SERIAL 60 "Acme code 482913"
   sms S21SERIAL 5 "Acme: questions? Call 1-800-555-1212"
   run "$SUBJECT" --match acme
+  assert_success
   assert_output "482913"
   sms S21SERIAL 2 "Acme support 800 555 1212 or 800.555.1212"
   run "$SUBJECT" --match acme
+  assert_success
   assert_output "482913"
+  sms S21SERIAL 1 "Globex login 735104 800-555-1212 or 12 Main St 4210"
+  run "$SUBJECT" --match globex
+  assert_success
+  assert_output "735104"
 }
 
 @test "each failing phone keeps its own error in the message" {
