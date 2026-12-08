@@ -477,20 +477,25 @@ asker_map() {
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
 # queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
-# its area from start until reap closes it, so a session that ended unreaped still holds it, except
-# one in review whose every pr: has its merged: commit, no partial landing left, that reap read gone
-# and could not close ($DIR/stuck/<slug>, which only reap's gone paths write): a red item waiting on its
-# watch (reap_close_ok) works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch for days, and
-# db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
+# its area from start until reap closes it, so a session that ended unreaped still holds it, except a
+# red item reap holds in review for its watch (watch_wait: reap read its session gone, its PR merged, and
+# the close waits on the watch reading OK): one in review whose every pr: has its merged: commit, no
+# partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
+# is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
+# for days, and db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
 queue_areas() {
-  local f stuck=()
-  for f in "$DIR"/stuck/*; do [ -e "$f" ] && stuck+=("${f##*/}"); done
+  local f gone=()
+  for f in "$DIR"/stuck/*; do
+    [ -e "$f" ] && watch_wait "${f##*/}" && gone+=("${f##*/}" "$(stat -c %Y "$f")")
+  done
   agent-queue list --json --state active 2>/dev/null | jq -r '
-    def words: [(. // "") | splits("\\s+") | select(. != "")];
+    def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
-    select(.area)
-    | select((.state == "review" and (.partial // "") != "yes" and (.slug | IN($ARGS.positional[])) and landed) | not)
-    | "\(.project)/\(.area)"' --args ${stuck[@]+"${stuck[@]}"} 2>/dev/null
+    def marked($m): $m[.slug] as $t | $t != null and $t >= (.started // "" | tostring | try fromdateiso8601 catch 0);
+    ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
+    | select(.area)
+    | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
+    | "\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
   return 0
 }
 
