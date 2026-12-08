@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """agent-store-check - every ~/.agent store has one registry line, and code reaches it by name.
 
-  agent-store-check [check] [--registry] [--names] [--writes] [--paths] [--dirs] [--root DIR] [--store DIR]
-  agent-store-check count [--json]   stores, how many name one writer, many or none, and the pin
+  agent-store-check [check] [--registry] [--names] [--writes] [--writers] [--paths] [--dirs] [--root DIR] [--store DIR]
+  agent-store-check count [--json]   stores, how many name one writer, many or none, and the pins
   agent-store-check files            the files still spelling a store path by hand (P3's worklist)
   agent-store-check list             each store: its writers, synced or local, what it holds
 
@@ -23,6 +23,10 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               the writer); the helpers refuse any other caller (exit 3, StoreError, Err), so this
               fails it before it runs; a name that is not a literal is not read, and a
               line of text (an echo, a docstring) that spells such a call counts as one
+  --writers   the writer debt is pinned: the writers past each store's first, summed, number exactly
+              `extra_writers_pinned`, and the stores naming no writer `no_writer_pinned`; a second
+              writer added to a store, or a new store with none, fails, and so does one fewer (lower
+              the pin), so both only fall
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
               fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
@@ -50,7 +54,9 @@ HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src
 # Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
 # path glob. Its store names still count for --names; only the --paths count skips it.
 LITERAL = {".claude/settings.json"}
-PARTS = ["registry", "names", "writes", "paths", "dirs"]
+PARTS = ["registry", "names", "writes", "writers", "paths", "dirs"]
+# The ratchets: each is a count in the registry that must equal what it counts, so it only falls.
+PINS = ["extra_writers_pinned", "no_writer_pinned", "paths_pinned"]
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 # The store's home itself: ~/.agent, $HOME/.agent, "$HOME"/.agent, ${HOME:-...}/.agent, an interpolated
@@ -194,9 +200,7 @@ def scan_tree(root):
 
 
 def check_registry(root, reg):
-    bad = []
-    if not isinstance(reg.get("paths_pinned"), int):
-        bad.append("paths_pinned is missing or not a number")
+    bad = [f"{p} is missing or not a number" for p in PINS if not isinstance(reg.get(p), int)]
     stores = reg.get("stores")
     if not isinstance(stores, dict) or not stores:
         return bad + ["no stores"]
@@ -254,14 +258,36 @@ def check_writes(reg, writes, reported=()):
     return bad
 
 
-def check_paths(reg, spelled):
-    pin, n = reg.get("paths_pinned"), len(spelled)
+def check_pin(reg, key, n, what, fix):
+    """The ratchet: `n` above the registry's `key` fails with `fix`, below it asks to lower the pin.
+    A missing pin is --registry's failure, not this one's."""
+    pin = reg.get(key)
     if not isinstance(pin, int) or n == pin:
         return []
     if n > pin:
-        return [f"{n} files spell a ~/.agent path, pinned {pin}: resolve the store with store_dir "
-                f"(.local/lib/agent-store.sh) or agent_core::store::dir; `agent-store-check files` lists them"]
-    return [f"{n} files spell a ~/.agent path, pinned {pin}: lower paths_pinned in {REGISTRY_REL} to {n}"]
+        return [f"{n} {what}, pinned {pin}: {fix}"]
+    return [f"{n} {what}, pinned {pin}: lower {key} in {REGISTRY_REL} to {n}"]
+
+
+def writer_debt(stores):
+    """(writers past each store's first, summed; stores naming no writer)."""
+    ns = [len(writers_of(e)) for e in stores.values() if isinstance(e, dict)]
+    return sum(n - 1 for n in ns if n > 1), ns.count(0)
+
+
+def check_writers(reg):
+    extra, none = writer_debt(reg.get("stores") or {})
+    return check_pin(reg, "extra_writers_pinned", extra, "writers past a store's first",
+                     "a store gets one writer: write through the file it names, not a second one "
+                     "(`agent-store-check list` shows each store's writers)") + \
+        check_pin(reg, "no_writer_pinned", none, "stores name no writer",
+                  "name the file that writes the new store as its writer")
+
+
+def check_paths(reg, spelled):
+    return check_pin(reg, "paths_pinned", len(spelled), "files spell a ~/.agent path",
+                     "resolve the store with store_dir (.local/lib/agent-store.sh) or "
+                     "agent_core::store::dir; `agent-store-check files` lists them")
 
 
 def store_path(arg):
@@ -318,6 +344,8 @@ def main(argv):
             bad += check_names(reg, names, unread)
         if "writes" in parts:
             bad += check_writes(reg, writes, names if "names" in parts else ())
+        if "writers" in parts:
+            bad += check_writers(reg)
         if "paths" in parts:
             bad += check_paths(reg, spelled)
         if "dirs" in parts:
@@ -331,8 +359,11 @@ def main(argv):
     if verb == "count":
         spelled = scan_tree(root)[0]
         ws = [len(writers_of(e)) for e in stores.values()]
+        extra, none = writer_debt(stores)
         c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
-             "no_writer": ws.count(0), "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}
+             "extra_writers": extra, "extra_writers_pinned": reg.get("extra_writers_pinned"),
+             "no_writer": none, "no_writer_pinned": reg.get("no_writer_pinned"),
+             "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}
         print(json.dumps(c) if as_json else " ".join(f"{k}={v}" for k, v in c.items()))
         return 0
     if verb == "files":

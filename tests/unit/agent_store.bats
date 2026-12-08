@@ -13,7 +13,7 @@ setup() {
   mkdir -p "$R/.config/agent-stores" "$R/.local/bin" "$R/.local/src/tool/tests"
   git -C "$R" init -q
   cat >"$R/.config/agent-stores/stores.json" <<'JSON'
-{"paths_pinned": 1, "stores": {
+{"extra_writers_pinned": 1, "no_writer_pinned": 0, "paths_pinned": 1, "stores": {
   "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold"},
   "plans": {"writers": [".local/bin/agent-hold", ".local/bin/doc-only"], "holds": "plans", "lazy": true}}}
 JSON
@@ -122,6 +122,39 @@ writer() {
   assert_output --partial "lower paths_pinned"
 }
 
+# reg <jq filter> -> the fixture registry, rewritten by the filter.
+reg() {
+  local f="$R/.config/agent-stores/stores.json"
+  jq "$1" "$f" >"$f.new" && mv "$f.new" "$f"
+}
+
+@test "--writers fails a second writer added to a store and a new store with none, and asks to lower a pin above the count" {
+  run "$CHECK" check --writers --root "$R"
+  assert_success
+  # A second writer on a store that had one, and a third on one that had two.
+  reg '.stores.holds = {"writers": [".local/bin/agent-hold", ".local/bin/doc-only"], "holds": "x"} | .stores.plans.writers += [".local/bin/agent-hold"]'
+  run "$CHECK" check --writers --root "$R"
+  assert_failure
+  assert_output --partial "FAIL 3 writers past a store's first, pinned 1: a store gets one writer"
+  reg '.stores.legacy = {"writers": [], "holds": "x"}'
+  run "$CHECK" check --writers --root "$R"
+  assert_failure
+  assert_output --partial "FAIL 1 stores name no writer, pinned 0: name the file that writes"
+  # Debt paid down: one writer each and no writer-less store leaves a pin above its count.
+  reg 'del(.stores.legacy) | .stores.holds = {"writer": ".local/bin/agent-hold", "holds": "x"} | .stores.plans = {"writer": ".local/bin/doc-only", "holds": "x"}'
+  run "$CHECK" check --writers --root "$R"
+  assert_failure
+  assert_output --partial "FAIL 0 writers past a store's first, pinned 1: lower extra_writers_pinned"
+  refute_output --partial "no writer"
+}
+
+@test "--registry fails a missing pin" {
+  reg 'del(.extra_writers_pinned)'
+  run "$CHECK" check --registry --root "$R"
+  assert_failure
+  assert_output --partial "extra_writers_pinned is missing or not a number"
+}
+
 @test "the paths count catches \"\$HOME\"/.agent, an interpolated home and a \".agent/<store>\" string, and passes a plain .agent word" {
   printf 'ls "$HOME"/.agent/holds/*.md\n' >"$R/.local/bin/quoted-home"
   printf 'p = os.path.join(HOME, ".agent/holds")\n' >"$R/.local/src/tool/joined.py"
@@ -204,7 +237,7 @@ writer() {
 
 @test "--registry fails a writer that does not exist, two writer keys, and no holds line" {
   cat >"$R/.config/agent-stores/stores.json" <<'JSON'
-{"paths_pinned": 1, "stores": {
+{"extra_writers_pinned": 0, "no_writer_pinned": 1, "paths_pinned": 1, "stores": {
   "holds": {"writer": ".local/bin/gone", "holds": "x"},
   "both": {"writer": ".local/bin/agent-hold", "writers": [], "holds": "x"},
   "mute": {"writers": []}}}
@@ -236,7 +269,7 @@ JSON
 @test "count reads the writers: one, many, none" {
   run "$CHECK" count --root "$R"
   assert_success
-  assert_output "stores=2 one_writer=1 many_writers=1 no_writer=0 paths=1 paths_pinned=1"
+  assert_output "stores=2 one_writer=1 many_writers=1 extra_writers=1 extra_writers_pinned=1 no_writer=0 no_writer_pinned=0 paths=1 paths_pinned=1"
 }
 
 @test "agent_store.py: store_dir resolves like the shell helper, and write=True answers only the declared writer" {
