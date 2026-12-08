@@ -902,7 +902,7 @@ cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT AQ_ADD_REVIEW_PR ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' shape_sig=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
@@ -917,7 +917,7 @@ cmd_add() {
   add_resolve
   add_row_type
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
+  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project" AQ_ADD_REVIEW_PR="$pr"
   add_admit
   add_hold
   add_takes

@@ -59,14 +59,22 @@ after_status() {
   fi
 }
 
-# stack_pr <slug> -> sets STK to the open PR (owner/repo#N) of the live item <slug>, empty when it has
+# stack_pr <slug> [<item file> <tags>] -> sets STK to the open PR (owner/repo#N) of the live item <slug>, empty when it has
 # none: a PR it recorded while open (`open_pr:`, which agent-land sets before the checks, or the `pr:`
 # of a --pr-only run) that its forge still reads OPEN. An `after:` on such an item is stacked, not
 # held: the dependent starts on that PR's head (fleet-dispatch cmd_start), and agent-land merges it
 # only once <slug> closed ok.
+# Given the waiting item's <tags> and <item file> (none: the add under way, its --pr in AQ_ADD_REVIEW_PR), a
+# validate item with a review_pr: gets none: it stacks only on that PR (review_stack), never on its author's
+# other PRs, which may live in another repo, so 14 reviews were cut in the wrong checkout (ar-8262). Its review
+# PR unreadable or no longer open, it waits on its author.
 stack_pr() {
   local f ref MEMO_V
   STK=""
+  if [[ " ${3-} " == *" validate "* ]]; then
+    ref="${AQ_ADD_REVIEW_PR-}"; [ -z "${2-}" ] || ref="$(fm_get "$2" review_pr)"
+    [ -z "$ref" ] || return 0
+  fi
   f="$(find_item "$1")" || return 0
   case "$(state_of "$f")" in running | waiting | review) ;; *) return 0 ;; esac
   for ref in $(fm_get "$f" open_pr) $(fm_get "$f" pr); do
@@ -82,6 +90,8 @@ stack_pr() {
 # after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
 # board-row gate (cmd_gate after/<row>) knows none, and the item it promotes is held by this check. Unresolved
 # on either side counts as the same: the old behaviour.
+# hold_for skips it for a validate item with no review_pr: (stack_pr): its author closes only when it lands that PR,
+# so a hold never releases, and fleet-dispatch's stack_base cuts its worktree in the PR's repo instead (ar-2940).
 stack_same_checkout() {
   local repo proj pdir odir
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
@@ -114,7 +124,7 @@ add_stacks() {
 }
 
 # review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
-# (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
+# (cmd_validate's add --pr; no file: the add under way's, AQ_ADD_REVIEW_PR) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
 # It sets rather than prints: hold_for asks it of every item a listing holds, and a fork each cost 1-2 ms (ar-7868).
 # hold_for stacks it there, not on the author's own PRs (stack_pr), which miss it once the author closed on
 # another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750
@@ -123,8 +133,8 @@ review_stack() {
   local ref MEMO_V AST
   local -a a
   read -ra a <<<"$3"
-  [ -n "$1" ] && [[ " $2 " == *" validate "* ]] && [ "${#a[@]}" -eq 1 ] || return 0
-  ref="$(fm_get "$1" review_pr)"
+  [[ " $2 " == *" validate "* ]] && [ "${#a[@]}" -eq 1 ] || return 0
+  ref="${AQ_ADD_REVIEW_PR-}"; [ -z "$1" ] || ref="$(fm_get "$1" review_pr)"
   [ -n "$ref" ] || return 0
   after_status "${a[0]}"
   case "$AST" in ok | "") ;; *) return 0 ;; esac
@@ -149,15 +159,9 @@ hold_for() {
     after_status "$s"
     case "$AST" in
       ok) ;;
-      # A validate item with a review_pr: stacks only on that PR (review_stack, above), never on its
-      # author's other PRs, which may live in another repo: 14 reviews were cut in the wrong checkout
-      # (ar-8262). Its review PR unreadable or no longer open, it waits on its live author.
-      "") STK=""
-        if [ -z "$dep" ] || [[ " $tags " != *" validate "* ]] || [ -z "$(fm_get "$dep" review_pr)" ]; then
-          stack_pr "$s"
-          [ -z "$STK" ] || stack_dependent "$dep" || STK=""
-          [ -z "$STK" ] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
-        fi
+      "") stack_pr "$s" "$dep" "$tags"
+        [ -z "$STK" ] || stack_dependent "$dep" || STK=""
+        [ -z "$STK" ] || [[ " $tags " == *" validate "* ]] || stack_same_checkout "$STK" "$([ -z "$dep" ] && echo "${AQ_ADD_PROJECT-}" || fm_get "$dep" project)" || STK=""
         if [ -n "$STK" ]; then HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$STK"; else live="$live${live:+ }$s"; fi ;;
       # Any other close releases only if that slug is queued again and closes ok: say so, so the
       # list and the hub show a dead hold apart from a live one.
