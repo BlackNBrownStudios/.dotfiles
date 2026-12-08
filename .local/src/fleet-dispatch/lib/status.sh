@@ -991,9 +991,9 @@ hour_events() {
         else empty end' 2>/dev/null || :
 }
 
-# starve_record -- the starved.json record as one JSON object without its ts, nothing when it is missing, unreadable or
+# starve_fresh -- the starved.json record as one JSON object without its ts, nothing when it is missing, unreadable or
 # older than twice DISPATCH_STARVED_MIN (a record from another host or an old trip must not name the branch).
-starve_record() {
+starve_fresh() {
   jq -c --arg min "$DISPATCH_STARVED_MIN" 'select(.ts >= now - ($min | tonumber) * 120) | del(.ts)' "$STARVED_REC" 2>/dev/null
 }
 
@@ -1030,8 +1030,7 @@ dispatch_stats() {
     --kick) shift; kick_lag "$@"; return ;;
     *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac
-  now=$(date +%s)
-  hr=$(headroom_last)
+  now=$(date +%s); hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
   flow=$(notes log --steps --json 2>/dev/null | jq -c -L "$HERE/../src/fleet-dispatch" 'include "flow"; flow_hours' 2>/dev/null) && [ -n "$flow" ] || flow='{}'
@@ -1055,7 +1054,8 @@ dispatch_stats() {
   printf '%s\n' "$ev" |
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
-      --argjson low "$DISPATCH_LOW_WATER" --slurpfile starve <(starve_record) \
+      --argjson low "$DISPATCH_LOW_WATER" \
+      --slurpfile starve <(starve_fresh) \
       --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
