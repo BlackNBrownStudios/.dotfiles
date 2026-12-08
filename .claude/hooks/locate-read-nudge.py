@@ -11,7 +11,6 @@ the pair exists the read is still needed, and a deny would cost one more respons
 hook.locate-read-nudge.MODE: deny (the default) prints the nudge, report logs it, off skips the
 hook. Fail-open: any error prints nothing.
 """
-import json
 import os
 import sys
 
@@ -26,30 +25,15 @@ NUDGE = (
 
 def nudge_text(data):
     """The nudge for this call, or None when it reads nothing an earlier grep located."""
-    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "src", "claude-recall")
-    if lib not in sys.path:
-        sys.path.append(lib)
+    tin = data.get("tool_input") or {}
+    if not data.get("transcript_path") or (data.get("tool_name") == "Read" and not tin.get("limit")):
+        return None  # a Read with no limit is a whole-file read, never a pair: skip the import
+    sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "src", "claude-recall"))
     from claude_recall.tool_calls import LOCATE_CONTEXT, locate_pair
-    tool, tin = data.get("tool_name"), data.get("tool_input") or {}
-    transcript = data.get("transcript_path")
-    if tool not in ("Read", "Bash") or not transcript:
-        return None
-    path = locate_pair(transcript, data.get("tool_use_id"), tool, tin, data.get("cwd") or os.getcwd())
+    path = locate_pair(data["transcript_path"], data.get("tool_use_id"), data.get("tool_name"), tin,
+                       data.get("cwd") or os.getcwd())
     return NUDGE.format(path=path, near=LOCATE_CONTEXT) if path else None
 
 
-def main():
-    try:
-        mode = hooklib.hook_mode("locate-read-nudge")
-        text = None if mode == "off" else nudge_text(json.load(sys.stdin))
-        if text and mode == "report":
-            hooklib.log_would_deny("locate-read-nudge", text)
-        elif text:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
-    except Exception:
-        pass
-    sys.exit(0)
-
-
 if __name__ == "__main__":
-    main()
+    hooklib.run(nudge_text, "locate-read-nudge", emit=hooklib.context)

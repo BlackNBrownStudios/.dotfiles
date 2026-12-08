@@ -11,6 +11,7 @@ setup() {
   F="$D/src.py"
   export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides" SETTINGS_HOOK_REPORT="$D/hook-report.jsonl"
   : > "$T"
+  R30="{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
 }
 
 # call MID ID NAME INPUT: an assistant line carrying one tool_use (calls with one MID are one response)
@@ -39,16 +40,16 @@ nudge() {
 
 @test "a Read or a sed -n range within 40 lines of an earlier numbered hit gets the rg -C nudge" {
   grep_hit m1
-  call m2 r1 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  call m2 r1 Read "$R30"
   call m3 r2 Bash "$(jq -nc --arg c "sed -n 20,70p $F" '{command:$c}')"
-  run nudge r1 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  run nudge r1 Read "$R30"
   assert_output --partial 'locate-read-nudge: '
   assert_output --partial "rg -n -C 20 <pattern> $F"
   run nudge r2 Bash "$(jq -nc --arg c "sed -n 20,70p $F" '{command:$c}')"
   assert_output --partial 'locate-read-nudge: '
 }
 
-@test "negative control: a far range, a whole-file read, an unnumbered grep, a grep in the same response and a write between get nothing" {
+@test "negative control: a range far from the hit and a whole-file read get nothing" {
   grep_hit m1
   call m2 r1 Read "{\"file_path\":\"$F\",\"offset\":200,\"limit\":20}"
   call m3 r2 Read "{\"file_path\":\"$F\"}"
@@ -56,35 +57,41 @@ nudge() {
   assert_output ''
   run nudge r2 Read "{\"file_path\":\"$F\"}"
   assert_output ''
-  : > "$T"
+}
+
+@test "negative control: a grep that prints no line numbers is no pair" {
   call m1 g1 Bash "$(jq -nc --arg c "rg foo $F" '{command:$c}')"
   result g1 "foo = 1"
-  call m2 r3 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
-  run nudge r3 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  call m2 r1 Read "$R30"
+  run nudge r1 Read "$R30"
   assert_output ''
-  : > "$T"
+}
+
+@test "negative control: a grep in the same response as the read is no pair" {
   grep_hit m1
-  call m1 r4 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
-  run nudge r4 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  call m1 r1 Read "$R30"
+  run nudge r1 Read "$R30"
   assert_output ''
-  : > "$T"
+}
+
+@test "negative control: a write to the file between the grep and the read is no pair" {
   grep_hit m1
   call m2 e1 Edit "{\"file_path\":\"$F\",\"old_string\":\"a\",\"new_string\":\"b\"}"
-  call m3 r5 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
-  run nudge r5 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  call m3 r1 Read "$R30"
+  run nudge r1 Read "$R30"
   assert_output ''
 }
 
 @test "report mode logs the nudge and prints nothing; off prints nothing; a bad payload fails open" {
   grep_hit m1
-  call m2 r1 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  call m2 r1 Read "$R30"
   printf 'hook.locate-read-nudge.MODE|report||\n' > "$SETTINGS_OVERRIDES"
-  run nudge r1 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  run nudge r1 Read "$R30"
   assert_output ''
   run jq -r .hook "$SETTINGS_HOOK_REPORT"
   assert_output locate-read-nudge
   printf 'hook.locate-read-nudge.MODE|off||\n' > "$SETTINGS_OVERRIDES"
-  run nudge r1 Read "{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  run nudge r1 Read "$R30"
   assert_output ''
   run bash -c "echo 'not json' | python3 '$HOOK'"
   assert_success
