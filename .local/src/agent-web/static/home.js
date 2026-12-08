@@ -376,7 +376,7 @@ async function queueFix(name) {
   hst.fix[name] = "busy";
   renderHome();
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, invalidates: ["/api/queue", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     hst.fix[name] = { ok: true, text: `queued ${out.out || ""}`.trim() };
   } catch (e) { hst.fix[name] = { ok: false, text: e.message }; }
   renderHome();

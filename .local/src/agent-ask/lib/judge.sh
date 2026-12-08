@@ -64,9 +64,10 @@ cmd_judge() {
     judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
     return 0
   fi
-  # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
+  # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
+  # one that carries set: is the human's too (ask_sets_words).
   local policy floor; policy="$(judge_conf PROMPT "")"
-  if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+  if floor="$(human_floor "$(ask_text "$f")" "$f")" || floor="$(ask_sets_words "$f")"; then
     # shellcheck disable=SC2086 # a word list
     drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
@@ -460,7 +461,7 @@ standing_order_for() {
   [ -z "$(field "$f" audit_of)" ] && [ -z "$(field "$f" resume)" ] || return 1
   [ "$(field "$f" judge_level)" != critical ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   case "$(field "$f" judge_rule)" in external|knowledge) return 1 ;; esac
-  ! human_floor "$(ask_text "$f")" "$f" >/dev/null || return 1
+  ! human_floor "$(ask_text "$f")" "$f" >/dev/null && ! ask_sets_words "$f" >/dev/null || return 1
   key="$(field "$f" project)/$kind/$(ask_shape "$(field "$f" question)")"
   while IFS= read -r row; do
     [ "${row%=*}" = "$key" ] || continue
@@ -547,6 +548,9 @@ standing_pass() {
 #                             the last batch listed that is still pending, for its PARK_DAYS (the days
 #                             park.conf gives for its item's priority), never answering it, then list
 #                             today's batch and keep it. A second call the same day prints the same batch.
+#                             The batch parks an ask once (`batch_parked:`, kept for the ask's life:
+#                             no park, unpark or returned answer drops it): back from that park, it is
+#                             listed each day until it is answered or closed.
 #   agent-ask batch --take    answer each ask of the batch still pending with its recommendation, as the
 #                             one reply the human gives; one with no recommendation is left for its card.
 #                             An agent session answers as agent, so what only the human may answer stays pending.
@@ -577,7 +581,13 @@ cmd_batch() {
     f="$(find_ask "$id")"
     [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
     [[ "$(field "$f" parked_until)" > "$(now_utc)" ]] && continue
-    cmd_park "$id" </dev/null 2>/dev/null || true
+    # Once only: back from its batch park, an ask stays in each day's batch until answered.
+    # The stamp goes first, so a run cut off between the two writes leaves it listed, never parked twice.
+    [ -z "$(field "$f" batch_parked)" ] || continue
+    fm_set "$f" batch_parked "$(now_iso)" || continue
+    # cmd_park can exit 0 without its write landing, so the park is read back, not taken on its word.
+    cmd_park "$id" </dev/null 2>/dev/null && [[ "$(field "$f" parked_until)" > "$(now_utc)" ]] ||
+      { drop_field "$f" batch_parked; echo "agent-ask batch: could not park $id; it stays in the batch" >&2; }
   done < <(cut -f2 "$AGENT_ASK_BATCH" 2>/dev/null)
   mkdir -p "$(dirname "$AGENT_ASK_BATCH")" || return 1
   tmp="$(mktemp "$AGENT_ASK_BATCH.XXXXXX")" || return 1
@@ -585,7 +595,7 @@ cmd_batch() {
     $33 == "" && $5 != "approval" && ($34 == "self" || $34 == "repo" || $34 == "fleet") {
       q = $6; gsub(/[\t\n]/, " ", q); print day "\t" $1 "\t" $2 "\t" $11 "\t" substr(q, 1, 300) }' > "$tmp" || { rm -f "$tmp"; return 1; }
   mv "$tmp" "$AGENT_ASK_BATCH"
-  echo "agent-ask batch: cut today's batch, parked what the last one left open" >&2
+  echo "agent-ask batch: cut today's batch, parked what the last one left open that the batch had not parked before" >&2
   cut -f2- "$AGENT_ASK_BATCH"
 }
 

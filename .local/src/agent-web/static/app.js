@@ -671,6 +671,7 @@ function dispatch(ev) {
   // memory (the sidebar's /api/agents too).
   if (ev.kind === "ready") {
     queryReady(ev.of);
+    if (ev.of === "project-page") pPageReady();
     return null;
   }
   let read = null;

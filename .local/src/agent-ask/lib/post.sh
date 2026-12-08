@@ -69,7 +69,7 @@ resume_form_ok() {
   return 1
 }
 
-# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker check) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
+# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker check sets) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
 post_args_parse() {
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -86,6 +86,7 @@ post_args_parse() {
       --context) context="$2"; shift 2 ;;
       --audit-of) audit_of="$2"; shift 2 ;;
       --check)   check="${2:-}"; shift 2 ;;
+      --set)     sets="${2:-}"; shift 2 ;;
       --blocker) blocker="$(blocker_key "${2:-}")"; shift 2
                  [[ "$blocker" == ?*/?*:?* ]] || { echo "agent-ask post: --blocker is <owner/repo>:<cause>, e.g. kblack0610/.dotfiles-private:billing" >&2; return 2; } ;;
       --preview) [ $# -ge 2 ] && [ -f "$2" ] && [[ "$2" != *[$'|\t\n']* ]] || { echo "agent-ask post: no preview file ${2:-} (or its path has a |, tab or newline)" >&2; return 2; }
@@ -221,6 +222,43 @@ post_check() {
   return 0
 }
 
+# post_sets_check: settles cmd_post's locals sets and option_notes (dynamic scope). --set is one
+# `key=value` per option, pipe-aligned with --options (an empty entry sets nothing): a registry key
+# that is not locked, with a value of its type and bounds. Each option that sets one gets ", sets
+# <key> to <value>" on its meaning, so the card says what that answer does. Then a --check that reads
+# `settings get <key>` of a who: human key needs a --set entry for that key: only the human moves it,
+# and an answer that applied nothing could only be asked again (ar-8181). Returns 2 on a refusal.
+post_sets_check() {
+  local os=() ss=() ns=() i e k v why re rest
+  [ -n "${sets//|/}" ] || sets=""
+  if [ -n "$sets" ]; then
+    [ -n "$options" ] || { echo "agent-ask post: --set needs --options: one key=value per option, in the same order, '|' between" >&2; return 2; }
+    IFS='|' read -r -a os <<< "$options"; IFS='|' read -r -a ss <<< "$sets"; IFS='|' read -r -a ns <<< "$option_notes"
+    [ "${#ss[@]}" -le "${#os[@]}" ] || { echo "agent-ask post: --set has ${#ss[@]} entries and --options ${#os[@]} options; one entry per option, empty for an option that sets nothing (a value holds no '|')" >&2; return 2; }
+    for i in "${!ss[@]}"; do
+      e="${ss[i]}"; [ -n "$e" ] || continue
+      k="${e%%=*}"; v="${e#*=}"
+      [ -n "$k" ] && [ "$k" != "$e" ] || { echo "agent-ask post: --set entry '$e' is not key=value" >&2; return 2; }
+      if settings_locked "$k"; then echo "agent-ask post: --set: $(settings_locked_words "$k")" >&2; return 2; fi
+      why="$(settings_check "$k" "$v")" || { echo "agent-ask post: --set: $why" >&2; return 2; }
+      ns[i]="${ns[i]}, sets $k to $v"
+    done
+    # post_options_split gave every option its meaning, so ns has one note per option.
+    option_notes="$(printf '%s|' "${ns[@]}")"; option_notes="${option_notes%|}"
+  fi
+  # Every `settings get <key>` the check reads, the key bare or quoted.
+  re='(^|[^[:alnum:]_.-])settings[[:space:]]+get[[:space:]]+["'"'"']?([^][:space:]'"'"'"|;&)]+)'
+  rest="$check"
+  while [[ "$rest" =~ $re ]]; do
+    k="${BASH_REMATCH[2]}"; rest="${rest#*"${BASH_REMATCH[0]}"}"
+    settings_who_human "$k" || continue
+    [[ "|$sets|" == *"|$k="* ]] && continue
+    echo "agent-ask post: its --check reads $k, a who: human setting that only the human moves, and no --set names it: add --set '$k=<value>|' (one entry per option, in --options order) so their answer on agent-web applies it; without it the answer applies nothing and the ask could only be asked again" >&2
+    return 2
+  done
+  return 0
+}
+
 # post_blocker_lock: takes the blocker lock on cmd_post's local fd variable blk; dynamic scope, because the fd must outlive this call
 post_blocker_lock() {
   mkdir -p "$ASKS_ROOT" 2>/dev/null
@@ -237,7 +275,7 @@ post_new_file() {
   printf '%s\n' "$file"
 }
 
-# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker check)
+# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker check sets)
 post_write_ask() {
   {
     printf 'id: %s\n'         "$2"
@@ -271,6 +309,7 @@ post_write_ask() {
     [ -z "$previews" ] || printf 'previews: %s\n' "$(oneline "$previews")"
     [ -z "$blocker" ] || printf 'blocker: %s\n' "$blocker"
     [ -z "$check" ] || printf 'check: %s\nhost: %s\n' "$check" "$FLEET_HOST"
+    [ -z "$sets" ] || printf 'set: %s\n' "$sets"
   } > "$1"
 }
 
@@ -318,7 +357,7 @@ post_deliver() {
 # floor check reads only the poster's own words, never that default.
 cmd_post() {
   local project="" profile="" session="" agent="" task="" kind="question" \
-        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker="" check=""
+        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker="" check="" sets=""
   post_args_parse "$@" || return
   [ -n "$question" ] || { echo "agent-ask post: no question given" >&2; return 2; }
   question="$(oneline "$question")"
@@ -345,6 +384,7 @@ cmd_post() {
   post_check_recommend "$options" "$recommend" "$why" || return
   local blk="" shared=""
   post_check "$kind" "$audit_of" "$question" "$blocker" "$options" "$recommend" || return
+  post_sets_check || return
 
   # One blocker, one ask: a pending ask on the same blocker takes this session as another
   # `claude_session:` line and post prints its id, so the answer reaches every session waiting on

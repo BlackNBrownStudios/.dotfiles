@@ -565,4 +565,39 @@ load 'common'
   assert_output 1
   # negative control: a plain routed ask carried no resume or blocker, so it stays cancelled
   grep -qx 'status: cancelled' "$plain"
+
+@test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {
+  local chk='[ "$(settings get kinds.release.enabled)" = nope ]'
+  run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --check "$chk" 'turn release rows on?'
+  assert_failure 2
+  [[ "$stderr" == *"reads kinds.release.enabled, a who: human setting"*"--set 'kinds.release.enabled=<value>|'"* ]] || fail "$stderr"
+  [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
+  # a quoted key, or a who: human key read after another key, is caught too
+  for c in '[ "$(settings get "kinds.release.enabled")" = nope ]' '[ "$(settings get runner.ask-sweep.ENABLED)$(settings get kinds.release.enabled)" = x ]'; do
+    run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check "$c" 'turn release rows on?'
+    assert_failure 2
+    [[ "$stderr" == *"reads kinds.release.enabled, a who: human setting"* ]] || fail "$c: $stderr"
+  done
+  # a --set for another key does not cover the key the check reads
+  run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set 'pace.BURN_OVER_PCT=100|' --check "$chk" 'turn release rows on?'
+  assert_failure 2
+  # each --set entry is a known, unlocked key with a value of its type, one entry per option at most
+  for s in 'kinds.release.enabled=maybe|' 'kinds.release.enabled|' 'no.such.key=1|' 'kinds.release.enabled=true|x=1|y=2'; do
+    run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set "$s" 'turn release rows on?'
+    assert_failure 2
+  done
+  run "$AGENT_ASK" post --project demo --set 'kinds.release.enabled=true' 'turn release rows on?'
+  assert_failure 2
+  [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
+  run "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --set 'kinds.release.enabled=true|' --check "$chk" 'turn release rows on?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'set: kinds.release.enabled=true|'
+  assert_line 'option_notes: dispatch release rows, sets kinds.release.enabled to true|leave them'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a check on a who: any key needs no --set
+  run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check '[ "$(settings get runner.ask-sweep.ENABLED)" = nope ]' 'sweep on?'
+  assert_success
+  run cat "$(the_ask)"
+  refute_line --regexp '^set: '
 }
