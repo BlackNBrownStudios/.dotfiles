@@ -198,6 +198,7 @@ wt_revive_bundle() {
   wt_lock "$alock" || { rm -f "$lock"; panel_die "an archive or revive of $repo is running"; }
   # shellcheck disable=SC2064 # expand now: these are local, and gone by the time EXIT fires
   trap "wt_archive_refs_clear $(printf '%q' "$main"); rm -f $(printf '%q %q' "$lock" "$alock")" EXIT
+  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   wt_archive_refs_clear "$main"
   git -C "$main" fetch -q "$file" "+$ref:$ref" || panel_die "cannot fetch from $file"
   snap=$(git -C "$main" rev-parse --verify "$ref^{commit}") && base=$(git -C "$main" rev-parse --verify "$snap^") ||
