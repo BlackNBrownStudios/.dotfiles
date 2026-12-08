@@ -398,12 +398,17 @@ impl Window {
     }
 
     pub fn keeps(&self, r: &Work) -> bool {
-        let when = r.when.as_deref();
+        self.keeps_at(r.finished(), r.when.as_deref())
+    }
+
+    /// The window over any row's finished flag and `YYYY-MM-DD[THH:MM]` stamp (a task row's
+    /// [`crate::tasks::Row::done_at`]).
+    pub fn keeps_at(&self, finished: bool, when: Option<&str>) -> bool {
         match self {
             Window::All => true,
-            Window::Day(d) => r.finished() && when.is_some_and(|w| w.starts_with(d.as_str())),
+            Window::Day(d) => finished && when.is_some_and(|w| w.starts_with(d.as_str())),
             // A row with no time cannot be placed outside a window, so it is not hidden by one.
-            Window::Since(d) => !r.finished() || when.is_none_or(|w| w >= d.as_str()),
+            Window::Since(d) => !finished || when.is_none_or(|w| w >= d.as_str()),
         }
     }
 }

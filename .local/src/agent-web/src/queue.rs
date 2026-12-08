@@ -178,6 +178,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
         .route("/api/tasks", get(crate::tasks::get))
+        .route("/api/tasks/work", get(crate::worklog::get))
         .route("/api/tasks/{stage}", get(crate::tasks::stage))
 }
 

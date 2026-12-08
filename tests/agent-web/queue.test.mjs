@@ -265,7 +265,7 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
 // ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
-const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer"];
+const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
 // state), the two facets, every column.

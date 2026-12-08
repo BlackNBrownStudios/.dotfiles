@@ -317,7 +317,6 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
 }

@@ -98,7 +98,21 @@ fn put_item(r: &mut Row, i: &Item) {
     r.started = i.started.clone().filter(|s| !s.is_empty());
     r.account = i.account.clone().filter(|s| !s.is_empty());
     r.source = i.source().map(str::to_string);
+    r.plan = i.plan_label.clone();
+    r.cost = i.cost();
+    r.unproven = i.unproven();
+    let words: Vec<&str> = i.pr_refs().collect();
+    if let Some((label, url)) = words.first().and_then(|w| crate::queue::pr_link_of(w)) {
+        let more = words.iter().collect::<std::collections::HashSet<_>>().len() - 1;
+        r.pr_label = Some(if more > 0 { format!("{label} +{more}") } else { label });
+        r.pr_url = url;
+    }
     if i.state == State::Done {
+        r.finished = i.finished_at().map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%dT%H:%M")
+                .to_string()
+        });
         r.status = Some(
             i.status
                 .clone()
@@ -156,7 +170,12 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
             .unwrap_or_default(),
         project: Some(i.project.clone()).filter(|p| !p.is_empty()),
         lane: "agent".into(),
-        r#type: i.kind.clone(),
+        // The item's own type, else the one its task led with (`fix(hub): ...`).
+        r#type: i
+            .kind
+            .clone()
+            .filter(|k| !k.is_empty())
+            .or_else(|| crate::text::clean(&i.task).kind),
         area: i.area.clone(),
         state: state_of(i.state).into(),
         priority: i.priority.clone(),
@@ -479,6 +498,44 @@ mod tests {
         let rows = run(&f, &[today, old], &[], &[]);
         assert_eq!(rows.len(), 1);
         assert_eq!(stage(&rows, "today").stage, "done");
+    }
+
+    #[test]
+    fn a_done_item_carries_the_facts_log_work_draws_and_its_window_keeps_it() {
+        use crate::worklog::Window;
+        let f = feed(vec![], vec![]);
+        let mut i = item("shipped", State::Done, None);
+        i.task = "fix(hub): the jump arc".into();
+        i.finished = Some("2026-12-03T08:30:00Z".into());
+        i.status = Some("failed".into());
+        i.plan_label = Some("a-plan P2".into());
+        i.cost_usd = Some(1.5);
+        i.pr = Some("Kblack0610/.dotfiles#12, #13".into());
+        let all_done = all(&Sources {
+            feed: &f,
+            items: &[i],
+            inbox: &[],
+            candidates: &[],
+            done_since: 0,
+        });
+        let r = stage(&all_done, "shipped");
+        assert_eq!(r.r#type.as_deref(), Some("fix"), "the type its task led with");
+        assert_eq!(r.status.as_deref(), Some("failed"));
+        assert_eq!(r.plan.as_deref(), Some("a-plan P2"));
+        assert_eq!(r.cost, Some(1.5));
+        assert_eq!(r.pr_label.as_deref(), Some(".dotfiles#12 +1"));
+        assert_eq!(
+            r.pr_url.as_deref(),
+            Some("https://github.com/Kblack0610/.dotfiles/pull/12")
+        );
+        let day = r.done_at().expect("a finished item says when");
+        assert_eq!(day.len(), "2026-12-03T08:30".len());
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        assert!(Window::parse("", today).keeps_at(true, Some("2026-12-04T00:00")));
+        assert!(!Window::parse("", today).keeps_at(true, Some("2026-12-01T00:00")));
+        assert!(Window::parse("30d", today).keeps_at(true, Some("2026-12-01T00:00")));
+        let view = View::new::<Row>("stage:done lane:agent status:failed", "", "", "");
+        assert_eq!(view.apply(&all_done).len(), 1);
     }
 
     #[test]

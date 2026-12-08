@@ -472,12 +472,10 @@ fn fleet_tables() -> [PhoneTable; 8] {
 fn row_tables() -> Vec<PhoneTable> {
     vec![
         phone_table::<crate::home::Need>(),
-        phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
         phone_table::<crate::boards::Ask>(),
         phone_table::<crate::queue::QueueRow<'static>>(),
-        phone_table::<crate::queue::Candidate>(),
         phone_table::<crate::tasks::Row>(),
         phone_table::<crate::tasks::SprintRow>(),
         phone_table::<crate::project_sprints::Past>(),

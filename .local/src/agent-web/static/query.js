@@ -183,7 +183,7 @@ const QUERY_READY = {
   "/api/fleet": ["judge-eval"],
   "/api/fleet/runner": ["judge-eval"],
   "/api/actions": ["actions", "queue", "alerts"],
-  "/api/log/work": ["worklog"],
+  "/api/tasks/work": ["worklog", "board"],
   "/api/log/intake": ["intake"],
   "/api/releases": ["builds", "queue", "releases-checks"],
   "/api/releases/lanes": ["builds", "queue"],
