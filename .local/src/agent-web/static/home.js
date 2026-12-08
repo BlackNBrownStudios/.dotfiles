@@ -71,14 +71,15 @@ function takeHome(p, path) {
   hst.reading = !!p.fetching;
   const d = p.data;
   if (!d) return;
-  const keys = new Set((d.needs || []).map(needKey));
+  // An open row may sit in Needs you or in the Decide fold.
+  const keys = new Set([...(d.needs || []), ...(d.decisions ?? [])].map(needKey));
   if (d !== hst.data) {
     if (hst.data && hst.propFrom > p.from) for (const k of PROP_KEYS) d[k] = hst.data[k];
     hst.data = d;
     for (const k of hst.open) if (!keys.has(k)) hst.open.delete(k);
   }
   const want = hst.want;
-  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
+  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) askst.open.decide = true; } else hst.gone = want; hst.want = null; }
 }
 
 // Home's four reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
@@ -324,6 +325,19 @@ function needsBody(h) {
   return tblPanel(tblHead(t, needCols(t)), rows.map(needRow));
 }
 
+// Home's Decide fold: the day's decisions (hub_core::home Home::decisions), asks the judge levelled
+// below critical and plans waiting on approval. They wait on you but not now, so they are counted
+// by the Needs you card's Decide part and never in its headline. The same rows as Needs you, whole
+// and in rank order (the server's `decisions_table` gives the columns), each opening its answer
+// card in place; shut until opened, and absent with none. An answer cached before the server sent
+// `decisions` has none to draw.
+function decideSection(h) {
+  const rows = h.decisions ?? [];
+  if (!rows.length) return "";
+  const t = h.decisions_table;
+  return cfold("decide", `Decide <span class="muted">${rows.length}</span>`, tblPanel(tblHead(t, needCols(t), true), rows.map(needRow)), askst.open);
+}
+
 // A refresh that failed while cards are held says so, so the last grid never reads as current.
 const staleSaid = () => `cards not refreshed: ${hst.cardsErr}`;
 const cardsHtml = (cards) => (hst.cardsErr ? `<div class="cline warn">${esc(staleSaid())}</div>` : "") + `<div class="kgrid">${cards.map(cardHtml).join("")}</div>`;
@@ -382,7 +396,7 @@ function drawHome() {
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + decideSection(h) + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.

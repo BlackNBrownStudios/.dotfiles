@@ -896,6 +896,9 @@ struct HomeShown {
     #[serde(flatten)]
     page: proposals::HomePage,
     table: Summary,
+    /// The Decide fold's columns (`home.decisions` is sent whole, in rank order): Needs you's own
+    /// columns, so the fold's rows read like the table's.
+    decisions_table: Summary,
 }
 
 /// The view narrows `needs` here and nowhere else: `build` and everything else that reads Home
@@ -924,9 +927,11 @@ fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
         table.links = table::links(&rows);
     }
     home.needs = rows.into_iter().cloned().collect();
+    let decisions_table = View::new::<Need>("", "", "", "").summary(&home.decisions).1;
     HomeShown {
         page: proposals::page(home, &q.proposals),
         table,
+        decisions_table,
     }
 }
 

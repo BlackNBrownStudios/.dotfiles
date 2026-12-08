@@ -112,6 +112,45 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
 }
 
 #[test]
+fn a_view_on_home_leaves_the_decisions_whole_and_sends_their_columns() {
+    let state = serde_json::json!({
+        "sessions": [
+            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
+            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
+        ],
+    });
+    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
+    home.decisions = home.needs.split_off(1);
+    let q = HomeQuery {
+        q: "project:zzz".into(),
+        ..Default::default()
+    };
+    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
+    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        out["decisions"].as_array().unwrap().len(),
+        1,
+        "a search on Needs you does not narrow the Decide fold"
+    );
+    assert_eq!(out["decisions_table"]["total"], 1);
+    let cols: Vec<_> = out["decisions_table"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        cols,
+        out["table"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["key"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_view_on_home_narrows_the_needs_it_sends_and_nothing_else() {
     let state = serde_json::json!({
         "sessions": [
