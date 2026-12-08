@@ -115,14 +115,15 @@ test("a page opened again peeks what this browser kept, for this build only, and
 
 test("an answer that lands while the page still parses is told to the tabs at DOMContentLoaded", async () => {
   const p = page();
-  const told = [], heard = {};
+  const told = [], heard = {}, adds = [];
   p.ctx.told = told;
   p.ctx.document.readyState = "loading";
-  p.ctx.document.addEventListener = (ev, f) => { heard[ev] = f; };
+  p.ctx.document.addEventListener = (ev, f, o) => { heard[ev] = f; adds.push([ev, o?.once]); };
   // A tab whose reads() needs a later script's function throws if it is told before that script ran.
   p.run(`QUERY_TABS.add({ tell: (e) => { told.push(laterScript(e.data.n)); }, restale(ks) { told.push(laterScript("stale " + ks)); } })`);
   p.run(`querySet("/api/x", { n: 1 }); querySet("/api/x", { n: 2 }); queryStale("/api/x")`);
   assert.deepEqual(told, [], "nothing is told while the page parses");
+  assert.deepEqual(adds, [["DOMContentLoaded", true]], "three held tells wait on one listener, run once");
   p.run(`laterScript = (n) => "told " + n`);
   p.ctx.document.readyState = "interactive";
   heard.DOMContentLoaded();

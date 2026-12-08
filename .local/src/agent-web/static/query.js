@@ -51,7 +51,6 @@ function queryEntry(path) {
   }
   return e;
 }
-// A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
 // A tab hears nothing while the page still parses: its reads() may call a later script's function
 // (infra.js's calls ci.js's ciRunId), so what lands before every script has run is held and told
 // at DOMContentLoaded, in order.
@@ -62,6 +61,7 @@ function queryEach(f) {
     queryHeld.push(f);
     return;
   }
+  // A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
   for (const t of QUERY_TABS) try { f(t); } catch (err) { (globalThis.reportError || console.error)(err); }
 }
 // rev counts across every entry, so one made again for a key (the map cleared) never repeats the
