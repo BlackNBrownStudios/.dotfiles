@@ -211,6 +211,42 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   [[ $stderr == *"hosted has 3 slots free; this pick has 5 shards, 3 hosted and 2 on the pool"* ]] || fail "stderr: $stderr"
 }
 
+@test "--matrix turns a tier's pool seats into up to SHARD_HOSTED_SPEED pool shards each, no more than its uncapped count" {
+  export SHARD_SECONDS=100
+  for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
+  fixture integ/x.bats tx
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list"
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  # The PR #4893 regression: 0 free put every shard of a full pick on the pool at a hosted shard's
+  # load, and they ran into the 10-minute cap. unit is 400 s, 4 uncapped, held to 2 by its max:
+  # at speed 3 its 2 pool seats are 4 pool shards (6 capped at the 4 its load needs); integ's one
+  # 10 s shard stays one.
+  SHARD_HOSTED_SPEED=3 SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=2
+  assert_success
+  assert_equal "$(runners "$output")" "pool pool pool pool pool"
+  assert_equal "$(pools "$output")" "4 4 4 4 1"
+  assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 4')"
+  [[ $stderr == *"this pick has 5 shards, 0 hosted and 5 on the pool"* ]] || fail "stderr: $stderr"
+  # Speed 2 caps it at 2 per seat: 2 free leave unit one hosted shard and its one seat 2 pool
+  # shards (3 left of its uncapped 4), and integ hosted.
+  SHARD_HOSTED_SPEED=2 SHARD_HOSTED_FREE=2 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=2
+  assert_equal "$(runners "$output")" "hosted pool pool hosted"
+  assert_equal "$(pools "$output")" "2 2 2 0"
+  # A load that fits its max gains nothing: with SHARD_SECONDS 400 unit is one shard either way.
+  SHARD_SECONDS=400 SHARD_HOSTED_SPEED=3 SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=2
+  assert_equal "$(pools "$output")" "1 1"
+  # Negative control: speed 1 is the plain seat count, the old matrix.
+  SHARD_HOSTED_SPEED=1 SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=2
+  assert_equal "$(pools "$output")" "2 2 1"
+  # The 256-job matrix ceiling and a bad speed fail the pick, never a run GitHub refuses.
+  SHARD_SECONDS=1 SHARD_HOSTED_SPEED=100 SHARD_HOSTED_FREE=0 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_failure 2
+  [[ $stderr == *"past GitHub's 256 jobs a matrix"* ]] || fail "stderr: $stderr"
+  SHARD_HOSTED_SPEED=fast run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=2
+  assert_failure 2
+}
+
 @test "the split loads a pool shard at 1/SHARD_HOSTED_SPEED of a hosted one, every file still in exactly one shard" {
   for f in a b c d e; do fixture "unit/$f.bats" "t$f"; done
   printf '300\tunit/a.bats\n100\tunit/b.bats\n100\tunit/c.bats\n100\tunit/d.bats\n100\tunit/e.bats\n' > "$SHARD_WEIGHTS"
@@ -268,7 +304,9 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   grep -q 'include: ${{ fromJSON(needs.weights.outputs.matrix) }}' "$wf" || fail "fast does not read the weights job's matrix"
   grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "weights does not size the matrix"
   grep -qxF '          SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}' "$wf" || fail "the split does not read the matrix's pool count"
-  grep -qE '^          SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the split has no hosted speed"
+  # One speed for both readers, the matrix and the split: the workflow's env, never a job's.
+  grep -qE '^  SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the workflow sets no hosted speed"
+  ! grep -qE '^ {4,}SHARD_HOSTED_SPEED:' "$wf" || fail "a job sets its own hosted speed"
   ! grep -qE '^ *- *\{ *tier: *[a-z]+, *shard:' "$wf" || fail "a hand-listed shard is back in the matrix"
 }
 
