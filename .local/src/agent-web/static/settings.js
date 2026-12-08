@@ -208,6 +208,11 @@ function settingsRender() {
 }
 
 // /api/settings with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
+// Their view keys carry these prefixes (gbq, dpq, ...) in the URL and in /api/settings (settings.rs
+// INTAKE_PRE, DISPATCH_PRE). Declared here, not in those scripts: every landing read asks each tab
+// for its reads, and one that lands while the page still fetches a later script would find no name.
+const GATES_PRE = "gb";
+const CONTROLS_PRE = "dp";
 const settingsPath = () => {
   const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
   return "/api/settings" + (p ? "?" + p : "");

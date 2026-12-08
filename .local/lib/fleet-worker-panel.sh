@@ -338,10 +338,14 @@ wp_git() {
 # activity (gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
 : "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}"
 
-# proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd.
+# proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd, each
+# moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both.
 proc_snapshot() {
-  ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$1.ppid"
-  ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -nE 's|^.* /proc/([0-9]+)/cwd -> (.*)$|\1\t\2|p' > "$1.cwd" || :   # ls fails on a process that exits mid-read, whatever it listed
+  local t="$1.$BASHPID"   # expanded here: a pipeline's redirection expands in its own process
+  ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$t.ppid"
+  mv -f "$t.ppid" "$1.ppid"
+  ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -nE 's|^.* /proc/([0-9]+)/cwd -> (.*)$|\1\t\2|p' > "$t.cwd" || :   # ls fails on a process that exits mid-read, whatever it listed
+  mv -f "$t.cwd" "$1.cwd"
 }
 
 # wp_procs <snapshot prefix|""> <cwd> [<claude pid>] -> "pid<TAB>command line" of each process running in <cwd> or

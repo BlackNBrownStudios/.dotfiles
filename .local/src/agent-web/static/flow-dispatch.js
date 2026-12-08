@@ -7,9 +7,8 @@
 // The writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. The read happens only while the panel is picked (dashboards rule 10).
 
-// The projects' table: its view keys carry this prefix (dpq, dps, ...) in the URL and in
-// /api/settings (settings.rs DISPATCH_PRE). settings.js's read draws it; this keeps its view and its repaint.
-const CONTROLS_PRE = "dp";
+// The projects' table (prefix CONTROLS_PRE, declared in settings.js beside the read that sends it).
+// settings.js's read draws it; this keeps its view and its repaint.
 const CONTROLS_COLS = { project: ["project", "n"], stage: ["stage", "muted"], dispatch: ["dispatch", "", true], share: ["share", "", true], focus: ["focus", "", true] };
 const controlsT = tblTab({
   tab: "flow", id: "flow-dp", el: "flow", pre: CONTROLS_PRE, hint: "search, or dispatch:off", refresh: () => settingsRefresh(),

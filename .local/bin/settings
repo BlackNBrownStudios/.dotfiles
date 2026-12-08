@@ -12,6 +12,8 @@
 #   settings set KEY VALUE [--from T] --until T   a window: VALUE from T (default now) until T, at most
 #   settings set KEY VALUE [--from T] --for D     the registry's window_max_days long; D is <n>m, <n>h or
 #                                                 <n>d; windows of a key never overlap
+#   settings set ... --ask ID                     the same, its row's by naming the ask whose answer set it
+#                                                 (agent-ask answer, on the human's pick of an option)
 #   settings end KEY [FROM]                       end the key's window that starts at FROM (in force: it
 #                                                 ends now; ahead: it is removed); no FROM ends the
 #                                                 standing one
@@ -260,10 +262,11 @@ seconds_of() {
 
 cmd_set() {
     [[ $# -ge 2 ]] || usage
-    local key=$1 value=$2 from="" until="" for="" by days span why
+    local key=$1 value=$2 from="" until="" for="" ask="" by days span why
     shift 2
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --ask) [[ $# -ge 2 && "$2" =~ ^[A-Za-z0-9_-]+$ ]] || usage; ask=$2; shift 2 ;;
             --from) [[ $# -ge 2 ]] || usage; from=$2; shift 2 ;;
             --until) [[ $# -ge 2 ]] || usage; until=$2; shift 2 ;;
             --for) [[ $# -ge 2 ]] || usage; for=$2; shift 2 ;;
@@ -274,6 +277,7 @@ cmd_set() {
     by=$(actor)
     refuse_unless_allowed "$key" "$value" "$by"
     why=$(settings_check "$key" "$value") || die "$why"
+    by+=${ask:+ (ask $ask)}
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"

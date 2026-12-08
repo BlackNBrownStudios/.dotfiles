@@ -98,6 +98,9 @@ settings_has() { [[ -n "${1:-}" ]] && _settings_ready 2>/dev/null && [[ -n "${_S
 # its reason and file, which no one sets; it changes only by a PR to that file
 settings_locked() { settings_has "$1" && [[ "${_ST_TYPE[$1]}" == locked ]]; }
 
+# settings_who_human KEY -> exit 0 when KEY's row is who: human (settings_refusal's rule)
+settings_who_human() { settings_has "$1" && [[ "${_ST_WHO[$1]}" == human ]]; }
+
 # settings_locked_words KEY -> why KEY cannot be set, for a message
 settings_locked_words() {
     echo "$1 is locked: ${_ST_REASON[$1]:-its row gives no reason} It changes only by a PR to ${_ST_FILE[$1]:-its file} (rule ${_ST_RULE[$1]:-none})"
