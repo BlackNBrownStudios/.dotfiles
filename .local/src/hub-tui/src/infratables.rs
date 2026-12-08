@@ -239,7 +239,7 @@ impl InfraTables {
 
 /// One row per CI machine and nothing under it: its units (allocatable cores, or the fixed slots
 /// of a machine outside the pod pool, `Machine::slot_units`), the units every
-/// pod there takes and their share, its real CPU, what is free in the limit that binds, memory
+/// pod there takes and their share, its real CPU, memory
 /// taken, and the jobs running there by kind. The per-pod rows are `runners`, folded until `e`.
 /// Drawn with no view and no keys: the Machines tab's table is the one to sort and open.
 pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
@@ -266,8 +266,8 @@ pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
     ci_machine_rows(&d, &rows)
 }
 
-const CI_MACHINE_HEAD: [&str; 9] = [
-    "MACHINE", "STATE", "UNITS", "TAKEN", "REAL", "FREE", "MEM", "JOBS", "RUNNING",
+const CI_MACHINE_HEAD: [&str; 8] = [
+    "MACHINE", "STATE", "UNITS", "TAKEN", "REAL", "MEM", "JOBS", "RUNNING",
 ];
 
 fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
@@ -288,7 +288,6 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
             let b = m.booked.filter(Booked::on_ci);
             // A machine outside the pod pool counts its fixed slots, 1 job = 1 unit.
             let slots = m.slot_units();
-            let full = m.ci_share() >= 1.0;
             let or_dash = |f: fn(&Booked) -> String, slot: fn(&SlotUnits) -> String| {
                 b.as_ref()
                     .map(f)
@@ -306,10 +305,6 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                 or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.clone()).into(),
                 or_dash(|b| b.taken_cell(), |s| s.taken.clone()).into(),
                 pct(m.cpu).into(),
-                match full {
-                    true => cell(or_dash(|b| b.free_cell(), |s| s.free.clone()), p.warn()),
-                    false => or_dash(|b| b.free_cell(), |s| s.free.clone()).into(),
-                },
                 b.map_or("-".into(), |b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
                 dash(m.running.join(", ")).into(),
@@ -317,10 +312,10 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
         },
         Table {
             header: CI_MACHINE_HEAD.to_vec(),
-            keep: vec![0, 3, 5, 8, 4, 2, 7, 6, 1],
-            right: vec![2, 3, 4, 5, 6, 7],
-            cap: vec![(8, 80)],
-            flex: Some(8),
+            keep: vec![0, 3, 7, 4, 2, 6, 5, 1],
+            right: vec![2, 3, 4, 5, 6],
+            cap: vec![(7, 80)],
+            flex: Some(7),
             flexmin: 14,
             ..Default::default()
         },
@@ -749,6 +744,24 @@ mod tests {
     }
 
     #[test]
+    fn ci_machines_omit_free_at_every_width() {
+        let i = infra();
+        for width in [80, 120, 200] {
+            let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, width)
+                .iter()
+                .map(plain)
+                .collect();
+            let header = rows.iter().find(|r| r.starts_with("MACHINE ")).unwrap();
+            assert!(!header.split_whitespace().any(|c| c == "FREE"), "{rows:?}");
+            assert!(header.contains("TAKEN"), "{rows:?}");
+            if width >= 120 {
+                assert!(header.contains("REAL"), "{rows:?}");
+            }
+            assert!(header.contains("RUNNING"), "{rows:?}");
+        }
+    }
+
+    #[test]
     fn a_ci_machine_that_rebooted_says_so_in_its_state() {
         let mut i = infra();
         let m = i.machines.iter_mut().find(|m| m.carries_ci()).unwrap();
@@ -762,8 +775,7 @@ mod tests {
         assert!(row.contains(", rebooted 5m ago"), "{rows:?}");
     }
 
-    /// The mac-mini, outside the pod pool, reads its slots as units: 1 job = 1, FREE in slots
-    /// and amber once full, MEM `-`, and it sorts with the full nodes (hc-1843).
+    /// A machine outside the pod pool counts 1 job = 1 unit, MEM `-`, and sorts with full nodes.
     #[test]
     fn a_slot_machine_reads_its_slots_as_units() {
         let mut i = infra();
@@ -788,7 +800,7 @@ mod tests {
             ["mac-mini", "up", "1", "1", "100%", "-"],
             "{rows:?}"
         );
-        assert!(row.contains("0 slot"), "{rows:?}");
+        assert_eq!(cells[6..], ["-", "1", "[macos]", "platform"], "{rows:?}");
         let at = |h: &str| rows.iter().position(|r| r.starts_with(h)).unwrap();
         for m in i
             .machines
