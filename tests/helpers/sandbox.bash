@@ -183,7 +183,7 @@ sandbox_real_tools() {
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
 # A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
-# the built front copied to $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> linking to it, so the front finds the
+# the built front in $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> a script that execs it, so the front finds the
 # copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
 sandbox_split_tool() {
   local front="fleet/target/release/$1"
@@ -194,11 +194,13 @@ sandbox_split_tool() {
     mkdir -p "$SANDBOX/src/${front%/*}"
     # A binary is about 1 MB and every sandboxed test runs this (sandbox_stubs), in a /tmp that is memory
     # and keeps each test's directory until the run ends: one copy a run, hard linked into each sandbox.
-    # Nothing writes a binary, so a link cannot write through as a copied folder's file could.
     local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
     [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
     ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
-    ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+    # The bin entry is this sandbox's own file, never a link to the shared inode: a test that restubs it with
+    # `cat > "$SANDBOX/bin/<tool>"` would write through a link into every later sandbox's front (ar-8088).
+    printf '#!/bin/sh\nexec %q "$@"\n' "$SANDBOX/src/$front" > "$SANDBOX/bin/$1"
+    chmod +x "$SANDBOX/bin/$1"
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
