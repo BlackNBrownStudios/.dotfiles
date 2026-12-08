@@ -3,6 +3,7 @@
 //! front runs a ported verb natively and execs the bash entry for every other.
 
 pub mod acct;
+pub mod call;
 pub mod clock;
 pub mod hash;
 pub mod json;

@@ -11,36 +11,16 @@
 //! - `email [DIR]`: the address DIR (else home) is logged in as.
 
 use super::core;
+use crate::call::Call;
 use std::io::Write;
 use std::path::Path;
 
-pub const EX_USAGE: i32 = 64; // mechanism: sysexits
+pub use crate::call::EX_USAGE;
 
 /// The flags every call carries, whatever the op reads of them.
 const COMMON: [&str; 3] = ["--proc", "--main", "--home"];
 
-struct Call {
-    op: String,
-    words: Vec<String>,
-    flags: Vec<(String, String)>,
-}
-
 impl Call {
-    fn parse(args: &[String]) -> Result<Call, String> {
-        let op = args.first().ok_or("store: no op")?.clone();
-        let (mut words, mut flags) = (Vec::new(), Vec::new());
-        let mut it = args[1..].iter();
-        while let Some(a) = it.next() {
-            if a.starts_with("--") {
-                let v = it.next().ok_or(format!("{a} needs a value"))?;
-                flags.push((a.clone(), v.clone()));
-            } else {
-                words.push(a.clone());
-            }
-        }
-        Ok(Call { op, words, flags })
-    }
-
     /// The value of a flag this op reads; a flag outside `COMMON` is a refused call.
     fn take(&self, name: &str) -> Result<&str, String> {
         if let Some((k, _)) = self
@@ -56,13 +36,6 @@ impl Call {
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
             .ok_or(format!("{} needs {name}", self.op))
-    }
-
-    fn word(&self, i: usize, what: &str) -> Result<&str, String> {
-        self.words
-            .get(i)
-            .map(String::as_str)
-            .ok_or(format!("{} needs {what}", self.op))
     }
 
     fn words_at_most(&self, n: usize) -> Result<(), String> {
@@ -134,7 +107,7 @@ fn dispatch(c: &Call) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args).and_then(|c| dispatch(&c)) {
+    match Call::parse(args, &[]).and_then(|c| dispatch(&c)) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("claude-acct: store: {e}");
