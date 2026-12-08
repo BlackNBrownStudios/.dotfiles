@@ -1,0 +1,255 @@
+//! The queue store: one markdown file per item, its header the lines before the first `---`,
+//! under `<dir>/<state>/` while active and `<dir>/done/<yyyy-mm-dd>/` once finished.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+
+/// The active states, in the order a lookup reads them.
+const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+
+/// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
+/// for no such line or no readable file.
+pub fn header(file: &Path, key: &str) -> Option<String> {
+    let f = fs::File::open(file).ok()?;
+    let want = format!("{key}:");
+    for line in BufReader::new(f).split(b'\n') {
+        let line = String::from_utf8_lossy(&line.ok()?).into_owned();
+        if line == "---" {
+            return None;
+        }
+        if let Some(v) = line.strip_prefix(&want) {
+            return Some(v.trim_start_matches(' ').to_string());
+        }
+    }
+    None
+}
+
+/// The names in `dir` a shell glob would list (no dot names), sorted; none for no readable dir.
+fn names(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| !n.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// The item files in a state dir, oldest first (their names start with when they were added); a
+/// dangling link is none, as the bash glob's `[ -e ]` skipped it.
+pub fn items_in(dir: &Path) -> Vec<PathBuf> {
+    names(dir)
+        .into_iter()
+        .filter(|n| n.ends_with(".md"))
+        .map(|n| dir.join(n))
+        .filter(|p| p.exists())
+        .collect()
+}
+
+/// The item files in `dirs` whose `slug:` header is exactly `slug`. The file name only narrows the
+/// search (`*<slug>*.md`): `x-first` holds `first`, and a second finish on one day ends in `-2`.
+pub fn slug_files(slug: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for d in dirs {
+        for n in names(d) {
+            let Some(stem) = n.strip_suffix(".md") else {
+                continue;
+            };
+            let f = d.join(&n);
+            if stem.contains(slug) && header(&f, "slug").as_deref() == Some(slug) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// Of `files`, the one finished last: by `finished:`, then mtime (`finished` is whole seconds),
+/// then path, so a tie inside one second still picks one.
+pub fn newest_done(files: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    files
+        .into_iter()
+        .map(|f| {
+            let fin = header(&f, "finished").unwrap_or_default();
+            let mtime = fs::metadata(&f).and_then(|m| m.modified()).ok();
+            (fin, mtime, f)
+        })
+        .max()
+        .map(|(_, _, f)| f)
+}
+
+/// The day dirs under `<dir>/done`.
+fn done_days(dir: &Path) -> Vec<PathBuf> {
+    let done = dir.join("done");
+    names(&done)
+        .into_iter()
+        .map(|n| done.join(n))
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+/// The most recently finished item with this slug.
+pub fn latest_done(dir: &Path, slug: &str) -> Option<PathBuf> {
+    newest_done(slug_files(slug, &done_days(dir)))
+}
+
+/// The `status:` of the most recently finished item with this slug.
+pub fn done_status(dir: &Path, slug: &str) -> Option<String> {
+    header(&latest_done(dir, slug)?, "status")
+}
+
+/// Every active file of this slug. More than one is one item written twice: no caller may read
+/// either copy as the item.
+pub fn active_copies(dir: &Path, slug: &str) -> Vec<PathBuf> {
+    let dirs: Vec<_> = ACTIVE.iter().map(|s| dir.join(s)).collect();
+    slug_files(slug, &dirs)
+}
+
+/// An item file's state, read from its path: `done` under `<dir>/done/`, else its folder's name.
+pub fn state_of(dir: &Path, file: &str) -> String {
+    let done = format!("{}/done/", dir.display());
+    if file.starts_with(&done) {
+        return "done".into();
+    }
+    let d = file.rsplit_once('/').map_or(file, |(d, _)| d);
+    d.rsplit_once('/').map_or(d, |(_, n)| n).to_string()
+}
+
+/// Move `file` to `state` (`done` files under `done/<day>`) and return its new path. A name
+/// already there (the same slug finished twice in a day) gets `-2`, `-3`...; the done index
+/// reads the slug back from that name. The caller holds the queue lock.
+pub fn move_to(dir: &Path, file: &Path, state: &str, day: &str) -> std::io::Result<PathBuf> {
+    let to = if state == "done" {
+        dir.join("done").join(day)
+    } else {
+        dir.join(state)
+    };
+    fs::create_dir_all(&to)?;
+    let base = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = base.strip_suffix(".md").unwrap_or(&base);
+    let mut dest = to.join(format!("{name}.md"));
+    let mut n = 2;
+    while dest.symlink_metadata().is_ok() {
+        dest = to.join(format!("{name}-{n}.md"));
+        n += 1;
+    }
+    fs::rename(file, &dest)?;
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    fn item(dir: &Path, rel: &str, slug: &str, extra: &str) -> PathBuf {
+        let p = dir.join(rel);
+        write(
+            &p,
+            &format!("slug: {slug}\n{extra}---\nthe task\nslug: not-a-header\n"),
+        );
+        p
+    }
+
+    #[test]
+    fn header_reads_the_first_key_before_the_rule() {
+        let s = Scratch::new("hdr");
+        let f = s.0.join("a.md");
+        write(
+            &f,
+            "slug:   x\nstatus: ok\nstatus: late\nslugs: no\n---\nbody: y\n",
+        );
+        for (key, want) in [
+            ("slug", Some("x")),
+            ("status", Some("ok")),
+            ("body", None),
+            ("slu", None),
+        ] {
+            assert_eq!(header(&f, key).as_deref(), want, "{key}");
+        }
+        assert_eq!(header(&s.0.join("missing.md"), "slug"), None);
+    }
+
+    #[test]
+    fn slug_files_match_the_header_exactly() {
+        let s = Scratch::new("slugs");
+        let q = s.0.join("queued");
+        let first = item(&q, "20261207-first.md", "first", "");
+        item(&q, "20261207-x-first.md", "x-first", "");
+        item(&q, ".20261207-first.md", "first", "");
+        write(&q.join("first.txt"), "slug: first\n");
+        assert_eq!(slug_files("first", std::slice::from_ref(&q)), [first]);
+        assert!(slug_files("firs", &[q]).is_empty());
+    }
+
+    #[test]
+    fn latest_done_is_the_last_finished_then_the_newest_file() {
+        let s = Scratch::new("done");
+        let d = &s.0;
+        item(
+            d,
+            "done/2026-12-05/a.md",
+            "a",
+            "finished: 2026-12-05T10:00:00Z\nstatus: ok\n",
+        );
+        let late = item(
+            d,
+            "done/2026-12-06/a.md",
+            "a",
+            "finished: 2026-12-06T10:00:00Z\nstatus: failed\n",
+        );
+        item(
+            d,
+            "done/2026-12-04/a.md",
+            "a",
+            "finished: 2026-12-04T10:00:00Z\nstatus: ok\n",
+        );
+        assert_eq!(latest_done(d, "a"), Some(late));
+        assert_eq!(done_status(d, "a").as_deref(), Some("failed"));
+        assert_eq!(latest_done(d, "b"), None);
+        assert_eq!(done_status(d, "b"), None);
+    }
+
+    #[test]
+    fn state_of_reads_the_path() {
+        let d = Path::new("/q");
+        for (file, want) in [
+            ("/q/done/2026-12-07/a.md", "done"),
+            ("/q/running/a.md", "running"),
+            ("/elsewhere/queued/a.md", "queued"),
+            ("a.md", "a.md"),
+        ] {
+            assert_eq!(state_of(d, file), want, "{file}");
+        }
+    }
+
+    #[test]
+    fn move_to_suffixes_a_name_already_there() {
+        let s = Scratch::new("move");
+        let d = &s.0;
+        let a = item(d, "running/a.md", "a", "");
+        let got = move_to(d, &a, "done", "2026-12-07").unwrap();
+        assert_eq!(got, d.join("done/2026-12-07/a.md"));
+        for want in ["a-2.md", "a-3.md"] {
+            let again = item(d, "running/a.md", "a", "");
+            assert_eq!(
+                move_to(d, &again, "done", "2026-12-07").unwrap(),
+                d.join("done/2026-12-07").join(want)
+            );
+        }
+        let b = item(d, "queued/b.md", "b", "");
+        assert_eq!(
+            move_to(d, &b, "running", "x").unwrap(),
+            d.join("running/b.md")
+        );
+        assert!(!b.exists());
+        std::os::unix::fs::symlink(d.join("gone.md"), d.join("done/2026-12-07/b.md")).unwrap();
+        assert_eq!(items_in(&d.join("done/2026-12-07")).len(), 3);
+    }
+}

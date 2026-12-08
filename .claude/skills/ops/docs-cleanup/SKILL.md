@@ -40,6 +40,8 @@ Fixes one area per PR and queues no next pass (the nightly runner does).
 7. **Re-measure** with the same commands, `wc -c` on the lessons files, `lessons chains | wc -l` and `notes knowledge lint`.
 8. **Report** in `~/.agent/plans/dotfiles/docs-cleanup.md` (current pass only; git history in `~/.agent` keeps the old ones) per the method, each fix naming its PR or file, plus archived (count per lessons file). Then close the item per the method.
 
+Each night's counts, from whichever machine held the fleet lease, are one line in the synced bench store (`~/.agent/bench/docs-cleanup.jsonl`): read the last 7 nights from any machine with `agentctl-docs-cleanup --history` (`--history N` for more; night, host, knowledge lint, the summary). The inbox above is the running host's own and is not shared. The knowledge pass's row carries `#why/sot` (a stale page is a second copy of a fact), so the board's intake gate files it; the other areas carry no reason and the gate still keeps them as improvements.
+
 ## Repo: one repo's docs against its code
 
 Read-only by default; proposes a tiered fix set and confirms before editing. Three tiers, most damaging first.
