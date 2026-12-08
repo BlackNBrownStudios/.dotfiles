@@ -175,7 +175,9 @@ pub fn outbox_writers(board: &Value) -> HashSet<String> {
         let raw = field(l, "raw").to_ascii_lowercase();
         for (i, _) in raw.match_indices("#from/") {
             let before = &raw[..i];
-            if !(before.is_empty() || before.ends_with(|c: char| c.is_ascii_whitespace() || c == '\x0b')) {
+            if !(before.is_empty()
+                || before.ends_with(|c: char| c.is_ascii_whitespace() || c == '\x0b'))
+            {
                 continue;
             }
             let rest = &raw[i + 6..];
@@ -220,7 +222,9 @@ mod tests {
 
     #[test]
     fn tags_read_as_written_and_a_row_text_is_one_line() {
-        let r = board(r#"{"tags":["x"],"tags_cased":["Ask/kxL6vp"],"text":"a\nb","details":["c",null]}"#);
+        let r = board(
+            r#"{"tags":["x"],"tags_cased":["Ask/kxL6vp"],"text":"a\nb","details":["c",null]}"#,
+        );
         assert_eq!(row_tags(&r), ["Ask/kxL6vp"]);
         assert_eq!(row_tags(&board(r#"{"tags":["x"]}"#)), ["x"]);
         assert_eq!(row_text(&r), "a b c ");
@@ -234,6 +238,10 @@ mod tests {
         let w = outbox_writers(&b);
         let mut got: Vec<_> = w.iter().map(String::as_str).collect();
         got.sort();
-        assert_eq!(got, ["ar-12", "b"], "a tag glued to a word is none; a trailing . or - is cut");
+        assert_eq!(
+            got,
+            ["ar-12", "b"],
+            "a tag glued to a word is none; a trailing . or - is cut"
+        );
     }
 }

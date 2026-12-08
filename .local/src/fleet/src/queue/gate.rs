@@ -98,7 +98,14 @@ fn digits(s: &str, n: usize) -> bool {
 /// and a queue item's slug is `#after/` its row.
 pub fn after_fix(w: &World, id: &str) -> String {
     let b = id.as_bytes();
-    if id.is_ascii() && b.len() == 10 && digits(&id[..4], 4) && digits(&id[5..7], 2) && digits(&id[8..], 2) && b[4] == b'-' && b[7] == b'-' {
+    if id.is_ascii()
+        && b.len() == 10
+        && digits(&id[..4], 4)
+        && digits(&id[5..7], 2)
+        && digits(&id[8..], 2)
+        && b[4] == b'-'
+        && b[7] == b'-'
+    {
         return format!("; a date is an at gate: #at/{id}/HHMM");
     }
     if digits(id, 4) {
@@ -110,7 +117,9 @@ pub fn after_fix(w: &World, id: &str) -> String {
             return format!("; {a} is an agent-ask, its gate is #ask/{a}");
         }
     }
-    let row = find_any(&w.dir, id).map(|f| item_row(&f)).unwrap_or_default();
+    let row = find_any(&w.dir, id)
+        .map(|f| item_row(&f))
+        .unwrap_or_default();
     match row.split_once(':') {
         Some((_, k)) => format!("; {id} is a queue item, its row is #after/{k}"),
         None => String::new(),
@@ -189,7 +198,9 @@ impl<'a> Gate<'a> {
         let (mut keys, w) = (Vec::new(), self.w);
         for t in tags.iter().filter(|t| !is_after(t)) {
             let options = |id: &str| asks::options_for(&w.asks, id);
-            let Some(q) = tags::queue_tag(t, &options) else { continue };
+            let Some(q) = tags::queue_tag(t, &options) else {
+                continue;
+            };
             match writers::check_tags(w, &q, None, "", true) {
                 Ok(()) => keys.push((t.clone(), q.clone())),
                 Err(m) => {
@@ -252,7 +263,9 @@ impl<'a> Gate<'a> {
         let (mut id, mut via) = (name.to_string(), String::new());
         let mut r = self.rs.get(&id).cloned().unwrap_or_default();
         for _ in 0..DUP_HOPS {
-            let Some(next) = r.strip_prefix("dup:").filter(|n| !n.is_empty()) else { break };
+            let Some(next) = r.strip_prefix("dup:").filter(|n| !n.is_empty()) else {
+                break;
+            };
             let next = next.to_string();
             via += &format!(" (folded into {next})");
             r = self.rs.get(&next).cloned().unwrap_or_default();
@@ -260,12 +273,33 @@ impl<'a> Gate<'a> {
         }
         let word = |s: &str| format!("after {name}{via}: {s}");
         match r.as_str() {
-            s if s.starts_with("dup:") => Line::new(t, "dead", word(&format!("folded more than {DUP_HOPS} times; gate on the row that owns the work"))),
+            s if s.starts_with("dup:") => Line::new(
+                t,
+                "dead",
+                word(&format!(
+                    "folded more than {DUP_HOPS} times; gate on the row that owns the work"
+                )),
+            ),
             "done" => Line::new(t, "clear", String::new()),
-            "dropped" => Line::new(t, "dead", word("that row was dropped, so it never closes done; take the tag off the row")),
+            "dropped" => Line::new(
+                t,
+                "dead",
+                word("that row was dropped, so it never closes done; take the tag off the row"),
+            ),
             "open" => self.open_row(t, &id, &via),
-            _ if self.unread => Line::new(t, "pending", format!("after {name} (notes board --json failed)")),
-            _ => Line::new(t, "dead", word(&format!("no board row has that id{}", after_fix(self.w, &id)))),
+            _ if self.unread => Line::new(
+                t,
+                "pending",
+                format!("after {name} (notes board --json failed)"),
+            ),
+            _ => Line::new(
+                t,
+                "dead",
+                word(&format!(
+                    "no board row has that id{}",
+                    after_fix(self.w, &id)
+                )),
+            ),
         }
     }
 
@@ -313,7 +347,11 @@ impl<'a> Gate<'a> {
             self.board = board::read(&self.notes, "", &[]);
         }
         let Some(b) = &self.board else {
-            return Some(Line::new(t, "pending", format!("outbox {slug} (notes board --json failed)")));
+            return Some(Line::new(
+                t,
+                "pending",
+                format!("outbox {slug} (notes board --json failed)"),
+            ));
         };
         if board::outbox_writers(b).contains(&slug.to_ascii_lowercase()) {
             let why = format!("outbox {slug} (a follow-up from {slug} waits in the outbox or an inbox for triage)");
@@ -327,15 +365,22 @@ impl<'a> Gate<'a> {
     /// that the hold grants by its row, epic or plan: one agent-hold check with every such row's
     /// names. The tag's own line stays pending, so every other row carrying it still waits.
     fn grants(&self, held: &[String]) -> Vec<Line> {
-        let Some(b) = &self.board else { return Vec::new() };
+        let Some(b) = &self.board else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         for t in held {
             let res = t.strip_prefix("hold/").unwrap_or(t);
             let rows = granted_rows(b, t);
-            let all: Vec<&str> = rows.iter().flat_map(|(_, n)| n.split_whitespace()).collect();
+            let all: Vec<&str> = rows
+                .iter()
+                .flat_map(|(_, n)| n.split_whitespace())
+                .collect();
             let hit = granted(&self.w.hold_bin, res, &all);
             for (id, names) in &rows {
-                let Some(n) = names.split_whitespace().find(|n| hit.contains(*n)) else { continue };
+                let Some(n) = names.split_whitespace().find(|n| hit.contains(*n)) else {
+                    continue;
+                };
                 let mut l = Line::new(t, "clear", format!("granted {n} by the {res} hold"));
                 l.queue = self.queue.get(t).cloned().unwrap_or_default();
                 l.row = id.clone();
@@ -370,7 +415,11 @@ fn granted_rows(b: &Value, tag: &str) -> Vec<(String, String)> {
         if matches!(r.get("id"), None | Some(Value::Null)) || !tags.iter().any(|x| x == tag) {
             continue;
         }
-        let of: Vec<String> = tags.iter().filter(|x| x.starts_with("of/")).map(|x| format!("#{x}")).collect();
+        let of: Vec<String> = tags
+            .iter()
+            .filter(|x| x.starts_with("of/"))
+            .map(|x| format!("#{x}"))
+            .collect();
         let text = format!("{} {}", board::row_text(r), of.join(" "));
         let id = board::field(r, "id");
         let names = hold::grant_names(&id, &text, "");
@@ -388,7 +437,12 @@ fn granted(hold_bin: &str, res: &str, names: &[&str]) -> HashSet<String> {
     args.extend(names);
     let (_, _, err) = hold::run_both(hold_bin, &args, &[]);
     err.lines()
-        .filter_map(|l| l.strip_prefix("granted: ")?.split_once(' ')?.1.strip_prefix("for "))
+        .filter_map(|l| {
+            l.strip_prefix("granted: ")?
+                .split_once(' ')?
+                .1
+                .strip_prefix("for ")
+        })
         .flat_map(str::split_whitespace)
         .map(String::from)
         .collect()
@@ -402,7 +456,10 @@ mod tests {
     fn a_line_reads_as_text_and_as_json() {
         let mut l = Line::new("hold/x", "clear", "granted a by the x hold".into());
         l.row = "r1".into();
-        assert_eq!(l.text(), "clear    hold/x (row r1): granted a by the x hold");
+        assert_eq!(
+            l.text(),
+            "clear    hold/x (row r1): granted a by the x hold"
+        );
         assert_eq!(
             l.json(),
             r#"{"tag":"hold/x","state":"clear","why":"granted a by the x hold","queue":"","stack":"","row":"r1"}"#

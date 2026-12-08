@@ -15,7 +15,8 @@ fn find_item(dir: &Path, slug: &str) -> Option<String> {
 }
 
 fn words(s: &str) -> impl Iterator<Item = &str> {
-    s.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty())
+    s.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
 }
 
 /// The PRs the item `slug` itself recorded (its `open_pr:` and `pr:`, and any the same `set` writes:
@@ -32,7 +33,13 @@ pub fn own_prs(dir: &Path, slug: &str, set: &str) -> Vec<String> {
 /// check_tags: why the queue could not read a hold tag, so a gate is never silently open or shut.
 /// Given the item's `slug` (a `set`), a `pr:` tag on the item's own PR is refused too. A board gate
 /// (`board_gate`) may name a decision sheet's line or project.
-pub fn check_tags(w: &World, tags_text: &str, slug: Option<&str>, set: &str, board_gate: bool) -> Result<(), String> {
+pub fn check_tags(
+    w: &World,
+    tags_text: &str,
+    slug: Option<&str>,
+    set: &str,
+    board_gate: bool,
+) -> Result<(), String> {
     let (root, bin) = (&w.asks, &w.ask_bin);
     let names = |id: &str| asks::answer_names(bin, root, id);
     let pending = |spec: &str| asks::pending(Some(root), spec, &names);
@@ -41,10 +48,21 @@ pub fn check_tags(w: &World, tags_text: &str, slug: Option<&str>, set: &str, boa
     let ctx = tags::Ctx {
         slug: slug.map(String::from),
         own_prs: slug.map_or_else(Vec::new, |s| own_prs(&w.dir, s, set)),
-        desk_classes: if desk { gate::desk_classes(&w.hold_bin) } else { Vec::new() },
+        desk_classes: if desk {
+            gate::desk_classes(&w.hold_bin)
+        } else {
+            Vec::new()
+        },
         board_gate,
     };
-    tags::check(tags_text, &ctx, &tags::Asks { pending: &pending, options: &options })
+    tags::check(
+        tags_text,
+        &ctx,
+        &tags::Asks {
+            pending: &pending,
+            options: &options,
+        },
+    )
 }
 
 /// check_after: refuse an `after:` slug no item has, or one naming the item itself, since neither
@@ -75,7 +93,9 @@ pub struct Writer<'a> {
 
 /// An id a hashtag can carry: letters, digits and `_ . / -`.
 fn hashtag_id(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'))
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'))
 }
 
 /// The date of an `at:YYYY-MM-DDT...` tag.
@@ -87,7 +107,9 @@ fn at_day(t: &str) -> bool {
         && b[7] == b'-'
         && b[10] == b'-'
         && b[13] == b'T'
-        && [3, 4, 5, 6, 8, 9, 11, 12].iter().all(|&i| b[i].is_ascii_digit())
+        && [3, 4, 5, 6, 8, 9, 11, 12]
+            .iter()
+            .all(|&i| b[i].is_ascii_digit())
 }
 
 impl<'a> Writer<'a> {
@@ -108,7 +130,13 @@ impl<'a> Writer<'a> {
     }
 
     /// `after/<row id>` for each live `after:` slug: its item's row.
-    fn after_gates(&mut self, slug: &str, after: &str, chain: &str, verb: &str) -> Result<Vec<String>, String> {
+    fn after_gates(
+        &mut self,
+        slug: &str,
+        after: &str,
+        chain: &str,
+        verb: &str,
+    ) -> Result<Vec<String>, String> {
         let mut out = Vec::new();
         for s in after.split_whitespace() {
             let ast = self.e.after_status(s);
@@ -137,21 +165,48 @@ impl<'a> Writer<'a> {
     }
 
     /// The board tag of one hold tag that holds the item now, none when it is not a gate or is clear.
-    fn tag_gate(&mut self, slug: &str, t: &str, attag: &str, chain: &str, verb: &str) -> Result<Option<String>, String> {
+    fn tag_gate(
+        &mut self,
+        slug: &str,
+        t: &str,
+        attag: &str,
+        chain: &str,
+        verb: &str,
+    ) -> Result<Option<String>, String> {
         let w = self.w;
-        if t.strip_prefix("pr:").is_some_and(|r| !r.is_empty() && self.own_pr(slug, r)) {
+        if t.strip_prefix("pr:")
+            .is_some_and(|r| !r.is_empty() && self.own_pr(slug, r))
+        {
             eprintln!("agent-queue: {slug}: dropped {t} from the gates, it is the item's own PR");
             return Ok(None);
         }
         if let Some(id) = t.strip_prefix("ask:").filter(|i| !i.is_empty()) {
             let names = |i: &str| asks::answer_names(&w.ask_bin, &w.asks, i);
             if asks::pending(Some(&w.asks), id, &names) == "no such ask" {
-                eprintln!("agent-queue: {slug}: dropped {t} from the gates, no agent-ask has that id");
+                eprintln!(
+                    "agent-queue: {slug}: dropped {t} from the gates, no agent-ask has that id"
+                );
                 return Ok(None);
             }
-        } else if ["at:", "rbw:", "pr:", "hold:", "nightly:"].iter().any(|p| t.starts_with(p)) {
+        } else if ["at:", "rbw:", "pr:", "hold:", "nightly:"]
+            .iter()
+            .any(|p| t.starts_with(p))
+        {
             // Judged with the item's at: date, as hold_for judges a nightly: on that night.
-            let held = self.e.hold("", &format!("{t}{}", if attag.is_empty() { String::new() } else { format!(" {attag}") }), "", "", false);
+            let held = self.e.hold(
+                "",
+                &format!(
+                    "{t}{}",
+                    if attag.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {attag}")
+                    }
+                ),
+                "",
+                "",
+                false,
+            );
             if !held.why.starts_with(t) {
                 return Ok(None);
             }
@@ -169,9 +224,20 @@ impl<'a> Writer<'a> {
     /// its row waits on the board for the same: each live `after:` slug as `after/<its row's id>`, and
     /// each hold tag holding it now. `chain` is the slugs this return closes, space-padded; `verb` is
     /// the act a refusal names (`return`, or `hold` for an add).
-    pub fn pending_gates(&mut self, slug: &str, after: &str, tags_text: &str, chain: &str, verb: &str) -> Result<String, String> {
+    pub fn pending_gates(
+        &mut self,
+        slug: &str,
+        after: &str,
+        tags_text: &str,
+        chain: &str,
+        verb: &str,
+    ) -> Result<String, String> {
         let mut out = self.after_gates(slug, after, chain, verb)?;
-        let attag = tags_text.split_whitespace().rev().find(|t| at_day(t)).unwrap_or("");
+        let attag = tags_text
+            .split_whitespace()
+            .rev()
+            .find(|t| at_day(t))
+            .unwrap_or("");
         let mut desk = String::new();
         for t in tags_text.split_whitespace() {
             if let Some(d) = t.strip_prefix("desk:").filter(|d| !d.is_empty()) {
@@ -188,13 +254,26 @@ impl<'a> Writer<'a> {
 
     /// add_gates: the item slugs of `after`, the words of it that are an open row's id (no item's
     /// slug) whose gate is still pending, and what the add's own `after:` and tags hold it on now.
-    pub fn add_gates(&mut self, slug: &str, after: &str, tags_text: &str, notes: &str) -> Result<[String; 3], String> {
+    pub fn add_gates(
+        &mut self,
+        slug: &str,
+        after: &str,
+        tags_text: &str,
+        notes: &str,
+    ) -> Result<[String; 3], String> {
         let (mut items, mut rows) = (Vec::new(), Vec::new());
         for s in after.split_whitespace() {
             let is_row = s.split_once('-').is_some_and(|(a, n)| {
-                !a.is_empty() && a.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                !a.is_empty()
+                    && a.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    && !n.is_empty()
+                    && n.bytes().all(|b| b.is_ascii_digit())
             });
-            if !is_row || find_item(&self.w.dir, s).is_some() || store::done_status(&self.w.dir, s).is_some() {
+            if !is_row
+                || find_item(&self.w.dir, s).is_some()
+                || store::done_status(&self.w.dir, s).is_some()
+            {
                 items.push(s);
             } else if has_word(&self.rows_filed, s) {
                 rows.push(s);
@@ -218,7 +297,14 @@ impl<'a> Writer<'a> {
 
     /// board_gates: the gate tags of an add filed as its board row: pending_gates for what holds it,
     /// plus `after/<id>` for each row it waits on.
-    pub fn board_gates(&mut self, slug: &str, tags_text: &str, add_hold: &str, items: &str, rows: &str) -> Result<String, String> {
+    pub fn board_gates(
+        &mut self,
+        slug: &str,
+        tags_text: &str,
+        add_hold: &str,
+        items: &str,
+        rows: &str,
+    ) -> Result<String, String> {
         let mut gates = if add_hold.is_empty() {
             String::new()
         } else {
@@ -233,20 +319,33 @@ impl<'a> Writer<'a> {
     /// start_gate: a start by hand waits on what holds the item, as the queue does: a live or dead
     /// `after:` or a tag gate that is not clear refuses it, naming `fix`. `item` is the queued item,
     /// for the stack check; none for an add.
-    pub fn start_gate(&mut self, slug: &str, after: &str, tags_text: &str, verb: &str, fix: &str, item: &str) -> Result<(), String> {
+    pub fn start_gate(
+        &mut self,
+        slug: &str,
+        after: &str,
+        tags_text: &str,
+        verb: &str,
+        fix: &str,
+        item: &str,
+    ) -> Result<(), String> {
         let h = self.e.hold(after, tags_text, "", item, false);
         if h.dead {
             return Err(format!("{slug} cannot {verb}: {}", h.why));
         }
         if !h.why.is_empty() {
-            return Err(format!("{slug} waits on {}, so it cannot {verb}: {fix}", h.why));
+            return Err(format!(
+                "{slug} waits on {}, so it cannot {verb}: {fix}",
+                h.why
+            ));
         }
         Ok(())
     }
 
     /// hold_reason: why a queued item cannot start yet, empty when it can.
     pub fn hold_reason(&mut self, file: &str) -> String {
-        self.e.hold(&head(file, "after"), &head(file, "tags"), file, "", false).why
+        self.e
+            .hold(&head(file, "after"), &head(file, "tags"), file, "", false)
+            .why
     }
 
     /// dispatch_held: the dispatch hold keeps agent-queue from starting those items itself, asked as
@@ -277,19 +376,35 @@ pub fn waits_on(file: &str, slug: &str) -> bool {
 /// waits_turn: a normal or low item waits for a dispatch pass, which starts the queue in priority
 /// order, so such work never jumps it; urgent and high start at once. Says so when it waits.
 pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
-    matches!(priority, "normal" | "low")
-        .then(|| format!("agent-queue: {slug} is {priority} priority, so a dispatch pass starts it in its turn"))
+    matches!(priority, "normal" | "low").then(|| {
+        format!(
+            "agent-queue: {slug} is {priority} priority, so a dispatch pass starts it in its turn"
+        )
+    })
 }
 
 /// gate_row: add those gate tags to the board row through notes (`ptask tag --add`), as unstart_row
 /// writes it. The command, for a refusal to name; whether notes took it.
-pub fn gate_row(notes: &str, row: &str, profile: &str, lane: &str, gates: &[&str]) -> (String, bool) {
+pub fn gate_row(
+    notes: &str,
+    row: &str,
+    profile: &str,
+    lane: &str,
+    gates: &[&str],
+) -> (String, bool) {
     let (board, id) = row.split_once(':').unwrap_or((row, row));
     let agent = matches!(lane, "" | "agent");
     let flag = if agent { "--agent" } else { "" };
     let adds: Vec<&str> = gates.iter().flat_map(|g| ["--add", *g]).collect();
-    let prof = if profile.is_empty() { String::new() } else { format!("--profile {profile} ") };
-    let hint = format!("notes {prof}ptask {board} {flag} tag {} {id}", adds.join(" "));
+    let prof = if profile.is_empty() {
+        String::new()
+    } else {
+        format!("--profile {profile} ")
+    };
+    let hint = format!(
+        "notes {prof}ptask {board} {flag} tag {} {id}",
+        adds.join(" ")
+    );
     let mut args: Vec<&str> = Vec::new();
     if !profile.is_empty() {
         args.extend(["--profile", profile]);
@@ -313,9 +428,20 @@ pub fn outbox_filed(notes: &str, slug: &str, r: &str, profile: &str) -> Result<b
     let want = format!("outbox/{}", slug.to_ascii_lowercase());
     let mut ok = true;
     for row in board::open_rows(&b) {
-        let (p, lane, i, rp) = (board::field(row, "project"), board::field(row, "lane"), board::field(row, "id"), board::field(row, "profile"));
-        let has = board::row_tags(row).iter().any(|t| t.to_ascii_lowercase() == want);
-        if matches!(row.get("id"), None | Some(crate::json::Value::Null)) || !has || i.is_empty() || i == id {
+        let (p, lane, i, rp) = (
+            board::field(row, "project"),
+            board::field(row, "lane"),
+            board::field(row, "id"),
+            board::field(row, "profile"),
+        );
+        let has = board::row_tags(row)
+            .iter()
+            .any(|t| t.to_ascii_lowercase() == want);
+        if matches!(row.get("id"), None | Some(crate::json::Value::Null))
+            || !has
+            || i.is_empty()
+            || i == id
+        {
             continue;
         }
         let (after, remove) = (format!("after/{id}"), format!("outbox/{slug}"));
@@ -333,7 +459,10 @@ pub fn outbox_filed(notes: &str, slug: &str, r: &str, profile: &str) -> Result<b
         if super::hold::run(notes, &args, &[]).0 == 0 {
             println!("{p}:{i} after/{id}");
         } else {
-            eprintln!("agent-queue: row {i} on {p} did not take #after/{id} for #outbox/{slug}: notes {}", args.join(" "));
+            eprintln!(
+                "agent-queue: row {i} on {p} did not take #after/{id} for #outbox/{slug}: notes {}",
+                args.join(" ")
+            );
             ok = false;
         }
     }
@@ -347,19 +476,31 @@ mod tests {
     #[test]
     fn a_hashtag_id_and_an_at_day_read_as_the_bash_regexes_did() {
         assert!(hashtag_id("ar-12.a/b_c") && !hashtag_id("a b") && !hashtag_id(""));
-        assert!(at_day("at:2026-12-08T09:00") && !at_day("at:2026-12-08") && !at_day("at:2026-1-08T09:00"));
+        assert!(
+            at_day("at:2026-12-08T09:00")
+                && !at_day("at:2026-12-08")
+                && !at_day("at:2026-1-08T09:00")
+        );
     }
 
     #[test]
     fn a_normal_or_low_item_waits_its_turn_and_an_urgent_one_starts() {
-        assert!(waits_turn("x", "normal").unwrap().contains("x is normal priority"));
+        assert!(waits_turn("x", "normal")
+            .unwrap()
+            .contains("x is normal priority"));
         assert!(waits_turn("x", "low").is_some());
         assert!(waits_turn("x", "high").is_none() && waits_turn("x", "urgent").is_none());
     }
 
     #[test]
     fn the_gate_row_hint_keeps_the_double_space_of_an_empty_flag() {
-        let (hint, took) = gate_row("/nonexistent-notes", "ar:ar-1", "", "human", &["after/x", "hold/y"]);
+        let (hint, took) = gate_row(
+            "/nonexistent-notes",
+            "ar:ar-1",
+            "",
+            "human",
+            &["after/x", "hold/y"],
+        );
         assert_eq!(hint, "notes ptask ar  tag --add after/x --add hold/y ar-1");
         assert!(!took, "a notes that cannot start took nothing");
         let (hint, _) = gate_row("/nonexistent-notes", "ar:ar-1", "p", "agent", &["a"]);
@@ -371,7 +512,11 @@ mod tests {
         let s = crate::test_util::Scratch::new("writers-after");
         crate::test_util::write(&s.0.join("queued/1-a.md"), "slug: a\n---\nt\n");
         assert!(check_after(&s.0, "a", "b").is_ok());
-        assert!(check_after(&s.0, "a", "a").unwrap_err().contains("cannot wait on itself"));
-        assert!(check_after(&s.0, "zz", "a").unwrap_err().contains("no item has that slug"));
+        assert!(check_after(&s.0, "a", "a")
+            .unwrap_err()
+            .contains("cannot wait on itself"));
+        assert!(check_after(&s.0, "zz", "a")
+            .unwrap_err()
+            .contains("no item has that slug"));
     }
 }

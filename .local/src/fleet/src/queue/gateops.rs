@@ -50,13 +50,19 @@ fn op_gate(c: &Call) -> Result<i32, String> {
     for l in &lines {
         println!("{}", if json { l.json() } else { l.text() });
     }
-    Ok(if lines.iter().any(gate::Line::blocks) { EX_NOT_CLEAR } else { 0 })
+    Ok(if lines.iter().any(gate::Line::blocks) {
+        EX_NOT_CLEAR
+    } else {
+        0
+    })
 }
 
 /// `outbox-filed <slug> <board>:<id> [profile=<p>]`: the rows moved, a line each.
 fn op_outbox_filed(c: &Call) -> Result<i32, String> {
     let usage = "usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]";
-    let (Some(slug), Some(r)) = (c.words.first(), c.words.get(1)) else { return refuse(usage) };
+    let (Some(slug), Some(r)) = (c.words.first(), c.words.get(1)) else {
+        return refuse(usage);
+    };
     let mut profile = "";
     for a in &c.words[2..] {
         match a.strip_prefix("profile=").filter(|p| !p.is_empty()) {
@@ -64,8 +70,13 @@ fn op_outbox_filed(c: &Call) -> Result<i32, String> {
             None => return refuse(usage),
         }
     }
-    let ref_ok = r.char_indices().any(|(i, ch)| ch == ':' && i > 0 && i + 1 < r.len());
-    let slug_ok = !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let ref_ok = r
+        .char_indices()
+        .any(|(i, ch)| ch == ':' && i > 0 && i + 1 < r.len());
+    let slug_ok = !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     if !ref_ok || !slug_ok {
         return refuse(usage);
     }
@@ -119,7 +130,13 @@ fn op_add_gates(c: &Call) -> Result<i32, String> {
 fn op_board_gates(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
     let flag = |k: &str| c.flag(k).unwrap_or("");
-    let r = writer(c, &w).board_gates(word(c, 0), word(c, 1), flag("--add-hold"), flag("--after-items"), flag("--after-rows"));
+    let r = writer(c, &w).board_gates(
+        word(c, 0),
+        word(c, 1),
+        flag("--add-hold"),
+        flag("--after-items"),
+        flag("--after-rows"),
+    );
     match r {
         Ok(g) => {
             print!("{g}");
@@ -135,7 +152,13 @@ fn op_check_tags(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
     let slug = c.flag("--slug").filter(|s| !s.is_empty());
     let set = c.flag("--own-pr-set").unwrap_or("");
-    match writers::check_tags(&w, c.word(0, "tags")?, slug, set, c.flag("--board-gate").is_some()) {
+    match writers::check_tags(
+        &w,
+        c.word(0, "tags")?,
+        slug,
+        set,
+        c.flag("--board-gate").is_some(),
+    ) {
         Ok(()) => Ok(0),
         Err(m) => refuse(&m),
     }
@@ -144,7 +167,11 @@ fn op_check_tags(c: &Call) -> Result<i32, String> {
 /// `check-after <slugs> [--slug S]`: refuse an `after:` that can never release.
 fn op_check_after(c: &Call) -> Result<i32, String> {
     let dir = c.need("--dir")?;
-    match writers::check_after(std::path::Path::new(dir), word(c, 0), c.flag("--slug").unwrap_or("")) {
+    match writers::check_after(
+        std::path::Path::new(dir),
+        word(c, 0),
+        c.flag("--slug").unwrap_or(""),
+    ) {
         Ok(()) => Ok(0),
         Err(m) => refuse(&m),
     }
@@ -153,7 +180,14 @@ fn op_check_after(c: &Call) -> Result<i32, String> {
 /// `start-gate <slug> <after> <tags> <verb> <fix> [<item file>]`.
 fn op_start_gate(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
-    match writer(c, &w).start_gate(word(c, 0), word(c, 1), word(c, 2), word(c, 3), word(c, 4), word(c, 5)) {
+    match writer(c, &w).start_gate(
+        word(c, 0),
+        word(c, 1),
+        word(c, 2),
+        word(c, 3),
+        word(c, 4),
+        word(c, 5),
+    ) {
         Ok(()) => Ok(0),
         Err(m) => refuse(&m),
     }
@@ -172,7 +206,13 @@ fn op_hold_reason(c: &Call) -> Result<i32, String> {
 /// `gate-row <row> <profile> <lane> <tag>...`: the command on stdout; exit 1 when notes did not take it.
 fn op_gate_row(c: &Call) -> Result<i32, String> {
     let gates: Vec<&str> = c.words.iter().skip(3).map(String::as_str).collect();
-    let (hint, took) = writers::gate_row(notes(c), c.word(0, "a row")?, word(c, 1), word(c, 2), &gates);
+    let (hint, took) = writers::gate_row(
+        notes(c),
+        c.word(0, "a row")?,
+        word(c, 1),
+        word(c, 2),
+        &gates,
+    );
     println!("{hint}");
     Ok(if took { 0 } else { EX_NO })
 }
@@ -198,7 +238,9 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
             }
             None => EX_NO,
         }),
-        "dispatch-held" => hold_world(c).map(|w| i32::from(!writer(c, &w).dispatch_held(word(c, 0)))),
+        "dispatch-held" => {
+            hold_world(c).map(|w| i32::from(!writer(c, &w).dispatch_held(word(c, 0))))
+        }
         _ => return None,
     })
 }
