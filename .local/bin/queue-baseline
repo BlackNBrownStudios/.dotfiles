@@ -211,32 +211,8 @@ def cmd_calls(args):
 
 
 def cmd_latency(args):
-    aq = os.environ.get("QB_AQ", "agent-queue")
-    rows = {}
-    for verb in HOT_VERBS:
-        times, failed = [], 0
-        for i in range(args.runs + 1):
-            t0 = time.perf_counter()
-            try:
-                rc = subprocess.run([aq, *verb], capture_output=True, check=False).returncode
-            except OSError as e:
-                sys.exit(f"queue-baseline: cannot run {aq}: {e}")
-            elapsed = time.perf_counter() - t0
-            if i == 0:
-                continue  # the first run warms the cache and is not timed
-            if rc == 0:
-                times.append(elapsed)
-            else:
-                failed += 1
-        times.sort()
-        row = {"runs": len(times), "failed": failed}
-        if times:
-            row.update(
-                p50_ms=round(1000 * statistics.median(times), 1),
-                p95_ms=round(1000 * times[math.ceil(0.95 * len(times)) - 1], 1),
-                max_ms=round(1000 * times[-1], 1),
-            )
-        rows[" ".join(verb)] = row
+    aq = tool("QB_AQ", "agent-queue")
+    rows = {" ".join(verb): measure(lambda i, verb=verb: run_timed([aq, *verb]), args.runs, pct=95) for verb in HOT_VERBS}
     if args.json:
         print(json.dumps(rows, indent=1))
         return
@@ -264,7 +240,7 @@ def live_home():
     return Path(os.environ.get("QB_LIVE_HOME") or Path.home())
 
 
-def timed(argv, env=None):
+def run_timed(argv, env=None):
     t0 = time.perf_counter()
     try:
         rc = subprocess.run(argv, capture_output=True, check=False, env=env).returncode
@@ -273,19 +249,20 @@ def timed(argv, env=None):
     return time.perf_counter() - t0, rc
 
 
-def spread(times, failed):
-    """runs, failed and p50/p90/max in ms of the runs that exited 0."""
+def spread(times, failed, pct=90):
+    """runs, failed and p50, p<pct> and max in ms of the runs that exited 0."""
     times = sorted(times)
     row = {"runs": len(times), "failed": failed}
     if times:
-        row.update(p50_ms=round(1000 * statistics.median(times), 1),
-                   p90_ms=round(1000 * times[math.ceil(0.9 * len(times)) - 1], 1),
-                   max_ms=round(1000 * times[-1], 1))
+        row["p50_ms"] = round(1000 * statistics.median(times), 1)
+        row[f"p{pct}_ms"] = round(1000 * times[math.ceil(pct / 100 * len(times)) - 1], 1)
+        row["max_ms"] = round(1000 * times[-1], 1)
     return row
 
 
-def measure(fn, runs):
-    """Run fn(i) runs+1 times; the first warms the cache and is not timed."""
+def measure(fn, runs, pct=90):
+    """Run fn(i) runs+1 times; the first warms the cache and is not timed. latency keeps its p95 (the
+    ar-8003 baseline); runtime and load report p90 (the stage record)."""
     times, failed = [], 0
     for i in range(runs + 1):
         elapsed, rc = fn(i)
@@ -295,7 +272,7 @@ def measure(fn, runs):
             times.append(elapsed)
         else:
             failed += 1
-    return spread(times, failed)
+    return spread(times, failed, pct)
 
 
 def scratch_env(home):
@@ -317,11 +294,11 @@ def scratch_env(home):
 def queue_cycle(env, project, slug):
     """One queue add (--running, as a hand session's) and its close; the wall time of both, and the first non-zero exit."""
     aq = tool("QB_AQ", "agent-queue")
-    t_add, rc = timed([aq, "add", "--running", "--session", "bench:bench", "--priority", "low", "--project", project,
+    t_add, rc = run_timed([aq, "add", "--running", "--session", "bench:bench", "--priority", "low", "--project", project,
                        "--slug", slug, "chore(bench): a queue add and close"], env)
     if rc:
         return t_add, rc
-    t_close, rc = timed([aq, "move", slug, "done", "--status", "cancelled", "--why", "queue-baseline bench"], env)
+    t_close, rc = run_timed([aq, "move", slug, "done", "--status", "cancelled", "--why", "queue-baseline bench"], env)
     return t_add + t_close, rc
 
 
@@ -352,10 +329,10 @@ def cmd_runtime(args):
     try:
         env = scratch_env(scratch)
         ops = {
-            "dispatch pass (run --dry-run)": lambda i: timed([disp, "run", "--dry-run"]),
+            "dispatch pass (run --dry-run)": lambda i: run_timed([disp, "run", "--dry-run"]),
             "queue add + close (scratch store)": lambda i: queue_cycle(env, args.project, f"qb-{os.getpid()}-{i}"),
-            f"hub projects --page {args.project}": lambda i: timed([hub, "projects", "--page", args.project]),
-            "hub projects --json": lambda i: timed([hub, "projects", "--json"]),
+            f"hub projects --page {args.project}": lambda i: run_timed([hub, "projects", "--page", args.project]),
+            "hub projects --json": lambda i: run_timed([hub, "projects", "--json"]),
         }
         h = header(args.runs)
         rows = {name: measure(fn, args.runs) for name, fn in ops.items()}
@@ -462,8 +439,8 @@ def cmd_load(args):
     h = header(args.runs)
     try:
         ops = {
-            f"hub projects --page {project}": measure(lambda i: timed([hub, "projects", "--page", project], env), args.runs),
-            "hub projects --json": measure(lambda i: timed([hub, "projects", "--json"], env), args.runs),
+            f"hub projects --page {project}": measure(lambda i: run_timed([hub, "projects", "--page", project], env), args.runs),
+            "hub projects --json": measure(lambda i: run_timed([hub, "projects", "--json"], env), args.runs),
         }
     finally:
         stop.set()
