@@ -88,7 +88,7 @@ case "$1" in log) echo run-9 ;; classify)
   assert_not_called 'fleet-bench canary release c-fresh'
   assert_not_called 'fleet-bench canary release c-claude'
   assert_not_called 'fleet-bench canary release pin-board'
-  grep -q 'returned canary c-held to its lane: held by its source' "$FLEET_DISPATCH_DIR/log.md" || fail "the release left no log line"
+  grep -q 'returned canary c-held to its lane: held by its source' "$FLEET_DISPATCH_JOURNAL" || fail "the release left no log line"
   # Negative control: a source with room holds nothing, so the held canary starts and none goes back.
   : > "$NOTES_FIXTURE/calls.log"
   srcs ocfree:ok:0.1

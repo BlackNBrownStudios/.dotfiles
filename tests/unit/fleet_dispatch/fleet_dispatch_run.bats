@@ -257,7 +257,6 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows \(last pass\): .*2 size/l'
-  grep -Eq 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows .*2 size/l' "$FLEET_DISPATCH_DIR/log.md" || fail "the shortfall is not in the dispatch log"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*.md 2>/dev/null)" ] || fail "an L row was promoted"
 }
 

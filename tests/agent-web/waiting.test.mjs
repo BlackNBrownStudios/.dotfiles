@@ -15,12 +15,12 @@ const el = () => new Proxy({}, {
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const doc = { getElementById: (id) => (id === "asks" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const ctx = vm.createContext({
-  console,
+  console, URLSearchParams,
   document: doc,
   window: { addEventListener() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "waiting.js", "table.js", "actions.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "waiting.js", "actions.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
 const KINDS = { perm: "Permission", turn: "Your turn", plan: "Plan to approve" };
@@ -262,15 +262,20 @@ test("the badge is the server's count, `?` when the read failed, and blank only 
   }
 });
 
-test("a failed count read shows `?`, and the next good read shows the count", async () => {
+test("a failed count read with no count held shows `?`, the next good read shows the count, and a failed one after keeps it", async () => {
   const fetch0 = ctx.fetch;
+  const fail = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "agent-ask failed" });
   try {
-    ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "agent-ask failed" });
+    run(`QUERY.delete("/api/home/waiting"); st.waiting = undefined`);
+    ctx.fetch = fail;
     await run("refreshWaiting()");
     assert.equal(run("st.waiting"), null);
     ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ count: 2, href: "#home" }) });
     await run("refreshWaiting()");
     assert.equal(run("st.waiting.count"), 2);
+    ctx.fetch = fail;
+    await run("refreshWaiting()");
+    assert.equal(run("st.waiting.count"), 2, "the last count read stays up under a failed re-read");
   } finally {
     ctx.fetch = fetch0;
   }
@@ -353,15 +358,32 @@ test("a reply to a dialog whose Escape went out but whose text failed says so, a
   }
 });
 
+// A parked ask as hub_core::parked_asks serves it: the rows plus the shared table's summary.
+const parkedData = (rows) => ({ rows, table: { total: rows.length, shown: rows.length, state: "all", states: [{ key: "all", label: "all", count: rows.length }], facets: [], columns: [{ key: "project", label: "project" }, { key: "back", label: "back" }, { key: "question", label: "question" }, { key: "ask", label: "ask" }], sort: "back", dir: "asc", page: 1, pages: 1, from: 1 } });
+
 test("a failed read of the parked asks says so in the Parked fold, never an empty list; a good read takes it off", async () => {
   const fetch0 = ctx.fetch;
   ctx.fetch = async (url, o) => (url.startsWith("/api/asks/parked")
     ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" } : fetch0(url, o));
   try {
-    vm.runInContext("st.parked = []", ctx);
+    vm.runInContext("pkd.data = null; pkd.err = null", ctx);
     await vm.runInContext("refreshAsks()", ctx);
     assert.match(vm.runInContext("parkedSection()", ctx), /Parked asks not read: Could not read asks \(HTTP 500\): boom\./);
   } finally { ctx.fetch = fetch0; }
   await vm.runInContext("refreshAsks()", ctx);
   assert.equal(vm.runInContext("parkedSection()", ctx), "", "read, and none parked");
+});
+
+test("the Parked fold is the shared table over the served rows, each with its Unpark button", () => {
+  ctx.input = parkedData([{ id: "c3", project: "dotfiles", parked_until: "2026-12-01", question: "Ship it?", title: { role: "title", text: "Ship it?" } }]);
+  vm.runInContext("pkd.data = input; pkd.err = null", ctx);
+  const html = vm.runInContext("parkedSection()", ctx);
+  assert.match(html, /Parked <span class="muted">1<\/span>/);
+  assert.match(html, /data-tbl="p"/, "the table's own view keys are the p prefix");
+  assert.match(html, /<td class="wrap">Ship it\?<\/td>/);
+  assert.match(html, /data-unpark="c3">Unpark<\/button>/);
+  ctx.input = parkedData([]);
+  vm.runInContext("pkd.data = input", ctx);
+  assert.equal(vm.runInContext("parkedSection()", ctx), "", "none parked: no fold");
+  vm.runInContext("pkd.data = null", ctx);
 });

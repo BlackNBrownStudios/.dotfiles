@@ -361,6 +361,38 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+@test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
+  # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
+  # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"Work.\nItem: crit\n"},{"number":42,"repository":{"nameWithOwner":"o/r"},"body":"Item: crit"}]' >"$NOTES_FIXTURE/search.json"
+  local plan="$SANDBOX/crit-plan.md"
+  printf '## Phases\n- [-] 1. first: deferred\n- [ ] 2. second\n' >"$plan"
+  local env=(CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567)
+  # The same PR with a pass verdict is still held to both gates.
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict pass --note ok
+  assert_failure
+  assert_output --partial 'plan: 0 unchecked lines'
+  run env "${env[@]}" "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'o/p#43 is open and names crit'
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note x --dry-run
+  assert_success
+  assert_output --partial 'nothing merges, and no plan, split or one-PR-per-repo gate runs'
+  # A fail verdict posts, whatever the plan and the sibling say.
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note 'judge_conf drops an empty override'
+  assert_failure 1
+  assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567'
+  refute_output --partial 'is open and names'
+  assert_equal "$(merges)" 0
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.context)"' "$NOTES_FIXTURE/review.json")" 'failure review'
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .state <<<"$output")" queued
+}
+
 @test "validate: a failure review status on this head refuses the merge" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
@@ -550,85 +582,18 @@ EOF
   assert_equal "$(merges)" 0
 }
 
-# The human merges a workflow PR that can leak a secret or widen what CI may do (capabilities.md
-# workflow-merge): agent-land stops before the checks and parks the item in review for them (ar-6896);
-# any other workflow PR waits on a second agent (ar-7206).
-@test "a workflow PR with a changed line naming secrets stops before the checks: the item waits in review with pr_owner human, exit 7 (ar-6896)" {
+# A workflow PR waits on a second agent, never the human: CI plumbing is not core work (the human,
+# 2026-12-07); a line naming secrets or a write grant is the reviewer's to judge (ar-7206).
+@test "a workflow PR waits on a second agent, not the human, whatever its lines name: exit 5, a validate item queued (ar-7206)" {
   item ship
-  printf '%s\n' README.md .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf '%s\n' '+        env: { T: "${{ secrets.TOKEN }}" }' >"$NOTES_FIXTURE/workflow.lines"
-  run "$LAND" 42 --item ship
-  assert_failure 7
-  assert_output --partial 'agent-land: #42 changes .github/workflows and a changed line names secrets, so the human merges it once its checks are green (capabilities.md workflow-merge) and nothing merged: ship waits in review on it, and reap closes it on the merge'
-  run grep -c 'pr checks\|pr merge' "$LOG"
-  assert_output 0
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '"\(.state) \(.pr) \(.pr_owner)"' <<<"$output")" 'review o/r#42 human'
-  # Run again from review (a fix-ci session's landing): it stops the same way and lists the PR once.
-  run "$LAND" 42 --item ship
-  assert_failure 7
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'review o/r#42'
-}
-
-@test "a --partial workflow PR, or one on an item recording another PR, stops with the record left as it is (ar-6896)" {
-  item ship
-  printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf '%s\n' '-permissions: read-all' >"$NOTES_FIXTURE/workflow.lines"
-  run "$LAND" 42 --item ship --partial
-  assert_failure 7
-  assert_output --partial 'ship is left as it is: once #42 is merged, agent-land 42 --item ship --partial records it'
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '"\(.state) \(.pr // "") \(.pr_owner // "")"' <<<"$output")" 'running  '
-  agent-queue set ship pr=o/other#7 merged=1111111111111111111111111111111111111111 >/dev/null
-  run "$LAND" 42 --item ship
-  assert_failure 7
-  assert_output --partial 'ship is left as it is'
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'running o/other#7'
-}
-
-@test "a workflow PR the human merged is recorded and closes the item (ar-6896)" {
-  item ship
-  printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf '%s\n' '+on: pull_request_target' >"$NOTES_FIXTURE/workflow.lines"
-  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'landed #42'
-}
-
-@test "a routine workflow PR waits on a second agent, not the human: exit 5, a validate item queued (ar-7206)" {
-  item ship
-  printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf '%s\n' '-    timeout-minutes: 20' '+    timeout-minutes: 15' >"$NOTES_FIXTURE/workflow.lines"
+  printf '%s\n' README.md .github/workflows/ci.yml .github/workflows/gate-guard.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_failure 5
-  assert_output --partial 'workflow: no secret, permission or gate-guard change, so a second agent reviews it'
-  assert_output --partial "needs a second agent's review (it changes .github/workflows)"
+  assert_output --partial 'workflow: it changes .github/workflows, so a second agent reviews it'
+  assert_output --partial "needs a second agent's review (it changes .github/workflows; check it for a leaked secret"
   assert_equal "$(merges)" 0
   run agent-queue show ship --json
   assert_equal "$(jq -r '.pr_owner // ""' <<<"$output")" ''
-}
-
-@test "a workflow PR that changes gate-guard.yml, or one GitHub sends no patch for, is the human's: exit 7 (ar-7206)" {
-  item ship
-  printf '%s\n' .github/workflows/gate-guard.yml >"$NOTES_FIXTURE/files"
-  run "$LAND" 42 --item ship
-  assert_failure 7
-  assert_output --partial 'changes .github/workflows and it changes gate-guard.yml, so the human merges it'
-  item ship2
-  printf '%s\n' .github/workflows/ci.yml >"$NOTES_FIXTURE/files"
-  printf '%s\n' 'NO-PATCH .github/workflows/ci.yml' >"$NOTES_FIXTURE/workflow.lines"
-  run "$LAND" 42 --item ship2
-  assert_failure 7
-  assert_output --partial 'and GitHub sends no patch for .github/workflows/ci.yml, so the human merges it'
-  # A write grant under a permissions: block the hunk does not show is the human's too.
-  item ship3
-  printf '%s\n' '+      contents: write' >"$NOTES_FIXTURE/workflow.lines"
-  run "$LAND" 42 --item ship3
-  assert_failure 7
-  assert_output --partial 'and a changed line names : write, so the human merges it'
 }
 
 @test "a PR that changes no workflow file lands: .github/actions is not .github/workflows (ar-6896)" {

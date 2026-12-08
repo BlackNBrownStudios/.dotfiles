@@ -674,7 +674,7 @@ lab_states() {
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-6' "$NOTES_FIXTURE/calls.log"
   # A dropped row whose work moved to an open row: route follows it there, as reap's follow_moved_gates would.
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-2 --add after/gm-5 gu-4' "$NOTES_FIXTURE/calls.log"
-  grep -q 'route: ungate game agent row gu-1 (#after/gd-1 waits on a row dropped or never filed' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'route: ungate game agent row gu-1 (#after/gd-1 waits on a row dropped or never filed' "$FLEET_DISPATCH_JOURNAL"
   # The judge reads each ungated row again: its line changed, so no verdict holds it, and it is ready.
   run moves_of gu-1 gu-2 gu-4 gu-6
   assert_output $'gu-1 ready true -\ngu-2 ready true -\ngu-4 waits true -\ngu-6 waits true -'
