@@ -173,10 +173,12 @@ load 'common'
   "$AQ" add --project game "one item" >/dev/null
   exec 9> "$AGENT_QUEUE_DIR/.lock"
   flock 9
-  # A btrfs subvolume: /proc/locks says 00:24, stat says the subvolume device. The second line has the same device as stat and the next inode: it must not match.
+  # A btrfs subvolume: /proc/locks says 00:24, stat says the subvolume device. The second line has the same device as stat and
+  # another file's inode (neither .lock's nor .gate's, which a taker creates next to .lock): it must not match.
   ino=$(stat -c %i "$AGENT_QUEUE_DIR/.lock")
+  : > "$AGENT_QUEUE_DIR/other"
   printf '1: FLOCK  ADVISORY  WRITE 4242 00:24:%s 0 EOF\n2: FLOCK  ADVISORY  WRITE 4343 %02x:%02x:%s 0 EOF\n' \
-    "$ino" "$(stat -c %Hd "$AGENT_QUEUE_DIR/.lock")" "$(stat -c %Ld "$AGENT_QUEUE_DIR/.lock")" "$((ino + 1))" > "$BATS_TEST_TMPDIR/locks"
+    "$ino" "$(stat -c %Hd "$AGENT_QUEUE_DIR/.lock")" "$(stat -c %Ld "$AGENT_QUEUE_DIR/.lock")" "$(stat -c %i "$AGENT_QUEUE_DIR/other")" > "$BATS_TEST_TMPDIR/locks"
   AQ_PROC_LOCKS="$BATS_TEST_TMPDIR/locks" AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" show one-item --json 9>&-
   exec 9>&-
   assert_failure 75
