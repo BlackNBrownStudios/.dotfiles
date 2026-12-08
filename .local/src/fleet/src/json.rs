@@ -191,20 +191,6 @@ pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
     out
 }
 
-/// jq's `max_by(f)`: the last item of the greatest key; none of no items.
-pub fn max_by<T>(items: &[T], f: impl Fn(&T) -> &Value) -> Option<&T> {
-    items
-        .iter()
-        .reduce(|m, x| if cmp(f(x), f(m)).is_lt() { m } else { x })
-}
-
-/// jq's `min_by(f)`: the first item of the least key; none of no items.
-pub fn min_by<T>(items: &[T], f: impl Fn(&T) -> &Value) -> Option<&T> {
-    items
-        .iter()
-        .reduce(|m, x| if cmp(f(x), f(m)).is_lt() { x } else { m })
-}
-
 /// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
 /// element), objects (by their sorted keys, then those keys' values).
 pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {

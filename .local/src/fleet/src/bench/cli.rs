@@ -59,17 +59,17 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
 }
 
-fn stdin_text() -> Result<String, Fail> {
-    let mut s = String::new();
+fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    let mut b = Vec::new();
     std::io::stdin()
-        .read_to_string(&mut s)
+        .read_to_end(&mut b)
         .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    Ok(s)
+    Ok(b)
 }
 
 /// The one JSON value on stdin (a board report).
 fn stdin_value() -> Result<json::Value, Fail> {
-    json::stream(&stdin_text()?)
+    json::stream(&String::from_utf8_lossy(&stdin_bytes()?))
         .next()
         .and_then(Result::ok)
         .map(|(v, _)| v)
@@ -78,12 +78,7 @@ fn stdin_value() -> Result<json::Value, Fail> {
 
 /// Every JSON value on stdin, failing on one that does not parse.
 fn stdin_values() -> Result<Vec<json::Value>, Fail> {
-    json::stream(&stdin_text()?)
-        .map(|r| {
-            r.map(|(v, _)| v)
-                .map_err(|e| Fail::Read(format!("stdin: no JSON at byte {e}")))
-        })
-        .collect()
+    board::parse(&stdin_bytes()?, "stdin").map_err(Fail::Read)
 }
 
 fn real(c: &Call, flag: &str) -> Result<f64, String> {
@@ -156,9 +151,11 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            let feed = board::first(Path::new(need(c, "--feed")?)).map_err(Fail::Read)?;
-            let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
-            print(&board::tree(&feed, &items, t))?;
+            print(&board::tree(
+                &first_at(c, "--feed")?,
+                &first_at(c, "--items")?,
+                t,
+            ))?;
         }
         _ if sample_op(c)? => {}
         _ if prom_op(c)? => {}
@@ -171,17 +168,19 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
 fn sample_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "new-estimates" => {
-            let f = [
-                "--now",
-                "--default-min",
-                "--basis-min",
-                "--cal-min-n",
-                "--cal-lo",
-                "--cal-hi",
-            ];
             flags_only(
                 c,
-                &[&f[..], &["--progress", "--estimates", "--scores"]].concat(),
+                &[
+                    "--now",
+                    "--default-min",
+                    "--basis-min",
+                    "--cal-min-n",
+                    "--cal-lo",
+                    "--cal-hi",
+                    "--progress",
+                    "--estimates",
+                    "--scores",
+                ],
             )?;
             let pace = sample::Pace {
                 default_min: real(c, "--default-min")?,

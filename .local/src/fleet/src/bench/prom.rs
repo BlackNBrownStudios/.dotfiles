@@ -4,7 +4,7 @@
 //! prom-textfile.sh `gauge` jq printed: HELP, TYPE, then one line per series, a null value
 //! dropping its series and a boolean written 1 or 0.
 
-use super::board;
+use crate::clock;
 use crate::json::{self, Value};
 
 /// One series: its labels in order and its value.
@@ -367,43 +367,6 @@ pub fn projects(cards: &[Value]) -> String {
     out
 }
 
-/// jq's `fromdateiso8601`: `%Y-%m-%dT%H:%M:%SZ` (glibc strptime: 1 to 2 digits a field, 4 for the
-/// year) as UTC seconds; anything else fails.
-fn from_iso(s: &str) -> Result<i64, String> {
-    let bad = || format!("date \"{s}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"");
-    let (date, time) = s
-        .strip_suffix('Z')
-        .and_then(|r| r.split_once('T'))
-        .ok_or_else(bad)?;
-    let part = |p: &str, max: usize| -> Option<i64> {
-        (!p.is_empty() && p.len() <= max && p.bytes().all(|c| c.is_ascii_digit()))
-            .then(|| p.parse().ok())?
-    };
-    let d: Vec<&str> = date.split('-').collect();
-    let t: Vec<&str> = time.split(':').collect();
-    let [y, mo, dd] = d[..] else {
-        return Err(bad());
-    };
-    let [h, mi, se] = t[..] else {
-        return Err(bad());
-    };
-    let (y, mo, dd) = (
-        part(y, 4).ok_or_else(bad)?,
-        part(mo, 2).ok_or_else(bad)?,
-        part(dd, 2).ok_or_else(bad)?,
-    );
-    let (h, mi, se) = (
-        part(h, 2).ok_or_else(bad)?,
-        part(mi, 2).ok_or_else(bad)?,
-        part(se, 2).ok_or_else(bad)?,
-    );
-    if h > 23 || mi > 59 || se > 61 {
-        return Err(bad());
-    }
-    let day = board::day_num(&format!("{y:04}-{mo:02}-{dd:02}")).ok_or_else(bad)?;
-    Ok(day * 86400 + h * 3600 + mi * 60 + se)
-}
-
 /// `test("(?m)^Roles: ")` on an item's task: any line opens with `Roles: `.
 fn applies(item: &Value) -> Result<bool, String> {
     let t = match item.at("task") {
@@ -463,7 +426,7 @@ pub fn after_merge(items: &[Value], since: i64) -> Result<String, String> {
     }
     let s = |v: &Value| v.as_str().map(str::to_string);
     let iso = |v: &Value| match v {
-        Value::Str(t) => from_iso(t),
+        Value::Str(t) => clock::from_utc_iso(t),
         v => Err(format!("fromdateiso8601 of {}", v.to_json())),
     };
     let done = |it: &Value| s(it.at("state")).as_deref() == Some("done");
@@ -520,14 +483,6 @@ mod tests {
             out,
             "# HELP g Help.\n# TYPE g gauge\ng{a=\"x\\\"y\\\\\\nz\"} 1\ng 1.5\n"
         );
-    }
-
-    #[test]
-    fn from_iso_reads_what_fromdateiso8601_reads() {
-        assert_eq!(from_iso("2026-12-02T16:37:58Z"), Ok(1796229478));
-        assert_eq!(from_iso("2026-1-2T6:37:58Z"), Ok(1767335878));
-        assert!(from_iso("2026-12-02T16:37:58.5Z").is_err());
-        assert!(from_iso("2026-12-02 16:37:58").is_err());
     }
 
     #[test]

@@ -13,9 +13,10 @@ use std::path::Path;
 /// Every JSON value in `f`, none when it does not exist yet (an estimates or scores file the
 /// sampler has not written).
 pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
-    match std::fs::metadata(f) {
+    match std::fs::read(f) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        _ => board::values(f),
+        Err(e) => Err(format!("{}: {e}", f.display())),
+        Ok(b) => board::parse(&b, &f.display().to_string()),
     }
 }
 
@@ -81,19 +82,6 @@ fn join_key(parts: &[&Value]) -> String {
     parts.iter().map(|v| v.text()).collect::<Vec<_>>().join("/")
 }
 
-/// `x // alt` on a value.
-fn or<'a>(v: &'a Value, alt: &'a Value) -> &'a Value {
-    if v.truthy() {
-        v
-    } else {
-        alt
-    }
-}
-
-fn num(n: f64) -> Value {
-    Value::Num(n)
-}
-
 /// The JQ_LIB `phase_minutes`: per-phase minutes for each phase whose start and end were both
 /// sampled, over one plan's samples.
 fn phase_minutes(rows: Vec<&Value>) -> Vec<f64> {
@@ -114,11 +102,11 @@ fn phase_minutes(rows: Vec<&Value>) -> Vec<f64> {
 /// Every phase time measured under each key: `group_by(<key>) | map({key: .[0].<id>, value:
 /// (group_by(<plan>) | map(phase_minutes) | add // [])}) | from_entries`.
 fn paces(
-    p: &[Value],
+    p: Vec<&Value>,
     by: impl Fn(&Value) -> Value,
     plan: impl Fn(&Value) -> Value + Copy,
 ) -> HashMap<String, Vec<f64>> {
-    json::group_by(p.iter().collect(), |r| by(r))
+    json::group_by(p, |r| by(r))
         .into_iter()
         .map(|g| {
             let k = by(g[0]).text();
@@ -205,17 +193,17 @@ fn estimate_row(
         ("project", r.at("project").clone()),
         ("phases_done", done.clone()),
         ("phases_total", total.clone()),
-        ("per_phase_min", num(m.floor())),
-        ("eta_epoch", num(eta as f64)),
+        ("per_phase_min", Value::Num(m.floor())),
+        ("eta_epoch", Value::Num(eta as f64)),
         ("eta", Value::Str(clock::local_iso(eta))),
         ("basis", Value::Str(basis.clone())),
     ]);
     let a = acc.get(&kind(&Value::Str(basis))?);
     if let Some((f, a)) = a.and_then(|a| a.factor.map(|f| (f, a))) {
         let cal_eta = t + ((eta - t) as f64 * f).floor() as i64;
-        x.put("factor", num(f));
-        x.put("factor_n", num(a.n_ratio as f64));
-        x.put("cal_eta_epoch", num(cal_eta as f64));
+        x.put("factor", Value::Num(f));
+        x.put("factor_n", Value::Num(a.n_ratio as f64));
+        x.put("cal_eta_epoch", Value::Num(cal_eta as f64));
         x.put("cal_eta", Value::Str(clock::local_iso(cal_eta)));
     }
     Ok(x)
@@ -232,16 +220,6 @@ pub fn estimates(
     e: &[Value],
     s: &[Value],
 ) -> Result<Vec<Value>, String> {
-    let bys = paces(
-        p,
-        |r| r.at("session_id").clone(),
-        |r| r.at("plan_file").clone(),
-    );
-    let byp = paces(
-        p,
-        |r| r.at("project").clone(),
-        |r| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]),
-    );
     let have: HashSet<String> = e
         .iter()
         .map(|x| {
@@ -254,32 +232,59 @@ pub fn estimates(
         .collect();
     let acc = accuracy(s, cal)?;
     let now = Value::Num(t as f64);
-    let mut out = Vec::new();
-    for r in p.iter().filter(|r| *r.at("epoch") == now) {
-        let (done, total) = (r.at("phases_done"), r.at("phases_total"));
-        if r.at("finished").truthy() || *done == Value::Null || *total == Value::Null {
-            continue;
-        }
-        if have.contains(&join_key(&[r.at("session_id"), done, total])) {
-            continue;
-        }
-        let none = Vec::new();
-        let sv = bys.get(&r.at("session_id").text()).unwrap_or(&none);
-        let jv = byp.get(&r.at("project").text()).unwrap_or(&none);
-        let (m, basis) = pace_pick(
-            pace.basis_min,
-            pace.default_min,
-            &[("session-median", sv), ("project-median", jv)],
-        )?;
-        out.push(estimate_row(r, t, m, basis, &acc)?);
+    let due: Vec<&Value> = p
+        .iter()
+        .filter(|r| *r.at("epoch") == now)
+        .filter(|r| {
+            let (done, total) = (r.at("phases_done"), r.at("phases_total"));
+            !r.at("finished").truthy()
+                && *done != Value::Null
+                && *total != Value::Null
+                && !have.contains(&join_key(&[r.at("session_id"), done, total]))
+        })
+        .collect();
+    if due.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    // the paces only of the sessions and projects due an estimate: a group's rows are the same
+    let (ids, projects): (HashSet<String>, HashSet<String>) = due
+        .iter()
+        .map(|r| (r.at("session_id").to_json(), r.at("project").to_json()))
+        .unzip();
+    let of = |set: &HashSet<String>, k: &str| -> Vec<&Value> {
+        p.iter()
+            .filter(|r| set.contains(&r.at(k).to_json()))
+            .collect()
+    };
+    let bys = paces(
+        of(&ids, "session_id"),
+        |r| r.at("session_id").clone(),
+        |r| r.at("plan_file").clone(),
+    );
+    let byp = paces(
+        of(&projects, "project"),
+        |r| r.at("project").clone(),
+        |r| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]),
+    );
+    let none = Vec::new();
+    due.into_iter()
+        .map(|r| {
+            let sv = bys.get(&r.at("session_id").text()).unwrap_or(&none);
+            let jv = byp.get(&r.at("project").text()).unwrap_or(&none);
+            let (m, basis) = pace_pick(
+                pace.basis_min,
+                pace.default_min,
+                &[("session-median", sv), ("project-median", jv)],
+            )?;
+            estimate_row(r, t, m, basis, &acc)
+        })
+        .collect()
 }
 
 /// `(a - b) / c * 100 | floor) / 100`: a ratio to 2 places, rounded down.
 fn ratio2(done: f64, made: &Value, eta: &Value) -> Value {
     if json::cmp(eta, made).is_gt() {
-        num(((done - made.f()) / (eta.f() - made.f()) * 100.0).floor() / 100.0)
+        Value::Num(((done - made.f()) / (eta.f() - made.f()) * 100.0).floor() / 100.0)
     } else {
         Value::Null
     }
@@ -289,21 +294,21 @@ fn ratio2(done: f64, made: &Value, eta: &Value) -> Value {
 /// first sample that read finished; when that was the session's first sample at all, the real
 /// finish was earlier and done_bound says "upper".
 pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
-    let fin: HashMap<String, (Value, Value)> =
-        json::group_by(p.iter().collect(), |r| r.at("session_id").clone())
-            .into_iter()
-            .map(|g| {
-                let g = json::sort_by(g, |r| r.at("epoch").clone());
-                let done = g.iter().find(|r| r.at("finished").truthy());
-                (
-                    g[0].at("session_id").text(),
-                    (
-                        g[0].at("epoch").clone(),
-                        done.map_or(Value::Null, |r| r.at("epoch").clone()),
-                    ),
-                )
-            })
-            .collect();
+    // per session: its first sample's epoch and its first finished sample's (null when none)
+    let mut fin: HashMap<String, (Value, Value)> = HashMap::new();
+    let less = |a: &Value, b: &Value| json::cmp(a, b).is_lt();
+    for r in p {
+        let ep = r.at("epoch");
+        let (first, done) = fin
+            .entry(r.at("session_id").text())
+            .or_insert_with(|| (ep.clone(), Value::Null));
+        if less(ep, first) {
+            *first = ep.clone();
+        }
+        if r.at("finished").truthy() && (*done == Value::Null || less(ep, done)) {
+            *done = ep.clone();
+        }
+    }
     let have: HashSet<String> = s
         .iter()
         .map(|x| join_key(&[x.at("session_id"), x.at("made_epoch")]))
@@ -333,15 +338,18 @@ pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
                 "done_bound",
                 Value::Str(if done == first { "upper" } else { "sampled" }.into()),
             ),
-            ("horizon_min", num(((eta.f() - made.f()) / 60.0).floor())),
-            ("error_min", num(((d - eta.f()) / 60.0).floor())),
+            (
+                "horizon_min",
+                Value::Num(((eta.f() - made.f()) / 60.0).floor()),
+            ),
+            ("error_min", Value::Num(((d - eta.f()) / 60.0).floor())),
             ("ratio", ratio2(d, made, eta)),
         ]);
         let cal = x.at("cal_eta_epoch");
         if *cal != Value::Null {
             sc.put("factor", x.at("factor").clone());
             sc.put("cal_eta_epoch", cal.clone());
-            sc.put("cal_error_min", num(((d - cal.f()) / 60.0).floor()));
+            sc.put("cal_error_min", Value::Num(((d - cal.f()) / 60.0).floor()));
             sc.put("cal_ratio", ratio2(d, made, cal));
         }
         out.push(sc);
@@ -371,7 +379,7 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Vec<(String, Value)> {
     let mut out: Vec<(String, Value)> = Vec::new();
     for g in json::group_by(gaps, |(b, _)| b.clone()) {
         let key = g[0].0.text();
-        let m = num(g.iter().map(|(_, m)| m).sum::<f64>().floor());
+        let m = Value::Num(g.iter().map(|(_, m)| m).sum::<f64>().floor());
         match out.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = m,
             None => out.push((key, m)),
@@ -408,9 +416,9 @@ fn ticked(r: &[&Value]) -> f64 {
         .map(|g| {
             let low = g
                 .iter()
-                .map(|x| or(x.at("phases_done"), &zero))
+                .map(|x| x.or("phases_done", &zero))
                 .min_by(|a, b| json::cmp(a, b));
-            or(g[g.len() - 1].at("phases_done"), &zero).f() - low.map_or(0.0, Value::f)
+            g[g.len() - 1].or("phases_done", &zero).f() - low.map_or(0.0, Value::f)
         })
         .sum()
 }
@@ -424,18 +432,18 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Value {
         minutes
             .iter()
             .find(|(b, _)| b == k)
-            .map_or(zero.clone(), |(_, v)| or(v, &zero).clone())
+            .map_or(zero.clone(), |(_, v)| v.clone())
     };
     let peak = r
         .iter()
-        .map(|x| or(x.at("context_tokens"), &zero))
+        .map(|x| x.or("context_tokens", &zero))
         .max_by(|a, b| json::cmp(a, b))
         .cloned()
         .unwrap_or(Value::Null);
     let phase = format!(
         "{}/{}",
-        or(last.at("phases_done"), &dash).text(),
-        or(last.at("phases_total"), &dash).text()
+        last.or("phases_done", &dash).text(),
+        last.or("phases_total", &dash).text()
     );
     Value::obj(vec![
         ("session_id", r[0].at("session_id").clone()),
@@ -443,13 +451,13 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Value {
         ("project", last.at("project").clone()),
         ("plan", Value::Str(plan_slug(last.at("plan_file")))),
         ("phase", Value::Str(phase)),
-        ("ticked", num(ticked(&r))),
+        ("ticked", Value::Num(ticked(&r))),
         ("working_min", m("WORKING")),
         ("waiting_min", m("NEEDS")),
         ("stalled_min", m("STALLED")),
-        ("minutes", Value::Obj(minutes.clone())),
-        ("nudges", num(turned_on(&r, "nudged") as f64)),
-        ("escalations", num(turned_on(&r, "escalated") as f64)),
+        ("minutes", Value::Obj(minutes)),
+        ("nudges", Value::Num(turned_on(&r, "nudged") as f64)),
+        ("escalations", Value::Num(turned_on(&r, "escalated") as f64)),
         ("peak_context", peak),
         ("first_epoch", r[0].at("epoch").clone()),
         ("last_epoch", last.at("epoch").clone()),
@@ -482,9 +490,10 @@ fn phase_start(r: &Value, hist: &[&Value]) -> (Value, Value) {
         .into_iter()
         .filter(|h| *h.at("active_min") != Value::Null)
         .collect();
-    let base = json::min_by(&with, |h| h.at("epoch")).map_or(Value::Null, |h| {
-        or(h.at("active_min"), &Value::Null).clone()
-    });
+    let base = with
+        .iter()
+        .min_by(|a, b| json::cmp(a.at("epoch"), b.at("epoch")))
+        .map_or(Value::Null, |h| h.or("active_min", &Value::Null).clone());
     (since, base)
 }
 
@@ -493,26 +502,32 @@ fn phase_start(r: &Value, hist: &[&Value]) -> (Value, Value) {
 /// that sample; with `phases`, also when its open phase started (phase_start). Estimates are not
 /// redone: one is scored as it was made.
 pub fn live(p: &[Value], e: &[Value], phases: bool) -> Vec<Value> {
-    let Some(last) = json::max_by(p, |r| r.at("epoch")).map(|r| r.at("epoch").clone()) else {
+    let Some(last) = p
+        .iter()
+        .map(|r| r.at("epoch"))
+        .max_by(|a, b| json::cmp(a, b))
+        .cloned()
+    else {
         return Vec::new();
     };
-    let eta: HashMap<String, &Value> =
-        json::group_by(e.iter().collect(), |x| x.at("session_id").clone())
-            .into_iter()
-            .filter_map(|g| json::max_by(&g, |x| x.at("made_epoch")).copied())
-            .map(|x| (x.at("session_id").text(), x))
-            .collect();
+    // each session's newest estimate, the later one on a tie as max_by takes it
+    let mut eta: HashMap<String, &Value> = HashMap::new();
+    for x in e {
+        let held = eta.entry(x.at("session_id").text()).or_insert(x);
+        if !json::cmp(x.at("made_epoch"), held.at("made_epoch")).is_lt() {
+            *held = x;
+        }
+    }
     let now: Vec<&Value> = p.iter().filter(|r| *r.at("epoch") == last).collect();
     let mut hist: HashMap<String, Vec<&Value>> = HashMap::new();
     if phases {
-        let live: HashSet<String> = now.iter().map(|r| r.at("session_id").to_json()).collect();
-        for g in json::group_by(
-            p.iter()
-                .filter(|r| live.contains(&r.at("session_id").to_json()))
-                .collect(),
-            |r: &&Value| r.at("session_id").clone(),
-        ) {
-            hist.insert(g[0].at("session_id").text(), g);
+        for r in &now {
+            hist.insert(r.at("session_id").text(), Vec::new());
+        }
+        for r in p {
+            if let Some(h) = hist.get_mut(&r.at("session_id").text()) {
+                h.push(r);
+            }
         }
     }
     now.into_iter()
@@ -534,12 +549,14 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Vec<Value> {
             };
             let shown = match &est {
                 Value::Null => Value::Null,
-                v => or(v.at("cal_eta_epoch"), v.at("eta_epoch")).clone(),
+                v => v.or("cal_eta_epoch", v.at("eta_epoch")).clone(),
             };
             x.put("eta", est);
             let late = match shown {
                 Value::Null => Value::Null,
-                s if json::cmp(&s, &last).is_lt() => num(((last.f() - s.f()) / 60.0).floor()),
+                s if json::cmp(&s, &last).is_lt() => {
+                    Value::Num(((last.f() - s.f()) / 60.0).floor())
+                }
                 _ => Value::Null,
             };
             x.put("late_min", late);

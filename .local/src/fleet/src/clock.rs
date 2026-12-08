@@ -95,6 +95,74 @@ pub fn local_iso(t: i64) -> String {
     )
 }
 
+/// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
+/// day past its month into the next).
+pub fn day_num(s: &str) -> Option<i64> {
+    let shape = s.len() == 10
+        && s.bytes().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        });
+    if !shape {
+        return None;
+    }
+    let (y, m, dd): (i64, i64, i64) = (
+        s[0..4].parse().ok()?,
+        s[5..7].parse().ok()?,
+        s[8..10].parse().ok()?,
+    );
+    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + dd - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// jq's `fromdateiso8601`: `%Y-%m-%dT%H:%M:%SZ` (glibc strptime: 1 to 2 digits a field, 4 for the
+/// year) as UTC seconds; anything else fails.
+pub fn from_utc_iso(s: &str) -> Result<i64, String> {
+    let bad = || format!("date \"{s}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"");
+    let (date, time) = s
+        .strip_suffix('Z')
+        .and_then(|r| r.split_once('T'))
+        .ok_or_else(bad)?;
+    let part = |p: &str, max: usize| -> Option<i64> {
+        (!p.is_empty() && p.len() <= max && p.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| p.parse().ok())?
+    };
+    let d: Vec<&str> = date.split('-').collect();
+    let t: Vec<&str> = time.split(':').collect();
+    let [y, mo, dd] = d[..] else {
+        return Err(bad());
+    };
+    let [h, mi, se] = t[..] else {
+        return Err(bad());
+    };
+    let (y, mo, dd) = (
+        part(y, 4).ok_or_else(bad)?,
+        part(mo, 2).ok_or_else(bad)?,
+        part(dd, 2).ok_or_else(bad)?,
+    );
+    let (h, mi, se) = (
+        part(h, 2).ok_or_else(bad)?,
+        part(mi, 2).ok_or_else(bad)?,
+        part(se, 2).ok_or_else(bad)?,
+    );
+    if h > 23 || mi > 59 || se > 61 {
+        return Err(bad());
+    }
+    let day = day_num(&format!("{y:04}-{mo:02}-{dd:02}")).ok_or_else(bad)?;
+    Ok(day * 86400 + h * 3600 + mi * 60 + se)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +183,26 @@ mod tests {
         let d = local_day(now());
         assert_eq!(d.len(), 10, "{d}");
         assert_eq!(&d[4..5], "-");
+    }
+
+    #[test]
+    fn days_count_as_timegm_does() {
+        assert_eq!(day_num("1970-01-01"), Some(0));
+        assert_eq!(day_num("2000-03-01"), Some(11_017));
+        assert_eq!(
+            day_num("2026-02-30"),
+            day_num("2026-03-02"),
+            "a day past its month carries"
+        );
+        assert_eq!(day_num("2026-13-01"), None);
+        assert_eq!(day_num("2026-1-01"), None);
+    }
+
+    #[test]
+    fn from_utc_iso_reads_what_fromdateiso8601_reads() {
+        assert_eq!(from_utc_iso("2026-12-02T16:37:58Z"), Ok(1796229478));
+        assert_eq!(from_utc_iso("2026-1-2T6:37:58Z"), Ok(1767335878));
+        assert!(from_utc_iso("2026-12-02T16:37:58.5Z").is_err());
+        assert!(from_utc_iso("2026-12-02 16:37:58").is_err());
     }
 }

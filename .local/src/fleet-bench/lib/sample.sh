@@ -192,8 +192,8 @@ cmd_accuracy() {
 # capped; a STALLED sample the human held open, held: true, is HELD, never stalled_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
-  bench_store window-stats --since "${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}" --cap $(( BENCH_GAP_CAP_MIN * 60 )) \
-    --progress <(progress_cat)
+  local since=${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}
+  bench_store window-stats --since "$since" --cap $(( BENCH_GAP_CAP_MIN * 60 )) --progress <(progress_cat "$since")
 }
 
 # bench_prom <now> -> the fleet_bench.prom lines: the scorecard's window per project, waiting and
