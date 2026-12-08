@@ -263,12 +263,13 @@ restore_world() {
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
+    mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
     # An item with a later Claude than this one (dispatch restarted it after the death) is not this
-    # conversation's: reopen it unprompted, so it does not carry on beside the item's own (restoring's rule).
+    # conversation's: reopen it in the item's mode but unprompted, so it does not carry on beside the
+    # item's own (restoring's rule).
     if [ -n "$it" ] && [ "$(jq -r '(.sessions // "") | split(" ") | map(select(. != "")) | last // ""' <<<"$it" 2>/dev/null)" != "$id" ]; then
       item='' it=''
     fi
-    mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
     prompt='' said='' START_PANE=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
