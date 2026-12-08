@@ -71,15 +71,16 @@ It is the one watch: its `land-failed`, `merged` and `done` events already carry
 | `dropped` with your `#from/` | Its `why` names the twin it was dropped for: track that row, or strike the line with the reason. |
 | `moved` with your `#from/` | Triage routed it to a project (`to=`); the `filed` event brings the id. |
 | `added`, `started`, `item-moved`, `planned`, `settled` | Progress; nothing to say unless the human asked for it. |
+| A plan phase a session split off (a new `- [ ] P<n>` line in the plan, filed to the outbox) | Queue it now as an item gated `--after` the phase it needs (`agent-queue add --slug <plan>-p<n> --after <slug>`) and add its slug line; never leave it for triage. Why: on 2026-12-08 the ar-8003 chain lost hours twice to split phases waiting in the outbox. |
 | `merged` | One PR of the line merged; a row can carry several. Nothing to tick yet. |
 | `done` (or `item-moved` with `to=done`) | The line's work is closed: prove it live the way that repo goes live (deploy, autopull, a release), then tick it. Merge is not live. |
 | `land-failed`, `item-cancelled`, `reopened`, `unstarted`, `refused`, `reaped`, or any action not listed here | Read the item (`agent-queue show <slug>`) or the row and the `why`; fix the cause, re-file it, or take the step over: get the item session's go-ahead over SendMessage and push, fix CI or land from its worktree, never report "waiting on" it. |
 
 Tell the human one line per tick or intervention, never per event. Then arm `coord-watch --until` again (step 3); a wake whose events changed nothing ends its turn with no text.
 
-### 5. Stalls and waits reach you as events
+### 5. Stalls and waits
 
-You run no timed stall check. A stalled item session is the shepherd's to find: it nudges it, then closes its window, and the `unstarted`, `item-cancelled` or `reopened` that follows reaches you through step 4. A pending ask needs no watch either: relay it once in plain words, and `agent-ask deliver` types the answer into this window. A row dispatch never starts is the `fleet-dispatch` skill's question when the human asks why it is slow. While every open line waits on the human, the window wakes zero times, which is the point.
+Each wake also runs `fleet-dispatch starved` and acts on any ledger item it names (a twin item file, a gate that never clears): no event fires for a queued item no pass starts. Why: on 2026-12-08 a validate item written twice sat starved for 4h, holding 14 stacked PRs, and no event fired. Beyond that you run no timed stall check. A stalled item session is the shepherd's to find: it nudges it, then closes its window, and the `unstarted`, `item-cancelled` or `reopened` that follows reaches you through step 4. A pending ask needs no watch either: relay it once in plain words, and `agent-ask deliver` types the answer into this window. A row dispatch never starts is the `fleet-dispatch` skill's question when the human asks why it is slow. While every open line waits on the human, the window wakes zero times, which is the point.
 
 ### 6. Validate with the human
 
