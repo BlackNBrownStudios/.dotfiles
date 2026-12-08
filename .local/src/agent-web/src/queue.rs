@@ -17,7 +17,7 @@ use hub_core::session_actions::{Runner, System, Watched};
 use hub_core::table::{self, View};
 use serde::Deserialize;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 
 use crate::cache::{EventCache, ReadCache};
@@ -28,6 +28,10 @@ const DONE_DAYS: i64 = hub_queue::DONE_DAYS;
 /// A queue change is an event, so this only bounds a read kept while the watcher is down.
 const QUEUE_SECS: u64 = 60;
 const KINDS: [&str; 1] = ["queue"];
+/// The list and the stats each took 3 to 4 s at the median on razer, and a queue write lands
+/// about every 17 s there, several events apiece: four times the read (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const QUEUE_EVERY: Duration = Duration::from_secs(15);
 
 type Read<T> = Result<T, String>;
 
@@ -45,13 +49,23 @@ pub struct Cache {
     /// day reads again.
     list: EventCache<Read<Vec<Item>>, QUEUE_SECS, String>,
     stats: EventCache<Read<Stats>, QUEUE_SECS>,
+    /// The History fold opened last, kept for its slug (`history`).
+    history: EventCache<Read<hub_core::item_history::History>, QUEUE_SECS, String>,
 }
 
 impl Cache {
+    /// Its kept list and stats survive a restart (`cache/kept.rs`).
+    pub fn keep_across_restarts(&self) {
+        self.list.keep_across_restarts();
+        self.stats.keep_across_restarts();
+    }
+
     pub fn new(events: &broadcast::Sender<String>) -> Self {
         Cache {
-            list: EventCache::new(events.subscribe(), &KINDS, "queue"),
-            stats: EventCache::new(events.subscribe(), &KINDS, "queue-stats"),
+            list: EventCache::new(events.subscribe(), &KINDS, "queue").at_most_every(QUEUE_EVERY),
+            stats: EventCache::new(events.subscribe(), &KINDS, "queue-stats")
+                .at_most_every(QUEUE_EVERY),
+            history: EventCache::new(events.subscribe(), &HISTORY_KINDS, "item-history"),
         }
     }
 
@@ -118,9 +132,22 @@ impl Cache {
     pub(crate) fn clear(&self) {
         self.list.clear();
         self.stats.clear();
+        self.history.clear();
         crate::epics::clear();
     }
+
+    /// One item's history, kept for its slug until the queue or a day log moves.
+    async fn history(&self, slug: String) -> Read<hub_core::item_history::History> {
+        let s = slug.clone();
+        let read = move || hub_core::item_history::read(&System, &s);
+        let got = self.history.get_if(slug, read, Result::is_ok).await?;
+        (*got).clone()
+    }
 }
+
+/// A history is the item's chain events (`notes log --item`), written with its queue moves and
+/// the day log.
+const HISTORY_KINDS: [&str; 2] = ["queue", "log"];
 
 /// The view over the list: the keys the page keeps in its URL (`#flow/state?s=ready&q=`): the
 /// search, the picked state's chip (`s`: ready, running or on a PR, the rail's pick), its sort,
@@ -157,14 +184,24 @@ fn pick_of(state: hub_queue::State) -> &'static str {
 /// The flow verdict now, off the async workers and beside the items' read (a Prometheus call); a
 /// read that died says so in its one line, so the items still show. The tab and the Queue card read it.
 pub(crate) async fn verdict() -> hub_core::queue_verdict::Verdict {
-    let now = chrono::Utc::now().timestamp();
-    tokio::task::spawn_blocking(move || hub_core::queue_verdict::Verdict::read(now))
-        .await
-        .unwrap_or_else(|e| hub_core::queue_verdict::Verdict {
+    let read = crate::cache::off(|| {
+        hub_core::queue_verdict::Verdict::read(chrono::Utc::now().timestamp())
+    });
+    match VERDICT.get_if((), read, |v| v.error.is_none()).await {
+        Ok(v) => (*v).clone(),
+        Err(e) => hub_core::queue_verdict::Verdict {
             error: Some(format!("the verdict read died: {e}")),
             ..Default::default()
-        })
+        },
+    }
 }
+
+/// The verdict, kept about one Prometheus scrape: the Queue card and the tab each read it on
+/// every refresh. A read that failed is shown and read again on the next request.
+static VERDICT: ReadCache<hub_core::queue_verdict::Verdict, VERDICT_SECS> =
+    ReadCache::new("queue-verdict");
+// mechanism: about one scrape interval, so a kept verdict is never more than one sample behind
+const VERDICT_SECS: u64 = 30;
 
 /// The queue's routes, the Needs you read of a waiting item (`need`) among them.
 pub fn routes() -> Router<Shared> {
@@ -175,6 +212,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/queue/candidates", get(candidates))
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
+        .route("/api/tasks", get(crate::tasks::get))
 }
 
 /// Every active item plus those finished in the last `DONE_DAYS` days, read through hub-core,
@@ -450,6 +488,7 @@ pub struct SlugQuery {
 
 /// One item's history (hub-core `item_history`), read when its row's History fold opens.
 pub async fn history(
+    State(s): State<Shared>,
     Query(q): Query<SlugQuery>,
 ) -> ApiResult<Json<hub_core::item_history::History>> {
     if !hub_queue::is_slug(&q.slug) {
@@ -458,9 +497,9 @@ pub async fn history(
             format!("not a queue slug: {}", q.slug),
         ));
     }
-    tokio::task::spawn_blocking(move || hub_core::item_history::read(&System, &q.slug))
+    s.queue
+        .history(q.slug)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(Json)
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
@@ -516,7 +555,36 @@ pub async fn add(
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(failed)?;
     s.queue.clear();
-    Ok(Json(serde_json::json!({ "out": out.trim() })))
+    let out = out.trim().to_string();
+    let slug = added_slug(&out);
+    let item = match slug {
+        Some(slug) => shown(slug.to_string()).await,
+        None => None,
+    };
+    Ok(Json(
+        serde_json::json!({ "out": out, "slug": slug, "item": item }),
+    ))
+}
+
+/// The slug an add printed: agent-queue's first line is `<state> <slug> -> <where>` (`held` for an
+/// add the board took). None for any other shape, so nothing is guessed.
+fn added_slug(out: &str) -> Option<&str> {
+    let words: Vec<&str> = out.lines().next()?.split_whitespace().collect();
+    match words[..] {
+        [_, slug, "->", ..] if hub_queue::is_slug(slug) => Some(slug),
+        _ => None,
+    }
+}
+
+/// The item as agent-queue holds it now (`agent-queue show --json`, about 0.1 s), what a write
+/// answers with so the page puts it in its list without a re-read; None when it cannot be shown.
+pub(crate) async fn shown(slug: String) -> Option<serde_json::Value> {
+    if !hub_queue::is_slug(&slug) {
+        return None;
+    }
+    let item = crate::cache::off(move || hub_queue::show(&System, &slug)).await;
+    let item = item.ok()?.ok()?;
+    Some(item_view(&item, chrono::Utc::now()))
 }
 
 #[derive(Deserialize)]
@@ -527,12 +595,16 @@ pub struct SlugBody {
     priority: String,
 }
 
-pub async fn bump(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult<StatusCode> {
-    let r = act(move |r| hub_queue::bump(r, &b.slug, &b.priority)).await;
-    if r.is_ok() {
-        s.queue.clear();
-    }
-    r
+/// A priority move, answered with the item as it is now (`shown`): `{slug, item}`.
+pub async fn bump(
+    State(s): State<Shared>,
+    Json(b): Json<SlugBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let slug = b.slug.clone();
+    act(move |r| hub_queue::bump(r, &b.slug, &b.priority)).await?;
+    s.queue.clear();
+    let item = shown(slug.clone()).await;
+    Ok(Json(serde_json::json!({ "slug": slug, "item": item })))
 }
 
 /// The projects a task may be queued for: the names in project-map.json, which is also what
@@ -540,8 +612,7 @@ pub async fn bump(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult
 /// and the drafts of the Projects tab's cached cards. A failed card read hides no draft rather
 /// than every project; the Projects tab shows that error.
 pub async fn projects() -> Json<Vec<String>> {
-    let cards = crate::projects::GATHERED.get((), crate::cache::off(hub_core::projects::gather));
-    let drafts = (cards.await).map_or_else(
+    let drafts = crate::projects::kept().await.map_or_else(
         |_| Vec::new(),
         |p| hub_core::projects::draft_names(&p.cards),
     );
@@ -625,6 +696,18 @@ mod tests {
             ["session_table::feed("]
         );
         assert!(runs_agent_queue("session_table::feed_from(&r, items, ended)").is_empty());
+    }
+
+    #[test]
+    fn an_add_answers_the_slug_it_printed_and_guesses_none() {
+        assert_eq!(
+            added_slug("queued ar-12 -> /q/ar-12.md\nstarted"),
+            Some("ar-12")
+        );
+        assert_eq!(added_slug("held ar-9 -> agent:ar-3 (#4)"), Some("ar-9"));
+        assert_eq!(added_slug("queued"), None);
+        assert_eq!(added_slug("agent-queue: x waits its turn"), None);
+        assert_eq!(added_slug(""), None);
     }
 
     #[test]

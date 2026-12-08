@@ -22,9 +22,35 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
     page_of(infra, cards, &dir, p, w)
 }
 
-/// Each section of `cards` (`hub_core::cards::overview`) with its heading, the vitals or why there
-/// are none (Prometheus unread or silent) under AGENTS; a section with no card says so. Then the
-/// Directory, or why there is none.
+/// A site root's page (the Agents and Ops tabs): the site's headline cards (`hub_core::cards::site`),
+/// red first, and on Agents the vitals or why there are none above them, where the vitals line
+/// starts. A site with no card says so.
+pub fn site_page(
+    site: &str,
+    infra: Option<&Infra>,
+    cards: Vec<Card>,
+    p: Palette,
+    w: usize,
+) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+    let mut out = vec![];
+    let mut at = vec![];
+    if site == "agents" {
+        at.push(("vitals", out.len()));
+        out.extend(vitals_or_why(infra, p, w));
+        out.push(Line::raw(""));
+    }
+    let cards = hub_core::cards::site(&cards, site);
+    if cards.is_empty() {
+        out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
+    } else {
+        out.extend(crate::hometab::cards(&cards, p, w));
+    }
+    (out, at)
+}
+
+/// Each section of `cards` (`hub_core::cards::overview`) with its heading, the vitals' one-line
+/// head under AGENTS (the whole vitals are the Agents tab's); a section with no card says so.
+/// Then the Directory, or why there is none.
 fn page_of(
     infra: Option<&Infra>,
     cards: Vec<Card>,
@@ -37,7 +63,7 @@ fn page_of(
         out.push(Line::raw(""));
         out.push(Line::styled(s.title.to_uppercase(), p.head()));
         if s.site == "agents" {
-            out.extend(vitals_or_why(infra, p, w));
+            out.extend(vitals_or_why(infra, p, w).into_iter().take(1));
         }
         if s.cards.is_empty() {
             out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
@@ -66,20 +92,20 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
         }
         Ok(d) => d,
     };
-    let n: usize = d.sections.iter().map(|s| s.hosts.len()).sum();
     let mut out = vec![Line::from(vec![
         Span::styled("DIRECTORY", p.head()),
-        Span::styled(format!("  {n}"), p.dim()),
+        Span::styled(format!("  {}", d.rows.len()), p.dim()),
     ])];
-    if d.sections.is_empty() {
+    if d.rows.is_empty() {
         out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
     }
-    for s in &d.sections {
+    // The rows come in the list's section order, so each run of one section is that section.
+    for hosts in d.rows.chunk_by(|a, b| a.section == b.section) {
         out.push(Line::from(vec![
-            Span::raw(format!("  {}", s.title)),
-            Span::styled(format!("  {}", s.hosts.len()), p.dim()),
+            Span::raw(format!("  {}", hosts[0].section)),
+            Span::styled(format!("  {}", hosts.len()), p.dim()),
         ]));
-        for h in &s.hosts {
+        for h in hosts {
             out.push(clip_line(
                 Line::from(vec![
                     Span::raw(format!("    {:<NAME_W$} ", h.name)),

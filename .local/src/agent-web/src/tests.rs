@@ -112,6 +112,29 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
 }
 
 #[test]
+fn a_view_on_home_leaves_the_decisions_whole() {
+    let state = serde_json::json!({
+        "sessions": [
+            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
+            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
+        ],
+    });
+    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
+    home.decisions = home.needs.split_off(1);
+    let q = HomeQuery {
+        q: "project:zzz".into(),
+        ..Default::default()
+    };
+    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
+    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        out["decisions"].as_array().unwrap().len(),
+        1,
+        "a search on Needs you does not narrow the Decide fold"
+    );
+}
+
+#[test]
 fn a_view_on_home_narrows_the_needs_it_sends_and_nothing_else() {
     let state = serde_json::json!({
         "sessions": [
@@ -246,6 +269,52 @@ fn only_a_dir_directly_under_projects_is_a_new_project() {
     ));
     let modify = EventKind::Modify(ModifyKind::Any);
     assert!(!is_new_project(&modify, &projects.join("-new"), projects));
+}
+
+/// A queue move is several file events; the pages and the caches of its kind hear it once.
+#[test]
+fn a_burst_of_file_events_goes_out_once_per_kind() {
+    let t0 = tokio::time::Instant::now();
+    let mut b = Burst::default();
+    assert!(b.due.is_none(), "nothing gathered, nothing due");
+    for (i, m) in ["queue", "queue", "asks", "queue", "asks"]
+        .iter()
+        .enumerate()
+    {
+        b.push(
+            format!(r#"{{"kind":"{m}"}}"#),
+            t0 + Duration::from_millis(i as u64 * 100),
+        );
+    }
+    assert_eq!(
+        b.due,
+        Some(t0 + BURST),
+        "the window opens at the first and does not move"
+    );
+    assert_eq!(b.take(), [r#"{"kind":"queue"}"#, r#"{"kind":"asks"}"#]);
+    assert!(b.due.is_none() && b.take().is_empty(), "sent once");
+}
+
+/// A file event between tries does not push the retry back: the deadline is set once.
+#[tokio::test(start_paused = true)]
+async fn a_watch_retry_keeps_its_deadline_through_events() {
+    let mut r = Retry::default();
+    assert_eq!(r.due(false), None, "nothing failing, nothing due");
+    let first = r.due(true).unwrap();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_eq!(
+        r.due(true),
+        Some(first),
+        "an event meanwhile keeps the deadline"
+    );
+    tokio::time::advance(WATCH_RETRY_FIRST).await;
+    r.fired(false);
+    let now = tokio::time::Instant::now();
+    assert_eq!(
+        r.due(true),
+        Some(now + WATCH_RETRY_FIRST * 2),
+        "a failed try doubles"
+    );
 }
 
 /// A path that cannot be watched comes back as failed and does not stop the others; the
@@ -1101,7 +1170,7 @@ mod hosts {
     }
 
     #[tokio::test]
-    async fn the_directory_lists_the_systems_by_section_and_says_why_with_no_list() {
+    async fn the_directory_is_one_table_narrowed_by_section_and_says_why_with_no_list() {
         let (app, cookie) = app();
         let (code, _, body) = send(
             &app,
@@ -1113,13 +1182,34 @@ mod hosts {
         .await;
         assert_eq!(code, StatusCode::OK, "{body}");
         let d: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let titles: Vec<&str> = d["sections"]
+        let mut titles: Vec<&str> = d["rows"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| s["title"]["text"].as_str().unwrap())
+            .map(|r| r["section"].as_str().unwrap())
             .collect();
+        titles.dedup();
         assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
+        assert_eq!(d["table"]["facets"][0]["key"], "section", "{body}");
+        let (_, _, ops) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/api/directory?q=section:%3Dops",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        let ops: serde_json::Value = serde_json::from_str(&ops).unwrap();
+        let shown: Vec<&str> = ops["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["section"].as_str().unwrap())
+            .collect();
+        assert!(
+            !shown.is_empty() && shown.iter().all(|s| *s == "Ops"),
+            "the view narrows on the server: {shown:?}"
+        );
         assert!(!body.contains("ntfy"), "an api host is not listed: {body}");
         let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
         let (code, _, body) = send(
@@ -1359,3 +1449,4 @@ fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
     }
 }
 mod handoff;
+mod warm_list;

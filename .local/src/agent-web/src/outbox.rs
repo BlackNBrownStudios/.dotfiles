@@ -21,6 +21,7 @@ use hub_core::table::{self, Keys};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::cache::EventCache;
@@ -31,6 +32,10 @@ use crate::{bad, cli, ApiResult, Shared};
 const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// The backstop for a change no event names (a sweep's kept answers), should none arrive.
 const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
+/// The review took 5.4 s at the median on razer: about four times that, under its TTL
+/// (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const REVIEW_EVERY: Duration = Duration::from_secs(20);
 
 /// The most text the page may save; the outbox holds asks waiting a sweep, not documents.
 const MAX_TEXT: usize = 64 * 1024;
@@ -41,6 +46,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/api/outbox", read(get).put(save))
 }
 
+/// Read each time, not kept: this is the editor's base (`outbox.js` `adopt`), and a kept doc older
+/// than the page's own save would merge back as taking its lines. Two `notes` calls, tens of ms.
 pub async fn get() -> ApiResult<Json<View>> {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     tokio::task::spawn_blocking(move || outbox::read(&System, &today))
@@ -55,7 +62,7 @@ pub struct ReviewCache(EventCache<Review, REVIEW_FOR_SECS>);
 
 impl ReviewCache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox"))
+        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox").at_most_every(REVIEW_EVERY))
     }
 
     pub fn clear(&self) {
