@@ -199,6 +199,18 @@ EOS
   assert_line "after-merge: after-merge-$sha-41-r is still queued and carries #42 too: $step"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
+  # hc-1875: one queued again after a start (an apply waiting on an ask) resumes that run, so it carries no later merge
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" running >/dev/null
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" queued >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "is still queued"
+  assert_line "after-merge: added $s: $step"
+  # a second landing of the same merge adds nothing more
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $s already queued: $step"
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
@@ -267,6 +279,14 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_success
   assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
   [ ! -s "$SANDBOX/aq.add" ]
+  # hc-1875: queued again after a start, it covers no role: the merge gets its own item
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" running >/dev/null
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" queued >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   # a role it does not name gets its own item naming only that role
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
