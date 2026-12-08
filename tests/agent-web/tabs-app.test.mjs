@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { page, keptAndOnce } from "./tabkit.mjs";
+import { FIXTURES } from "./phone/fixtures.mjs";
 
 const ROW = (name, label) => ({ name, label, describe: label, params: [], confirm: "" });
 const count = (p, path) => p.sent.filter((x) => x.split("?")[0] === path).length;
@@ -184,6 +185,30 @@ test("Home's one-row lookup never takes the Board's /api/board view", async () =
   assert.equal(p.run(`queryPeek("/api/board").path`), "/api/board?q=state%3Aopen");
   assert.equal(p.run(`queryPeek("/api/board").data.rows[0].id`), "b-1");
   assert.match(p.run(`hst.close["t-1"].err`), /not open/, "the lookup still found no open row");
+});
+
+test("only Home reads the parked asks: another tab, the stream opening and an asks event never do", async () => {
+  const p = page();
+  await p.show("schedules");
+  p.run(`connect(); es.onopen(); dispatch({ kind: "asks" }); dispatch({ kind: "resync" })`);
+  await p.settle();
+  assert.equal(count(p, "/api/asks/parked"), 0, "off Home the parked list is never read: its uncached agent-ask would hold the page's drawn mark");
+  await p.show("home");
+  assert.equal(count(p, "/api/asks/parked"), 1, "Home's show reads it, once");
+  const table = { ...FIXTURES["/api/asks/parked"].table, total: 1, shown: 1 };
+  await p.answer({ ...FIXTURES, "/api/asks/parked": { rows: [{ id: "a1", question: "q1" }], table } });
+  assert.equal(p.run(`pkd.data.rows[0].id`), "a1", "and the Parked fold takes the answer");
+  p.run(`dispatch({ kind: "sessions" }); dispatch({ kind: "queue" })`);
+  await p.settle();
+  assert.equal(count(p, "/api/asks/parked"), 1, "on Home a sessions or queue event re-reads Home, never the parked list");
+  await p.answer(FIXTURES);
+  p.run(`dispatch({ kind: "asks" })`);
+  await p.settle();
+  assert.equal(count(p, "/api/asks/parked"), 2, "an asks event reads it again");
+  await p.answer(FIXTURES);
+  p.run(`conn.down = 1; es.onopen()`);
+  await p.settle();
+  assert.equal(count(p, "/api/asks/parked"), 3, "and so does the stream reopening after a drop, which may have lost one");
 });
 
 test("parking an ask drops its row from a copy: the answer the Parked list drew from is never changed in place", async () => {
