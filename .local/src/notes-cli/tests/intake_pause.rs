@@ -289,7 +289,10 @@ fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
         let o = h.run(&["projects", "--switches"], &[]);
         String::from_utf8_lossy(&o.stdout).to_string()
     };
-    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "backfill"], &[]));
+    ok(&h.run(
+        &["projects", "--dispatch", "demo", "--set", "backfill"],
+        &[],
+    ));
     assert_eq!(read(), "backfill");
     assert!(h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
     assert_eq!(switches(), "demo\tdispatch\tbackfill\n");
@@ -298,7 +301,10 @@ fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
     assert_eq!(read(), "off");
     assert!(!h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
     assert_eq!(switches(), "demo\tdispatch\toff\n");
-    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "backfill"], &[]));
+    ok(&h.run(
+        &["projects", "--dispatch", "demo", "--set", "backfill"],
+        &[],
+    ));
     assert!(!h.sheet().contains("#dispatch/off"), "{}", h.sheet());
     // on drops it
     ok(&h.run(&["projects", "--dispatch", "demo", "--set", "on"], &[]));
