@@ -9,8 +9,8 @@
 //! - release -> channels: a Deployment's version, else its commit; or the pin; or what the
 //!   channel reads live ([`reached`]).
 //! - run -> release: the Deployment whose URL names the run, else a run on the tag itself, else
-//!   the tag its run name names (`Release builds of <tag>`, `Steam (<game> of <run id>)`) or its log
-//!   named (`run-tags.jsonl`, [`RunTag`]).
+//!   the tag its run name names (`Release builds of <tag>`, `Steam (<game> of <run id>)`, a cut's
+//!   `Cut v<version>`) or its log named (`run-tags.jsonl`, [`RunTag`]).
 //! - run -> PR: a run on a PR's merge commit, else on its branch while it was open.
 //! - PR -> item -> row and session: the item whose `pr:` names it.
 //! - run -> owner: the live session on its branch, else the session of its PR's item.
@@ -353,11 +353,20 @@ pub struct RunTag {
     pub of: Option<u64>,
 }
 
-/// What a run names as its release: a tag, or another run whose tag it carries.
+/// What a run names as its release: a tag, another run whose tag it carries, or the tag a cut
+/// makes, which a failed cut never made.
 #[derive(Debug, Clone, PartialEq)]
 enum Named {
     Tag(String),
     Run(u64),
+    Cut(String),
+}
+
+/// The tag a cut run makes, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567): `v0.5.8`.
+pub(crate) fn cut_tag(title: &str) -> Option<String> {
+    let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
+    word.starts_with(|c: char| c.is_ascii_digit())
+        .then(|| format!("v{word}"))
 }
 
 /// What a run name names after its last ` of `: a tag (`Release builds of v0.5.0`) or, all
@@ -568,6 +577,8 @@ pub struct Graph<'a> {
     bare: Vec<Bare>,
     deployed_by: HashMap<(String, u64), RunRelease>,
     tag_in: HashMap<(String, String), String>,
+    /// Each repo's one `release` line, the project its cuts tag; None when it has several.
+    cut_in: HashMap<String, Option<String>>,
     logged: HashMap<(String, u64), Named>,
 }
 
@@ -582,6 +593,7 @@ impl<'a> Graph<'a> {
             bare: vec![],
             deployed_by: HashMap::new(),
             tag_in: HashMap::new(),
+            cut_in: HashMap::new(),
             logged: HashMap::new(),
             i,
         };
@@ -667,6 +679,12 @@ impl<'a> Graph<'a> {
                 g.tag_in
                     .insert((repo.clone(), t.tag.clone()), project.clone());
             }
+            if line.line == "release" {
+                g.cut_in
+                    .entry(repo)
+                    .and_modify(|p| *p = None)
+                    .or_insert_with(|| Some(project.clone()));
+            }
         }
         for r in g.i.channels {
             let line = g.i.lines.get(&r.project);
@@ -749,14 +767,18 @@ impl<'a> Graph<'a> {
         names.join(", ")
     }
 
-    /// What a run names as its release: its run name's tag or run (the workflow's `run-name:`,
-    /// never a commit message), else its log's.
+    /// What a run names as its release: its run name's tag, run or cut (the workflow's
+    /// `run-name:`, never a commit message), else its log's.
     fn named(&self, r: &Run) -> Option<Named> {
-        titled(&r.workflow).or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
+        titled(&r.workflow)
+            .or_else(|| cut_tag(&r.workflow).map(Named::Cut))
+            .or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
     }
 
     /// run -> release, the run's own: the Deployment whose URL names the run, else a run on one
-    /// of the line's tags (a tag push), else the line's tag its name or log names.
+    /// of the line's tags (a tag push), else the line's tag its name or log names. A cut run
+    /// joins the tag it made; one that made none (it failed) joins that tag of its repo's one
+    /// release line all the same, so a failed cut shows on the release page.
     pub fn release(&self, r: &Run) -> Option<RunRelease> {
         self.own(r, self.named(r).as_ref())
     }
@@ -776,6 +798,13 @@ impl<'a> Graph<'a> {
         };
         on(&r.branch).or_else(|| match named? {
             Named::Tag(t) => on(t),
+            Named::Cut(t) => on(t).or_else(|| {
+                let project = self.cut_in.get(&repo)?.clone()?;
+                Some(RunRelease {
+                    project,
+                    tag: t.clone(),
+                })
+            }),
             Named::Run(_) => None,
         })
     }
