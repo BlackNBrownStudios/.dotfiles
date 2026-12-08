@@ -135,14 +135,16 @@ pr_post_status() {
   fi
 }
 
-# pr_open_naming ITEM: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
+# pr_open_naming ITEM [OWNER]: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
 # repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
 # Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
 # private repo moved to Forgejo, and public #4351 closed ar-7141 while private #103 naming it was open
 # (2026-12-01, ar-646); the mirror case, a Forgejo landing that never searched GitHub, closed ar-7188 on
-# private #106 while public #4357 stayed open (2026-12-01, ar-7279).
+# private #106 while public #4357 stayed open (2026-12-01, ar-7279). OWNER, when given, is searched in place of
+# the PR's own: the private repo is the Forgejo user's, not the org the public repo moved to (2026-12-08, ar-8123:
+# the org's search listed no private PR, so the overlay gate refused a head whose private PR was open).
 pr_open_naming() {
-  local gh_hits fj_hits owner=${pr_ref%%/*}
+  local gh_hits fj_hits owner=${2:-${pr_ref%%/*}}
   gh_hits=$(gh_open_prs "$owner" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
     { printf '%s' "$gh_hits"; return 1; }
   fj_hits=$(fj_open_prs "$owner") || { printf '%s' "$fj_hits"; return 1; }

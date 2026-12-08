@@ -126,9 +126,10 @@ overlay_list() { sed ':a;N;$!ba;s/\n/; /g' <<<"$1"; }
 # nothing. Forgejo only: the private repo lives there (its checkout's origin), and GitHub's copy is a mirror whose PR numbers differ;
 # a failed search returns 1 with its error.
 overlay_private_pr() {
-  local hits
+  local hits owner
   [ -n "$item" ] || return 0
-  hits=$(pr_open_naming "$item") || { printf '%s' "$hits"; return 1; }
+  owner=$(git -C "$OVERLAY_PRIVATE" config --get remote.origin.url 2>/dev/null | sed -E 's#^.*[/:]([^/:]+)/[^/]+$#\1#')
+  hits=$(pr_open_naming "$item" "$owner") || { printf '%s' "$hits"; return 1; }
   jq -r --arg s "$item" "$FIRST_ITEM_JQ"' [.[] | select(first_item == $s)
     | select(.forge == "fj" and (.repository.nameWithOwner | ascii_downcase | endswith("/.dotfiles-private")))][0] // empty
     | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$hits"

@@ -54,7 +54,7 @@ land() {
     . "$0/core.sh"
     . "$0/gates.sh"
     . "$0/overlay.sh"
-    pr_open_naming() { cat "$T/hits.json"; }
+    pr_open_naming() { printf %s "${2-}" >"$T/owner"; cat "$T/hits.json"; }
     dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
     overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
 }
@@ -77,6 +77,17 @@ private_pr() {
   assert_failure 2
   assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
   assert_output --partial 'agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x --partial'
+}
+
+@test "the private PR is searched under the owner of the private checkout's origin, not the public PR's org" {
+  private_pr
+  git -C "$T/priv" config url."$T/priv.git".insteadOf https://forge.example/kblack0610/.dotfiles-private.git
+  git -C "$T/priv" remote set-url origin https://forge.example/kblack0610/.dotfiles-private.git
+  export AGENT_LAND_OVERLAY_REPO=kblack0610-lab/.dotfiles
+  run land kblack0610-lab/.dotfiles#42
+  assert_failure 2
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+  assert_equal "$(cat "$T/owner")" kblack0610
 }
 
 @test "a head still red with the private PR applied is refused, naming both" {
