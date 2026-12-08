@@ -927,12 +927,16 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   assert_line pull_request
   assert_line workflow_call
   refute_line pull_request_target
+  # The docs check re-runs on a body edit only while edited stays in the types.
+  run sed -n '/^  pull_request:$/,/^  [a-z_]*:$/p' "$gg"
+  assert_output --regexp 'types: \[[^]]*edited'
   # Negative control: the trigger before the fix is caught.
   sed 's/^  pull_request:$/  pull_request_target:/' "$gg" >"$BATS_TEST_TMPDIR/prt.yml"
   run own_triggers "$BATS_TEST_TMPDIR/prt.yml"
   assert_line pull_request_target
   refute_line pull_request
 }
+
 @test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
   # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
