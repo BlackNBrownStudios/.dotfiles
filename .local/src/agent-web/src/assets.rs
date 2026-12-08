@@ -85,6 +85,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../static/settings-live.js"),
     ),
+    ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     (
         "flow-intake.js",
