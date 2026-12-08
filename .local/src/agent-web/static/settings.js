@@ -142,6 +142,14 @@ function settingsToggle(r, field, [on, off]) {
   const key = `${r.profile}/${r.name}`, v = String(r[field]), busy = sset.busy === "p:" + key, to = v === on ? off : on;
   return `<td><button class="btn sm" data-pp="${esc(key)}" data-pf="${field}" data-pv="${to}" title="${field} ${esc(v)}: click for ${to}"${busy ? " disabled" : ""}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button></td>`;
 }
+// A pick of three that posts on its click (ui.md rule 7): a segmented group, the state in force
+// pressed and marked when it is not the default, the first of `words`.
+function settingsSeg(r, field, words) {
+  const key = `${r.profile}/${r.name}`, v = String(r[field]), busy = sset.busy === "p:" + key;
+  const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} data-pp="${esc(key)}" data-pf="${field}" data-pv="${esc(w)}" aria-pressed="${w === v}"${busy ? " disabled" : ""}>` +
+    (w === v && w !== words[0] ? `<span class="warn">${esc(w)}</span>` : esc(w)) + `</button>`).join("");
+  return `<td><div class="seg" role="group" aria-label="${field}">${b}</div></td>`;
+}
 // A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
 function settingsPrio(r, hours) {
   const key = `${r.profile}/${r.name}`, busy = sset.busy === "p:" + key, on = r.prio === "focus";
@@ -157,12 +165,11 @@ async function settingsPromote(key) {
   sset.busy = key; sset.msg[key] = "";
   settingsRender();
   try {
-    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, throws: true });
+    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, invalidates: ["/api/settings"], throws: true });
     if (r) sset.said[key] = r.output || "Promote ran.";
   } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
-  settingsRefresh();
 }
 
 // Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet; intake's and
@@ -176,8 +183,9 @@ function settingsBody(d) {
 const settingsFocus = () => {
   const a = document.activeElement;
   if (a?.dataset?.lf) return [`[data-lf="${a.dataset.lf}"]`];
-  // A project's switch keeps its key and field; a toggle's data-pv flips with the write.
-  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]`];
+  // A project's switch keeps its key and field; a toggle's data-pv flips with the write, a seg group's
+  // button keeps its own (three share the key and field).
+  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]` + (a.closest?.(".seg") ? `[data-pv="${a.dataset.pv}"]` : "")];
   return a?.dataset?.sk ? [`[data-sk="${a.dataset.sk}"][data-sf="${a.dataset.sf}"]`] : null;
 };
 
@@ -220,22 +228,23 @@ async function settingsHistoryLoad(key) {
   settingsRender();
 }
 
-// A write: busy for its span, then the draft and history are dropped and the page is read again.
+// A write: busy for its span, then the draft and history are dropped and the registry is read again
+// (mutate's invalidates: whichever tab shows it, here or Flow's panels).
 async function settingsAct(key, path, body, done) {
   sset.busy = key; sset.msg[key] = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await mutate({ route: path, params: body, throws: true }); if (done) done(); delete sset.hist[key]; }
+  try { await mutate({ route: path, params: body, invalidates: ["/api/settings"], throws: true }); if (done) done(); delete sset.hist[key]; }
   catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
-  settingsRefresh();
 }
 
 // The pick's words as the route takes them: `normal` clears the focus, `focus` takes notes' default length, `focus:H` sets H hours.
 const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsWith("focus:") ? { prio: "focus", hours: Number(v.slice(6)) } : { prio: "focus" });
 
-// A project switch: busy for its write, then the page is read again; a refusal is shown above the table.
+// A project switch: busy for its write, then the registry is read again (and Projects' list, which a
+// prio moves); a refusal is shown above the table.
 async function settingsProjectSet(key, field, value) {
   if (field === "prio" && value === "keep") return;
   const [profile, name] = key.split("/");
@@ -243,12 +252,11 @@ async function settingsProjectSet(key, field, value) {
   sset.busy = "p:" + key; sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, throws: true });
-    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, throws: true });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, invalidates: ["/api/settings", "/api/projects"], throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, invalidates: ["/api/settings"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   sset.busy = "";
   settingsRender();
-  settingsRefresh();
 }
 
 function settingsSend(key) {

@@ -116,12 +116,11 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 //   button       the clicked control: disabled with a spinner and aria-busy="true" in the click
 //                itself, until the write settles
 //   patch        { key: fn(copy) }: the new answer of a kept key, shown at once (queryPatch) and
-//                put back on a failure; or a fn for state not on query.js that patches and returns
-//                its undo
+//                put back on a failure
 //   into         { key: fn(copy, answer) }: the changed record the server answered, written into
 //                the kept key (querySet); a fn that returns undefined leaves the key as it is
-//   invalidates  the keys marked stale once it answers (queryStale), and nothing else reads again;
-//                a fn is the own re-read of a tab not on query.js
+//   invalidates  the keys marked stale once it answers (queryStale): each tab showing one reads
+//                it again, and nothing else is read
 //   say          fn(words): where a failure is told; without one, the page's write toast says it
 //   repeat       each call is sent, the same one in flight or not (a keystroke sent twice)
 //   throws       a failure is thrown to the caller instead of said, for a caller whose try/catch
@@ -168,13 +167,11 @@ async function mutate(o) {
   }
 }
 // The patches, each with its undo: a kept key at the path it was read at (a key with nothing held
-// has nothing to patch), or the fn a tab off query.js patches its own state with.
+// has nothing to patch).
 // Each undo goes into `undos` as its patch lands, so a patch that throws still has the earlier ones
 // put back.
 function mutatePatch(patch, undos) {
-  if (!patch) return;
-  if (typeof patch === "function") { const u = patch(); if (typeof u === "function") undos.push(u); return; }
-  for (const [k, fn] of Object.entries(patch)) {
+  for (const [k, fn] of Object.entries(patch || {})) {
     const p = queryPeek(k);
     if (p && p.data !== undefined) undos.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
   }
@@ -191,10 +188,8 @@ function mutateInto(into, v) {
   }
 }
 function mutateStale(inv) {
-  const all = [].concat(inv || []);
-  const keys = all.filter((k) => typeof k === "string");
+  const keys = [].concat(inv || []);
   if (keys.length) queryStale(keys);
-  for (const f of all) if (typeof f === "function") Promise.resolve().then(f).catch((e) => (globalThis.reportError || console.error)(e));
 }
 // The pending state of the clicked control, set in the click and cleared when the write settles.
 function mutateBusy(b, on) {
