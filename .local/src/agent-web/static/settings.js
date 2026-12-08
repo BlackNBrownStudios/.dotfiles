@@ -1,6 +1,6 @@
 "use strict";
-// The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet and Projects
-// are the registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
+// The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet is the
+// registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it.
 // Each group is a collapsible section holding one table of setting rows (setrow.js `setRow`: the
 // input, how long it lasts, Set and End on the row; a click on the label opens its detail). Each
@@ -9,16 +9,17 @@
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
 // is every key's history, read when asked.
 // Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
-// Flow's intake link (flow-intake.js) from this page's read, with these editors; while Flow shows,
-// settingsRender repaints that panel.
-// Projects holds each project's dispatch, share and focus. A project switch
-// posts /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
+// Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
+// and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
+// editors; each panel's projects are a shared table with its own view keys, which this read
+// carries. While Flow shows, settingsRender repaints them. A project switch posts
+// /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches and Watches are settings-live.js.
 
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the poll is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet", "projects"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -70,27 +71,6 @@ function settingsPrio(r, hours) {
 }
 const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
 
-function settingsProjects(g) {
-  if (g.error) return secHead("set-projects", "Projects", 0) + errPanel(g.error, { card: true });
-  const rows = g.rows.map((r) => {
-    const key = `${r.profile}/${r.name}`;
-    // A share the pick does not list (set by hand, 33) stays shown as it is.
-    const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
-    const share = { ...r, share: r.share == null ? "none" : r.share };
-    return `<tr><td class="n">${esc(key)}</td><td class="muted">${esc(r.stage || "-")}</td>` +
-      settingsToggle(r, "dispatch", ["on", "off"]) +
-      settingsSwitch(share, "share", shares) + settingsPrio(r, g.focus_hours || []) + `</tr>`;
-  }).join("");
-  const msg = sset.msg["p:"];
-  return secHead("set-projects", "Projects", g.rows.length) +
-    tblPanel(`<tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
-    `<th data-named title="off: dispatch starts none of its rows">dispatch</th>` +
-    `<th data-named title="the most of the starts dispatch gives it">share</th><th data-named title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>`, rows, "", {
-      lead: errPanel(msg, { id: "set-msg-projects" }),
-      tail: `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are on Flow, intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div>`,
-    });
-}
-
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
 async function settingsPromote(key) {
   const it = settingsItemOf(key);
@@ -98,7 +78,7 @@ async function settingsPromote(key) {
   sset.busy = key; sset.msg[key] = "";
   settingsRender();
   try {
-    const r = await actRun("promote", { target: key }, `Open the PR that makes ${key} ${it.value_text} its conf default?`);
+    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, throws: true });
     if (r) sset.said[key] = r.output || "Promote ran.";
   } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
@@ -121,9 +101,10 @@ function settingsRecent() {
   return cfold("settings-recent", secHead("", "Recent changes", r?.rows ? r.rows.length : null, "", "span"), body, sset.open, true);
 }
 
-// Each group a section that folds, its settings one table. The intake groups are Flow's (flow-intake.js).
+// Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
+// folds over one table; intake's and dispatch's are Flow's link panels (flow-intake.js, flow-dispatch.js).
 function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => g.inner !== "intake").map((g) =>
+  return settingsTally(d) + d.groups.filter((g) => g.inner === "fleet").map((g) =>
     cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, g.items.length, "", "span"), setTable(g.items, settingsRowOpts()), sset.open, true)).join("") +
     settingsRecent();
 }
@@ -138,16 +119,16 @@ const settingsFocus = () => {
 };
 
 // The strip, the toast, and the one inner tab that shows; the others are drawn when they show.
+// A table's search or dropdown in use (settings-live.js's Holds and Watches) repaints only its rows.
 function settingsRender() {
-  if (st.tab === "flow") { intakePaint(); return; }
+  if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings") return;
+  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint()) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
-    projects: () => innerWrap("settings", "set-projects", reg((d) => settingsProjects(d.projects))),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
@@ -155,8 +136,14 @@ function settingsRender() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
+// /api/settings with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
+const settingsPath = () => {
+  const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
+  return "/api/settings" + (p ? "?" + p : "");
+};
+
 const settingsRefresh = coalesce(async () => {
-  try { sset.data = await api("/api/settings"); sset.err = null; } catch (e) { sset.err = e.message; }
+  try { sset.data = await query(settingsPath(), { stale: 0 }); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
 });
 
@@ -173,7 +160,7 @@ async function settingsAct(key, path, body, done) {
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   let wrote = false;
-  try { await post(path, body); if (done) done(); wrote = true; }
+  try { await mutate({ route: path, params: body, throws: true }); if (done) done(); wrote = true; }
   catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
@@ -192,8 +179,8 @@ async function settingsProjectSet(key, field, value) {
   sset.busy = "p:" + key; sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await post("/api/projects/prio", { profile, name, ...settingsPrioBody(value) });
-    else await post("/api/settings/project", { profile, name, field, value });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   sset.busy = "";
   settingsRender();
@@ -233,7 +220,7 @@ const settingsOnEdit = (e) => {
 };
 $("settings").addEventListener("input", settingsOnEdit);
 $("settings").addEventListener("change", settingsOnEdit);
-// Flow's intake panel (flow-intake.js) takes these same handlers.
+// Flow's intake and dispatch panels take these same handlers, bound once on the Flow tab.
 function settingsOnClick(e) {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
@@ -246,6 +233,15 @@ function settingsOnClick(e) {
   else if (b.dataset.promote) settingsPromote(b.dataset.promote);
 }
 $("settings").addEventListener("click", settingsOnClick);
+// Flow's panels call this when they show. One binding for both: a second would post every write twice.
+let settingsFlowBound = false;
+function settingsOnFlow() {
+  if (settingsFlowBound) return;
+  settingsFlowBound = true;
+  $("flow").addEventListener("input", settingsOnEdit);
+  $("flow").addEventListener("change", settingsOnEdit);
+  $("flow").addEventListener("click", settingsOnClick);
+}
 
 // Each source is read while an inner tab it feeds shows, and its poll stops once none does.
 const pollSettings = poll("settings", settingsRefresh, SETTINGS_REFRESH_MS, () => settingsShows(SETTINGS_REG));

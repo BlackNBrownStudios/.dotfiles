@@ -321,6 +321,9 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
         if one_line(&text).is_empty() {
             return Ok(1);
         }
+        if names_plan(&text) {
+            return Ok(refused_plan());
+        }
         return Ok(board_work(p, &text, line).map_or(0, refused));
     }
     save(p, log, &a.project, a.why.as_deref(), &text, line)
@@ -344,9 +347,32 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static st
     })
 }
 
+/// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is
+/// (`~/.claude/plans/`, `~/.claude-<account>/plans/`, the agent store's `plans/`). A plan is queued
+/// work that needs its approval: parked in `improvements.md` it is read by nobody (2026-11-30: the
+/// fleet-bench plan sat here and never ran). An unproposed `epic: new` plan is an ask, which
+/// `agent-queue add --plan` posts.
+fn names_plan(text: &str) -> bool {
+    text.split_whitespace().any(|w| {
+        let parts: Vec<&str> = w.split('/').collect();
+        parts
+            .windows(2)
+            .any(|p| p[0].len() > 1 && p[0].starts_with('.') && p[0] != ".." && p[1] == "plans")
+    })
+}
+
 /// The refusal exit, said on stderr, for board work.
 fn refused(why: &str) -> i32 {
     eprintln!("board work, not an improvement ({why}): it stays on the board");
+    HEALTH_EXIT
+}
+
+/// The refusal exit for a line that names a plan file: a plan is not a nice-to-have.
+fn refused_plan() -> i32 {
+    eprintln!(
+        "not an improvement: the line names a plan file. A plan is queued with agent-queue add --plan, \
+         which asks the human to approve an unproposed epic; a task of it goes to the outbox"
+    );
     HEALTH_EXIT
 }
 
@@ -361,6 +387,9 @@ fn save(
     if one_line(text).is_empty() {
         eprintln!("nothing to keep: the text is empty");
         return Ok(1);
+    }
+    if names_plan(text) {
+        return Ok(refused_plan());
     }
     if let Some(why) = board_work(p, text, line) {
         return Ok(refused(why));
@@ -411,6 +440,28 @@ mod tests {
         p.project_index = Some(index);
         let log = Logger::new(root.join(".state/log"), false);
         (root, p, log)
+    }
+
+    #[test]
+    fn a_line_naming_a_plan_file_is_refused_and_writes_nothing() {
+        let (root, p, log) = project("plan");
+        let dir = root.join("lab/projects/current/demo");
+        let line = "feat(demo): move it to rust, plan ~/.claude-bnb/plans/x.md";
+        assert_eq!(
+            save(&p, &log, "demo", None, line, None).unwrap(),
+            HEALTH_EXIT
+        );
+        assert!(!dir.join(IMPROVEMENTS).exists());
+        assert!(names_plan(
+            "see ~/.claude/plans/x.md and ~/.claude-max4/plans/p/y.md"
+        ));
+        // NEGATIVE CONTROL: the same words without the plan path are kept.
+        assert!(!names_plan("a .claude-notes file, and plans/ elsewhere"));
+        assert!(!names_plan("docs/plans/x.md and ./plans/y.md"));
+        let ok = "feat(demo): move it to rust";
+        assert_eq!(save(&p, &log, "demo", None, ok, None).unwrap(), 0);
+        assert!(dir.join(IMPROVEMENTS).exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

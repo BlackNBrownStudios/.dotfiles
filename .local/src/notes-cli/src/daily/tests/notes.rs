@@ -367,6 +367,50 @@ fn route_by_due_defers_far_future_only() {
     );
 }
 
+// A parked row carries with its follow-up: none given gets one PARK_DAYS out, one not yet come
+// keeps its date, and one whose day has come loses #parked so the sweep puts it back in its
+// lane. One parked again with a date already past gets a fresh one. A child row tagged #parked
+// is its parent's, so it is left alone.
+#[test]
+fn carry_focus_follows_up_parked_rows() {
+    let lines = v(&[
+        "### Parked",
+        "- [ ] undated #parked #c1201 #high",
+        "    - [ ] child #parked #c1201",
+        "- [ ] later #parked #c1201 #due1220 #low",
+        "- [ ] back today #Parked #c1201 #due1207 #urgent",
+        "- [ ] parked again #parked #c1201 #due1203 #normal",
+    ]);
+    let out = carry_focus(&lines, d("2026-12-07"), d("2026-12-06"));
+    assert_eq!(
+        out,
+        v(&[
+            "- [ ] undated #parked #c1201 #due1214 #high",
+            "    - [ ] child #parked #c1201",
+            "- [ ] later #parked #c1201 #due1220 #low",
+            "- [ ] back today #c1201 #due1207 #urgent",
+            "- [ ] parked again #parked #c1201 #due1214 #normal",
+        ])
+    );
+}
+
+// A follow-up that fell on a day with no note (a weekend) still brings the row back.
+#[test]
+fn carry_focus_returns_a_row_whose_follow_up_fell_in_a_gap() {
+    let lines = v(&["- [ ] over the weekend #parked #c1201 #due1206 #high"]);
+    let out = carry_focus(&lines, d("2026-12-07"), d("2026-12-04"));
+    assert_eq!(out, v(&["- [ ] over the weekend #c1201 #due1206 #high"]));
+}
+
+// A parked row stays in the note however far off its follow-up is: the schedule would hide it.
+#[test]
+fn route_by_due_keeps_parked_rows() {
+    let parked = "- [ ] waiting on bob #parked #due0115";
+    let (keep, defer) = route_by_due(&v(&[parked]), d("2026-12-07"));
+    assert!(defer.is_empty(), "{defer:?}");
+    assert_eq!(keep, v(&[parked]));
+}
+
 #[test]
 fn route_by_due_horizon_is_inclusive() {
     // a task due exactly on the horizon stays (surfaces), not deferred
@@ -657,7 +701,7 @@ fn a_note_goes_the_way_of_its_task() {
     assert_eq!(out, lines[2..]);
 }
 
-/// A day's Focus opens on the three lanes and Done, nothing above them.
+/// A day's Focus opens on the lanes, Parked and Done, nothing above them.
 #[test]
 fn a_new_note_opens_on_the_lanes() {
     let dir = std::env::temp_dir().join(format!("notes-lanes-{}", std::process::id()));
@@ -669,7 +713,7 @@ fn a_new_note_opens_on_the_lanes() {
     let out = std::fs::read_to_string(today_path(&p)).unwrap();
     assert!(
         out.contains(
-            "## Focus\n### Urgent\n\n### High\n\n### Normal\n\n### Low\n\n---\n### Done\n"
+            "## Focus\n### Urgent\n\n### High\n\n### Normal\n\n### Low\n\n### Parked\n\n---\n### Done\n"
         ),
         "{out}"
     );

@@ -49,7 +49,7 @@ test("every tab draws a pageHead", () => {
   assert.ok(names.length > 10, "app.js TAB_NAMES was read");
   const bad = [];
   for (const tab of names) {
-    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = \\{`, "m").test(src(f)));
+    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = `, "m").test(src(f)));
     if (reg.length !== 1) { bad.push(`${tab}: registered in ${reg.length} files`); continue; }
     const f = HEAD_IN[tab] ? HEAD_IN[tab][0] : reg[0];
     if (!/\bpageHead\(/.test(src(f))) bad.push(`${tab}: ${f} draws no pageHead`);
