@@ -324,9 +324,8 @@ done
 [ -z "$verdict" ] || { [[ "$verdict" =~ ^(pass|fail)$ ]] && [ -n "$vnote" ]; } || die "--verdict takes pass or fail, with --note \"<what you checked, or the findings>\""
 [ -z "$vnote" ] || [ -n "$verdict" ] || die "--note goes with --verdict"
 [ "$outage" -eq 0 ] || [ -z "$verdict" ] || die "--outage merges past the gate from the human's session; a validate item's --verdict waits for the checks"
-# A fail verdict lands nothing, so the steps only a landing needs have nothing to protect on it: the plan
-# phase, the one-PR-per-repo gate (item_pr_gate, open item), settle_prior, split_gate, stamp_item and
-# link_task_row. A validate prompt's full landing flags tripped them on #4776 (ar-8034). A pass keeps them all.
+# A fail verdict lands nothing, so the plan phase has nothing to protect on it: a validate prompt's full
+# landing flags tripped it on #4776 (ar-8034). The other landing-only gates run after review_verdict, where a fail stops.
 failing=0
 if [ "$verdict" = fail ]; then
   failing=1
@@ -546,7 +545,16 @@ it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
 own_item
-[ "$failing" -eq 1 ] || done_as=$(item_pr_gate) || exit $?
+# A verdict posts once the PR is proven the item's and HEAD its head, before the landing-only gates: the
+# one-PR-per-repo gate, settle_prior and split_gate refuse a full landing while another PR of the item is
+# open, and the review status then never posted (.dotfiles-private#246 beside open .dotfiles#4799,
+# 2026-12-06, ar-8229). A pass goes on to them and lands only where they allow; a fail stops in review_verdict.
+if [ -n "$verdict" ]; then
+  [ "$state" != MERGED ] || die "#$pr is merged already, so --verdict has nothing to gate"
+  own_head
+  review_verdict
+fi
+done_as=$(item_pr_gate) || exit $?
 # settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its
 # merge commit before this one joins them. One recorded with none (its pr= set while it was open, or
 # merged outside agent-land) takes it from its forge (so_pr_view) into prior_oid; one not merged refuses here, before
@@ -555,22 +563,21 @@ own_item
 # both before either merges (move review, --pr-only), and refusing each landing for the other's merge
 # deadlocked them (ar-1267, seen on ar-314 2026-11-09).
 declare -A prior_oid=()
-[ -n "$done_as" ] || [ "$failing" -eq 1 ] || settle_prior
-[ -n "$done_as" ] || [ "$failing" -eq 1 ] || split_gate
+[ -n "$done_as" ] || settle_prior
+[ -n "$done_as" ] || split_gate
 
 # Before stamp_item, so a refused run leaves the PR untouched.
 if [ "$state" = MERGED ]; then own_merged; else own_head; fi
 # Past own_merged, a merged PR is this item's: what fails from here leaves only its record (fail).
 [ "$state" != MERGED ] || pr_landed=1
-[ "$failing" -eq 1 ] || { stamp_item; link_task_row; }
+stamp_item
+link_task_row
 
 if [ "$state" = MERGED ]; then
-  [ -z "$verdict" ] || die "#$pr is merged already, so --verdict has nothing to gate"
   mark_partial
   outage_recall
   echo "merge: #$pr already MERGED, recording it"
 else
-  review_verdict
   # Before the checks too: a PR that conflicts with its base gets no pull_request run at all
   # (GitHub cannot build its merge ref), so its last, stale Checks red would read as a failure.
   stack_gate
