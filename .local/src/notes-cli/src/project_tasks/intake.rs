@@ -8,8 +8,8 @@ use super::*;
 /// here, whoever writes it, with the systems command named (a test points it at a stub), or None
 /// once the row has its link, so the second pass never looks it up again.
 ///
-/// Who writes decides only where the row goes ([`Writer`]): the person, an intake runner or an
-/// ingest-bypass red files now; any other writer's row, on either lane and an epic too, waits in
+/// Who writes decides only where the row goes ([`Writer`]): the person or an intake runner files
+/// now; any other writer's row, on either lane and an epic too, waits in
 /// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
 /// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and capped
 /// as triage would, while it is off ([`Writer::self_files`]). That switch is the only branch.
