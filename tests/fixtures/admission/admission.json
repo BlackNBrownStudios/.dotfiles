@@ -231,16 +231,6 @@
       "reason": "it files no new row",
       "owner": "human",
       "active": true
-    },
-    {
-      "id": "notes-inbox-bypass",
-      "layer": "notes-cli",
-      "who": "fleet-bench's own shell (the runner fleet-triage files watch reds as)",
-      "trigger": "--key 'check(watch): <w>' with <w> in ingest_bypass (config.toml)",
-      "skips": "inbox, cap",
-      "reason": "the red that says ingest itself is broken cannot wait in the ingest it reports",
-      "owner": "human",
-      "active": true
     }
   ]
 }
