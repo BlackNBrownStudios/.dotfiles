@@ -362,6 +362,19 @@ fn keep(tmp: &Tmp, name: &str, email: &str, tok: &str) -> Result<String, String>
     Ok(exp)
 }
 
+/// Why this machine cannot mint a token now, if it cannot.
+fn unready() -> Option<&'static str> {
+    if which("rbw").is_none() {
+        Some("rbw is not installed")
+    } else if !rbw_unlocked() {
+        Some("rbw is locked; run rbw unlock first")
+    } else if which("claude").is_none() {
+        Some("claude is not on PATH")
+    } else {
+        None
+    }
+}
+
 /// `setup-token [--renew] [name]`.
 pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
     let mut renew = false;
@@ -381,16 +394,8 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
         signal(SIGINT, on_signal);
         signal(SIGTERM, on_signal);
     }
-    if which("rbw").is_none() {
-        eprintln!("claude-acct setup-token: rbw is not installed");
-        return 1;
-    }
-    if !rbw_unlocked() {
-        eprintln!("claude-acct setup-token: rbw is locked; run rbw unlock first");
-        return 1;
-    }
-    if which("claude").is_none() {
-        eprintln!("claude-acct setup-token: claude is not on PATH");
+    if let Some(why) = unready() {
+        eprintln!("claude-acct setup-token: {why}");
         return 1;
     }
     let name = if want.is_empty() {
