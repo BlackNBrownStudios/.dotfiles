@@ -157,7 +157,7 @@ async function settingsPromote(key) {
   sset.busy = key; sset.msg[key] = "";
   settingsRender();
   try {
-    const r = await actRun("promote", { target: key }, `Open the PR that makes ${key} ${it.value_text} its conf default?`);
+    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, throws: true });
     if (r) sset.said[key] = r.output || "Promote ran.";
   } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
@@ -223,7 +223,7 @@ async function settingsAct(key, path, body, done) {
   sset.busy = key; sset.msg[key] = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await post(path, body); if (done) done(); delete sset.hist[key]; }
+  try { await mutate({ route: path, params: body, throws: true }); if (done) done(); delete sset.hist[key]; }
   catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
@@ -241,8 +241,8 @@ async function settingsProjectSet(key, field, value) {
   sset.busy = "p:" + key; sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await post("/api/projects/prio", { profile, name, ...settingsPrioBody(value) });
-    else await post("/api/settings/project", { profile, name, field, value });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   sset.busy = "";
   settingsRender();

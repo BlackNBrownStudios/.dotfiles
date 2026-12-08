@@ -25,6 +25,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod history;
 mod improve;
 mod inbox;
 mod index;
@@ -415,6 +416,12 @@ enum Cmd {
         /// the queue items they became, to the merge. For "where did my line go?"
         #[arg(long, value_name = "WORDS", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps"])]
         trace: Option<String>,
+        /// One row's stage changes from git alone, oldest first: its line on its sheet (the vault's
+        /// autocommits) and the queue items that worked it (`~/.agent`'s), every machine's and
+        /// older than the record's week. Also takes an item slug. TSV: time, source (board or
+        /// queue), row or item, stage, host, commit
+        #[arg(long, value_name = "ID", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps", "trace"])]
+        history: Option<String>,
         /// One JSON event per line (one object per step with --steps)
         #[arg(long)]
         json: bool,
