@@ -162,14 +162,12 @@ const QUERY_READY = {
   "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
   "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
-  "/api/queue": ["queue", "queue-stats"],
   "/api/flow": ["queue"],
-  "/api/queue/candidates": ["queue-candidates"],
-  "/api/outbox/review": ["inbox"],
   "/api/log/intake/hours": ["intake"],
   "/api/settings": ["settings"],
   "/api/projects": ["projects"],
   "/api/board": ["queue"],
+  "/api/tasks": ["queue", "inbox", "queue-candidates", "board"],
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],
@@ -205,8 +203,8 @@ const QUERY_READY = {
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],
   "/api/deliverables": ["epics"],
-  "/api/sprints": ["queue", "queue-stats", "projects", "board"],
-  "/api/sprints/page": ["queue", "queue-stats"],
+  "/api/sprints": ["sprints-feed", "sprints-past", "queue", "queue-stats", "projects", "board"],
+  "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
   "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "home"],
@@ -214,7 +212,9 @@ const QUERY_READY = {
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],
 };
-const queryReady = (name) => queryStale((k) => (QUERY_READY[k] || []).includes(name));
+// A stage's list (`/api/tasks/<stage>`, Flow's tables) is the task list narrowed, made from its caches.
+const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? QUERY_READY["/api/tasks"] : []);
+const queryReady = (name) => queryStale((k) => queryMadeOf(k).includes(name));
 
 // queryTab(tab, o): a tab's reads, for TABS[tab]. o.reads() lists the paths the tab shows now (a
 // falsy one is skipped); o.draw() paints from what they hold. Optional:

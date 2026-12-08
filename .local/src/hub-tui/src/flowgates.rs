@@ -4,7 +4,7 @@
 //! the backlog mark and the admission window (`hub_core::settings_page`'s intake groups) and each board
 //! paused or off. Today's cap counts are the intake link's own lines above (`hub_core::flow`).
 //! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
-//! project with dispatch off, a share or a focus. Read-only here: agent-web's Flow sets them, or
+//! project with dispatch off or backfill, a share or a focus. Read-only here: agent-web's Flow sets them, or
 //! `settings` and `notes projects`.
 
 use hub_core::intake_trace::{self, Hour};
@@ -203,13 +203,15 @@ fn controls(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// One row per project with dispatch off, a share or a focus, so a quiet fleet is a short table;
+/// One row per project with dispatch off or backfill, a share or a focus, so a quiet fleet is a short table;
 /// the count says how many projects there are.
 fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &g.error {
         return vec![failed(&format!("Projects: {why}"), p, w)];
     }
-    let set = |r: &&ProjectRow| r.dispatch == "off" || r.share.is_some() || r.prio == "focus";
+    let set = |r: &&ProjectRow| {
+        matches!(r.dispatch, "off" | "backfill") || r.share.is_some() || r.prio == "focus"
+    };
     let rows: Vec<_> = g.rows.iter().filter(set).collect();
     let mut out = vec![heading(
         format!(

@@ -5,7 +5,7 @@
 #   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, launched at once (another round while .wake moved, KICK_ROUNDS; a wake it never read restarts it, dispatch_rewake); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase, which serves its wake
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
-#   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
+#   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS (a backfill project is listed)
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
@@ -124,8 +124,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 set -uo pipefail
 
 # The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why, bar the two
-# lists that are a fact about a project: DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
-# project pages (`#dispatch/off`, `#dispatch/share/<percent>`), read with `notes projects --switches`
+# lists that are a fact about a project: DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the tags of the
+# project pages (`#dispatch/off`, `#dispatch/backfill`, `#dispatch/share/<percent>`), read with `notes projects --switches`
 # (dispatch_switches). The runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
 # the timer pass uses. A value already in the environment wins (the runner, tests). The code holds no
 # default for any of DISPATCH_CONF_KEYS: a conf that is missing, did not parse or lost a key exits 78
@@ -687,8 +687,10 @@ SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher 
 # would run or grade itself; core.hooksPath is added to these.
 DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 
-# worker_store_pull <host> <item> -- push the start of <item> and have <host>'s store pull it, then
-# check that store reads it running. A worker's session closes its item in the worker's own store
+# worker_store_pull <host> <item>... -- push the start of each <item> and have <host>'s store pull them, then
+# check that store reads each running. A pass's round pulls once a worker for all the items it started there
+# (START_PULL, start_round_run): one sync a start, each waiting on the sync lock behind the others, held a round
+# about 30 s a start (2026-12-07, ar-8066). A worker's session closes its item in the worker's own store
 # clone, which pulled only on its own writes and its 15-minute timer: a close made before the running
 # move arrived moved the stale queued copy to done while origin moved it to running, a rename/rename
 # that stopped the worker's sync (razer-laptop, 2026-11-18, ar-3439). The pull runs as a transient

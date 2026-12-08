@@ -84,7 +84,7 @@ stock_scan() {
         # The mirror's dir name is the repo's key prefix in the baseline (shape-grow repo_name: `-` reads `_`).
         m="$STOCK_MIRRORS/$name.git"
         [ -d "$m" ] || git init -q --bare "$m" || return 2
-        # mechanism: a hang guard on one fetch (each takes 1-11 s, 2026-12-04), so 12 repos stay under 40 min; no operator choice.
+        # mechanism: a hang guard on one fetch (each takes 1-40 s, 2026-12-07), so the worst case is 180 s a repo, 13 repos 39 min; no operator choice.
         GIT_TERMINAL_PROMPT=0 timeout 180 \
             git -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
             || { echo "copy-stock: fetch of $name ($url) failed"; return 2; }

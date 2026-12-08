@@ -143,7 +143,8 @@ pub struct ProjectRow {
     pub intake: &'static str,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
     pub inbox: &'static str,
-    /// `on` or `off`: dispatch starts none of an off project's rows.
+    /// `on`, `backfill` or `off`: dispatch starts none of an off project's rows, and a backfill
+    /// project's only once no other board has a row that qualifies.
     pub dispatch: &'static str,
     /// The most of the starts dispatch gives it, in percent; none with no cap.
     pub share: Option<u32>,
@@ -432,7 +433,11 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                     "open"
                 },
                 inbox: if s.inbox == "off" { "off" } else { "on" },
-                dispatch: if s.dispatch == "off" { "off" } else { "on" },
+                dispatch: match s.dispatch.as_str() {
+                    "off" => "off",
+                    "backfill" => "backfill",
+                    _ => "on",
+                },
                 share: s.share,
                 prio: if s.prio == "focus" { "focus" } else { "normal" },
                 focus_until: if s.prio == "focus" {

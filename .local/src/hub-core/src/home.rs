@@ -461,9 +461,11 @@ fn machine_can_answer(kind: &str, judge: &str) -> bool {
 /// One running queue item, with its plan's progress when its session has a checklist, and each
 /// thing it links to, joined at read time from the store that owns it (lifecycle.md: nothing
 /// stores a link): its board row and that row's epic (`#of/`), its session's PR and CI.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Running {
     pub slug: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
     pub project: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1003,7 +1005,9 @@ fn said_lower(live: Option<&Value>, k: &str) -> Option<String> {
 
 /// The running queue items, each with its session's plan progress when it has a checklist and
 /// the links a row opens: the Queue's running state and each Projects card's in-flight list. `board`
-/// gives each row's epic; without it the epic is left blank, never guessed.
+/// gives each row's epic; without it the epic is left blank, never guessed. A hand-typed
+/// `<slug> P6: <words>` title is its words ([`crate::plans::words`]): the ui channel forbids a title
+/// led by a plan slug and phase.
 pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
     let sessions: Vec<&Value> = state["sessions"]
         .as_array()
@@ -1032,7 +1036,7 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
                 slug: i.slug.clone(),
-                title: crate::display::Shown::name(&i.title()),
+                title: crate::display::Shown::name(crate::plans::words(&i.title())),
                 project: i.project.clone(),
                 started: i.started.clone(),
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
@@ -1360,5 +1364,7 @@ pub fn build(
 
 #[cfg(test)]
 mod parked_tests;
+#[cfg(test)]
+mod running_tests;
 #[cfg(test)]
 mod tests;
