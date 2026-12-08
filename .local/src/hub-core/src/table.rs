@@ -410,7 +410,26 @@ pub fn phone_tables() -> Vec<PhoneTable> {
             glance: crate::costs::CUT_GLANCE,
         }
     });
-    row_tables().into_iter().chain(cuts).collect()
+    row_tables()
+        .into_iter()
+        .chain(fleet_tables())
+        .chain(cuts)
+        .collect()
+}
+
+/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
+fn fleet_tables() -> [PhoneTable; 8] {
+    use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
+    [
+        phone_table::<Watch>(),
+        phone_table::<Who>(),
+        phone_table::<AskVerdict>(),
+        phone_table::<Verdict>(),
+        phone_table::<Outcome>(),
+        phone_table::<Call>(),
+        phone_table::<Score>(),
+        phone_table::<Cell>(),
+    ]
 }
 
 /// The phone layout of every `Row` table.
@@ -434,10 +453,9 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),
-        phone_table::<crate::fleet::runner::Watch>(),
-        phone_table::<crate::fleet::who::Who>(),
-        phone_table::<crate::fleet::AskVerdict>(),
-        phone_table::<crate::fleet::Verdict>(),
+        phone_table::<crate::alerts::Pending>(),
+        phone_table::<crate::reds::Red>(),
+        phone_table::<crate::sites::DirHost>(),
         phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
@@ -550,7 +568,7 @@ pub fn page_of<T>(items: &mut Vec<T>, page: usize, per: usize) -> Option<Pager> 
     Some(Pager { page, pages, per })
 }
 
-/// A list that is not a shared table (Log's rundown cards, Alerts' open fixes) cut to one page: the
+/// A list that is not a shared table (Log's rundown cards) cut to one page: the
 /// count before the cut and where the page sits, which is all the web's pager reads (static/table.js `tblPager`).
 #[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Paged {
