@@ -21,11 +21,11 @@ use crate::settings_page::ProjectRow;
 
 /// How much of the end of a log is read: a pass writes a line or two, so the last pass is in the
 /// last few kilobytes however long the log has grown.
-const TAIL_BYTES: u64 = 64 * 1024;
+const TAIL_BYTES: u64 = 64 * 1024; // mechanism: a read bound, no operator choice; a pass is a line or two
 
 /// A pass's `activity.log` line may be stamped this many seconds after its `passes.jsonl` line
 /// (both are written when the pass settles).
-const SAME_PASS_SECS: i64 = 5;
+const SAME_PASS_SECS: i64 = 5; // mechanism: the gap between two writes of one pass, no operator choice
 
 /// The last pass: `outcome` (WORKED, NOOP, BLOCKED, ...), what it gave as its `reason` (the log's
 /// words), the gate it stopped at and how many items it started.
