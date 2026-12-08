@@ -147,8 +147,8 @@ impl Row for IntakeSwitches {
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
         project_val(r, col).unwrap_or_else(|| match col {
-            "intake" => cell(r.intake),
-            "inbox" => cell(r.inbox),
+            "intake" => cell(&r.intake),
+            "inbox" => cell(&r.inbox),
             _ => Val::None,
         })
     }
@@ -180,9 +180,9 @@ impl Row for DispatchSwitches {
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
         project_val(r, col).unwrap_or_else(|| match col {
-            "dispatch" => cell(r.dispatch),
+            "dispatch" => cell(&r.dispatch),
             "share" => r.share.map(f64::from).into(),
-            "focus" => cell(r.prio),
+            "focus" => cell(&r.prio),
             _ => Val::None,
         })
     }

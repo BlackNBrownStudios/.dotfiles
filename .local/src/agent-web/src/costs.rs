@@ -30,7 +30,8 @@ const COSTS_SECS: u64 = 120;
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const COSTS_EVERY: Duration = Duration::from_secs(90);
 
-static LAST: ReadCache<Costs, COSTS_SECS> = ReadCache::new("costs").at_most_every(COSTS_EVERY);
+pub(crate) static LAST: ReadCache<Costs, COSTS_SECS> =
+    ReadCache::new("costs").at_most_every(COSTS_EVERY);
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
