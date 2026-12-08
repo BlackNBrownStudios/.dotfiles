@@ -547,6 +547,30 @@ pub fn build(
     })
 }
 
+/// One run of a stage as text: its workflow, state and times, its jobs' runner waits, then each
+/// job not green and why none is listed.
+fn action_lines(a: &Action) -> Vec<String> {
+    let mut out = vec![format!(
+        "    {}  {}  {}  {}",
+        a.workflow, a.state, a.started_text, a.took_text
+    )];
+    if !a.wait_text.is_empty() {
+        out.push(format!("      {}", a.wait_text));
+    }
+    for j in a.jobs.iter().filter(|j| j.state != "green") {
+        let fail = if j.failing.is_empty() {
+            String::new()
+        } else {
+            format!(" at {}", j.failing)
+        };
+        out.push(format!("      {} {}{fail}", j.name, j.state));
+    }
+    if !a.jobs_note.is_empty() {
+        out.push(format!("      {}", a.jobs_note));
+    }
+    out
+}
+
 /// The page as text, for the hub TUI: the pipeline of the cut on show, then the history.
 pub fn lines(p: &Page) -> Vec<String> {
     let mut out = vec![format!(
@@ -555,26 +579,7 @@ pub fn lines(p: &Page) -> Vec<String> {
     )];
     for s in &p.stages {
         out.push(format!("  {}", s.label));
-        for a in &s.actions {
-            out.push(format!(
-                "    {}  {}  {}  {}",
-                a.workflow, a.state, a.started_text, a.took_text
-            ));
-            for j in a.jobs.iter().filter(|j| j.state != "green") {
-                let fail = if j.failing.is_empty() {
-                    String::new()
-                } else {
-                    format!(" at {}", j.failing)
-                };
-                out.push(format!("      {} {}{fail}", j.name, j.state));
-            }
-            if !a.wait_text.is_empty() {
-                out.push(format!("      {}", a.wait_text));
-            }
-            if !a.jobs_note.is_empty() {
-                out.push(format!("      {}", a.jobs_note));
-            }
-        }
+        out.extend(s.actions.iter().flat_map(action_lines));
     }
     out.push("  Channels".into());
     if !p.channels_note.is_empty() {
