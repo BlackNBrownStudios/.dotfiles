@@ -7,9 +7,10 @@ load 'common'
 
 # Langfuse push. `curl-lf` stands in for curl: it records each request body and argv,
 # answers LF_CODE (default 207) with LF_ERRORS per-event errors (default none), and never
-# reaches the network. The key comes from the rbw stub's fixture.
+# reaches the network. The key comes from the file SO_LF_KEY_FILE names.
 lf_setup() {
-  printf 'pk-lf-test:sk-lf-secret' > "$RBW_FIXTURE/langfuse-api"
+  export SO_LF_KEY_FILE="$BATS_TEST_TMPDIR/langfuse-api.key"
+  printf 'pk-lf-test:sk-lf-secret\n' > "$SO_LF_KEY_FILE"
   cat > "$SANDBOX/bin/curl-lf" <<'STUB'
 #!/usr/bin/env bash
 cat > /dev/null    # the -K - config carrying the key
@@ -194,21 +195,31 @@ link_fixture() {
 }
 
 @test "langfuse: with no URL the push is skipped" {
-  printf 'pk-lf-test:sk-lf-secret' > "$RBW_FIXTURE/langfuse-api"
+  export SO_LF_KEY_FILE="$BATS_TEST_TMPDIR/langfuse-api.key"
+  printf 'pk-lf-test:sk-lf-secret' > "$SO_LF_KEY_FILE"
   run "$SUBJECT" run
   assert_success
   report | grep -q 'langfuse: no URL (SO_LF_URL)'
-  run grep -c '^rbw' "$RBW_FIXTURE/calls.log"
-  assert_output 0
 }
 
-@test "langfuse: with no key the run still works and says it skipped the push" {
-  export SO_LF_URL=http://langfuse.test
+@test "langfuse: with no key file the run still works and says it skipped the push, naming the file" {
+  export SO_LF_URL=http://langfuse.test SO_LF_KEY_FILE="$BATS_TEST_TMPDIR/none.key"
   run "$SUBJECT" run
   assert_success
   assert_equal "$(outcome)" WORKED
-  report | grep -q 'langfuse: no key (rbw langfuse-api)'
+  report | grep -qF "langfuse: no key ($BATS_TEST_TMPDIR/none.key)"
   [ -z "$(mark)" ]
+  unset SO_LF_KEY_FILE
+  run "$SUBJECT" run
+  report | grep -qF 'langfuse: no key (no SO_LF_KEY_FILE)'
+}
+
+@test "langfuse: the key is the file alone, so a lease holder with no rbw pushes (razer-laptop, 2026-12-05)" {
+  lf_setup
+  printf '#!/bin/sh\nexit 127\n' > "$SANDBOX/bin/rbw"
+  run "$SUBJECT" run
+  assert_success
+  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
 }
 
 @test "langfuse: one score per measure per session, keyed on sessionId, a runner sends no corrections" {

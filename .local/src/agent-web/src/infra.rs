@@ -128,11 +128,17 @@ fn page_shown<'a, R: Row + Serialize>(
     q: &ViewQuery,
     (name, pre): (&'a str, &str),
 ) -> (&'a str, Value) {
+    let per = hub_core::layout::page_rows(&format!("infra/{name}"));
+    (name, paged(rows, q, pre, per))
+}
+
+/// One list of a record page under the view its `pre` keys ask for, cut to their page of `per`
+/// rows: its rows and the controls that drew them.
+pub(crate) fn paged<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str, per: usize) -> Value {
     let k = Keys::of(q, pre);
     let (mut rows, mut t) = k.view::<R>().summary(rows);
-    let per = hub_core::layout::page_rows(&format!("infra/{name}"));
     table::page(&mut rows, &mut t, k.page(), per);
-    (name, json!({ "rows": rows, "table": t }))
+    json!({ "rows": rows, "table": t })
 }
 
 /// Space's table under its view, each column worded by what heads it (`Space::labels`: a class over
@@ -282,7 +288,7 @@ fn page_json(p: &MachinePage, q: &ViewQuery) -> String {
 
 /// A page as JSON with each of `tables` in place of its own field of that name, and `also`
 /// for any other field a table replaces.
-fn with_tables<const N: usize>(
+pub(crate) fn with_tables<const N: usize>(
     p: &impl Serialize,
     tables: [(&str, Value); N],
     also: impl FnOnce(&mut Map<String, Value>),

@@ -74,12 +74,12 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const rps = run("rps");
 const open = async (arg) => {
-  run(`st.tab = "reports"; st.arg = ${JSON.stringify(arg)}; TABS.reports.show()`);
-  await run("refreshReports()");
+  // show() resolves once its three reads have landed: the head and both tables.
+  await run(`st.tab = "reports"; st.arg = ${JSON.stringify(arg)}; TABS.reports.show()`);
   // The body read and the mark-read post each settle after the view.
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -88,7 +88,7 @@ const reset = () => {
   srv.read = false; srv.hide = ""; asked.length = 0;
   Object.assign(rps, { sel: null, body: {}, open: {}, asked: null, pending: true });
   rps.marked.clear();
-  run(`st.views.reports = ""; rptToday.data = null; rptArchive.data = null`);
+  run(`QUERY.clear(); st.views.reports = ""; rptToday.data = null; rptArchive.data = null; rps.data = null; rps.err = null`);
 };
 
 test("Today and Archive are each a table on the shared table, Archive in its own group", async () => {
@@ -129,7 +129,7 @@ test("opening an unread report reads its body and marks it read once, and the ba
   assert.equal(badge.innerHTML, `<span class="kb-badge">1</span>`);
   // A re-read never posts again or pulls the reader back.
   asked.length = 0;
-  await run("refreshReports()");
+  await run("rpsQ.refresh()");
   assert.ok(!asked.some(([m]) => m === "POST"));
 });
 
@@ -159,8 +159,8 @@ test("a re-read sent before a mark-read never lands over its answer", async () =
     if (url === "/api/reports") { await held; ctx.fetch = real; }
     return real(url, opts);
   };
-  const stale = run("refreshReports()");
-  // The read is held, so the open goes through show() alone (refreshReports would wait on it).
+  const stale = run("rpsQ.refresh()");
+  // The read is held, so the open goes through show() alone (a refresh would wait on it).
   run(`st.tab = "reports"; st.arg = "2026-11-24-board-cleanup"; TABS.reports.show()`);
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));

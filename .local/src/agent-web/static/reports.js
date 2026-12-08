@@ -14,9 +14,9 @@ const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const REPORT_ID = /^\d{4}-\d{2}-\d{2}-./;
 // data: the head (the day, the moved line, the unread count); open: each fold's state; sel: the
 // open report's id; body: the open report's body html (or its read error) by id; marked: the ids
-// a read was sent for; marks: bumped by each mark-read, so a re-read sent before it never lands
-// over the answer it gave; pending: the URL has not been acted on since the tables were read.
-const rps = { data: null, err: null, open: {}, sel: null, body: {}, marked: new Set(), marks: 0, asked: null, pending: true };
+// a read was sent for (a mark-read's answer is the head, via querySet, so a re-read sent before it
+// lands on nothing); pending: the URL has not been acted on since the tables were read.
+const rps = { data: null, err: null, open: {}, sel: null, body: {}, marked: new Set(), asked: null, pending: true };
 
 // The arg when it names a record (a report id or a day) rather than an inner tab.
 const reportArg = () => (INNER_TABS.reports.tabs.some((t) => t[0] === st.arg) ? "" : st.arg || "");
@@ -90,19 +90,6 @@ function reportsBadge() {
   $("reports-badge").innerHTML = n ? `<span class="kb-badge">${n}</span>` : "";
 }
 
-// The head and, while the tab is open, both tables. The URL is acted on when the tab is shown and
-// when the first view arrives, never on a re-read, so a refresh never pulls the reader back to
-// the report it names.
-const refreshReports = coalesce(async () => {
-  const marks = rps.marks;
-  try { const d = await api("/api/reports"); if (marks === rps.marks) rps.data = d; rps.err = null; } catch (e) { rps.err = e.message; }
-  reportsBadge();
-  if (st.tab !== "reports") return;
-  await readReportTables();
-  if (rps.pending) { rps.pending = false; openArg(); }
-  renderReports();
-});
-
 // Both tables read together; each repaints the page as its answer lands, so the first to arrive is not held for the other.
 const readReportTables = () => Promise.all([rptToday.refresh(), rptArchive.refresh()]);
 
@@ -110,7 +97,7 @@ const readReportTables = () => Promise.all([rptToday.refresh(), rptArchive.refre
 // A failed read is kept only to say why; the next open reads it again.
 async function readBody(r) {
   try {
-    const v = await api("/api/focus?t=" + encodeURIComponent(r.target));
+    const v = await query("/api/focus?t=" + encodeURIComponent(r.target));
     rps.body = {}; rps.body[r.id] = { html: v.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("") };
   } catch (e) { rps.body = { [r.id]: { err: e.message } }; }
   if (st.tab === "reports" && rps.sel === r.id) renderReports();
@@ -120,8 +107,7 @@ async function readBody(r) {
 async function markRead(r) {
   if (!r.unread || rps.marked.has(r.id)) return;
   rps.marked.add(r.id);
-  rps.marks++;
-  try { rps.data = await post("/api/reports/read", { id: r.id }); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
+  try { rps.data = querySet("/api/reports", await mutate({ route: "/api/reports/read", params: { id: r.id }, throws: true })); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
   // The tables are not re-read: under a `state:unread` view the read would drop the row the reader
   // is in. The loaded row says read; the next poll brings the counts.
   for (const x of allReports()) if (x.id === r.id && !rps.err) Object.assign(x, { unread: false, state: "read", level: "" });
@@ -170,10 +156,29 @@ $("reports").addEventListener("click", (e) => {
   location.hash = tr.dataset.href;
 });
 
-const pollReports = poll("reports", refreshReports, REPORTS_REFRESH_MS);
+// The head and both tables are the tab's reads. The URL is acted on when the tab is shown and when
+// the first read of all three has landed, never on a re-read, so a refresh never pulls the reader
+// back to the report it names. The badge takes every answer of the head.
+const rpsQ = tblReads([rptToday, rptArchive], {
+  tab: "reports",
+  reads: () => ["/api/reports", rptToday.path(), rptArchive.path()],
+  keys: ["/api/reports"],
+  got(p) {
+    if (p.data !== undefined) rps.data = p.data;
+    rps.err = p.err;
+    reportsBadge();
+  },
+  draw() {
+    if (rps.pending && rps.data && rptToday.data) { rps.pending = false; openArg(); }
+    renderReports();
+  },
+  ms: REPORTS_REFRESH_MS,
+});
 TABS.reports = {
-  show() { if (rptToday.data) openArg(); else rps.pending = true; renderReports(); pollReports(); },
-  onEvent(ev) { if (ev.kind === "resync" && st.tab === "reports") refreshReports(); },
+  show() { rps.pending = true; return rpsQ.show(); },
+  onEvent: rpsQ.onEvent,
 };
-// The nav's badge counts unread reports from the first load, before the tab is opened.
-refreshReports();
+// The nav's badge counts unread reports from the first load, before the tab is opened: the copy
+// this browser kept at once, then this read, which the tab's own show shares.
+{ const k = queryPeek("/api/reports"); if (k && k.data !== undefined) { rps.data = k.data; reportsBadge(); } }
+query("/api/reports", { keep: true }).catch(() => null);

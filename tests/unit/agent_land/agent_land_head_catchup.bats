@@ -238,12 +238,49 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   assert_output 0
 }
 
-@test "no strict checks, behind main before the checks and the head has a red check: merged up, since the move may carry the fix (ar-6492)" {
+@test "no strict checks, behind main before the checks with a red head and none of it can affect a picked test: no merge-up, the red is reported and nothing merged (ar-7175)" {
   pick_fixture
+  echo stale >"$NOTES_FIXTURE/checks.live"
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
   printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
   echo true >"$NOTES_FIXTURE/checks.red"
+  printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.seq"
+  echo Checks >"$NOTES_FIXTURE/checks.failed"
   run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks; pushing no catch-up head (no strict checks on main)"
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$\|^git merge -q --no-edit origin/main$\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "no strict checks, behind main before the checks with a red head and its new files pick only a broad test: merged up, since the red may be main's and the move its fix (ar-7175)" {
+  pick_fixture
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo true >"$NOTES_FIXTURE/checks.red"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/smoke.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "no strict checks, behind main before the checks with a green head and its new files pick only a broad test: no catch-up head is pushed (ar-7175)" {
+  pick_fixture
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/smoke.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picks; pushing no catch-up head (no strict checks on main)"
+}
+
+@test "no strict checks, behind main before the checks with a red head and its new files pick a test the head's run picks: merged up before the gate, as before (ar-7175)" {
+  pick_fixture
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo true >"$NOTES_FIXTURE/checks.red"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' unit/a.bats >"$PICKDIR/theirs.unit"
+  run "$LAND" 42 --item ship
+  assert_success
   assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
 }
 

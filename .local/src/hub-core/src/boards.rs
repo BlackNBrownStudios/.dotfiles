@@ -42,9 +42,10 @@ pub fn fleet_cost() -> PathBuf {
     fleet_state().with_file_name("fleet-cost.json")
 }
 
-/// `agent-usage budget --json`'s file, which fleet-bench's budget step writes beside fleet-cost.json.
+/// `agent-usage budget --write`'s file in the synced store `budget`: the fleet-budget runner writes it
+/// on the tools lease holder (the aws and doctl logins), and every machine reads that one copy.
 pub fn budget() -> PathBuf {
-    fleet_state().with_file_name("budget.json")
+    agent_core::store::path("budget").join("budget.json")
 }
 
 /// agent-ask's store, one `<project>/<id>.md` per ask: agent-core's `asks::root`.

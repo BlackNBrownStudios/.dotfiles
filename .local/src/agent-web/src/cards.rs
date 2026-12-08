@@ -1,5 +1,5 @@
-//! `/api/home/cards`: Home's status cards (`hub_core::cards`) in `cards::ORDER`, the work site's
-//! only (`cards::home`: Needs you from Home's read, then Board and Projects), each from its tab's
+//! `/api/home/cards`: Home's status cards (`hub_core::cards`), the work site's only and red first
+//! (`cards::site`: Needs you from Home's read, Board and Projects), each from its tab's
 //! own kept read, so a card and its tab show the same numbers; it runs only those readers (`get`).
 //! The widget, the push and the Overview read every card (`read`: Needs you, Main red, then the
 //! grid, one card per tab and Done today, ten readers). It is its own read beside `/api/home`
@@ -68,7 +68,7 @@ fn page(
         now: hub_core::jobs::now(),
         ..Default::default()
     }));
-    cards::home(all)
+    cards::site(&all, "work")
 }
 
 /// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
@@ -79,8 +79,9 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
     Json(cards::overview(all))
 }
 
-/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget and the
-/// Overview take all of it, and `/api/home/cards` sends Home's (`cards::home`).
+/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget takes all of
+/// it whole; the Overview and the site roots take it drawn (`Card::drawn`), each site's own
+/// (`cards::site`). Home reads only Work's (`get`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
     let started = hub_core::jobs::now();
@@ -200,11 +201,13 @@ mod tests {
         all.extend(cards::grid(&Default::default()));
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
-        let drawn: Vec<_> = cards::home(all).iter().map(|c| c.tab).collect();
+        let drawn: Vec<_> = cards::site(&all, "work").iter().map(|c| c.tab).collect();
+        // Over empty reads Board and Projects outrank Needs you (red first, then amber and no
+        // data, then green); Main red is an ops card, so Home leaves it out.
         assert_eq!(
             drawn,
-            ["needs", "board", "projects"],
-            "work's Home draws work's cards, Needs you first; Main red is Needs you's red rows"
+            ["board", "projects", "needs"],
+            "work's Home draws work's cards, red first"
         );
     }
 
@@ -213,7 +216,7 @@ mod tests {
         let (feed, projects) = Default::default();
         let drawn = page(Ok(Default::default()), Ok(&feed), Some(Ok(&projects)));
         let tabs: Vec<_> = drawn.iter().map(|c| c.tab).collect();
-        assert_eq!(tabs, ["needs", "board", "projects"]);
+        assert_eq!(tabs, ["board", "projects", "needs"]);
         for c in &drawn {
             assert_ne!(c.unit, "reading", "{}: Home's read leaves it out", c.tab);
         }

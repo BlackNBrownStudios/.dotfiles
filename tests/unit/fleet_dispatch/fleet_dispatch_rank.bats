@@ -601,7 +601,7 @@ game low: fleet, #low, beta, 4d old"
   refute_output --partial 'report=<doc path>'
 }
 
-@test "item_brief: a proof kind (release) starts its skill and ends on live proof on the item and its row, never agent-land; its board rows stay off" {
+@test "item_brief: a proof kind (release) starts its skill and ends on live proof on the item and its row, never agent-land; its board rows dispatch by default" {
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   project game beta "$SANDBOX/repos/game"
   it='{"slug": "rel", "mode": "oneshot", "project": "game", "title": "release(steam): cut all 3pm, upload beta", "task": "release(steam): cut all 3pm, upload beta", "row": "game:ar-7", "lane": "agent"}'
@@ -629,9 +629,15 @@ game low: fleet, #low, beta, 4d old"
   assert_output --partial 'agent-ask post --task rel (your recommendation in --recommend) and stop: reap puts the item back on its board row behind the ask'
   refute_output --partial 'wind-down'
   refute_output --partial 'only that step is blocked'
-  # a release board row never dispatches on its own: the human starts it, or /release queues it
+  # a release board row dispatches by default (ar-7792: /release never cuts, so CD ships it with no ask)
   load_kinds
-  assert_equal "$(kind_off release game beta)" 'kind release is off'
+  assert_equal "$(kind_off release game beta)" ''
+  # the switch still holds one when the human turns it off (negative control), in a subshell so the
+  # registry the rest of this test reads is untouched
+  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
+  (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
+  # a trainee never takes one: a release ends on live proof its sandbox cannot reach
+  ! trainee_kind_ok release || fail "a trainee may take a release row"
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'
