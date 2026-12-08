@@ -148,11 +148,13 @@ reg() {
   refute_output --partial "no writer"
 }
 
-@test "--registry fails a missing pin" {
-  reg 'del(.extra_writers_pinned)'
+@test "--registry fails a missing, negative or true pin" {
+  reg 'del(.extra_writers_pinned) | .no_writer_pinned = -1 | .paths_pinned = true'
   run "$CHECK" check --registry --root "$R"
   assert_failure
-  assert_output --partial "extra_writers_pinned is missing or not a number"
+  assert_output --partial "extra_writers_pinned is missing or not a count"
+  assert_output --partial "no_writer_pinned is missing or not a count"
+  assert_output --partial "paths_pinned is missing or not a count"
 }
 
 @test "the paths count catches \"\$HOME\"/.agent, an interpolated home and a \".agent/<store>\" string, and passes a plain .agent word" {

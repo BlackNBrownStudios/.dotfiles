@@ -135,6 +135,11 @@ def load_registry(root):
         die(f"cannot read the registry {path}: {e}")
 
 
+def is_count(v):
+    """A pin's value: an int, not a bool, and not negative."""
+    return type(v) is int and v >= 0
+
+
 def writers_of(entry):
     w = entry.get("writers")
     if isinstance(w, list):
@@ -200,7 +205,7 @@ def scan_tree(root):
 
 
 def check_registry(root, reg):
-    bad = [f"{p} is missing or not a number" for p in PINS if not isinstance(reg.get(p), int)]
+    bad = [f"{p} is missing or not a count (a whole number, 0 or more)" for p in PINS if not is_count(reg.get(p))]
     stores = reg.get("stores")
     if not isinstance(stores, dict) or not stores:
         return bad + ["no stores"]
@@ -262,16 +267,21 @@ def check_pin(reg, key, n, what, fix):
     """The ratchet: `n` above the registry's `key` fails with `fix`, below it asks to lower the pin.
     A missing pin is --registry's failure, not this one's."""
     pin = reg.get(key)
-    if not isinstance(pin, int) or n == pin:
+    if not is_count(pin) or n == pin:
         return []
     if n > pin:
         return [f"{n} {what}, pinned {pin}: {fix}"]
     return [f"{n} {what}, pinned {pin}: lower {key} in {REGISTRY_REL} to {n}"]
 
 
+def writer_counts(stores):
+    """Each store's number of writers; an entry that is not an object is --registry's failure."""
+    return [len(writers_of(e)) for e in stores.values() if isinstance(e, dict)]
+
+
 def writer_debt(stores):
     """(writers past each store's first, summed; stores naming no writer)."""
-    ns = [len(writers_of(e)) for e in stores.values() if isinstance(e, dict)]
+    ns = writer_counts(stores)
     return sum(n - 1 for n in ns if n > 1), ns.count(0)
 
 
@@ -358,7 +368,7 @@ def main(argv):
         return 1 if bad else 0
     if verb == "count":
         spelled = scan_tree(root)[0]
-        ws = [len(writers_of(e)) for e in stores.values()]
+        ws = writer_counts(stores)
         extra, none = writer_debt(stores)
         c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
              "extra_writers": extra, "extra_writers_pinned": reg.get("extra_writers_pinned"),
