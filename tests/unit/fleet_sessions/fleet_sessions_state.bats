@@ -923,7 +923,8 @@ J
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
   jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
   # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
-  [ "$(jq -c '[.sessions[] | {(.session_id): .blind}] | add' "$doc")" = '{"sid-9":false,"sid-8":true}' ]
+  [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
+  [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
   run cat "$FLEET_SHEPHERD_DIR/watch.log"
   # s1 read clean, so its change is logged; s2 read a failed source, so it keeps its last cells
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality - -> simplifying$'

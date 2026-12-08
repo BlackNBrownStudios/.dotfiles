@@ -673,9 +673,10 @@ takeover_pages() {
 }
 
 # blind_rows -> {sid: true} for each row a source failed this pass ($CACHE/blind, keep_blind's set), "*" for
-# every row. {} outside a pass (jq prints it for a missing file too).
+# every row. {} outside a pass or with no failure; a set it cannot read leaves every row blind.
 blind_rows() {
-  jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' "${CACHE:-/nonexistent}/blind" 2>/dev/null || :
+  [ -n "${CACHE:-}" ] && [ -e "$CACHE/blind" ] || { echo '{}'; return 0; }
+  jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' "$CACHE/blind" || echo '{"*": true}'
 }
 
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
