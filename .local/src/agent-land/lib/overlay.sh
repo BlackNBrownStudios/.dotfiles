@@ -91,13 +91,13 @@ overlay_done() {
 
 # overlay_new BASE BASE_PRIV HEAD HEAD_PRIV: ov_new, the cases red with HEAD against HEAD_PRIV and green with
 # BASE against BASE_PRIV. Run in this shell, never in $(...), so the memo keeps each run and a fail exits.
-# The grep's no-match is the usual case: under agent-land's pipefail it would end the landing with exit 1 and no line.
+# The grep's no-match (status 1) is the usual case, never a failure under agent-land's pipefail; its status 2 still is.
 overlay_new() {
   overlay_reds "$1" "$2"
   overlay_reds "$3" "$4"
   # A suite that skips, did not run or is missing at the head is never the base's: it ran nothing, so it counts.
   ov_new=$({ comm -13 <(printf '%s\n' "${ov_memo[$1 $2]}") <(printf '%s\n' "${ov_memo[$3 $4]}")
-    grep -E ' \(skipped\)$|: did not run |: missing$' <<<"${ov_memo[$3 $4]}" || true; } | sed '/^$/d' | sort -u)
+    grep -E ' \(skipped\)$|: did not run |: missing$' <<<"${ov_memo[$3 $4]}" || [ $? -eq 1 ]; } | sed '/^$/d' | sort -u)
 }
 
 # overlay_reds PUB PRIV: ov_memo["PUB PRIV"], "<suite>: <case>" for each case that fails or skips with the public
