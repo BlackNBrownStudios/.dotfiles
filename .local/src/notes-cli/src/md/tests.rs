@@ -505,6 +505,14 @@ fn task_key_normalises() {
 }
 
 #[test]
+fn task_key_is_the_same_row_whoever_owns_it() {
+    let key = task_key("- [ ] fix(a): ship it #owner/Agent <!-- id:ar-1 -->");
+    assert_eq!(key, task_key("- [ ] fix(a): ship it"));
+    assert_eq!(key, task_key("- [ ] fix(a): #owner/human ship it"));
+    assert_eq!(key, "fix(a): ship it");
+}
+
+#[test]
 fn task_key_strips_the_in_progress_checkbox() {
     // `[/]` is a real checkbox state; if it does not strip, an in-progress task's key
     // carries the checkbox and never matches its open counterpart (so `focus done`
@@ -557,6 +565,7 @@ fn tag_kind_tells_row_state_from_topics() {
         "of/tr-37",
         "worker/fleet",
         "why/upkeep",
+        "owner/agent",
         "requested",
         "agent",
         "p",
