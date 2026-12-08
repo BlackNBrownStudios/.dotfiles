@@ -699,6 +699,10 @@ pub struct Home {
     /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
     #[serde(serialize_with = "need_rows")]
     pub decisions: Vec<Need>,
+    /// The asks the human parked until a date (`agent-ask park`), soonest back first: Needs you's
+    /// Parked part counts them, and none is a row of `needs` or `decisions`. One that came back
+    /// is a pending ask again and is counted there, never here.
+    pub parked: Vec<Parked>,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
     pub proposals_head: String,
@@ -761,15 +765,17 @@ impl Home {
             .collect();
         Home {
             live_sessions,
+            parked: parked_of(state.unwrap_or(&Value::Null)),
             ..Home::default()
         }
     }
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
     /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
-    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does. A
+    /// day's decision stands for its item too, listed after the rows to act on now.
     pub fn needs_for(&self, slug: &str) -> Vec<Value> {
-        (self.needs.iter())
+        (self.needs.iter().chain(&self.decisions))
             .filter(|n| n.item.as_deref() == Some(slug))
             .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
             .collect()
@@ -799,6 +805,10 @@ impl Home {
         let w = self.waiting();
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
+        // Every pending ask is in exactly one of Question (the kind split), Decide or Parked
+        // (a test fails when one is in none or two), so the parts add up to the open asks.
+        parts.push((DECIDE, self.decisions.len()));
+        parts.push((PARKED, self.parked.len()));
         parts
     }
 }
@@ -812,6 +822,58 @@ pub const ONLY_YOU: &str = "Only you";
 /// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
 /// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
 pub const SESSIONS: &str = "Sessions";
+
+/// The Needs you part that counts the day's decisions (`Home::decisions`): pending asks the judge
+/// levelled below critical and plans waiting on approval. Listed on Home's Decide fold, never in
+/// the headline.
+pub const DECIDE: &str = "Decide";
+
+/// The Needs you part that counts the asks parked until a date (`Home::parked`), kept out of the
+/// headline so a parked ask never pages.
+pub const PARKED: &str = "Parked";
+
+/// One parked ask, as Needs you counts it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Parked {
+    pub id: String,
+    pub project: String,
+    /// Until when (UTC, as `agent-ask list` words it).
+    pub parked_until: String,
+    pub title: crate::display::Shown,
+}
+
+impl Home {
+    /// When the soonest parked ask comes back, as "Dec 9"; None with none parked.
+    pub fn parked_next(&self) -> Option<String> {
+        let at = (self.parked.iter())
+            .map(|p| p.parked_until.as_str())
+            .filter(|u| !u.is_empty())
+            .min()?;
+        let day = at.get(..10).unwrap_or(at);
+        Some(
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
+        )
+    }
+}
+
+/// The parked asks of `state["parked"]` (`boards::state`, split from the pending ones in one
+/// read), soonest back first.
+fn parked_of(state: &Value) -> Vec<Parked> {
+    let mut out: Vec<Parked> = state["parked"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| Parked {
+            id: str_of(a, "id").into(),
+            project: str_of(a, "project").into(),
+            parked_until: str_of(a, "parked_until").into(),
+            title: crate::display::Shown::title(str_of(a, "question")),
+        })
+        .collect();
+    out.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
+    out
+}
 
 /// The count of Needs you rows and the link that opens them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1296,5 +1358,7 @@ pub fn build(
     h
 }
 
+#[cfg(test)]
+mod parked_tests;
 #[cfg(test)]
 mod tests;

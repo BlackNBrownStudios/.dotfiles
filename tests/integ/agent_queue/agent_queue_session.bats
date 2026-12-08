@@ -91,7 +91,7 @@ load 'common'
 }
 
 # 2026-11-23: ar-2000-prom-zsh and ar-2000-probe-missing failed while their session was live on razer-laptop (ar-5957).
-@test "--running records host: on a machine that is not the lease holder, and only with a session; the holder and an unknown holder record none" {
+@test "--running records host: on a machine that is not the lease holder, with or without a worktree session; the holder and an unknown holder record none" {
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   export FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
@@ -99,7 +99,7 @@ load 'common'
   assert_success
   [ "$(field "$(item running worker)" session)" = lab:dotfiles-agent-9 ]
   [ "$(field "$(item running worker)" host)" = razer-laptop ]
-  # negative controls: the holder, a holder not known, a session given by name, and no worktree session
+  # negative controls: the holder, a holder not known, and a session given by name
   run "$AQ" add --project game --running --slug holder "on the holder"
   [ -z "$(field "$(item running holder)" host)" ]
   FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
@@ -109,9 +109,12 @@ load 'common'
   [ -z "$(field "$(item running unlisted)" host)" ]
   FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"
   [ -z "$(field "$(item running given)" host)" ]
+  # a hand session in a hub window or a main checkout records no tmux session, so host: is all that tells the
+  # holder's reap where its Claude runs (2026-12-07: razer-laptop settled four live workstation sessions, ar-4935 P3)
   printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
   FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug nosess "a checkout session"
-  [ -z "$(field "$(item running nosess)" host)" ]
+  [ -z "$(field "$(item running nosess)" session)" ]
+  [ "$(field "$(item running nosess)" host)" = razer-laptop ]
 }
 
 @test "a bare session is refused when no world declares @agents, and cancel kills nothing on a value with no server" {
@@ -281,6 +284,21 @@ load 'common'
   FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
   assert_success
   [ "$(field "$(item running onworker)" host)" = razer-laptop ]
+  # a claim from a hub window, with no worktree session, records host: too (ar-4935 P3)
+  "$AQ" add --project game --slug inhub "queued for a hub session"
+  printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
+  FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub run "$AQ" claim inhub
+  assert_success
+  [ "$(field "$(item running inhub)" host)" = razer-laptop ]
+  # its work resumed on the holder by a second own claim: host: follows, so reap reads that machine's Claude
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub2 run "$AQ" claim inhub
+  assert_success
+  [ -z "$(field "$(item running inhub)" host)" ]
+  # a running item with a tmux session keeps the host: that names where that session lives
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-w2 run "$AQ" claim onworker
+  assert_success
+  [ "$(field "$(item running onworker)" host)" = razer-laptop ]
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   "$AQ" add --project game --slug onholder "queued for the holder"
   TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-h run "$AQ" claim onholder
   assert_success
