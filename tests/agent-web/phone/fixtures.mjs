@@ -197,17 +197,18 @@ const board = {
   focus: [{ profile: "personal", open: 12 }],
 };
 
-// Projects > Sprints: /api/sprints, hub_core::tasks::SprintRow per open or queued window, then each
-// project's last score (hub_core::project_sprints::LastScore).
+// Projects > Sprints: /api/sprints, hub_core::tasks::SprintRow per open or queued window (`table`),
+// then each project's last score (hub_core::project_sprints::LastScore, `last_table`).
 const SPRINT_COLS = ["project", "version", "started", "cut", "left", "done", "finish", "build"];
 const sprints = {
   rows: PROJECTS.slice(0, 6).map((project, i) => ({ profile: "personal", project, version: `v0.${i + 1}.0`, queued: i % 3 === 2, started: "11-19 14:25", cut: "11-20 15:59", left: i % 3 === 2 ? "queued" : "6h", done: `${i}/5`, finish: "~15:40", late: false, build: "none" })),
-  table: { columns: SPRINT_COLS.map((key) => ({ key, role: key === "project" ? "lead" : "" })), links: PROJECTS.slice(0, 6).map((project, i) => ({ version: `#projects/personal%2F${project}/sprint/v0.${i + 1}.0` })) },
+  table: { ...table(6, SPRINT_COLS, ["all", "open", "queued", "late"], { project: PROJECTS.slice(0, 5), build: ["none", "held"] }), links: PROJECTS.slice(0, 6).map((project, i) => ({ version: `#projects/personal%2F${project}/sprint/v0.${i + 1}.0` })) },
   heads: Object.fromEntries(SPRINT_COLS.map((k) => [k, k.toUpperCase()])),
   past_heads: { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" },
   last_heads: { project: "PROJECT", version: "VERSION", line: "SCORE" },
   group_head: "AREA",
   last: PROJECTS.slice(0, 4).map((project, i) => ({ profile: "personal", project, version: `v0.${i}.0`, line: "delivered 4 of 5" })),
+  last_table: { ...table(4, ["project", "version", "line"]), links: PROJECTS.slice(0, 4).map((project, i) => ({ project: `#projects/personal%2F${project}`, version: `#projects/personal%2F${project}/sprint/v0.${i}.0` })) },
 };
 
 // Sessions: hub_core::session_table, live-sized: 342 rows on 2026-11-12, of which the server sends
