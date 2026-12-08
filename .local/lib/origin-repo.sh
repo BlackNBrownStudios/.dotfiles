@@ -110,14 +110,15 @@ origin_store_name() {
 # fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
 # fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every
 # function below is one call of it. The env seams it reads are exported to it here, since callers set
-# them as plain variables: SO_FORGEJO_HOSTS, AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_FORGEJO_TOKEN (a
-# token so_forgejo_auth read), SO_CURL, SO_RBW, SO_FORGEJO_ENTRY and SO_FORGEJO_GATE_WAIT. A link
-# dotfiles-autopull has not built yet exits 127, and says so.
+# them as plain variables: SO_FORGEJO_HOSTS, AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW,
+# SO_FORGEJO_ENTRY and SO_FORGEJO_GATE_WAIT. A token so_forgejo_auth already read (SO_FORGEJO_TOKEN)
+# goes on its stdin, never into an environment. A link dotfiles-autopull has not built yet exits 127,
+# and says so (fleet-node ready names it too).
 fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
   [ -x "$bin" ] || { echo "fleet-forge is not built at $bin: cargo build --release --manifest-path ${bin%/bin/fleet-forge}/src/fleet/Cargo.toml (dotfiles-autopull builds it)" >&2; exit 127; }
-  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_FORGEJO_TOKEN SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT
-  exec "$bin" "$@"
+  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT
+  exec "$bin" "$@" <<<"${SO_FORGEJO_TOKEN-}"
 )
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that

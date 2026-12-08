@@ -77,7 +77,6 @@ impl Net for Curl {
     fn curl(&mut self, args: &[String], stdin: &[u8]) -> Reply {
         let spawned = Command::new(&self.program)
             .args(args)
-            .env_remove("SO_FORGEJO_TOKEN")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -121,8 +120,8 @@ fn trim_newlines(b: &[u8]) -> &[u8] {
     &b[..end]
 }
 
-/// May the token go to `repo`'s host, and which token: `have` (a token the caller already read,
-/// `SO_FORGEJO_TOKEN`) when it is not empty, else what `bin` (forgejo-token) prints, asked with
+/// May the token go to `repo`'s host, and which token: `have` (a token the caller already read)
+/// when it is not empty, else what `bin` (forgejo-token) prints, asked with
 /// `rbw` and `entry` as its rbw seams. rc 2: the host is not listed, nothing is read. rc 1: no
 /// token, and why (forgejo-token's reason names every source it tried).
 pub fn auth(
@@ -156,7 +155,6 @@ pub fn auth(
     let out = Command::new(bin)
         .env("FORGEJO_TOKEN_RBW", rbw)
         .env("FORGEJO_TOKEN_ENTRY", entry)
-        .env_remove("SO_FORGEJO_TOKEN")
         .stdin(Stdio::null())
         .output();
     let (ok, said) = match out {

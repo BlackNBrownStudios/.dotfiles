@@ -3,6 +3,8 @@
 # credit-backfill, session-outcomes.sh and tmux/worktree.sh each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -264,4 +266,28 @@ checkout_fixture() {
   assert_success
   run forge_marked ""
   assert_failure
+}
+
+@test "fleet_forge: an unbuilt fleet-forge exits 127 and names the build, never a quiet no" {
+  local lib="$BATS_TEST_TMPDIR/unbuilt/.local/lib"
+  mkdir -p "$lib"; cp "$REPO_ROOT/.local/lib/origin-repo.sh" "$lib/"
+  run -127 bash -c '. "$1"; forge_marked "$2"' _ "$lib/origin-repo.sh" "$CLONE"
+  assert_output --partial 'fleet-forge is not built at'
+}
+
+@test "fleet_forge: a held token reaches curl on its stdin and is in no environment; host rules give their codes" {
+  local stub="$BATS_TEST_TMPDIR/curl-env"
+  printf '#!/bin/sh\nenv > "%s.env"; cat > "%s.in"; echo "[]"\n' "$stub" "$stub" > "$stub"; chmod +x "$stub"
+  # a plain shell variable, as so_forgejo_auth leaves it: never exported here
+  local SO_FORGEJO_HOSTS=git.example.test SO_CURL=$stub SO_FORGEJO_TOKEN=held-tok-1
+  run fleet_forge get git.example.test/o/r pulls
+  assert_success; assert_output '[]'
+  grep -q held-tok-1 "$stub.in" || fail "the token did not reach curl's stdin"
+  ! grep -q held-tok-1 "$stub.env" || fail "the token leaked into curl's environment"
+  # NEGATIVE CONTROL: a host not listed is refused before any token is read: auth rc 2, pr rc 1
+  SO_FORGEJO_HOSTS=other.test
+  run fleet_forge auth git.example.test/o/r
+  assert_equal "$status" 2; assert_output --partial 'git.example.test is not in SO_FORGEJO_HOSTS'
+  run fleet_forge pr git.example.test/o/r 1
+  assert_equal "$status" 1
 }

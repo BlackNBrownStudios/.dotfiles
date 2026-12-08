@@ -12,10 +12,11 @@
 //! - `pr REPO N`: gh's `pr view` shape, rc 3 when the forge lost the PR. `checks REPO SHA`: gh's
 //!   statusCheckRollup.
 //!
-//! REPO is `HOST/OWNER/REPO`. Every API verb checks the host and reads the token itself (from
-//! `SO_FORGEJO_TOKEN` when the caller already holds one, else forgejo-token beside this checkout).
+//! REPO is `HOST/OWNER/REPO`. Every API verb checks the host and reads the token itself: the one on
+//! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
+//! in no environment), else forgejo-token beside this checkout.
 
-use std::io::Write;
+use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 
 use agent_core::forge::api::{self, Client, Curl, Fail};
@@ -55,12 +56,22 @@ fn fail(f: Fail) -> i32 {
     f.rc
 }
 
+/// The token the caller already holds, from stdin (empty when it holds none or stdin is a terminal).
+fn held_token() -> String {
+    let mut t = String::new();
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        let _ = stdin.lock().read_to_string(&mut t);
+    }
+    t.trim().to_string()
+}
+
 /// A client for `repo` with its token, or the exit code of the failed check.
 fn client(repo: &str) -> Result<Client<Curl>, i32> {
     let token = api::auth(
         repo,
         &Hosts::from_env(),
-        &std::env::var("SO_FORGEJO_TOKEN").unwrap_or_default(),
+        &held_token(),
         &token_bin(),
         &env("SO_RBW", "rbw"),
         &env("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
@@ -203,4 +214,26 @@ pub fn run(args: &[String]) -> i32 {
     let code = local_verb(verb, rest).unwrap_or_else(|c| c);
     let _ = std::io::stdout().flush();
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(args: &[&str]) -> i32 {
+        run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_bad_call_is_the_usage_error_before_any_read() {
+        assert_eq!(code(&[]), EX_USAGE);
+        assert_eq!(code(&["bogus"]), EX_USAGE);
+        assert_eq!(code(&["marked"]), EX_USAGE);
+        assert_eq!(code(&["pr", "git.example.test/o/r"]), EX_USAGE);
+        // the MAX parse fails before the host check or a token read
+        assert_eq!(
+            code(&["pages", "git.example.test/o/r", "pulls", "x"]),
+            EX_USAGE
+        );
+    }
 }

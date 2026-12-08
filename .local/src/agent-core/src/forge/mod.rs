@@ -4,8 +4,8 @@
 //! `.local/lib/session-outcomes.sh` call that bin (`fleet_forge`) for every function this replaced
 //! (so_forgejo_hosts, so_forge_remote, forge_canonical, so_forgejo_auth, so_forgejo_get, the PR,
 //! statuses and checks reads). The seams are the env names the bash read: SO_FORGEJO_HOSTS,
-//! AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW, SO_FORGEJO_ENTRY, SO_FORGEJO_GATE_WAIT and
-//! SO_FORGEJO_TOKEN (a token the caller already read).
+//! AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW, SO_FORGEJO_ENTRY and SO_FORGEJO_GATE_WAIT.
+//! A token the caller already read (SO_FORGEJO_TOKEN in bash) comes on fleet-forge's stdin.
 
 pub mod api;
 pub mod remote;
