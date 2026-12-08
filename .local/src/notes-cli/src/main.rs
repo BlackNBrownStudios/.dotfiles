@@ -802,6 +802,10 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
+        /// owner). The sheet it lands on is still the lane's
+        #[arg(long, value_name = "WHO")]
+        owner: Option<agent_sheet::Lane>,
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
     },
@@ -860,14 +864,22 @@ enum PtaskCmd {
     /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
     Lane {
         /// The lane it goes to
-        #[arg(value_parser = ["agent", "human"])]
-        to: String,
+        to: agent_sheet::Lane,
         /// A detail line to add under the row as it moves (repeatable), such as the
         /// `capability:` line saying why it is the human's
         #[arg(long = "detail", value_name = "LINE")]
         details: Vec<String>,
         /// The row's id, as `ar-142`
         id: String,
+    },
+    /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had, on
+    /// whichever sheet holds it: nothing moves between files. The id finds the row on either
+    /// lane, so `--agent` is not needed
+    Owner {
+        /// The row's id, as `ar-142`
+        id: String,
+        /// Who does it
+        who: agent_sheet::Lane,
     },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in

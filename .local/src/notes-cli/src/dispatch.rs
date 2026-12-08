@@ -279,12 +279,10 @@ fn cmd_ptask(
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
         PtaskCmd::Lane { to, details, id } => {
-            let to = if to == "agent" {
-                Lane::Agent
-            } else {
-                Lane::Human
-            };
             project_tasks::move_lane(prof, log, &name, &id, to, &details)
+        }
+        PtaskCmd::Owner { id, who } => {
+            project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
         _ => cmd_ptask_verb(&ctx, sub),
     }
@@ -356,9 +354,8 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } | PtaskCmd::Lane { .. } => {
-            unreachable!("routed by cmd_ptask")
-        }
+        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => unreachable!("routed by cmd_ptask"),
+        PtaskCmd::Lane { .. } | PtaskCmd::Owner { .. } => unreachable!("routed by cmd_ptask"),
     }
 }
 

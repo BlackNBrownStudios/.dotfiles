@@ -592,6 +592,24 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'its commits are not pushed' "$HOME/pages"
 }
 
+@test "takeover closes a canary eval's window with no branch of its own and dirty, and pages nobody (ar-5878)" {
+  # A canary runs on a detached HEAD with a throwaway diff by design: "it holds no branch of its own" paged 6 of 7
+  # times for one, and hp-victus agent-1 sat STALLED 7h on that page (2026-12-07).
+  mkdir -p "$HOME/wt"; nudge_ago 120 1
+  doc "[$(trow 1 '{"branch":"HEAD","dirty":2,"item":{"slug":"ar-2","is":"own","canary":"canary-x-2026w50-haiku-ma"}}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %1 --sid 1'
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; canary canary-x-2026w50-haiku-ma has no work to save, reap settles it' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
+  # Negative control: the same row with no running canary (none, or a sandboxed lane's) pages, as before.
+  : > "$HOME/wind-down.calls"; nudge_ago 120 2
+  doc "[$(trow 2 '{"branch":"HEAD","dirty":2,"item":{"slug":"canary-x-2026w50-haiku-ma","is":"own"}}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  grep -q 'lab/2:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: it holds no branch of its own' "$HOME/pages"
+}
+
 @test "takeover pages instead of closing a third time, and instead of closing when the close fails, once each" {
   takeover_checkout "$HOME/wt"; nudge_ago 120 1
   printf 'close\tagent-9-x\t1\told1\nclose\tagent-9-x\t2\told2\n' > "$FLEET_SHEPHERD_DIR/.takeover"
