@@ -100,9 +100,11 @@ load 'common'
   grep -qF -- 'dropped: moot: the crash went with the loader rewrite' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
   ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a moot cancel was recorded failed"
-  # Not promotable: the next fill starts nothing for it.
+  # Not promotable: the row stays closed and the next fill queues nothing for it.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
-  [ -z "$(compgen -G "$AGENT_QUEUE_DIR/queued/*-gm-*.md")" ] || fail "the dropped row was promoted again: $(ls "$AGENT_QUEUE_DIR"/queued)"
+  ! grep -qE -- '- \[[ /]\] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "the dropped row is open again: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  refute_output --partial 'fix crash on load'
+  [ -z "$(compgen -G "$AGENT_QUEUE_DIR/queued/*.md")" ] || fail "the dropped row was promoted again: $(ls "$AGENT_QUEUE_DIR"/queued)"
   run cmd_reap
   refute_output --partial 'dropped'
 }
