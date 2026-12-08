@@ -234,3 +234,51 @@ front_log() { cat "$SANDBOX/gh.log"; }
   "$AQ" bump own urgent >/dev/null
   assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
 }
+
+# The cap (2026-12-08): at most max_per_repo PRs of one repo carry ci-front, the oldest urgent items first.
+front_cap() { printf '{"max_per_repo": %s}\n' "$1" > "$SANDBOX/front.json"; export AGENT_QUEUE_FRONT_CONF="$SANDBOX/front.json"; }
+front_urgent() { # <slug> <pr number> <queued>
+  "$AQ" add --project game --running --from shepherd --slug "$1" "$1 work" >/dev/null
+  sed -i "s/^queued: .*/queued: $3/" "$(item running "$1")"
+  "$AQ" set "$1" open_pr="Org/game#$2" priority=urgent >/dev/null
+}
+
+@test "ci-front is capped per repo: a PR past the cap stays on the pool, and takes the slot a closed item frees, oldest first" {
+  front_gh
+  front_cap 1
+  front_urgent first 1 2026-12-08T10:00:00Z
+  front_urgent newer 3 2026-12-08T12:00:00Z
+  front_urgent older 2 2026-12-08T11:00:00Z
+  # Only the first is labelled; the others cost no gh call and no record.
+  assert_equal "$(front_log)" "gh pr edit 1 -R Org/game --add-label ci-front"
+  [ -z "$(field "$(item running newer)" front)" ]
+  [ -z "$(field "$(item running older)" front)" ]
+  # Re-syncing a held-back item changes nothing while the slot is taken.
+  "$AQ" bump newer urgent >/dev/null
+  assert_equal "$(front_log | wc -l)" 1
+  # The slot frees: the older of the two waiting takes it, the newer stays on the pool.
+  "$AQ" move first done --status ok >/dev/null
+  front_log | grep -qx "gh pr edit 1 -R Org/game --remove-label ci-front"
+  front_log | grep -qx "gh pr edit 2 -R Org/game --add-label ci-front"
+  ! front_log | grep -q "pr edit 3 "
+  [ "$(field "$(item running older)" front)" = "Org/game#2" ]
+  [ -z "$(field "$(item running newer)" front)" ]
+  # A bump down frees the slot too.
+  "$AQ" bump older normal >/dev/null
+  front_log | grep -qx "gh pr edit 3 -R Org/game --add-label ci-front"
+  [ "$(field "$(item running newer)" front)" = "Org/game#3" ]
+}
+
+@test "the ci-front cap is per repo, and a cap of 2 is the default with no config" {
+  front_gh
+  export AGENT_QUEUE_FRONT_CONF="$SANDBOX/absent.json"
+  front_urgent a 1 2026-12-08T10:00:00Z
+  front_urgent b 2 2026-12-08T10:01:00Z
+  front_urgent c 3 2026-12-08T10:02:00Z
+  "$AQ" add --project game --running --from shepherd --slug other "other work" >/dev/null
+  "$AQ" set other open_pr=Org/srv#7 priority=urgent >/dev/null
+  front_log | grep -qx "gh pr edit 1 -R Org/game --add-label ci-front"
+  front_log | grep -qx "gh pr edit 2 -R Org/game --add-label ci-front"
+  ! front_log | grep -q "pr edit 3 "
+  front_log | grep -qx "gh pr edit 7 -R Org/srv --add-label ci-front"
+}

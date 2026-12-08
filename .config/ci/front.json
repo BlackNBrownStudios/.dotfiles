@@ -1,0 +1,4 @@
+{
+  "_why": "The most PRs of one repo that carry the ci-front label at once (agent-queue front_sync). ci-front sends a PR's whole run, about 33 shards, to GitHub-hosted runners, and the free org caps those at 20 jobs: 21 labelled PRs queued about 360 jobs for 30+ min on 2026-12-08 while the home pool sat idle. An urgent item past the cap stays on the pool, and takes a slot when one frees, oldest queued first.",
+  "max_per_repo": 2
+}
