@@ -18,7 +18,7 @@ import sys
 import hooklib
 
 NUDGE = (
-    "locate-read-nudge: an earlier numbered grep already printed a hit within 40 lines of this read of "
+    "locate-read-nudge: an earlier numbered grep already printed a hit within {near} lines of this read of "
     "{path}, so locating and reading took two calls. Next time print the hit with its lines in one: "
     "`rg -n -C 20 <pattern> {path}`."
 )
@@ -29,13 +29,13 @@ def nudge_text(data):
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "src", "claude-recall")
     if lib not in sys.path:
         sys.path.append(lib)
-    from claude_recall.tool_calls import locate_pair
+    from claude_recall.tool_calls import LOCATE_CONTEXT, locate_pair
     tool, tin = data.get("tool_name"), data.get("tool_input") or {}
     transcript = data.get("transcript_path")
     if tool not in ("Read", "Bash") or not transcript:
         return None
     path = locate_pair(transcript, data.get("tool_use_id"), tool, tin, data.get("cwd") or os.getcwd())
-    return NUDGE.format(path=path) if path else None
+    return NUDGE.format(path=path, near=LOCATE_CONTEXT) if path else None
 
 
 def main():
