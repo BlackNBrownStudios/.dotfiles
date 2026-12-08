@@ -77,6 +77,7 @@ function dnowLimits(d) {
 }
 
 function dnowWaiting(d) {
+  if (d.waiting_error) return secHead("", "Not taken now", "", "", "h3") + errPanel(d.waiting_error, { card: true });
   if (!d.waiting.length) return "";
   const head = `<tr><th data-role="lead">project</th><th>dispatch</th><th title="its open rows">open</th><th></th></tr>`;
   const rows = d.waiting.map((w) => `<tr><td class="n">${esc(w.project)}</td><td class="${w.dispatch === "off" ? "warn" : "muted"}" title="${esc(DNOW_WAITS[w.dispatch] || "")}">${esc(w.dispatch)}</td>` +
@@ -108,9 +109,10 @@ function dispatchControls(d) {
   return groups + dispatchProjects(d.projects);
 }
 
-// The picture reads on its own source, so a settings read that failed leaves it drawn.
+// The picture reads on its own source, so a settings read that failed leaves it drawn; its own box
+// lets dispatchPaint repaint it alone.
 function dispatchInner() {
-  return dispatchNow() + (!sset.data ? readPanel(sset.err, "Reading the settings...")
+  return `<div id="q-dnow">${dispatchNow()}</div>` + (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : dispatchControls(sset.data)));
 }
 
@@ -118,7 +120,11 @@ function dispatchInner() {
 // use keeps focus through the repaint, as on Settings.
 function dispatchPaint() {
   const el = $("q-controls");
-  if (!el || controlsT.repaint()) return;
+  if (!el) return;
+  // The picture reads on its own, so it repaints even while the switch table holds focus.
+  const now = el.querySelector("#q-dnow");
+  if (now) paint(now, dispatchNow());
+  if (controlsT.repaint()) return;
   const f = settingsFocus();
   paint(el, dispatchInner(), sset.open);
   if (f) el.querySelector(f[0])?.focus();

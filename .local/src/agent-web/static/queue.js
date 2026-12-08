@@ -724,7 +724,7 @@ const flowQ = queryTab("flow", {
   },
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch
   // writes the candidates' snapshot. Outbox lines move in bursts: the panels wait for quiet.
-  kinds: { queue: ["/api/queue", "/api/flow"], candidates: ["/api/queue/candidates"], settings: ["/api/settings"] },
+  kinds: { queue: ["/api/queue", "/api/flow", "/api/dispatch/now"], candidates: ["/api/queue/candidates"], settings: ["/api/settings", "/api/dispatch/now"] },
   ms: FLOW_REFRESH_MS, every: ["/api/flow", "/api/dispatch/now"],
 });
 

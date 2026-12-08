@@ -83,6 +83,7 @@ pub struct DispatchNow {
     pub counts: Option<Counts>,
     pub counts_error: Option<String>,
     pub waiting: Vec<Waiting>,
+    pub waiting_error: Option<String>,
 }
 
 /// The directory `fleet-dispatch` keeps `passes.jsonl` and `activity.log` in.
@@ -160,11 +161,14 @@ pub fn read_pass(dir: &Path) -> Result<Option<LastPass>, String> {
     Ok(last_pass(&passes, &log))
 }
 
-/// A figure as words: whole numbers bare, others to one decimal, null as `?`.
+/// A figure as words: whole numbers bare, others to at most two decimals (so a load just over its
+/// cap never reads as equal to it), null as `?`.
 fn num(v: &Value) -> String {
     match v.as_f64() {
-        Some(f) if (f - f.round()).abs() < 0.05 => format!("{}", f.round() as i64),
-        Some(f) => format!("{f:.1}"),
+        Some(f) => format!("{f:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string(),
         None => "?".into(),
     }
 }
@@ -199,6 +203,15 @@ fn row(
         room,
         binding: false,
         note: note.into(),
+    }
+}
+
+/// The red floor as `fleet-dispatch headroom` words it: the floor plus the tripped watches, and
+/// no floor at all while the floor is 0.
+fn red_cap(h: &Value) -> i64 {
+    match h["red_floor"].as_i64().unwrap_or(0) {
+        0 => 0,
+        floor => floor + h["red_watch"].as_i64().unwrap_or(0),
     }
 }
 
@@ -245,8 +258,7 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             "red",
             "Red floor",
             num(&h["red_live"]),
-            (h["red_floor"].as_i64().unwrap_or(0) + h["red_watch"].as_i64().unwrap_or(0))
-                .to_string(),
+            red_cap(h).to_string(),
             None,
             "under it a red passes the pace, load and fleet-assess",
         ),
@@ -256,10 +268,17 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
 /// The per-pass cap, when the conf sets one (0 is none).
 fn per_pass_limit(h: &Value) -> Option<Limit> {
     let cap = h["per_pass"].as_i64().filter(|n| *n > 0)?;
+    // headroom works out what could start only while nothing holds the pass.
+    let held = h["held"].as_str().is_some_and(|s| !s.is_empty());
+    let now = if held {
+        "-".to_string()
+    } else {
+        num(&h["could_start"])
+    };
     let mut l = row(
         "per_pass",
         "Per pass",
-        num(&h["could_start"]),
+        now,
         cap.to_string(),
         None,
         "starts one pass may take",
@@ -354,12 +373,13 @@ pub fn build(
     pass: Result<Option<LastPass>, String>,
     headroom: Result<&Value, String>,
     queue: Result<&Queue, String>,
-    projects: &[ProjectRow],
+    projects: Result<&[ProjectRow], String>,
 ) -> DispatchNow {
-    let mut out = DispatchNow {
-        waiting: waiting(projects),
-        ..DispatchNow::default()
-    };
+    let mut out = DispatchNow::default();
+    match projects {
+        Ok(rows) => out.waiting = waiting(rows),
+        Err(e) => out.waiting_error = Some(e),
+    }
     match pass {
         Ok(p) => out.last_pass = p,
         Err(e) => out.pass_error = Some(e),
@@ -554,9 +574,46 @@ mod tests {
     }
 
     #[test]
+    fn the_red_cap_is_zero_without_a_floor_and_a_held_pass_has_no_per_pass_figure() {
+        let mut h = headroom(Value::Null, Value::Null);
+        h["red_floor"] = json!(0);
+        h["red_watch"] = json!(2);
+        let red = limits(&h).into_iter().find(|l| l.key == "red").unwrap();
+        assert_eq!(
+            red.cap, "0",
+            "headroom words the cap 0 while the floor is 0"
+        );
+        h["red_floor"] = json!(2);
+        let red = limits(&h).into_iter().find(|l| l.key == "red").unwrap();
+        assert_eq!(red.cap, "4");
+        h["per_pass"] = json!(3);
+        h["held"] = json!("load 19.4 over the 12.6 cap");
+        h["held_kind"] = json!("load");
+        let per = limits(&h)
+            .into_iter()
+            .find(|l| l.key == "per_pass")
+            .unwrap();
+        assert_eq!((per.now.as_str(), per.cap.as_str()), ("-", "3"));
+    }
+
+    #[test]
+    fn a_load_just_over_its_cap_does_not_read_as_equal_to_it() {
+        assert_eq!(num(&json!(12.62)), "12.62");
+        assert_eq!(num(&json!(12.6)), "12.6");
+        assert_eq!(num(&json!(12.0)), "12");
+        assert_eq!(num(&Value::Null), "?");
+    }
+
+    #[test]
     fn each_source_fails_alone() {
         let q = Queue::default();
-        let d = build(Err("no state".into()), Err("stale".into()), Ok(&q), &[]);
+        let d = build(
+            Err("no state".into()),
+            Err("stale".into()),
+            Ok(&q),
+            Err("no rows".into()),
+        );
+        assert_eq!(d.waiting_error.as_deref(), Some("no rows"));
         assert_eq!(d.pass_error.as_deref(), Some("no state"));
         assert_eq!(d.limits_error.as_deref(), Some("stale"));
         assert_eq!(

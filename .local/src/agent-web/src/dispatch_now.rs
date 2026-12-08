@@ -6,14 +6,13 @@
 //! asks for it only while the dispatch link shows (dashboards rule 10).
 
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::routing::get as read;
 use axum::{Json, Router};
 use hub_core::dispatch_now::{self, DispatchNow};
 use serde_json::Value;
 
 use crate::cache::off;
-use crate::{bad, ApiResult, Shared};
+use crate::{ApiResult, Shared};
 
 /// The block's one route.
 pub fn routes() -> Router<Shared> {
@@ -37,21 +36,24 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
         off(|| dispatch_now::read_pass(&dispatch_now::state_dir())),
     );
     let pass = pass.and_then(|r| r).map_err(|e| format!("last pass: {e}"));
-    let cap = cap.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let headroom: Result<&Value, String> = cap
-        .headroom
-        .as_ref()
-        .ok_or_else(|| headroom_error(&cap.errors));
+    // Each source fails on its own: a failed capacity read is the limits' error alone.
+    let cap = cap.map_err(|e| format!("capacity: {e}"));
+    let headroom: Result<&Value, String> = match &cap {
+        Ok(c) => c.headroom.as_ref().ok_or_else(|| headroom_error(&c.errors)),
+        Err(e) => Err(e.clone()),
+    };
     let queue_read = if queue.stats.is_none() && !queue.errors.is_empty() {
         Err(queue.errors.join("; "))
     } else {
         Ok(&queue)
     };
-    // The projects come from the same page the switch table below it draws; a failed read leaves
-    // the list empty and the table says why.
-    let rows = page
-        .as_ref()
-        .map(|p| p.projects.rows.as_slice())
-        .unwrap_or_default();
+    // The projects come from the same page the switch table below it draws.
+    let rows = match &page {
+        Ok(p) => match p.error.as_ref().or(p.projects.error.as_ref()) {
+            Some(e) => Err(e.clone()),
+            None => Ok(p.projects.rows.as_slice()),
+        },
+        Err(e) => Err(format!("projects: {e}")),
+    };
     Ok(Json(dispatch_now::build(pass, headroom, queue_read, rows)))
 }

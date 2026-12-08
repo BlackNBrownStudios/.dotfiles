@@ -331,6 +331,7 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.match(h, /<span class="warn">BLOCKED<\/span> <span class="muted">\d\d:\d\d, 10m ago<\/span>/, "the pass, when, and its hue");
   assert.match(h, /load 5\.1 over the 4\.0 cap/);
   assert.match(h, /Held: load 5\.1 over the 4\.0 cap/);
+  assert.match(h, /<div id="q-dnow">/, "the block has its own box, so it repaints while the switch table holds focus");
   assert.match(h, /4 ready, 2 held by a gate, 1 waiting on an ask/);
   assert.match(h, /<tr class="warn"><td class="n">load<\/td><td class="n">5\.1<\/td><td class="n muted">4\.0<\/td><td class="n muted">-1\.1<\/td><td><span class="warn" title="what held the last pass">binding<\/span><\/td><\/tr>/, "only the binding limit is marked");
   assert.equal((h.match(/>binding</g) || []).length, 1);
@@ -342,6 +343,9 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.match(part, /passes\.jsonl: unreadable/);
   assert.match(part, /queue: no stats/);
   assert.match(part, /<td class="n">load<\/td>/, "the limits still draw");
+  Object.assign(run("dnow").data, { waiting_error: "projects: stats failed" });
+  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /projects: stats failed/, "an unread project list is said, not an empty list");
+  Object.assign(run("dnow").data, { waiting_error: null });
   Object.assign(run("dnow").data, { pass_error: null, last_pass: null, counts: { ready: null, held: null, asks: 0 }, counts_error: null });
   const none = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
   assert.match(none, /No dispatch pass is recorded on this machine\./, "no pass is said, not drawn as zero");
