@@ -182,8 +182,9 @@ pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
 /// The head tag of a project whose `## Inbox` inbox-triage leaves alone (`notes projects --inbox`).
 pub(crate) const INBOXES: [&str; 1] = ["inbox/off"];
 
-/// The head tag of a project dispatch starts no row of (`notes projects --dispatch`).
-pub(crate) const DISPATCHES: [&str; 1] = ["dispatch/off"];
+/// The head tags of a project's dispatch switch (`notes projects --dispatch`): `off` starts none of
+/// its rows, `backfill` starts them only once no other board has a row that qualifies.
+pub(crate) const DISPATCHES: [&str; 2] = ["dispatch/off", "dispatch/backfill"];
 
 /// A project's share of dispatch starts is `#dispatch/share/<percent>` (`notes projects --share`).
 const SHARE_PREFIX: &str = "dispatch/share/";
@@ -618,10 +619,42 @@ pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
     on_off(p, log, name, value, "inbox", &INBOXES)
 }
 
-/// `notes projects --dispatch <name> [--set on|off]`: read, take off or put back on dispatch's list
-/// of projects it starts rows of. `off` tags the head `#dispatch/off`; the rows stay with the human.
+/// `notes projects --dispatch <name> [--set on|backfill|off]`: read or set whether dispatch starts the
+/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `backfill`
+/// `#dispatch/backfill` (dispatch takes them once no other board has a row that qualifies), `on`
+/// drops either tag.
 pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
-    on_off(p, log, name, value, "dispatch", &DISPATCHES)
+    let (page, content) = read_page(p, name)?;
+    let Some(v) = value else {
+        println!("{}", dispatch_word(&content));
+        return Ok(());
+    };
+    let tag = match v {
+        "off" => Some(DISPATCHES[0]),
+        "backfill" => Some(DISPATCHES[1]),
+        "on" => None,
+        _ => bail!("unknown value '{v}' (want: on, backfill, off)"),
+    };
+    let updated = replace_head_tag(&content, &DISPATCHES, tag)?;
+    if updated != content {
+        md::write_atomic(&page, &updated)?;
+        log.info("projects", &format!("{name}: dispatch {v}"));
+    }
+    println!("{} dispatch {v}", page.display());
+    Ok(())
+}
+
+/// `off`, `backfill` or `on`, by the head's dispatch tag; a head carrying both reads `off`, the
+/// stricter.
+fn dispatch_word(content: &str) -> &'static str {
+    let has = |t: &str| head_tag(content, &[t]).is_some();
+    if has(DISPATCHES[0]) {
+        "off"
+    } else if has(DISPATCHES[1]) {
+        "backfill"
+    } else {
+        "on"
+    }
 }
 
 /// A project's front page and its text, for a switch that reads or rewrites one head tag.
@@ -725,14 +758,14 @@ pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32
     let content = fs::read_to_string(front_page(dir)).unwrap_or_default();
     (
         off_word(&content, &INBOXES),
-        off_word(&content, &DISPATCHES),
+        dispatch_word(&content),
         share_word(&content),
     )
 }
 
 /// `notes projects --switches`: every profile's indexed projects with a switch off its default, one
-/// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `share
-/// 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
+/// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `dispatch
+/// backfill`, `share 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
     each_indexed(|name, dir| {
@@ -743,8 +776,8 @@ pub fn switches() -> Result<()> {
         if inbox == "off" {
             println!("{name}\tinbox\toff");
         }
-        if dispatch == "off" {
-            println!("{name}\tdispatch\toff");
+        if dispatch != "on" {
+            println!("{name}\tdispatch\t{dispatch}");
         }
         if let Some(n) = share {
             println!("{name}\tshare\t{n}");

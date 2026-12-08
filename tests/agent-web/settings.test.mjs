@@ -305,13 +305,15 @@ const showControls = (p) => {
 };
 const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 
-test("Flow's dispatch panel draws each project's switches: dispatch is one button that reads its state and posts the other", async () => {
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, backfill, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /<h3 class="sec">Projects <span class="n">2<\/span><\/h3>/);
+  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
-  assert.match(h, /<button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch on: click for off">on<\/button>/);
-  assert.match(h, /data-pp="personal\/held" data-pf="dispatch" data-pv="on" title="dispatch off: click for on"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false">off<\/button><\/div>/);
+  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
+  assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
   assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
@@ -319,10 +321,10 @@ test("Flow's dispatch panel draws each project's switches: dispatch is one butto
   run("settingsOnFlow(); settingsOnFlow(); settingsOnFlow()");
   assert.equal((onFlow.click || []).filter((f) => f === run("settingsOnClick")).length, 1, "one click handler on Flow");
   asked = [];
-  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } } : null) } });
+  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } } : null) } });
   await tick(); await tick();
-  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]]);
-  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } };
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "backfill" })]]);
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } };
   assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"]'], "the switch keeps focus through its repaint, whichever way it now points");
   doc.activeElement = null;
   asked = [];

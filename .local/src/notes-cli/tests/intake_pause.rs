@@ -279,6 +279,35 @@ fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
 }
 
 #[test]
+fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
+    let h = Home::new();
+    let read = || {
+        let o = h.run(&["projects", "--dispatch", "demo"], &[]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let switches = || {
+        let o = h.run(&["projects", "--switches"], &[]);
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "backfill"], &[]));
+    assert_eq!(read(), "backfill");
+    assert!(h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
+    assert_eq!(switches(), "demo\tdispatch\tbackfill\n");
+    // off replaces backfill, never stacks beside it
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
+    assert_eq!(read(), "off");
+    assert!(!h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
+    assert_eq!(switches(), "demo\tdispatch\toff\n");
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "backfill"], &[]));
+    assert!(!h.sheet().contains("#dispatch/off"), "{}", h.sheet());
+    // on drops it
+    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "on"], &[]));
+    assert_eq!(read(), "on");
+    assert_eq!(switches(), "");
+    assert!(!h.sheet().contains("#dispatch"), "{}", h.sheet());
+}
+
+#[test]
 fn a_switch_refuses_a_word_it_does_not_know() {
     let h = Home::new();
     for args in [
