@@ -372,13 +372,15 @@ EOF
   local plan="$SANDBOX/crit-plan.md"
   printf '## Phases\n- [-] 1. first: deferred\n- [ ] 2. second\n' >"$plan"
   local env=(CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567)
-  # The same PR with a pass verdict is still held to both gates.
+  # The same PR with a pass verdict is still held to both gates; its status posts before the split refusal (ar-8229).
   run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict pass --note ok
   assert_failure
   assert_output --partial 'plan: 0 unchecked lines'
   run env "${env[@]}" "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
+  assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
   assert_output --partial 'o/p#43 is open and names crit'
+  assert_equal "$(jq -r '.[0].state' "$NOTES_FIXTURE/review.json")" success
   run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note x --dry-run
   assert_success
   assert_output --partial 'nothing merges, and no plan, split or one-PR-per-repo gate runs'
@@ -391,6 +393,22 @@ EOF
   assert_equal "$(jq -r '.[0] | "\(.state) \(.context)"' "$NOTES_FIXTURE/review.json")" 'failure review'
   run agent-queue show crit --json
   assert_equal "$(jq -r .state <<<"$output")" queued
+}
+
+@test "validate: --verdict pass posts the review status while the item records another open PR, which settle_prior still waits on (ar-8229)" {
+  # NEGATIVE CONTROL: before ar-8229 settle_prior died on the open code PR before review_verdict ran, so the doc
+  # PR got no review status (.dotfiles-private#246 beside open .dotfiles#4799, 2026-12-06).
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  agent-queue set crit pr=o/p#43 >/dev/null
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_failure 2
+  assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
+  assert_output --partial 'queue item crit records o/p#43, which is OPEN: land it first'
+  assert_equal "$(merges)" 0
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.context) \(.description)"' "$NOTES_FIXTURE/review.json")" 'success review validate-crit-01234567: read the diff'
 }
 
 @test "validate: a failure review status on this head refuses the merge" {

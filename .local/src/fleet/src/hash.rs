@@ -28,17 +28,31 @@ pub fn tree_hash(root: &Path, files: &[std::path::PathBuf]) -> std::io::Result<S
     Ok(format!("{h:016x}"))
 }
 
-/// The bash agent-queue's sources under `dir` (`.local/src/agent-queue`): the entry and every
-/// `lib/*.sh`, sorted. A missing entry is an error, never an empty tree.
+/// A bash tool's sources under `dir` (`.local/src/<tool>`, the entry named like the folder): the
+/// entry, then every `*.sh` beside it and in `lib/`, sorted. A missing entry is an error, never an
+/// empty tree.
 pub fn bash_files(dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
-    let entry = dir.join("agent-queue");
+    let name = dir
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("a tool folder has a name"))?;
+    let entry = dir.join(name);
     std::fs::metadata(&entry)?;
     let mut files = vec![entry];
-    let mut libs: Vec<_> = std::fs::read_dir(dir.join("lib"))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "sh"))
-        .collect();
-    libs.sort();
-    files.extend(libs);
+    let mut rest = Vec::new();
+    for d in [dir.to_path_buf(), dir.join("lib")] {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            if d == dir {
+                return Err(std::io::Error::other("unreadable tool folder"));
+            }
+            continue;
+        };
+        rest.extend(
+            entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "sh")),
+        );
+    }
+    rest.sort();
+    files.extend(rest);
     Ok(files)
 }

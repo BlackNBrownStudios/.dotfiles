@@ -15,10 +15,10 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Overview | `vitals`, `money`, `sites` |
 | Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `reports`, `proposals` |
-| Log | `actions`, `worklog`, `intake_trace`, `outcomes`, `audit` |
+| Log | `actions`, `worklog`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline`, `dispatch_now` |
 | Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `fleet` |
-| Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
+| Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_lists`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
 | Releases | `releases`, `release_page`, `release_graph`, `release_lists`, `app_status`, `lanes`, `artifact_store` |
 | Alerts | `alerts`, `alertmanager`, `reds`, `fix_owner` |
 | Infra: machines and pools | `infra`, `machines`, `machine_page`, `host_now`, `host_history`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
