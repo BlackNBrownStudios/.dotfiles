@@ -114,9 +114,17 @@ const PAGE_WAIT: Duration = Duration::from_millis(1500);
 /// URL cannot grow the map without bound.
 const PAGES_MAX: usize = 64; // mechanism: a memory bound above the project count
 
+/// What one read of a page keeps: the JSON the page route answers, and the `Page` the project's
+/// lists (`project_lists`) narrow, so a keystroke in a list's search box never re-runs the page's reads.
+#[derive(Clone, Debug)]
+struct Kept {
+    json: Value,
+    page: Arc<page::Page>,
+}
+
 /// A page read: its JSON, or why it failed, which is kept too so a failure is answered at once and
 /// read again behind the next open.
-type Read = Result<Value, String>;
+type Read = Result<Kept, String>;
 type Pages = ReadCache<Read, PAGE_SECS>;
 
 /// One kept page per project: a reopen inside `PAGE_SECS` is answered from memory, and an older one
@@ -157,17 +165,32 @@ async fn answered(
     pages: Arc<Pages>,
     wait: Duration,
     read: impl Future<Output = Read> + Send + 'static,
-) -> Read {
+) -> Result<Value, String> {
     let name = pages.name();
     let kept = async move {
         let read = async move { Ok::<_, Infallible>(read.await) };
         pages.get_if((), read, |r| r.is_ok()).await
     };
     match within(wait, kept, move |_| cache::ready(name)).await {
-        Some(Ok(Ok(r))) => (*r).clone(),
+        Some(Ok(Ok(r))) => (*r).clone().map(|k| k.json),
         Some(Ok(Err(never))) => match never {},
         Some(Err(panicked)) => Err(panicked),
         None => Ok(json!({ "reading": "still reading the page; it draws when the read lands" })),
+    }
+}
+
+/// One project's `Page` for its lists: the kept read, waited on whole when it is cold (a list has no
+/// "still reading" body of its own; the table's wait line covers it).
+pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
+    let n = name.to_string();
+    let read = async move { Ok::<_, Infallible>(read_page(n).await) };
+    let got = match kept_page(name).get_if((), read, |r| r.is_ok()).await {
+        Ok(got) => got,
+        Err(never) => match never {},
+    };
+    match &*got {
+        Ok(k) => Ok(k.page.clone()),
+        Err(e) => Err(bad(StatusCode::BAD_GATEWAY, e.clone())),
     }
 }
 
@@ -196,9 +219,12 @@ async fn read_page(name: String) -> Read {
     })
     .await
     .map_err(|e| e.to_string())??;
-    let mut out = page::to_json(&p);
-    out["read_at"] = json!(read_at);
-    Ok(out)
+    let mut json = page::to_json(&p);
+    json["read_at"] = json!(read_at);
+    Ok(Kept {
+        json,
+        page: Arc::new(p),
+    })
 }
 
 #[cfg(test)]
@@ -234,6 +260,13 @@ mod tests {
         Arc::new(ReadCache::new(TEST_PAGES))
     }
 
+    fn kept(json: Value) -> Read {
+        Ok(Kept {
+            json,
+            page: Arc::default(),
+        })
+    }
+
     /// A read that never lands: a cold epics or coverage read, or the page's CLIs under load.
     fn never() -> impl Future<Output = Read> + Send + 'static {
         std::future::pending()
@@ -256,7 +289,8 @@ mod tests {
         );
         assert!(got.unwrap()["reading"].is_string());
         // The read goes on behind the answer; the next open gets it, and never reads again.
-        tx.send(Ok(json!({ "project": "agent-runtime" }))).unwrap();
+        tx.send(kept(json!({ "project": "agent-runtime" })))
+            .unwrap();
         let got = answered(pages, PAGE_WAIT, never()).await.unwrap();
         assert_eq!(got["project"], "agent-runtime");
     }
@@ -264,7 +298,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_kept_page_is_answered_at_once_while_its_refresh_hangs_behind() {
         let pages = pages();
-        let first = answered(pages.clone(), PAGE_WAIT, async { Ok(json!({ "n": 1 })) }).await;
+        let first = answered(pages.clone(), PAGE_WAIT, async { kept(json!({ "n": 1 })) }).await;
         assert_eq!(first.unwrap()["n"], 1);
         tokio::time::advance(Duration::from_secs(PAGE_SECS + 1)).await;
         pages.clear();
@@ -289,7 +323,7 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let again = async move {
             let _ = tx.send(());
-            Ok(json!({ "n": 2 }))
+            kept(json!({ "n": 2 }))
         };
         assert!(answered(pages, PAGE_WAIT, again).await.is_err());
         rx.await.expect("a read started behind the kept failure");
