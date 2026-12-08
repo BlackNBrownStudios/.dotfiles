@@ -244,7 +244,7 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 # revisit when `fleet-shepherd stats` shows takeovers_24h and takeovers_failed_24h for a week. The tries
 # are the human's (ar-3741: two failed takeovers, then a page).
 : "${FLEET_SHEPHERD_TAKEOVER_MIN:=60}" "${FLEET_SHEPHERD_TAKEOVER_TRIES:=2}"
-TAKEOVERS="$LEDGER/.takeover" # close\t<branch>\t<epoch>\t<sid>: each window closed for takeover; page\t<sid>\t<fact>: each failed takeover, paged once
+TAKEOVERS="$LEDGER/.takeover" # close\t<branch, or a canary's item slug>\t<epoch>\t<sid>: each window closed for takeover; page\t<sid>\t<fact>: each failed takeover, paged once
 BUDGETS="$LEDGER/.budget"     # <item>\t<budgets reached>\t<extended|parked|pending|left>: each checkpoint, once
 PRPARKS="$LEDGER/.pr-park"    # <session id>\t<pr ref>\t<pending|left>: the last outcome of each PR-wait park that did not take, logged on a change; a park that takes clears it
 SHARED_ITEMS="$LEDGER/.shared"  # <fact>\t<item slug | row:<board row>>: what owns each shared red episode

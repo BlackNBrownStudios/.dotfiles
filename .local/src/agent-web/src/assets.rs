@@ -35,7 +35,7 @@ const WOFF2: &str = "font/woff2";
 
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, components.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
-/// ui.js is the shared helpers, md.js the markdown renderer,
+/// ui.js is the shared helpers, query.js the one read layer, md.js the markdown renderer,
 /// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card Home
 /// draws, home.js the Home tab; each other script is one board tab.
 const FILES: &[(&str, &str, &[u8])] = &[
@@ -59,6 +59,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
+    ("query.js", JS, include_bytes!("../static/query.js")),
     ("actbar.js", JS, include_bytes!("../static/actbar.js")),
     ("md.js", JS, include_bytes!("../static/md.js")),
     ("charts.js", JS, include_bytes!("../static/charts.js")),
@@ -102,6 +103,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
+    ("tasks.js", JS, include_bytes!("../static/tasks.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",
@@ -188,13 +190,15 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A site of one tab (the Overview) hides that tab too, rather than list the same name twice.
+/// A site's root tab (its id is the site's: kblab, agents, ops) is hidden too: the switcher's link
+/// opens it, rather than list the same name twice.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let (mut site, mut group) = ("", "");
     for t in &hub_core::layout::TABS {
-        let shown = only.is_none_or(|o| o == t.site && site_heading(o).is_some());
+        // A site's root (its id is the site's) is the switcher's link, so its button stays hidden.
+        let shown = only.is_none_or(|o| o == t.site && t.id != t.site);
         let head = match only {
             None if t.site != site => site_heading(t.site),
             Some(_) if shown && (t.site != site || t.group != group) => {
@@ -541,6 +545,29 @@ mod tests {
     }
 
     #[test]
+    fn the_runner_page_headers_are_hub_cores_columns() {
+        // Rule 8: each list on a runner's page draws the columns hub_core sorts and filters, in
+        // its order; the runs leave out what every row of one runner shares (its name, source, host).
+        use hub_core::fleet::{Call, Cell, Outcome, Score};
+        use hub_core::table::Row;
+        let keys = |name: &str| col_keys(FLEET_JS, &format!("const {name} = {{"));
+        assert_eq!(keys("ACT_COLS"), Outcome::COLUMNS);
+        assert_eq!(keys("CALL_COLS"), Call::COLUMNS);
+        assert_eq!(keys("EVAL_COLS"), Score::COLUMNS);
+        assert_eq!(keys("CELL_COLS"), Cell::COLUMNS);
+        let runs = keys("RUNS_COLS");
+        let job: Vec<&str> = hub_core::jobs::Job::COLUMNS
+            .iter()
+            .copied()
+            .filter(|c| runs.contains(c))
+            .collect();
+        assert_eq!(
+            runs, job,
+            "every run column is the Job table's, in its order"
+        );
+    }
+
+    #[test]
     fn the_project_headers_are_hub_cores_columns() {
         // Rule 8, as above; `"7d"` is a quoted key, so quotes come off each key here.
         use hub_core::table::Row;
@@ -720,7 +747,8 @@ mod tests {
     fn a_site_page_lists_its_tabs_under_their_category_headings() {
         // docs/dashboards.md Sidebar: on a site's host the switcher names the site, then its tabs
         // follow under their `Tab.group` headings in layout order, with no heading repeating the
-        // site's name and no heading for another site's hidden tabs.
+        // site's name, no button for its root (the switcher opens it) and no heading for another
+        // site's hidden tabs.
         let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
         let page = index_for(&list, "agents", None);
         let nav = &page[page
@@ -733,7 +761,11 @@ mod tests {
         assert!(!nav.contains(">Today</div>") && !nav.contains(">Health</div>"));
         let mut at = 0;
         let mut group = "";
-        for t in hub_core::layout::site_tabs("agents") {
+        assert!(
+            nav.contains("<button id=\"tab-agents\" hidden>"),
+            "the root's button repeats the switcher's link"
+        );
+        for t in hub_core::layout::site_tabs("agents").filter(|t| t.id != "agents") {
             if t.group != group {
                 group = t.group;
                 let head = format!(
@@ -852,10 +884,6 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let prefixes = |t: &[(&str, &str)]| {
-            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
-            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
-        };
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
         [
@@ -867,6 +895,25 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            (
+                "infra.js",
+                "PROV_PRE",
+                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
+        ]
+        .into_iter()
+        .chain(view_keys())
+        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
+        .collect()
+    }
+
+    /// The pages' table-name -> view-key prefix maps, each written once beside its route.
+    fn view_keys() -> [(&'static str, &'static str, String); 4] {
+        let prefixes = |t: &[(&str, &str)]| {
+            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
+            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
+        };
+        [
             ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
             (
                 "infra.js",
@@ -879,14 +926,11 @@ mod tests {
                 prefixes(&crate::infra::POOL_TABLES),
             ),
             (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+                "fleet.js",
+                "RUNNER_TABLES",
+                prefixes(&crate::fleet::RUNNER_TABLES),
             ),
         ]
-        .into_iter()
-        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
-        .collect()
     }
 
     /// `text` with the declaration of `name` swapped for `new`: from its `const` line to the first

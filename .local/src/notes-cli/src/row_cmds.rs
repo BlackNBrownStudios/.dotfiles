@@ -230,6 +230,7 @@ pub(super) fn ptask_add(
         origin,
         why,
         key,
+        owner,
         text,
     } = add
     else {
@@ -239,7 +240,7 @@ pub(super) fn ptask_add(
         prof,
         log,
         name,
-        &reasons::add_text(&text, why.as_deref())?,
+        &crate::agent_sheet::with_owner(&reasons::add_text(&text, why.as_deref())?, owner)?,
         &detail,
         to.as_deref(),
         want.as_deref(),

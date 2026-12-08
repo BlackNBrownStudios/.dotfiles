@@ -23,8 +23,13 @@ const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 const doc = { getElementById: (id) => (id === "costs" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [];
 let body = {};
+// A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
@@ -34,7 +39,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "costs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js", "ci.js", "costs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const cost = run("cost");
 const tick = () => new Promise((r) => setImmediate(r));
@@ -197,6 +202,7 @@ test("a Consumers header, search or tile is its own view, apart from the main ta
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=harness%3Acodex&sort=cost&csort=priority&cdir=asc");
   fire("input", { type: "input", target: { ...target({ tsearch: "", tbl: "c" }), value: "priority:low" } });
+  typed();
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=harness%3Acodex&sort=cost&cq=priority%3Alow&csort=priority&cdir=asc");
   fire("click", { type: "click", target: target({ ts: "mismatch", tbl: "c" }) });
@@ -251,6 +257,7 @@ test("a click becomes the view keys in the URL and the request", async () => {
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=harness%3Acodex&sort=cost&dir=asc&by=runner&w=24h");
   fire("input", { type: "input", target: { ...target({ tsearch: "" }), value: "-model:opus" } });
+  typed();
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=-model%3Aopus&sort=cost&dir=asc&by=runner&w=24h");
 });

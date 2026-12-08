@@ -680,12 +680,13 @@ bucket_facts() {
   esac
 }
 
-# canary_open <item> -> the slug of a weekly claude-lane canary item still running for this session (own:, or moved:
-# while it runs under another name, as a worker's does), else nothing. Only that lane's slug ends in its ISO week
-# (fleet-triage canary_slug); another lane's adds -<harness>[-<model>] and runs sandboxed, scored and closed by
-# fleet-dispatch's tail, so its session has no such step. A canary's dirty tree is its run's diff: the score lays its
-# oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's open-the-PR nudge, which the
-# canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED 9h (ar-5878).
+# canary_open <item> -> the slug of a canary item still running for this session (own:, or moved: while it runs
+# under another name, as a worker's does), else nothing. Every lane outside a sandbox runs the same four-step
+# brief here (canary-queue.sh canary_brief), the claude lane with a model too: hp-victus agent-1 on
+# canary-telemetry-r-1975-2026w50-haiku-ma read "2 dirty files, no PR" for 7h (ar-5878). A canary's dirty tree is its run's
+# diff: the score lays its oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's
+# open-the-PR nudge, which the canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED
+# 9h (ar-5878).
 canary_open() {
   local s
   case "$1" in
@@ -693,7 +694,9 @@ canary_open() {
     moved:*"(running in "*) s="${1#moved:}" ;;
     *) return 0 ;;
   esac
-  [[ ",${s%% *}," =~ ,(canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}), ]] && echo "${BASH_REMATCH[1]}"
+  [ -n "${CANARY_SLUG_RE:-}" ] || return 0   # an empty pattern matches every slug
+  local -a slugs; IFS=, read -ra slugs <<<"${s%% *}"
+  for s in "${slugs[@]}"; do [[ "$s" =~ $CANARY_SLUG_RE ]] && { echo "$s"; break; }; done
   return 0
 }
 

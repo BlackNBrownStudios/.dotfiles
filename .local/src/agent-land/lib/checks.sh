@@ -792,11 +792,10 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! head_checks_red; then
-    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move
-    # that changes no file the head changes and can affect no test the head's run picks, unless the
-    # head's checks are red (the move may carry the fix); each push is a full run at the back of the
-    # runner pool (ar-6492). The cheap file test goes first, the picker next, the gh read last.
+  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
+    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
+    # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
+    # The cheap file test goes first, the picker next, the gh read last.
     why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&

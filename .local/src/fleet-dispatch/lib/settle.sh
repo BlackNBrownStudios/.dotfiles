@@ -301,6 +301,35 @@ stall_flush() {
   done
 }
 
+# host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
+# worker, 1 when the worker answers and none does, any other rc when it cannot tell: 255 ssh, 124 past the
+# worker panel read's bound (_FH_PANEL_SECS), 3 a worker with no /proc (macOS), where live-sessions.sh would read
+# every Claude as gone. live-sessions.sh goes as text, as fleet_host_panel sends its library, so the worker runs
+# this machine's reader.
+host_claude_live() {
+  local -a ids
+  read -ra ids <<<"$2"
+  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3'$'\n'"$(<"$HERE/../lib/live-sessions.sh")"$'\nlive_session_alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
+}
+
+# host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item
+# that runs on a fleet worker: the worker itself is lost (host_lost, memoised per pass, so the caller asks it again
+# to re-queue the item to a node that answers), or only its Claude is gone. A worker that answers keeps a
+# tmux item (its tmux session is the witness, read before this), but a Claude item that records session ids and
+# no tmux session (a hand session in a hub window or a main checkout) is judged by the worker's own Claude
+# processes, two misses in a row (reap_confirm; a read that cannot tell clears the first). This machine's
+# agent-panel and processes cannot see it: read there, razer-laptop holding the lease settled four live
+# workstation sessions and started a second session on one (2026-12-07, ar-4935 P3).
+host_item_gone() {
+  ! host_lost "$2" || return 0
+  [ -z "$3" ] && [ -n "$4" ] && panel_lists "$6" || return 1
+  host_claude_live "$2" "$4"
+  case $? in
+    1) past_reap_grace "$5" && reap_confirm "$1" "Claude is not running on $2" ;;
+    *) reap_seen "$1"; return 1 ;;
+  esac
+}
+
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last
   if [ -z "${REAP_HOST[$h]+set}" ]; then
@@ -1341,8 +1370,8 @@ reap_once() {
     # (reap_confirm), and until then the item is left as it is: its Claude is not read as live either.
     # A fleet worker that does not answer says nothing on one reap, so its item stays as it is; one
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
-    # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this
-    # agent-panel's sight: its pane ends with its claude (wt's _prepare), so its tmux session is the witness.
+    # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this agent-panel's
+    # sight: its tmux session is the witness (its pane ends with its claude), else that worker's Claude (host_item_gone).
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
@@ -1358,7 +1387,7 @@ reap_once() {
     # for its batch review) keeps its replay, as a waiting one does for its ask: settle_item would close it.
     elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_lost "$host" || continue; gone=1 lost=$host
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; ! host_lost "$host" || lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     else reap_seen "$slug"

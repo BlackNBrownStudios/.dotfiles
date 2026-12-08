@@ -185,7 +185,8 @@ exits_eligible() {
 
 # sheet_row <profile> <project> <row id> <row body> [detail line]... -- move the agent row to the human lane, its id
 # kept (so a row gated #after/ on it still is), with each detail line (the capability that says why it is the
-# human's) and its #worker/ tags off, so no worker takes it there. rc 1 when notes would not move it.
+# human's) and its #worker/ tags off, so no worker takes it there. The move files no copy and retags an #owner/ tag
+# to human (notes lift_lane), so the row's owner and sheet agree (ar-7683). rc 1 when notes would not move it.
 sheet_row() {
   local prof=$1 p=$2 id=$3 body=$4 g
   local -a dargs=()
@@ -406,7 +407,7 @@ route_rows() {
 # (a live row has no why, so a link's says what it links).
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
+    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and (.owner // "agent") == "agent" and .state == "open"))
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated

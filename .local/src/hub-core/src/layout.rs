@@ -77,18 +77,18 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-pub const TABS: [Tab; 15] = [
+pub const TABS: [Tab; 18] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
-    // (`cards::overview`), each opening its tab on its own site's host; the vitals, fleet-bench's
-    // KPIs against their targets, are one line under the Agents heading. Then the Directory,
-    // every system the site list names by its section (`sites::List::directory`).
+    // (`cards::overview`), each opening its tab on its own site's host, each section under a
+    // heading that opens its site's root. Then the Directory, every system the site list names
+    // in one table, its section a facet (`sites::List::directory`).
     Tab {
         id: "kblab",
         site: "kblab",
         group: "",
         title: "Overview",
         question: "Is everything OK?",
-        sections: &["work", "agents", "vitals", "ops", "directory"],
+        sections: &["work", "agents", "ops", "directory"],
         inner: &[],
     },
     // The work site's page: every action that waits on the human. Is everything OK is the Overview.
@@ -188,6 +188,30 @@ pub const TABS: [Tab; 15] = [
                 sections: &["stages", "requirements"],
             },
         ],
+    },
+    // Every task at every stage as one list (`hub_core::tasks::all`, agent-web `/api/tasks`): the
+    // board's rows, the queue's items and the inbox's lines, each a filter of this table away
+    // from the tab that shows it (ar-8178, epic ar-7961).
+    Tab {
+        id: "tasks",
+        site: "work",
+        group: "Plan",
+        title: "Tasks",
+        question: "Which tasks are there, and where is each?",
+        sections: &["table"],
+        inner: &[],
+    },
+    // The agents site's root, titled as its site, so the site switcher's link is its one entry
+    // in the sidebar (as the Overview's is): the agents' headline cards (`cards::site`), red
+    // first, and the vitals, fleet-bench's KPIs against their targets.
+    Tab {
+        id: "agents",
+        site: "agents",
+        group: "",
+        title: "Agents",
+        question: "Are the agents keeping pace?",
+        sections: &["vitals"],
+        inner: &[],
     },
     Tab {
         id: "flow",
@@ -409,6 +433,16 @@ pub const TABS: [Tab; 15] = [
             },
         ],
     },
+    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
+    Tab {
+        id: "ops",
+        site: "ops",
+        group: "",
+        title: "Ops",
+        question: "Is everything up?",
+        sections: &[],
+        inner: &[],
+    },
     Tab {
         id: "alerts",
         site: "ops",
@@ -564,7 +598,9 @@ pub const FOLD_ROWS: usize = 50;
 /// - Judges' two verdict tables share Log's tab: at 20 each the fixture drew 2,707 px
 ///   (2026-11-18), so 18.
 /// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
-/// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
+/// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200; an
+///   opened run's jobs page as Jobs, so a matrix run is one page and its Steps fold, drawn from
+///   the same rows, lists every job.
 /// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
@@ -699,9 +735,10 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("flow", "running", "flow", "state"),
     ("flow", "pr", "flow", "state"),
     ("flow", "next", "flow", "state"),
-    // Home's Vitals went to the Overview, the one is-everything-OK page (2026-12-02, P1 of
-    // i-want-to-fully-distributed-anchor.md).
-    ("home", "vitals", "kblab", "vitals"),
+    // The vitals are the agents site's root's, beside the agents' cards (2026-12-07, P3 of
+    // now-that-we-hav-groovy-horizon.md); they were Home's, then the Overview's.
+    ("home", "vitals", "agents", "vitals"),
+    ("kblab", "vitals", "agents", "vitals"),
     // Settings' Apps inner tab (its `set-apps` section) is Releases' Flags, beside the apps whose
     // flags they are (the same plan).
     ("settings", "apps", "releases", "flags"),
@@ -765,7 +802,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-apps", "#releases/flags"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
-    ("#home/vitals", "#kblab/vitals"),
+    ("#home/vitals", "#agents/vitals"),
+    ("#kblab/vitals", "#agents/vitals"),
     ("#daily/outbox-intake", "#flow/inbox"),
 ];
 
@@ -1004,11 +1042,14 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists.
-pub const OFF_BAR: [&str; 1] = ["daily"];
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, the
+/// Agents and Ops roots, whose cards and vitals the TUI's Overview already draws on one screen
+/// (`hub --tab agents` opens one), and Tasks, whose list the TUI shows as Projects' Board, so no
+/// digit moves.
+pub const OFF_BAR: [&str; 4] = ["daily", "agents", "ops", "tasks"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
-/// has none (Tab and Shift-Tab still reach it).
+/// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.
 pub fn bar_digit(id: &str) -> Option<usize> {
     TABS.iter()
         .filter(|t| !OFF_BAR.contains(&t.id))

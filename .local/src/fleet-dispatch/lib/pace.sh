@@ -161,10 +161,11 @@ share_set() {
     | .full = any(.projects[]; .full)' <<<"$1")
 }
 
-# share_count <item json> -- count a start this pass made into SHARE_STATE, once it has been read.
+# share_count <item json> [<delta>] -- count a start this pass made into SHARE_STATE, once it has been read; start_items
+# counts it at the pick and gives it back (-1) for a launch that did not start.
 share_count() {
   [ -n "${SHARE_STATE:-}" ] || return 0
-  share_set "$(jq -c --slurpfile it <(printf '%s\n' "$1") '($it[0].project // "") as $p | .total += 1 | if .projects[$p] then .projects[$p].n += 1 else . end' <<<"$SHARE_STATE")"
+  share_set "$(jq -c --slurpfile it <(printf '%s\n' "$1") --argjson d "${2:-1}" '($it[0].project // "") as $p | .total += $d | if .projects[$p] then .projects[$p].n += $d else . end' <<<"$SHARE_STATE")"   # bounded: a count
 }
 
 # share_floor -> the floor a pass starts on whose items the project share never holds, its door: `sprint`
@@ -242,14 +243,15 @@ outside_mark() {
   return 0
 }
 
-# floor_open -- the live run sessions, plus what this pass started, are under DISPATCH_RUN_FLOOR: the
+# floor_open -- the live run sessions, plus what this pass started or its round picked (START_PENDING), are under DISPATCH_RUN_FLOOR: the
 # weekly pace does not hold this start. Load, fleet-assess, the reserve and holds still do.
 # FLOOR_LIVE is the count cmd_run read before its first start, so a start the session list has not
 # caught up with still counts once.
 floor_open() {
   [ "${DISPATCH_RUN_FLOOR:-0}" -gt 0 ] 2>/dev/null || return 1
   local live=${FLOOR_LIVE:-$(live_runs | grep -c . || true)}
-  [ $(( live + ${STARTED:-0} )) -lt "$DISPATCH_RUN_FLOOR" ]
+  local pend=${START_PENDING:-0}   # mechanism: no pick pending (start_round_pick) is none
+  [ $(( live + ${STARTED:-0} + pend )) -lt "$DISPATCH_RUN_FLOOR" ]
 }
 
 # live_tagged <tag> -> the sessions of the items tagged <tag> the runner started that are live, one a
@@ -316,7 +318,8 @@ red_floor_open() {
 red_floor_slots() {
   [ "${DISPATCH_RED_FLOOR:-0}" -gt 0 ] 2>/dev/null || { echo 0; return 0; }
   local live=${RED_LIVE:-$(live_reds | grep -c . || true)} watch=${RED_WATCH:-$(watch_reds)} n
-  n=$(( DISPATCH_RED_FLOOR + watch - live - ${RED_STARTED:-0} ))
+  local pend=${RED_PENDING:-0}   # mechanism: no pick pending (start_round_pick) is none
+  n=$(( DISPATCH_RED_FLOOR + watch - live - ${RED_STARTED:-0} - pend ))
   [ "$n" -gt 0 ] || n=0
   echo "$n"
 }
@@ -330,7 +333,8 @@ plan_load_floor_open() {
   [ "${PLAN_PASS:-0}" = 1 ] || return 1
   [ "${DISPATCH_PLAN_LOAD_FLOOR:-0}" -gt 0 ] 2>/dev/null || return 1
   local live=${PLAN_LIVE:-$(live_plans | grep -c . || true)}
-  [ $(( live + ${PLAN_STARTED:-0} )) -lt "$DISPATCH_PLAN_LOAD_FLOOR" ]
+  local pend=${PLAN_PENDING:-0}   # mechanism: no pick pending (start_round_pick) is none
+  [ $(( live + ${PLAN_STARTED:-0} + pend )) -lt "$DISPATCH_PLAN_LOAD_FLOOR" ]
 }
 
 # short_item <item json> -- the item is in a class under its classes.json min_live (agent-queue marks it `short`).
@@ -655,7 +659,8 @@ live_chains() { live_where '(.share_door // "") == "chain floor"'; }
 chain_floor_slots() {
   [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null || { echo 0; return 0; }
   local live=${CHAIN_LIVE:-$(live_chains | grep -c . || true)} n
-  n=$(( DISPATCH_CHAIN_FLOOR - live - ${CHAIN_STARTED:-0} ))
+  local pend=${CHAIN_PENDING:-0}   # mechanism: no pick pending (start_round_pick) is none
+  n=$(( DISPATCH_CHAIN_FLOOR - live - ${CHAIN_STARTED:-0} - pend ))
   [ "$n" -gt 0 ] || n=0
   [ "$PER_PASS" -gt 0 ] && [ "$n" -gt "$PER_PASS" ] && n=$PER_PASS
   echo "$n"
@@ -734,7 +739,8 @@ short_floor_start() {
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
 # pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
 # restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
-# count instead, and it stops where the real pass would. An unreadable window refuses, like every gate.
+# count instead, and it stops where the real pass would; so do the picks of a start_items round not yet launched
+# (START_PENDING). An unreadable window refuses, like every gate.
 # When the cores busy now are the lower reading (pace_load), a start counts only until that reading
 # shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
@@ -751,7 +757,8 @@ pending_load() {
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
-  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + unparsed ))" '
+  local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
+  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend + unparsed ))" '
     NF { age = now - $1 - 59; if (age < 0) age = 0
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }

@@ -530,12 +530,28 @@ fetch_source() {
     printf '%s\n' "$out"
 }
 
-# source_live -> {"<source>": running queue items whose harness maps to it (harnesses.json source)}
+# source_live -> {"<source>": running queue items whose harness maps to it (harnesses.json source), plus the
+# pending starts (CLAUDE_ACCT_PENDING) on that harness}
 source_live() {
-    local agents
+    local agents pend
     agents=$(agent-queue list --json --state running 2>/dev/null | jq -s '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
-    jq -c --slurpfile a <(printf '%s\n' "${agents:-[]}") '[$a[0][] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
+    pend=$(cut -f1 <<< "${CLAUDE_ACCT_PENDING:-}" | jq -Rsc 'split("\n") | map(select(. != ""))')
+    # bounded: the harness names of the running and pending queue items, a few dozen short words
+    jq -c --slurpfile a <(printf '%s\n' "${agents:-[]}") --argjson p "${pend:-[]}" '[($a[0] + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
         "$HARNESSES" 2>/dev/null || echo '{}'
+}
+
+# pending_lives -> one live_of line ("@<config dir>", tab, weight 1, an Opus's) per claude start fleet-dispatch
+# picked and has not launched yet. CLAUDE_ACCT_PENDING carries them, "<harness> TAB <config dir>" a line (the
+# main account's dir empty). Room then counts each as live and working, so the next pick of a round of parallel
+# starts reads every account and source with the round's earlier picks on it, as a serial start read the one
+# before it running.
+pending_lives() {
+    local h d
+    while IFS=$'\t' read -r h d; do
+        [[ "$h" == claude ]] && printf '@%s\t1\n' "$d"
+    done <<< "${CLAUDE_ACCT_PENDING:-}"
+    return 0
 }
 
 # scores -> "rank US score US name US dir US note" per account that can be scored. Lower rank is
@@ -653,7 +669,7 @@ usage_json() {
     read -r slack reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$RESERVE_PCT")
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
     if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
-    lives=$(live_of)
+    lives=$(live_of; pending_lives)
     while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
         case "$kind" in
             claude) json=$(fetch "$name"); rc=$?; rate=$(session_rate "${1:-}") ;;
