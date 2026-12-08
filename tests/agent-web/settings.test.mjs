@@ -310,13 +310,15 @@ test("Recent changes at the foot is every key's history, read when asked, newest
   answer = () => done;
 });
 
-test("every setting is drawn through setRow: no other file writes a setting's input or a fold per key (ratchet)", () => {
-  const files = ["settings.js", "flow-intake.js", "settings-live.js", "setrow.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
+test("every setting is drawn through setRow: no other file writes a setting's input, a project's switch, a settings row or a fold per key (ratchet)", () => {
+  const files = ["settings.js", "flow-intake.js", "flow-dispatch.js", "settings-live.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
   for (const [f, src] of files) {
-    if (f === "setrow.js") continue;
     assert.doesNotMatch(src, /<(?:input|select|button)\b[^>]*data-sk=|cfold\("set:/, `${f} draws a setting's input or fold itself: draw the row with setRow`);
+    assert.doesNotMatch(src, /data-pp="\$\{esc\(/, `${f} draws a project's switch itself: use setrow.js setProj with setToggle, setSeg or setPick`);
   }
-  for (const gone of ["settingsItem", "settingsLocked", "settingsEditor", "settingsSchedule", "settingsHistory"]) {
+  // Switches and Watches are settings rows only; settings.js's one hand row is Recent changes, a log, not a setting.
+  assert.doesNotMatch(files.find(([f]) => f === "settings-live.js")[1], /<tr(?: [^>]*)?><td/, "settings-live.js builds a row by hand: draw it with setRowOf");
+  for (const gone of ["settingsItem", "settingsLocked", "settingsEditor", "settingsSchedule", "settingsHistory", "settingsSwitch", "settingsToggle", "settingsSeg", "settingsPrio", "settingsMode", "settingsLease"]) {
     assert.equal(run(`typeof ${gone}`), "undefined", `${gone} is gone`);
   }
 });
@@ -432,7 +434,7 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
   assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
-  assert.match(h, /<td class="n">personal\/demo<\/td>/);
+  assert.match(h, /<tr class="setrow" data-key="p:personal\/demo"><td><div class="c1" title="demo">demo<\/div><div class="c1 muted" title="personal">personal<\/div><\/td><td class="muted">prod<\/td>/, "a project is a setting row: its name over its profile");
   assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
   assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
   assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
@@ -550,8 +552,8 @@ test("Switches' Stages is one line to Flow, where each stage's switch and hold a
   assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
   // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
   assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
-  assert.doesNotMatch(h, /<td class="n">promote<\/td>/);
-  assert.match(h, /<td class="n">unity<\/td>/);
+  assert.doesNotMatch(h, /data-key="hold:promote"/);
+  assert.match(h, /<tr class="setrow" data-key="hold:unity"><td><div class="c1" title="unity">unity<\/div><\/td><td class="muted">resource<\/td>/, "a hold is a setting row");
   assert.doesNotMatch(showLive(live()), /Held now/, "no stage held says none");
 });
 
@@ -771,8 +773,8 @@ test("Flow's intake panel draws the daily cap, the admission window, and each pr
   assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.AQ_HELD_DAYS"|data-key="intake\.daily_cap"/, "Settings draws no intake group");
   assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">/);
   assert.match(h, /<tr class="setrow" data-key="intake\.daily_cap">.*?<b>10<\/b> <span class="cchip state">Default<\/span>/s);
-  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.match(h, /<tr class="setrow" data-key="p:personal\/demo">.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
+  assert.match(h, /<tr class="setrow" data-key="p:personal\/calm">.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
 });
 
@@ -825,14 +827,14 @@ test("Promote runs the action table's promote once confirmed and shows what it p
 
 test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
   showLive(live());
-  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew data-pending="live:renew">Renew lease</);
+  assert.match(box.innerHTML, /<tr class="setrow" data-key="lease"><td><div class="c1" title="Fleet lease">Fleet lease<\/div><\/td><td><button class="btn sm" data-renew data-pending="live:renew">Renew lease<\/button><\/td><td><\/td><\/tr>/);
   prompts = []; yes = true;
   answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
   click({ renew: "" });
   await tick(); await tick(); await tick();
   assert.equal(prompts.length, 1);
   assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
-  assert.match(box.innerHTML, /held by this machine<br>until 05:10/);
+  assert.match(box.innerHTML, /data-key="lease">.*?<div class="c1" title="held by this machine">held by this machine<\/div><div class="c1 muted" title="until 05:10">until 05:10<\/div>/, "what fleet-lease said is the row's in force cell");
   answer = () => done;
 });
 

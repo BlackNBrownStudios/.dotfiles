@@ -58,32 +58,6 @@ function settingsTally(d) {
     `<div class="muted fold">Precedence: a window in force, then the standing override, then the default in the registry. An override can last a span or a window; a standing one lasts until it is ended. <code>settings</code> on the command line is the same store.</div></div>`;
 }
 
-// A project's share: a percent pick; a change posts at once.
-function settingsSwitch(r, field, words) {
-  const key = `${r.profile}/${r.name}`, v = r[field];
-  const pick = `<select data-pp="${esc(key)}" data-pf="${field}"${projPend(key, field)}>${words.map(([w, l]) => `<option value="${w}"${String(v) === w ? " selected" : ""}>${l}</option>`).join("")}</select>`;
-  return `<td>${pick}</td>`;
-}
-// A two-state switch (ui.md rule 7): one button that reads the state in force, warn when it is not
-// the default `[on, off]`, and a click posts the other.
-function settingsToggle(r, field, [on, off]) {
-  const key = `${r.profile}/${r.name}`, v = String(r[field]), to = v === on ? off : on;
-  return `<td><button class="btn sm" data-pp="${esc(key)}" data-pf="${field}" data-pv="${to}" title="${field} ${esc(v)}: click for ${to}"${projPend(key, field)}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button></td>`;
-}
-// A pick of three that posts on its click (ui.md rule 7): a segmented group, the state in force
-// pressed and marked when it is not the default, the first of `words`.
-function settingsSeg(r, field, words) {
-  const key = `${r.profile}/${r.name}`, v = String(r[field]);
-  const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} data-pp="${esc(key)}" data-pf="${field}" data-pv="${esc(w)}" aria-pressed="${w === v}"${projPend(key, field, w)}>` +
-    (w === v && w !== words[0] ? `<span class="warn">${esc(w)}</span>` : esc(w)) + `</button>`).join("");
-  return `<td><div class="seg" role="group" aria-label="${field}">${b}</div></td>`;
-}
-// A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
-function settingsPrio(r, hours) {
-  const key = `${r.profile}/${r.name}`, on = r.prio === "focus";
-  const opts = [["normal", "normal"], [on ? "keep" : "focus", on ? `focus until ${r.focus_until || "?"}` : "focus"], ...hours.map((h) => [`focus:${h}`, `focus ${h}h`])];
-  return `<td><select data-pp="${esc(key)}" data-pf="prio"${projPend(key, "prio")}>${opts.map(([w, l]) => `<option value="${w}"${(w === "normal" && !on) || w === "keep" ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>`;
-}
 const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.

@@ -6,7 +6,7 @@
 // admission window (the registry rows of /api/settings, edited as on Settings), and each board's
 // intake and inbox switch. Today's cap counts are the intake link's own lines above (flow.rs
 // `cap_lines`). Each board's own switch is the only intake switch; none is fleet-wide.
-// The cap and window are setrow.js rows; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
+// The cap and window are setrow.js rows, and so is each board with its two switches; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. Both reads happen only while the panel is picked (dashboards rule 10).
 
 // An event that moves a line waits until the record goes quiet, then the hours are read once.
@@ -46,9 +46,9 @@ const gatesT = tblTab({
 // inbox off leaves its inbox lines waiting for inbox-triage.
 function gatesBody(t) {
   if (!t.rows.length) return tblEmpty(t.table, "No board is set up.", "panel muted");
-  const rows = t.rows.map((r) => `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
-    settingsToggle(r, "intake", ["open", "paused"]) + settingsToggle(r, "inbox", ["on", "off"]) + "</tr>");
-  return tblPanel(tblHead(t.table, GATES_COLS), rows);
+  const rows = t.rows.map((r) => setProjRow(r, [setToggle(String(r.intake), ["open", "paused"], setProj(r, "intake"), "intake"),
+    setToggle(String(r.inbox), ["on", "off"], setProj(r, "inbox"), "inbox")]));
+  return tblPanel(tblHead(t.table, GATES_COLS), rows, "setrows");
 }
 
 function intakeProjects() {
