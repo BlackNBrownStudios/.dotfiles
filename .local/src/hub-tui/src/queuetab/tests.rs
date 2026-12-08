@@ -983,14 +983,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     section,
                     only: if *k == "waiting" { "waiting" } else { "" },
                 }),
-                stop: None,
-                question: None,
-                facts: vec![],
-                problems_n: 0,
-                problems: vec![],
-                moves: vec![],
-                said: vec![],
-                strip: vec![],
+                ..hub_core::flow::Node::default()
             })
             .collect(),
         ..hub_core::flow::Rail::default()

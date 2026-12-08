@@ -9,10 +9,10 @@ use crate::pipeline::{Pipeline, Step};
 pub(super) const IN_FLIGHT: [&str; 4] = ["queued", "running", "review", "waiting"];
 
 /// How many reasons a strip names.
-const REASONS: usize = 2;
+const REASONS: usize = 2; // mechanism: a display limit, what fits under a state
 
 /// A reason past this many characters is cut, so a column stays narrow.
-const REASON_CHARS: usize = 44;
+const REASON_CHARS: usize = 44; // mechanism: a display limit, the column's width
 
 /// Each in-flight step the snapshot measured, with the minutes of work it held in 24h.
 pub(super) fn held_work(p: &Pipeline) -> Vec<(&'static str, &Step, f64)> {

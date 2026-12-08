@@ -209,7 +209,7 @@ pub struct Move {
 }
 
 /// One main state.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Node {
     /// The registry's state id.
     pub key: String,
