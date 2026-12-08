@@ -417,7 +417,7 @@ fn projects(p: &Projects) -> Vec<Row> {
         },
     )];
     out.extend(flying.iter().take(CARDS).map(|c| {
-        let hue = crate::projects::state_level(c.state).map_or(Level::Ok, Level::from);
+        let hue = crate::projects::state_level(&c.state).map_or(Level::Ok, Level::from);
         row(hue, "projects", project(c))
     }));
     out
