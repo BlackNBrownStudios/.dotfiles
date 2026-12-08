@@ -2,7 +2,7 @@
 # tests/shard.sh: the CI fast tier's split across runners. The invariant is that every file of a
 # tier runs in exactly one shard, whatever the weights table says; balance is the second concern.
 # The table itself comes from JUnit (--junit); with none, each file weighs its @test count.
-# shard-seconds: 366 (measured in PR run 47930902910, when main's table did not list it; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 295 (main run 47749452614's JUnit measured 258 s over 21 tests, scaled to 24; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 
@@ -10,6 +10,8 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   SUBJECT="$BATS_TEST_DIRNAME/../shard.sh"
+  # tests.yml exports SHARD_HOSTED_SPEED and SHARD_POOL_SECONDS to every step, this run's too: each case sets its own.
+  unset SHARD_HOSTED_SPEED SHARD_POOL_SECONDS SHARD_POOL_SHARDS SHARD_POOL_MAX SHARD_FORK
   export SHARD_DIR="$BATS_TEST_TMPDIR/t"
   export SHARD_WEIGHTS="$SHARD_DIR/w.tsv"
   mkdir -p "$SHARD_DIR/unit" "$SHARD_DIR/integ"
@@ -215,6 +217,76 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   [[ $stderr == *"a full pick is 5 shards and N is 9, so hosted fits 0; this pick has 4, 4 of them on the pool"* ]] || fail "stderr: $stderr"
 }
 
+@test "--matrix with SHARD_POOL_SECONDS adds pool shards past a tier's max until each carries the budget, within SHARD_POOL_MAX and three times the max" {
+  export SHARD_SECONDS=100 SHARD_POOL_MAX=2 SHARD_HOSTED_SPEED=2
+  for f in a b c; do fixture "unit/$f.bats" "t$f"; done
+  fixture integ/x.bats tx
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list" json i all
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  # Unit is 3 shards for 400 s (its max), integ 1; hosted fits 3 of a full pick's 5, so unit's
+  # last shard is the pool's: 2 hosted at speed 2 and 1 pool carry 80 s a unit.
+  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted pool hosted"
+  # At 100 s that fits, so nothing changes.
+  SHARD_POOL_SECONDS=100 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(runners "$output")" "hosted hosted pool hosted"
+  # At 50 s unit wants 400/50 - 2*2 = 4 pool shards, but N=2 leaves it one more seat: 4 in all,
+  # past its max of 3, and the run's pool shards stay at N (ar-6373).
+  SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  json=$output
+  assert_equal "$(runners "$json")" "hosted hosted pool pool hosted"
+  assert_equal "$(pools "$json")" "2 2 2 2 0"
+  assert_equal "$(whole "$json" | tr '\n' ' ')" "integ 1 unit 4 "
+  [[ $stderr == *"unit: 2 pool shards, where 4 would keep each at most 50s of 400s predicted, 2 hosted at 2x; a full pick's pool seats or three times the max hold it there"* ]] || fail "stderr: $stderr"
+  [[ $stderr == *"this pick has 5, 2 of them on the pool"* ]] || fail "stderr: $stderr"
+  # Every file is in exactly one of those 4 shards.
+  all=$(for i in 1 2 3 4; do SHARD_POOL_SHARDS=2 "$SUBJECT" unit "$i/4" "$list" 2>/dev/null; done | sort)
+  assert_equal "$all" "$(printf 'unit/%s.bats\n' a b c)"
+  # With N=6 the pick's 4 shards all go to the pool and a full pick's 5 leave room for one more:
+  # at 100 s unit wants 400/100 = 4, and gets it.
+  SHARD_POOL_MAX=6 SHARD_POOL_SECONDS=100 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "pool pool pool pool pool"
+  [[ $stderr == *"unit: 4 pool shards to keep each at most 100s of 400s predicted, 0 hosted at 2x"* ]] || fail "stderr: $stderr"
+  # At 50 s it wants 8, but no run holds more pool shards than a full pick (5), so 4 it stays.
+  SHARD_POOL_MAX=6 SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "pool pool pool pool pool"
+  # A full pick holds every pool seat already: it gets no more, and says what it held back.
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=1
+  assert_equal "$(runners "$output")" "hosted pool pool hosted"
+  [[ $stderr == *"unit: 2 pool shards, where 38 would keep each at most 10s of 400s predicted, 1 hosted at 2x"* ]] || fail "stderr: $stderr"
+  # With no N (every shard pool) at 10 s it would take 40; three times the max (9) is the ceiling.
+  SHARD_POOL_MAX= SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(whole "$output" | tr '\n' ' ')" "integ 1 unit 9 "
+  assert_equal "$(jq -r 'map(select(.tier == "unit")) | .[0].pool_shards' <<<"$output")" 9
+  # A fork runs all hosted, and a tier with no pool shard keeps its count.
+  SHARD_FORK=1 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  SHARD_POOL_MAX=0 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  for bad in 0 ten -5; do
+    SHARD_POOL_SECONDS=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+    assert_failure 2
+  done
+}
+
+@test "a pool shard over SHARD_POOL_SECONDS names its heaviest file; a hosted one or one under it says nothing more" {
+  for f in a b c d e; do fixture "unit/$f.bats" "t$f"; done
+  printf '300\tunit/a.bats\n100\tunit/b.bats\n100\tunit/c.bats\n100\tunit/d.bats\n100\tunit/e.bats\n' > "$SHARD_WEIGHTS"
+  export SHARD_POOL_SHARDS=1 SHARD_HOSTED_SPEED=2
+  SHARD_POOL_SECONDS=150 run --separate-stderr "$SUBJECT" unit 2/2
+  assert_success
+  assert_equal "$stderr" "shard.sh: unit 2/2: 2 files, predicted 200s of 700s, a pool shard
+shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats, weighs 100s"
+  SHARD_POOL_SECONDS=200 run --separate-stderr "$SUBJECT" unit 2/2
+  assert_equal "$stderr" "shard.sh: unit 2/2: 2 files, predicted 200s of 700s, a pool shard"
+  SHARD_POOL_SECONDS=150 run --separate-stderr "$SUBJECT" unit 1/2
+  assert_equal "$stderr" "shard.sh: unit 1/2: 3 files, predicted 500s of 700s, a hosted shard"
+}
+
 @test "--matrix puts exactly min(SHARD_POOL_MAX, shards) on the pool for a full pick at tests.yml's FAST_SHARDS, with its SHARD_* numbers in the env" {
   # N (the repo variable CI_POOL_SHARDS) is the ceiling on a run's pool pods: 80 pool shards a run
   # on the 88-pod arc-repo-room quota fired CiSmallJobQueuedTooLong pool=personal (ar-6373). The
@@ -302,7 +374,8 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   grep -q 'include: ${{ fromJSON(needs.weights.outputs.matrix) }}' "$wf" || fail "fast does not read the weights job's matrix"
   grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "weights does not size the matrix"
   grep -qxF '          SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}' "$wf" || fail "the split does not read the matrix's pool count"
-  grep -qE '^          SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the split has no hosted speed"
+  grep -qE '^  SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the split and the matrix have no hosted speed"
+  grep -qE '^  SHARD_POOL_SECONDS: [1-9][0-9]*$' "$wf" || fail "the matrix has no pool budget"
   ! grep -qE '^ *- *\{ *tier: *[a-z]+, *shard:' "$wf" || fail "a hand-listed shard is back in the matrix"
 }
 
@@ -563,4 +636,74 @@ XML
   run --separate-stderr "$SUBJECT" --junit editors "$BATS_TEST_TMPDIR/j"
   assert_failure 2
   [[ $stderr == *"two files named h.bats"* ]] || fail "stderr: $stderr"
+}
+
+@test "--unfinished reports each file no suite names as cut, sharing the run's slot time left by @test count" {
+  local j="$BATS_TEST_TMPDIR/j"
+  mkdir -p "$j/files"
+  printf '<testsuite name="/work/tests/unit/a.bats" tests="1" failures="0" errors="0" skipped="0" time="30.0" timestamp="t" hostname="r">\n' > "$j/files/report.xml"
+  fixture unit/a.bats ta
+  fixture unit/b.bats tb1 tb2 tb3
+  fixture unit/c.bats tc
+  cd "$SHARD_DIR"
+  # 50 s on 2 jobs is 100 s of slots; a.bats finished in 30, so b and c share 70 by 3 tests to 1,
+  # and b's 52.5 is capped at the 50 s wall, which it cannot have run past.
+  run --separate-stderr "$SUBJECT" --unfinished 50 2 "$j" unit/a.bats unit/b.bats unit/c.bats
+  assert_success
+  assert_line --index 0 --partial '<?xml'
+  run grep '^<testsuite ' <<<"$output"
+  assert_line --index 0 '<testsuite name="unit/b.bats" tests="1" failures="1" errors="0" skipped="0" time="50.0" cut="true">'
+  assert_line --index 1 '<testsuite name="unit/c.bats" tests="1" failures="1" errors="0" skipped="0" time="17.5" cut="true">'
+  [ "${#lines[@]}" -eq 2 ]
+  # --junit reads it back as cut, beside the finished suite
+  mkdir "$j/cut"
+  "$SUBJECT" --unfinished 50 2 "$j" unit/a.bats unit/b.bats unit/c.bats > "$j/cut/report.xml"
+  run --separate-stderr "$SUBJECT" --junit unit "$j"
+  assert_success
+  assert_line --index 1 $'30.0\tunit/a.bats'
+  assert_line --index 2 $'50.0\tunit/b.bats\tcut'
+  assert_line --index 3 $'17.5\tunit/c.bats\tcut'
+  [ "${#lines[@]}" -eq 4 ]
+  # Past the first <jobs> unfinished files, a file was still queued at the stop: 0 s, a floor that raises nothing.
+  run --separate-stderr "$SUBJECT" --unfinished 50 1 "$j/files" unit/a.bats unit/b.bats unit/c.bats
+  run grep '^<testsuite ' <<<"$output"
+  assert_line --index 0 --partial 'name="unit/b.bats" tests="1" failures="1" errors="0" skipped="0" time="20.0" cut="true"'
+  assert_line --index 1 --partial 'name="unit/c.bats" tests="1" failures="1" errors="0" skipped="0" time="0.0" cut="true"'
+  # One file running alone while the other slot idled: its share of the slots is capped at the wall.
+  run --separate-stderr "$SUBJECT" --unfinished 50 4 "$j/files" unit/a.bats unit/c.bats
+  run grep '^<testsuite ' <<<"$output"
+  assert_line --index 0 --partial 'name="unit/c.bats" tests="1" failures="1" errors="0" skipped="0" time="50.0" cut="true"'
+  [ "${#lines[@]}" -eq 1 ]
+  run --separate-stderr "$SUBJECT" --unfinished 50 0 "$j" unit/a.bats
+  assert_failure 2
+  run --separate-stderr "$SUBJECT" --unfinished 50 2 "$j"
+  assert_failure 2
+}
+
+@test "--merge takes a cut line's seconds only to raise a file's, and a timed line still replaces them" {
+  printf '# old\n100.0\tunit/a.bats\n10.0\tunit/b.bats\n' > "$BATS_TEST_TMPDIR/old.tsv"
+  printf '# run\n40.0\tunit/a.bats\tcut\n60.0\tunit/b.bats\tcut\n5.0\tunit/n.bats\tcut\n0.0\tunit/q.bats\tcut\n' > "$BATS_TEST_TMPDIR/run.tsv"
+  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/old.tsv" "$BATS_TEST_TMPDIR/run.tsv"
+  assert_success
+  assert_line --index 1 $'100.0\tunit/a.bats'
+  assert_line --index 2 $'60.0\tunit/b.bats'
+  assert_line --index 3 $'5.0\tunit/n.bats'
+  # A 0 s cut line, a file still queued at the stop, stays out: listed at 0 it would weigh nothing.
+  refute_output --partial 'unit/q.bats'
+  [ "${#lines[@]}" -eq 4 ]
+  # Negative control: a timed line, the run that finished the file, replaces even a higher floor.
+  printf '# next\n70.0\tunit/a.bats\n' > "$BATS_TEST_TMPDIR/next.tsv"
+  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/old.tsv" "$BATS_TEST_TMPDIR/run.tsv" "$BATS_TEST_TMPDIR/next.tsv"
+  assert_line --index 1 $'70.0\tunit/a.bats'
+}
+
+@test "the fast step's SHARD_GUARD is the fast job's timeout-minutes in seconds, so the deadline stops bats inside the guard" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
+env = next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]
+print(int(env["SHARD_GUARD"]) == 60 * int(job["timeout-minutes"]), 0 < int(env["SHARD_STOP_MARGIN"]) < int(env["SHARD_GUARD"]))
+PY
+  assert_success
+  assert_output "True True"
 }
