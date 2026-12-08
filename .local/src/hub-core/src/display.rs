@@ -247,11 +247,17 @@ pub mod read {
         Written { text: String, full: Option<String> },
     }
 
+    impl Raw {
+        fn words(self) -> String {
+            match self {
+                Raw::Plain(s) => s,
+                Raw::Written { text, full } => full.unwrap_or(text),
+            }
+        }
+    }
+
     fn raw<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-        Ok(match Raw::deserialize(d)? {
-            Raw::Plain(s) => s,
-            Raw::Written { text, full } => full.unwrap_or(text),
-        })
+        Ok(Raw::deserialize(d)?.words())
     }
 
     fn with<'de, D: Deserializer<'de>>(d: D, f: fn(&str) -> Shown) -> Result<Shown, D::Error> {
@@ -271,12 +277,25 @@ pub mod read {
         Ok(Shown::name(raw(d)?.lines().next().unwrap_or("")))
     }
 
+    pub fn sub<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::sub)
+    }
+
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Shown::next)
     }
 
     pub fn note<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Shown::note)
+    }
+
+    pub fn chip<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::chip)
+    }
+
+    /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
+    pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| Shown::note(&r.words())))
     }
 }
 
@@ -348,9 +367,11 @@ impl When {
 }
 
 /// A fact: a short label and its value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Fact {
+    #[serde(deserialize_with = "read::chip")]
     pub label: Shown,
+    #[serde(deserialize_with = "read::note")]
     pub value: Shown,
 }
 
