@@ -545,6 +545,9 @@ EOF
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  # The older head's item is cancelled as a duplicate of the new one, so reap drops its row, never re-promotes it (ar-8161).
+  run agent-queue show validate-crit-aaaaaaaa --json
+  assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
 @test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {

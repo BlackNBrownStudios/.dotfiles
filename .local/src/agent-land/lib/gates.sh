@@ -186,7 +186,7 @@ validate_gate() {
       printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass\n' "$pr" "$why" "$vslug" >&2
       exit "$VALIDATE_WAIT"
     fi
-    aq_retry cancel "$vslug" --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
+    aq_retry cancel "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug=$(validate_item_slug "$item" "$head")

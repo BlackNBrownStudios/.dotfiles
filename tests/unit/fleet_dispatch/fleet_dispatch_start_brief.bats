@@ -79,27 +79,30 @@ load 'common'
 }
 
 # ar-7884: ar-3360 and ar-3430 were cancelled by their sessions as a duplicate and as done, and reap
-# un-started their rows, back to Next up.
-@test "a board item a session cancelled as a duplicate drops its row with the cancel_why; a plain cancel hands it back" {
+# un-started their rows, back to Next up. ar-8161: so were moot, stale and owned-by cancels, and agent-land's
+# cancel of a validate item whose PR head moved; each row was promoted and run again.
+# The negative control, a plain cancel at a terminal handing the row back, is "a board item that ends failed or cancelled" above.
+@test "a board item a session cancelled as moot drops its row and is not started again; a plain cancel from a session is refused" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # NEGATIVE CONTROL: a cancel with no --as is a run's end, so the row goes back to be judged again.
-  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel gm-1 --why "duplicate of gm-0"
-  run cmd_reap
-  assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
-  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "plain cancel did not un-start the row"
-  # The same cancel said as a duplicate drops it with the why, and records no failure.
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
-  sed -i '/^cancel_why: /a cancel_as: duplicate' "$f"
-  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.agent"
+  # A session's plain cancel would read as a run's end and hand the row back, so agent-queue refuses it.
+  CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue cancel gm-1 --why "moot: the crash went with the loader rewrite"
+  assert_failure; assert_output --partial "a plain cancel hands that row back to run again"
+  CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue move gm-1 done --status cancelled --why "moot"
+  assert_failure; assert_output --partial "return gm-1"
+  [ "$(agent-queue show gm-1 --json | jq -r .state)" = queued ]
+  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel gm-1 --as moot --why "moot: the crash went with the loader rewrite"
   : > "$NOTES_FIXTURE/calls.log"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run cmd_reap
   assert_success
-  assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: duplicate of gm-0)'
-  grep -qF -- 'dropped: duplicate of gm-0' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: moot: the crash went with the loader rewrite)'
+  grep -qF -- 'dropped: moot: the crash went with the loader rewrite' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
-  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a duplicate was recorded failed"
+  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a moot cancel was recorded failed"
+  # Not promotable: the next fill starts nothing for it.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  [ -z "$(compgen -G "$AGENT_QUEUE_DIR/queued/*-gm-*.md")" ] || fail "the dropped row was promoted again: $(ls "$AGENT_QUEUE_DIR"/queued)"
   run cmd_reap
   refute_output --partial 'dropped'
 }
