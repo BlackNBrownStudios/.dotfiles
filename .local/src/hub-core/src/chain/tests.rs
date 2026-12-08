@@ -102,6 +102,7 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
         reason: Shown::note("verify"),
         can_release: true,
         level: "ok",
+        ..HoldRow::default()
     };
     let held = Stages::of(
         Ok(agent_core::stages::fixture()),
@@ -347,6 +348,7 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
         reason: Shown::note("verify"),
         can_release: true,
         level: "ok",
+        ..HoldRow::default()
     };
     let st = Stages::of(
         Ok(agent_core::stages::fixture()),
