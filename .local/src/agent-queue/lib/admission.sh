@@ -46,14 +46,20 @@ running_from() {
   else echo human; fi
 }
 
-# pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all.
+# pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all: one of the
+# signals below holds, and its row of admission.json is active (src/queue/admission.rs pull_ok).
 # gate: aq-pull-ok
 pull_ok() {
-  { [ -n "$1" ] && admission_exempt aq-pull-running; } || { [ -n "${AQ_ITEM_PLAN:-}" ] && admission_exempt aq-pull-plan; } ||
-    { caller_is dispatch && admission_exempt aq-pull-dispatch; } ||
-    { caller_land && admission_exempt aq-pull-land; } || { caller_start && admission_exempt aq-pull-start; } ||
-    { caller_hand "$2" "$3" && admission_exempt aq-pull-human; } ||
-    { [ -n "${under_way:-}" ] && admission_exempt aq-pull-land-step; }
+  local sig=''
+  [ -n "$1" ] && sig+=,running
+  [ -n "${AQ_ITEM_PLAN:-}" ] && sig+=,plan
+  caller_is dispatch && sig+=,dispatch
+  caller_land && sig+=,land
+  caller_start && sig+=,start
+  caller_hand "$2" "$3" && sig+=,human
+  [ -n "${under_way:-}" ] && sig+=,land-step
+  test -n "$sig" || return 1   # no signal holds: nothing to look up
+  aq_store pull-ok --signals "${sig#,}" || store_rc $?
 }
 
 # land_step <title> <first line> <pr> -> true when this add is a step of work under way: a queue item's session
@@ -61,7 +67,7 @@ pull_ok() {
 # from `notes row parse`) starts with the word land, and every PR it names, <pr> (--pr) and each owner/repo#N
 # or forge URL on the line, reads OPEN. A bare `#7` names
 # no repo to read, so a line with one is no step, nor is one that names no PR. cmd_add reads it once into under_way, which pull_ok
-# and story_owed pass: with intake held, 20 such steps went to the board and notes refused each
+# and story_owed pass: with intake closed, 20 such steps went to the board and notes refused each
 # (2026-12-05, ar-7743). A session's new idea names no open PR to land, so it still goes to the board. An
 # unread PR state (gh down) is not OPEN, so the add fails closed to the board.
 land_step() {
@@ -80,11 +86,7 @@ board_only_say() {
 
 # admission_exemptions -> the rows of admission.json, one per line: id, whether it is on, layer, what it skips, who and
 # the trigger. The table is the only list of what skips a check (QUEUE.md "Admission"); this prints it.
-admission_exemptions() {
-  local f; f="$(admission_file)"
-  [ -r "$f" ] || die "no admission table at $f (AGENT_ADMISSION_FILE, else the overlay's .config/agentctl/admission.json)"
-  jq -r '.exemptions[] | [.id, (if .active then "on" else "off" end), .layer, .skips, .who, .trigger] | join("\t")' "$f"
-}
+admission_exemptions() { aq_store admission-rows || store_rc $?; }
 
 # admission [--json|--exemptions] -> the queued items that can start now (no hold: one held on its after: or tags
 # counts once that clears), the adds sent to the board (the board-only rule, and those that wait on a board gate)

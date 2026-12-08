@@ -21,7 +21,8 @@
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
-#                                    (a trainee pool dry that long is printed, and trips nothing)
+#                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
+#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
@@ -30,9 +31,9 @@
 #                                    unowned rows first, and board_unowned_rows=N; rc 1 above that KPI bar, rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
-#                                    one line per held stage of flow.json (promote, dispatch, land, intake)
+#                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
-#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left
+#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats and starved run on the holder (holder_hop)
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
@@ -265,12 +266,12 @@ LEVEL=$(machine_level)
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
 UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_rows, over, routed, unowned, nomove}: the KPI's per-pass record (row_state_write), which starved reads (unowned_streak)
+: "${DISPATCH_ROOM_KEEP:=60000}"   # the lines room.jsonl keeps (room_record), 28 days of kick rounds and passes at up to 2000 a day # mechanism: a bound on an append-only log, not an operator choice
 : "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
-AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the promoted row (its board_row_owner)
-LOG="$DIR/log.md"
+AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the row it would link (board_row_owner, story_owner)
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
 CODEX_SESSIONS="${DISPATCH_CODEX_SESSIONS:-$HOME/.codex/sessions}"             # Codex's rollouts, where item_end reads why a run ended
@@ -290,7 +291,9 @@ HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which 
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_rows, starve_unjudged, starve_low}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
+PLANS_LEFT_SAID="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/plans-left-said"   # the local day reconcile_plans last said which plans it left for another day, so it says so once a day
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
@@ -765,7 +768,8 @@ FLOOR_SHUT=10
 # board command fails and git-sync-notes.service fails CHDIR: razer-laptop, 2026-11-19, ar-3784), its CPU temperature from
 # its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
-# on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|->", or "unreachable",
+# on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|-> <probed epoch>", or "unreachable",
+# the last the worker's clock when it answered (the hosts snapshot's `probed`, which the bar ages a worker's reason by, ar-7915),
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_FREE[<name>] is its fleet_max_live less the run units its live sessions hold,
 # and start_items takes each start there off it; HOST_RUNS is the runs that count, the given ones,
 # each gateway run on a worker (live_runs --gateway) and each hand start (live_hand; one here names no worker). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
@@ -807,7 +811,9 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. An ask this posed, cancelled again, is left dead,
-# and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass.
+# and starved lists it (stuck_rows). A post that fails leaves the gate for the next pass. A re-post that post
+# routes as an action (a human-sheet row plus a hold, no ask) gates the row #hold/human-<id> instead, and
+# REPOSED names that gate, so it is routed once. An ask filed under _unscoped is posed in the row's project.
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 

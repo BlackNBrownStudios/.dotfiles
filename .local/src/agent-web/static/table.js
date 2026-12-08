@@ -255,7 +255,8 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   el     the id of the element it draws into (id), and `on` the one its listener sits on (el);
 //          scroller: the scrolling parent whose scrollTop a whole draw keeps
 //   pre    the view keys' prefix (tblParams), for a tab's second table; its block carries data-tbl
-//   api    the path read through query.js with the view keys, plus what params(p, t) adds; with no
+//   api    the path read through query.js with the view keys, plus what params(p, t) adds (a function
+//          gives it at read time, and that table is not a key tblReads subscribes to); with no
 //          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
@@ -291,15 +292,19 @@ function tblTab(o) {
   // The path the URL's view reads (o.api), null with none, and an answer taken from query.js
   // (queryPeek's shape): a failed re-read keeps the last rows and says why above them. `q` is the
   // view the rows were read under.
-  t.path = () => { if (!o.api) return null; const q = qs(); return o.api + (q ? "?" + q : ""); };
+  // `api` may be a function (a table whose path names what is open): it gives the path at read time,
+  // and the table is no key tblReads subscribes to.
+  const base = () => (typeof o.api === "function" ? o.api() : o.api);
+  t.path = () => { const a = base(); if (!a) return null; const q = qs(); return a + (q ? "?" + q : ""); };
   t.take = (p) => {
     if (!p) return;
-    if (p.data !== undefined) { t.data = p.data; t.q = p.path.slice(o.api.length + 1); }
+    // The view comes from the answer's own path: `base()` may name another page by now.
+    if (p.data !== undefined) { t.data = p.data; t.from = p.path; t.q = p.path.slice(p.path.indexOf("?") + 1 || p.path.length); }
     t.err = p.err;
     if (p.data !== undefined && !p.err && o.got) o.got(t);
   };
   t.tab = o.tab;
-  t.api = o.api;
+  t.api = typeof o.api === "function" ? null : o.api;
   t.shown = shown;
   t.after = () => { if (o.after) o.after(t); };
   // Read again whatever its age (a view change, a write), then draw what it holds when it was read
@@ -554,3 +559,50 @@ if (typeof MutationObserver !== "undefined") {
 
 // A table's count for its section head: the total, or "shown of total" while a query narrows it.
 const tblCount = (t) => (t.shown === t.total ? t.total : `${t.shown} of ${t.total}`);
+
+// Row drag (ar-8246): a row drawn with tblDragRow(id) can be dragged between the other rows of its
+// table. tblDrag(root, onDrop) calls onDrop(id, at) for a drop, `at` being { after: <id of the row
+// it now sits under> } or { first: true } when it went to the top; a drop that leaves the row
+// where it is calls nothing. What the drop writes is the tab's, never this file's.
+const tblDragRow = (id) => ` draggable="true" data-drag="${esc(id)}"`;
+
+// Where a row dropped on `over`, above it when `before`, goes among `ids` (the table's row ids in
+// order): the row it follows, or first; null when that is the place it already has.
+function tblDropAt(ids, drag, over, before) {
+  if (drag === over || !ids.includes(drag) || !ids.includes(over)) return null;
+  const rest = ids.filter((x) => x !== drag), at = rest.indexOf(over) + (before ? 0 : 1);
+  if (at === ids.indexOf(drag)) return null;
+  return at === 0 ? { first: true } : { after: rest[at - 1] };
+}
+
+function tblDrag(root, onDrop) {
+  let drag = "";
+  const rowOf = (e) => e.target.closest?.("tr[data-drag]");
+  const above = (e, tr) => { const r = tr.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+  const clear = () => root.querySelectorAll("tr.drop-above, tr.drop-below").forEach((r) => r.classList.remove("drop-above", "drop-below"));
+  root.addEventListener("dragstart", (e) => {
+    const tr = rowOf(e);
+    if (!tr || e.target !== tr) return; // a link or a selection dragged inside the row is not the row
+    drag = tr.dataset.drag;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", drag);
+  });
+  root.addEventListener("dragover", (e) => {
+    const tr = rowOf(e);
+    if (!drag || !tr) return;
+    e.preventDefault();
+    clear();
+    if (tr.dataset.drag !== drag) tr.classList.add(above(e, tr) ? "drop-above" : "drop-below");
+  });
+  root.addEventListener("drop", (e) => {
+    const tr = rowOf(e);
+    if (!drag || !tr) return;
+    e.preventDefault();
+    const id = drag, ids = [...tr.closest("table").querySelectorAll("tr[data-drag]")].map((r) => r.dataset.drag);
+    const at = tblDropAt(ids, id, tr.dataset.drag, above(e, tr));
+    clear();
+    drag = "";
+    if (at) onDrop(id, at);
+  });
+  root.addEventListener("dragend", () => { clear(); drag = ""; });
+}

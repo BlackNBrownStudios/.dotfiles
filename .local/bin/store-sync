@@ -3,7 +3,7 @@
 #
 #   store-sync [--store agent|notes] [--now] [--bg]  commit, merge the remote, push origin, then backup
 #   store-sync join [--keep-dirty]                   make this agent-store clone a peer (once per machine)
-#   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition)
+#   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
@@ -84,7 +84,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/feed-pulled.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -148,11 +148,11 @@ track_backup() {
   read -r first paged 2>/dev/null < "$BACKUP_FAILS"
   if [ "$1" = 0 ]; then
     [ -z "$paged" ] || notify normal "The $STORE_NAME store's backup took HEAD again on $HOST_TAG."
-    rm -f "$BACKUP_FAILS"
+    rm -f "$BACKUP_FAILS" "$SYNC_DIR/backup-tried"
     return 0
   fi
   now=$(date +%s)
-  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; return 0 ;; esac
+  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; touch "$SYNC_DIR/backup-tried"; return 0 ;; esac
   [ -z "$paged" ] && [ $((now - first)) -ge "$BACKUP_ALERT_AFTER_S" ] || return 0
   notify high "The $STORE_NAME store's backup has not taken a write on $HOST_TAG for $(( (now - first) / 60 )) minutes, so the off-site copy is going stale. See $LOG"
   echo "$first paged" > "$BACKUP_FAILS"
@@ -195,14 +195,14 @@ apply_merge_drivers() {
   fi
   # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover makes
   # two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
-  # any host writes, so the holder's copy serves (ar-7590, ar-7663). A Sentinel quarantine (ar-7628): the holder's pass ends
+  # any host writes, so the holder's copy serves (ar-7590, ar-7663). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
   # it by emptying it, as an edit against a delete still conflicts. prs/sync.json (ar-5591): the holder's pass rewrites every
   # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
   # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease'
-    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease'
+    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease'
     'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
@@ -1394,7 +1394,7 @@ cmd_sync() {
       if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$round" -lt "$TRIES" ]; then
         again=1; continue
       fi
-      sync_one "$r"; rc=$?
+      sync_paced "$r"; rc=$?
       case "$rc" in
         1) down[$r]=1 why[$r]="$FETCH_ERR" ;;
         2) conflict="merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}"

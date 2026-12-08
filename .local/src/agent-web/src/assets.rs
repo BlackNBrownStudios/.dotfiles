@@ -85,6 +85,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../static/settings-live.js"),
     ),
+    ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     (
         "flow-intake.js",
@@ -190,14 +191,14 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A site's root tab (its id is the site's: kblab, agents, ops) is hidden too: the switcher's link
-/// opens it, rather than list the same name twice.
+/// A tab whose id is the site's (kblab, agents, ops) is hidden too, to avoid repeating the site
+/// name. The switcher opens the site's first tab; Ops' cards stay reachable at `#ops`.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let (mut site, mut group) = ("", "");
     for t in &hub_core::layout::TABS {
-        // A site's root (its id is the site's) is the switcher's link, so its button stays hidden.
+        // Keep the site name from appearing twice in its navigation.
         let shown = only.is_none_or(|o| o == t.site && t.id != t.site);
         let head = match only {
             None if t.site != site => site_heading(t.site),
@@ -434,10 +435,17 @@ mod tests {
             col_keys(actions, "const ACTION_COLS = {"),
             hub_core::actions::Action::COLUMNS
         );
-        assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::worklog::Work::COLUMNS
-        );
+        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
+        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
+        let at: Vec<usize> = (work.iter())
+            .map(|k| {
+                hub_core::tasks::Row::COLUMNS
+                    .iter()
+                    .position(|c| c == k)
+                    .unwrap()
+            })
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
@@ -477,6 +485,60 @@ mod tests {
         assert_eq!(col_keys(js, "const AGENT_COLS = {"), Agent::COLUMNS);
         assert_eq!(col_keys(js, "const HOOK_COLS = {"), Hook::COLUMNS);
         assert_eq!(col_keys(js, "const RULE_COLS = {"), Rule::COLUMNS);
+    }
+
+    #[test]
+    fn the_release_lists_prefixes_are_the_servers() {
+        // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
+        // under releases::TABLES', so the two are one map.
+        let js = include_str!("../static/releases.js");
+        let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
+        let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
+        let pairs: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(pairs, crate::releases::TABLES);
+    }
+
+    #[test]
+    fn the_release_lists_headers_are_hub_cores_columns() {
+        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
+        use hub_core::table::Row;
+        let js = include_str!("../static/releases.js");
+        assert_eq!(
+            col_keys(js, "const REL_CH_COLS = {"),
+            hub_core::releases::Release::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_HIST_COLS = {"),
+            hub_core::release_graph::Shipment::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_BUILD_COLS = {"),
+            hub_core::releases::AppBuild::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_FLAG_COLS = {"),
+            hub_core::release_lists::Flag::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_CUT_COLS = {"),
+            hub_core::release_page::Cut::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_ROW_COLS = {"),
+            hub_core::version_page::Row::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_APP_COLS = {"),
+            hub_core::version_page::AppRelease::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_INC_COLS = {"),
+            hub_core::app_status::Incident::COLUMNS
+        );
     }
 
     #[test]
@@ -580,6 +642,20 @@ mod tests {
             .filter(|k| !k.is_empty())
             .collect();
         assert_eq!(keys, hub_core::projects::Card::COLUMNS);
+    }
+
+    #[test]
+    fn the_project_lists_are_hub_cores_view_prefixes() {
+        // The page's lists read /api/projects/<name>/lists/<kind> under the prefix hub_core gives the kind.
+        let js = include_str!("../static/projects.js");
+        let at = js.find("const P_LIST_PRE = {").expect("no P_LIST_PRE");
+        let body = &js[at + "const P_LIST_PRE = {".len()..at + js[at..].find("};").unwrap()];
+        let got: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim().trim_matches('"'), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(got, hub_core::project_lists::LISTS);
     }
 
     #[test]

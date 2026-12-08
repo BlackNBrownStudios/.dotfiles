@@ -2,19 +2,6 @@
 # agent-queue lib/move.sh: claim, move, requeue, handoff and reopen: moving an item between queue states and done/, closing its board row, and stamping its outcome (also backfill-outcome).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# move_to <file> <state> -> the new path. done/ is dated by today, and a name that is already
-# there (the same slug finished twice in a day) gets a numeric suffix. queue_index done reads the slug
-# back from this name.
-move_to() {
-  local f="$1" to="$2" dir name dest n=2
-  item_write_ok "$f"
-  if [ "$to" = "done" ]; then dir="$AQ_DIR/done/$(date +%F)"; else dir="$AQ_DIR/$to"; fi
-  mkdir -p "$dir"
-  name="$(basename "$f" .md)"; dest="$dir/$name.md"
-  while [ -e "$dest" ]; do dest="$dir/$name-$n.md"; n=$((n + 1)); done
-  mv -- "$f" "$dest" && printf '%s\n' "$dest"
-}
-
 # claim <slug> [--sid id] -- add a Claude session to the sessions that worked this item, done or not. Run by
 # fleet-dispatch start for the id it launches with, and by agent-land; adding one already there is a no-op.
 # The caller's own claim of a queued item also starts it: running, with its tmux session and window.
@@ -162,11 +149,11 @@ cmd_move() {
         fm_set "$f" requeued "$(now_utc)"
         [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
       fi
-      header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
+      header_del "$f" session window started waiting review origin lane_run host desk_start share_door pos ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
       phases_resolve "$f" keep-after
-      # A new run has not ended yet: the last run's reason goes.
-      header_del "$f" end_reason
+      # A new run has not ended yet: the last run's reason goes, and a place (ar-8246) ends with the start.
+      header_del "$f" end_reason pos
       # A hold: tag gates one start: once running, the item's own session may claim that resource,
       # and a tag left on would hold the item behind its own claim if it is ever requeued.
       tags="$(fm_get "$f" tags)"

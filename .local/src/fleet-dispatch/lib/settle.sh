@@ -177,7 +177,7 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # agent row (#red, so fix-red works it) says what to do, then nothing more while it stands; no
 # human-sheet row and no page (ar-4765: a stuck item is the fleet's to fix, and triage asks the human
 # only for a step a final item names as theirs). A refused row is filed again on the next pass (file_row says each
-# refusal on stderr); a held one counts as filed, and stall_flush files it once intake reopens. $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
+# refusal on stderr). $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {
   local f="$DIR/stuck/$1" first='' filed=0 was='' now where
@@ -230,8 +230,6 @@ reap_close_ok() {
 # notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
 # from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first
 # line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
-# While intake is held no board is asked: the row waits in stall_row and the answer starts "held:", which each
-# caller takes as filed (its stamp stays), so it is said once and stall_flush files it when intake reopens.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
 # board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
@@ -243,7 +241,6 @@ file_row() {
   [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
   for l in "${@:4}"; do [ -z "$l" ] || det+=(--detail "$l"); done
   IFS=$'\x1f' read -r prof sheet < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
-  if intake_held; then stall_row "$2" "$3" "$1"; return 0; fi
   row=$(item_board_row "$2")
   if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
   else b=$(project_board "$sheet"); sheet=${b:-$sheet}
@@ -260,56 +257,11 @@ file_row() {
     return
   fi
   case "$rc" in
-    0|3|4) rm -f "$(stall_file "$2" "$3")" ;;&
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
     *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
   esac
-}
-
-# intake_held -> 0 while the human's intake hold stands (stage_held intake). A switch that cannot be read is no
-# hold here: stage_held reads one as held to stop its stage, but a row parked on it would wait for a release
-# nobody can give, so file_row asks the board and notes decides.
-intake_held() { local h; h=$(stage_held intake) && [[ $h != *"cannot be read" ]]; }
-
-# stall_file <item json> <row> -> $DIR/stalled/<slug>.<sum of the row's kind, the text before its first colon>:
-# one record per item and kind, so reap_stuck's row and own_parked_pr's on one item do not overwrite each other.
-stall_file() { printf '%s/stalled/%s.%s\n' "$DIR" "$(jq -r .slug <<<"$1")" "$(cksum <<<"${2%%:*}" | cut -d' ' -f1)"; }
-
-# stall_row <item json> <row> <side> -- intake is held (intake_held, the human's hold that only they release), so the
-# row file_row would file waits here, not on a board that refuses it every pass (notes exit 6; 2026-12-06: rows
-# for ucp#3693 and fin-8 were refused 23 times each, said only on stderr). The record keeps the first epoch and
-# the row and file_row's side (a record with none, written before ar-8163, is an agent row), so an escalation
-# keeps its human-sheet fallback; `fleet-dispatch stopped` lists it (stall_stopped) and the item's note says it.
-# The caller takes the "held:" answer as filed, so it comes once per row; stall_flush files it after the hold lifts.
-stall_row() {
-  local f first=''
-  f=$(stall_file "$1" "$2")
-  read -r first 2>/dev/null < "$f"
-  mkdir -p "${f%/*}" && printf '%s\n%s\n%s\n' "${first:-$(date +%s)}" "$2" "$3" > "$f"
-  agent-queue set "$(jq -r .slug <<<"$1")" "note=intake is held, so its row waits in fleet-dispatch stopped: ${2%% #*}" >/dev/null
-  echo "held: intake is closed, so the row waits in fleet-dispatch stopped"
-}
-
-# stall_flush -- after each reap: a held row whose item is done is dropped, and once intake is free each other
-# one goes to its board (file_row clears its record when a board takes it; a refusal is said there and tried
-# again next reap). An item agent-queue cannot read keeps its record, since a failed read is not a closed item.
-stall_flush() {
-  local f slug it held=0 where row side
-  [ -d "$DIR/stalled" ] || return 0
-  intake_held && held=1
-  for f in "$DIR"/stalled/*; do
-    [ -e "$f" ] || continue
-    slug=${f##*/} slug=${slug%.*}
-    it=$(agent-queue show "$slug" --json 2>/dev/null) || continue
-    if [ "$(jq -r .state <<<"$it")" = done ]; then rm -f "$f"; continue; fi
-    [ "$held" = 0 ] || continue
-    row='' side=''
-    { read -r _ && IFS= read -r row && read -r side; } 2>/dev/null < "$f"
-    where=$(file_row "${side:-agent}" "$it" "$row")
-    logline "queue item $slug: intake reopened, so its held row went to its board: $where"
-  done
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
@@ -366,13 +318,15 @@ host_lost() {
   [ "${REAP_HOST[$h]}" = 1 ]
 }
 
-# restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
+# holds that Claude session, or, for an item that records none, a conversation in that tmux
 # session: restore has not reopened it yet. A record that will not read holds every session of its
 # server, since cannot-tell is live. REAP_LOST caches one read per pass.
 # Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
 # record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
-# record pinned 31 such items in running for a day (2026-12-06, ar-7853).
+# record pinned 31 such items in running for a day (2026-12-06, ar-7853). Only the item's newest Claude
+# counts (reap_once passes it alone): an item dispatch restarted after the death owns a later Claude, so
+# its earlier one on the record is not its session; any-of pinned 4 such items on razer for 15h (2026-12-08).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -546,14 +500,16 @@ settle_row() {
 # return 1, doing nothing. A drop notes refuses leaves the row started and is reported once by reap_stuck; the
 # next pass tries again. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started here and
 # dispatched again within the hour; ar-7884: ar-3360, cancelled as a duplicate, went back to Next up.
+# DROPS_ROW_JQ is that test, which row_newer_item reads too.
+# shellcheck disable=SC2016  # literal jq
+DROPS_ROW_JQ='def drops_row: .status == "cancelled" and (.end_reason // "") != "returned" and (.cancel_why // "") != ""
+  and ((.cancel_as // "") != "" or (.cancel_why | test("\\((ask [A-Za-z0-9_-]+|the human: \u0027.*\u0027)\\)$")));'
 cancel_drop() {
   local it=$1 prof=$2 project=$3 key=$4 why as slug err said
   shift 4
-  IFS=$'\x1f' read -r why as < <(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned")
-    | [.cancel_why // "", .cancel_as // ""] | join("\u001f")' <<<"$it")
-  if [ -n "$as" ] && [ -n "$why" ]; then said="cancelled as $as"
-  elif grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why"; then said="the human cancelled it"
-  else return 1; fi
+  IFS=$'\x1f' read -r why as < <(jq -r "$DROPS_ROW_JQ"'select(drops_row) | [.cancel_why, .cancel_as // ""] | join("\u001f")' <<<"$it")
+  [ -n "$why" ] || return 1
+  if [ -n "$as" ]; then said="cancelled as $as"; else said="the human cancelled it"; fi
   slug=$(jq -r .slug <<<"$it")
   if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
@@ -568,17 +524,17 @@ cancel_drop() {
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
-# fill starts the row), or ended ok after it (its landing closes the row: land_orphan). The row started is that item's, so an older run settling again (reap reads two
-# days of ended items) must not un-start it or count its own failure twice: on 2026-11-21 one failed
-# item un-started ar-4041 under its rerun three times, and its two "failures" asked about a row whose
-# PR had merged (ar-4678). A queue that cannot be read reads as none, the behaviour before.
+# fill starts the row), ended ok after it (its landing closes the row: land_orphan), or ended at or after it in a cancel that drops the row (drops_row: cancel_drop).
+# The row is that item's, so an older run settling again (reap reads two days of ended items) must not un-start it or count its own failure twice (ar-4678: one failed item un-started ar-4041 under its rerun three times), nor un-start it before the newer cancel can drop it (ar-7930: the row came back to the board).
+# A queue that cannot be read reads as none, the behaviour before.
 row_newer_item() {
   local row fin file since
   IFS=$'\x1f' read -r row fin file < <(jq -r '[.row // "", .finished // "", .file // ""] | join("\u001f")' <<<"$1")
   since=$(date -d "${fin:0:10} -1 day" +%F 2>/dev/null) || since=$(date -d '-2 days' +%F)
   { agent-queue list --json 2>/dev/null; agent-queue list --json --state done --since "$since" 2>/dev/null; } |
     jq -se --arg r "$row" --arg f "$fin" --arg file "$file" \
-      'any(.[]; .row == $r and .file != $file and (.state != "done" or (.status == "ok" and (.finished // "") > $f)))' >/dev/null
+      "$DROPS_ROW_JQ"'any(.[]; .row == $r and .file != $file and (.state != "done" or ((.finished // "") as $n
+        | (.status == "ok" and $n > $f) or (drops_row and $n >= $f))))' >/dev/null
 }
 
 # item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR; fails when its forge cannot
@@ -1332,7 +1288,6 @@ cmd_reap() {
   }
   pass_mark "reap wait"
   reap_once || rc=$?
-  stall_flush
   exec {fd}>&-
   return "$rc"
 }
@@ -1386,7 +1341,7 @@ reap_once() {
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
-    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
+    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In

@@ -24,11 +24,12 @@ reconcile_epics() {
   # the open board: an open row in another project can hold an epic open (epic_landed)
   board=$(notes board --json 2>/dev/null | jq -ce '.rows | arrays') || return 0
   lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
-  landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") "$lib"'
+  # one line per epic, on its home project, however many rollups list it (landed_epics, ar-8037)
+  landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") \
+    --slurpfile map <(jq -c . "$DISPATCH_PROJECT_MAP" 2>/dev/null || echo '{}') "$lib"'
     ($b[0] | kidsof) as $kidsof
-    | .[] | select(.automation != false) | . as $p
-    | (.epics // [])[] | select(epic_landed($kidsof; $p.name))
-    | [($p.profile // ""), $p.name, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
+    | landed_epics($kidsof; $map[0] | epic_homes) | select(.automation != false)
+    | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do
     slug="verify-$id-$done_"; try=1
@@ -53,6 +54,10 @@ reconcile_epics() {
       why=$(sed -n 's/^agent-queue: no story row filed on [^:]*: //p' <<<"$out" | head -n 1)
       why=${why:-agent-queue printed no reason}
       held[$why]+="${held[$why]:+ }$id"; nheld[$why]=$(( ${nheld[$why]:-0} + 1 ))
+    elif [ "$rc" -eq "$AQ_EX_OWNED" ]; then
+      # a live item already works the epic's verify row (an earlier verify, its slug renamed by a leaf landed
+      # since, or any item that took the row): that item's landing closes it, so this pass adds none (story_owner)
+      :
     elif [ "$rc" -ne "$AQ_EX_FINISHED" ]; then
       say "could not queue the verify of epic $id on $project: ${out##*$'\n'}"
     fi

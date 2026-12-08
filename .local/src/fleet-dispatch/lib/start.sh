@@ -90,13 +90,10 @@ dispatch_tag() {
   on_host "$1" tmux -L "$2" set-option "${scope[@]}" -t "$tgt" @dispatch "$6" || say "could not tag $3${4:+:$4} with @dispatch"
 }
 
-# new_session <server> <session> <window> <cwd> <cmd> -> a new tmux session running cmd, its pane id on stdout. Under
-# systemd the tmux server this may create starts in a scope of its own: a server left in the dispatch unit's
-# cgroup would make every human shell in it a machine caller (agent-panel caller). That server takes none of
-# this process's lock descriptors (no_inherit).
+# new_session <server> <session> <window> <cwd> <cmd> -> a new tmux session running cmd, its pane id on stdout. The
+# tmux server this may create runs under no_inherit: its own scope, none of this process's lock descriptors.
 new_session() {
-  local wrap=(); [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
-  no_inherit "${wrap[@]}" tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
+  no_inherit tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
 }
 
 # start_harness <item json> -> the harness a start with no --harness runs (a hand start, or a run pass that
@@ -299,6 +296,10 @@ start_resumed() {
   # --resume keeps the conversation's session id, so that is the one the item claims.
   [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
+  # A resume loads the machine like a fresh start, so it is a `started` event too, its why opening origin=resume
+  # (pending_load counts it; last_run_start reads only origin=run).
+  local text="resume $resume"; [ -z "$item" ] || text=$(item_headline "$it")
+  dispatch_event started "$project" "$text" ${item:+--item "$item"} --to "$server:$session" --why "origin=$origin${model:+ $model}"
   return 0
 }
 
@@ -388,6 +389,12 @@ start_fresh() {
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
   [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"; start_mark link; }
+  # A pane on another host reads that host's store clone, and an item missing there is read from origin
+  # (agent-queue show): push it to origin before the pane opens, or the session's first show finds it nowhere
+  # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
+  # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A full sync,
+  # never `--now`, for worker_store_pull's reason (fleet-dispatch, WORKER_PULL_SECS).
+  [ -z "$host" ] || { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
   start_mark wt
@@ -404,7 +411,7 @@ start_fresh() {
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
   replay_record "$harness" "$item" "$server" "$session" "$host"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
-  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
+  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "origin=$origin $model on $on"
   item_skip_clear "$item"
   start_mark events
   exec 7>&- 8>&-
@@ -507,21 +514,22 @@ ask_decisions() {
   return 0
 }
 
-# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one for a watch whose red came back
-# after TRIAGE_CAUSE_BACKS merged fixes): every fix of its cause merged before it was queued, read from the queue
-# now (fleet-triage triage --backs; a superset of those triage counted to the trip), each PR body holding that fix's
-# probe output before and after (fix-red step 5), and the watch's probe output file when it has one. A queue it
-# cannot read still gets the task, pointing at fleet-bench reds.
+# cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
+# trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
+# probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
 cause_line() {
-  local c q w out fixes probe
+  local c q t w out fixes probe rule=
   c=$(grep -oE ' cause:[^ ]+' <<<"$2" | awk 'NR == 1 { print substr($1, 7) }')
   q=$(jq -r '(.queued // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty' <<<"$1")
-  w=$(key_watch "$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')") || w=
+  t=$(jq -r '.title // .task // ""' <<<"$1" | awk 'NR == 1')
+  if [[ "$t" == 'check(alert): '* ]]; then w=$t rule="; for an alert, its rule's for: duration or threshold"; else w=$(key_watch "$t") || w=; fi
   out=$([ -z "$c" ] || [ -z "$q" ] || fleet-triage triage --backs "$c" "$q" ${w:+"$w"} 2>/dev/null)
-  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), $2, $1, $3 }' <<<"$out")
+  fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier fix merged$fixes. So this is its cause item, the one item for it while it is open: no fresh fix a trip. Each PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. If this one does not hold either, triage queues one final root-cause item that starts from what this one found, said on its note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):

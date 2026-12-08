@@ -10,7 +10,10 @@
 //! `clear`, which outdates the kept read like an event: the next read is answered from it at
 //! once and refreshes behind, so no reader waits on a write. The page shows its write when the
 //! `ready` event brings the refreshed read, or from the write route's answer once it reads it.
+//! An answer made from a kept read a write has outdated says so (`stamped`), so the page keeps
+//! the write it settled on top of it until an answer from after the write lands.
 
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -23,7 +26,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 
 mod kept;
-pub use kept::save_on_stop;
+pub use kept::{dir as kept_dir, save_on_stop, Keep};
 
 /// A refresh that takes longer than this writes a journal line: the request no longer waits on
 /// it, so reqlog cannot see it, and a source that slows down must still show.
@@ -36,6 +39,33 @@ pub const SLOW_REFRESH: Duration = crate::reqlog::SLOW;
 /// is busy at most a fifth of the time; this default covers the reads under a second or so.
 // mechanism: bounds how often an event reruns a read, not an operator setting
 pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
+
+/// The header on an answer made from a kept read that a write since has outdated (`stamped`).
+pub const BEFORE_WRITE: &str = "x-before-write";
+
+tokio::task_local! {
+    /// Set inside `stamped` once a cache answers the request a kept read from before a write.
+    static READ_BEFORE_WRITE: Cell<bool>;
+}
+
+/// Runs a request's handler, and says whether any cache answered it a kept read that a write
+/// this server made since has outdated: the answer may not hold that write yet. Any write counts,
+/// not only one to the asked key, so the page holds a settled write a little longer at worst. A
+/// read in a task of its own counts only when its task says so (`within`); the reads inside a
+/// cache's own refresh (a kept read built from other caches, a project page) never do.
+pub async fn stamped<F: Future>(handler: F) -> (F::Output, bool) {
+    READ_BEFORE_WRITE
+        .scope(Cell::new(false), async {
+            let out = handler.await;
+            (out, READ_BEFORE_WRITE.with(Cell::get))
+        })
+        .await
+}
+
+/// The request in `stamped` was answered a read from before a write.
+fn read_before_write() {
+    let _ = READ_BEFORE_WRITE.try_with(|b| b.set(true));
+}
 
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
 /// tests), nothing is announced.
@@ -184,6 +214,9 @@ where
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
             // follows and the open page shows it with no further event to prompt it.
+            if k.cleared != now_cleared {
+                read_before_write();
+            }
             let settled = k.settled && k.cleared == now_cleared;
             let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
                 (!no_event).then(|| self.floor.saturating_sub(age))
@@ -393,6 +426,67 @@ where
     }
 }
 
+/// A view drawn over kept reads (a table's body, the cards, Home), kept while each read under it
+/// is the same one: its key names every read by identity (`Same`) beside the view's own query, so
+/// a source's refresh is a new key, drawn once, and every request on the same reads answers the
+/// kept draw. The TTL only bounds how long a key nobody asks for again holds the slot, and how old
+/// a drawn age gets. Its name is no read a page re-reads on: a redraw of a kept key draws the same.
+pub struct ViewCache<T, const TTL_SECS: u64, K>(ReadCache<T, TTL_SECS, K>);
+
+/// A kept table view's TTL (builds, tests, alerts): the key, not the TTL, ends a kept view.
+pub(crate) const KEPT_VIEW_SECS: u64 = 600; // mechanism: bounds an unasked key's slot
+
+impl<T, const TTL_SECS: u64, K> ViewCache<T, TTL_SECS, K> {
+    pub const fn new(name: &'static str) -> Self {
+        Self(ReadCache::new(name))
+    }
+}
+
+impl<T, const TTL_SECS: u64, K> ViewCache<T, TTL_SECS, K>
+where
+    T: Send + Sync + 'static,
+    K: PartialEq + Send + Sync + 'static,
+{
+    /// The view kept for `key`, else `draw` off the async workers; a draw that panicked is its Err.
+    pub async fn get(
+        &self,
+        key: K,
+        draw: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<Arc<T>, String> {
+        self.0.get(key, off(draw)).await
+    }
+
+    /// As `get`, for a draw that awaits reads of its own, settled only when `keep` says so: an
+    /// unsettled view (a read under it failed) is answered and drawn again behind the next request.
+    pub async fn get_if(
+        &self,
+        key: K,
+        draw: impl Future<Output = T> + Send + 'static,
+        keep: impl FnOnce(&T) -> bool + Send + 'static,
+    ) -> Result<Arc<T>, String> {
+        self.0
+            .get_if(key, async move { Ok(draw.await) }, keep)
+            .await
+    }
+}
+
+impl<const TTL_SECS: u64, K> ViewCache<String, TTL_SECS, K>
+where
+    K: PartialEq + Send + Sync + 'static,
+{
+    /// A table's JSON body, kept for `key`: a draw that panicked answers each of `lists` empty
+    /// with the error (`failed`).
+    pub async fn body(
+        &self,
+        key: K,
+        lists: &[&str],
+        draw: impl FnOnce() -> String + Send + 'static,
+    ) -> String {
+        let body = self.get(key, draw).await;
+        body.map_or_else(|e| failed(lists, e), |s| (*s).clone())
+    }
+}
+
 /// A kept read named by identity, the key of a view cached over it: equal while the source still
 /// answers the same `Arc`, unequal once it refreshes. Weak, so the key never keeps an old read alive,
 /// and its allocation is never reused while the key holds it.
@@ -401,6 +495,11 @@ pub struct Same<T>(std::sync::Weak<T>);
 impl<T> Same<T> {
     pub fn of(read: &Arc<T>) -> Self {
         Same(Arc::downgrade(read))
+    }
+
+    /// A read that may have failed, by identity; a failure by its words, so a new error is a new key.
+    pub fn of_read(read: &Result<Arc<T>, String>) -> Result<Self, String> {
+        read.as_ref().map(Same::of).map_err(Clone::clone)
     }
 }
 
@@ -445,12 +544,12 @@ pub async fn within<T: Send + 'static>(
     let settled = Arc::new(std::sync::atomic::AtomicU8::new(READING));
     let mine = settled.clone();
     let mut fill = tokio::spawn(async move {
-        let v = read.await;
+        let (v, before) = stamped(read).await;
         let swap = mine.compare_exchange(READING, ANSWERED, Ordering::SeqCst, Ordering::SeqCst);
         if swap.is_err() {
             late(&v);
         }
-        v
+        (v, before)
     });
     let joined = match tokio::time::timeout(max, &mut fill).await {
         Ok(j) => j,
@@ -463,11 +562,16 @@ pub async fn within<T: Send + 'static>(
             fill.await
         }
     };
-    Some(joined.map_err(|e| e.to_string()))
+    Some(joined.map_err(|e| e.to_string()).map(|(v, before)| {
+        if before {
+            read_before_write();
+        }
+        v
+    }))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
@@ -547,6 +651,30 @@ mod tests {
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_view_is_drawn_once_per_read_and_a_refreshed_read_draws_again() {
+        let c: ViewCache<String, 60, Same<u32>> = ViewCache::new("test");
+        let draws = counter();
+        let draw = |n: &Arc<AtomicUsize>| {
+            let n = n.clone();
+            move || n.fetch_add(1, Ordering::SeqCst).to_string()
+        };
+        let read = Arc::new(7);
+        let first = c.body(Same::of(&read), &["rows"], draw(&draws)).await;
+        let again = c.body(Same::of(&read), &["rows"], draw(&draws)).await;
+        assert_eq!((first.as_str(), again.as_str()), ("0", "0"));
+        assert_eq!(draws.load(Ordering::SeqCst), 1, "the same read draws once");
+        // negative control: a refreshed read, equal in value, is a new key.
+        let fresh = Arc::new(7);
+        assert_eq!(c.body(Same::of(&fresh), &["rows"], draw(&draws)).await, "1");
+        // a draw that panicked is the table's failed body, never a hung request.
+        let other = Arc::new(8);
+        let body = c.body(Same::of(&other), &["rows"], || panic!("boom")).await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["rows"], serde_json::json!([]));
+        assert!(v["errors"][0].as_str().is_some());
     }
 
     #[tokio::test]
@@ -684,6 +812,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_kept_answer_is_stamped_only_once_a_write_outdates_it() {
+        let c: ReadCache<u32, 60> = ReadCache::new("test");
+        let reads = counter();
+        let (v, before) = stamped(c.get((), count(&reads, 1))).await;
+        assert_eq!((*v.unwrap(), before), (1, false), "a first read");
+        let (v, before) = stamped(c.get((), count(&reads, 2))).await;
+        assert_eq!((*v.unwrap(), before), (1, false), "kept, no write since");
+        c.outdate();
+        let (v, before) = stamped(c.get((), count(&reads, 2))).await;
+        assert_eq!((*v.unwrap(), before), (1, false), "an event is no write");
+        c.clear();
+        let (v, before) = stamped(c.get((), count(&reads, 2))).await;
+        assert_eq!((*v.unwrap(), before), (1, true), "kept from before a write");
+        assert!(
+            !stamped(async {}).await.1,
+            "a request no cache answered is not stamped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refresh_from_before_a_write_is_stamped_until_one_after_it_lands() {
+        let c: ReadCache<u32, 60> = ReadCache::new("test");
+        let reads = counter();
+        c.get((), count(&reads, 1)).await.unwrap();
+        let gate = Arc::new(Notify::new());
+        let g = gate.clone();
+        c.outdate();
+        let slow = async move {
+            g.notified().await;
+            Ok::<_, String>(40)
+        };
+        assert_eq!(*c.get((), slow).await.unwrap(), 1);
+        c.clear();
+        let (v, before) = stamped(c.get((), count(&reads, 5))).await;
+        assert_eq!(
+            (*v.unwrap(), before),
+            (1, true),
+            "the copy from before the write"
+        );
+        settle().await;
+        gate.notify_waiters();
+        settle().await;
+        let (v, before) = stamped(c.get((), count(&reads, 6))).await;
+        assert_eq!(
+            (*v.unwrap(), before),
+            (40, true),
+            "a refresh from before the write"
+        );
+        settle().await;
+        let (v, before) = stamped(c.get((), count(&reads, 7))).await;
+        assert_eq!((*v.unwrap(), before), (6, false), "read after the write");
+    }
+
+    #[tokio::test]
+    async fn a_read_in_its_own_task_stamps_the_request() {
+        let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
+        let reads = counter();
+        c.get((), count(&reads, 6)).await.unwrap();
+        c.clear();
+        let c2 = c.clone();
+        let r = count(&reads, 8);
+        let (v, before) = stamped(within(
+            Duration::from_secs(5),
+            async move { c2.get((), r).await },
+            |_| {},
+        ))
+        .await;
+        assert_eq!(
+            (*v.unwrap().unwrap().unwrap(), before),
+            (6, true),
+            "a read in its own task (`within`) stamps the request"
+        );
+        assert!(
+            include_str!("../static/ui.js").contains(&format!("\"{BEFORE_WRITE}\")")),
+            "the page reads the stamp by this name"
+        );
+    }
+
+    #[tokio::test]
     async fn a_first_read_a_write_cleared_in_flight_is_stale() {
         let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
         let reads = counter();
@@ -767,7 +974,7 @@ mod tests {
     }
 
     /// The announcements, from one channel every test shares (the sink is set once).
-    pub(super) fn announced() -> broadcast::Receiver<String> {
+    pub(crate) fn announced() -> broadcast::Receiver<String> {
         static TX: OnceLock<broadcast::Sender<String>> = OnceLock::new();
         let tx = TX.get_or_init(|| {
             let (tx, _) = broadcast::channel(64);
@@ -778,7 +985,7 @@ mod tests {
     }
 
     /// Wait for `name`'s next `ready`, skipping other tests' announcements.
-    pub(super) async fn landed(rx: &mut broadcast::Receiver<String>, name: &str) {
+    pub(crate) async fn landed(rx: &mut broadcast::Receiver<String>, name: &str) {
         while !is_ready(&rx.recv().await.unwrap(), name) {}
     }
 

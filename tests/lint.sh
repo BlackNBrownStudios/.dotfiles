@@ -163,7 +163,8 @@ fi
 # instead of reporting a clean tree it never read.
 planted=$'@test "planted" {\n  sleep 1\n}'
 # The scan's own status is read before its output: a matcher that failed to run prints nothing,
-# and nothing must not read as a clean tree.
+# and nothing must not read as a clean tree. tests/vendor is pinned bats-core and its libraries,
+# third-party code this repo does not edit.
 sleep_hits=$(find tests -name '*.bats' -not -path 'tests/vendor/*' -print0 \
   | xargs -0 awk -f tests/lint-bare-sleep.awk)
 sleep_rc=$?

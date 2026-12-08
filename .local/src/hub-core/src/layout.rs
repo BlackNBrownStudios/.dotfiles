@@ -114,20 +114,21 @@ pub const TABS: [Tab; 18] = [
         inner: &[],
     },
     // Every report an agent filed for the human (`hub_core::reports`, from `notes report list`):
-    // Today is what needs the human, then today's and the week's unread, then the day's digests and
-    // the human's own captures; Archive is every other report by day.
+    // Today is one table, what needs the human first, then today's and the week's unread, the
+    // day's digests and the human's own captures (its state chips pick one); Archive is every
+    // other report, a table of its own with a `day:` filter.
     Tab {
         id: "reports",
         site: "work",
         group: "Today",
         title: "Reports",
         question: "What did agents report to me?",
-        sections: &["needs", "stream", "digests", "captures", "archive"],
+        sections: &["reports", "archive"],
         inner: &[
             Inner {
                 id: "today",
                 title: "Today",
-                sections: &["needs", "stream", "digests", "captures"],
+                sections: &["reports"],
             },
             Inner {
                 id: "archive",
@@ -433,48 +434,6 @@ pub const TABS: [Tab; 18] = [
             },
         ],
     },
-    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
-    Tab {
-        id: "ops",
-        site: "ops",
-        group: "",
-        title: "Ops",
-        question: "Is everything up?",
-        sections: &[],
-        inner: &[],
-    },
-    Tab {
-        id: "alerts",
-        site: "ops",
-        group: "Health",
-        title: "Alerts",
-        question: "What is firing, who owns it, and what fired lately?",
-        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
-        // fix's owner, the fixes, every watch, the week's pages.
-        sections: &["health", "firing", "fixes", "watches", "history"],
-        inner: &[
-            Inner {
-                id: "firing",
-                title: "Firing",
-                sections: &["health", "firing"],
-            },
-            Inner {
-                id: "fixes",
-                title: "Fixes",
-                sections: &["fixes"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
-            },
-            Inner {
-                id: "history",
-                title: "History",
-                sections: &["history"],
-            },
-        ],
-    },
     Tab {
         id: "infra",
         site: "ops",
@@ -537,6 +496,48 @@ pub const TABS: [Tab; 18] = [
                 sections: &["providers"],
             },
         ],
+    },
+    Tab {
+        id: "alerts",
+        site: "ops",
+        group: "Health",
+        title: "Alerts",
+        question: "What is firing, who owns it, and what fired lately?",
+        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
+        // fix's owner, the fixes, every watch, the week's pages.
+        sections: &["health", "firing", "fixes", "watches", "history"],
+        inner: &[
+            Inner {
+                id: "firing",
+                title: "Firing",
+                sections: &["health", "firing"],
+            },
+            Inner {
+                id: "fixes",
+                title: "Fixes",
+                sections: &["fixes"],
+            },
+            Inner {
+                id: "watches",
+                title: "Watches",
+                sections: &["watches"],
+            },
+            Inner {
+                id: "history",
+                title: "History",
+                sections: &["history"],
+            },
+        ],
+    },
+    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
+    Tab {
+        id: "ops",
+        site: "ops",
+        group: "Health",
+        title: "Ops",
+        question: "Is everything up?",
+        sections: &[],
+        inner: &[],
     },
     // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a

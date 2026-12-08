@@ -44,7 +44,10 @@
 #                                   with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets
 #                                   more of them until each carries at most B of its load at
 #                                   speed 1, up to three times its <max> and never past the pool
-#                                   shards a full pick holds (N, or the <max>es summed if fewer)
+#                                   shards a full pick holds (N, or the <max>es summed if fewer);
+#                                   with B and N set, a tier keeps one hosted shard for each of its
+#                                   picked files that weighs more than B, and the split puts such a
+#                                   file on a hosted shard whenever the tier has one
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
@@ -54,7 +57,7 @@
 # (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. Every main run's
 # gate job lays its JUnit times over the table the last one saved (--junit, then --merge; a full run starts it over) and saves it to
 # the `shard-weights` artifact, and the weights job downloads the newest (.github/workflows/tests.yml), so it never goes
-# stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
+# stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's p90,
 # and with no table each file weighs its @test count; both are said on stderr, so a skewed
 # split shows why. Every file is in exactly one shard whatever the weights are, as long as
 # every shard reads the same table. Why: on 2026-11-07 the unit tier took 8m45 of its 10-minute
@@ -113,7 +116,7 @@ junit() {
 # A cut line (--junit of a run stopped at its deadline) holds an estimate of the time a file ran
 # before the stop, so it only raises the file's seconds: the run that finishes the file measures it.
 # A 0 s cut line (a file still queued at the stop) adds nothing: listed at 0, the file would weigh
-# nothing and pull the tier median down (review, ar-7879).
+# nothing and pull the tier p90 down (review, ar-7879).
 merge() {
   [ $# -ge 1 ] || die "--merge needs at least one table"
   echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
@@ -176,31 +179,33 @@ unfinished() {
 
 # weigh <tier> <files>: each file with its weight, "<weight><TAB><file>": the table's seconds, else
 # the seconds the file declares in its first lines (`# shard-seconds: N`, for a file main's JUnit
-# has not measured yet, such as one just split off another), else the tier's median (1s when it
+# has not measured yet, such as one just split off another), else the tier's p90 (1s when it
 # lists none of the tier), or its @test count when there is no table. Why a declaration: a half
 # split off a 430 s file weighed the 2 s median in the run that adds it, so one shard took it on
 # top of a full load and ran past its guard (ar-5740). The table wins once it lists the file, and
-# the run says to delete the line.
+# the run says to delete the line. Why the p90, not the median: fleet_dispatch_reap_partial.bats
+# weighed the 8.6 s median while its five tests ran about 19 s each, and its shard was cancelled at
+# its 600 s timeout (run 46795942717, ar-8051); weighing an unmeasured file high costs balance, never a cancel.
 weigh() {
-  local tier=$1 files=$2 med decl p
+  local tier=$1 files=$2 p90 decl p
   p=$(pfx "$tier")
   if [ -n "$WEIGHTS" ]; then
     [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
-    med=$(awk -F'\t' -v tier="$p" '
+    p90=$(awk -F'\t' -v tier="$p" '
       !/^#/ && substr($2, 1, length(tier)) == tier { k[$2] = $1 } END { for (f in k) print k[f] }' "$WEIGHTS" | sort -g |
-      awk '{ v[NR] = $1 } END { print NR ? (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2) : 1 }')
+      awk '{ v[NR] = $1 } END { print NR ? v[int((NR * 9 + 9) / 10)] : 1 }')
     decl=$(cd "$DIR" && while read -r f; do
       d=$(awk 'NR > 15 { exit } match($0, /^# shard-seconds: [0-9.]+/) { sub(/^# shard-seconds: /, ""); print $1; exit }' "$f" 2>/dev/null)
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
-    awk -F'\t' -v tier="$p" -v med="$med" '
+    awk -F'\t' -v tier="$p" -v p90="$p90" '
       # The table is keyed <tier>/<basename>, as --junit writes it; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
       function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
       FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
       (key($0) in w) { printf "%s\t%s\n", w[key($0)], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
       ($0 in d) { printf "%s\t%s\n", d[$0], $0; print "shard.sh: " $0 " is not in the table; it weighs its declared " d[$0] "s" > "/dev/stderr"; next }
-      { printf "%s\t%s\n", med, $0; print "shard.sh: " $0 " is not in the table; it weighs the median, " med "s" > "/dev/stderr" }
+      { printf "%s\t%s\n", p90, $0; print "shard.sh: " $0 " is not in the table; it weighs the p90, " p90 "s" > "/dev/stderr" }
     ' "$WEIGHTS" <(printf '%s\n' "$decl") <(printf '%s\n' "$files")
   else
     echo "shard.sh: no weights table (SHARD_WEIGHTS); each file weighs its @test count" >&2
@@ -216,16 +221,28 @@ weigh() {
 # image pull, a hosted one on four. With equal loads, the 8 pool shards of CI_POOL_SHARDS=8
 # (2026-11-30 07:10Z) ran 180-466 s while the hosted ones ran 85-298 s, and big-pick walls went
 # from 291-480 s to 384-623 s (watch dotfiles-gate-budget, runs 46377873989 and 46386750753).
+#
+# A file heavier than $SHARD_POOL_SECONDS goes only to a hosted shard when the tier has one: the
+# table's seconds are mostly hosted timings, and a pool shard runs that one file on one core, 1.3
+# times as slow (tests/unit/pick.bats: predicted 383 s, 460 s hosted, about 600 s on a pool pod),
+# so it alone reaches the 10 minute guard however light the rest of its shard is. Load over speed
+# hid that: a hosted shard at speed 3 takes the heaviest file first only while it is the soonest
+# to finish, and a tier with no hosted shard left put it on the pool.
 lpt() {
-  local k=${SHARD_POOL_SHARDS:-0} speed=${SHARD_HOSTED_SPEED:-1}
+  local k=${SHARD_POOL_SHARDS:-0} speed=${SHARD_HOSTED_SPEED:-1} budget=${SHARD_POOL_SECONDS-}
   [[ $k =~ ^[0-9]+$ ]] || die "SHARD_POOL_SHARDS '$k' is not a whole number of shards"
+  [[ -z $budget || $budget =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$budget' is not a whole number of seconds"
+  # With no table a file weighs its @test count, not seconds, and --matrix counts no heavy file.
+  [ -n "$WEIGHTS" ] || budget=
   if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
     die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
   fi
   sort -t$'\t' -k1,1gr -k2,2 |
-    awk -F'\t' -v n="$1" -v k="$k" -v speed="$speed" '
-      BEGIN { for (s = 1; s <= n; s++) v[s] = (s > n - k || k >= n) ? 1 : speed }
-      { best = 1; for (s = 2; s <= n; s++) if ((load[s] + $1) / v[s] < (load[best] + $1) / v[best]) best = s
+    awk -F'\t' -v n="$1" -v k="$k" -v speed="$speed" -v budget="$budget" '
+      BEGIN { for (s = 1; s <= n; s++) { pool[s] = s > n - k || k >= n; v[s] = pool[s] ? 1 : speed } }
+      { heavy = budget != "" && $1 + 0 > budget + 0 && k < n
+        best = 0
+        for (s = 1; s <= n; s++) if (!(heavy && pool[s]) && (!best || (load[s] + $1) / v[s] < (load[best] + $1) / v[best])) best = s
         load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
 }
 
@@ -236,8 +253,9 @@ lpt() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files total n i t sep="" seats best runner kind fits=0 run=0 full=0
-  local -a tiers=() ns=() ks=() kinds=() totals=() maxes=()
+  local picked arg tier max files total n i t sep="" seats best runner kind weighed heavy keep fits=0 run=0 full=0
+  local -a tiers=() ns=() ks=() kinds=() totals=() maxes=() heavies=()
+  [[ -z ${SHARD_POOL_SECONDS-} || $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
@@ -254,19 +272,22 @@ matrix() {
     [ "$tier" != editors ] || [ -n "$files" ] || continue
     kind=lean
     [ "$tier" != editors ] || kind=editors
-    total=0 n=1
+    total=0 n=1 heavy=0
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
-    # its 1 s median would size a full pick to a shard or two that run into the job's cap.
+    # its 1 s default would size a full pick to a shard or two that run into the job's cap.
     if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$(pfx "$tier")" '!/^#/ && substr($2, 1, length(tier)) == tier { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
       n=$max
     elif [ -n "$files" ]; then
-      total=$(weigh "$tier" "$files" | awk -F'\t' '{ s += $1 } END { printf "%.0f", s }')
+      weighed=$(weigh "$tier" "$files")
+      total=$(awk -F'\t' '{ s += $1 } END { printf "%.0f", s }' <<<"$weighed")
+      [ -z "${SHARD_POOL_SECONDS-}" ] ||
+        heavy=$(awk -F'\t' -v B="$SHARD_POOL_SECONDS" '$1 + 0 > B + 0 { k++ } END { print k + 0 }' <<<"$weighed")
       n=$(((total + SHARD_SECONDS - 1) / SHARD_SECONDS))
       ((n >= 1)) || n=1
       ((n <= max)) || n=$max
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
-    tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") totals+=("$total") maxes+=("$max") run=$((run + n))
+    tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") totals+=("$total") maxes+=("$max") heavies+=("$heavy") run=$((run + n))
   done
   # The pool seats: only the shards past what hosted fits, the hosted shards a full pick leaves
   # it (every tier at its max, less N), so no run holds more hosted seats than a full one and a
@@ -294,6 +315,24 @@ matrix() {
     ((ns[best] - ks[best] > 0)) || break
     ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
   done
+  # A file heavier than the pool budget runs hosted (lpt): a tier keeps one hosted shard for each
+  # such file it picked, so the split has one to put it on; the pool seats that frees go to the
+  # other tiers' growth below, inside the same ceiling.
+  # Only with the runner split on (N set): unset, every shard runs where &job-pod says. A kept
+  # shard is hosted past the room above, so a run can hold more hosted shards than a full pick
+  # leaves it: that queue time is outside the guard, where a heavy file on the pool is a cut. Why: a
+  # pick whose unit shards all went to the pool put tests/unit/pick.bats (383 s predicted) on a
+  # one-core pod, where it ran about 600 s and hit the guard, and fleet_dispatch_run_holds_part2
+  # (1,220 s) cannot finish on one core at all (fix-ci-pool-fast-shards-are-cut-at-the-1).
+  if [ -n "${SHARD_POOL_MAX-}" ] && [ -z "${SHARD_FORK-}" ]; then
+    for t in "${!tiers[@]}"; do
+      ((ks[t] > 0 && ns[t] - ks[t] < heavies[t])) || continue
+      keep=$((ns[t] - heavies[t]))
+      ((keep >= 0)) || keep=0
+      echo "shard.sh: ${tiers[t]}: keeps $((ns[t] - keep)) of its ${ns[t]} shards hosted, one per picked file heavier than the pool budget of ${SHARD_POOL_SECONDS}s$( ((heavies[t] <= ns[t])) || echo "; its ${heavies[t]} such files share them")" >&2
+      ks[t]=$keep
+    done
+  fi
   # The pool budget: with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets more of them
   # until its load per speed unit (predicted seconds over hosted shards times
   # $SHARD_HOSTED_SPEED plus pool shards) is at most B, past its <max> up to three times it. Why: a
@@ -306,7 +345,6 @@ matrix() {
   # pick never holds more pool shards than a full one would (min of N and the <max>es summed): a
   # full pick gets no more, and its over-budget shards say so below.
   if [ -n "${SHARD_POOL_SECONDS-}" ] && [ -z "${SHARD_FORK-}" ]; then
-    [[ $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
     local speed=${SHARD_HOSTED_SPEED:-1} want need cap left=-1
     if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
       die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
