@@ -618,12 +618,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest]::before { content: attr(data-label) ": "; color: var(--muted); }
   .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest][data-label=""]::before { content: none; }
   .tbl.tphone > * > tr:not([data-phone]), .tbl.tphone > * > tr:not([data-phone]) > td { display: block; white-space: normal; overflow-wrap: anywhere; }
-  /* An opened run's jobs: one job per block, each cell a labelled line (releases.js runJobs). */
-  .tbl.rdjobs, .tbl.rdjobs tbody, .tbl.rdjobs tr, .tbl.rdjobs td { display: block; }
-  .tbl.rdjobs tr:first-child { display: none; }
-  .tbl.rdjobs tr { padding: 6px 0; border-bottom: 1px solid var(--line); }
-  .tbl.rdjobs td { border: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-  .tbl.rdjobs td::before { content: attr(data-label) " "; color: var(--muted); }
   .seg button, .tsort, .tqbar select, .tdate, .tpager .btn { min-height: 40px; }
   .board { padding: 12px; }
   .need .opts .btn, .aopt { min-height: 40px; }

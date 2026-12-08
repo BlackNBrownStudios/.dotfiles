@@ -210,9 +210,9 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
   doc.querySelectorAll = real;
 });
 
-// A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so does an
-// opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
-const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
+// A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so do
+// the class totals' two spans.
+const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
 test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
@@ -235,7 +235,7 @@ test("tblPanel draws the panel, the table.tbl, its head and its rows, with a pan
     '<div class="panel kb-scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
     '<div class="panel kb-scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
-  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
+  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rrep")`), '<table class="tbl rrep"><tr><th>a</th></tr></table>', "a table outside a panel");
 });
 
 // One table renderer: every `table.tbl` a page draws comes from tblTable or tblPanel. This sweep
@@ -563,7 +563,7 @@ test("an empty view names the chip and search that hide its rows, and its button
 const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
 const OFF_TABLE_ALLOW = {
   "alerts.js": { n: 2, why: P(8) },
-  "ci.js": { n: 4, why: P(8) },
+  "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
   "costs.js": { n: 6, why: P(7) },
   "departments.js": { n: 3, why: P(4) },
   "flow-intake.js": { n: 1, why: `${P(8)} done: the hourly table is a fixed per-hour breakdown of counts, not a list of records` },
