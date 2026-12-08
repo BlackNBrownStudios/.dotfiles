@@ -1,0 +1,627 @@
+//! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
+//! `live_owner`, `cmd_overlaps`, `task_plan_phase` and `row_last_done`). An add, a set, a plan's
+//! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
+//! each have one live item. It reads the active item files as `collect_rows` listed them (the
+//! header's last value of a key wins, `row` as ITEM_JQ derives it); the caller holds the lock.
+
+use super::store;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The active states, in the order the bash listing read them.
+const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+
+/// The fields of an active item an owner check reads.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Item {
+    pub slug: String,
+    pub state: String,
+    pub session: String,
+    pub sessions: String,
+    pub project: String,
+    pub area: String,
+    pub tags: String,
+    /// `<board>:<key>`: its `row:`, else the board row it was promoted from (`from: board:`).
+    pub row: String,
+    pub takes: String,
+    pub pr: String,
+    pub open_pr: String,
+    pub plan: String,
+    pub phases: String,
+    pub from: String,
+    /// The body after the header, its trailing newlines cut.
+    pub task: String,
+}
+
+impl Item {
+    /// The item in `text`, or `None` for a file with no `slug:` value (item_recs skips one).
+    /// A header line is `<key>:<value>` with a key of one character or more, the value's leading
+    /// spaces cut; the header ends at the first line that is exactly `---`.
+    pub fn parse(state: &str, text: &str) -> Option<Item> {
+        let mut it = Item {
+            state: state.to_string(),
+            ..Item::default()
+        };
+        let mut has_slug = false;
+        let mut lines = text.split('\n');
+        for line in lines.by_ref() {
+            if line == "---" {
+                break;
+            }
+            let Some((k, v)) = line.split_once(':').filter(|(k, _)| !k.is_empty()) else {
+                continue;
+            };
+            let v = v.trim_start_matches(' ').to_string();
+            match k {
+                "slug" => {
+                    has_slug |= !v.is_empty();
+                    it.slug = v;
+                }
+                "session" => it.session = v,
+                "sessions" => it.sessions = v,
+                "project" => it.project = v,
+                "area" => it.area = v,
+                "tags" => it.tags = v,
+                "row" => it.row = v,
+                "takes" => it.takes = v,
+                "pr" => it.pr = v,
+                "open_pr" => it.open_pr = v,
+                "plan" => it.plan = v,
+                "phases" => it.phases = v,
+                "from" => it.from = v,
+                _ => {}
+            }
+        }
+        if !has_slug {
+            return None;
+        }
+        it.task = lines
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_end_matches('\n')
+            .to_string();
+        if it.row.is_empty() {
+            if let Some(r) = it.from.strip_prefix("board:") {
+                it.row = r.to_string();
+            }
+        }
+        Some(it)
+    }
+
+    /// The tag is one of its space-separated `tags:`.
+    fn tagged(&self, t: &str) -> bool {
+        format!(" {} ", self.tags).contains(&format!(" {t} "))
+    }
+
+    /// A canary replays a landed phase's task word for word and owns no phase.
+    fn replay(&self) -> bool {
+        self.from == "canary"
+    }
+
+    /// PLAN_ITEMS_JQ `names_plan`: its `plan:` is a file of that name, or (a canary aside) its task
+    /// names the file.
+    pub fn names_plan(&self, plan: &str) -> bool {
+        let b = base(plan);
+        base(&self.plan) == b
+            || (!self.replay() && self.task.contains(&format!("/{}", b.unwrap_or(""))))
+    }
+
+    /// live_owner's `holds_phase`: the item holds phase `n` of `file`: `phases:` of its `plan:`,
+    /// else its task's first line, "P4 of <plan>" or "Plan: <plan> phase 4".
+    fn holds_phase(&self, file: &str, n: &str) -> bool {
+        let b = base(file).unwrap_or("").to_ascii_lowercase();
+        if !self.plan.is_empty() {
+            return words(&self.phases).iter().any(|w| w == n) && self.names_plan(file);
+        }
+        let first = self
+            .task
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        phase_of_plan(&first, n, &b) || plan_phase(&first, n, &b)
+    }
+}
+
+/// The last `/` part of a path, as jq's `split("/") | last`: `None` for the empty string.
+fn base(p: &str) -> Option<&str> {
+    (!p.is_empty()).then(|| p.rsplit('/').next().unwrap_or(p))
+}
+
+/// A field's words, as jq's `ascii_downcase | split("[ ,]+")` read them, empties dropped.
+fn words(f: &str) -> Vec<String> {
+    f.to_ascii_lowercase()
+        .split([' ', ','])
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The places `rest` can start `(\S*/)?<b>`: the offsets just past the optional path, where `b`
+/// must follow. Offset 0 always; else each `/` in the run before the first whitespace.
+fn path_starts(rest: &str) -> Vec<usize> {
+    let run = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    std::iter::once(0)
+        .chain(rest[..run].match_indices('/').map(|(i, _)| i + 1))
+        .collect()
+}
+
+/// `^(phase |p)<n> of (the plan )?(\S*/)?<b>([.,;:) ]|$)` on a lowercased line.
+fn phase_of_plan(line: &str, n: &str, b: &str) -> bool {
+    ["phase ", "p"].iter().any(|lead| {
+        let Some(rest) = line
+            .strip_prefix(lead)
+            .and_then(|r| r.strip_prefix(n))
+            .and_then(|r| r.strip_prefix(" of "))
+        else {
+            return false;
+        };
+        [rest.strip_prefix("the plan "), Some(rest)]
+            .into_iter()
+            .flatten()
+            .any(|r| {
+                path_starts(r).into_iter().any(|i| {
+                    r[i..].strip_prefix(b).is_some_and(|t| {
+                        t.is_empty() || t.starts_with(['.', ',', ';', ':', ')', ' '])
+                    })
+                })
+            })
+    })
+}
+
+/// `plan: (\S*/)?<b> phase p?<n>\b` anywhere in a lowercased line.
+fn plan_phase(line: &str, n: &str, b: &str) -> bool {
+    line.match_indices("plan: ").any(|(at, m)| {
+        let r = &line[at + m.len()..];
+        path_starts(r).into_iter().any(|i| {
+            let Some(t) = r[i..]
+                .strip_prefix(b)
+                .and_then(|t| t.strip_prefix(" phase "))
+            else {
+                return false;
+            };
+            [t.strip_prefix('p'), Some(t)]
+                .into_iter()
+                .flatten()
+                .any(|t| {
+                    t.strip_prefix(n).is_some_and(|after| {
+                        !after
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    })
+                })
+        })
+    })
+}
+
+/// The active items in `dir`, in listing order: by state (queued, running, waiting, review), then
+/// by file name. A file gone or unreadable by the time it is read is no item.
+pub fn active_items(dir: &Path) -> Vec<Item> {
+    ACTIVE
+        .iter()
+        .flat_map(|st| {
+            store::items_in(&dir.join(st))
+                .into_iter()
+                .filter_map(move |f| Item::parse(st, &String::from_utf8_lossy(&fs::read(f).ok()?)))
+        })
+        .collect()
+}
+
+/// What one owner check asks: the kind, the value it owns, the item not counted, and the plan an
+/// add --plan is queueing (`AQ_ITEM_PLAN`), whose later phases share a cause with it.
+pub struct Ask<'a> {
+    pub kind: &'a str,
+    pub value: &'a str,
+    pub me: &'a str,
+    pub own_plan: &'a str,
+}
+
+/// live_owner: the items, `me` aside, that own the value. Kinds, by value:
+/// `area <project>:<area>`, `cause cause:<id>`, `row <board>:<id>` (its row or one it takes),
+/// `pr <owner>/<repo>#<N>` (a validate item reviews and owns none), `plan <file>[#<phase>]`.
+pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
+    let lv = q.value.to_ascii_lowercase();
+    let (file, phase) = match q.value.split_once('#') {
+        Some((f, rest)) => (f, Some(rest.split('#').next().unwrap_or(rest))),
+        None => (q.value, None),
+    };
+    let i = lv.find(':').unwrap_or(0);
+    let (area_project, area) = (&lv[..i], lv.get(i + 1..).unwrap_or(""));
+    let owns = |it: &Item| -> Result<bool, String> {
+        Ok(match q.kind {
+            "area" => {
+                it.project.to_ascii_lowercase() == area_project
+                    && it.area.to_ascii_lowercase() == area
+            }
+            "cause" => it.tagged(q.value) && (q.own_plan.is_empty() || !it.names_plan(q.own_plan)),
+            "row" => it.row == q.value || words(&it.takes).contains(&lv),
+            "pr" => {
+                (words(&it.pr).contains(&lv) || words(&it.open_pr).contains(&lv))
+                    && !it.tagged("validate")
+            }
+            "plan" => it.names_plan(file) && phase.is_none_or(|n| it.holds_phase(file, n)),
+            k => return Err(format!("live_owner: no kind {k}")),
+        })
+    };
+    let mut out = Vec::new();
+    for it in items.iter().filter(|it| it.slug != q.me) {
+        if owns(it)? {
+            out.push(it);
+        }
+    }
+    Ok(out)
+}
+
+/// cmd_overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
+/// takes, none of `me` (the item filing) and none of their plans or `own_plan` (one plan's phases
+/// share words by design).
+pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Vec<String> {
+    let mut plans: Vec<&str> = items
+        .iter()
+        .filter(|it| me.contains(&it.slug.as_str()) && !it.plan.is_empty())
+        .map(|it| it.plan.as_str())
+        .collect();
+    if !own_plan.is_empty() {
+        plans.push(own_plan);
+    }
+    let is = |v: &str, id: &str| v == id || v.ends_with(&format!(":{id}"));
+    let mut out = Vec::new();
+    for id in ids {
+        for it in items {
+            if me.contains(&it.slug.as_str()) || plans.iter().any(|p| it.names_plan(p)) {
+                continue;
+            }
+            if is(&it.row, id) || words(&it.takes).iter().any(|t| is(t, id)) {
+                out.push(format!("{id}\t{}\t{}\t{}", it.slug, it.state, it.sessions));
+            }
+        }
+    }
+    out
+}
+
+/// The non-space run at the start of `s` that ends in `.md`, longest first, each with what follows.
+fn md_paths(s: &str) -> impl Iterator<Item = (&str, &str)> {
+    let run = s.find(char::is_whitespace).unwrap_or(s.len());
+    (1..=run)
+        .rev()
+        .filter(move |&e| s.is_char_boundary(e) && s[..e].ends_with(".md"))
+        .map(move |e| (&s[..e], &s[e..]))
+}
+
+/// The leading digits of `s` and what follows, at least one digit.
+fn digits(s: &str) -> Option<(&str, &str)> {
+    let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    (e > 0).then(|| s.split_at(e))
+}
+
+/// task_plan_phase: `(<plan file>, <phase>)` when a task's first line opens "P6 of <plan>" or "Phase
+/// 6 of the plan <plan>", or carries "Plan: <plan> phase P3" (plan_landed reads the same two forms).
+pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
+    let first = ["Phase ", "P"].iter().find_map(|lead| {
+        let (n, rest) = digits(line.strip_prefix(lead)?)?;
+        let rest = rest.strip_prefix(" of ")?;
+        [rest.strip_prefix("the plan "), Some(rest)]
+            .into_iter()
+            .flatten()
+            .find_map(|r| {
+                md_paths(r)
+                    .find(|(_, t)| t.is_empty() || t.starts_with(['.', ',', ';', ':', ')', ' ']))
+                    .map(|(p, _)| (p.to_string(), n.to_string()))
+            })
+    });
+    first.or_else(|| {
+        line.match_indices("Plan: ").find_map(|(at, m)| {
+            let r = &line[at + m.len()..];
+            let (p, t) = md_paths(r).next()?;
+            let t = t.strip_prefix(" phase ")?;
+            let (n, _) = digits(t.strip_prefix('P').unwrap_or(t))?;
+            Some((p.to_string(), n.to_string()))
+        })
+    })
+}
+
+/// row_last_done: the newest done item naming the row `<board>:<key>`, by a whole line `row:
+/// <row>` or `from: board:<row>` anywhere in the file, any case (as `grep -lixF` matched it).
+pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
+    let want = [format!("from: board:{row}"), format!("row: {row}")];
+    let done = dir.join("done");
+    let days = fs::read_dir(&done).ok()?.filter_map(|e| {
+        let n = e.ok()?.file_name().into_string().ok()?;
+        (!n.starts_with('.')).then(|| done.join(n))
+    });
+    let named = days.flat_map(|d| store::items_in(&d)).filter(|f| {
+        fs::read(f).is_ok_and(|b| {
+            String::from_utf8_lossy(&b)
+                .split('\n')
+                .any(|l| want.iter().any(|w| l.eq_ignore_ascii_case(w)))
+        })
+    });
+    store::newest_done(named.collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    fn item(head: &str, task: &str) -> Item {
+        Item::parse("queued", &format!("{head}\n---\n{task}\n")).unwrap()
+    }
+
+    fn slugs(items: &[Item], kind: &str, value: &str, me: &str, own_plan: &str) -> Vec<String> {
+        let q = Ask {
+            kind,
+            value,
+            me,
+            own_plan,
+        };
+        owners(items, &q)
+            .unwrap()
+            .into_iter()
+            .map(|it| it.slug.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_header_keeps_the_last_value_and_the_body_is_the_task() {
+        let it = Item::parse(
+            "running",
+            "slug: a\ntags: x\ntags:   red cause:c1\n:no key\nnot a header\n---\nline one\n---\nline two\n\n\n",
+        )
+        .unwrap();
+        assert_eq!(it.slug, "a");
+        assert_eq!(it.state, "running");
+        assert_eq!(
+            it.tags, "red cause:c1",
+            "the last tags: wins, leading spaces cut"
+        );
+        assert_eq!(it.task, "line one\n---\nline two", "a later --- is body");
+        assert!(Item::parse("queued", "slug:\nproject: p\n---\nx\n").is_none());
+        assert!(Item::parse("queued", "project: p\n---\nslug: a\n").is_none());
+    }
+
+    #[test]
+    fn row_is_the_row_line_else_the_board_it_came_from() {
+        assert_eq!(
+            item("slug: a\nrow: ar:ar-1\nfrom: board:x:y", "t").row,
+            "ar:ar-1"
+        );
+        assert_eq!(
+            item("slug: a\nrow:\nfrom: board:ar:ar-2", "t").row,
+            "ar:ar-2"
+        );
+        assert_eq!(item("slug: a\nfrom: human", "t").row, "");
+    }
+
+    #[test]
+    fn cause_owners_skip_me_and_a_later_phase_of_the_plan_being_queued() {
+        let items = [
+            item("slug: a\ntags: red cause:c1", "t"),
+            item("slug: b\ntags: cause:c1x", "t"),
+            item("slug: p-p1\ntags: cause:c2\nplan: /x/plans/p.md", "t"),
+        ];
+        assert_eq!(slugs(&items, "cause", "cause:c1", "", ""), ["a"]);
+        assert!(slugs(&items, "cause", "cause:c1", "a", "").is_empty());
+        assert_eq!(slugs(&items, "cause", "cause:c2", "", ""), ["p-p1"]);
+        assert!(
+            slugs(&items, "cause", "cause:c2", "", "/y/p.md").is_empty(),
+            "a phase of the plan being queued is the same work"
+        );
+        assert_eq!(slugs(&items, "cause", "cause:c2", "", "/y/q.md"), ["p-p1"]);
+    }
+
+    #[test]
+    fn a_row_is_owned_by_the_item_on_it_or_taking_it() {
+        let items = [
+            item("slug: a\nrow: ar:ar-1", "t"),
+            item("slug: b\ntakes: ar:ar-2, AR:AR-3", "t"),
+            item("slug: c\nfrom: board:ar:ar-4", "t"),
+        ];
+        assert_eq!(slugs(&items, "row", "ar:ar-1", "", ""), ["a"]);
+        assert_eq!(slugs(&items, "row", "ar:ar-3", "", ""), ["b"]);
+        assert_eq!(
+            slugs(&items, "row", "AR:AR-2", "", ""),
+            ["b"],
+            "takes reads any case"
+        );
+        assert_eq!(slugs(&items, "row", "ar:ar-4", "", ""), ["c"]);
+        assert!(
+            slugs(&items, "row", "AR:AR-1", "", "").is_empty(),
+            "row: is exact"
+        );
+        assert!(slugs(&items, "row", "ar:ar-11", "", "").is_empty());
+    }
+
+    #[test]
+    fn a_pr_is_owned_by_pr_or_open_pr_and_never_by_a_validate_item() {
+        let items = [
+            item("slug: a\npr: o/game#7", "t"),
+            item("slug: b\nopen_pr: o/game#8 o/app#1", "t"),
+            item("slug: v\ntags: validate\npr: o/game#9", "t"),
+        ];
+        assert_eq!(slugs(&items, "pr", "o/game#7", "", ""), ["a"]);
+        assert_eq!(slugs(&items, "pr", "O/App#1", "", ""), ["b"]);
+        assert!(slugs(&items, "pr", "o/game#70", "", "").is_empty());
+        assert!(slugs(&items, "pr", "o/app#7", "", "").is_empty());
+        assert!(slugs(&items, "pr", "o/game#9", "", "").is_empty());
+    }
+
+    #[test]
+    fn an_area_is_project_and_area_in_any_case() {
+        let items = [
+            item("slug: a\nproject: Game\narea: UI", "t"),
+            item("slug: b\nproject: game\narea: net", "t"),
+        ];
+        assert_eq!(slugs(&items, "area", "game:ui", "", ""), ["a"]);
+        assert!(slugs(&items, "area", "app:ui", "", "").is_empty());
+        assert!(slugs(&items, "area", "game:u", "", "").is_empty());
+    }
+
+    #[test]
+    fn a_plan_phase_is_held_by_phases_or_the_tasks_first_line() {
+        let items = [
+            item(
+                "slug: own-p1\nplan: /p/own.md\nphases: 1, 3",
+                "P1 of /p/own.md",
+            ),
+            item("slug: hand", "P4 of the plan /p/own.md: by hand"),
+            item("slug: named", "fix it\nPlan: ~/p/own.md phase P5"),
+            item("slug: inline", "Work on it. Plan: ~/p/own.md phase p6 now"),
+            item("slug: canary\nfrom: canary", "P7 of /p/own.md"),
+            item("slug: other", "P8 of /p/own.mdx"),
+        ];
+        assert_eq!(slugs(&items, "plan", "/q/own.md#1", "", ""), ["own-p1"]);
+        assert_eq!(slugs(&items, "plan", "/q/own.md#3", "", ""), ["own-p1"]);
+        assert!(slugs(&items, "plan", "/q/own.md#2", "", "").is_empty());
+        assert_eq!(slugs(&items, "plan", "/p/own.md#4", "", ""), ["hand"]);
+        assert!(
+            slugs(&items, "plan", "/p/own.md#5", "", "").is_empty(),
+            "only the first line of the task names a phase"
+        );
+        assert_eq!(slugs(&items, "plan", "/p/own.md#6", "", ""), ["inline"]);
+        assert!(
+            slugs(&items, "plan", "/p/own.md#7", "", "").is_empty(),
+            "a canary holds none"
+        );
+        assert!(slugs(&items, "plan", "/p/own.md#8", "", "").is_empty());
+        assert!(slugs(&items, "plan", "/p/own.md#40", "", "").is_empty());
+        assert_eq!(
+            slugs(&items, "plan", "/p/own.md", "", ""),
+            ["own-p1", "hand", "named", "inline", "other"],
+            "with no phase, every item naming the file"
+        );
+        assert_eq!(
+            slugs(&items, "plan", "/p/own.md#4", "hand", ""),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn the_phase_patterns_need_their_terminators() {
+        let b = "own.md";
+        assert!(phase_of_plan("p4 of own.md", "4", b));
+        assert!(phase_of_plan(
+            "phase 4 of the plan ~/x/own.md, then",
+            "4",
+            b
+        ));
+        assert!(phase_of_plan("p4 of ~/x/y/own.md)", "4", b));
+        assert!(!phase_of_plan("p4 of own.mdx", "4", b));
+        assert!(!phase_of_plan("p4 of x-own.md", "4", b));
+        assert!(!phase_of_plan("p44 of own.md", "4", b));
+        assert!(!phase_of_plan("see p4 of own.md", "4", b));
+        assert!(plan_phase("plan: own.md phase 4", "4", b));
+        assert!(plan_phase("x plan: a/own.md phase p4.", "4", b));
+        assert!(!plan_phase("plan: own.md phase 45", "4", b));
+        assert!(!plan_phase("plan: own.md phase 4x", "4", b));
+        assert!(!plan_phase("plan: a b/own.md phase 4", "4", b));
+    }
+
+    #[test]
+    fn an_unknown_kind_is_an_error() {
+        let q = Ask {
+            kind: "nope",
+            value: "x",
+            me: "",
+            own_plan: "",
+        };
+        assert!(owners(&[item("slug: a", "t")], &q).is_err());
+    }
+
+    #[test]
+    fn overlaps_skip_me_my_plan_and_the_plan_being_filed() {
+        let items = [
+            item("slug: me\nplan: /p/mine.md", "t"),
+            item("slug: sib\nplan: /p/mine.md\nrow: ar:ar-1", "t"),
+            item("slug: hand\nrow: ar:ar-1\nsessions: s1 s2", "t"),
+            item("slug: taker\ntakes: ar:ar-2", "t"),
+            item("slug: filed\nrow: ar:ar-2\nplan: /p/new.md", "t"),
+        ];
+        assert_eq!(
+            overlaps(&items, &["me"], "", &["ar-1", "ar-2", "ar-9"]),
+            [
+                "ar-1\thand\tqueued\ts1 s2",
+                "ar-2\ttaker\tqueued\t",
+                "ar-2\tfiled\tqueued\t"
+            ]
+        );
+        assert_eq!(
+            overlaps(&items, &[], "/x/new.md", &["ar:ar-2"]),
+            ["ar:ar-2\ttaker\tqueued\t"]
+        );
+        assert_eq!(
+            overlaps(&items, &[], "", &["ar-1"]),
+            ["ar-1\tsib\tqueued\t", "ar-1\thand\tqueued\ts1 s2"],
+            "negative control: with no self, the plan's own item overlaps"
+        );
+    }
+
+    #[test]
+    fn task_plan_phase_reads_both_forms() {
+        let tp = |l: &str| task_plan_phase(l);
+        let some = |p: &str, n: &str| Some((p.to_string(), n.to_string()));
+        assert_eq!(tp("P6 of /p/x.md: do it"), some("/p/x.md", "6"));
+        assert_eq!(tp("Phase 12 of the plan ~/p/x.md"), some("~/p/x.md", "12"));
+        assert_eq!(tp("P6 of /p/a.md.md now"), some("/p/a.md.md", "6"));
+        assert_eq!(
+            tp("Do it. Plan: /p/x.md phase P3 next"),
+            some("/p/x.md", "3")
+        );
+        assert_eq!(tp("Plan: /p/x.md phase 3"), some("/p/x.md", "3"));
+        assert_eq!(
+            tp("p6 of /p/x.md"),
+            None,
+            "the bash pattern is case-sensitive"
+        );
+        assert_eq!(tp("P6 of /p/x.mdx"), None);
+        assert_eq!(tp("P of /p/x.md"), None);
+        assert_eq!(tp("Plan: /p/x.md phase"), None);
+        assert_eq!(tp("fix the add"), None);
+    }
+
+    #[test]
+    fn row_last_done_reads_whole_lines_in_any_case_across_days() {
+        let s = Scratch::new("owners-rowdone");
+        let d = &s.0;
+        write(
+            &d.join("done/2026-12-01/a.md"),
+            "slug: a\nfinished: 2026-12-01T10:00:00Z\nrow: ar:ar-1\n---\nt\n",
+        );
+        write(
+            &d.join("done/2026-12-02/b.md"),
+            "slug: b\nfinished: 2026-12-02T10:00:00Z\nFROM: BOARD:AR:AR-1\n---\nt\n",
+        );
+        write(
+            &d.join("done/2026-12-03/c.md"),
+            "slug: c\nfinished: 2026-12-03T10:00:00Z\nrow: ar:ar-10\n---\nsee row: ar:ar-1 here\n",
+        );
+        write(&d.join("queued/q.md"), "slug: q\nrow: ar:ar-1\n---\nt\n");
+        assert_eq!(
+            row_last_done(d, "ar:ar-1"),
+            Some(d.join("done/2026-12-02/b.md"))
+        );
+        assert_eq!(
+            row_last_done(d, "ar:ar-10"),
+            Some(d.join("done/2026-12-03/c.md"))
+        );
+        assert_eq!(row_last_done(d, "ar:ar-2"), None);
+    }
+
+    #[test]
+    fn active_items_list_by_state_then_name_and_skip_a_headerless_file() {
+        let s = Scratch::new("owners-active");
+        let d = &s.0;
+        write(&d.join("running/1-r.md"), "slug: r\n---\nt\n");
+        write(&d.join("queued/2-q.md"), "slug: q2\n---\nt\n");
+        write(&d.join("queued/1-q.md"), "slug: q1\n---\nt\n");
+        write(&d.join("queued/3-x.md"), "project: p\n---\nt\n");
+        write(&d.join("review/1-v.md"), "slug: v\n---\nt\n");
+        write(&d.join("done/2026-12-01/1-d.md"), "slug: d\n---\nt\n");
+        let got: Vec<_> = active_items(d)
+            .into_iter()
+            .map(|i| format!("{}:{}", i.state, i.slug))
+            .collect();
+        assert_eq!(got, ["queued:q1", "queued:q2", "running:r", "review:v"]);
+    }
+}

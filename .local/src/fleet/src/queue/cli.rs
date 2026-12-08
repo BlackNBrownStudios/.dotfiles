@@ -5,7 +5,7 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{admission, asks, lock, miss, store, tags};
+use super::{admission, asks, lock, miss, owners, store, tags};
 use crate::clock;
 use std::fs::File;
 use std::io::{BufRead, Write};
@@ -409,6 +409,49 @@ fn op_admission_rows(_: &Call) -> Result<i32, String> {
     }
 }
 
+/// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
+/// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
+/// The caller holds the queue lock (live_owner takes the shared one).
+fn op_owners(c: &Call) -> Result<i32, String> {
+    let items = owners::active_items(Path::new(c.need("--dir")?));
+    let q = owners::Ask {
+        kind: c.need("--kind")?,
+        value: c.need("--value")?,
+        me: c.flag("--self").unwrap_or(""),
+        own_plan: c.flag("--own-plan").unwrap_or(""),
+    };
+    let found = owners::owners(&items, &q)?;
+    lines(
+        &found
+            .iter()
+            .map(|it| format!("{}\t{}\t{}", it.slug, it.state, it.session))
+            .collect::<Vec<_>>(),
+    );
+    Ok(0)
+}
+
+/// `overlaps [--self "<slug> ..."] [--own-plan <file>] <row id>...`: cmd_overlaps' listing.
+fn op_overlaps(c: &Call) -> Result<i32, String> {
+    if c.words.is_empty() {
+        return Err("overlaps needs a row id".into());
+    }
+    let items = owners::active_items(Path::new(c.need("--dir")?));
+    let me: Vec<&str> = c
+        .flag("--self")
+        .unwrap_or("")
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let ids: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    lines(&owners::overlaps(
+        &items,
+        &me,
+        c.flag("--own-plan").unwrap_or(""),
+        &ids,
+    ));
+    Ok(0)
+}
+
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -426,6 +469,10 @@ fn own_flags(op: &str) -> &'static [&'static str] {
             "--board-gate",
         ],
         "pull-ok" => &["--signals"],
+        "owners" => &["--kind", "--value", "--self", "--own-plan"],
+        "overlaps" => &["--self", "--own-plan"],
+        "plan-phase" => &["--line"],
+        "row-last-done" => &["--row"],
         _ => &[],
     }
 }
@@ -463,6 +510,15 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         }
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
+        "owners" => op_owners(c),
+        "overlaps" => op_overlaps(c),
+        "plan-phase" => Ok(
+            owners::task_plan_phase(c.need("--line")?).map_or(EX_NO, |(f, n)| {
+                println!("{f}\t{n}");
+                0
+            }),
+        ),
+        "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         op => Err(format!("store: no op {op}")),
     }
 }

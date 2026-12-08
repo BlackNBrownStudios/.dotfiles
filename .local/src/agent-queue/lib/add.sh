@@ -24,7 +24,7 @@ finished_ok() {
 
 # row_last_done <board>:<key> -> the newest done item naming the row (`row:`, or `from: board:`, as
 # item_row reads it), as latest_done orders a slug's.
-row_last_done() { grep -lixF -e "from: board:$1" -e "row: $1" "$AQ_DIR"/done/*/*.md 2>/dev/null | newest_done; }
+row_last_done() { aq_store row-last-done --row "$1" || store_rc $? || return 0; }
 
 # row_reopened <board>:<key> <finished> [<profile>] -> 0 when the notes log shows the row reopened at or
 # after <finished> (an item's ISO time): new work since that item. 1 when it shows none, 2 when the log
@@ -263,33 +263,10 @@ file_story() {
 #   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
-# Exits LOCK_BUSY's rc, else 1, with nothing printed, when the queue could not be read: a reader that fails reads no owners.
+# The store op `owners` reads it (fleet src/queue/owners.rs). Exits LOCK_BUSY's rc when the queue stayed locked.
 live_owner() {
-  local rows
-  rows="$(collect_rows $ACTIVE)" || return $?
-  jq -r --arg k "$1" --arg v "$2" --arg s "${3:-}" --arg own "${AQ_ITEM_PLAN:-}" "$PLAN_ITEMS_JQ"'
-    def words($f): ($f // "") | ascii_downcase | split("[ ,]+"; null) | map(select(. != ""));
-    def tagged($t): ((" " + (.tags // "") + " ") | contains(" " + $t + " "));
-    def holds_phase($file; $n): ($file | split("/") | last | ascii_downcase | gsub("[.]"; "\\.")) as $b
-      | if (.plan // "") != "" then (words(.phases) | index($n)) != null and names_plan($file)
-        else ((.task // "") | split("\n")[0] | ascii_downcase
-          | test("^(phase |p)" + $n + " of (the plan )?(\\S*/)?" + $b + "([.,;:) ]|$)|plan: (\\S*/)?" + $b + " phase p?" + $n + "\\b")) end;
-    ($v | ascii_downcase) as $lv
-    | ($v | split("#")) as $hash
-    | ($v | index(":") // 0) as $i
-    | .[] | select(.slug != $s)
-    | select(
-        if $k == "area" then
-          (.project | ascii_downcase) == $lv[:$i] and ((.area // "") | ascii_downcase) == $lv[$i + 1:]
-        elif $k == "cause" then
-          tagged($v) and ($own == "" or (names_plan($own) | not))
-        elif $k == "row" then .row == $v or (words(.takes) | index($lv)) != null
-        elif $k == "pr" then
-          (words(.pr) + words(.open_pr) | index($lv)) != null and (tagged("validate") | not)
-        elif $k == "plan" then
-          names_plan($hash[0]) and ($hash[1] == null or holds_phase($hash[0]; $hash[1]))
-        else error("live_owner: no kind " + $k) end)
-    | "\(.slug)\t\(.state)\t\(.session // "")"' <<<"$rows"
+  [ -n "${AQ_HELD-}" ] || lock_read
+  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" || store_rc $?
 }
 
 # cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an
@@ -299,7 +276,7 @@ live_owner() {
 # add --plan phase filing, which file_story passes on, as this process unsets AQ_ITEM_PLAN): one plan's phases
 # share words by design. Reads only; a queue it cannot read exits non-zero, which notes warns on.
 cmd_overlaps() {
-  local self=() rows
+  local self=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --self) [ -n "${2-}" ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."; self+=("$2"); shift 2 ;;
@@ -308,20 +285,8 @@ cmd_overlaps() {
   done
   [ $# -gt 0 ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."
   [ -z "${AQ_OVERLAP_SELF:-}" ] || self+=("$AQ_OVERLAP_SELF")
-  rows="$(collect_rows $ACTIVE)" || return $?
-  jq -r --arg self "${self[*]-}" --arg own "${AQ_OVERLAP_PLAN:-}" "$PLAN_ITEMS_JQ"'
-    def words($f): ($f // "") | ascii_downcase | split("[ ,]+"; null) | map(select(. != ""));
-    def is($id): . == $id or endswith(":" + $id);
-    . as $all
-    | ($self | split(" ") | map(select(. != ""))) as $me
-    | ([$all[] | select(.slug as $s | $me | index($s)) | .plan // empty | select(. != "")]
-       + (if $own == "" then [] else [$own] end)) as $plans
-    | $ARGS.positional[] as $id
-    | $all[]
-    | select((.slug as $s | $me | index($s)) | not)
-    | select(. as $it | [$plans[] | . as $p | $it | names_plan($p)] | any | not)
-    | select(((.row // "") | is($id)) or (words(.takes) | any(is($id))))
-    | "\($id)\t\(.slug)\t\(.state)\t\(.sessions // "")"' --args "$@" <<<"$rows"
+  [ -n "${AQ_HELD-}" ] || lock_read
+  aq_store overlaps --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
 }
 
 # area_held <project> <area> [<slug>] -- warn when another active item of the project already holds the area.
@@ -386,12 +351,7 @@ plan_phase_owner() {
 
 # task_plan_phase <first line of a task> -> "<plan file>\t<phase>" when it opens "P6 of <plan>" or "Phase 6 of the
 # plan <plan>", or carries "Plan: <plan> phase P3" (plan_landed reads the same two forms of a done item), else rc 1.
-task_plan_phase() {
-  local re1='^(Phase |P)([0-9]+) of (the plan )?([^[:space:]]+\.md)([.,;:) ]|$)' re2='Plan: ([^[:space:]]+\.md) phase P?([0-9]+)'
-  if [[ "$1" =~ $re1 ]]; then printf '%s\t%s\n' "${BASH_REMATCH[4]}" "${BASH_REMATCH[2]}"
-  elif [[ "$1" =~ $re2 ]]; then printf '%s\t%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-  else return 1; fi
-}
+task_plan_phase() { aq_store plan-phase --line "$1" || store_rc $?; }
 
 # board_row_owner <from> -- a promote's add (`--from board:<project>:<id>`) is refused, exit AQ_EX_OWNED, when another
 # live item already works or takes that row, as --row (link_row) and --takes are: one row, one live item.
