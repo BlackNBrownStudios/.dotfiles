@@ -15,8 +15,8 @@
 const CONTROLS_COLS = { project: ["project", "n"], stage: ["stage", "muted"], dispatch: ["dispatch", "", true], share: ["share", "", true], focus: ["focus", "", true] };
 const controlsT = tblTab({
   tab: "flow", id: "flow-dp", el: "flow", pre: CONTROLS_PRE, hint: "search, or dispatch:off", refresh: () => settingsRefresh(),
-  table: () => sset.data?.projects.dispatch?.table, open: () => sset.open, wrap: (h) => `<div data-tbl="${CONTROLS_PRE}">${h}</div>`,
-  body: () => controlsBody(sset.data.projects), render: () => settingsRender(),
+  table: () => sset.projects?.dispatch?.table, open: () => sset.open, wrap: (h) => `<div data-tbl="${CONTROLS_PRE}">${h}</div>`,
+  body: () => controlsBody(sset.projects), render: () => settingsRender(),
 });
 
 // Each project's dispatch (off: dispatch starts none of its rows; backfill: only once no other board
@@ -37,6 +37,7 @@ function controlsBody(g) {
 }
 
 function dispatchProjects(g) {
+  if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(g.error, { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
     `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
@@ -104,7 +105,7 @@ $("flow").addEventListener("click", (e) => {
 function dispatchControls(d) {
   const groups = d.groups.filter((g) => g.inner === "dispatch").map((g) =>
     secHead("", g.title.text, g.items.length, "", "h3") + setTable(g.items, settingsRowOpts())).join("");
-  return groups + dispatchProjects(d.projects);
+  return groups + dispatchProjects(sset.projects);
 }
 
 // The picture reads on its own source, so a settings read that failed leaves it drawn; its own box

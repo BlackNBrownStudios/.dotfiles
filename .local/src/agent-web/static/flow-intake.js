@@ -38,8 +38,8 @@ function intakeHours() {
 const GATES_COLS = { project: ["project", "n"], intake: ["intake", "", true], inbox: ["inbox", "", true] };
 const gatesT = tblTab({
   tab: "flow", id: "flow-gb", el: "flow", pre: GATES_PRE, hint: "search, or intake:paused", refresh: () => settingsRefresh(),
-  table: () => sset.data?.projects.intake?.table, open: () => sset.open, wrap: (h) => `<div data-tbl="${GATES_PRE}">${h}</div>`,
-  body: () => gatesBody(sset.data.projects.intake), render: () => settingsRender(),
+  table: () => sset.projects?.intake?.table, open: () => sset.open, wrap: (h) => `<div data-tbl="${GATES_PRE}">${h}</div>`,
+  body: () => gatesBody(sset.projects.intake), render: () => settingsRender(),
 });
 
 // Each board's own intake and inbox switch: paused takes no new agent row, only your own words;
@@ -51,8 +51,9 @@ function gatesBody(t) {
   return tblPanel(tblHead(t.table, GATES_COLS), rows);
 }
 
-function intakeProjects(d) {
-  const g = d.projects;
+function intakeProjects() {
+  const g = sset.projects;
+  if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(g.error, { card: true });
   return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html() +
     `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them; the intake link's lines above count today's rows (<code>notes ingest cap</code>).</div>`;
@@ -61,8 +62,9 @@ function intakeProjects(d) {
 // The cap and window rows, then the boards.
 function intakeGates(d) {
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  return secHead("", "Gates", d.projects.error ? null : `${d.projects.intake.table.total} boards`, "", "h3") +
-    setTable(items, settingsRowOpts()) + intakeProjects(d);
+  const g = sset.projects;
+  return secHead("", "Gates", !g || g.error ? null : `${g.intake.table.total} boards`, "", "h3") +
+    setTable(items, settingsRowOpts()) + intakeProjects();
 }
 
 function intakeInner() {

@@ -30,7 +30,7 @@ const done = { ok: true, status: 204, headers: { get: () => "" } };
 let now = null;
 let nowLive = null;
 // A read with view keys answers as one without: what each key cuts is settings.rs's, tested there.
-const reply = (url, init, write = () => done) => { const path = url.split("?")[0]; return path === "/api/settings" ? json(served(now)) : path === "/api/settings/live" ? json(servedLive(nowLive)) : write(url, init); };
+const reply = (url, init, write = () => done) => { const path = url.split("?")[0]; return path === "/api/settings" ? json(served(now)) : path === "/api/settings/projects" ? json(servedProjects(now)) : path === "/api/settings/live" ? json(servedLive(nowLive)) : write(url, init); };
 let prompts = [], yes = true;
 let answer = () => done;
 const ctx = vm.createContext({
@@ -65,10 +65,12 @@ const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, ch
 // What settings.rs answers for a page or the live switches written here in their old one-list
 // shape: the projects as Flow's two tables, the holds and watches each with its table and the
 // holds' `held`. Data already in the served shape passes through.
-const served = (p) => {
-  if (!p?.projects?.rows) return p;
+// /api/settings carries no projects (they are Flow's own read, /api/settings/projects): a test's page keeps them for its helpers.
+const served = (p) => { if (!p) return p; const { projects, ...rest } = p; return rest; };
+const servedProjects = (p) => {
+  if (!p?.projects?.rows) return p?.projects;
   const { rows, ...g } = p.projects;
-  return { ...p, projects: { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "share", "focus"]) } };
+  return { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "share", "focus"]) };
 };
 const servedLive = (l) => (!l || l.holds.table ? l : {
   ...l,
@@ -187,6 +189,27 @@ test("End on the row ends what is in force; the opened row lists each window wit
   assert.match(o, /<div class="cline"><b>9<\/b>, by hand <span class="cchip state">Shadowed<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
   assert.match(o, /<div class="cline"><b>5<\/b>, by config file <span class="cchip state">Default<\/span><\/div>/);
   assert.doesNotMatch(show(page([item({ source: "default", source_text: "default", schedule: [] })])), /data-end=/, "a default has no End");
+});
+
+test("Set and End patch the key's row from the answer at once, before the page read behind them lands", async () => {
+  show(page([item()]));
+  const fresh = item({ value: 12, value_text: "12" });
+  const ended = item();
+  const held = []; // the page reads behind a write wait here, so only the answer can have moved the row
+  const was = ctx.fetch;
+  ctx.fetch = async (url, init) => (url === "/api/settings" ? new Promise((r) => held.push(r)) : was(url, init));
+  try {
+    answer = (url) => (url === "/api/settings/set" ? json(fresh) : json(ended));
+    edit("value", "12");
+    click({ set: KEY });
+    await tick(); await tick(); await tick();
+    assert.equal(run(`settingsItemOf("${KEY}").value_text`), "12", "the row is the answer's item");
+    assert.match(box.innerHTML, /data-sf="value" value="12"/);
+    assert.ok(held.length, "and the page is read again behind it");
+    click({ end: KEY });
+    await tick(); await tick(); await tick();
+    assert.equal(run(`settingsItemOf("${KEY}").value_text`), "9", "End shows what the store holds after it");
+  } finally { ctx.fetch = was; held.forEach((r) => r(json(served(now)))); await tick(); answer = () => done; }
 });
 
 test("Set posts the typed value as a standing override, and the draft is dropped", async () => {
@@ -352,7 +375,7 @@ test("each inner tab draws and reads only its own source, and each read runs onl
 const showControls = (p) => {
   now = p;
   run("st.tab = 'flow'");
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
+  Object.assign(run("sset"), { data: served(p), projects: servedProjects(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
   run("settingsRender()");
   run("st.tab = 'settings'");
   return controls.innerHTML;
@@ -733,7 +756,7 @@ const hoursRead = (hours) => ({ errors: [], hours: hours.map(([at, came_in, admi
 const showGates = (p, hours = hoursRead([])) => {
   now = p;
   run("st.tab = 'flow'");
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, row: {}, recent: null, said: {} });
+  Object.assign(run("sset"), { data: served(p), projects: servedProjects(p), err: null, open: {}, draft: {}, msg: {}, row: {}, recent: null, said: {} });
   Object.assign(run("fin"), { hours, err: null });
   run("settingsRender()");
   run("st.tab = 'settings'");
@@ -869,7 +892,7 @@ test("a hold's toast names the hold it replaced even when the holds' view hides 
   assert.match(run("slive.toast.text"), /was held by ucp-3442 until Tue 09:00/);
 });
 
-test("Flow's two project tables read /api/settings with their own view keys", async () => {
+test("Flow's two project tables read /api/settings/projects with their own view keys", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, rows: [row], focus_hours: [] } }));
   assert.match(h, /<div data-tbl="dp">/);
@@ -877,11 +900,11 @@ test("Flow's two project tables read /api/settings with their own view keys", as
   asked = [];
   run(`controlsT.view({ q: "dispatch:off" })`);
   await tick(); await tick();
-  assert.ok(asked.some(([u]) => u === "/api/settings?dpq=dispatch%3Aoff"), JSON.stringify(asked));
+  assert.ok(asked.some(([u]) => u === "/api/settings/projects?dpq=dispatch%3Aoff"), JSON.stringify(asked));
   asked = [];
   run(`gatesT.view({ s: "paused" })`);
   await tick(); await tick();
-  assert.ok(asked.some(([u]) => u === "/api/settings?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
+  assert.ok(asked.some(([u]) => u === "/api/settings/projects?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
   run("st.views.flow = ''; st.tab = 'settings'");
 });
 
