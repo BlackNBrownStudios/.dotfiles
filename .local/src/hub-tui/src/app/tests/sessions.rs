@@ -1038,7 +1038,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
         lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules"),
         "{s}"
     );
-    // Home draws the work site's cards only (`cards::home`); the Queue card is the Overview's.
+    // Home draws the work site's cards only (`cards::site`); the Queue card is the Overview's.
     assert!(!s.contains("QUEUE  ") && !s.contains("SESSIONS  "), "{s}");
     a.handle(key(Tab::Overview.digit()));
     let s = screen(&mut a, 140, 50);

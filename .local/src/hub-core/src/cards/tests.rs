@@ -1424,7 +1424,7 @@ fn home_draws_only_its_own_sites_cards() {
         Card::new("red", "Main red", ""),
     ];
     all.extend(grid(&Default::default()));
-    let ids: Vec<_> = home(all).iter().map(|c| c.tab).collect();
+    let ids: Vec<_> = site(&all, "work").iter().map(|c| c.tab).collect();
     assert_eq!(
         ids,
         ["needs", "board", "projects"],

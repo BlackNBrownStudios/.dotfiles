@@ -110,6 +110,7 @@ fn boards() -> Boards {
         hist: vec![],
         rundowns: vec![],
         rundowns_total: 0,
+        today: None,
     }
 }
 
