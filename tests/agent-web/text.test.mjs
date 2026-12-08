@@ -192,3 +192,52 @@ test("negative control: a second reader of the action table is found", () => {
   const real = files();
   assert.deepEqual(actionReaders({ ...real, "ui.js": real["ui.js"] + '\nconst t = () => api("/api/action");\n' }), ["actbar.js", "ui.js"]);
 });
+
+// The write ratchet: every POST, PUT and DELETE in static/ goes through mutate (ui.js), the one
+// write layer, which holds the pending state, the patch and its rollback, the said failure and the
+// invalidates. A write is a quoted verb or a `method` key on a line with no mutate( call, outside
+// mutate's own body; fetch and reach, the low-level helpers, are ui.js's alone; and the writers
+// mutate replaced do not come back.
+const WRITE = [/["'`](?:POST|PUT|DELETE|PATCH)["'`]/, /[{,]\s*method\s*[:,}]/];
+const LOW = /(?<![.\w])(?:fetch|reach)\s*\(/;
+const GONE = /(?<![.\w])(?:post|actRun|putBase|bWrite|qAct|releaseHold|alActRun)\s*\(/;
+const MUTATE_BODY = /^async function mutate\(o\) \{[\s\S]*?^\}$/m;
+export const writers = (all) => {
+  const bad = [];
+  for (const [name, src] of Object.entries(all)) {
+    const body = name === "ui.js" ? src.replace(MUTATE_BODY, (m) => m.replace(/[^\n]/g, "")) : src;
+    body.split("\n").forEach((line, i) => {
+      const at = `${name}:${i + 1}`;
+      if (WRITE.some((re) => re.test(line)) && !/\bmutate\(/.test(line)) bad.push(`${at}: a write outside mutate`);
+      if (LOW.test(line) && name !== "ui.js") bad.push(`${at}: fetch or reach outside ui.js`);
+      if (GONE.test(line)) bad.push(`${at}: a writer mutate replaced`);
+    });
+  }
+  return bad;
+};
+
+test("every POST, PUT and DELETE in static/ goes through mutate", () => {
+  assert.deepEqual(writers(files()), []);
+});
+
+test("negative control: a raw write, a method key, a fetch, a gone writer and a write in ui.js outside mutate are refused", () => {
+  const real = files();
+  const planted = {
+    ...real,
+    "board.js": real["board.js"] + '\nconst w = () => api("/api/board", { method: "POST", body: "{}" });\n',
+    "queue.js": real["queue.js"] + '\nconst m = (method) => api("/api/queue", { method });\n',
+    "home.js": real["home.js"] + '\nconst f = () => fetch("/api/queue");\n',
+    "focus.js": real["focus.js"] + '\nconst g = () => actRun("batch-take", {});\n',
+    "ui.js": real["ui.js"] + '\nconst h = () => reach("/api/board", { method: "DELETE" });\n',
+  };
+  const said = writers(planted).map((s) => s.replace(/:\d+:/, ":"));
+  assert.deepEqual(said.sort(), [
+    "board.js: a write outside mutate",
+    "focus.js: a writer mutate replaced",
+    "home.js: fetch or reach outside ui.js",
+    "queue.js: a write outside mutate",
+    "ui.js: a write outside mutate",
+  ]);
+  // A mutate call naming its method is the layer itself, and stays clean.
+  assert.deepEqual(writers({ "x.js": 'mutate({ route: "/api/focus", method: "PUT", params: {} });\n' }), []);
+});
