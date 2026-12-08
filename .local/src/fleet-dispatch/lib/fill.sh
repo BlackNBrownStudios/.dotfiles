@@ -78,6 +78,25 @@ board_fresh() {
   [ "$BOARD_FRESH" = yes ]
 }
 
+# fill_held_record -- after a real pass, under its lock: FILL_HELD_REC counts the passes in a row whose fill held on
+# a board behind origin (board_fresh said no), with the first one's time and this pass's; any other pass (the board
+# fresh, a promote hold, no fill read) writes 0. A run whose last pass is over DISPATCH_STARVED_MIN old starts again at
+# this one: the passes stopped between, or the lease was on another host. starved reads it (fill_held_streak).
+# 2026-12-08: 33 passes in a row held their fill from 04:54 while starts went on, so nothing paged and the queue drained to 5.
+fill_held_record() {
+  local now n=0 was first last
+  now=$(date +%s) first=$now
+  if [ "${BOARD_FRESH:-}" = no ]; then
+    read -r was first last <"$FILL_HELD_REC" 2>/dev/null || :
+    if [[ "${was:-}" =~ ^[1-9][0-9]*$ && "${first:-}" =~ ^[0-9]+$ && "${last:-}" =~ ^[0-9]+$ ]] &&
+      [ "$last" -ge $(( now - DISPATCH_STARVED_MIN * 60 )) ]; then n=$was; else first=$now; fi
+    n=$(( n + 1 ))
+  fi
+  mkdir -p "${FILL_HELD_REC%/*}" && printf '%s %s %s\n' "$n" "$first" "$now" >"$FILL_HELD_REC.$$" && mv -f "$FILL_HELD_REC.$$" "$FILL_HELD_REC" ||
+    { rm -f "$FILL_HELD_REC.$$"; say "fill: could not write $FILL_HELD_REC"; }
+  return 0
+}
+
 # unjudged_rows ->the open rows no verdict covers yet, tier-3 rows and day candidates, once each. A
 # row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
 # judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.

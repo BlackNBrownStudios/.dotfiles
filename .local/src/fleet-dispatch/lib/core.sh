@@ -609,6 +609,8 @@ main() {
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
+      # Whether this pass's fill held on a board behind origin, for starved (fill_held_record); a pass that lost the lock filled nothing to say.
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || fill_held_record
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }

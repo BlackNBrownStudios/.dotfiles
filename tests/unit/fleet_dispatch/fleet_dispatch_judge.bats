@@ -300,6 +300,19 @@ EOF
   assert_output --partial 'would queue: game'
 }
 
+@test "run: each real pass records whether its fill held on a board behind origin, and a fresh one ends the count (fill_held_record)" {
+  game_ready
+  stub store-sync-age 'exit 1'
+  local i; for i in 1 2; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+    assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" "$i"
+  done
+  # NEGATIVE CONTROL: the store up to origin, and the count is 0.
+  stub store-sync-age 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
+}
+
 @test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
   game_ready
   stub store-sync-age 'exit 1'
