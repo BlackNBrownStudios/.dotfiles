@@ -1,0 +1,171 @@
+//! pipeline-json's reads: each file chain.sh gathered, read the way the old jq read it.
+
+use super::ingest::{intake, read_ingest, registry, IntakeState};
+use super::snapshot::snapshot;
+use super::steps::Reads;
+use super::{epoch, or_null};
+use crate::bench::board;
+use crate::json::{self, Value};
+use std::collections::HashSet;
+use std::path::Path;
+
+/// Where pipeline-json reads each source chain.sh gathered; None for one it could not read.
+pub struct Sources<'a> {
+    pub t: i64,
+    pub registry: &'a Path,
+    /// kpi-thresholds as one JSON object
+    pub limits: &'a Path,
+    pub profile: &'a str,
+    pub ingest: Option<&'a Path>,
+    /// the runner confs (LEDGER_CONF_DIR), whose NAMEs are the flow's runner doors
+    pub conf_dir: Option<&'a Path>,
+    /// the intake runner's agent-proof state (BENCH_INTAKE_DIR) and how many pass lines to read
+    pub intake_dir: Option<&'a str>,
+    pub intake_tail: usize,
+    pub stopped: Option<&'a Path>,
+    pub items: Option<&'a Path>,
+    pub done: Option<&'a Path>,
+    pub feed: Option<&'a Path>,
+    pub record: Option<&'a Path>,
+    pub verdicts: Option<&'a Path>,
+    pub headroom: Option<&'a Path>,
+    pub passes: Option<&'a Path>,
+    pub cap: Option<&'a Path>,
+    pub low_water: Option<f64>,
+    pub holder: &'a str,
+}
+
+fn read(p: &Path) -> Option<String> {
+    let bytes = std::fs::read(p).ok()?;
+    Some(
+        String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    )
+}
+
+/// Every JSON value of a file; None when it cannot be read or is not JSON (a failed `jq -s`).
+fn all(p: Option<&Path>) -> Option<Vec<Value>> {
+    board::values(p?).ok()
+}
+
+/// The file's first value that `keep` takes (`jq -ce 'select(...)'` then `[0]`); null when none
+/// does or the file is not JSON throughout.
+fn first_where(p: Option<&Path>, keep: fn(&Value) -> bool) -> Value {
+    all(p)
+        .and_then(|vs| vs.into_iter().find(keep))
+        .unwrap_or(Value::Null)
+}
+
+/// The runner names the flow counts as doors: each conf's first `NAME=`, else its file name.
+fn runners(dir: Option<&Path>) -> HashSet<String> {
+    let Some(entries) = dir.and_then(|d| std::fs::read_dir(d).ok()) else {
+        return HashSet::new();
+    };
+    entries
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            let stem = name
+                .strip_suffix(".conf")
+                .filter(|_| !name.starts_with('.'))?;
+            let text = read(&dir?.join(&name)).unwrap_or_default();
+            let n = text
+                .lines()
+                .find_map(|l| l.strip_prefix("NAME="))
+                .unwrap_or("");
+            Some(if n.is_empty() {
+                stem.to_string()
+            } else {
+                n.to_string()
+            })
+        })
+        .collect()
+}
+
+/// A file's text as `$(cat f)` holds it: trailing newlines cut.
+fn trimmed(p: &Path) -> Option<String> {
+    read(p).map(|s| s.trim_end_matches('\n').to_string())
+}
+
+/// The intake step's object over the runner's state dir; null when its log cannot be read or
+/// holds no pass line (the grep in the old pipe failed it).
+fn intake_at(dir: Option<&str>, tail: usize, t: i64) -> Value {
+    let Some(d) = dir else { return Value::Null };
+    let Some(log) = read(&Path::new(d).join("activity.log")) else {
+        return Value::Null;
+    };
+    if !log.split('\n').any(|l| l.contains(" outcome=")) {
+        return Value::Null;
+    }
+    let since = trimmed(&Path::new(d).join("held_since"))
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<f64>().ok());
+    let why = trimmed(&Path::new(d).join("held_why")).unwrap_or_default();
+    let s = IntakeState {
+        log: &log,
+        since,
+        why: &why,
+        name: d.rsplit('/').next().unwrap_or(d),
+        tail,
+    };
+    intake(&s, t)
+}
+
+/// The dispatch pass record's lines of the 24h before t, each with its epoch.
+fn passes_at(p: Option<&Path>, t: i64) -> Option<Vec<(i64, Value)>> {
+    let text = read(p?)?;
+    Some(
+        text.split('\n')
+            .filter_map(json::parse)
+            .filter(|v| matches!(v, Value::Obj(_)))
+            .filter_map(|v| Some((epoch(v.at("ts"))?, v)))
+            .filter(|(e, _)| *e > t - 86_400)
+            .collect(),
+    )
+}
+
+/// The snapshot over what chain.sh gathered, or why the registry cannot be read.
+pub fn json(src: &Sources) -> Result<Value, String> {
+    let bad = || {
+        format!(
+            "pipeline: the stage registry {} cannot be read, so there are no steps to count",
+            src.registry.display()
+        )
+    };
+    let reg = match board::values(src.registry).map_err(|_| bad())?.as_slice() {
+        [r] => registry(r).ok_or_else(bad)?,
+        _ => return Err(bad()),
+    };
+    let t = src.t;
+    let feed = first_where(src.feed, |v| matches!(v.at("rows"), Value::Arr(_)));
+    let inbox = match feed.at("inbox").at("lines") {
+        Value::Arr(l) => Some(l.iter().map(|x| x.at("text").clone()).collect()),
+        _ => None,
+    };
+    let reads = Reads {
+        t,
+        runners: runners(src.conf_dir),
+        ingest: src.ingest.and_then(read).map(|text| read_ingest(&text, t)),
+        intake: intake_at(src.intake_dir, src.intake_tail, t),
+        limits: board::first(src.limits).unwrap_or(Value::Null),
+        stop: first_where(src.stopped, |v| matches!(v, Value::Obj(_))),
+        items: all(src.items),
+        done: all(src.done),
+        rows: match feed.at("rows") {
+            Value::Arr(r) => Some(r.clone()),
+            _ => None,
+        },
+        inbox,
+        backlog: Some(feed.at("totals").at("backlog"))
+            .filter(|v| v.as_f64().is_some())
+            .map_or(Value::Null, Value::clone),
+        record: first_where(src.record, |v| matches!(v.at("steps"), Value::Arr(_))),
+        verdicts: all(src.verdicts),
+        headroom: first_where(src.headroom, |v| matches!(v, Value::Obj(_))),
+        passes: passes_at(src.passes, t),
+        profile: src.profile.to_string(),
+        cap: all(src.cap),
+        low_water: or_null(src.low_water),
+        holder: src.holder.to_string(),
+    };
+    Ok(snapshot(&reg, &reads))
+}
