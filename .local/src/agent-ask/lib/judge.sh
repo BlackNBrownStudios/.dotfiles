@@ -457,14 +457,21 @@ route_physical() {
 }
 
 # open_action_hold <question> <board>: print the oldest standing hold route_physical set for the
-# same question (board_text) on the same sheet, read from its reason; fail when none stands or
-# `agent-hold list` fails.
+# same question (board_text) on the same sheet, read from its reason: the question squeezed as
+# agent-hold set's `oneline` stores it, then ` (agent-ask <id>, a row on the <board> sheet); release
+# when done` exactly. The strings reach awk through ENVIRON, since -v would expand a backslash in the
+# question. Fails when none stands or `agent-hold list` fails.
 open_action_hold() {
-  local pre="the human must: $1 (agent-ask " post=", a row on the $2 sheet); release when done"
   # shellcheck disable=SC2086 # a word list
   $AGENT_ASK_HOLD_CMD list --kind resource 2>/dev/null |
-    awk -F'\t' -v pre="$pre" -v post="$post" \
-      '$1 ~ /^human-/ && $3 == "agent-ask" && index($4, pre) == 1 && index($4, post) { print $2 "\t" $1 }' |
+    OAH_PRE="the human must: $(oneline "$1") (agent-ask " OAH_POST=", a row on the $2 sheet); release when done" \
+    awk -F'\t' '
+      $1 ~ /^human-/ && $3 == "agent-ask" && index($4, ENVIRON["OAH_PRE"]) == 1 {
+        rest = substr($4, length(ENVIRON["OAH_PRE"]) + 1)
+        sub(/ \(granted: [^)]*\)$/, "", rest)
+        n = index(rest, ENVIRON["OAH_POST"])
+        if (n > 1 && substr(rest, n) == ENVIRON["OAH_POST"] && substr(rest, 1, n - 1) ~ /^[A-Za-z0-9_-]+$/) print $2 "\t" $1
+      }' |
     sort | awk -F'\t' 'NR == 1 { print $2; found = 1 } END { exit !found }'
 }
 

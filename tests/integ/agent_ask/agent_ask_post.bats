@@ -358,6 +358,14 @@ load 'common'
   id="$(basename "$(the_ask)" .md)"
   assert_called "run(demo): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
   grep -q "^set human-$id " "$BATS_TEST_TMPDIR/hold.calls"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  # a backslash and a double space join the reason agent-hold stored squeezed, granted or not
+  printf '%s\n' "human-bs${held}copy C:\\new  to the drive? (agent-ask bs, a row on the demo sheet); release when done (granted: hc-1)" \
+    | sed 's/  to/ to/' > "$BATS_TEST_TMPDIR/hold.list"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'copy C:\new  to the drive?'
+  assert_failure 2
+  [[ "$stderr" == *"'agent-hold check human-bs'"* ]]
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
 }
 
 @test "sweep: a pending action ask post left with the human becomes a run row at #high, one with a resume too; a queue hold, no key, a held or unreadable credential or a live asker stays" {
