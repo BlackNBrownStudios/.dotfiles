@@ -121,6 +121,18 @@ test("a read landing mid-write keeps the patched value, and after the write sett
   assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "once settled, the next read wins");
 });
 
+test("a write's record goes in under the patch of another write still in flight, which applies once", async () => {
+  const p = page();
+  p.hold("/api/queue", { n: 0, items: [] });
+  p.run(`globalThis.one = mutate({ route: "/api/one", patch: { "/api/queue": (d) => ({ ...d, n: d.n + 1 }) } })`);
+  p.run(`globalThis.two = mutate({ route: "/api/two", into: { "/api/queue": (d, a) => ({ ...d, items: [a.item] }) } })`);
+  await p.settle();
+  await p.answerAt(1, 200, { item: "x" });
+  assert.deepEqual(p.val(`queryPeek("/api/queue").data`), { n: 1, items: ["x"] }, "the record, with the other patch on top once");
+  await p.answer(200, {});
+  assert.deepEqual(p.val(`queryPeek("/api/queue").data`), { n: 1, items: ["x"] }, "both settled, nothing moves");
+});
+
 test("a patch shows at once and is put back on a refusal, whose reason is shown in the toast", async () => {
   const p = page();
   p.hold("/api/board?project=x", ROWS);

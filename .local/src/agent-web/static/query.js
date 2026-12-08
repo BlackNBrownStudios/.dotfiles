@@ -60,7 +60,8 @@ function queryTell(e) {
   for (const t of QUERY_TABS) try { t.tell(e); } catch (err) { (globalThis.reportError || console.error)(err); }
 }
 // What a key shows for a server answer v: v with every patch of a write still in flight on top
-// (queryPatch), each on a copy. v itself is kept as the base an undo goes back to.
+// (queryPatch), each on a copy. v itself is kept as the base: an undo goes back to it, a settled
+// write's patch folds into it, and a write's own record (mutateInto) is built on it.
 function queryPinned(e, v) {
   e.base = v;
   return e.pins.reduce((d, p) => p.fn(d === undefined ? undefined : JSON.parse(JSON.stringify(d))), v);
@@ -111,7 +112,7 @@ function queryPeek(path) {
   const key = queryKey(path);
   const e = QUERY.get(key) || (keptRead(key) ? queryEntry(path) : null);
   if (!e || (e.data === undefined && !e.err && !e.fetching)) return null;
-  return { key, data: e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev, stale: e.stale };
+  return { key, data: e.data, base: e.pins.length ? e.base : e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev, stale: e.stale };
 }
 
 // querySet(path, data): data is the key's answer now (a write's own answer): memory and the kept
@@ -133,8 +134,9 @@ function queryPut(e, path, data) {
 // answer and returns the new one, which shows at once. A read in flight lands on nothing, and
 // until the write settles every answer that lands on the key (a read, a querySet) shows with fn
 // on top, so a re-read that started mid-write never puts the old value back. Returns
-// { settle, undo }: settle when the write answered (what shows stays, the next answer wins);
-// undo when it failed (the newest answer shows without fn, under the other writes' patches).
+// { settle, undo }: settle when the write answered (fn folds into the base, so what shows stays
+// until the next answer wins); undo when it failed (the base shows without fn, under the patches
+// of writes still in flight).
 function queryPatch(path, fn) {
   const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
   if (!e.pins.length) e.base = e.data;
@@ -143,7 +145,10 @@ function queryPatch(path, fn) {
   queryPut(e, path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
   const drop = () => { const i = e.pins.indexOf(pin); if (i >= 0) e.pins.splice(i, 1); return i >= 0; };
   return {
-    settle: drop,
+    settle() {
+      if (!drop()) return;
+      try { e.base = fn(e.base === undefined ? undefined : JSON.parse(JSON.stringify(e.base))); } catch (err) { (globalThis.reportError || console.error)(err); }
+    },
     undo() {
       if (!drop()) return;
       // Nothing landed since the patch: the whole answer from before it, as it was.

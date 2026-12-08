@@ -181,13 +181,14 @@ function mutatePatch(patch, pins) {
     if (p && p.data !== undefined) pins.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
   }
 }
-// The server's record into each kept key. The write is done by now: a fn that throws on an odd
-// answer is reported and the key left to its invalidate, never told as a failed write.
+// The server's record into each kept key, built on its base so the patches of writes still in
+// flight go on top once. The write is done by now: a fn that throws on an odd answer is reported
+// and the key left to its invalidate, never told as a failed write.
 function mutateInto(into, v) {
   for (const [k, fn] of Object.entries(into || {})) {
     try {
       const p = queryPeek(k);
-      const next = p && p.data !== undefined ? fn(JSON.parse(JSON.stringify(p.data)), v) : undefined;
+      const next = p && p.base !== undefined ? fn(JSON.parse(JSON.stringify(p.base)), v) : undefined;
       if (next !== undefined) querySet(p.path, next);
     } catch (e) { (globalThis.reportError || console.error)(e); }
   }

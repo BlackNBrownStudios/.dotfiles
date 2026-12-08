@@ -515,7 +515,8 @@ const qDispatchShown = () => st.tab === "flow" && qPick()?.[0]?.key === "dispatc
 // Drop asks why before it posts.
 const CAND_ACTS = { start: "Start", promote: "Sooner", demote: "Later", drop: "Drop" };
 // A candidate control's pending id: its verb on its row (the row's text, which a re-rank keeps).
-const qCandId = (verb, c) => `cand:${verb}:${c.profile}/${c.project}/${c.lane}:${c.text}`;
+// Keyed by the row's id, which a priority change leaves alone (its text carries the priority).
+const qCandId = (verb, c) => `cand:${verb}:${c.profile}/${c.project}/${c.lane}:${c.key || c.text}`;
 function qCandActs(c) {
   if (qcd.dropping === c.rank) {
     return `<input data-cdropwhy="${c.rank}" value="${esc(qcd.why || "")}" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${c.rank}"${pendingAttrs(qCandId("drop", c))}>Drop</button> <button class="btn sm" data-cdropno="1">Keep</button>`;
