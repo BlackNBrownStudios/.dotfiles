@@ -168,12 +168,53 @@ held_slot() {
 
 @test "a Forgejo PR the store first read after its branch was deleted (no branch) is reapable by its head" {
   make_forgejo_candidate
-  ss_answer prs.git.example.test_me_repo.out "$(printf '[{"number":7,"branch":null,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  # the head pass reads every repo's store (`prs all`), Forgejo's rows among them
+  ss_answer prs.all.out "$(printf '[{"number":7,"branch":null,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output ''
   # negative control: a branchless merged PR whose head is another commit is not this tree's
-  ss_answer prs.git.example.test_me_repo.out '[{"number":7,"branch":null,"state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  ss_answer prs.all.out '[{"number":7,"branch":null,"state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a detached tree at a merged PR's head is reapable, whichever repo's store holds the PR, and a later commit pins it" {
+  # A review checkout (`gh pr checkout --detach`) has no branch; the PR it checked out may be another
+  # repo's, when the review was cut in the wrong slot (2026-12-08: two such trees, archived as 160 MB bundles).
+  make_squash_candidate
+  git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach
+  # NEGATIVE CONTROL: no merged PR, or a merged PR at another head, keeps it
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out '[{"number":9,"repo":"me/other","branch":"fix/y","state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  # an open PR at this head is not landed either
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"fix/y","state":"OPEN","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  # the PR merged, in another repo's store: landed
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"fix/y","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # a commit past the merged head is this tree's own work
+  printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a store that cannot answer for every repo pins a detached tree" {
+  make_squash_candidate
+  git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  ss_answer prs.all.rc 1
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'not merged'
