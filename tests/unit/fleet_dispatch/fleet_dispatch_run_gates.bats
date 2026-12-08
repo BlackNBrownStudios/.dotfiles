@@ -534,9 +534,10 @@ backfill_ready() {
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   export DISPATCH_BACKFILL_PROJECTS=game
   stub judge-stub 'exit 75'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  # A real run: a dry run calls no judge.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'judge stopped at its budget'
   assert_output --partial 'backfill: game wait, since the judge stopped on its budget'
-  refute_output --partial 'would queue: game'
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a budget stop queued a backfill row"
 }
