@@ -72,7 +72,9 @@ pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
         if s == own {
             return Err(format!("--after {s}: an item cannot wait on itself"));
         }
-        if find_item(dir, s).is_none() && store::done_status(dir, s).is_none() {
+        if find_item(dir, s).is_none()
+            && !store::done_status(dir, s).is_some_and(|st| !st.is_empty())
+        {
             return Err(format!("--after {s}: no item has that slug"));
         }
     }
@@ -272,7 +274,7 @@ impl<'a> Writer<'a> {
             });
             if !is_row
                 || find_item(&self.w.dir, s).is_some()
-                || store::done_status(&self.w.dir, s).is_some()
+                || store::done_status(&self.w.dir, s).is_some_and(|st| !st.is_empty())
             {
                 items.push(s);
             } else if has_word(&self.rows_filed, s) {
