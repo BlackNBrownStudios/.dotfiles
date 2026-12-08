@@ -1176,13 +1176,16 @@ fn a_page_citing_a_repo_doc_may_not_land_under_projects() {
 }
 
 #[test]
-fn a_repo_doc_no_op_cites_is_ledgered_as_rejected() {
+fn a_repo_doc_the_model_rejects_with_a_reason_is_ledgered_as_rejected() {
     let root = registered("repo-ledger-rejected");
     let kept = ".repos/home/docs/nut-ups.md";
     let index = ".repos/home/docs/index.md";
     fs::create_dir_all(root.join(".repos/home/docs")).unwrap();
     fs::write(root.join(kept), NUT).unwrap();
     fs::write(root.join(index), "# Index\n").unwrap();
+    // Read and cited by no op, but with no reason given: not a judgement, so not rejected.
+    let mute = ".repos/home/docs/mute.md";
+    fs::write(root.join(mute), "# Mute\n").unwrap();
     let gate = Gate {
         date: "2026-10-13".into(),
         items: vec![
@@ -1194,11 +1197,15 @@ fn a_repo_doc_no_op_cites_is_ledgered_as_rejected() {
                 sha: knowledge_repo::sha(b"# Index\n"),
                 ..item("s2", index, GateKind::Note, true)
             },
+            Item {
+                sha: knowledge_repo::sha(b"# Mute\n"),
+                ..item("s3", mute, GateKind::Note, true)
+            },
         ],
     };
     let content = repo_page(".repos/home/docs/nut-ups", "A short note.");
     let json = format!(
-        r#"{{"date":"2026-10-13","sources":[],"ops":[{}]}}"#,
+        r#"{{"date":"2026-10-13","sources":[{{"id":"s2","path":"{index}","why":"a navigation index"}}],"ops":[{}]}}"#,
         op("create", "knowledge/subjects/software/ups.md", &content)
     );
     let f = batch(&root, &json);
@@ -1213,11 +1220,13 @@ fn a_repo_doc_no_op_cites_is_ledgered_as_rejected() {
     )
     .unwrap();
     let ledger = fs::read_to_string(root.join("knowledge/_log/repo-docs.tsv")).unwrap();
+    // Dated the day of the run, not the batch's: the rejected wait counts from the read.
+    let today = chrono::Local::now().date_naive();
     assert_eq!(
         ledger,
         format!(
-            "{index}\t{}\t2026-10-13\trejected\n{kept}\t{}\t2026-10-13\n",
-            gate.items[1].sha, gate.items[0].sha
+            "{index}\t{}\t{today}\trejected\n{mute}\t{}\t{today}\n{kept}\t{}\t{today}\n",
+            gate.items[1].sha, gate.items[2].sha, gate.items[0].sha
         )
     );
     let _ = fs::remove_dir_all(&root);
@@ -1232,8 +1241,9 @@ fn apply_ledgers_every_repo_doc_the_gate_listed_and_a_dry_run_does_not() {
     assert_eq!(
         ledger,
         format!(
-            ".repos/home/docs/nut-ups.md\t{}\t2026-10-13\n",
-            gate.items[0].sha
+            ".repos/home/docs/nut-ups.md\t{}\t{}\n",
+            gate.items[0].sha,
+            chrono::Local::now().date_naive()
         )
     );
     let _ = fs::remove_dir_all(&root);

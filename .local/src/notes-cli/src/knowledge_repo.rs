@@ -2,12 +2,12 @@
 //!
 //! The engine's state is per day and an export stamp holds a repo object id with no date, so a
 //! date cannot say which doc the engine has read. A content ledger can:
-//! `knowledge/_log/repo-docs.tsv`, one `path<TAB>sha256<TAB>date` row per `.repos/` source the gate
+//! `knowledge/_log/repo-docs.tsv`, one `path<TAB>sha256<TAB>date[<TAB>rejected]` row per `.repos/` source the gate
 //! listed, written by `knowledge apply --gate` (the one writer) after the batch applies. A doc
 //! whose content hash is not in the ledger is pending, so a changed doc is read again, an
 //! unchanged one never, and the first run needs no seeding: every routed doc starts unledgered.
 //!
-//! An index or README the model reads and rejects (no op cites it) changes with every PR to its
+//! An index or README the model reads and rejects with a reason (no op cites it) changes with every PR to its
 //! repo, so by hash alone it comes back every night. Its row carries a fourth field, `rejected`,
 //! and such a doc waits `REJECTED_RETRY_DAYS` from its read before a change makes it pending again.
 //!
@@ -210,10 +210,11 @@ fn pending_on(p: &Profile, limit: usize, today: NaiveDate) -> Result<Vec<PathBuf
     Ok(due.into_iter().take(limit).map(|(_, _, _, f)| f).collect())
 }
 
-/// A rejected read on `date` still holds off a re-read on `today`. An unreadable date does not.
+/// A rejected read on `date` still holds off a re-read on `today`. An unreadable or future date
+/// does not: a bad stamp must not lock a doc out.
 fn waiting(date: &str, today: NaiveDate) -> bool {
     date.parse::<NaiveDate>()
-        .is_ok_and(|d| (today - d).num_days() < REJECTED_RETRY_DAYS)
+        .is_ok_and(|d| (0..REJECTED_RETRY_DAYS).contains(&(today - d).num_days()))
 }
 
 /// `notes knowledge repo-pending [--limit N]`: one absolute path per line.
@@ -464,6 +465,14 @@ mod tests {
             names(pending_on(&p, 10, late).unwrap(), &root),
             [".repos/home/docs/b.md", index]
         );
+        // A row dated in the future (a bad stamp) does not hold a doc back.
+        record(
+            &p,
+            &[(index.into(), sha(b"# Index v1\n"), true)],
+            "2027-01-05",
+        )
+        .unwrap();
+        assert_eq!(pending_on(&p, 10, early).unwrap().len(), 2);
         // Negative control: the same change to a doc that was compiled is pending at once.
         record(
             &p,
