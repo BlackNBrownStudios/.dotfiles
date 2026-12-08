@@ -810,11 +810,17 @@ sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'
   # run 46734186680), and a failed lookup or download fails the job (no continue-on-error).
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
-uses = [s.get("uses", "") for s in steps]
+uses = [s.get("uses", "") for s in steps if s.get("id") != "bridge"]
 find = [s for s in steps if s.get("id") == "find"][0]
 dl = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")][0]
 print(any(u.startswith("actions/cache") for u in uses), "tests/weights-run.sh" in find["run"], dl["with"]["name"], dl.get("continue-on-error", False), find.get("continue-on-error", False))' "$WF"
   assert_output 'False True shard-weights False False'
+  # The one cache read left is the transition step, only while no artifact exists (ar-8047).
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+c = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
+print(len(c), c[0]["id"], c[0]["if"])' "$WF"
+  assert_output "1 bridge \${{ steps.find.outputs.run == '' }}"
   # A lookup that fails fails the step (an `echo "run=$(...)"` would swallow it); negative control:
   # that form exits 0 on the same stub.
   STUB_WR_RC=1 run run_weights "$WF" find pull_request

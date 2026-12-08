@@ -233,10 +233,21 @@ jobs:
           name: shard-weights
           run-id: ${{ steps.find.outputs.run }}
           github-token: ${{ github.token }}
+      # Transition only (ar-8047): until a main run has uploaded the artifact, a pool pod reads the
+      # table the old gate saved to the cache, so the runs that land this change are not cold. A hosted
+      # runner misses it, as before. Removed by the cleanup item queued with this change.
+      - name: Download main's shard weights table from the cache (transition)
+        id: bridge
+        if: ${{ steps.find.outputs.run == '' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: .shard-weights.tsv
+          key: shard-weights-${{ github.run_id }}
+          restore-keys: shard-weights-
       - name: Shard weights
         id: table
         env:
-          SAVED: ${{ steps.find.outputs.run }}
+          SAVED: ${{ steps.find.outputs.run || steps.bridge.outputs.cache-matched-key }}
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
