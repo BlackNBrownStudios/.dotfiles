@@ -49,8 +49,11 @@ function queryEntry(path) {
   return e;
 }
 // A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
+// rev counts across every entry, so one made again for a key (the map cleared) never repeats the
+// rev a tab last drew and is drawn.
+let queryRev = 0;
 function queryTell(e) {
-  e.rev++;
+  e.rev = ++queryRev;
   for (const t of QUERY_TABS) try { t.tell(e); } catch (err) { (globalThis.reportError || console.error)(err); }
 }
 
@@ -89,15 +92,16 @@ function query(path, opts = {}) {
 }
 
 // queryPeek(path): what the key holds now, synchronously, from memory or else this browser's kept
-// copy, or null: { data, at, err, fetching, path, kept, from, rev }. `path` is the one the data was
-// read at (a search typed since may ask for another: the last answer shows until the new one lands);
+// copy, or null: { data, at, err, errPath, fetching, path, kept, from, rev }. `path` is the one the
+// data was read at (a search typed since may ask for another: the last answer shows until the new
+// one lands), `errPath` the one the error came from;
 // `fetching` is the clock its read in flight started at (`from` is the shown answer's), else 0;
 // `kept` is true while the data is still the browser's copy from an earlier visit.
 function queryPeek(path) {
   const key = queryKey(path);
   const e = QUERY.get(key) || (keptRead(key) ? queryEntry(path) : null);
   if (!e || (e.data === undefined && !e.err && !e.fetching)) return null;
-  return { key, data: e.data, at: e.at, err: e.err, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev };
+  return { key, data: e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev };
 }
 
 // querySet(path, data): data is the key's answer now (a write's own answer): memory and the kept
@@ -126,6 +130,16 @@ function queryPatch(path, fn) {
   };
 }
 
+// queryFresh(path, opts): a Promise of an answer whose read started after this call, for a caller
+// that must see what is there now (a write that found its row moved, a Refresh). A read already in
+// flight is shared and may predate the call; the key marked stale here stays stale when it lands,
+// so one more read follows it.
+async function queryFresh(path, opts = {}) {
+  queryStale(path);
+  const d = await query(path, { ...opts, stale: 0 });
+  return QUERY.get(queryKey(path))?.stale ? query(path, { ...opts, stale: 0 }) : d;
+}
+
 // queryStale(keys): marks entries stale: a key, a list of keys (a path's query is ignored), or a
 // predicate fn(key, entry). Those of a shown tab read again now, the others on their next show.
 // Returns the keys marked.
@@ -133,7 +147,7 @@ function queryStale(pred) {
   const want = typeof pred === "function" ? null : new Set([].concat(pred).filter(Boolean).map(queryKey));
   const at = ++queryClock, keys = [];
   for (const [k, e] of QUERY) if (want ? want.has(k) : pred(k, e)) { e.stale = true; e.staleAt = at; keys.push(k); }
-  if (keys.length) for (const t of QUERY_TABS) t.restale(keys);
+  if (keys.length) for (const t of QUERY_TABS) try { t.restale(keys); } catch (err) { (globalThis.reportError || console.error)(err); }
   return keys;
 }
 
@@ -152,6 +166,49 @@ const QUERY_READY = {
   "/api/settings": ["settings"],
   "/api/projects": ["projects"],
   "/api/board": ["queue"],
+  "/api/alerts": ["alerts", "infra"],
+  "/api/costs": ["costs"],
+  "/api/schedules": ["schedules", "alerts", "infra"],
+  "/api/stack": ["stack"],
+  "/api/jobs": ["jobs"],
+  "/api/infra": ["infra", "providers"],
+  "/api/infra/machine": ["machine-page"],
+  "/api/infra/pool": ["pool-page"],
+  "/api/builds": ["builds", "queue"],
+  "/api/pipelines": ["pipelines", "builds", "queue"],
+  "/api/tests": ["builds", "queue", "suites-newest", "suites"],
+  "/api/tests/cases": ["builds", "queue", "suites-newest", "suites"],
+  "/api/fleet": ["judge-eval"],
+  "/api/fleet/runner": ["judge-eval"],
+  "/api/actions": ["actions", "queue", "alerts"],
+  "/api/log/work": ["worklog"],
+  "/api/log/intake": ["intake"],
+  "/api/releases": ["builds", "queue", "releases-checks"],
+  "/api/releases/lanes": ["builds", "queue"],
+  "/api/releases/app": ["app-page"],
+  "/api/releases/release": ["builds", "queue"],
+  "/api/releases/version": ["builds", "queue"],
+  "/api/settings/apps": ["settings-apps"],
+  "/api/settings/live": ["settings-live"],
+  "/api/reports": ["reports"],
+  "/api/shepherd": ["shepherd-stats"],
+  "/api/sessions/table": ["session-table", "agents", "queue"],
+  "/api/sessions/capacity": ["session-capacity"],
+  "/api/sessions/snapshot": ["session-snapshot"],
+  "/api/watch": ["watch"],
+  "/api/outcomes": ["ranked"],
+  "/api/coverage": ["departments"],
+  "/api/stages": ["stages"],
+  "/api/stages/requirements": ["stages"],
+  "/api/deliverables": ["epics"],
+  "/api/sprints": ["queue", "queue-stats", "projects", "board"],
+  "/api/sprints/page": ["queue", "queue-stats"],
+  "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
+  "/api/vitals": ["infra"],
+  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "home"],
+  "/api/home/waiting": ["home", "infra", "queue", "queue-stats", "board"],
+  "/api/agents": ["agents"],
+  "/api/queue/history": ["item-history"],
 };
 const queryReady = (name) => queryStale((k) => (QUERY_READY[k] || []).includes(name));
 
@@ -166,12 +223,15 @@ const queryReady = (name) => queryStale((k) => (QUERY_READY[k] || []).includes(n
 //   shown()          whether it shows (default: it is the open tab); stale: ms an answer is fresh
 // show() draws at once from what is held (kept included), reads every read that is stale, missing,
 // failed or older than the stale time, all at once, and redraws once per frame as each lands; it
-// resolves when they have. Returns { show, onEvent, read, refresh, settle, query: true }.
+// resolves when they have. Returns { show, onEvent, read, refresh, settle }.
 function queryTab(tab, o) {
   const shown = o.shown || (() => st.tab === tab);
   const ms = o.stale ?? QUERY_STALE_MS;
   const taken = new Map();
+  // The drawn mark waits on this queryTab's frame, not its tab name's: a tab with several parts
+  // (Log, Settings, Sessions) has one per part, and one part's paint must not clear another's.
   let timer = null, frame = false;
+  const mark = { tab };
   const reads = () => (o.reads() || []).filter(Boolean);
   const keys = () => reads().map(queryKey);
   const pathOf = (key) => reads().find((p) => queryKey(p) === key) || null;
@@ -212,8 +272,8 @@ function queryTab(tab, o) {
     if (!shown()) return;
     if (typeof requestAnimationFrame !== "function") { o.draw(); return; }
     if (frame) return;
-    frame = true; drawnFrames.add(tab);
-    requestAnimationFrame(() => { frame = false; drawnFrames.delete(tab); if (shown()) o.draw(); drawnCheck(); });
+    frame = true; drawnFrames.add(mark);
+    requestAnimationFrame(() => { frame = false; drawnFrames.delete(mark); if (shown()) o.draw(); drawnCheck(); });
   };
   const tick = () => {
     if (!shown()) { clearInterval(timer); timer = null; return; }
@@ -250,6 +310,5 @@ function queryTab(tab, o) {
       const ks = Array.isArray(k) ? (k.includes(ev.kind) ? keys() : []) : k[ev.kind] || [];
       if (ks.length) queryStale(ks);
     },
-    query: true,
   };
 }
