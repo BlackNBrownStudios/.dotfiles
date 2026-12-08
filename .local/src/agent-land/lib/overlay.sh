@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # agent-land lib/overlay.sh: overlay_gate, a public dotfiles PR waits for the private row it needs (hc-1859).
-# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code") after
+# lib/dotfiles-repos.sh, whose $PUB and $PRIV the defaults below read.
 
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
