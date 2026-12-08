@@ -313,17 +313,15 @@ host_claude_live() {
 }
 
 # host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item
-# that runs on a fleet worker, with HOST_ITEM_LOST set to the worker when the worker itself is lost (host_lost: the
-# item is re-queued to a node that answers) and empty when only its Claude is gone. A worker that answers keeps a
+# that runs on a fleet worker: the worker itself is lost (host_lost, memoised per pass, so the caller asks it again
+# to re-queue the item to a node that answers), or only its Claude is gone. A worker that answers keeps a
 # tmux item (its tmux session is the witness, read before this), but a Claude item that records session ids and
 # no tmux session (a hand session in a hub window or a main checkout) is judged by the worker's own Claude
 # processes, two misses in a row (reap_confirm; a read that cannot tell clears the first). This machine's
 # agent-panel and processes cannot see it: read there, razer-laptop holding the lease settled four live
 # workstation sessions and started a second session on one (2026-12-07, ar-4935 P3).
-HOST_ITEM_LOST=''
 host_item_gone() {
-  HOST_ITEM_LOST=''
-  if host_lost "$2"; then HOST_ITEM_LOST=$2; return 0; fi
+  ! host_lost "$2" || return 0
   [ -z "$3" ] && [ -n "$4" ] && panel_lists "$6" || return 1
   host_claude_live "$2" "$4"
   case $? in
@@ -1387,7 +1385,7 @@ reap_once() {
     # for its batch review) keeps its replay, as a waiting one does for its ask: settle_item would close it.
     elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1 lost=$HOST_ITEM_LOST
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; ! host_lost "$host" || lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     else reap_seen "$slug"
