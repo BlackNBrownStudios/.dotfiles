@@ -538,7 +538,7 @@ async function pFlags(name) {
 }
 
 // Read the opened card's page, once per open and on each `project-page` ready (the server keeps
-// each project's page, projects.rs `PAGES`). The browser keeps it, so a card opened again draws its
+// each project's page, projects.rs). The browser keeps it, so a card opened again draws its
 // last page at once while it reads; a failed read says so under the page held. An answer that the
 // page is still reading (a cold read past the server's wait) keeps what is drawn until its ready.
 const pIsPage = (d) => d !== undefined && !(d && d.reading);
