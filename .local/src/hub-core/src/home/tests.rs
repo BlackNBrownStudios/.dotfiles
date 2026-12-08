@@ -1496,3 +1496,16 @@ fn a_chip_sends_its_level_and_the_tone_of_that_level() {
         );
     }
 }
+
+#[test]
+fn a_running_phase_title_with_no_plan_file_is_its_words() {
+    let mut hand = item("hand", State::Running, None);
+    hand.title = crate::display::Shown::name("zz-no-plan-file P6: re-measure every tab");
+    let q = Queue {
+        items: vec![hand, item("plain", State::Running, None)],
+        ..Default::default()
+    };
+    let run = running(&json!({"sessions": []}), &q, None);
+    let titles: Vec<&str> = run.iter().map(|r| r.title.text()).collect();
+    assert_eq!(titles, ["re-measure every tab", "Do plain"]);
+}

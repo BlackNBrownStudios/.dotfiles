@@ -1001,6 +1001,16 @@ fn said_lower(live: Option<&Value>, k: &str) -> Option<String> {
     (!v.is_empty() && v != "-" && v != "none").then_some(v)
 }
 
+/// A running item's title as the card reads it: a hand-typed `<slug> P6: <words>` is its words
+/// whether or not the slug names a plan file under home, as the board's `Shown::title` reads it
+/// (the ui channel forbids a title led by a plan slug and phase). `queue::parse` has already
+/// split the ones whose plan file exists.
+fn phase_words(title: &str) -> String {
+    crate::plans::legacy(title)
+        .map_or(title, |(.., w)| w)
+        .to_string()
+}
+
 /// The running queue items, each with its session's plan progress when it has a checklist and
 /// the links a row opens: the Queue's running state and each Projects card's in-flight list. `board`
 /// gives each row's epic; without it the epic is left blank, never guessed.
@@ -1032,7 +1042,7 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
                 slug: i.slug.clone(),
-                title: crate::display::Shown::name(&i.title()),
+                title: crate::display::Shown::name(&phase_words(&i.title())),
                 project: i.project.clone(),
                 started: i.started.clone(),
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
