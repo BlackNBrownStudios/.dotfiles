@@ -1346,3 +1346,38 @@ fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
     a.handle(Msg::Projects(Box::new(loaded())));
     assert_eq!(growing(&a), None);
 }
+
+#[test]
+fn flows_merges_by_hour_are_todays_whatever_day_log_shows() {
+    let dir = std::env::temp_dir().join(format!("hub-tui-today-grid-{}", std::process::id()));
+    let daylog = dir.join("daylog");
+    std::fs::create_dir_all(&daylog).unwrap();
+    let now = chrono::Local::now();
+    let today = now.date_naive().to_string();
+    let rec = |date: &str, n: usize| {
+        let merged: Vec<_> = (0..n)
+            .map(|_| serde_json::json!({"repo": ".dotfiles", "project": "dotfiles", "merged_at": now.to_rfc3339()}))
+            .collect();
+        serde_json::json!({"date": date, "merged": merged}).to_string()
+    };
+    std::fs::write(daylog.join(format!("{today}.json")), rec(&today, 2)).unwrap();
+    std::fs::write(daylog.join("2020-01-01.json"), rec("2020-01-01", 5)).unwrap();
+    let f = BoardFiles {
+        daylog,
+        state: dir.join("state"),
+        shepherd: dir.join("shepherd"),
+        ..BoardFiles::from_env()
+    };
+    let total = |b: &Boards| b.today.as_ref().map(|g| g.total.iter().sum::<usize>());
+    assert_eq!(total(&Boards::read(&f, None)), Some(2), "Log on today");
+    let past = Boards::read(&f, Some("2020-01-01"));
+    assert_eq!(
+        total(&past),
+        Some(2),
+        "Log on a past day keeps Flow on today"
+    );
+    // NEGATIVE CONTROL: no record for today (just after midnight) draws no grid.
+    std::fs::remove_file(f.daylog.join(format!("{today}.json"))).unwrap();
+    assert_eq!(total(&Boards::read(&f, None)), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

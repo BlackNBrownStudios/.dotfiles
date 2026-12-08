@@ -19,9 +19,9 @@ const settingsPage = (error) => ({
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({
-  holds: { error, hours: [1, 4], rows: [], on_flow: [] },
+  holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
-  watches: { error, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24], rows: [] },
+  watches: { error, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24], rows: [], table },
 });
 
 // Sessions (sessions.rs): the table, the header's capacity, the spin-down marker, the watch feed.
@@ -36,7 +36,7 @@ const shep = (word) => ({
 });
 
 const CASES = [
-  { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { sections: [], skipped: [], unlisted: [] } } },
+  { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
   { tab: "agents", shows: "agents", key: "/api/overview", kept: secs, reads: ["/api/overview", "/api/vitals"], fresh: { "/api/vitals": vitals } },
   { tab: "ops", shows: "ops", key: "/api/overview", kept: secs, reads: ["/api/overview"] },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },

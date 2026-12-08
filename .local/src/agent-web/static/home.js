@@ -383,7 +383,6 @@ function drawHome() {
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
   paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
-  packCards(el);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.

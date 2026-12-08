@@ -697,7 +697,7 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && "/api/settings"],
+    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath()],
   keys: ["/api/queue", "/api/flow", "/api/queue/projects", "/api/queue/candidates", "/api/outbox/review", "/api/log/intake/hours", "/api/settings"],
   got(p, path) {
     if (p.key === "/api/queue") return qTake(p, path);

@@ -11,7 +11,8 @@
 // Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
-// editors; while Flow shows, settingsRender repaints them. A project switch posts
+// editors; each panel's projects are a shared table with its own view keys, which this read
+// carries. While Flow shows, settingsRender repaints them. A project switch posts
 // /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches and Watches are settings-live.js.
 
@@ -181,10 +182,11 @@ const settingsFocus = () => {
 };
 
 // The strip, the toast, and the one inner tab that shows; the others are drawn when they show.
+// A table's search or dropdown in use (settings-live.js's Holds and Watches) repaints only its rows.
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings") return;
+  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint()) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
@@ -197,8 +199,18 @@ function settingsRender() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// Read again (after a write): whichever tab shows the registry (here, or Flow's panels) reads it now.
-const settingsRefresh = () => { queryStale("/api/settings"); return settingsQ.read(); };
+// /api/settings with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
+const settingsPath = () => {
+  const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
+  return "/api/settings" + (p ? "?" + p : "");
+};
+
+// Read again now (after a write or a view change), on whichever tab shows the registry (here, or
+// Flow's panels); a reader of the key already out shares the read.
+async function settingsRefresh() {
+  try { sset.data = await queryFresh(settingsPath()); sset.err = null; } catch (e) { sset.err = e.message; }
+  settingsRender();
+}
 
 async function settingsHistoryLoad(key) {
   sset.hist[key] = "loading";
@@ -294,7 +306,7 @@ function settingsOnFlow() {
 // once none does; the overrides file pushes its event.
 const settingsQ = queryTab("settings", {
   shown: () => settingsShows(SETTINGS_REG),
-  reads: () => ["/api/settings"],
+  reads: () => [settingsPath()],
   got(p) { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; },
   draw: settingsRender,
   kinds: ["settings"],
