@@ -375,8 +375,8 @@ fn reds_op(c: &Call) -> Result<(), Fail> {
         }
         "reds-table" => {
             flags_only(c, &["--days"])?;
-            let days = whole::<u32>(c, "--days")?;
-            reds::table(&stdin_values()?, &days.to_string())
+            // printed only, as the jq's --arg was: cmd_reds checked it is a whole number
+            reds::table(&stdin_values()?, need(c, "--days")?)
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
