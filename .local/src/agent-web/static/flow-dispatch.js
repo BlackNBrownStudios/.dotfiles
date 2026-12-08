@@ -70,7 +70,7 @@ const dnowCounts = (c) => {
 
 function dnowLimits(d) {
   if (d.limits_error) return errPanel(d.limits_error, { card: true });
-  const head = `<tr><th data-role="lead">limit</th><th>now</th><th>cap</th><th title="what is left under the cap">room</th><th></th></tr>`;
+  const head = `<tr><th data-role="lead">limit</th><th data-role="glance" data-named>now</th><th data-role="glance" data-named>cap</th><th title="what is left under the cap">room</th><th></th></tr>`;
   const rows = d.limits.map((l) => `<tr${l.binding ? ' class="warn"' : ""}><td class="n">${esc(l.label)}</td><td class="n">${esc(l.now)}</td><td class="n muted">${esc(l.cap || "-")}</td>` +
     `<td class="n muted">${esc(l.room ?? "-")}</td><td>${l.binding ? '<span class="warn" title="what held the last pass">binding</span>' : `<span class="muted">${esc(l.note.text)}</span>`}</td></tr>`);
   return tblPanel(head, rows);
@@ -79,10 +79,9 @@ function dnowLimits(d) {
 function dnowWaiting(d) {
   if (d.waiting_error) return secHead("", "Not taken now", "", "", "h3") + errPanel(d.waiting_error, { card: true });
   if (!d.waiting.length) return "";
-  const head = `<tr><th data-role="lead">project</th><th>dispatch</th><th title="its open rows">open</th><th></th></tr>`;
-  const rows = d.waiting.map((w) => `<tr><td class="n">${esc(w.project)}</td><td class="${w.dispatch === "off" ? "warn" : "muted"}" title="${esc(DNOW_WAITS[w.dispatch] || "")}">${esc(w.dispatch)}</td>` +
-    `<td class="n">${w.open}</td><td><a href="${hrefTo("section", "flow/controls")}" data-dnow-pick="${esc(w.project)}">switch</a></td></tr>`);
-  return secHead("", "Not taken now", d.waiting.length, "", "h3") + tblPanel(head, rows);
+  const rows = d.waiting.map((w) => `<div class="row"><span class="n">${esc(w.project)}</span> <span class="${w.dispatch === "off" ? "warn" : "muted"}" title="${esc(DNOW_WAITS[w.dispatch] || "")}">${esc(w.dispatch)}</span> ` +
+    `<span class="muted">${w.open} open</span> <a href="${hrefTo("section", "flow/controls")}" data-dnow-pick="${esc(w.project)}">switch</a></div>`);
+  return secHead("", "Not taken now", d.waiting.length, "", "h3") + `<div class="panel">${rows.join("")}</div>`;
 }
 
 function dispatchNow() {

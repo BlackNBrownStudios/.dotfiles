@@ -335,8 +335,8 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.match(h, /4 ready, 2 held by a gate, 1 waiting on an ask/);
   assert.match(h, /<tr class="warn"><td class="n">load<\/td><td class="n">5\.1<\/td><td class="n muted">4\.0<\/td><td class="n muted">-1\.1<\/td><td><span class="warn" title="what held the last pass">binding<\/span><\/td><\/tr>/, "only the binding limit is marked");
   assert.equal((h.match(/>binding</g) || []).length, 1);
-  assert.match(h, /<td class="n">personal\/held<\/td><td class="warn" title="starts none of its rows">off<\/td><td class="n">7<\/td>/);
-  assert.match(h, /<td class="muted" title="taken once no other board has a row">backfill<\/td>/);
+  assert.match(h, /<span class="n">personal\/held<\/span> <span class="warn" title="starts none of its rows">off<\/span> <span class="muted">7 open<\/span>/);
+  assert.match(h, /<span class="muted" title="taken once no other board has a row">backfill<\/span>/);
   // Each source fails on its own: a failed pass read leaves the limits and the counts drawn.
   Object.assign(run("dnow").data, { pass_error: "passes.jsonl: unreadable", last_pass: null, counts: null, counts_error: "queue: no stats" });
   const part = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
