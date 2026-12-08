@@ -713,7 +713,7 @@ partial_owned() { jq -e '(.partial_parked // "") != "" and .partial_parked == (.
 
 # partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
 # drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (workflow_gate) stays.
+# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` item's) stays.
 partial_unpark() {
   local clear=(partial_parked= fix_tries= land_tries= fix_human=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)

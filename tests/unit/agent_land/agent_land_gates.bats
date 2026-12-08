@@ -590,7 +590,7 @@ EOF
   run "$LAND" 42 --item ship
   assert_failure 5
   assert_output --partial 'workflow: it changes .github/workflows, so a second agent reviews it'
-  assert_output --partial "needs a second agent's review (it changes .github/workflows)"
+  assert_output --partial "needs a second agent's review (it changes .github/workflows; check it for a leaked secret"
   assert_equal "$(merges)" 0
   run agent-queue show ship --json
   assert_equal "$(jq -r '.pr_owner // ""' <<<"$output")" ''

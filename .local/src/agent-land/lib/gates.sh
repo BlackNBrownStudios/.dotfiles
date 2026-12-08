@@ -11,7 +11,8 @@
 admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; esac; }
 
 # workflow_gate: a GitHub PR that changes .github/workflows merges only past a second agent's review
-# (workflow_review, which review_why reads), who checks it for a leaked secret or a widened grant.
+# (workflow_review, which review_why reads and the validate brief carries), who checks it for a leaked
+# secret or a widened grant.
 # Files that cannot be read refuse. Forgejo runs no .github/workflows. Why: the human, 2026-12-07: CI
 # plumbing is not core work, so no workflow PR waits on them (the human merge of ar-6896 and ar-7206
 # is gone); a hold on every workflow PR had parked three green PRs in a day (ar-7206).
@@ -22,7 +23,7 @@ workflow_gate() {
   files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")); re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
   # gate: al-workflow-gate
-  workflow_review='it changes .github/workflows'
+  workflow_review='it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head'
   echo "workflow: it changes .github/workflows, so a second agent reviews it"
 }
 
