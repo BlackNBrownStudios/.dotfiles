@@ -92,8 +92,8 @@ pool_kpi() {
 # close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n}}: p90 seconds from a close that left a start
 # owed to the next start (ar-8065, epic ar-4935). A close is a done item, not a job, whose run (started to
 # finished) passed 2 min. It owes a start when a room line (BENCH_ROOM_LOG, fleet-dispatch room_record) within
-# BENCH_CLOSE_LOOK_S after it shows a runnable item and live under the target; one line owes at most
-# min(runnable, target - live) closes, the earliest. The gap runs from when the room opened: the latest of the
+# BENCH_CLOSE_LOOK_S after it shows a runnable item and room to start it (free units under the target); one line
+# owes at most min(runnable, room) closes, the earliest. The gap runs from when the room opened: the latest of the
 # close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
 # starts one each, in order (a start is any item's started or first_started); a close no start serves before a
 # later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
@@ -109,12 +109,13 @@ close_start_kpi() {
      --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
     def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
       | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
-    def owed: [.r, .g - .l] | min;
+    def owed: [.r, .m] | min;
     def open: owed > 0;
-    [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), l: .live, g: .target, w: .wake}
-     | select(.e != null and .e >= $s and .e <= $t and (.l | numbers) and (.g | numbers))] | sort_by(.e) as $rm
+    [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), m: .room, w: .wake}
+     | select(.e != null and .e >= $s and .e <= $t and (.m | numbers))] | sort_by(.e) as $rm
     | ($rm | map(.e)) as $re | ($rm | length) as $n
-    | [$d[], $a[] | select((.mode // "") != "job") | [.started, .first_started | epoch | numbers] | unique[] | select(. <= $t)] | sort as $st
+    | [$d[], $a[] | select((.mode // "") != "job") | {slug, e: (.started, .first_started | epoch | numbers)} | select(.e <= $t)]
+      | unique | map(.e) | sort as $st
     | [$d[] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
        | select(.f != null and .b != null and .f > $s and .f <= $t and .f - .b > 120) | .f] | sort
     | map(. as $f | ($re | lb($f)) as $i

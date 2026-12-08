@@ -654,9 +654,9 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
 }
 
-# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, live, target, wake},
+# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
 # which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
-@test "room record: a pass writes the runnable items it saw, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
+@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   export DISPATCH_TARGET_AWAY=10
@@ -666,7 +666,7 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -s "$f" ] || fail "no room record"
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,true,null,true]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
   local n; n=$(wc -l < "$f")
   # NEGATIVE CONTROL: a dry run reads the room but writes no record
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run

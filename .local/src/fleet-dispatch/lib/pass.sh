@@ -90,23 +90,24 @@ pass_record() {
   PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
 }
 
-# room_record <active items json> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
-# {ts, runnable, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), live and
-# target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
+# room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
+# {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
+# starts that fit (free units and workers, up to the target, before PER_PASS), live and target are the pace's
+# (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
 # null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
 # DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
 room_record() {
-  [ "$DRY" != 1 ] && [ -n "$1" ] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
+  [ "$DRY" != 1 ] && [ -n "$1" ] && [[ "${2:-}" =~ ^[0-9]+$ ]] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
   declare -F proof_state_dir >/dev/null || . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # loaded lazily, as settle does
   local f ts wake=null
   f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
   printf -v ts '%(%Y-%m-%dT%H:%M:%S%z)T' -1
   [ "${KICK:-}" = 1 ] && [[ "${KICK_WAKE%% *}" =~ ^[0-9]+$ ]] && wake=${KICK_WAKE%% *}
   [ -d "${f%/*}" ] || mkdir -p "${f%/*}" 2>/dev/null &&
-    # bounded: live, target and wake are numbers; the items come on stdin
-    jq -sc --arg ts "$ts" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
+    # bounded: room, live, target and wake are numbers; the items come on stdin
+    jq -sc --arg ts "$ts" --argjson m "$2" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
       "$RUNNABLE_JQ"'{ts: $ts, runnable: (map(select(.state == "queued" and runnable)) | length),
-        live: $l, target: $g, wake: $w}' <<<"$1" >> "$f" 2>/dev/null || return 0
+        room: $m, live: $l, target: $g, wake: $w}' <<<"$1" >> "$f" 2>/dev/null || return 0
   [ "${KICK:-}" = 1 ] && return 0   # the trim runs on timed passes, off the kick path
   [ "$(wc -l < "$f")" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
@@ -168,10 +169,10 @@ pass_room() {
   # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
   gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
   [ "$room" -le "$gap" ] || room=$gap
+  room_record "${ACTIVE_SNAP:-}" "$room"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
   [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS
-  room_record "${ACTIVE_SNAP:-}"
   return 0
 }
 

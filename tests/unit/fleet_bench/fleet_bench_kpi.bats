@@ -836,11 +836,12 @@ esac'
   assert_output 0
 }
 
-# close_fixture <done lines> <room lines>: the done items BENCH_DONE_ITEMS_CMD serves and the room log, times as offsets from T0.
+# close_fixture <done lines> <room lines>: the done items BENCH_DONE_ITEMS_CMD serves and the room log, times as offsets from T0;
+# a room line's room (m) is target - live unless it names one.
 close_fixture() {
   local iso='def iso: (. + $t) | todate;'
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
-  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
+  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
 }
@@ -866,8 +867,9 @@ close_fixture() {
   kpi_setup
   # Three closes from -3000, one line with room for 3 and 1 runnable item: only the earliest, a, is owed, and d's
   # start at -2970 serves it (30 s). d closed at -1500 with work at -1490; the work is gone at -1200 with no start: 300 s.
-  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"b","s":-4000,"f":-2999} {"slug":"c","s":-4000,"f":-2998} {"slug":"d","s":-2970,"f":-1500}' \
-    '{"ts":-2990,"r":1,"l":2,"g":5} {"ts":-1490,"r":1,"l":4,"g":5} {"ts":-1200,"r":0,"l":4,"g":5}'
+  # NEGATIVE CONTROL: e closed at -800 under the target with work, but no unit free (room 0): no start owed.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"b","s":-4000,"f":-2999} {"slug":"c","s":-4000,"f":-2998} {"slug":"d","s":-2970,"f":-1500} {"slug":"e","s":-1100,"f":-800}' \
+    '{"ts":-2990,"r":1,"l":2,"g":5} {"ts":-1490,"r":1,"l":4,"g":5} {"ts":-1200,"r":0,"l":4,"g":5} {"ts":-790,"r":1,"l":2,"g":5,"m":0}'
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
