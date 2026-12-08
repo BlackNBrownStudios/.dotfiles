@@ -191,7 +191,12 @@ batch_ask() {
   back="$(batch_ask demo repo 'back?' yes)"
   printf '2000-01-01\t%s\tdemo\tyes\tback?\n' "$back" > "$AGENT_ASK_BATCH"
   "$AGENT_ASK" batch >/dev/null 2>&1
-  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p' | cut -c1-2)" 20
+  local stamp; stamp="$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')"
+  [ -n "$stamp" ]
+  # an unpark and a park by hand leave the stamp: the batch's one park is spent
+  "$AGENT_ASK" unpark "$back" 2>/dev/null
+  "$AGENT_ASK" park "$back" 2>/dev/null
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')" "$stamp"
   # its park runs out, and a later batch still lists it from yesterday
   sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$back")"
   # negative control: an ask parked by hand, now back, has its one batch park still to come
@@ -203,8 +208,8 @@ batch_ask() {
   assert_success
   assert_output "$back"
   assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_until: //p')" 2000-01-02T00:00:00Z
-  assert_equal "$("$AGENT_ASK" show "$hand" | sed -n 's/^parked_until: //p' | cut -c1-1)" 2
-  assert_equal "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p' | cut -c1-2)" 20
+  [[ "$("$AGENT_ASK" show "$hand" | sed -n 's/^parked_until: //p')" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]
+  [ -n "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p')" ]
 }
 
 @test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
