@@ -23,6 +23,7 @@
 use crate::config::{self, Profile};
 use crate::knowledge_gate::{Gate, Item, Kind as GateKind};
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry};
+use crate::knowledge_repo::Read;
 use crate::knowledge_retired::List;
 use crate::logging::Logger;
 use crate::{knowledge_lint, knowledge_mv, knowledge_repo, md, outbox};
@@ -812,8 +813,18 @@ fn after_log(
     if let Err(e) = write_readme(p, retired, chrono::Local::now().date_naive()) {
         log.warn("knowledge", &format!("README not regenerated: {e:#}"));
     }
-    let read = |id: &str| compiled.pages.contains_key(id) || !compiled.refused.contains(id);
-    crate::knowledge_repo::ledger(p, items, read, date, log);
+    let verdict = |i: &Item| {
+        if compiled.pages.contains_key(&i.id) {
+            Read::Kept
+        } else if compiled.refused.contains(&i.id) {
+            Read::Refused
+        } else if i.read.is_some() {
+            Read::Rejected
+        } else {
+            Read::Kept
+        }
+    };
+    crate::knowledge_repo::ledger(p, items, verdict, date, log);
     if let Err(e) = crate::knowledge_hubs::refresh(p, log) {
         log.warn("knowledge", &format!("repo docs not linked: {e:#}"));
     }
