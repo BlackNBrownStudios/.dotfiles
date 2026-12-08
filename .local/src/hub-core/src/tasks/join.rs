@@ -99,7 +99,12 @@ fn put_item(r: &mut Row, i: &Item) {
     r.account = i.account.clone().filter(|s| !s.is_empty());
     r.source = i.source().map(str::to_string);
     if i.state == State::Done {
-        r.status = Some(i.status.clone().filter(|s| !s.is_empty()).unwrap_or("ok".into()));
+        r.status = Some(
+            i.status
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("ok".into()),
+        );
     }
 }
 
@@ -162,10 +167,11 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         stage: stage_of(i.state).into(),
         title: Shown::name(&i.title()),
         // The day it finished, local as the feed's `today`: what `done`'s preset matches.
-        closed: i
-            .finished_at()
-            .filter(|_| i.state == State::Done)
-            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()),
+        closed: i.finished_at().filter(|_| i.state == State::Done).map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        }),
         ..Row::default()
     };
     put_item(&mut r, i);

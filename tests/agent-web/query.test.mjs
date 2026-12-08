@@ -209,6 +209,12 @@ test("events stale only the keys their kind names, resync all of them, and a cac
   await r;
   assert.deepEqual(p.val(`queryReady("briefing")`), []);
   assert.deepEqual(p.val(`queryReady("projects")`), ["/api/projects"]);
+  // A stage's list (Flow's tables) is made from the task list's caches, each stage its own key.
+  const st = p.q("/api/tasks/running?only=stuck");
+  await p.answer("/api/tasks/running?only=stuck", {});
+  await st;
+  assert.deepEqual(p.val(`queryReady("inbox")`), ["/api/tasks/running"]);
+  assert.deepEqual(p.val(`queryReady("projects")`), ["/api/projects"]);
 });
 
 test("a failed read hands the tab the error with the last answer, and the next show retries it", async () => {
