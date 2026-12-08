@@ -2,7 +2,7 @@
 //! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! per key, when a row opens. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
+//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes). The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
 //! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
 //! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
@@ -52,7 +52,7 @@ const APPS_SECS: u64 = 30;
 
 pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
-/// The Settings tab's routes: the page, one key's history, the live switches, the Apps group, the project switches and the audited writes.
+/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches, the Apps group, the project switches and the audited writes.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/settings", routing::get(get))
@@ -137,12 +137,12 @@ pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Val
 
 #[derive(Deserialize)]
 pub struct HistoryQuery {
-    pub key: String,
+    pub key: Option<String>,
 }
 
-/// Every set and end of one key, newest first.
+/// Every set and end of one key, newest first; with no key, the newest of every key.
 pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>>> {
-    off(move || settings_page::history(&System, &q.key))
+    off(move || settings_page::history(&System, q.key.as_deref()))
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .map(Json)

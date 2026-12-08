@@ -6,7 +6,7 @@
 // admission window (the registry rows of /api/settings, edited as on Settings), and each board's
 // intake and inbox switch. Today's cap counts are the intake link's own lines above (flow.rs
 // `cap_lines`). The fleet-wide switch is the intake hold, the panel's own Hold button above.
-// The writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
+// The cap and window are setrow.js rows; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. Both reads happen only while the panel is picked (dashboards rule 10).
 
 // An event that moves a line waits until the record goes quiet, then the hours are read once.
@@ -61,9 +61,8 @@ function intakeProjects(d) {
 // The cap and window rows, then the boards.
 function intakeGates(d) {
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  const caps = items.map((i) => settingsItem(i, "")).join("");
   return secHead("", "Gates", d.projects.error ? null : `${d.projects.intake.table.total} boards`, "", "h3") +
-    `<div class="panel">${caps}</div>` + intakeProjects(d);
+    setTable(items, settingsRowOpts()) + intakeProjects(d);
 }
 
 function intakeInner() {
