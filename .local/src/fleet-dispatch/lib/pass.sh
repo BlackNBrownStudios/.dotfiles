@@ -90,6 +90,27 @@ pass_record() {
   PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
 }
 
+# room_record <active items json> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
+# {ts, runnable, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), live and
+# target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
+# null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
+# DISPATCH_ROOM_KEEP lines it keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
+room_record() {
+  [ "$DRY" != 1 ] && [ -n "$1" ] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # proof_state_dir, as settle reads it
+  local f n wake=null
+  f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
+  [ "${KICK:-}" = 1 ] && [[ "${KICK_WAKE%% *}" =~ ^[0-9]+$ ]] && wake=${KICK_WAKE%% *}
+  mkdir -p "${f%/*}" 2>/dev/null &&
+    # bounded: live, target and wake are numbers; the items come on stdin
+    jq -sc --arg ts "$(date -Is)" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
+      "$RUNNABLE_JQ"'{ts: $ts, runnable: ([.[] | select(.state == "queued" and runnable)] | length),
+        live: $l, target: $g, wake: $w}' <<<"$1" >> "$f" 2>/dev/null || return 0
+  n=$(wc -l < "$f")
+  [ "$n" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
+    { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
+}
+
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
 # queue items and starts nothing is BLOCKED by the hold, never a NOOP that dashboards read as green.
 settle_board() {
@@ -149,6 +170,7 @@ pass_room() {
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
   [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS
+  room_record "${ACTIVE_SNAP:-}"
   return 0
 }
 

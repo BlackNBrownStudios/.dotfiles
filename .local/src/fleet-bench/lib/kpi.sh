@@ -90,6 +90,51 @@ pool_kpi() {
     {pool_busy_share: {"7d": ($a | v), "28d": ($b | v)}}' 2>/dev/null || echo '{}'
 }
 
+# close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n}}: p90 seconds from a close that left a start
+# owed to the next start (ar-8065, epic ar-4935). A close is a done item, not a job, whose run (started to
+# finished) passed 2 min. It owes a start when a room line (BENCH_ROOM_LOG, fleet-dispatch room_record) within
+# BENCH_CLOSE_LOOK_S after it shows a runnable item and live under the target; one line owes at most
+# min(runnable, target - live) closes, the earliest. The gap runs from when the room opened: the latest of the
+# close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
+# starts one each, in order (a start is any item's started or first_started); a close no start serves before a
+# later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
+# the KPI covers its tenure; {} when the log or the queue is unreadable.
+close_start_kpi() {
+  [ -s "$BENCH_ROOM_LOG" ] || { echo '{}'; return 0; }
+  local since done act
+  since=$(( $1 - 28 * 86400 ))
+  done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null | jq -sc .) || { echo '{}'; return 0; }
+  act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || { echo '{}'; return 0; }
+  # bounded: t, s and look are numbers; the items go by --slurpfile
+  jq -nc --argjson t "$1" --argjson s "$since" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile d <(printf '%s\n' "$done") \
+     --slurpfile a <(printf '%s\n' "$act") --slurpfile rl "$BENCH_ROOM_LOG" "$JQ_LIB"'
+    def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
+      | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
+    def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank, as ask_wait_p90_min
+    def open: .r > 0 and .l < .g;
+    [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), l: .live, g: .target, w: .wake}
+     | select(.e != null and .e >= $s and .e <= $t and (.l | numbers) and (.g | numbers))] | sort_by(.e) as $rm
+    | ($rm | map(.e)) as $re | ($rm | length) as $n
+    | [$d[0][], $a[0][] | select((.mode // "") != "job") | [.started, .first_started | epoch | numbers] | unique[] | select(. <= $t)] | sort as $st
+    | [$d[0][] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
+       | select(.f != null and .b != null and .f > $s and .f <= $t and .f - .b > 120) | .f] | sort
+    | map(. as $f | ($re | lb($f)) as $i
+          | first(range($i; $n) | select($re[.] > $f + $look or ($rm[.] | open))) // null
+          | select(. != null and $re[.] <= $f + $look) as $j
+          | {f: $f, j: $j,
+             t0: ([$f, (if $j > $i then $re[$j - 1] else $f end), ($rm[$j].w | numbers // $f)] | max),
+             end: (first(range($j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t)})
+    | group_by(.j) | map(sort_by(.t0) | .[:([$rm[.[0].j] | .r, .g - .l] | min)]) | add // [] | sort_by(.t0)
+    | reduce .[] as $c ({p: 0, out: []};
+        ([($st | lb($c.t0)), .p] | max) as $k
+        | if $k < ($st | length) and $st[$k] <= $c.end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
+          else .out += [{f: $c.f, gap: ($c.end - $c.t0)}] end)
+    | .out as $g
+    | def w($x): [$g[] | select(.f > $t - $x * 86400) | .gap] ;
+      {close_to_start_p90_s: {"7d": (w(7) | p90 | if . == null then null else round end),
+                              "28d": (w(28) | p90 | if . == null then null else round end), n: (w(7) | length)}}' 2>/dev/null || echo '{}'
+}
+
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 
@@ -121,8 +166,8 @@ parity_kpi() {
     | from_entries' 2>/dev/null || echo '{}'
 }
 
-# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, churn, owners and parity KPIs as one object
-kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
+# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and parity KPIs as one object
+kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(close_start_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
 
 # kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
@@ -134,8 +179,8 @@ kpi_json() {
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   jq -n --argjson t "$1" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) \
      --argjson pit "$(kv_json <<<"$2")" --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
-     --argjson cm "$cm" --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
-    win($t; 7) as $w7 | win($t; 28) as $w28
+     --slurpfile cmf <(printf '%s\n' "$cm") --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
+    $cmf[0] as $cm | win($t; 7) as $w7 | win($t; 28) as $w28
     | [($w7 | keys_unsorted[] | {key: ., value: {"7d": $w7[.], "28d": $w28[.], now: false}}),
        ((($commskeys | split(" ")) + ([$cm, $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique)
          + ($cm | keys | map(select(startswith("parity_bad_gap_")))))[]
