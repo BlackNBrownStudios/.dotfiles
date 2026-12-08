@@ -737,8 +737,8 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/dispatch/now"],
+    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
@@ -747,6 +747,7 @@ const flowQ = queryTab("flow", {
     if (p.key === TRI_API) return tri.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }
     if (p.key === "/api/settings") { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; }
+    if (p.key === "/api/settings/projects") { if (p.data !== undefined) sset.projects = p.data; sset.projectsErr = p.err; }
     if (p.key === "/api/dispatch/now") { if (p.data !== undefined) dnow.data = p.data; dnow.err = p.err; }
   },
   draw() {
@@ -758,7 +759,7 @@ const flowQ = queryTab("flow", {
   },
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch
   // writes the candidates' snapshot. Outbox lines move in bursts: the panels wait for quiet.
-  kinds: { queue: [...Q_KEYS, "/api/flow", "/api/dispatch/now"], candidates: [Q_CANDS], settings: ["/api/settings", "/api/dispatch/now"] },
+  kinds: { queue: [...Q_KEYS, "/api/flow", "/api/dispatch/now"], candidates: [Q_CANDS], settings: ["/api/settings", "/api/dispatch/now"], "settings-projects": ["/api/settings/projects"] },
   ms: FLOW_REFRESH_MS, every: ["/api/flow", "/api/dispatch/now"],
 });
 

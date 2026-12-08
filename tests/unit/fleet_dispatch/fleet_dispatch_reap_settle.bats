@@ -618,6 +618,26 @@ load 'common'
   [ -n "$(qitem running blind)" ] || fail "an unreadable lost record let reap settle an item that records its Claude"
 }
 
+@test "reap: a lost record holds an item by its newest Claude only, so one restarted after the death is reaped" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_REAP_CONFIRM=0
+  mkdir -p "$FLEET_DISPATCH_DIR/panes"
+  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-old"}]}' \
+    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
+  # Dispatch restarted the item after the death: conv-old is on the record, its newer conv-new ended too.
+  started_item moved lab:game-agent-2 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old conv-new/' "$AGENT_QUEUE_DIR"/running/*-moved.md
+  # Negative control: an item whose newest Claude is the one on the record stays owed its reopen.
+  started_item owed lab:game-agent-1 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-older conv-old/' "$AGENT_QUEUE_DIR"/running/*-owed.md
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"someone-else\"}"'
+  stub agent-ask 'exit 0'
+  run cmd_reap; run cmd_reap
+  assert_success
+  [ -z "$(qitem running moved)" ] || fail "a lost record held an item by a Claude it had before its restart"
+  [ -n "$(qitem running owed)" ] || fail "reaped an item whose newest Claude the lost record still owes a reopen"
+}
+
 @test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row is left to route" {
   pr_lane_ready
   row agent-runtime agent 'drop the dead timer' '- [ ] chore(timer): drop the dead timer #tier/3 #low'

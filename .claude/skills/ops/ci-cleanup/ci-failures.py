@@ -75,6 +75,11 @@ ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 WORKSPACE = re.compile(r"\S*?/(?:_work|work)/[^/\s]+/[^/\s]+/")
 # The one reader of the run ledger; a test points it at a stand-in.
 SCHEDULES_SYNC = os.environ.get("SCHEDULES_SYNC", "schedules-sync")
+# An attempt's jobs per page read from gh: GitHub's default. A bigger page can be one GitHub never
+# serves: kblack0610-lab/.dotfiles run 47977256956 attempt 2 (65 jobs) answered 502 to every
+# per_page=65 or 100 read and served pages of 50 and 30 (ar-2940). schedules-sync's JOBS_PAGE is the
+# one value; ci_failures.bats holds this and the hub run page to it.
+JOBS_PAGE = 30
 
 
 class Partial(Exception):
@@ -224,9 +229,13 @@ class Source:
         if (rid, attempt) in self.archived:
             return self.archived[(rid, attempt)]
         self.from_gh += 1
-        data = self.cached(f"jobs-{rid}-{attempt}.json",
-                           lambda: self.gh("api", f"repos/{self.repo}/actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100",
-                                           skippable=lambda: self.green_attempt(rid, attempt)))
+
+        def fetch():
+            # Every page, joined into one reply, so the cache holds the whole attempt.
+            pages = json.loads(self.gh("api", f"repos/{self.repo}/actions/runs/{rid}/attempts/{attempt}/jobs?per_page={JOBS_PAGE}",
+                                       "--paginate", "--slurp", skippable=lambda: self.green_attempt(rid, attempt)))
+            return json.dumps({"jobs": [j for p in pages for j in p.get("jobs", [])]})
+        data = self.cached(f"jobs-{rid}-{attempt}.json", fetch)
         return (data or {}).get("jobs", [])
 
     def annotations(self, job):

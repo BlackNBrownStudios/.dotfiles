@@ -2,6 +2,8 @@
 //! (the strangler plan, `~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md`): its
 //! front runs a ported verb natively and execs the bash entry for every other.
 
+pub mod acct;
+pub mod call;
 pub mod clock;
 pub mod hash;
 pub mod json;
@@ -12,15 +14,29 @@ pub mod front {
 
     /// FNV-1a of this crate's sources at build time.
     pub const SRC_HASH: &str = env!("FLEET_SRC_HASH");
-    /// FNV-1a of the bash agent-queue (entry plus `lib/*.sh`) this binary was built against.
-    pub const BASH_HASH: &str = env!("FLEET_BASH_HASH");
+    /// FNV-1a of a tool's bash (entry, then every `*.sh` beside it and in `lib/`) that this crate
+    /// was built against; `None` for a name that is not a fleet tool. build.rs emits one per tool.
+    pub fn bash_hash(tool: &str) -> Option<&'static str> {
+        match tool {
+            "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
+            "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
+            _ => None,
+        }
+    }
+
+    /// The bash hash of the tool whose folder is `dir`, named like it.
+    fn built_against(dir: &Path) -> Result<&'static str, String> {
+        let tool = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        bash_hash(tool).ok_or_else(|| format!("{} is not a fleet tool's folder", dir.display()))
+    }
 
     /// `<tool> <version> src <hash> bash <hash>`: what `--version` prints, one line, so a node's
     /// build can be read and compared without running a verb.
     pub fn version_line(tool: &str) -> String {
         format!(
-            "{tool} {} src {SRC_HASH} bash {BASH_HASH}",
-            env!("CARGO_PKG_VERSION")
+            "{tool} {} src {SRC_HASH} bash {}",
+            env!("CARGO_PKG_VERSION"),
+            bash_hash(tool).unwrap_or("none")
         )
     }
 
@@ -45,14 +61,74 @@ pub mod front {
         }
     }
 
-    /// `Some(now)` when the checkout's bash agent-queue in `dir` hashes to `now`, not to the
-    /// `BASH_HASH` this binary was built against; `None` when they match. A native verb refuses on
-    /// `Some`, since its port matches the bash it was built beside and no other.
+    /// `Some(now)` when the checkout's bash tool in `dir` hashes to `now`, not to the hash this
+    /// binary was built against; `None` when they match. A native verb refuses on `Some`, since its
+    /// port matches the bash it was built beside and no other.
     pub fn skew(dir: &Path) -> Result<Option<String>, String> {
+        let built = built_against(dir)?;
         let files = crate::hash::bash_files(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let now =
             crate::hash::tree_hash(dir, &files).map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok((now != BASH_HASH).then_some(now))
+        Ok((now != built).then_some(now))
+    }
+
+    /// The bash entry or this binary's checkout cannot be found (sysexits EX_CONFIG).
+    const EX_CONFIG: i32 = 78; // mechanism: the sysexits code, an exit contract
+    /// The checkout's bash is not the bash this binary was built against: rebuild it.
+    const EX_STALE: i32 = 3; // mechanism: the exit contract fleet-node ready and the CI check read
+
+    fn die(tool: &str, code: i32, msg: &str) -> ! {
+        eprintln!("{tool}: {msg}");
+        std::process::exit(code)
+    }
+
+    /// A tool's `main`: `store ...` goes to `native` (what the bash wrappers call, so it never
+    /// checks skew: a stale build fails its `--version`, which fleet-node ready and CI read, not
+    /// every call); `--version` prints the version line and exits 3 on skew; every other call execs
+    /// the bash entry with the same arguments, so the bash tool runs exactly as it did when the
+    /// link pointed at it.
+    pub fn main(tool: &str, native: fn(&[String]) -> i32) -> ! {
+        use std::os::unix::process::CommandExt;
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.first().is_some_and(|a| a == "store") {
+            let rest: Vec<String> = args[1..]
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            std::process::exit(native(&rest));
+        }
+
+        let exe = std::env::current_exe()
+            .and_then(|p| p.canonicalize())
+            .unwrap_or_else(|e| {
+                die(
+                    tool,
+                    EX_CONFIG,
+                    &format!("cannot resolve its own path: {e}"),
+                )
+            });
+        let dir = bash_dir(&exe, tool).unwrap_or_else(|e| die(tool, EX_CONFIG, &e));
+
+        if args.len() == 1 && args[0] == "--version" {
+            println!("{}", version_line(tool));
+            match skew(&dir) {
+                Ok(None) => std::process::exit(0),
+                Ok(Some(now)) => die(
+                    tool,
+                    EX_STALE,
+                    &format!(
+                        "built against bash {}, the checkout's is {now}: {}",
+                        bash_hash(tool).unwrap_or("none"),
+                        rebuild_hint(&dir)
+                    ),
+                ),
+                Err(e) => die(tool, EX_CONFIG, &e),
+            }
+        }
+
+        let entry = dir.join(tool);
+        let err = std::process::Command::new(&entry).args(&args).exec();
+        die(tool, 126, &format!("exec {}: {err}", entry.display()))
     }
 
     /// The command that rebuilds this binary against the checkout `dir` sits in.
@@ -185,12 +261,46 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_hashes_the_shell_beside_its_entry_as_well_as_its_libs() {
+        let s = Scratch::new("top");
+        let dir = s.0.join("claude-acct");
+        write(&dir.join("claude-acct"), "entry\n");
+        write(&dir.join("park-ci.sh"), "p\n");
+        write(&dir.join("lib/core.sh"), "c\n");
+        write(&dir.join("README.md"), "docs\n");
+        let names: Vec<_> = hash::bash_files(&dir)
+            .unwrap()
+            .iter()
+            .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
+            .collect();
+        assert_eq!(names, ["claude-acct", "lib/core.sh", "park-ci.sh"]);
+    }
+
+    #[test]
+    fn skew_is_none_for_the_claude_acct_it_was_built_against_and_refuses_a_stranger() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-acct");
+        assert_eq!(front::skew(&here).unwrap(), None);
+        let s = Scratch::new("stranger");
+        let dir = s.0.join("agent-land");
+        write(&dir.join("agent-land"), "");
+        write(&dir.join("lib/a.sh"), "");
+        assert!(front::skew(&dir).unwrap_err().contains("not a fleet tool"));
+    }
+
+    #[test]
     fn version_line_names_both_hashes() {
         let v = front::version_line("agent-queue");
         assert!(v.starts_with("agent-queue "), "{v}");
         assert!(v.contains(&format!(" src {} ", front::SRC_HASH)), "{v}");
-        assert!(v.ends_with(&format!(" bash {}", front::BASH_HASH)), "{v}");
+        let bash = front::bash_hash("agent-queue").unwrap();
+        assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
-        assert_eq!(front::BASH_HASH.len(), 16);
+        assert_eq!(bash.len(), 16);
+        assert_ne!(
+            Some(bash),
+            front::bash_hash("claude-acct"),
+            "one hash a tool"
+        );
+        assert_eq!(front::bash_hash("agent-land"), None);
     }
 }

@@ -225,6 +225,8 @@ load 'common'
   local id; id="$(basename "$f" .md)"
   assert_output ""
   [[ "$stderr" == *"Filed sheet row sh-9 and hold human-$id"* ]]
+  # fleet-dispatch repose_ask reads the hold from this phrase (ar-5747)
+  [[ "$stderr" == *"'agent-hold check human-$id'"* ]]
   assert_called 'notes ptask demo add'
   assert_called "run(demo): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
   assert_not_called 'chore(demo)'

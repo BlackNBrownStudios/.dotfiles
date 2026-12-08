@@ -5,7 +5,8 @@
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
 
-use super::{lock, miss, store};
+use super::{admission, asks, lock, miss, store, tags};
+use crate::call::Call;
 use crate::clock;
 use std::fs::File;
 use std::io::{BufRead, Write};
@@ -13,20 +14,12 @@ use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
 pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
-pub const EX_USAGE: i32 = 64; // mechanism: sysexits
+pub use crate::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
 
-/// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
-/// its last.
-pub struct Call {
-    pub op: String,
-    pub words: Vec<String>,
-    flags: Vec<(String, String)>,
-}
-
-const SWITCHES: [&str; 2] = ["--shared", "--held"];
+const SWITCHES: [&str; 3] = ["--shared", "--held", "--board-gate"];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -45,31 +38,6 @@ fn whole(s: &str) -> Option<u64> {
 }
 
 impl Call {
-    pub fn parse(args: &[String]) -> Result<Call, String> {
-        let op = args.first().ok_or("store: no op")?.clone();
-        let (mut words, mut flags) = (Vec::new(), Vec::new());
-        let mut it = args[1..].iter();
-        while let Some(a) = it.next() {
-            if SWITCHES.contains(&a.as_str()) {
-                flags.push((a.clone(), String::new()));
-            } else if a.starts_with("--") {
-                let v = it.next().ok_or(format!("{a} needs a value"))?;
-                flags.push((a.clone(), v.clone()));
-            } else {
-                words.push(a.clone());
-            }
-        }
-        Ok(Call { op, words, flags })
-    }
-
-    pub fn flag(&self, name: &str) -> Option<&str> {
-        self.flags
-            .iter()
-            .rev()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-    }
-
     /// Refuse a flag that is neither common nor one of `own`.
     fn only(&self, own: &[&str]) -> Result<(), String> {
         match self
@@ -84,13 +52,6 @@ impl Call {
 
     fn need(&self, name: &str) -> Result<&str, String> {
         self.flag(name).ok_or(format!("{} needs {name}", self.op))
-    }
-
-    fn word(&self, i: usize, what: &str) -> Result<&str, String> {
-        self.words
-            .get(i)
-            .map(String::as_str)
-            .ok_or(format!("{} needs {what}", self.op))
     }
 
     fn pid(&self, name: &str) -> Result<u32, String> {
@@ -243,6 +204,246 @@ fn op_move(c: &Call) -> Result<i32, String> {
     }
 }
 
+/// The asks root a gate op reads: `--asks`.
+fn asks_root(c: &Call) -> Result<PathBuf, String> {
+    Ok(c.need("--asks")?.into())
+}
+
+/// The asks root and agent-ask a gate op reads: `--asks` and `--ask-bin`.
+fn ask_world(c: &Call) -> Result<(PathBuf, String), String> {
+    Ok((asks_root(c)?, c.need("--ask-bin")?.to_string()))
+}
+
+/// Print the lines of `v`, one each.
+fn lines(v: &[String]) {
+    let mut out = std::io::stdout().lock();
+    for l in v {
+        let _ = writeln!(out, "{l}");
+    }
+}
+
+/// `ask-pending <id>[=<option>[+<option>]]`: why the ask still holds an item, empty once released.
+fn op_ask_pending(c: &Call) -> Result<i32, String> {
+    let (root, bin) = ask_world(c)?;
+    let names = |id: &str| asks::answer_names(&bin, &root, id);
+    println!(
+        "{}",
+        asks::pending(Some(&root), c.word(0, "an ask spec")?, &names)
+    );
+    Ok(0)
+}
+
+/// `ask-options <id>`: the ask's answer vocabulary, one option a line.
+fn op_ask_options(c: &Call) -> Result<i32, String> {
+    let root = asks_root(c)?;
+    let id = c.word(0, "an ask id")?;
+    let id = id.split('=').next().unwrap_or(id);
+    if let Some(text) = asks::read(&root, id) {
+        lines(&asks::options(&text));
+    }
+    Ok(0)
+}
+
+/// An ask's options for the tag ops: none for an id with no ask.
+fn options_of(root: &Path, id: &str) -> Vec<String> {
+    asks::read(root, id)
+        .map(|t| asks::options(&t))
+        .unwrap_or_default()
+}
+
+/// `gate-queue-tag <board tag>`: the queue tags that gate means; exit 1 when it is no gate.
+fn op_gate_queue_tag(c: &Call) -> Result<i32, String> {
+    let root = asks_root(c)?;
+    let options = |id: &str| options_of(&root, id);
+    Ok(match tags::queue_tag(c.word(0, "a board tag")?, &options) {
+        Some(q) => {
+            println!("{q}");
+            0
+        }
+        None => EX_NO,
+    })
+}
+
+/// `gate-board-tag <queue tag> [--day D]`: that hold's board gate tag; exit 1 when it has none.
+fn op_gate_board_tag(c: &Call) -> Result<i32, String> {
+    Ok(
+        match tags::board_tag(c.word(0, "a queue tag")?, c.flag("--day")) {
+            Some(b) => {
+                println!("{b}");
+                0
+            }
+            None => EX_NO,
+        },
+    )
+}
+
+/// `check-tags <tags> [--slug S --own-prs P] [--desk-classes C] [--board-gate]`: exit 1 with the
+/// refusal on stderr for a hold tag the queue could not read.
+fn op_check_tags(c: &Call) -> Result<i32, String> {
+    let (root, bin) = ask_world(c)?;
+    let names = |id: &str| asks::answer_names(&bin, &root, id);
+    let pending = |spec: &str| asks::pending(Some(&root), spec, &names);
+    let options = |id: &str| options_of(&root, id);
+    let ctx = tags::Ctx {
+        slug: c.flag("--slug").map(String::from),
+        own_prs: c
+            .flag("--own-prs")
+            .unwrap_or("")
+            .split(|ch: char| ch.is_whitespace() || ch == ',')
+            .filter(|r| !r.is_empty())
+            .map(String::from)
+            .collect(),
+        desk_classes: c
+            .flag("--desk-classes")
+            .unwrap_or("")
+            .lines()
+            .map(String::from)
+            .collect(),
+        board_gate: c.flag("--board-gate").is_some(),
+    };
+    match tags::check(
+        c.word(0, "tags")?,
+        &ctx,
+        &tags::Asks {
+            pending: &pending,
+            options: &options,
+        },
+    ) {
+        Ok(()) => Ok(0),
+        Err(m) => {
+            eprintln!("agent-queue: {m}");
+            Ok(EX_NO)
+        }
+    }
+}
+
+/// `pull-ok --signals a,b`: exit 0 when one of those signals names an active exemption.
+fn op_pull_ok(c: &Call) -> Result<i32, String> {
+    let sig: Vec<&str> = c
+        .need("--signals")?
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if sig.is_empty() {
+        return Ok(EX_NO);
+    }
+    let Ok(table) = admission::Table::load() else {
+        eprintln!(
+            "admission: {} is unreadable, so no intake exemption applies (the overlay's .config/agentctl/admission.json)",
+            admission::file().display()
+        );
+        return Ok(EX_NO);
+    };
+    match table.pull_ok(&sig) {
+        Some(ok) => Ok(i32::from(!ok)),
+        None => Err(format!("pull-ok: no such signal in {}", sig.join(","))),
+    }
+}
+
+/// `admission-exempt <id>`: exit 0 when the row exists and is active; an unreadable table says so
+/// and exempts nothing.
+fn op_admission_exempt(c: &Call) -> Result<i32, String> {
+    let id = c.word(0, "a row id")?;
+    match admission::Table::load() {
+        Ok(t) => Ok(i32::from(!t.exempt(id))),
+        Err(_) => {
+            eprintln!(
+                "admission: {} is unreadable, so no intake exemption applies (the overlay's .config/agentctl/admission.json)",
+                admission::file().display()
+            );
+            Ok(EX_NO)
+        }
+    }
+}
+
+/// `admission-rows`: the table, a tab line a row; exit 1 with why when it cannot be read.
+fn op_admission_rows(_: &Call) -> Result<i32, String> {
+    match admission::Table::load() {
+        Ok(t) => {
+            lines(&t.listing());
+            Ok(0)
+        }
+        Err(e) => {
+            eprintln!("agent-queue: {e}");
+            Ok(EX_NO)
+        }
+    }
+}
+
+/// The flags beyond the common ones that an op reads.
+fn own_flags(op: &str) -> &'static [&'static str] {
+    match op {
+        "lock" => &["--fd", "--shared"],
+        "find" => &["--held"],
+        "ask-pending" => &["--asks", "--ask-bin"],
+        "ask-options" | "gate-queue-tag" => &["--asks"],
+        "gate-board-tag" => &["--day"],
+        "check-tags" => &[
+            "--asks",
+            "--ask-bin",
+            "--slug",
+            "--own-prs",
+            "--desk-classes",
+            "--board-gate",
+        ],
+        "pull-ok" => &["--signals"],
+        _ => &[],
+    }
+}
+
+/// The ops that read the queue's own files.
+fn queue_op(c: &Call) -> Result<i32, String> {
+    let dir = || c.need("--dir").map(PathBuf::from);
+    match c.op.as_str() {
+        "lock" => op_lock(c),
+        "find" => op_find(c),
+        "latest-done" => Ok(paths(store::latest_done(&dir()?, c.word(0, "a slug")?))),
+        "done-status" => Ok(
+            store::done_status(&dir()?, c.word(0, "a slug")?).map_or(EX_NO, |s| {
+                println!("{s}");
+                0
+            }),
+        ),
+        "newest-done" => Ok(paths(store::newest_done(
+            std::io::stdin()
+                .lock()
+                .lines()
+                .map_while(Result::ok)
+                .filter(|l| !l.is_empty())
+                .map(PathBuf::from),
+        ))),
+        "state" => {
+            println!("{}", store::state_of(&dir()?, c.word(0, "a file")?));
+            Ok(0)
+        }
+        "items" => {
+            store::items_in(Path::new(c.word(0, "a state dir")?))
+                .into_iter()
+                .for_each(|p| println!("{}", p.display()));
+            Ok(0)
+        }
+        "move" => op_move(c),
+        "lock-miss" => op_lock_miss(c),
+        op => Err(format!("store: no op {op}")),
+    }
+}
+
+/// The ops that decide a gate: ask state, hold tags, intake admission.
+fn gate_op(c: &Call) -> Option<Result<i32, String>> {
+    Some(match c.op.as_str() {
+        "ask-pending" => op_ask_pending(c),
+        "ask-options" => op_ask_options(c),
+        "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
+        "gate-queue-tag" => op_gate_queue_tag(c),
+        "gate-board-tag" => op_gate_board_tag(c),
+        "check-tags" => op_check_tags(c),
+        "pull-ok" => op_pull_ok(c),
+        "admission-exempt" => op_admission_exempt(c),
+        "admission-rows" => op_admission_rows(c),
+        _ => return None,
+    })
+}
+
 /// Run one store op; its exit code.
 pub fn run(args: &[String]) -> i32 {
     // lock-miss is a user's verb: any bad call of it exits 1, as the bash verb's die did.
@@ -251,50 +452,12 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         EX_USAGE
     };
-    let res = Call::parse(args).and_then(|c| {
-        let dir = || c.need("--dir").map(PathBuf::from);
-        let own: &[&str] = match c.op.as_str() {
-            "lock" => &["--fd", "--shared"],
-            "find" => &["--held"],
-            _ => &[],
-        };
+    let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // lock-miss is a user's verb: it says its own usage.
         if c.op != "lock-miss" {
-            c.only(own)?;
+            c.only(own_flags(&c.op))?;
         }
-        match c.op.as_str() {
-            "lock" => op_lock(&c),
-            "find" => op_find(&c),
-            "latest-done" => Ok(paths(store::latest_done(&dir()?, c.word(0, "a slug")?))),
-            "done-status" => Ok(store::done_status(&dir()?, c.word(0, "a slug")?).map_or(
-                EX_NO,
-                |s| {
-                    println!("{s}");
-                    0
-                },
-            )),
-            "newest-done" => Ok(paths(store::newest_done(
-                std::io::stdin()
-                    .lock()
-                    .lines()
-                    .map_while(Result::ok)
-                    .filter(|l| !l.is_empty())
-                    .map(PathBuf::from),
-            ))),
-            "state" => {
-                println!("{}", store::state_of(&dir()?, c.word(0, "a file")?));
-                Ok(0)
-            }
-            "items" => {
-                store::items_in(Path::new(c.word(0, "a state dir")?))
-                    .into_iter()
-                    .for_each(|p| println!("{}", p.display()));
-                Ok(0)
-            }
-            "move" => op_move(&c),
-            "lock-miss" => op_lock_miss(&c),
-            op => Err(format!("store: no op {op}")),
-        }
+        gate_op(&c).unwrap_or_else(|| queue_op(&c))
     });
     res.unwrap_or_else(|e| {
         eprintln!("agent-queue: {e}");
@@ -307,7 +470,11 @@ mod tests {
     use super::*;
 
     fn call(args: &str) -> Call {
-        Call::parse(&args.split(' ').map(String::from).collect::<Vec<_>>()).unwrap()
+        Call::parse(
+            &args.split(' ').map(String::from).collect::<Vec<_>>(),
+            &SWITCHES,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -321,7 +488,22 @@ mod tests {
             (c.flag("--held"), c.flag("--dir"), c.flag("--x")),
             (Some(""), Some("/r"), None)
         );
-        assert!(Call::parse(&["find".into(), "--dir".into()]).is_err());
+        assert!(Call::parse(&["find".into(), "--dir".into()], &SWITCHES).is_err());
+    }
+
+    #[test]
+    fn the_board_gate_is_a_switch_and_never_swallows_the_next_flag() {
+        let c = call("check-tags hold:x --board-gate --asks /a --ask-bin b");
+        assert_eq!(c.words, ["hold:x"]);
+        assert_eq!(
+            (c.flag("--board-gate"), c.flag("--asks")),
+            (Some(""), Some("/a"))
+        );
+        assert!(c.only(&["--asks", "--ask-bin", "--board-gate"]).is_ok());
+        assert!(
+            c.only(&["--asks"]).is_err(),
+            "a flag the op does not read is refused"
+        );
     }
 
     #[test]

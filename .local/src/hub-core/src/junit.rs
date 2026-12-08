@@ -179,6 +179,8 @@ fn pick_of(reg: &Registry, r: &Run, rank: usize) -> PickRun {
 fn finished<'a>(b: &'a Builds, reg: &Registry) -> Vec<(&'a Run, usize)> {
     let mut declared: HashMap<&str, Vec<String>> = HashMap::new();
     let mut best: Vec<(&Run, usize)> = vec![];
+    // each run's place in `best`, so a ledger of many rows is walked once, not once per run
+    let mut at: HashMap<(&str, u64), usize> = HashMap::new();
     for r in b
         .rows
         .iter()
@@ -190,13 +192,13 @@ fn finished<'a>(b: &'a Builds, reg: &Registry) -> Vec<(&'a Run, usize)> {
         let Some(rank) = workflows.iter().position(|w| *w == r.path) else {
             continue;
         };
-        match best
-            .iter_mut()
-            .find(|(o, _)| (&o.repo, o.id) == (&r.repo, r.id))
-        {
-            Some((o, _)) if o.attempt < r.attempt => *o = r,
+        match at.get(&(r.repo.as_str(), r.id)) {
+            Some(&i) if best[i].0.attempt < r.attempt => best[i].0 = r,
             Some(_) => {}
-            None => best.push((r, rank)),
+            None => {
+                at.insert((r.repo.as_str(), r.id), best.len());
+                best.push((r, rank));
+            }
         }
     }
     best
