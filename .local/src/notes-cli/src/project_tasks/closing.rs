@@ -296,7 +296,9 @@ pub(crate) fn relane_in(
 ) -> Option<(String, String)> {
     let lines: Vec<&str> = content.lines().collect();
     let span = md::section_span(&lines, sheet::TASKS)?;
-    let i = span.clone().find(|&i| pick.hits(lines[i]))?;
+    let i = span
+        .clone()
+        .find(|&i| md::is_open_task(lines[i]) && pick.hits(lines[i]))?;
     let line = retag(lines[i].trim_end(), &[to.owner_tag()], &[]);
     let indent = &lines[i][..lines[i].len() - lines[i].trim_start().len()];
     // The new detail lines close its own brief, above any child row.
