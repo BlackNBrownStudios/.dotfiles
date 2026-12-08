@@ -815,6 +815,10 @@ mod tests {
                 cancel_ci: true
             }
         );
+    }
+
+    #[test]
+    fn park_and_move_refuse_a_bad_command_line_in_the_words_bash_used() {
         let err = |v: &str, w: &[&str]| parse_args(v, &argv(w)).unwrap_err();
         assert_eq!(
             err("park", &[]),

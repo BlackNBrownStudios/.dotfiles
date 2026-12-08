@@ -284,8 +284,8 @@ fn resume_of(c: &Ctx, env: &Env, ck: &Checked, p: &Plan) -> String {
     })
 }
 
-/// Decide how the resume goes and print what park or move would do, or does.
-fn announce(c: &Ctx, env: &Env, r: &Run, f: &Found, ck: &Checked) -> Plan {
+/// How the resume goes: whether claude is the pane's own process, its resume line and queue item.
+fn plan_of(env: &Env, f: &Found, ck: &Checked) -> Plan {
     let direct = f.pid == f.pane_pid;
     let mut base = format!(
         "claude {}--resume {}",
@@ -302,7 +302,13 @@ fn announce(c: &Ctx, env: &Env, r: &Run, f: &Found, ck: &Checked) -> Plan {
     } else {
         String::new()
     };
-    let plan = Plan { direct, base, item };
+    Plan { direct, base, item }
+}
+
+/// Decide how the resume goes and print what park or move would do, or does.
+fn announce(c: &Ctx, env: &Env, r: &Run, f: &Found, ck: &Checked) -> Plan {
+    let plan = plan_of(env, f, ck);
+    let direct = plan.direct;
     let head = format!(
         "{} {} ({} {}, claude {}, {})",
         r.verb, r.key, r.server, f.pane, f.pid, ck.status
@@ -361,16 +367,9 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Write the ledger beside the live one, type /exit and wait for the claude to go, then move the
-/// ledger into place. A refusal leaves the pane as it was.
-fn exit_claude(env: &Env, r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Result<(), i32> {
-    if !sys::leave_mode(env, &r.server, &f.pane) {
-        return Err(r.refuse(&format!(
-            "pane {} is in a tmux mode that did not close, or its mode cannot be read; typed nothing",
-            f.pane
-        )));
-    }
-    let led = Parked {
+/// The ledger a park writes for the claude it is about to stop.
+fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
+    Parked {
         session: r.key.clone(),
         tmux_session: r.session.clone(),
         server: r.server.clone(),
@@ -393,7 +392,19 @@ fn exit_claude(env: &Env, r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Result
         resume: pl.base.clone(),
         item: pl.item.clone(),
         ci_cancelled: String::new(),
-    };
+    }
+}
+
+/// Write the ledger beside the live one, type /exit and wait for the claude to go, then move the
+/// ledger into place. A refusal leaves the pane as it was.
+fn exit_claude(env: &Env, r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Result<(), i32> {
+    if !sys::leave_mode(env, &r.server, &f.pane) {
+        return Err(r.refuse(&format!(
+            "pane {} is in a tmux mode that did not close, or its mode cannot be read; typed nothing",
+            f.pane
+        )));
+    }
+    let led = ledger_of(r, f, ck, pl);
     let tmp = parked::stage(&env.parked, &r.key, &led)
         .map_err(|_| r.refuse(&format!("cannot write to {}", env.parked.display())))?;
     let (srv, pane) = (r.server.as_str(), f.pane.as_str());

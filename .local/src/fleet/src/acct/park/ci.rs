@@ -177,98 +177,41 @@ pub fn cancel_ci(sh: &dyn Sh, root: &str, file: &Path) -> i32 {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let text = std::fs::read_to_string(file).unwrap_or_default();
-    let (cwd, why) = (parked::get(&text, "cwd"), parked::get(&text, "why"));
     let say = |m: &str| sh.out(&format!("claude-acct: cancel-ci {key}: {m}"));
     let fail = |m: &str| sh.err(&format!("claude-acct: cancel-ci {key}: {m}"));
-    if why == "pr" {
-        say("a pr park waits on its runs; kept them");
-        return 0;
-    }
-    if !Path::new(cwd).is_dir() {
-        fail(&format!("its worktree {cwd} is gone; nothing to read"));
-        return 1;
-    }
-    if !cwd.starts_with(&format!("{root}/")) {
-        say(&format!("{cwd} is not a worktree under {root}, so its branch may be another session's; nothing cancelled"));
-        return 0;
-    }
-    let Some(branch) = sh.git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]) else {
-        say(&format!("{cwd} is on no branch; nothing cancelled"));
-        return 0;
-    };
-    let url = sh
-        .git(cwd, &["remote", "get-url", "origin"])
-        .unwrap_or_default();
-    let Some(slug) = github_slug(&url) else {
-        say(&format!(
-            "origin is not GitHub ({}); nothing cancelled",
-            if url.is_empty() { "none" } else { &url }
-        ));
-        return 0;
-    };
-    let Some(def) = sh.default_branch(cwd) else {
-        say(&format!(
-            "cannot tell {slug}'s default branch; nothing cancelled"
-        ));
-        return 0;
-    };
-    if branch == def || branch == "main" || branch == "master" {
-        say(&format!(
-            "{branch} is the default branch; its runs are never cancelled"
-        ));
-        return 0;
-    }
-    // Filtered by status on GitHub, so completed runs never crowd a queued one out of the page.
-    let mut ids = String::new();
-    for st in ["queued", "waiting", "pending", "requested"] {
-        let args = [
-            "run",
-            "list",
-            "-R",
-            &slug,
-            "--branch",
-            &branch,
-            "--status",
-            st,
-            "--limit",
-            "100",
-            "--json",
-            "databaseId",
-            "-q",
-            ".[].databaseId",
-        ];
-        let Some(got) = sh.gh(&args) else {
-            fail(&format!("cannot list {slug} {st} runs on {branch}"));
+    let (slug, branch) = match scope(
+        sh,
+        root,
+        parked::get(&text, "cwd"),
+        parked::get(&text, "why"),
+    ) {
+        Ok(t) => t,
+        Err(Stop::Keep(m)) => {
+            say(&m);
+            return 0;
+        }
+        Err(Stop::Fail(m)) => {
+            fail(&m);
             return 1;
-        };
-        ids.push_str(&got);
-        ids.push('\n');
-    }
+        }
+    };
+    let ids = match queued_ids(sh, &slug, &branch) {
+        Ok(ids) => ids,
+        Err(m) => {
+            fail(&m);
+            return 1;
+        }
+    };
     let (mut done, mut failed) = (Vec::new(), 0);
     for id in ids.split_whitespace() {
-        let jobs = format!("repos/{slug}/actions/runs/{id}/jobs");
-        let q = r#"[.jobs[] | select(.status != "queued" and .status != "waiting" and .status != "pending")] | length"#;
-        let Some(busy) = sh.gh(&["api", &jobs, "--paginate", "-q", q]) else {
-            fail(&format!("run {id}'s jobs are unreadable; kept it"));
-            failed += 1;
-            continue;
-        };
-        let started: f64 = busy
-            .lines()
-            .map(|l| awk_num(l.split_whitespace().next().unwrap_or("")))
-            .sum();
-        if started != 0.0 {
-            say(&format!("run {id} has a started job; kept it"));
-            continue;
+        match cancel_unstarted(sh, &slug, id) {
+            Ok(true) => done.push(id.to_string()),
+            Ok(false) => say(&format!("run {id} has a started job; kept it")),
+            Err(m) => {
+                fail(&m);
+                failed += 1;
+            }
         }
-        if sh.gh(&["run", "cancel", id, "-R", &slug]).is_none() {
-            fail(&format!(
-                "gh run cancel {id} -R {slug} failed; it is still queued"
-            ));
-            failed += 1;
-            continue;
-        }
-        done.push(id.to_string());
     }
     if !done.is_empty() {
         let list = done.join(",");
@@ -294,6 +237,101 @@ pub fn cancel_ci(sh: &dyn Sh, root: &str, file: &Path) -> i32 {
         return 1;
     }
     0
+}
+
+/// Why a cancel stops before it reads any run: `Keep` is a told, clean stop (exit 0), `Fail` an error.
+enum Stop {
+    Keep(String),
+    Fail(String),
+}
+
+/// The GitHub slug and branch whose runs may be cancelled, or the reason none may.
+fn scope(sh: &dyn Sh, root: &str, cwd: &str, why: &str) -> Result<(String, String), Stop> {
+    let keep = |m: String| Stop::Keep(m);
+    if why == "pr" {
+        return Err(keep("a pr park waits on its runs; kept them".into()));
+    }
+    if !Path::new(cwd).is_dir() {
+        return Err(Stop::Fail(format!(
+            "its worktree {cwd} is gone; nothing to read"
+        )));
+    }
+    if !cwd.starts_with(&format!("{root}/")) {
+        return Err(keep(format!("{cwd} is not a worktree under {root}, so its branch may be another session's; nothing cancelled")));
+    }
+    let Some(branch) = sh.git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]) else {
+        return Err(keep(format!("{cwd} is on no branch; nothing cancelled")));
+    };
+    let url = sh
+        .git(cwd, &["remote", "get-url", "origin"])
+        .unwrap_or_default();
+    let Some(slug) = github_slug(&url) else {
+        let shown = if url.is_empty() { "none" } else { &url };
+        return Err(keep(format!(
+            "origin is not GitHub ({shown}); nothing cancelled"
+        )));
+    };
+    let Some(def) = sh.default_branch(cwd) else {
+        return Err(keep(format!(
+            "cannot tell {slug}'s default branch; nothing cancelled"
+        )));
+    };
+    if branch == def || branch == "main" || branch == "master" {
+        return Err(keep(format!(
+            "{branch} is the default branch; its runs are never cancelled"
+        )));
+    }
+    Ok((slug, branch))
+}
+
+/// The ids of a branch's runs not yet started, one per line. Filtered by status on GitHub, so
+/// completed runs never crowd a queued one out of the page.
+fn queued_ids(sh: &dyn Sh, slug: &str, branch: &str) -> Result<String, String> {
+    let mut ids = String::new();
+    for st in ["queued", "waiting", "pending", "requested"] {
+        let args = [
+            "run",
+            "list",
+            "-R",
+            slug,
+            "--branch",
+            branch,
+            "--status",
+            st,
+            "--limit",
+            "100",
+            "--json",
+            "databaseId",
+            "-q",
+            ".[].databaseId",
+        ];
+        let got = sh
+            .gh(&args)
+            .ok_or_else(|| format!("cannot list {slug} {st} runs on {branch}"))?;
+        ids.push_str(&got);
+        ids.push('\n');
+    }
+    Ok(ids)
+}
+
+/// Cancel one run when no job of it has started: Ok(true) cancelled, Ok(false) kept, Err the
+/// reason it could not tell or cancel.
+fn cancel_unstarted(sh: &dyn Sh, slug: &str, id: &str) -> Result<bool, String> {
+    let jobs = format!("repos/{slug}/actions/runs/{id}/jobs");
+    let q = r#"[.jobs[] | select(.status != "queued" and .status != "waiting" and .status != "pending")] | length"#;
+    let busy = sh
+        .gh(&["api", &jobs, "--paginate", "-q", q])
+        .ok_or_else(|| format!("run {id}'s jobs are unreadable; kept it"))?;
+    let started: f64 = busy
+        .lines()
+        .map(|l| awk_num(l.split_whitespace().next().unwrap_or("")))
+        .sum();
+    if started != 0.0 {
+        return Ok(false);
+    }
+    sh.gh(&["run", "cancel", id, "-R", slug])
+        .ok_or_else(|| format!("gh run cancel {id} -R {slug} failed; it is still queued"))?;
+    Ok(true)
 }
 
 /// `cancel-ci <key>|--all`: cancel for one ledger, or for every human park (--all): a preempt,

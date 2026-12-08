@@ -164,21 +164,9 @@ pub fn unpark_ledger(
     event: &str,
 ) -> i32 {
     let what = base_name(file);
-    if !file.is_file() {
-        return refuse(verb, &what, &format!("not parked: no {}", file.display()));
-    }
-    let text = fs::read_to_string(file).unwrap_or_default();
-    let p = parked::parse(&what, &text).filter(|p| {
-        ![&p.server, &p.pane, &p.session_id, &p.cwd, &p.resume]
-            .iter()
-            .any(|v| v.is_empty())
-    });
-    let Some(p) = p else {
-        return refuse(
-            verb,
-            &what,
-            &format!("{} is missing a field", file.display()),
-        );
+    let p = match read_ledger(verb, &what, file) {
+        Ok(p) => p,
+        Err(code) => return code,
     };
     if !Path::new(&p.cwd).is_dir() {
         return drop_gone(env, verb, &what, file, lock, &p);
@@ -194,23 +182,8 @@ pub fn unpark_ledger(
     if let Some(why) = pane_gone(&p) {
         return refuse(verb, &what, &why);
     }
-    // A session ledger owns the session's panes; a window ledger only its own pane, since the rest
-    // of a shared session runs other claudes.
-    let scope = if what.contains(':') {
-        p.pane.as_str()
-    } else {
-        ""
-    };
-    if !sys::find_claude(env, &p.server, &p.tmux_session, "", scope).is_empty() {
-        let at = if scope.is_empty() { "its panes" } else { scope };
-        return refuse(
-            verb,
-            &what,
-            &format!(
-                "a claude is already live in {at}; delete {} if it is this session",
-                file.display()
-            ),
-        );
+    if let Some(msg) = live_claude(env, &p, &what, file) {
+        return refuse(verb, &what, &msg);
     }
     let why = if p.why.is_empty() {
         "park"
@@ -260,6 +233,57 @@ pub fn unpark_ledger(
     if p.from == GATEWAY_FROM {
         rebill(sid, &d.name);
     }
+    say_resumed(c, env, verb, &what, &p, &d);
+    0
+}
+
+/// The parked record a ledger file holds, or the refusal's exit code.
+fn read_ledger(verb: &str, what: &str, file: &Path) -> Result<Parked, i32> {
+    if !file.is_file() {
+        return Err(refuse(
+            verb,
+            what,
+            &format!("not parked: no {}", file.display()),
+        ));
+    }
+    let text = fs::read_to_string(file).unwrap_or_default();
+    parked::parse(what, &text)
+        .filter(|p| {
+            ![&p.server, &p.pane, &p.session_id, &p.cwd, &p.resume]
+                .iter()
+                .any(|v| v.is_empty())
+        })
+        .ok_or_else(|| {
+            refuse(
+                verb,
+                what,
+                &format!("{} is missing a field", file.display()),
+            )
+        })
+}
+
+/// The refusal when a claude is already live where the ledger's session would resume.
+fn live_claude(env: &Env, p: &Parked, what: &str, file: &Path) -> Option<String> {
+    // A session ledger owns the session's panes; a window ledger only its own pane, since the rest
+    // of a shared session runs other claudes.
+    let scope = if what.contains(':') {
+        p.pane.as_str()
+    } else {
+        ""
+    };
+    if sys::find_claude(env, &p.server, &p.tmux_session, "", scope).is_empty() {
+        return None;
+    }
+    let at = if scope.is_empty() { "its panes" } else { scope };
+    Some(format!(
+        "a claude is already live in {at}; delete {} if it is this session",
+        file.display()
+    ))
+}
+
+/// Print and record the resume: a move says where it went, an unpark the account and its note.
+fn say_resumed(c: &Ctx, env: &Env, verb: &str, what: &str, p: &Parked, d: &Dest) {
+    let (sid, old) = (p.session_id.as_str(), p.pid.as_str());
     let (pid, status) = sys::resumed(env, sid, old, &d.dir).unwrap_or_default();
     if verb == "move" {
         println!(
@@ -268,7 +292,7 @@ pub fn unpark_ledger(
         );
         sys::record(
             env,
-            &what,
+            what,
             &format!("moved from {} to {}", c.name_of(&p.from), d.name),
             Some("unparked"),
             sid,
@@ -280,13 +304,12 @@ pub fn unpark_ledger(
         );
         sys::record(
             env,
-            &what,
+            what,
             &format!("unparked on {}", d.name),
             Some("unparked"),
             sid,
         );
     }
-    0
 }
 
 /// The window ledgers of that session whose pane is in that window now (by index or name; the
@@ -440,36 +463,41 @@ pub fn cmd_unpark(c: &Ctx, args: &[String]) -> i32 {
     }
 }
 
+/// The one ledger that holds the pane (on the server, when one is named), or the refusal's code.
+fn pane_ledger(env: &Env, arg: &str, t: &super::text::Target) -> Result<String, i32> {
+    let mut hits = Vec::new();
+    for f in ci::ledgers(&env.parked) {
+        let text = fs::read_to_string(&f).unwrap_or_default();
+        if parked::get(&text, "pane") != t.pane
+            || (!t.server.is_empty() && parked::get(&text, "server") != t.server)
+        {
+            continue;
+        }
+        hits.push(base_name(&f));
+        if hits.len() > 1 {
+            return Err(refuse(
+                "unpark",
+                arg,
+                "more than one ledger holds that pane; name its ledger (session:%pane)",
+            ));
+        }
+    }
+    let Some(first) = hits.pop() else {
+        return Err(refuse(
+            "unpark",
+            arg,
+            "not parked: no ledger holds that pane",
+        ));
+    };
+    Ok(first)
+}
+
 /// The ledger file the target names, or the exit code of the refusal.
 fn ledger_file(env: &Env, arg: &str, t: &super::text::Target) -> Result<PathBuf, i32> {
     let mut session = t.session.clone();
     let mut win = t.window.clone();
     if !t.pane.is_empty() {
-        let mut hits = Vec::new();
-        for f in ci::ledgers(&env.parked) {
-            let text = fs::read_to_string(&f).unwrap_or_default();
-            if parked::get(&text, "pane") != t.pane
-                || (!t.server.is_empty() && parked::get(&text, "server") != t.server)
-            {
-                continue;
-            }
-            hits.push(base_name(&f));
-            if hits.len() > 1 {
-                return Err(refuse(
-                    "unpark",
-                    arg,
-                    "more than one ledger holds that pane; name its ledger (session:%pane)",
-                ));
-            }
-        }
-        let Some(first) = hits.pop() else {
-            return Err(refuse(
-                "unpark",
-                arg,
-                "not parked: no ledger holds that pane",
-            ));
-        };
-        session = first;
+        session = pane_ledger(env, arg, t)?;
         win.clear();
     }
     let mut f = env.parked.join(if win.is_empty() {
