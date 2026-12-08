@@ -356,7 +356,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
   assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
   assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited"]);
-  assert.match(h, /<tr class="qr" data-slug="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="q2" draggable="true" data-drag="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><\/tr>/);
 });
 
 test("each state draws only its columns: running its run, PR and CI, on a PR what it waits on and its age", () => {
@@ -1147,7 +1147,7 @@ test("an opened item links its session, project, row, PR and the PR's CI runs; t
 test("an up-next row carries its start place and priority, urgent amber; one with no start place has no number", () => {
   load(answer([item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }), item("h", { hold: "after r" })]));
   const h = draw();
-  assert.match(h, /<tr class="qr" data-slug="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="q1" draggable="true" data-drag="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><\/tr>/);
   assert.match(h, /<tr class="qr" data-slug="h">.*?<td class="n"><\/td><td class="n">-<\/td><\/tr>/, "negative control: no start place, no number");
   assert.doesNotMatch(h.slice(h.indexOf('id="qt-q"')), /held|after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
   assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
@@ -1286,4 +1286,32 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
   for (let i = 0; i < 20 && waits.size; i++) await answerAll();
   await flush();
   assert.equal(main.dataset.drawn, "flow", `reads: ${urls.join(" ")}; tab ${vm.runInContext("st.tab", c)}`);
+});
+
+// Row drag (ar-8246): the up-next table in its own order draws its rows draggable, and a drop
+// between two writes the item's place through the shared action route.
+test("the ready table's rows drag only in its own order on its first page, and a drop posts item-place", async () => {
+  const two = [item("q1", { start: 1 }), item("q2", { start: 2 }), item("q3", { start: 3 }), item("h1", { start: null })];
+  const drawn = (d, over) => { load(d); if (over) run(`Object.assign(qst, ${JSON.stringify(over)})`); return draw(); };
+  const dragged = (h) => [...h.matchAll(/data-drag="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(dragged(drawn(answer(two))), ["q1", "q2", "q3"], "a queued row with a place to start from drags");
+  assert.match(drawn(answer(two)), /<tr class="qr"[^>]* draggable="true" data-drag="q1"/);
+  assert.deepEqual(dragged(drawn(answer(two, "ready", { table: { sort: "priority", dir: "desc" } }))), [], "NEGATIVE CONTROL: a sorted table is not the queue's order");
+  assert.deepEqual(dragged(drawn(answer(two, "ready", { table: { q: "project:dotfiles" } }))), [], "NEGATIVE CONTROL: a search shows other neighbours");
+  assert.deepEqual(dragged(drawn(answer(two, "ready", { table: { pager: { page: 2, pages: 3, per: 3 } } }))), [], "NEGATIVE CONTROL: page 2's top is not the queue's first");
+  assert.deepEqual(dragged(drawn(answer([item("r1", { state: "running" })], "running"))), [], "NEGATIVE CONTROL: running rows do not drag");
+  load(answer(two));
+  posted = []; reply = {};
+  const trs = Object.fromEntries(["q1", "q2", "q3"].map((id) => [id, { dataset: { drag: id }, classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ top: 0, height: 10 }), closest: (sel) => (sel === "table" ? { querySelectorAll: () => Object.values(trs) } : trs[id]) }]));
+  const dropEv = (id, y) => ({ target: trs[id], clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
+  fire("dragstart", dropEv("q3", 0));
+  fire("drop", dropEv("q1", 2));
+  await settle();
+  assert.deepEqual(posted, [`/api/action/item-place ${JSON.stringify({ target: "q3", first: "1" })}`], "q3 dropped over q1 is placed first");
+  assert.equal(run("qst.msg"), "Placed q3 first.");
+  posted = [];
+  fire("dragstart", dropEv("q1", 0));
+  fire("drop", dropEv("q2", 9));
+  await settle();
+  assert.deepEqual(posted, [`/api/action/item-place ${JSON.stringify({ target: "q1", after: "q2" })}`], "q1 dropped under q2 follows q2");
 });
