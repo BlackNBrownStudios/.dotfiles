@@ -211,7 +211,8 @@ pub fn render(
 }
 
 impl Cache {
-    async fn answer(&self) -> Arc<(Infra, Map<String, Value>)> {
+    /// The kept answer, the `Arc` a view over it keys on (`cache::Same`).
+    pub(crate) async fn answer(&self) -> Arc<(Infra, Map<String, Value>)> {
         let read = async { off(hub_core::infra::gather).await.map(with_base) };
         self.0.get((), read).await.unwrap_or_else(|e| {
             Arc::new(with_base(Infra {

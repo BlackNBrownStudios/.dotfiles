@@ -864,8 +864,8 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     a.runner = Arc::new(Fake::default());
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
     let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
-    let row = |state, what: &str, when: String| hub_core::worklog::Work {
-        state,
+    let row = |state: &'static str, what: &str, when: String| hub_core::worklog::Work {
+        state: state.into(),
         when: Some(when),
         project: "notes".into(),
         what: hub_core::display::Shown::name(what),

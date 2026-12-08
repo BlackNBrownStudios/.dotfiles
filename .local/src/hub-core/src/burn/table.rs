@@ -45,7 +45,7 @@ impl Row for Account {
 
     fn val(&self, col: &str) -> Val {
         let at = |t: Option<i64>| t.map_or(Val::None, |t| Val::Num(t as f64));
-        let back = |b: &Back| b.word.map_or_else(|| at(b.at), Val::word);
+        let back = |b: &Back| b.word.as_deref().map_or_else(|| at(b.at), Val::word);
         let paced = |v: Option<f64>| if self.unpaced { Val::None } else { v.into() };
         match col {
             "source" => Val::word(&self.name),
@@ -77,7 +77,7 @@ impl Row for Account {
     }
     /// A back-on-pace cell sorts by its time, `on pace` first; `after reset` sorts last.
     fn rank(&self, col: &str) -> Val {
-        let back = |b: &Back| match (b.word, b.at) {
+        let back = |b: &Back| match (b.word.as_deref(), b.at) {
             (Some("on pace"), _) => Val::Num(0.0),
             (_, Some(t)) => Val::Num(t as f64),
             _ => Val::None,
@@ -99,7 +99,7 @@ mod tests {
         let acct = |name: &str, kind: &str, state: &'static str, nested: bool| Account {
             name: name.into(),
             kind: kind.into(),
-            state,
+            state: state.into(),
             nested,
             ..Account::default()
         };
@@ -122,6 +122,7 @@ mod tests {
                 },
                 50,
             );
+            crate::assert_reads_back(&b);
             assert_eq!(b.table.as_ref().unwrap().total, 4, "a nested row is no row");
             b.accounts.into_iter().map(|a| a.name).collect::<Vec<_>>()
         };

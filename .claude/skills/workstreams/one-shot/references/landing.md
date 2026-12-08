@@ -21,7 +21,7 @@ A red gate you cannot fix, or a hard gate with nothing else in the task left to 
 
 ## After-merge steps
 
-A step every merge to some paths needs (home-config: apply ansible) lives in the repo's own `.agent-land/after-merge` instead, one `<path>[,<path>...] <step>` a line, a path ending in `/` a directory: `agent-land` adds the step for a merge that changes one, unless that project already has it queued. A step with `{role}` adds one item per role directory the merge changed under a `roles/` path, carrying the command the repo's `.agent-land/role-targets` prints for that role (home-config: its hosts and tags), or one `all` item when it changed any other listed path, and an item still queued covers only the roles on its `Roles:` line.
+A step every merge to some paths needs (home-config: apply ansible) lives in the repo's own `.agent-land/after-merge` instead, one `<path>[,<path>...] <step>` a line, a path ending in `/` a directory: `agent-land` adds the step for a merge that changes one, unless that project already has it queued and not yet started: one requeued after a start (an apply waiting on an ask) resumes its run and never reads the new merge, so the merge gets its own item. A step with `{role}` adds one item per role directory the merge changed under a `roles/` path, carrying the command the repo's `.agent-land/role-targets` prints for that role (home-config: its hosts and tags), or one `all` item when it changed any other listed path, and an item still queued covers only the roles on its `Roles:` line.
 
 ## Landing exits and multi-PR items
 

@@ -1075,10 +1075,13 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
         }
     }
     let mut a = Alerts::default();
-    with_pending(&mut a, &Says(Ok(out.into())));
+    with_pending(&mut a, pending(&Says(Ok(out.into()))));
     assert_eq!(a.pending.len(), 2);
     let mut a = Alerts::default();
-    with_pending(&mut a, &Says(Err("agent-notify: not found".into())));
+    with_pending(
+        &mut a,
+        pending(&Says(Err("agent-notify: not found".into()))),
+    );
     assert!(a.pending.is_empty());
     assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
 }
