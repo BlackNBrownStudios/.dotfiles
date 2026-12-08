@@ -347,7 +347,7 @@ impl<T: Send + Sync + 'static> Pages<T> {
 }
 
 /// A kept page as JSON under the request's view, made off the async threads.
-async fn as_json<T: Send + Sync + 'static>(
+pub(crate) async fn as_json<T: Send + Sync + 'static>(
     page: Arc<T>,
     q: ViewQuery,
     json: fn(&T, &ViewQuery) -> String,

@@ -169,7 +169,11 @@ pub struct Timing {
 /// One cut of the version, a row of the history: its result per workflow.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Cut {
+    /// The app the cut is of, so a version's page lists every app's cuts in one table.
+    pub app: String,
     pub tag: String,
+    /// When it was tagged, what the table sorts `at` by.
+    pub at: Option<i64>,
     pub at_text: String,
     /// The worst of its runs: `red`, `running`, `green`, or `no runs` when the ledger holds none.
     pub state: String,
@@ -183,7 +187,8 @@ pub struct Cut {
     pub wall_text: String,
     /// `wall` against the nearest older cut's that has runs, the previous version's after this one's.
     pub wall_vs_text: String,
-    /// Runner wait summed over its runs' jobs.
+    /// Runner wait summed over its runs' jobs, seconds; what the table sorts `wait` by.
+    pub wait: Option<i64>,
     pub wait_text: String,
     pub reached_text: String,
     pub prs_text: String,
@@ -547,8 +552,11 @@ fn cut_rows(
                 .iter()
                 .find(|o| !o.is_empty())
                 .and_then(|o| wall_of(o));
+            let wait = wait_sum(rs, records);
             Cut {
+                app: project.to_string(),
                 tag: s.tag.clone(),
+                at: s.at,
                 at_text: s.at_text.clone(),
                 state,
                 level,
@@ -557,7 +565,8 @@ fn cut_rows(
                 wall,
                 wall_text: took_text(wall),
                 wall_vs_text: vs_text(wall, wall_before),
-                wait_text: took_text(wait_sum(rs, records)),
+                wait,
+                wait_text: took_text(wait),
                 reached_text: s.reached_text.clone(),
                 prs_text: s.prs_text.clone(),
                 href: link(project, &s.tag).href(),
