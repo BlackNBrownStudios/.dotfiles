@@ -907,6 +907,16 @@ link_facts() {
 }
 
 # refresh_snapshot [project...] -> probe, write the snapshot, print its one-line summary.
+# merge_facts <snapshot> <dir> -> the snapshot with the stage and link facts the dir holds (stage,
+# links) merged in, and each release's `ahead` naming the lab's open version (labs), the one its
+# next cut tags (null when the lab was not read).
+merge_facts() {
+  jq --slurpfile s "$2/stage" --slurpfile l "$2/links" --rawfile labs "$2/labs" '. + $s[0] + $l[0]
+    | ($labs | fromjson? // [] | if type == "array" then map({key: .name, value: .version}) | from_entries else {} end) as $ver
+    | .releases |= with_entries(if (.value.ahead | type) == "object" and .value.ahead.head != null
+        then .value.ahead.version = ($ver[.key] // null) else . end)' "$1"
+}
+
 refresh_snapshot() {
   local only="$*" prev="{}" rows releases tmp line proj t targets summary facts
   local -A tag_of=()
@@ -959,11 +969,7 @@ refresh_snapshot() {
   notes projects --stats --json >"$tmp/labs" 2>/dev/null || : >"$tmp/labs"
   stage_facts "$out" "$tmp/labs" >"$tmp/stage" || { rm -rf "$out" "$tmp"; die "cannot write the stage facts"; }
   link_facts "$tmp/labs" >"$tmp/links" || { rm -rf "$out" "$tmp"; die "cannot write the link facts"; }
-  # Each release's `ahead` names the lab's open version, the one its next cut tags (null unread).
-  jq --slurpfile s "$tmp/stage" --slurpfile l "$tmp/links" --rawfile labs "$tmp/labs" '. + $s[0] + $l[0]
-    | ($labs | fromjson? // [] | if type == "array" then map({key: .name, value: .version}) | from_entries else {} end) as $ver
-    | .releases |= with_entries(if (.value.ahead | type) == "object" and .value.ahead.head != null
-        then .value.ahead.version = ($ver[.key] // null) else . end)' "$out" >"$out.f" && mv -f "$out.f" "$out" \
+  merge_facts "$out" "$tmp" >"$out.f" && mv -f "$out.f" "$out" \
     || { rm -rf "$out" "$out.f" "$tmp"; die "cannot write the facts"; }
   rm -rf "$tmp"
   summary="$(jq -r '.rows | "\(length) rows, \(map(select(.status == "drift")) | length) drift, \(map(select(.status == "unknown")) | length) unknown"' "$out")" \

@@ -103,6 +103,17 @@ pub struct Ahead {
     pub error: Option<String>,
 }
 
+impl Line {
+    /// What waits to be cut past the newest tag ([`Ahead::text`]); empty with no `ahead` fact.
+    pub fn waiting_text(&self) -> String {
+        let newest = self.tags.first().map_or("", |t| t.version.as_str());
+        self.ahead
+            .as_ref()
+            .map(|a| a.text(newest))
+            .unwrap_or_default()
+    }
+}
+
 impl Ahead {
     /// `v1.1.2 waiting to cut (3 commits)`; `3 commits not cut, no cut workflow` when no lane cuts
     /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's

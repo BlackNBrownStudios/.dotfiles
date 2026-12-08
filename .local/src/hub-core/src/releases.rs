@@ -951,6 +951,20 @@ fn no_release(line: Option<&Line>) -> &'static str {
     }
 }
 
+/// What LAST DEPLOY says when no channel recorded one: all pinned by hand, none declared, a
+/// deploy history not read, or nothing recorded.
+fn no_deploy_word(channels: &[Release]) -> &'static str {
+    if channels.iter().all(|r| r.pinned.source == "manual") {
+        "manual"
+    } else if channels.iter().all(|r| r.no_deploy() == "none declared") {
+        "none declared"
+    } else if channels.iter().any(|r| r.deploys.error.is_some()) {
+        NOT_READ
+    } else {
+        "not recorded"
+    }
+}
+
 /// One project's settled channels as its app, with its tag history joined to them.
 fn app(
     project: &str,
@@ -1058,22 +1072,10 @@ fn app(
     } else {
         format!(" ({undeployed})")
     };
-    let no_deploy = if channels.iter().all(|r| r.pinned.source == "manual") {
-        "manual"
-    } else if channels.iter().all(|r| r.no_deploy() == "none declared") {
-        "none declared"
-    } else if channels.iter().any(|r| r.deploys.error.is_some()) {
-        NOT_READ
-    } else {
-        "not recorded"
-    };
+    let no_deploy = no_deploy_word(&channels);
     let no_release = no_release(line);
-    let waiting_text = line
-        .and_then(|l| {
-            let newest = l.tags.first().map_or("", |t| t.version.as_str());
-            l.ahead.as_ref().map(|a| a.text(newest))
-        })
-        .unwrap_or_default();
+    let waiting_text = line.map(Line::waiting_text).unwrap_or_default();
+    let kind = line.map(|l| l.line.as_str());
     App {
         project: project.to_string(),
         status_text: shown(&status).to_string(),
@@ -1086,13 +1088,7 @@ fn app(
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
         others_text: others.join("; "),
         lead,
-        released_text: released_text(
-            line.map(|l| l.line.as_str()),
-            &history,
-            &[],
-            no_release,
-            &waiting_text,
-        ),
+        released_text: released_text(kind, &history, &[], no_release, &waiting_text),
         waiting_text,
         line: line.map_or("none".into(), |l| l.line.clone()),
         repo: line.and_then(|l| l.repo.clone()).unwrap_or_default(),
