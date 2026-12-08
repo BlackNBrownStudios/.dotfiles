@@ -299,6 +299,43 @@ def located_by(p, lo, hi, recent, seg, i, since):
     return False
 
 
+LOCATE_TAIL = 4 << 20  # transcript bytes locate_pair reads: LOCATE_WINDOW calls back, large results included
+
+
+def locate_pair(transcript, tool_use_id, name, inp, cwd):
+    """For locate-read-nudge.py while call tool_use_id runs: the path it reads that an earlier grep
+    located, by the rule `locate_then_read` counts (located_by over the same LOCATE_WINDOW calls and
+    writes), or None. Reads only the transcript's last LOCATE_TAIL bytes, so a pair older than that is missed."""
+    spans = [s for s in read_spans(name, inp, cwd) if s[2] is not None]
+    if not spans or not tool_use_id:
+        return None
+    with open(transcript, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - LOCATE_TAIL))
+        lines = f.read().decode(errors="replace").splitlines()[1 if size > LOCATE_TAIL else 0:]
+    resps, results, by_mid, seg = [], {}, {}, 0
+    for line in lines:
+        if '"compact_boundary"' in line:
+            seg += 1
+        elif '"type":"assistant"' in line or '"type":"user"' in line:
+            rec = parse_line(line) or {}
+            msg = rec.get("message") or {}
+            if rec.get("type") == "user":
+                _take_results(msg, results)
+            elif rec.get("type") == "assistant":
+                _take_response(rec, msg, seg, set(), by_mid, resps)
+    recent, written = deque(maxlen=LOCATE_WINDOW), {}
+    for i, r in enumerate(resps):
+        for tid, n, x in r["calls"]:
+            if tid == tool_use_id:
+                return next((p for p, lo, hi in spans
+                             if located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))), None)
+            for p in write_paths(n, x, r["cwd"]):
+                written[p] = i
+            recent.append((r["seg"], i, locate_paths(n, x), results.get(tid, ("", False))[0][:20000]))
+    return None
+
+
 def _task_notice(line, seg, n_resps, notified, noticed, reports):
     """Record a task-notification line: when a task finished, its first notice, an Agent's report."""
     rec = parse_line(line)
