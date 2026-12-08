@@ -977,7 +977,7 @@ watch_cmd() {
 
 @test "--strict allows a where that names a machine as the thing watched or only contains a host word" {
   local text
-  for text in 'mac-mini over ssh, launchctl' 'asus-laptop forgejo-restore-drill.timer' 'the machine that runs the check' 'the tools lease holder (lease: tools)' 'workstations-inc.example.invalid' 'razer-blade.example.invalid'; do
+  for text in 'mac-mini over ssh, launchctl' 'asus-laptop forgejo-restore-drill.timer' 'the machine that runs the check' 'the tools lease holder (lease tools)' 'workstations-inc.example.invalid' 'razer-blade.example.invalid'; do
     legible; without where
     printf 'where: %s\n' "$text" >> "$M"
     run "$SM" validate --strict "$M"
