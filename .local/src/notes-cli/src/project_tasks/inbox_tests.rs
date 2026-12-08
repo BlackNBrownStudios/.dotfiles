@@ -14,7 +14,7 @@ fn near_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
 }
 
 pub(crate) struct Vault {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(crate) p: Profile,
     pub(crate) log: Logger,
 }

@@ -15,6 +15,8 @@ use super::*;
 /// as triage would, while it is off ([`Writer::self_files`]). That switch is the only branch.
 /// Twin refusals (exit 3) come first; a self-filing writer's or triage's epic names a system, and
 /// a row like one a live queue item holds is reported as `overlaps <slug>`, never refused.
+/// One row type never reaches a sheet from those writers: a human-lane `decide(` row is posted as
+/// an ask ([`decision`], ar-8192).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn file(
     p: &Profile,
@@ -32,6 +34,9 @@ pub(crate) fn file(
     let lane = writer.epic_lane(typed, lane);
     refuse_carried_origin(typed)?;
     let (text, row_details) = row_line(typed, details)?;
+    if decision::routes_to_ask(lane, writer, text) {
+        return decision::post_decision(log, decision::ASK_RUNNER, name, text, &row_details);
+    }
     let want = want_arg.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = to_arg.map(parse_to).transpose()?;
