@@ -538,11 +538,13 @@ item_pinned() {
 # runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
+# A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
+# RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
+RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() {
   local q
   q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
-  # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-  jq -c 'select(.hold == null and (.mode // "") != "job") | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  jq -c "$RUNNABLE_JQ"'select(runnable) | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
