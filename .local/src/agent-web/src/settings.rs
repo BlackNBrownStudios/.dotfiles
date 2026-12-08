@@ -17,11 +17,11 @@ use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::layout;
 use hub_core::projects;
 use hub_core::session_actions::{Runner, System};
-use hub_core::settings::{self, End, Set};
+use hub_core::settings::{End, Set};
 use hub_core::settings_live::{
     self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq, WatchRow,
 };
-use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
+use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
 use hub_core::settings_rows::{DispatchSwitches, IntakeSwitches};
 use hub_core::table::{self, Keys, Row};
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
-use crate::queue::act;
+use crate::queue::{act, act_as};
 use crate::{bad, ApiResult};
 
 /// A change arrives as an event (the watcher follows the overrides file) and a write drops the
@@ -38,6 +38,13 @@ use crate::{bad, ApiResult};
 const SETTINGS_SECS: u64 = 120;
 
 pub(crate) static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
+
+/// Flow's two project tables read `notes projects --stats`, which is slow and moves with project
+/// switches, not with the registry: a read of its own, so a Fleet read never waits on it.
+const PROJECTS_SECS: u64 = 60; // mechanism: a freshness bound on one read, as SETTINGS_SECS; a project switch drops it at once
+
+pub(crate) static PROJECTS: ReadCache<ProjectsGroup, PROJECTS_SECS> =
+    ReadCache::new("settings-projects");
 
 /// The live switches (holds, the machine mode, the watches) are files and a CLI no event
 /// follows, so they are read again after this long, and at once after any write made here. The Settings
@@ -56,6 +63,7 @@ pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/settings", routing::get(get))
+        .route("/api/settings/projects", routing::get(projects_get))
         .route("/api/settings/history", routing::get(history))
         .route("/api/settings/set", routing::post(set))
         .route("/api/settings/end", routing::post(end))
@@ -77,11 +85,14 @@ pub fn outdate() {
 
 /// The page, unless it is the error page: that is answered and tried again on the next request.
 pub async fn read() -> Result<Arc<Page>, String> {
-    let read = off(|| settings_page::read(&System));
-    LAST.get_if((), read, |p| {
-        p.error.is_none() && p.projects.error.is_none()
-    })
-    .await
+    let read = off(|| settings_page::read_fleet(&System));
+    LAST.get_if((), read, |p| p.error.is_none()).await
+}
+
+/// Flow's project tables' rows, unless the stats read failed: that is answered and tried again.
+pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
+    let read = off(|| settings_page::read_projects(&System));
+    PROJECTS.get_if((), read, |g| g.error.is_none()).await
 }
 
 /// The view keys' prefixes of the four switch tables, the same in each page's URL and here:
@@ -119,20 +130,25 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The page, its projects as the two switch tables the query's views ask for.
-fn page_shown(p: &Page, q: &HashMap<String, String>) -> Result<Value, String> {
-    let mut v = serde_json::to_value(p).map_err(|e| e.to_string())?;
-    v["projects"] = projects_shown(&p.projects, q);
-    Ok(v)
-}
-
-pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+/// The registry page. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
+pub async fn get() -> ApiResult<Json<Value>> {
     let p = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    page_shown(&p, &q)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
+    let mut v = serde_json::to_value(&*p)
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("projects");
+    }
+    Ok(Json(v))
+}
+
+/// Flow's intake and dispatch tables, each cut to the view the query's keys ask for.
+pub async fn projects_get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let g = projects_read()
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(projects_shown(&g, &q)))
 }
 
 #[derive(Deserialize)]
@@ -149,22 +165,22 @@ pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
 }
 
-/// A standing override or a window for a registry key.
-pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
-    let r = act(move |r| settings::set(r, &b)).await;
+/// A standing override or a window for a registry key: answers with the key's item as the store now holds it.
+pub async fn set(Json(b): Json<Set>) -> ApiResult<Json<Item>> {
+    let r = act_as(move |r| settings_page::set_item(r, &b)).await;
     if r.is_ok() {
         written();
     }
-    r
+    r.map(Json)
 }
 
-/// End a window (by its start) or the standing override.
-pub async fn end(Json(b): Json<End>) -> ApiResult<StatusCode> {
-    let r = act(move |r| settings::end(r, &b)).await;
+/// End a window (by its start) or the standing override: answers with the key's item as the store now holds it.
+pub async fn end(Json(b): Json<End>) -> ApiResult<Json<Item>> {
+    let r = act_as(move |r| settings_page::end_item(r, &b)).await;
     if r.is_ok() {
         written();
     }
-    r
+    r.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -179,7 +195,10 @@ pub struct ProjectBody {
 
 /// Set one project's switch. The cards read intake, so their read is dropped with the page's.
 pub async fn set_project(Json(b): Json<ProjectBody>) -> ApiResult<StatusCode> {
-    let r = act(move |r| projects::set_switch(r, &b.profile, &b.name, &b.field, &b.value)).await;
+    let r = crate::queue::act(move |r| {
+        projects::set_switch(r, &b.profile, &b.name, &b.field, &b.value)
+    })
+    .await;
     if r.is_ok() {
         crate::projects::GATHERED.clear();
         written();
@@ -261,6 +280,7 @@ pub(crate) fn live_written() {
 /// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
 pub(crate) fn written() {
     LAST.clear();
+    PROJECTS.clear();
     crate::costs::written();
 }
 
@@ -398,13 +418,14 @@ mod tests {
             prio: "normal".into(),
             ..ProjectRow::default()
         };
-        let mut p = Page::default();
-        p.projects.rows = vec![
-            row("dotfiles", "open", "off"),
-            row("home-config", "paused", "on"),
-        ];
-        let v = page_shown(&p, &q(&[("gbs", "paused"), ("dpq", "dispatch:off")])).unwrap();
-        let g = &v["projects"];
+        let p = ProjectsGroup {
+            rows: vec![
+                row("dotfiles", "open", "off"),
+                row("home-config", "paused", "on"),
+            ],
+            ..ProjectsGroup::default()
+        };
+        let g = &projects_shown(&p, &q(&[("gbs", "paused"), ("dpq", "dispatch:off")]));
         assert!(
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"

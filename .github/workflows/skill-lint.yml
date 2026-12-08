@@ -22,7 +22,7 @@ on:
         default: false
       runs-on:
         description: >-
-          one runner label, or a JSON label list such as a Unity repo's LINUX_RUNNER_LIGHT.
+          one runner label, a JSON string such as this repo's LINUX_RUNNER_LIGHT, or a JSON label list such as a Unity repo's.
           Any slot may take it, a warm Unity one too: on a self-hosted runner the first step
           sets that tree's untracked state aside (home-config roles/ci-host, ci-fresh-workspace). The private repo
           passes ["self-hosted","light"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there.
@@ -35,7 +35,7 @@ permissions:
 jobs:
   skills:
     name: skill lint
-    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) }}
+    runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
     timeout-minutes: 5
     steps:
       # Before the sparse checkout: on a Unity slot it sets the warm tree's untracked state aside and the
@@ -64,7 +64,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kblack0610/.dotfiles
-          ref: ${{ github.repository == 'Kblack0610/.dotfiles' && github.sha || 'main' }}
+          # repository is the Forgejo mirror's name for the private caller there; on GitHub it
+          # redirects to kblack0610-lab/.dotfiles, the public repo since 2026-12-08
+          ref: ${{ github.repository == 'kblack0610-lab/.dotfiles' && github.sha || 'main' }}
           path: .skill-lint
           sparse-checkout: |
             .local/bin

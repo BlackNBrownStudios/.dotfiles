@@ -939,6 +939,27 @@ seed_bar() {
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
 }
 
+# agent-mqtt-bar.timer runs --bar every minute, so the chain chips can call a document past three
+# missed minutes stale: it reads hub bar even inside READER_TTL, sends that one topic, and deletes nothing.
+@test "--bar sends a fresh summary/bar alone and deletes nothing; a peer sends nothing" {
+  seed_bar
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  rm "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$PUB" --quiet --bar
+  assert_success
+  assert_equal "$(cut -f1 "$PUBLOG")" agents/testhost/summary/bar
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+  # NEGATIVE CONTROL: off the lease it reads no hub and sends nothing, not even a retraction.
+  : > "$PUBLOG"
+  FLEET_LEASE_RC=1 run "$PUB" --quiet --bar
+  assert_success
+  [ ! -s "$PUBLOG" ]
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+  run "$PUB" --runner alpha --bar
+  assert_failure 2
+}
+
 # ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read by
 # its --full run alone; each waybar host ran it every minute before.
 seed_projects() {
