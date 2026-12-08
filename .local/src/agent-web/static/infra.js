@@ -12,11 +12,8 @@ const INFRA_TIMED = new Set(["/api/infra", "/api/infra/machine", "/api/infra/poo
 // Each fold's open state, which outlives the re-render on every refresh.
 const ist = { data: null, err: null, open: {} };
 
-// The URL's view keys of the tables under `pres`, as a query (blank with none).
-const infraView = (pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(st.views.infra, pre)])).toString();
-
 // The tab's read, its tables' view keys riding along; a view change reads what it moved.
-const infraPath = () => { const view = infraView([...Object.values(INFRA_TABLES), PROV_PRE]); return "/api/infra" + (view ? "?" + view : ""); };
+const infraPath = () => { const view = tblViews(st.views.infra, [...Object.values(INFRA_TABLES), PROV_PRE]); return "/api/infra" + (view ? "?" + view : ""); };
 const refreshInfra = () => TABS.infra.read();
 
 // Status as the cc:* rules give it: 0 ok, 1 warn, 2 red, anything else no data (hub_core
@@ -200,18 +197,6 @@ const QUEUED_CELLS = {
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
-// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
-// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
-// read (Space's classes).
-function tableRows(d, labelsOf, cells, empty) {
-  const t = d.table, rows = d.rows;
-  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
-  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
-  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
-  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
-    `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
-}
-
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
 // `pre`, read again with `refresh`. `empty` is said when it has no row at all.
 const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
@@ -327,7 +312,7 @@ const infraPage = () => {
 const pagePath = () => {
   const o = infraPage();
   if (!o) return null;
-  const view = infraView(Object.values(o.p.tables));
+  const view = tblViews(st.views.infra, Object.values(o.p.tables));
   return o.p.api(o.name) + (view ? "&" + view : "");
 };
 // Its header, back button and read errors, then its row's body.

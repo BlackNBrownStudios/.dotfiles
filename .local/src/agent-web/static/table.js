@@ -17,6 +17,9 @@ function tblParams(query, pre = "") {
   for (const k of TBL_KEYS.map((k) => pre + k)) if (p.get(k)) out.set(k, p.get(k));
   return out;
 }
+// Every one of `pres`' view keys in `query`, for one read that serves several tables (a record
+// page's lists, each under its own prefix).
+const tblViews = (query, pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(query, pre)])).toString();
 
 // The URL query with the patch (tblPatch's plain keys) applied to one table's keys; a blank value
 // drops its key, so the plain view is bare. Any change but a page pick opens page 1, whoever sets it.
@@ -168,6 +171,19 @@ function tblTable(head, rows, cls = "", id = "") {
 function tblPanel(head, rows, cls = "", o = {}) {
   const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
   return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+}
+
+// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
+// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
+// read (Space's classes); `attrs(r, i)` is what a row's <tr> carries past its tag (a row that opens
+// something).
+function tableRows(d, labelsOf, cells, empty, attrs = () => "") {
+  const t = d.table, rows = d.rows;
+  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
+  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
+  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
+    `<tr${attrs(r, i)}>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
