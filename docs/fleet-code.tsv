@@ -132,7 +132,6 @@ agent-queue	cmd_backfill_briefs	.local/src/agent-queue/lib/add.sh
 agent-queue	plan_landed	.local/src/agent-queue/lib/plan.sh
 agent-queue	phases_landed_by	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_phase_task	.local/src/agent-queue/lib/plan.sh
-agent-queue	plan_phase_item	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_items_live	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_takes_rank	.local/src/agent-queue/lib/plan.sh
 agent-queue	takes_field	.local/src/agent-queue/lib/plan.sh

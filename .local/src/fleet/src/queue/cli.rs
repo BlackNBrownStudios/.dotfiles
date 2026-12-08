@@ -442,7 +442,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-const HOLD_WORLD: [&str; 14] = [
+const HOLD_WORLD: [&str; 13] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -456,7 +456,6 @@ const HOLD_WORLD: [&str; 14] = [
     "--now",
     "--add-stacks",
     "--add-project",
-    "--held",
 ];
 
 fn hold_world(c: &Call) -> Result<hold::World, String> {

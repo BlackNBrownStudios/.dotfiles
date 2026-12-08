@@ -351,7 +351,7 @@ impl<'a> Eval<'a> {
                 f.file_stem()
                     .and_then(|s| s.to_str())
                     .is_some_and(|s| s.contains(slug))
-                    && store::header(f, "slug").as_deref() == Some(slug)
+                    && store::is_slug(f, slug)
             })
             .cloned()
             .collect()
@@ -370,8 +370,12 @@ impl<'a> Eval<'a> {
     }
 
     /// after_status: what an after: on `slug` reads: empty while it has a live item (or none ever),
-    /// else its latest done status.
+    /// else its latest done status. Asked once a slug per evaluation.
     fn after_status(&mut self, slug: &str) -> String {
+        self.memo(&format!("after:{slug}"), |e| e.after_status_read(slug))
+    }
+
+    fn after_status_read(&mut self, slug: &str) -> String {
         if !self.active_of(slug).is_empty() {
             return String::new();
         }
@@ -415,8 +419,13 @@ impl<'a> Eval<'a> {
     }
 
     /// stack_pr: the open PR of the live item `slug` (running, waiting or review): one it recorded
-    /// while open (open_pr:, else a --pr-only run's pr:) that its forge still reads OPEN.
+    /// while open (open_pr:, else a --pr-only run's pr:) that its forge still reads OPEN. Asked
+    /// once a slug per evaluation.
     pub fn stack_pr(&mut self, slug: &str) -> String {
+        self.memo(&format!("stack:{slug}"), |e| e.stack_pr_read(slug))
+    }
+
+    fn stack_pr_read(&mut self, slug: &str) -> String {
         let copies = self.active_of(slug);
         let [f] = copies.as_slice() else {
             return String::new();
@@ -555,7 +564,7 @@ impl<'a> Eval<'a> {
     /// best class (agent-hold classes), then priority, then the oldest. Only an item that could
     /// start counts, and a desk:auth item only while the human is here.
     fn desk_head(&mut self, res: &str) -> String {
-        let (_, ranks) = run(&self.w.hold_bin, &["classes"], &[]);
+        let ranks = self.memo("classes", |e| run(&e.w.hold_bin, &["classes"], &[]).1);
         let away = self.human_away();
         let want = format!("hold:{res}");
         let mut best: Vec<(i64, usize, String, String, String)> = Vec::new();
@@ -591,10 +600,11 @@ impl<'a> Eval<'a> {
                 .iter()
                 .position(|w| *w == pri)
                 .unwrap_or(1);
-            best.push((rank, p, fs_, head(&f.display().to_string(), "slug"), cls));
+            let slug = head(&fs_, "slug");
+            best.push((rank, p, fs_, slug, cls));
         }
-        best.sort();
-        best.first()
+        best.into_iter()
+            .min()
             .map(|(_, _, f, s, c)| format!("{f}\t{s}\t{c}"))
             .unwrap_or_default()
     }
