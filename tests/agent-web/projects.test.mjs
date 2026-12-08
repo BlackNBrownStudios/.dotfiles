@@ -19,9 +19,14 @@ const box = (id) => (boxes[id] ||= Object.assign(el(), {
   on: {}, addEventListener(ev, f) { (this.on[ev] ||= []).push(f); },
 }));
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
   URLSearchParams,
+  // A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   document: doc,
   window: { addEventListener() {} },
   // A path in `answers` gets that body (a string is a 502 with it as the text, an Error is a
@@ -37,7 +42,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -92,7 +97,7 @@ function board(u) {
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
   ctx.input = { data, feed: board("/api/board"), open };
-  vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.data = input.data; pst.err = null; pst.viewed = ""; bst.feed = input.feed; pst.open = null;
+  vm.runInContext(`for (const k of [...QUERY.keys()]) if (k.endsWith("/page")) QUERY.delete(k); st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.data = input.data; pst.err = null; pst.viewed = ""; bst.feed = input.feed; pst.open = null;
     if (input.open) pOpen(input.open); else renderProjects();`, ctx);
   return read();
 }
@@ -141,6 +146,7 @@ test("the list's view goes to the server, and a view that keeps nothing says so"
   ctx.sent = [];
   const target = { dataset: { tsearch: "" }, value: "stage:beta" };
   for (const f of box("p-cards").on.input) f({ type: "input", target });
+  typed();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=stage%3Abeta");
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/projects?q=stage%3Abeta"));
@@ -170,9 +176,11 @@ test("with a project open every card is read, and an answer for a list no longer
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/projects"), "the query is the rows'");
   assert.ok(!ctx.sent.some((s) => s.u.startsWith("/api/projects?")));
+  // A search's answer that lands once a project opened is not the open project's list; that
+  // project's own read fails here, so nothing else replaces what is on screen.
   draw(list([card({ name: "kept" })]));
-  ctx.answers = { "/api/projects": list([card({ name: "stale" })]) };
-  vm.runInContext(`refreshProjects(); st.arg = "bnb/demo";`, ctx);
+  ctx.answers = { "/api/projects?q=menu": list([card({ name: "stale" })]), "/api/projects": new Error("held") };
+  vm.runInContext(`st.views.projects = "q=menu"; refreshProjects(); st.arg = "bnb/demo";`, ctx);
   await settle(); await settle();
   assert.equal(vm.runInContext(`pst.data.cards[0].name`, ctx), "kept");
 });
@@ -484,7 +492,7 @@ test("Board shows rows only: the windows are the Sprints tab's", async () => {
 
 test("Projects > Sprints is one row per window, its version a link to its page, then each project's last score", async () => {
   ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], { last: [{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }] }) };
-  vm.runInContext(`sprst.data = null; st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
+  vm.runInContext(`sprst.data = null; queryStale("/api/sprints"); st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
   const html = box("p-sprints").innerHTML;
   assert.match(html, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2>/);
@@ -666,7 +674,7 @@ test("the epics chip lists epics with their open and done rows as a link to thos
 });
 
 test("the strip is the list, Board and Deliverables; a count is a total once read, never amber", async () => {
-  vm.runInContext(`pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
+  vm.runInContext(`QUERY.delete("/api/projects"); pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
   draw(list());
   const strip = () => box("p-strip").innerHTML;
   assert.match(strip(), /data-itab="list" class="on"[^>]*>Projects<.*data-itab="all" class=""[^>]*>Board<.*data-itab="deliverables" class=""[^>]*>Deliverables</s);
@@ -816,6 +824,7 @@ test("the Deliverables view keys are d-prefixed, so the project list keeps the p
   ctx.sent = [];
   const target = { dataset: { tsearch: "" }, value: "sys:ui", closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "d" } } : null) };
   for (const f of box("p-deliv").on.input) f({ type: "input", target });
+  typed();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "dq=sys%3Aui");
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/deliverables?dq=sys%3Aui"));
@@ -831,13 +840,19 @@ test("a Deliverables row opens its project's Deliverables searched to its epic",
   assert.equal(vm.runInContext(`pst.open + "|" + pst.inner + "|" + st.arg + "|" + st.views.projects`, ctx), "bnb/demo|deliverables|bnb/demo/deliverables|dq=de-9");
 });
 
-test("a failed Deliverables read says so and never shows an empty table", async () => {
+test("a failed Deliverables read says so and never shows an empty table; one after a good read says so above the rows kept", async () => {
   ctx.answers = { "/api/deliverables": "fleet-bench: not found", "/api/projects": list() };
-  vm.runInContext(`st.tab = "projects"; st.arg = "deliverables"; st.views.projects = ""; pst.open = null; dst.data = null; dst.err = null; dst.refresh();`, ctx);
-  await settle(); await settle();
+  // The last test's reads land first: a scoped Deliverables read out would answer into this one.
+  for (let i = 0; i < 6; i++) await settle();
+  await vm.runInContext(`QUERY.delete("/api/deliverables"); st.tab = "projects"; st.arg = "deliverables"; st.views.projects = ""; pst.open = null; dst.data = null; dst.err = null; dst.refresh();`, ctx);
   const html = box("p-deliv").innerHTML;
   assert.match(html, /class="kb-card err".*fleet-bench: not found/);
   assert.doesNotMatch(html, /<table/);
+  await drawDeliv(deliv());
+  ctx.answers["/api/deliverables"] = "fleet-bench: not found";
+  await vm.runInContext(`dst.refresh();`, ctx);
+  const kept = box("p-deliv").innerHTML;
+  assert.match(kept, /class="kb-card err">Last read kept[^<]*fleet-bench: not found.*<table/s, "the error sits above the rows the last good read gave");
 });
 
 test("a page read that gets no answer says agent-web did not answer, never a bare network error", async () => {
@@ -873,7 +888,7 @@ const reqs = () => ({
 });
 const drawLadder = async (l) => {
   ctx.answers = { "/api/stages": l, "/api/stages/requirements": reqs(), "/api/projects": list() };
-  vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; renderProjects(); pRead();`, ctx);
+  vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; queryStale("/api/stages"); queryStale("/api/stages/requirements"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   return { stages: box("p-lstages").innerHTML, reqs: box("p-lreqs").innerHTML };
 };
@@ -1011,6 +1026,8 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
 test("an infra project gets the engineering and ops chips only, and a chip it lacks lands on its first", async () => {
   await settle(); await settle();
   const infra = card({ dept_tabs: ["engineering", "ops"] });
+  // The departments read within the stale time are memory's: this card's answer is a new read.
+  vm.runInContext(`QUERY.delete(${JSON.stringify(DEPT_API)})`, ctx);
   ctx.answers = {
     "/api/projects/demo/page": page, "/api/projects": list([infra]),
     [DEPT_API]: { says: "", product: { profile: "bnb", name: "demo", stage: "beta", type: "infra", stage_rank: 3, depts: [dept("engineering", "Engineering"), dept("ops", "Ops")] } },
@@ -1047,6 +1064,7 @@ test("a project with no type has no department tabs and reads no departments", a
 test("a typed project's Overview says when its departments are not read, so a failed read is not a clean list", async () => {
   await settle(); await settle();
   const typed = card({ dept_tabs: ["legal"] });
+  vm.runInContext(`QUERY.delete(${JSON.stringify(DEPT_API)})`, ctx);
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects": list([typed]), [DEPT_API]: new TypeError("NetworkError when attempting to fetch resource.") };
   draw(list([typed]), "bnb/demo");
   await settle(); await settle();

@@ -211,7 +211,7 @@ start_lock_item() {
   # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. The lock is
   # the item's own: one lock for every start (#812) held each start's wt new, so the fleet started
   # one session a minute (2026-12-05). fd 7 closes when this item is running, or when the caller
-  # (start_item, or the process) ends. A child that can outlive the start (wt new, which may start
+  # (start_item_launch's subshell, or the process) ends. A child that can outlive the start (wt new, which may start
   # the tmux server) runs under no_inherit, or it holds fd 7 on.
   # A slug is one path segment; a hand --item with a slash must not reach outside .start/. A lock no
   # start opened for a day is pruned: opening one rewrites its mtime, so no waiter holds a pruned file.

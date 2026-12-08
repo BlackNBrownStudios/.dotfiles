@@ -4,19 +4,17 @@
 // (slots, waiting jobs, local Unity failures), Runs, Pipelines and Tests (ci.js), and Jobs (jobs.js); what is red and the health chips are on Alerts (alerts.js). /api/infra asks
 // Prometheus the board's own queries; statuses are the cc:* rules, so nothing is judged here.
 
-// Prometheus has no push to a browser, so the open tab re-reads on the board's cadence
-// (REFRESH_SECS=60): the rules evaluate every minute, and faster only redraws the same numbers.
+// Prometheus, files and journald push nothing to a browser, so the open tab re-reads its timed
+// sources on the board's cadence (REFRESH_SECS=60): the rules evaluate every minute, and faster
+// only redraws the same numbers. Runs, Pipelines and Tests are read again on a ledger event instead.
 const INFRA_REFRESH_MS = 60e3;
+const INFRA_TIMED = new Set(["/api/infra", "/api/infra/machine", "/api/infra/pool", "/api/jobs"]);
 // Each fold's open state, which outlives the re-render on every refresh.
 const ist = { data: null, err: null, open: {} };
 
-const refreshInfra = coalesce(async () => {
-  const view = new URLSearchParams(Object.values(INFRA_TABLES).flatMap((pre) => [...tblParams(st.views.infra, pre)])).toString();
-  try { ist.data = await api("/api/infra" + (view ? "?" + view : "")); ist.err = null; } catch (e) { ist.err = e.message; }
-  // An open page re-reads with the board, so its numbers move and a failed read retries.
-  if (infraPage()) refreshPage();
-  if (st.tab === "infra") renderInfra();
-});
+// The tab's read, its tables' view keys riding along; a view change reads what it moved.
+const infraPath = () => { const view = tblViews(st.views.infra, [...Object.values(INFRA_TABLES), PROV_PRE]); return "/api/infra" + (view ? "?" + view : ""); };
+const refreshInfra = () => TABS.infra.read();
 
 // Status as the cc:* rules give it: 0 ok, 1 warn, 2 red, anything else no data (hub_core
 // home::Level::of). The colour always comes with its word, hub_core's (TONE_WORD).
@@ -65,10 +63,16 @@ function spaceSection(sp) {
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note);
 }
 
-// The tab's tables, each with its view keys' prefix in the URL; agent-web infra.rs TABLES names the
-// same. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
+// The tab's tables, each with its view keys' prefix in the URL, written from agent-web infra.rs TABLES.
+// The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
 // TUI draws too; this file only draws the cells.
 const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w" };
+// The Providers table's prefix (infra.rs PROVIDERS_PRE), and the lists of a machine's and a pool's
+// page with theirs (infra.rs MACHINE_TABLES, POOL_TABLES), each beside the tab's in the one URL.
+// All four are written from infra.rs by agent-web's assets.rs test (AGENT_WEB_REGEN=1).
+const PROV_PRE = "v";
+const MACHINE_TABLES = { devices: "hd", slots: "hs", running: "hr", pods: "hp", containers: "hc", processes: "hx", sessions: "ha", down: "hw", recent: "hj", alerts: "hl" };
+const POOL_TABLES = { machines: "om", waiting: "ow" };
 
 // One bar per core, in core order, from cc:host_core_busy_ratio; amber past 90% as the cpu meter.
 function coreStrip(cores) {
@@ -193,23 +197,16 @@ const QUEUED_CELLS = {
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
-// One table's rows from the read. `labels` is a map, or a function giving one at draw time for a
-// table whose headers come with the read (Space's classes).
-function infraBody(name, labelsOf, cells, empty) {
-  const d = ist.data.tables[name], t = d.table, rows = d.rows;
-  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
-  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
-  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
-  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
-    `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
-}
-
-const infraTable = (name, labels, cells, hint, empty, o) => tblTab({
-  tab: "infra", id: "infra-" + INFRA_TABLES[name], el: "infra-main", pre: INFRA_TABLES[name], hint,
-  refresh: () => refreshInfra(), render: () => renderInfra(), table: () => ist.data?.tables?.[name]?.table,
-  wrap: (h) => `<div data-tbl="${INFRA_TABLES[name]}">${h}</div>`,
-  body: () => infraBody(name, labels, cells, empty), tiles: o && o.tiles,
+// A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
+// `pre`, read again with `refresh`. `empty` is said when it has no row at all.
+const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
+  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
+  refresh, render: () => renderInfra(), table: () => read()?.table,
+  wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
+  body: () => tableRows(read(), labels, cells, empty),
 });
+const infraTable = (name, labels, cells, hint, empty) =>
+  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty);
 // A table's head count: its rows, or "N of M" while the view hides some.
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
 // The Space table's headers: hub_core::workload::Space::labels, a class's name over its slot (c1..c8)
@@ -239,11 +236,13 @@ const INFRA_T = {
 
 // CI runs finished today: hub_core::ci::Day counts the passed, failed and cancelled runs since local
 // midnight (skipped and neutral count in none), so the tiles only draw its fields.
+// The cancelled share beside the pass rate, which leaves a cancel out; a small one reads "<1%", never 0.
+const cancelledNote = (v) => (v == null ? "" : `, ${v > 0 && v < 0.005 ? "<1%" : pct(v)} cancelled`);
 function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
   const tiles = `<div class="kb-tiles roomy">${
-    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
+    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass${cancelledNote(t.cancelled_share)}`)}${
     tile(TILE_WORD.failed_main, t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile(TILE_WORD.failed_branch, t.failed_branch, "var(--b-stalled)")}${
     tile(TILE_WORD.cancelled, t.cancelled, "var(--c-other)")}${
@@ -274,7 +273,8 @@ function runnersSection(ci) {
 // jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when no filter hides a group.
 function waitingCount(t) {
   const rows = t?.rows || [], groups = t?.table ? tblCount(t.table) : rows.length;
-  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || t.table.shown === t.table.total;
+  // The jobs are summed over the rows sent, so only a whole unpaged list says them.
+  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || (t.table.shown === t.table.total && !t.table.pager);
   const g = `${groups} workflow${(t?.table ? t.table.total : rows.length) === 1 ? "" : "s"}`;
   return all && rows.length ? `${g}, ${jobs} job${jobs === 1 ? "" : "s"}` : g;
 }
@@ -296,10 +296,10 @@ function localSection(ci) {
 const INFRA_PAGES = [
   // Its parts, the cores each pool uses there, what runs there and its buttons, its
   // last 7 days and downtime, the CI jobs that ran there and the alerts naming it.
-  { word: "machines", api: (n) => "/api/infra/machine?host=" + encodeURIComponent(n), back: "All machines", body: machineBody },
+  { word: "machines", api: (n) => "/api/infra/machine?host=" + encodeURIComponent(n), back: "All machines", body: machineBody, tables: MACHINE_TABLES },
   // Its parts, the machines running its jobs, the CI jobs waiting for it, and its running
   // and waiting over 7 days.
-  { word: "pools", api: (n) => "/api/infra/pool?name=" + encodeURIComponent(n), back: "All pools", body: poolBody },
+  { word: "pools", api: (n) => "/api/infra/pool?name=" + encodeURIComponent(n), back: "All pools", body: poolBody, tables: POOL_TABLES },
 ];
 // The open page, by its hash (`machines/<host>`), and its last read.
 const pgst = { page: "", data: null, err: null };
@@ -309,17 +309,14 @@ const infraPage = () => {
   const p = INFRA_PAGES.find((r) => st.page.startsWith(r.word + "/"));
   return p ? { p, name: st.page.slice(p.word.length + 1) } : null;
 };
-// A read that lands after another page opened is dropped; a failed one keeps the last read up.
-const refreshPage = coalesce(async () => {
-  const o = infraPage(), page = st.page;
-  if (!o || pgst.page !== page) return;
-  let data = null, err = null;
-  try { data = await api(o.p.api(o.name)); } catch (e) { err = e.message; }
-  if (pgst.page !== page) return;
-  if (data) pgst.data = data;
-  pgst.err = err;
-  if (st.page === page) renderInfra();
-});
+// The open page's read, its lists' view keys riding along, so the server sends each list under its
+// own view; null on the tab's tables. A failed re-read keeps the last read up.
+const pagePath = () => {
+  const o = infraPage();
+  if (!o) return null;
+  const view = tblViews(st.views.infra, Object.values(o.p.tables));
+  return o.p.api(o.name) + (view ? "&" + view : "");
+};
 // Its header, back button and read errors, then its row's body.
 function infraPageHtml() {
   const o = infraPage();
@@ -393,15 +390,6 @@ const PAGE_ALERT_CELLS = {
   since: (a) => td("n", a.since ? stamp(a.since) : "-"),
   state: (a) => td("muted", esc(a.state)),
 };
-// A page table: the rows in hub_core's order with their links, with no view of its own.
-function pageTable(d, labels, cells, empty) {
-  if (!d || !d.rows.length) return `<div class="empty">${empty}</div>`;
-  const keys = d.table.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
-  const role = Object.fromEntries(d.table.columns.map((c) => [c.key, c.role || ""]));
-  const head = keys.map((k) => `<th${labels[k][1] ? ` class="${labels[k][1]}"` : ""} data-role="${role[k]}" data-label="${esc(labels[k][0])}">${esc(labels[k][0])}</th>`).join("");
-  return tblPanel(`<tr>${head}</tr>`, d.rows.map((r, i) => `<tr>${keys.map((k) => cells[k](r, tblLinks(d.table, i))).join("")}</tr>`));
-}
-
 // The third-party services we depend on (hub_core::providers): the open incidents first, by
 // hub-core's verdict, then every provider with its status page. An answer that was not read is a
 // warn line, never an empty all-clear table (dashboards.md rule 6).
@@ -411,12 +399,12 @@ const PROV_CELLS = {
   state: (r) => td(lvl(r.level).trim(), esc(r.state)),
   incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${i.name} (${i.impact})`).join("; "))),
 };
+const PROV_T = infraTab(PROV_PRE, () => ist.data?.providers, () => refreshInfra(), PROV_COLS, PROV_CELLS, "search, or state:incident", "");
 function providersSection(p) {
   if (!p) return "";
   const says = (p.says || []).map((s) => `<div class="cline${lvl(p.level)}">${esc(s)}</div>`).join("");
   // No rows: its says line is the whole answer (hub_core Providers::says), never an empty table.
-  return secHead("providers", "Providers", p.open || null, p.level) + says +
-    ((p.rows || []).length && p.table ? pageTable(p, PROV_COLS, PROV_CELLS, "") : "");
+  return secHead("providers", "Providers", p.open || null, p.level) + says + (p.table?.total ? PROV_T.html() : "");
 }
 
 // Bytes as a reader says them, as hub_core::host_now::bytes does: 2.5G, 340M, 12K.
@@ -464,6 +452,39 @@ const SCOPE_CELLS = {
   tests: (r) => td("muted wrap", r.tests ? esc(r.tests) : "-"),
 };
 
+// The machine page's lists on the machine's Running panel: the runners' columns but its host.
+const RUN_COLS = Object.fromEntries(Object.entries(SLOT_COLS).filter(([k]) => k !== "host"));
+// Each page list on the shared table under its own view keys (MACHINE_TABLES, POOL_TABLES; infra.rs
+// page_json and pool_json): its columns, cells, search hint and what it says with no row at all.
+const PAGE_LISTS = {
+  machines: {
+    devices: [DEVICE_COLS, DEVICE_CELLS, "Its node exporter publishes no hwmon reading."],
+    slots: [SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading."],
+    running: [RUN_COLS, SLOT_CELLS, "Nothing runs there now."],
+    pods: [POD_COLS, POD_CELLS, "No Kubernetes pod runs here."],
+    containers: [PROC_COLS, PROC_CELLS, "No Docker container runs here."],
+    processes: [PROC_COLS, PROC_CELLS, "No process reading."],
+    sessions: [SCOPE_COLS, SCOPE_CELLS, "No agent session runs in its own scope here."],
+    down: [DOWN_COLS, DOWN_CELLS, "No downtime record in the window. One is written once a downtime ends."],
+    recent: [RECENT_COLS, RECENT_CELLS, "No CI job in the archive ran there."],
+    alerts: [PAGE_ALERT_COLS, PAGE_ALERT_CELLS, "Nothing firing names it."],
+  },
+  pools: {
+    machines: [MACH_COLS, MACH_CELLS, "No machine runs its jobs now."],
+    waiting: [QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it."],
+  },
+};
+const PAGE_T = Object.fromEntries(INFRA_PAGES.map(({ word, tables }) => [word, Object.fromEntries(
+  Object.entries(PAGE_LISTS[word]).map(([name, [cols, cells, empty]]) => [name,
+    infraTab(tables[name], () => pgst.data?.tables?.[name], () => refreshInfra(), cols, cells, "search", empty)]))]));
+// A page list: its table, or only its empty text when it holds no row at all (no bar over nothing).
+function pageList(d, word, name) {
+  const v = d.tables[name];
+  return v.table.total ? PAGE_T[word][name].html() : `<div class="empty">${esc(PAGE_LISTS[word][name][2])}</div>`;
+}
+// A page list's head count: its rows, or "N of M" while its view hides some.
+const pageN = (d, name) => tblCount(d.tables[name].table);
+
 // One column per hour: the CPU's hottest sensor, amber from HOT_C.
 function tempChart(h) {
   if (!h.hours.some((x) => x.temp != null)) return "";
@@ -478,37 +499,36 @@ const unread = (l, part) => (l.unread[part] == null ? "" : `<div class="empty">$
 
 // What runs on it now (hub_core::host_now): pods, then what runs outside Kubernetes.
 function liveBody(d) {
-  const l = d.live, t = d.tables;
-  let h = secHead("", "Pods", t.pods.rows.length, "", "h3") + (unread(l, "pods") || pageTable(t.pods, POD_COLS, POD_CELLS, "No Kubernetes pod runs here."));
+  const l = d.live;
+  let h = secHead("", "Pods", pageN(d, "pods"), "", "h3") + (unread(l, "pods") || pageList(d, "machines", "pods"));
   const inv = unread(l, "inventory");
   if (inv) return h + secHead("", "Containers, processes, agent sessions, services", null, "", "h3") + inv;
   if (!l.inventory) return h + secHead("", "Containers, processes, agent sessions, services", null, "", "h3") + `<div class="empty">Not collected: no node_inventory.prom on it (home-config role node-inventory-metrics).</div>`;
-  h += secHead("", "Containers", t.containers.rows.length, "", "h3") + pageTable(t.containers, PROC_COLS, PROC_CELLS, "No Docker container runs here.");
+  h += secHead("", "Containers", pageN(d, "containers"), "", "h3") + pageList(d, "machines", "containers");
   const of = l.processes_total == null ? "" : ` of ${l.processes_total}`;
-  h += secHead("", "Processes", `busiest ${t.processes.rows.length}${of}`, "", "h3") + pageTable(t.processes, PROC_COLS, PROC_CELLS, "No process reading.");
-  h += secHead("", "Agent sessions", t.sessions.rows.length, "", "h3") + pageTable(t.sessions, SCOPE_COLS, SCOPE_CELLS, "No agent session runs in its own scope here.");
+  h += secHead("", "Processes", `busiest ${pageN(d, "processes")}${of}`, "", "h3") + pageList(d, "machines", "processes");
+  h += secHead("", "Agent sessions", pageN(d, "sessions"), "", "h3") + pageList(d, "machines", "sessions");
   return h + secHead("", "Services", l.services.length, "", "h3") + `<div class="panel">${esc(l.services.join("   ")) || "none running"}</div>`;
 }
 
 function machineBody(d) {
   const colors = poolColors(d);
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  const hot = d.tables.devices.rows.some((r) => r.hottest >= HOT_C);
-  h += secHead("", "Sensors", d.tables.devices.rows.length, hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageTable(d.tables.devices, DEVICE_COLS, DEVICE_CELLS, "Its node exporter publishes no hwmon reading."));
-  const slots = d.tables.slots;
+  // Over every sensor, not the rows a search or a page leaves (infra.rs page_json).
+  const hot = d.sensors_hot;
+  h += secHead("", "Sensors", pageN(d, "devices"), hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageList(d, "machines", "devices"));
   // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
-  h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
-  const run = (r) => `<tr>${td("", esc(r.slot))}${td("muted", tblLink(r.pool ? hrefTo("pool", r.pool) : "", r.pool))}${td("wrap", esc(r.job || "-"))}${td("muted", esc(ciRef(r)))}${td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : ""))}</tr>`;
-  h += `${secHead("", "Running", d.running.length, "", "h3")}${d.running.length ? tblPanel(`<tr><th>slot</th><th>pool</th><th data-role="lead">job</th><th>ref</th><th class="n" data-role="glance">ran</th></tr>`, d.running.map(run)) : `<div class="empty">Nothing runs there now.</div>`}`;
+  h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageList(d, "machines", "slots");
+  h += secHead("", "Running", pageN(d, "running"), "", "h3") + pageList(d, "machines", "running");
   if (d.live) h += liveBody(d);
   const hist = d.history;
   if (hist) {
     h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + historyChart(hist, d.cores, colors) + tempChart(hist);
     // An unread list says not read and why, never the empty text; a record lands once its downtime ends.
-    h += secHead("", "Downtime", hist.down_unread == null ? d.tables.down?.rows.length : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(hist.down_unread)}</div>` : pageTable(d.tables.down, DOWN_COLS, DOWN_CELLS, "No downtime record in the window. One is written once a downtime ends."));
+    h += secHead("", "Downtime", hist.down_unread == null ? pageN(d, "down") : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(hist.down_unread)}</div>` : pageList(d, "machines", "down"));
   }
-  h += `${secHead("", "Recent CI jobs", d.tables.recent.rows.length, "", "h3")}${pageTable(d.tables.recent, RECENT_COLS, RECENT_CELLS, "No CI job in the archive ran there.")}`;
-  h += `${secHead("", "Alerts", d.tables.alerts?.rows.length, d.tables.alerts?.rows.length ? "warn" : "", "h3")}${pageTable(d.tables.alerts, PAGE_ALERT_COLS, PAGE_ALERT_CELLS, "Nothing firing names it.")}`;
+  h += secHead("", "Recent CI jobs", pageN(d, "recent"), "", "h3") + pageList(d, "machines", "recent");
+  h += secHead("", "Alerts", pageN(d, "alerts"), d.tables.alerts.table.total ? "warn" : "", "h3") + pageList(d, "machines", "alerts");
   return h;
 }
 
@@ -526,8 +546,8 @@ function poolChart(h) {
 
 function poolBody(d) {
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
-  h += `${secHead("", "Machines", d.tables.machines?.rows.length, "", "h3")}${pageTable(d.tables.machines, MACH_COLS, MACH_CELLS, "No machine runs its jobs now.")}`;
-  h += `${secHead("", "Waiting", waitingCount(d.tables.waiting), "", "h3")}${pageTable(d.tables.waiting, QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it.")}`;
+  h += secHead("", "Machines", pageN(d, "machines"), "", "h3") + pageList(d, "pools", "machines");
+  h += secHead("", "Waiting", waitingCount(d.tables.waiting), "", "h3") + pageList(d, "pools", "waiting");
   const hist = d.history;
   if (hist) h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + poolChart(hist);
   return h;
@@ -558,13 +578,13 @@ function drawInfra() {
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;
   const badge = w === null ? ` <span class="chip sm" style="--c:var(--b-needs)" title="${NOT_READ}">waiting on you: ${NOT_READ}</span>`
     : w && w.count > 0 ? ` <a href="${esc(w.href)}" class="chip sm" style="--c:var(--b-needs)">${w.count} waiting on you, on Home</a>` : "";
-  let html = strip + head(grafana) + `<div class="cline">${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></div>`;
+  let html = strip + head(grafana) + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></div>`;
   html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
@@ -588,9 +608,15 @@ function overallPill(cc) {
 
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and
 // the others redraw around it (home.js renderHome).
+// An open page's lists stand in for the tab's tables and Providers.
+function infraTabs() {
+  const o = infraPage();
+  if (o) return pgst.data ? Object.values(PAGE_T[o.p.word]) : [];
+  return ist.data ? [...Object.values(INFRA_T), PROV_T] : [];
+}
 function renderInfra() {
-  const busy = ist.data?.ok && Object.values(INFRA_T).find((t) => t.repaint());
-  if (busy) { for (const [name, t] of Object.entries(INFRA_T)) if (t !== busy && $(`infra-${INFRA_TABLES[name]}-body`)) t.redraw(); return; }
+  const tabs = infraTabs(), busy = tabs.find((t) => t.repaint());
+  if (busy) { for (const t of tabs) if (t !== busy && $(`${t.id}-body`)) t.redraw(); return; }
   drawInfra();
 }
 
@@ -601,23 +627,39 @@ function renderInfra() {
 const infraFlagged = (d) => [d && d.ci && (d.ci.red || []).length && "ci", bld.data?.look && "runs", pip.data?.red > 0 && "pipelines",
   tst.data?.totals?.failed_suites > 0 && "tests", d?.providers?.level && d.providers.level !== "ok" && "providers"].filter(Boolean);
 
-const pollInfra = poll("infra", refreshInfra, INFRA_REFRESH_MS);
+// What the open inner tab shows reads; the others draw what they last read (the strip's counts
+// too) and read on their own show. A machine's or a pool's page reads only itself, a run's page its
+// run (ci.js), and every inner tab the Infra read its header and strip come from.
+const infraIn = () => innerOf("infra", st.arg)[0];
+const INFRA_OWN = { runs: () => [bld], pipelines: () => [pip], tests: () => (cas.run ? [tst, cas] : [tst]), jobs: () => [jst] };
+const infraOwn = () => (infraPage() || ciRunId() ? [] : (INFRA_OWN[infraIn()] || (() => []))());
+// An answer is the one asked for when it was read at that path; its error, when it failed there.
+const infraTake = (p, want, to) => { if (p.path === want && p.data !== undefined) to.data = p.data; to.err = p.errPath === want ? p.err : null; };
+const infraQ = queryTab("infra", {
+  reads: () => (infraPage() ? [pagePath()] : ciRunId() ? [runPath()] : [infraPath(), ...infraOwn().map((t) => t.path())]),
+  keys: ["/api/infra", "/api/infra/machine", "/api/infra/pool", "/api/builds", "/api/pipelines", "/api/tests", "/api/tests/cases", "/api/jobs"],
+  got(p) {
+    if (p.key === "/api/infra") infraTake(p, infraPath(), ist);
+    else if (p.key === "/api/infra/machine" || p.key === "/api/infra/pool") { const want = pagePath(); if (want && queryKey(want) === p.key) infraTake(p, want, pgst); }
+    else if (p.key === "/api/builds" && ciRunId()) runGot(p).catch((e) => (globalThis.reportError || console.error)(e));
+    else for (const t of [bld, pip, tst, cas, jst]) if (queryKey(t.api) === p.key && (p.path === t.path() || p.errPath === t.path())) t.take(p);
+  },
+  draw() { renderInfra(); for (const t of infraOwn()) if (t !== cas) t.render(); },
+  kinds: { builds: ["/api/builds", "/api/pipelines", "/api/tests"], pipelines: ["/api/pipelines"] },
+  ms: INFRA_REFRESH_MS,
+  every: (k) => INFRA_TIMED.has(k),
+});
 
 TABS.infra = {
-  // The Jobs section (jobs.js) reads its own source on its own timer; Runs, Pipelines and Tests
-  // (ci.js) read on show and again on each new ledger line (and Pipelines on a state.json write).
+  ...infraQ,
+  // Another page, run or job drops what was read for the last, then the show draws what is kept.
   show() {
     const page = infraPage() ? st.page : "";
-    if (page !== pgst.page) { Object.assign(pgst, { page, data: null, err: null }); if (page) refreshPage(); }
+    if (page !== pgst.page) Object.assign(pgst, { page, data: null, err: null });
     showRunPage();
-    renderInfra(); pollInfra(); showJobs(); bldFeed.show(!bld.data || bld.moved()); pipFeed.show(!pip.data || pip.moved()); tstFeed.show(!tst.data || tst.moved());
-    // A section not read yet says so at once: its read paints it only when it answers (a cold
-    // /api/pipelines takes seconds), and an empty element reads as a broken tab.
-    for (const t of [bld, pip, tst]) if (!t.data) t.render();
+    showJobs();
+    return infraQ.show();
   },
-  // Nothing on this machine changes Prometheus, so file events do not apply; only a resync does.
-  onEvent(ev) {
-    if (ev.kind === "resync" && st.tab === "infra") { refreshInfra(); jst.refresh(); }
-    bldFeed.onEvent(ev); pipFeed.onEvent(ev); tstFeed.onEvent(ev); runFeed.onEvent(ev);
-  },
+  // A strip pick (app.js innerGo) shows that inner tab's own reads.
+  inner: () => infraQ.show(),
 };

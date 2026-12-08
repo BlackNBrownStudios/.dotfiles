@@ -10,8 +10,10 @@ Session cost stays `agent-usage burn`; the gateway figure here is the gateway's 
 figures come from litellm_request only: claude_code.llm_request is the same call seen from Claude
 Code, so summing both counts it twice.
 
-URL: SO_LF_URL, else the nightly-measure conf that sets it. Key: rbw entry SO_LF_ENTRY. Exit 1
-with the reason on stderr and nothing on stdout when Langfuse cannot answer.
+URL and key: SO_LF_URL and SO_LF_KEY_FILE, each else the nightly-measure conf that sets it. The
+key file holds "pk-lf-...:sk-lf-..." and is a file, not an rbw read, so the fleet lease holder reads
+it; `--key-file` prints its path (fleet-node files asks it). Exit 1 with the reason on stderr and
+nothing on stdout when Langfuse cannot answer.
 """
 import argparse
 import collections
@@ -26,8 +28,6 @@ from pathlib import Path
 
 ENV = os.environ
 CURL = shlex.split(ENV.get("LF_CURL", "curl"))
-RBW = shlex.split(ENV.get("LF_RBW", "rbw"))
-ENTRY = ENV.get("SO_LF_ENTRY", "langfuse-api")
 CONF_DIR = Path(ENV.get("AGENTCTL_CONF_DIR", Path.home() / ".config" / "agentctl" / "agents"))
 EXEC_SPAN = "claude_code.tool.execution"
 GATEWAY_SPAN = "litellm_request"
@@ -56,21 +56,37 @@ def run(cmd, **kw):
         raise Unreadable(f"{cmd[0]}: {type(e).__name__}") from None
 
 
-def base_url():
-    url = ENV.get("SO_LF_URL")
-    if not url:
+def setting(name):
+    """name from the env, else the nightly-measure conf that sets it; "" when neither does."""
+    value = ENV.get(name)
+    if not value:
         conf = CONF_DIR / "nightly-measure.conf"
-        url = run(["bash", "-c", '. "$1" 2>/dev/null; printf %s "${SO_LF_URL:-}"', "_", str(conf)]).stdout
+        value = run(["bash", "-c", '. "$1" 2>/dev/null; printf %s "${!2:-}"', "_", str(conf), name]).stdout
+    return value
+
+
+def base_url():
+    url = setting("SO_LF_URL")
     if not url:
         raise Unreadable("no URL (SO_LF_URL, or the nightly-measure conf)")
     return url.rstrip("/")
 
 
+def key_file():
+    path = setting("SO_LF_KEY_FILE")
+    if not path:
+        raise Unreadable("no key file (SO_LF_KEY_FILE, or the nightly-measure conf)")
+    return os.path.expanduser(path)
+
+
 def read_key():
-    p = run(RBW + ["get", ENTRY])
-    key = p.stdout.strip()
-    if p.returncode or not key:
-        raise Unreadable(f"no key (rbw {ENTRY})")
+    path = key_file()
+    try:
+        key = Path(path).read_text().strip()
+    except OSError:
+        key = ""
+    if not key:
+        raise Unreadable(f"no key ({path} is missing, unreadable or blank: fleet-node files)")
     return key
 
 
@@ -175,10 +191,16 @@ def utc(text):
 def main():
     ap = argparse.ArgumentParser(prog="agent-usage langfuse", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--since", required=True, type=utc)
-    ap.add_argument("--until", required=True, type=utc)
+    ap.add_argument("--since", type=utc)
+    ap.add_argument("--until", type=utc)
+    ap.add_argument("--key-file", action="store_true", help="print the key file's path and exit")
     a = ap.parse_args()
+    if not a.key_file and not (a.since and a.until):
+        ap.error("--since and --until are required")
     try:
+        if a.key_file:
+            print(key_file())
+            return 0
         c = Client(a.since, a.until)
         out = {"tools": tools(c), "tool_errors": tool_errors(c), "gateway": gateway(c)}
         if out["tool_errors"]["executions"] and not out["tools"]:

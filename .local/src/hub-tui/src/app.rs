@@ -89,6 +89,8 @@ pub enum Opened {
 pub enum Tab {
     Overview,
     Home,
+    Agents,
+    Ops,
     Daily,
     Reports,
     Flow,
@@ -105,24 +107,27 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// Home and the Overview draw the headline cards, so both keep the cards' reads fresh.
+    /// The site roots (the Overview, Home, Agents, Ops) draw the headline cards, so each keeps
+    /// the cards' reads fresh.
     pub fn cards(self) -> bool {
-        matches!(self, Tab::Home | Tab::Overview)
+        matches!(self, Tab::Home | Tab::Overview | Tab::Agents | Tab::Ops)
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 15] = [
+    pub const ALL: [Tab; 17] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
+        Tab::Agents,
         Tab::Flow,
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Ops,
         Tab::Alerts,
         Tab::Infra,
         Tab::Releases,
@@ -130,7 +135,9 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
+    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. So are the
+    /// Agents and Ops roots: the Overview draws their cards and the vitals on one screen, and a
+    /// place on the bar would cost Stack and Settings their digits; `hub --tab agents` opens one.
     pub const SHOWN: [Tab; 14] = [
         Tab::Overview,
         Tab::Home,
@@ -151,6 +158,8 @@ impl Tab {
         match self {
             Tab::Overview => "Overview",
             Tab::Home => "Home",
+            Tab::Agents => "Agents",
+            Tab::Ops => "Ops",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
             Tab::Flow => "Flow",
@@ -176,8 +185,12 @@ impl Tab {
         };
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
-    fn index(self) -> usize {
-        Tab::SHOWN.iter().position(|t| *t == self).unwrap_or(0)
+    /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
+    /// off-bar site roots are reached too; Daily, which only agent-web lists, is stepped over.
+    fn step(self, back: bool) -> Tab {
+        let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
+        let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
+        tabs[(at + if back { tabs.len() - 1 } else { 1 }) % tabs.len()]
     }
     /// The digit that opens this tab, as the tab bar shows it; a tab off the bar, or past the
     /// tenth, has none.
@@ -198,8 +211,11 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Overview | Tab::Agents | Tab::Flow | Tab::Costs => {
+                Some(hub_core::costs::DASHBOARD)
+            }
             Tab::Daily
+            | Tab::Ops
             | Tab::Reports
             | Tab::Projects
             | Tab::Sessions
@@ -365,14 +381,29 @@ pub struct Boards {
     /// The shepherd's kept rundowns, newest first, at most `FOLD_ROWS`, and how many there are.
     pub rundowns: Vec<boards::Rundown>,
     pub rundowns_total: usize,
+    /// Today's merges per project per hour, for done's detail on the Flow rail: read from
+    /// today's record whatever day Log shows, None while day-log has written none today.
+    pub today: Option<hub_core::boards::HourGrid>,
 }
 
 impl Boards {
     pub fn read(f: &BoardFiles, day: Option<&str>) -> Boards {
+        let rec = boards::record(&f.daylog, day);
+        let today = chrono::Local::now().date_naive().to_string();
+        let today_rec = match day {
+            Some(d) if d != today => boards::record(&f.daylog, Some(&today)),
+            _ => None,
+        };
+        let today = today_rec
+            .as_ref()
+            .or(rec.as_ref())
+            .filter(|r| r["date"].as_str() == Some(today.as_str()))
+            .map(|r| hub_core::boards::merges_by_hour(r, &chrono::Local));
         Boards {
             watch: boards::watch(&f.state, &f.watch_log(), &actions::System),
             days: boards::days(&f.daylog),
-            rec: boards::record(&f.daylog, day),
+            rec,
+            today,
             hist: boards::history(&f.daylog, boards::HISTORY_MAX_DAYS),
             rundowns: boards::rundowns(&f.rundowns(), hub_core::layout::FOLD_ROWS),
             rundowns_total: boards::rundown_files(&f.rundowns()).len(),

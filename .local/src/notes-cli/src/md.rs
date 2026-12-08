@@ -941,7 +941,7 @@ pub enum TagKind {
 pub fn tag_kind(tag: &str) -> TagKind {
     let task = PRIORITIES.iter().any(|(t, _, _)| *t == tag)
         || matches!(tag, "requested" | "agent" | "p")
-        || ["size/", "worker/", "why/"]
+        || ["size/", "worker/", "why/", crate::agent_sheet::OWNER]
             .iter()
             .any(|p| tag.starts_with(p))
         || looks_like_tier(tag)
