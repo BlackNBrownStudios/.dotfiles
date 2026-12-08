@@ -79,7 +79,7 @@ night_file() {
     "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" \
     "$(gh_run 10 .github/workflows/checks.yml 2025-11-04T10:00:00Z completed success 1 push)"
   feed 2 e1 3 false "$(frec 31 1 false 2025-11-06T11:00:00Z)"
-  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=30'
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.run_id, .source, .complete, (.jobs | map(.name))])' "$JOBS"
@@ -213,7 +213,7 @@ night_file() {
     "$(gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed success 2)" \
     "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z in_progress null)" \
     "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z completed success 2)"
-  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=100"; done
+  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=30"; done
   runs "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)" \
        "$(gh_run 22 .github/workflows/test.yml 2025-11-04T10:05:00Z queued null)" \
     | serve 'repos/o/game/actions/runs?status=queued&per_page=100&page=1'
@@ -224,7 +224,7 @@ night_file() {
   feed 1 e1 1 false ''
   # ar-4126: no listing serves attempt 1 again, so it is read from its attempt, once
   gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed cancelled | serve 'repos/o/game/actions/runs/24/attempts/1'
-  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=100"
+  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=30"
   : > "$GHD/calls"
   SCHEDULES_NOW=1762430700 run "$SUBJECT"
   assert_success
@@ -326,7 +326,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   # two days pass with the lease on another machine: run 40 started and ended, and the feed's window moved past it
   runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-07T08:00:00Z completed success 1 push)" \
     | serve 'repos/o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T14:00:00Z&per_page=100&page=1'
-  echo '{"jobs":[],"total_count":0}' | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[],"total_count":0}' | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30'
   no_gap 2025-11-06T11:00:00Z..2025-11-07T14:00:00Z
   gap_pass 1762606800   # 2025-11-08T13:00Z
   assert_success
@@ -364,7 +364,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
     | serve 'repos/o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T00:30:00Z&per_page=100&page=1'
   runs "$(gh_run 42 .github/workflows/checks.yml 2025-11-07T09:00:00Z completed failure 1 push)" \
     | serve 'repos/o/game/actions/runs?created=2025-11-07T00:30:00Z..2025-11-07T14:00:00Z&per_page=100&page=1'
-  for r in 41 42; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  for r in 41 42; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=30"; done
   no_gap 2025-11-06T11:00:00Z..2025-11-07T14:00:00Z
   # negative control first: with the feed down, the repos wait and ask GitHub for nothing
   touch "$KD/down"
@@ -396,19 +396,19 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_output '[41,42]'
 }
 
-@test "direct: a run of 130 jobs pages through; a page that fails after the first keeps the read jobs as partial" {
+@test "direct: a run of 130 jobs pages through in pages of 30; a page that fails after the first keeps the read jobs as partial" {
   game_files
   runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-04T11:00:00Z completed success 1 push)" \
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" | page1
-  jobs100=$(jq -nc '[range(100) | {id: ., name: "j\(.)", conclusion: "success"}]')
-  jobs30=$(jq -nc '[range(100;130) | {id: ., name: "j\(.)", conclusion: "success"}]')
-  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
-  echo "{\"total_count\":130,\"jobs\":$jobs30}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100&page=2'
-  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=100'
+  # jobs_page <n>: page n of a 130-job attempt, 30 a page
+  jobs_page() { jq -nc --argjson p "$1" '{total_count: 130, jobs: [range(($p - 1) * 30; [$p * 30, 130] | min) | {id: ., name: "j\(.)", conclusion: "success"}]}'; }
+  jobs_page 1 | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30'
+  for p in 2 3 4 5; do jobs_page "$p" | serve "repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30&page=$p"; done
+  jobs_page 1 | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=30'
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.run_id, .complete, (.jobs | length)])' "$JOBS"
-  assert_output '[[30,true,3],[41,false,100],[40,true,130]]'  # 30 is game_files' feed record
+  assert_output '[[30,true,3],[41,false,30],[40,true,130]]'  # 30 is game_files' feed record
   # the partial one is asked again next pass, the complete one is not
   : > "$GHD/calls"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
@@ -424,7 +424,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" \
        "$(gh_run 42 .github/workflows/checks.yml 2025-11-04T11:20:00Z completed success 1 push)" \
        "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:50:00Z completed success 1 push)" | page1
-  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=30"; done
   SCHEDULES_BACKFILL_CALLS=2 run "$SUBJECT"
   assert_success
   run jq -sc 'map(.run_id)' "$JOBS"
