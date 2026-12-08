@@ -24,7 +24,8 @@ picks() {
   local cands="$1" room="$2" ranked
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
   ranked=$(picks_ranked "$cands") || return
-  # The cut loads RANK_JQ alone (area_key, rank): a ROW_JQ def it needs goes in picks_ranked. bounded: room is one integer
+  # The cut loads RANK_JQ alone (area_key, rank): a ROW_JQ def it needs goes in picks_ranked.
+  # bounded: room is one integer
   jq -c --argjson room "$room" "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room] | .[]' <<<"$ranked"
 }
 
