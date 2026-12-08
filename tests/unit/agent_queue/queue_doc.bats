@@ -81,12 +81,15 @@ doc_states() {
 }
 
 @test "Fleet lease: the lanes with no conf are the units gated on fleet-lease by name" {
-  local units doc
-  # `fleet-lease held` is a gate that reads the lease with no lane (agent-mqtt-bar.service), not a lane name.
+  local units doc verbs
+  # A word fleet-lease dispatches as its own verb (`fleet-lease held` gates agent-mqtt-bar.service) is
+  # no lane: only its last arm, cmd_gate, takes a lane name. The verbs are read from its dispatch case.
+  verbs=$(sed -nE '/^case "\$\{1:-\}" in$/,/^esac$/s/^  ([a-z][a-z0-9-]*)\) .*/\1/p' "$FL")
+  [ -n "$verbs" ] || { echo "found no verbs in fleet-lease's dispatch case"; return 1; }
   units=$(for r in "$PUB" "$PRIV"; do
     git -C "$r" ls-files -z '.config/systemd/user/*.service' | (cd "$r" && xargs -0 cat)
   done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' |
-    grep -vx held | sort -u)
+    grep -vxF -f <(echo "$verbs") | sort -u)
   [ -n "$units" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE 'A lane with no conf \([^)]*\)' |
     sed -E 's/.*\(//; s/\)$//' | tr ',' '\n' | tr -d ' ' | sort)
