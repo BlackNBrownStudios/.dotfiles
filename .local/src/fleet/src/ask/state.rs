@@ -11,7 +11,7 @@ use super::set::{self, locked, Pair};
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
 use crate::clock::{local_iso, stamp_epoch};
 use agent_core::asks::{find, Ask};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -23,12 +23,12 @@ const DELIVERY_STALE: i64 = 600; // mechanism: past any delivery's length, so on
 /// the phone) within seconds, not at the next pass. The asks sit a directory down, where a watch on
 /// the root sees nothing. A store it cannot touch is no error: the next pass reads the change.
 pub fn queue_changed(root: &Path) {
-    let _ = File::create(root.join(".changed"));
+    set::touch(root, ".changed");
 }
 
 /// An answer waits to be delivered: agent-ask-deliver.path runs `deliver --all` on it.
 pub fn delivery_changed(root: &Path) {
-    let _ = File::create(root.join(".deliver"));
+    set::touch(root, ".deliver");
 }
 
 /// The ask in `file`, read under its lock, with the read's own error (a file that is gone is

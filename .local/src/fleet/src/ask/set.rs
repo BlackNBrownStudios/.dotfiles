@@ -2,9 +2,10 @@
 //! A key's first line is replaced in place and its later repeats dropped, a key the file lacks is
 //! appended at the end, every other line is kept, and the file is replaced by a temp file renamed
 //! over it, so a reader sees the old ask or the new one. An ask is flat (`FM_FLAT=1`): a `---`
-//! line ends nothing. The lock and the rewrite here are every native ask writer's (state.rs,
-//! drop.rs): the temp file sits beside the ask (the readers take `*.md` only), so the rename is on
-//! one filesystem and a killed process leaves no cut-short ask.
+//! line ends nothing. This file is the asks store's one native writer (stores.json): state.rs and
+//! drop.rs write through its lock, its rewrite and its marker touch. The temp file sits beside the
+//! ask (the readers take `*.md` only), so the rename is on one filesystem and a killed process
+//! leaves no cut-short ask.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -49,6 +50,12 @@ pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<(
         let _ = fs::remove_file(tmp);
     }
     written
+}
+
+/// Touch the store's marker `name` (`.changed`, `.deliver`) under `root`, which a path unit
+/// watches. A store it cannot touch is no error: the next pass reads the change.
+pub fn touch(root: &Path, name: &str) {
+    let _ = File::create(root.join(name));
 }
 
 /// A key and the value to write for it.
