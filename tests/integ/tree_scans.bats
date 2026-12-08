@@ -90,7 +90,7 @@ setup() {
   local offenders=()
   local f
   for f in .local/bin/agentctl .local/lib/agent-proof.sh \
-           .local/src/tmux/fleet.sh .local/bin/agent-mqtt-publish .local/bin/fleet-bench; do
+           .local/src/tmux/fleet.sh .local/bin/agent-mqtt-publish .local/src/fleet-bench/fleet-bench; do
     # the line that establishes the state dir must mention both names
     grep -qE 'AGENTCTL_STATE_DIR:-\$\{?AGENTCTL_STATE' "$REPO_ROOT/$f" || offenders+=("$f")
   done

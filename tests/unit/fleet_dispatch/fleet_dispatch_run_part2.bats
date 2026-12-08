@@ -517,7 +517,7 @@ load 'run'
   done
   # The line is on stderr, which fleet-triage triage greps with TRIAGE_ERR_RE: a step name that matches it
   # files a false red (K0u6wr, "reap failed rows"). Step labels differ from their function names for this.
-  err_re=$(sed -nE 's/^: "\$\{TRIAGE_ERR_RE:=([^}]*)\}".*/\1/p' "$REPO_ROOT/.local/bin/fleet-bench")
+  err_re=$(sed -nE 's/^: "\$\{TRIAGE_ERR_RE:=([^}]*)\}".*/\1/p' "$REPO_ROOT/.local/src/fleet-bench/fleet-bench")
   [[ -n "$err_re" ]] || fail "could not read TRIAGE_ERR_RE's default from fleet-bench"
   ! grep -qiE -- "$err_re" <<<"$line" || fail "a step name matches fleet-bench's TRIAGE_ERR_RE: $line"
   sum=$(grep -oE '[0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')

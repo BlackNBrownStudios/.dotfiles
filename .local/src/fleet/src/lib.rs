@@ -3,6 +3,7 @@
 //! front runs a ported verb natively and execs the bash entry for every other.
 
 pub mod acct;
+pub mod bench;
 pub mod call;
 pub mod clock;
 pub mod hash;
@@ -20,6 +21,7 @@ pub mod front {
         match tool {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
+            "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             _ => None,
         }
     }
@@ -277,9 +279,11 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_claude_acct_it_was_built_against_and_refuses_a_stranger() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-acct");
-        assert_eq!(front::skew(&here).unwrap(), None);
+    fn skew_is_none_for_each_tool_it_was_built_against_and_refuses_a_stranger() {
+        for tool in ["claude-acct", "fleet-bench"] {
+            let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(tool);
+            assert_eq!(front::skew(&here).unwrap(), None, "{tool}");
+        }
         let s = Scratch::new("stranger");
         let dir = s.0.join("agent-land");
         write(&dir.join("agent-land"), "");
@@ -296,11 +300,9 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            front::bash_hash("claude-acct"),
-            "one hash a tool"
-        );
+        for other in ["claude-acct", "fleet-bench"] {
+            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
+        }
         assert_eq!(front::bash_hash("agent-land"), None);
     }
 }

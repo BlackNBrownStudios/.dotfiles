@@ -448,7 +448,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_line --index 1 '## KPIs'
   run grep -c '^| you | buzzes_per_day ' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output 1
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   BENCH_VITALS='q1=revert_rate q2=sessions,nope' run bench_prom "$T0" '{"steps": []}'
   assert_line 'agent_bench_vital{question="q1",kpi="revert_rate"} 0'
   assert_line 'agent_bench_vital{question="q2",kpi="sessions"} 1'

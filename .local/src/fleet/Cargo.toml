@@ -15,3 +15,7 @@ path = "src/bin/agent-queue.rs"
 [[bin]]
 name = "claude-acct"
 path = "src/bin/claude-acct.rs"
+
+[[bin]]
+name = "fleet-bench"
+path = "src/bin/fleet-bench.rs"

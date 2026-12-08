@@ -1,0 +1,5 @@
+//! fleet-bench's readers in Rust. The bash libs reach them through `fleet-bench store <op>` (cli)
+//! until the verbs that call them are ported.
+
+pub mod cli;
+pub mod outcomes;

@@ -1403,5 +1403,7 @@ MATRIX_FMT_JQ='def mark: {proven: "P", failing: "F", excluded: "X", "no work": "
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  # `store` is the binary's own verb (bench_store, lib/core.sh); reaching the bash means the binary predates it. 78 is EX_CONFIG.
+  [ "${1:-}" != store ] || { echo "fleet-bench: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 78; }
   main "$@"
 fi

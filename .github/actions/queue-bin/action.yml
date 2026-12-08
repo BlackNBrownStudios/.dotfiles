@@ -1,6 +1,6 @@
 name: fleet fronts
 description: >-
-  Put the queue-bin job's binaries (agent-queue, claude-acct) where the tracked .local/bin links
+  Put the queue-bin job's binaries (agent-queue, claude-acct, fleet-bench) where the tracked .local/bin links
   point (.local/src/fleet/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
   checkout, and its job needs queue-bin. An artifact drops the mode bits, so the step sets them back.
@@ -12,4 +12,4 @@ runs:
         name: fleet-bin
         path: .local/src/fleet/target/release
     - shell: bash
-      run: chmod +x .local/src/fleet/target/release/agent-queue .local/src/fleet/target/release/claude-acct
+      run: chmod +x .local/src/fleet/target/release/agent-queue .local/src/fleet/target/release/claude-acct .local/src/fleet/target/release/fleet-bench
