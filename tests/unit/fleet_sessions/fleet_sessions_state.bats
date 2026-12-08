@@ -922,6 +922,8 @@ J
   assert_success
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
   jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
+  # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
+  [ "$(jq -c '[.sessions[] | {(.session_id): .blind}] | add' "$doc")" = '{"sid-9":false,"sid-8":true}' ]
   run cat "$FLEET_SHEPHERD_DIR/watch.log"
   # s1 read clean, so its change is logged; s2 read a failed source, so it keeps its last cells
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality - -> simplifying$'
@@ -933,6 +935,7 @@ J
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(grep -c 's2:1  quality - -> reviewing$' "$FLEET_SHEPHERD_DIR/watch.log")" = 1 ]
+  [ "$(jq -c '[.sessions[] | .blind] | unique' "$doc")" = '[false]' ]
   [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 2 ]
 
   # agent-panel exit 3 lists s1 only: s1's change is logged, s2 is a gap, not gone

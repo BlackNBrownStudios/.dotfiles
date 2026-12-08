@@ -678,12 +678,15 @@ takeover_pages() {
 # names no origin (a --running record), null for the shepherd's own. `takeover_paged`: the shepherd paged the
 # human about this session's current fact after a failed takeover (a `page` line in $TAKEOVERS, keyed on sid and
 # fact as takeover_sample writes it), so it waits on the human (WAITS_JQ) until its fact moves on (ar-8000).
+# `blind`: a source this row reads failed this pass (its sid or "*" in $CACHE/blind, the set keep_blind
+# holds the watch log on), so its bucket rests on missing facts: fleet-bench never counts it as a stall (ar-5878).
 json_rows() {
   local closed
   closed="$(find "$CLOSED" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | jq -Rn '[inputs | {(.): true}] | add // {}')"
   jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --argjson closed "$closed" \
+    --slurpfile blind <({ [ -z "${CACHE:-}" ] || cat "$CACHE/blind" 2>/dev/null || :; } | jq -Rn '[inputs | select(length > 0 and . != "+") | {(.): true}] | add // {}') \
     --slurpfile paged <(takeover_pages) ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} 'split("\t") | {bucket: .[0], target: .[1], session_id: .[2],
-      close_sent: ($closed[.[2]] // false), takeover_paged: ($paged[0][.[2] + "\t" + ((.[29] // "") | if . == "" then "-" else . end)] // false),
+      close_sent: ($closed[.[2]] // false), blind: (($blind[0]["*"] // false) or ($blind[0][.[2]] // false)), takeover_paged: ($paged[0][.[2] + "\t" + ((.[29] // "") | if . == "" then "-" else . end)] // false),
       cwd: .[3], branch: .[4], pr: .[5], idle_min: (.[6] | tonumber), context_tokens: (.[7] | tonumber),
       plan_file: .[8], nudged: (.[9] == "1"), reason: .[10], pane: .[11], escalated: (.[12] == "1"),
       owners: (if .[13] == "-" then [] else .[13] | split(",") end),
