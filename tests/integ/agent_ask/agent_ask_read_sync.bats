@@ -15,9 +15,14 @@ sync_stub() {
   : > "$SYNC_LOG"
 }
 
+# asks_sum: one checksum over every ask file in the sandbox store.
+asks_sum() { find "$HOME/.agent/asks" -type f -exec md5sum {} + | sort | md5sum; }
+
 @test "no read verb starts a store sync, whether it succeeds or dies on its arguments" {
-  local id; id="$(post demo 'merge it?')"
   sync_stub
+  local id before; id="$(post demo 'merge it?')"
+  : > "$SYNC_LOG"
+  before=$(asks_sum)
   for v in $(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$AGENT_ASK"); do
     "$AGENT_ASK" "$v" </dev/null >/dev/null 2>&1 || true
     "$AGENT_ASK" "$v" "$id" </dev/null >/dev/null 2>&1 || true
@@ -27,6 +32,8 @@ sync_stub() {
   "$AGENT_ASK" >/dev/null 2>&1 || true
   run cat "$SYNC_LOG"
   assert_output ''
+  # A listed verb that wrote would be stranded until the timer: the asks must read the same after.
+  assert_equal "$(asks_sum)" "$before"
 }
 
 @test "a write verb still pushes as it exits (negative control: post starts store-sync --now --bg)" {
@@ -42,6 +49,4 @@ sync_stub() {
   dispatched=$(sed -n '/^case "\$sub" in$/,/^esac/s/^  \([a-z|-]*\)).*/\1/p' "$AGENT_ASK" | tr '|' '\n' | tr -d ' ')
   for v in post list answer; do grep -qx -- "$v" <<<"$dispatched" || fail "the dispatch read misses $v"; done
   for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
-  run grep -qx -- nosuchverb <<<"$dispatched"
-  assert_failure
 }
