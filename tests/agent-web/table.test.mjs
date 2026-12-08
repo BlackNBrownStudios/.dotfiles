@@ -569,7 +569,6 @@ const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
 const OFF_TABLE_ALLOW = {
   "alerts.js": { n: 1, why: `${P(8)}: the places one opened Firing rule fires, detail of that row` },
   "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
-  "costs.js": { n: 6, why: P(7) },
   "departments.js": { n: 3, why: P(4) },
   "flow-intake.js": { n: 1, why: `${P(8)} done: the hourly table is a fixed per-hour breakdown of counts, not a list of records` },
   "fleet.js": { n: 5, why: `${P(8)} C done: a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps wait for hub-core Step's Row (#4952)` },
@@ -579,7 +578,6 @@ const OFF_TABLE_ALLOW = {
   "projects.js": { n: 7, why: P(4) },
   "reports.js": { n: 1, why: P(2) },
   "settings.js": { n: 2, why: `${P(8)} done: an opened setting's schedule and history are detail inside one record, as an opened queue item's History is` },
-  "sprints.js": { n: 5, why: P(7) },
   "watch.js": { n: 2, why: `${P(8)}: one session's PRs and blockers, detail of its card on Sessions` },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;

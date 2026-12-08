@@ -7,8 +7,9 @@
 //! `fleet-bench reds` takes about 6s (more under load) and a fix moves in minutes, so its answer is kept for
 //! `REDS_SECS` or until a queue write (a fix item filed or moved). The watches and the pages
 //! ledger are files, read on every request, so the push that a watch changed state is answered
-//! with that state; so is `agent-notify pending`, the pages ntfy has not taken, which History lists
-//! beside its Resend button (`action_table`'s `flush`).
+//! with that state. `agent-notify pending`, the pages ntfy has not taken, which History lists
+//! beside its Resend button (`action_table`'s `flush`), is kept until agent-notify writes its
+//! ledger (the `actions` event) or the Resend runs (`pending_written`).
 
 use hub_core::actions::Action;
 use hub_core::alerts::Pending;
@@ -35,6 +36,10 @@ const REDS_SECS: u64 = 120;
 const REDS_EVERY: Duration = Duration::from_secs(60);
 /// A fix item filed, started or finished outdates the fixes and every owner.
 const KINDS: [&str; 1] = ["queue"];
+/// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
+/// A flush that writes no ledger line shows inside this.
+const PENDING_SECS: u64 = 60; // mechanism: a backstop; the actions event outdates it
+const PENDING_KINDS: [&str; 1] = ["actions"];
 
 /// Each table's view-key prefix, the same keys the page keeps in its URL (`Keys::of`). Five tables
 /// share the tab: Firing came first and keeps the plain keys, so links to it stay valid; Watches'
@@ -47,7 +52,8 @@ const PENDING: &str = "p";
 
 /// The read with each view applied: `watches`, `history` and `pending` are the rows their views
 /// keep, `fix_rows` the page of fixes, open then settled, Fixes' view keeps (`fixes` keeps only
-/// its summary line), and `firing` stays whole beside the firing `rows`.
+/// its summary line), and `rows` the firing alerts Firing's view keeps; the whole firing list is
+/// not sent (`Alerts::firing` skips the wire), so the body carries each alert once.
 #[derive(Serialize)]
 struct Shown<'a> {
     #[serde(flatten)]
@@ -61,11 +67,22 @@ struct Shown<'a> {
     pending_table: Summary,
 }
 
-pub struct Cache(EventCache<Result<Reds, String>, REDS_SECS>);
+/// `fleet-bench reds`'s rows as printed, split per request (`reds::split`, in-process), so the
+/// kept read writes and reads back the same and survives a restart (`warm::keep_across_restarts`).
+/// Beside it, `agent-notify pending`. Both are named `alerts`: the page re-reads the tab on that
+/// name's `ready`, so a pending refresh that lands behind a stale answer is drawn too.
+pub struct Cache {
+    reds: EventCache<Result<Vec<reds::Red>, String>, REDS_SECS>,
+    pending: EventCache<Result<Vec<Pending>, String>, PENDING_SECS>,
+}
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        Cache(EventCache::new(events, &KINDS, "alerts").at_most_every(REDS_EVERY))
+        let pending = EventCache::new(events.resubscribe(), &PENDING_KINDS, "alerts");
+        Cache {
+            reds: EventCache::new(events, &KINDS, "alerts").at_most_every(REDS_EVERY),
+            pending,
+        }
     }
 
     /// The read, or why it panicked. A failed fixes read is shown and not kept.
@@ -78,29 +95,41 @@ impl Cache {
 
     /// `fleet-bench reds`, kept: this tab's fixes and the Schedules tab's open reds.
     pub(crate) async fn reds(&self) -> Result<Reds, String> {
-        self.0
-            .get_if((), || reds::read(&System), Result::is_ok)
-            .await
-            .and_then(|r| (*r).clone())
+        let rows = self.reds.get_if((), || reds::rows(&System), Result::is_ok);
+        rows.await.and_then(|r| (*r).clone()).map(reds::split)
+    }
+
+    /// As `EventCache::keep_across_restarts`.
+    pub fn keep_across_restarts(&self) {
+        self.reds.keep_across_restarts();
     }
 
     /// The tab as `q` views it.
     pub async fn get(&self, infra: &infra::Cache, q: HashMap<String, String>) -> String {
         // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
-        let read = match self.read(infra).await {
-            Ok(mut a) => {
-                off(move || {
-                    alerts::with_pending(&mut a, &System);
-                    a
-                })
-                .await
-            }
-            Err(e) => Err(e),
-        };
+        let (read, pending) =
+            tokio::join!(self.read(infra), self.pending(|| alerts::pending(&System)));
         match read {
-            Ok(a) => render(a, &q),
+            Ok(mut a) => {
+                alerts::with_pending(&mut a, pending);
+                render(a, &q)
+            }
             Err(e) => failed(&["rows"], e),
         }
+    }
+
+    /// The kept `agent-notify pending` (`read`); a failed read is shown and not kept.
+    async fn pending(
+        &self,
+        read: impl FnOnce() -> Result<Vec<Pending>, String> + Send + 'static,
+    ) -> Result<Vec<Pending>, String> {
+        let kept = self.pending.get_if((), read, Result::is_ok).await;
+        kept.and_then(|p| (*p).clone())
+    }
+
+    /// The Resend ran `agent-notify flush`: the next read lists the spool afresh.
+    pub fn pending_written(&self) {
+        self.pending.clear();
     }
 
     /// What fires now, one alert a place, for a machine page's alerts.
@@ -160,6 +189,29 @@ mod tests {
             .collect()
     }
 
+    #[tokio::test]
+    async fn a_second_read_does_not_run_agent_notify_pending_again_and_a_resend_does() {
+        let (_tx, rx) = broadcast::channel(16);
+        let c = Cache::new(rx);
+        let (ran, mut runs) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let read = || {
+            let ran = ran.clone();
+            move || {
+                ran.send(()).unwrap();
+                Ok(vec![])
+            }
+        };
+        c.pending(read()).await.unwrap();
+        c.pending(read()).await.unwrap();
+        runs.recv().await.unwrap();
+        assert!(runs.try_recv().is_err(), "the second read is the kept one");
+        // A Resend outdates it: the next read answers the kept list and lists the spool behind it.
+        c.pending_written();
+        c.pending(read()).await.unwrap();
+        let behind = tokio::time::timeout(std::time::Duration::from_secs(10), runs.recv());
+        assert!(behind.await.is_ok(), "a resend reads the spool again");
+    }
+
     #[test]
     fn the_body_is_the_tab_with_the_firing_rows_its_view_keeps() {
         let row = |what: &str, state: &str| Alert {
@@ -176,10 +228,9 @@ mod tests {
             serde_json::from_str(&render(a, &query(&[("s", "error")]))).unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
         assert_eq!(v["rows"][0]["what"]["text"], "echo");
-        assert_eq!(
-            v["firing"].as_array().unwrap().len(),
-            2,
-            "the whole read too"
+        assert!(
+            v.get("firing").is_none(),
+            "the list goes once, as rows: {v}"
         );
         assert_eq!(v["table"]["total"], 2);
         assert!(v["counts"].is_object() && v["watches"].is_array());

@@ -74,8 +74,10 @@ impl crate::table::Row for SprintRow {
     const COLUMNS: &'static [&'static str] = &[
         "project", "version", "started", "cut", "left", "done", "finish", "build",
     ];
-    const STATES: &'static [&'static str] = &["all", "late"];
-    const FACETS: &'static [&'static str] = &[];
+    /// Open and queued split the windows a project's Sprint tab used to draw as two tables.
+    const STATES: &'static [&'static str] = &["all", "open", "queued", "late"];
+    const FACETS: &'static [&'static str] = &["project", "build"];
+    const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["left", "done", "finish"];
 
@@ -93,8 +95,20 @@ impl crate::table::Row for SprintRow {
             _ => Val::None,
         }
     }
+    /// A version sorts by its release number, so v0.10 comes after v0.9.
+    fn rank(&self, col: &str) -> crate::table::Val {
+        match col {
+            "version" => crate::table::Val::Text(super::release_order(&self.version)),
+            _ => self.val(col),
+        }
+    }
     fn in_state(&self, s: &str) -> bool {
-        s == "late" && self.times.late
+        match s {
+            "open" => !self.queued,
+            "queued" => self.queued,
+            "late" => self.times.late,
+            _ => false,
+        }
     }
     /// The window opens on its own page, from either surface.
     fn link(&self, col: &str) -> Option<crate::links::Link> {

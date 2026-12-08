@@ -1,7 +1,10 @@
 "use strict";
 // The one read layer: every tab on it reads through query(), never api() itself (TanStack Query's
 // model in plain JS). One entry per key, the path less its query string, holding the path it was
-// last read at, so a search typed into a table never adds keys. A read of the same path already in
+// last read at, so a search typed into a table never adds keys. A `#name` after the path names a
+// second entry for the same route, which the read never sends: a one-off read beside a tab's view
+// (a report's body beside Daily's note, one board row beside the Board) never takes its entry, its
+// kept copy or its read in flight. A read of the same path already in
 // flight is shared; a newer path supersedes it. An entry fresh within its stale time answers from
 // memory; a stale one keeps answering what it holds while it is read again, and a failed re-read
 // keeps it too, with the error beside it for the tab to draw (errPanel), never only the console.
@@ -12,7 +15,7 @@ const QUERY_STALE_MS = 30e3;
 const QUERY = new Map(), QUERY_TABS = new Set();
 // Orders stale marks against read starts: a mark after a read started reads it again once it lands.
 let queryClock = 0;
-const queryKey = (path) => String(path).split("?")[0];
+const queryKey = (path) => { const p = String(path), h = p.indexOf("#"); return p.split(/[?#]/)[0] + (h < 0 ? "" : p.slice(h)); };
 
 // An answer kept in this browser, so a page opened again draws it at once while the read runs
 // (stale-while-revalidate, as the server's caches do). One key per entry, holding the path it was
@@ -62,7 +65,7 @@ function queryFetch(e, path) {
   e.fetchPath = path; e.fetchFrom = from;
   e.fetching = (async () => {
     try {
-      const v = await api(path);
+      const v = await api(path.split("#")[0]);
       // A newer read or a querySet owns the entry now: this answer is its caller's alone.
       if (seq !== e.seq) return v;
       Object.assign(e, { path, data: v, at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
@@ -92,16 +95,17 @@ function query(path, opts = {}) {
 }
 
 // queryPeek(path): what the key holds now, synchronously, from memory or else this browser's kept
-// copy, or null: { data, at, err, errPath, fetching, path, kept, from, rev }. `path` is the one the
+// copy, or null: { data, at, err, errPath, fetching, path, kept, from, rev, stale }. `path` is the one the
 // data was read at (a search typed since may ask for another: the last answer shows until the new
 // one lands), `errPath` the one the error came from;
 // `fetching` is the clock its read in flight started at (`from` is the shown answer's), else 0;
-// `kept` is true while the data is still the browser's copy from an earlier visit.
+// `kept` is true while the data is still the browser's copy from an earlier visit; `stale` that the
+// key was marked stale after its read started (one more read is due).
 function queryPeek(path) {
   const key = queryKey(path);
   const e = QUERY.get(key) || (keptRead(key) ? queryEntry(path) : null);
   if (!e || (e.data === undefined && !e.err && !e.fetching)) return null;
-  return { key, data: e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev };
+  return { key, data: e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev, stale: e.stale };
 }
 
 // querySet(path, data): data is the key's answer now (a write's own answer): memory and the kept
@@ -158,14 +162,12 @@ const QUERY_READY = {
   "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
   "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
-  "/api/queue": ["queue", "queue-stats"],
   "/api/flow": ["queue"],
-  "/api/queue/candidates": ["queue-candidates"],
-  "/api/outbox/review": ["inbox"],
   "/api/log/intake/hours": ["intake"],
   "/api/settings": ["settings"],
   "/api/projects": ["projects"],
   "/api/board": ["queue"],
+  "/api/tasks": ["queue", "inbox", "queue-candidates", "board"],
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],
@@ -201,8 +203,8 @@ const QUERY_READY = {
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],
   "/api/deliverables": ["epics"],
-  "/api/sprints": ["queue", "queue-stats", "projects", "board"],
-  "/api/sprints/page": ["queue", "queue-stats"],
+  "/api/sprints": ["sprints-feed", "sprints-past", "queue", "queue-stats", "projects", "board"],
+  "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
   "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "home"],
@@ -210,7 +212,9 @@ const QUERY_READY = {
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],
 };
-const queryReady = (name) => queryStale((k) => (QUERY_READY[k] || []).includes(name));
+// A stage's list (`/api/tasks/<stage>`, Flow's tables) is the task list narrowed, made from its caches.
+const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? QUERY_READY["/api/tasks"] : []);
+const queryReady = (name) => queryStale((k) => queryMadeOf(k).includes(name));
 
 // queryTab(tab, o): a tab's reads, for TABS[tab]. o.reads() lists the paths the tab shows now (a
 // falsy one is skipped); o.draw() paints from what they hold. Optional:

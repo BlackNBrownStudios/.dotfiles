@@ -18,6 +18,9 @@ use crate::table::Val;
 /// only how many are open, linking there.
 pub const LANES: [&str; 2] = ["human", "agent"];
 
+/// The chip that lists each project's open rows as a tree, epic, story, subtask.
+pub const TREE: &str = "tree";
+
 /// One project, listed even with no open rows so a board can offer `add` on it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,7 +93,10 @@ pub struct Row {
     pub profile: String,
     /// None on a focus row.
     pub project: Option<String>,
+    /// The sheet it sits on (`human`, `agent`, `focus`), which a write names.
     pub lane: String,
+    /// Its `#owner/<human|agent>` tag, None with none: who does it is [`Row::who`].
+    pub owner: Option<String>,
     pub version: Option<String>,
     /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
     pub r#type: Option<String>,
@@ -144,6 +150,12 @@ pub struct Row {
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
+    /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
+    /// project's tree (`tree_order`); set by [`Feed::titles`].
+    #[serde(skip_deserializing)]
+    pub depth: usize,
+    #[serde(skip)]
+    pub tree: String,
     /// The `#size/` weight, 1 unsized.
     pub weight: u32,
     /// The day a closed row closed.
@@ -186,6 +198,29 @@ pub struct Row {
     pub verdict: Option<String>,
     #[serde(skip_deserializing)]
     pub blocked: Vec<String>,
+    /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
+    /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
+    /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
+    /// done item's close status, how a backlog row would start, and a line's kept answer.
+    #[serde(skip_deserializing)]
+    pub order: Option<u64>,
+    #[serde(skip_deserializing)]
+    pub r#in: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub run: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub hold: Option<String>,
+    #[serde(skip_deserializing)]
+    pub ci: Option<String>,
+    #[serde(skip_deserializing)]
+    pub stuck: Option<String>,
+    #[serde(skip_deserializing)]
+    pub status: Option<String>,
+    #[serde(skip_deserializing)]
+    pub start: Option<String>,
+    #[serde(skip_deserializing)]
+    pub answer: Option<String>,
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -305,8 +340,20 @@ impl Row {
         words.join("  ")
     }
 
+    /// Its place on the sheet: the section, then the feed's rank within it.
+    pub fn sheet_key(&self) -> (usize, u64) {
+        (section_order(self.section.as_deref()), self.rank)
+    }
+
+    /// Who does the row: its `#owner/` tag, else the sheet it sits on (notes-cli README, "The
+    /// task row", owner). The `mine` and `agents` chips and the OWNER column read this.
+    pub fn who(&self) -> &str {
+        self.owner.as_deref().unwrap_or(&self.lane)
+    }
+
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
-    /// started, never an epic nor held, or an agent row on the agent board (the AGENTS chip's rule).
+    /// started, never an epic nor held, or an agent row on the agent board. By the sheet, as
+    /// notes counts it, not by [`Row::who`].
     /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.lane.as_str() {
@@ -369,16 +416,18 @@ impl Row {
 /// are query keys, not drawn; `tag:` takes any of a row's tags.
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
-        "section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane",
-        "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage",
-        "source", "worker", "account",
+        "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
+        "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci",
+        "stuck", "status", "start", "why", "blocked", "closed", "answer",
     ];
-    // Three boards first: the human's open tasks (the view Board opens on), the agent board, and
-    // the epics; then every lane's tasks, open and closed, and the slices of them.
+    // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
+    // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
     const STATES: &'static [&'static str] = &[
         "mine",
         "agents",
         "epics",
+        TREE,
         "all",
         "in progress",
         "held",
@@ -388,8 +437,10 @@ impl crate::table::Row for Row {
         "done",
     ];
     const FACETS: &'static [&'static str] = &[
-        "section", "type", "area", "epic", "project", "lane", "priority", "state",
+        "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
+        "source",
     ];
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[(TREE, "tree")];
     // A row link (`links::Kind::Row`, `id:=<id>`) opens the row on the default chip, open epic or not.
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
@@ -402,6 +453,7 @@ impl crate::table::Row for Row {
             "section" => some(self.section.as_deref()),
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
+            "owner" => text(self.who()),
             "lane" => text(&self.lane),
             "state" if self.held() => text("held"),
             "state" => text(&self.state),
@@ -426,29 +478,50 @@ impl crate::table::Row for Row {
             "source" => some(self.source.as_deref()),
             "worker" => some(self.worker.as_deref()),
             "account" => some(self.account.as_deref()),
+            "order" => self.order.map_or(Val::None, |n| Val::Num(n as f64)),
+            "in" => self.r#in.map_or(Val::None, |m| Val::Num(m as f64)),
+            "run" => self.run.map_or(Val::None, |m| Val::Num(m as f64)),
+            "hold" => some(self.hold.as_deref()),
+            "pr" => some(self.pr.as_deref()),
+            "ci" => some(self.ci.as_deref()),
+            "stuck" => some(self.stuck.as_deref()),
+            "status" => some(self.status.as_deref()),
+            "start" => some(self.start.as_deref()),
+            "why" => some(self.why.as_deref()),
+            "blocked" if self.blocked.is_empty() => Val::None,
+            "blocked" => Val::Text(self.blocked.join(", ")),
+            "closed" => some(self.closed.as_deref()),
+            "answer" => some(self.answer.as_deref()),
             _ => Val::None,
         }
     }
 
-    /// `mine`, the view Board opens on: the human sheet's open tasks. Every chip but `epics` lists
-    /// tasks: an epic is a deliverable, listed on its own chip with what hangs under it. A held row
-    /// is not work that can start, so it lists on `held`. An `id:=` term still finds any row, epic,
-    /// held or agent's, on this chip (`PIN`).
+    /// `mine`, the view Board opens on: the open tasks the human owns. Every chip but `epics` and
+    /// `tree` lists tasks: an epic is a deliverable, listed on its own chip with what hangs under
+    /// it. A held row is not work that can start, so it lists on `held`. An `id:=` term still finds
+    /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
-        self.lane == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
+        // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
+        // an epic, a deliverable with its own chip, stays off it.
+        if !self.stage.is_empty() {
+            return !self.is_epic();
+        }
+        self.who() == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            // The agent board: what dispatch pulls from, open or started.
+            // The open tasks an agent owns, open or started.
             "agents" => {
-                self.lane == LANES[1]
+                self.who() == LANES[1]
                     && self.state != "done"
                     && !self.is_epic()
                     && !self.held()
                     && !self.parked
             }
             "epics" => self.is_epic(),
+            // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
+            TREE => self.state != "done",
             "all" => !self.is_epic() && !self.held(),
             "in progress" => self.doing() && !self.is_epic(),
             // Open rows dispatch holds until their `#at/` date: off the default chip, here.
@@ -498,7 +571,8 @@ impl crate::table::Row for Row {
         match col {
             // The sheet's order: the section, then the feed's rank within it.
             "section" => {
-                Val::Num(section_order(self.section.as_deref()) as f64 * 1e15 + self.rank as f64)
+                let (section, rank) = self.sheet_key();
+                Val::Num(section as f64 * 1e15 + rank as f64)
             }
             "when" => self
                 .forecast
@@ -524,6 +598,7 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
     }
@@ -599,7 +674,7 @@ pub struct ProfileTotal {
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
 /// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
 /// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
@@ -685,7 +760,7 @@ impl Feed {
             .iter()
             .filter(|r| r.state != "done" && in_scope(r, scope))
             .collect();
-        rows.sort_by_key(|r| (section_order(r.section.as_deref()), r.rank));
+        rows.sort_by_key(|r| r.sheet_key());
         rows
     }
 
@@ -743,67 +818,6 @@ impl Feed {
         let mut rows = self.open_rows(scope);
         rows.extend(done);
         rows
-    }
-
-    /// Give every row its [`row_title`] (plan files under `home`), each row
-    /// under an epic that epic's title, and each epic its [`Children`], counted over the open
-    /// and the closed rows by their `of/<id>` tags (the closed count from `closed_of`, which no
-    /// window cuts).
-    pub fn titles(&mut self, home: &str) {
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            let (title, summary) = row_title(home, &r.text);
-            (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
-        }
-        let by: std::collections::HashMap<(String, String), String> = self
-            .rows
-            .iter()
-            .chain(&self.done)
-            .filter_map(|r| {
-                Some((
-                    (r.project.clone()?.to_lowercase(), r.id.clone()?),
-                    r.title.full().to_string(),
-                ))
-            })
-            .collect();
-        // The rows link (`Kind::Children`) is the `of/<id>` tag filter, so the count reads the
-        // same tag: a row with a second `#of/` tag counts under each epic, and another project's
-        // row counts too. A sub-epic lists on the epics chip, not among the epic's rows, so it is
-        // not counted.
-        let mut kids: std::collections::HashMap<String, Children> =
-            std::collections::HashMap::new();
-        for (r, closed) in self
-            .rows
-            .iter()
-            .map(|r| (r, false))
-            .chain(self.done.iter().map(|r| (r, true)))
-            .filter(|(r, _)| !r.is_epic())
-        {
-            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
-                let c = kids.entry(e.to_lowercase()).or_default();
-                if closed {
-                    c.done += 1;
-                } else {
-                    c.open += 1;
-                }
-            }
-        }
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            r.epic = match (r.project.as_deref(), r.parent.as_deref()) {
-                (Some(p), Some(e)) => by.get(&(p.to_lowercase(), e.to_string())).cloned(),
-                _ => None,
-            };
-            r.children = match (r.is_epic(), r.id.as_deref()) {
-                (true, Some(id)) => {
-                    let id = id.to_lowercase();
-                    let mut c = kids.get(&id).copied().unwrap_or_default();
-                    if let Some(closed) = &self.closed_of {
-                        c.done = closed.get(&id).copied().unwrap_or_default();
-                    }
-                    Some(c)
-                }
-                _ => None,
-            };
-        }
     }
 
     /// Put each active queue item's state on the rows its `row:` (`<project>:<id>`) names.
@@ -1347,9 +1361,10 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 
 pub mod count;
 mod join;
-pub use join::{all, Sources, LABELS};
+pub use join::{all, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES};
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]
 mod tests;
+mod tree;
 pub mod waiting;

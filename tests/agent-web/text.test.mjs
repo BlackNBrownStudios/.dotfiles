@@ -230,11 +230,13 @@ test("negative control: a raw fetch, an api read, a poll, a pushed and a coalesc
 // The write ratchet: every POST, PUT and DELETE in static/ goes through mutate (ui.js), the one
 // write layer, which holds the pending state, the patch and its rollback, the said failure and the
 // invalidates. A write is a quoted verb or a `method` key on a line with no mutate( call, outside
-// mutate's own body; fetch and reach, the low-level helpers, are ui.js's alone; and the writers
-// mutate replaced do not come back.
+// mutate's own body; fetch and reach, the low-level helpers, are ui.js's alone; the writers
+// mutate replaced do not come back; and a write's patch and invalidates name query keys, never a
+// tab's own re-read or patch (a fn, which mutate no longer takes).
 const WRITE = [/["'`](?:POST|PUT|DELETE|PATCH)["'`]/, /[{,]\s*method\s*[:,}]/];
 const LOW = /(?<![.\w])(?:fetch|reach)\s*\(/;
 const GONE = /(?<![.\w])(?:post|actRun|putBase|bWrite|qAct|releaseHold|alActRun)\s*\(/;
+const OWN_READ = /\b(?:patch|invalidates)\s*:\s*(?:\([^)]*\)\s*=>|\[[^\]]*=>)/;
 const MUTATE_BODY = /^async function mutate\(o\) \{[\s\S]*?^\}$/m;
 export const writers = (all) => {
   const bad = [];
@@ -245,6 +247,7 @@ export const writers = (all) => {
       if (WRITE.some((re) => re.test(line)) && !/\bmutate\(/.test(line)) bad.push(`${at}: a write outside mutate`);
       if (LOW.test(line) && name !== "ui.js") bad.push(`${at}: fetch or reach outside ui.js`);
       if (GONE.test(line)) bad.push(`${at}: a writer mutate replaced`);
+      if (OWN_READ.test(line)) bad.push(`${at}: a fn in patch or invalidates: name the query keys`);
     });
   }
   return bad;
@@ -274,4 +277,11 @@ test("negative control: a raw write, a method key, a fetch, a gone writer and a 
   ]);
   // A mutate call naming its method is the layer itself, and stays clean.
   assert.deepEqual(writers({ "x.js": 'mutate({ route: "/api/focus", method: "PUT", params: {} });\n' }), []);
+});
+
+test("negative control: a fn in a write's patch or invalidates is refused; keyed ones pass", () => {
+  const plant = (line) => writers({ "alerts.js": `${line}\n` });
+  assert.equal(plant(`mutate({ route: "/x", invalidates: [() => alst.refresh()] });`).length, 1);
+  assert.equal(plant(`mutate({ route: "/x", patch: () => alDrop(key) });`).length, 1);
+  assert.deepEqual(plant(`mutate({ route: "/x", patch: { "/api/alerts": (d) => d }, invalidates: ["/api/alerts"], say: (m) => m });`), []);
 });
