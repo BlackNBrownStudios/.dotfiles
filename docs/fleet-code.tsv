@@ -1435,6 +1435,8 @@ fleet-bench	pipeline_json	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	pipeline_check	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	cmd_pipeline	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_json	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	chain_fix_counts	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	chain_cached	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_snapshot	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_check	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	cmd_chain	.local/src/fleet-bench/lib/chain.sh
