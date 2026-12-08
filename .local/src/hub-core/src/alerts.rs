@@ -323,7 +323,8 @@ pub struct Alerts {
     /// `cc:domain_status`, in Home's strip order.
     pub health: Vec<Chip>,
     /// Tripped and error watches first, then `cc:red_now`, the machinery and Alertmanager;
-    /// see `order`.
+    /// see `order`. Not on the wire: agent-web sends it once, as the rows its view keeps.
+    #[serde(skip_serializing)]
     pub firing: Vec<Alert>,
     /// The fix items of the last `DAYS`, open worst first and settled newest first.
     pub fixes: Reds,
@@ -402,12 +403,19 @@ pub fn parse_pending(out: &str) -> Vec<Pending> {
         .collect()
 }
 
-/// Add what `agent-notify pending` lists, the one reader of its spool, so the page can offer
-/// `agent-notify flush` beside it; a failed read is one more error line.
-pub fn with_pending(a: &mut Alerts, r: &dyn crate::session_actions::Runner) {
-    match r.run(&crate::session_actions::argv(&["agent-notify", "pending"])) {
-        Ok(out) => a.pending = parse_pending(&out),
-        Err(e) => a.errors.push(format!("agent-notify pending: {e}")),
+/// What `agent-notify pending` lists, the one reader of its spool, so the page can offer
+/// `agent-notify flush` beside it.
+pub fn pending(r: &dyn crate::session_actions::Runner) -> Result<Vec<Pending>, String> {
+    r.run(&crate::session_actions::argv(&["agent-notify", "pending"]))
+        .map(|out| parse_pending(&out))
+        .map_err(|e| format!("agent-notify pending: {e}"))
+}
+
+/// Add a `pending` read; a failed one is one more error line.
+pub fn with_pending(a: &mut Alerts, read: Result<Vec<Pending>, String>) {
+    match read {
+        Ok(p) => a.pending = p,
+        Err(e) => a.errors.push(e),
     }
 }
 

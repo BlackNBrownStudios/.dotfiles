@@ -17,7 +17,11 @@ use hub_core::session_actions::System;
 use hub_core::tasks::Feed;
 use std::sync::Arc;
 
-use crate::cache::{off, ReadCache};
+use std::future::Future;
+use std::ops::Deref;
+use std::time::Duration;
+
+use crate::cache::{self, off, within, ReadCache};
 use crate::Shared;
 
 /// release-state's read takes seconds and Home re-reads on every queue event, so the card keeps
@@ -25,7 +29,7 @@ use crate::Shared;
 static RELEASES: ReadCache<Releases, 30> = ReadCache::new("releases-card");
 
 /// A read as the grid takes it, through any pointer the cache keeps it behind.
-fn got<T: ?Sized, P: std::ops::Deref<Target = T>>(r: &Result<P, String>) -> cards::Got<'_, T> {
+fn got<T: ?Sized, P: Deref<Target = T>>(r: &Result<P, String>) -> cards::Got<'_, T> {
     Some(r.as_ref().map(|p| &**p).map_err(String::as_str))
 }
 
@@ -61,7 +65,7 @@ fn page(
     board: Result<&hub_core::tasks::Feed, &str>,
     projects: cards::Got<'_, projects::Projects>,
 ) -> Vec<Card> {
-    let mut all = home_cards(home);
+    let mut all = home_cards(Some(home));
     all.extend(cards::grid(&cards::Reads {
         board: Some(board),
         projects,
@@ -72,12 +76,22 @@ fn page(
 }
 
 /// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
-/// headline cards from the same `read` Home's grid and the widget take, Main red included (it is
-/// an ops card there, not Needs you's rows).
+/// headline cards from the same grid Home and the widget take, Main red included (it is an ops
+/// card there, not Needs you's rows). Each card's source is waited on at most `COLD_WAIT`, so a
+/// cold one (the server just started) holds no other card: it says reading, and its `ready` has
+/// the page read again once it lands.
 pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
-    let all = read(&s).await.into_iter().map(Card::drawn).collect();
+    let all = every(&s, Some(COLD_WAIT))
+        .await
+        .into_iter()
+        .map(Card::drawn)
+        .collect();
     Json(cards::overview(all))
 }
+
+/// How long the Overview waits on one card's source. A kept read answers from memory in
+/// milliseconds; only a cold one runs past this.
+const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page answers in about this
 
 /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget takes all of
 /// it whole; the Overview and the site roots take it drawn (`Card::drawn`), each site's own
@@ -85,15 +99,21 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
     let started = hub_core::jobs::now();
-    let (grid, home) = grid(s).await;
-    let mut all = home_cards(home);
-    all.extend(grid);
+    let all = every(s, None).await;
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     // Reads overlap (push, warm-up, widget, Overview): one that started earlier and landed later
     // does not replace a newer one.
     if last.as_ref().is_none_or(|(_, at)| *at <= started) {
         *last = Some((all.clone(), started));
     }
+    all
+}
+
+/// Every card, each source waited on at most `wait` (`source`).
+async fn every(s: &Shared, wait: Option<Duration>) -> Vec<Card> {
+    let (grid, home) = grid(s, wait).await;
+    let mut all = home_cards(home);
+    all.extend(grid);
     all
 }
 
@@ -113,7 +133,7 @@ pub(crate) fn last() -> (Vec<Card>, i64) {
 
 /// Every card `read` draws, each saying it is reading.
 fn reading(now: i64) -> Vec<Card> {
-    let mut all = vec![Card::reading(NEEDS.0, NEEDS.1), Card::reading(RED.0, RED.1)];
+    let mut all = home_cards(None);
     all.extend(cards::grid(&cards::Reads {
         now,
         ..Default::default()
@@ -125,68 +145,134 @@ fn reading(now: i64) -> Vec<Card> {
 const NEEDS: (&str, &str) = ("needs", "Needs you");
 const RED: (&str, &str) = ("red", "Main red");
 
-/// Needs you and Main red, from Home's read; a Home that could not be read is NO DATA on both.
-fn home_cards(home: Result<hub_core::home::Home, String>) -> Vec<Card> {
+/// Needs you and Main red, from Home's read: reading before it lands, NO DATA on both when it
+/// could not be read.
+fn home_cards(home: Option<Result<hub_core::home::Home, String>>) -> Vec<Card> {
     match home {
-        Ok(h) => vec![cards::needs(&h), cards::main_red(&h)],
-        Err(e) => vec![
+        None => vec![Card::reading(NEEDS.0, NEEDS.1), Card::reading(RED.0, RED.1)],
+        Some(Ok(h)) => vec![cards::needs(&h), cards::main_red(&h)],
+        Some(Err(e)) => vec![
             Card::failed(NEEDS.0, NEEDS.1, "", e.clone()),
             Card::failed(RED.0, RED.1, "", e),
         ],
     }
 }
 
-/// The grid, a card per tab after the two Home cards, and the Home build it read: the Sessions
-/// card's Need you is the sessions Home's Needs you stands for (`Home::waiting_sessions`), so the
-/// two cards come from one build and read one number (ar-8059).
-async fn grid(s: &Shared) -> (Vec<Card>, Result<hub_core::home::Home, String>) {
-    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed) = tokio::join!(
-        s.infra.infra(),
-        s.queue.queue(),
-        crate::queue::verdict(),
-        s.session_table.read(s),
-        s.alerts.read(&s.infra),
-        crate::costs::read(),
-        s.schedules.read(&s.alerts),
-        crate::projects::kept(),
-        crate::board::kept(),
+/// One card's source: awaited whole with no `wait` (the widget, the push and the warm-up read
+/// every card), else None past `wait`, and the read goes on to fill its cache and announce `name`
+/// once it lands. A read that panicked is its error.
+async fn source<T: Send + 'static>(
+    wait: Option<Duration>,
+    name: &'static str,
+    read: impl Future<Output = T> + Send + 'static,
+) -> Option<Result<T, String>> {
+    match wait {
+        None => Some(Ok(read.await)),
+        Some(w) => within(w, read, move |_| cache::ready(name)).await,
+    }
+}
+
+/// A source whose read is itself a Result, as one.
+fn flat<T>(r: Option<Result<Result<T, String>, String>>) -> Option<Result<T, String>> {
+    r.map(|r| r.and_then(|v| v))
+}
+
+/// A source as the grid takes it: None before it lands.
+fn held<T>(r: &Option<Result<T, String>>) -> cards::Got<'_, T> {
+    r.as_ref().map(|r| r.as_ref().map_err(String::as_str))
+}
+
+/// A kept source, behind its pointer, as the grid takes it.
+fn kept<T: ?Sized, P: Deref<Target = T>>(r: &Option<Result<P, String>>) -> cards::Got<'_, T> {
+    r.as_ref().and_then(got)
+}
+
+/// The grid, a card per tab after the two Home cards, and the Home build it read (None while one
+/// of its sources is cold): the Sessions card's Need you is the sessions Home's Needs you stands
+/// for (`Home::waiting_sessions`), so the two cards come from one build and read one number
+/// (ar-8059).
+async fn grid(
+    s: &Shared,
+    wait: Option<Duration>,
+) -> (Vec<Card>, Option<Result<hub_core::home::Home, String>>) {
+    let at = |s: &Shared| s.clone();
+    let (s1, s2, s3, s4, s5, s6) = (at(s), at(s), at(s), at(s), at(s), at(s));
+    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed, parts) = tokio::join!(
+        source(wait, "infra", async move { s1.infra.infra().await }),
+        source(wait, "queue", async move { s2.queue.queue().await }),
+        source(wait, "queue-verdict", crate::queue::verdict()),
+        source(wait, "session-table", async move { s3.session_table.read(&s3).await }),
+        source(wait, "alerts", async move { s4.alerts.read(&s4.infra).await }),
+        source(wait, "costs", crate::costs::read()),
+        source(wait, "schedules", async move { s5.schedules.read(&s5.alerts).await }),
+        source(wait, "projects", crate::projects::kept()),
+        source(wait, "board", crate::board::kept()),
+        source(wait, "home", async move { s6.home.get((), crate::HomeParts::read).await }),
     );
-    let board = board(&feed);
+    let (sessions, alerts, costs, schedules) =
+        (flat(sessions), flat(alerts), flat(costs), flat(schedules));
+    let (projects, feed, parts) = (flat(projects), flat(feed), flat(parts));
     // The Queue card's Flow rows and room parts.
-    queue.verdict = Some(verdict);
-    let items = queue.items.clone();
-    // The day-log read keeps its last parse until the record changes (`phone::merged_today`). The
-    // Home build waits on nothing above, so it runs here beside the slow release read.
+    if let (Some(Ok(q)), Some(Ok(v))) = (queue.as_mut(), verdict) {
+        q.verdict = Some(v);
+    }
+    let q = queue.as_ref().and_then(|q| q.as_ref().ok());
+    let items = q.map(|q| q.items.clone());
+    // Home over the same reads: reading while one is cold, failed with the first that failed.
+    let inputs = match (&parts, &feed, q, &infra) {
+        (Some(p), Some(f), Some(q), Some(Ok(i))) => Some(
+            p.clone()
+                .and_then(|p| f.clone().map(|f| (p, f, q.clone(), i.clone()))),
+        ),
+        _ => None,
+    };
+    let build = async move {
+        match inputs? {
+            Ok((p, f, q, i)) => Some(off(move || crate::build_home(&p, &q, &f, &i)).await),
+            Err(e) => Some(Err(e)),
+        }
+    };
+    // release-state waits on the queue's items. The day-log read keeps its last parse until the
+    // record changes (`phone::merged_today`).
+    let releases = async move {
+        let items = items?;
+        let read = RELEASES.get((), off(move || releases::read(&System, &items)));
+        flat(source(wait, "releases-card", read).await)
+    };
     let (releases, pipeline, merged, built) = tokio::join!(
-        RELEASES.get((), off(move || releases::read(&System, &items))),
+        releases,
         off(hub_core::pipeline::read),
         off(hub_core::phone::merged_today),
-        crate::home_read(s),
+        build,
     );
-    let waits = built.as_ref().map(|h| h.waiting_sessions());
+    let waits = built
+        .as_ref()
+        .map(|b| b.as_ref().map(|h| h.waiting_sessions()));
     let merged = merged.ok().flatten();
     // A worker that died is a failed read, said on the Queue card, never no bottleneck.
     let pipeline = pipeline.and_then(|r| r);
     let grid = cards::grid(&cards::Reads {
-        sessions: Some(
-            sessions
-                .as_ref()
-                .map(|r| r.rows.as_slice())
-                .map_err(String::as_str),
-        ),
-        waits: Some(waits.as_ref().map_err(|e| e.as_str())),
-        silent: sessions.as_ref().map_or(&[], |r| r.silent.as_slice()),
-        board: Some(board),
-        queue: Some(Ok(&queue)),
+        sessions: sessions
+            .as_ref()
+            .map(|r| r.as_ref().map(|r| r.rows.as_slice()).map_err(String::as_str)),
+        waits: waits
+            .as_ref()
+            .map(|w| w.as_ref().map_err(|e| e.as_str())),
+        silent: sessions
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map_or(&[], |r| r.silent.as_slice()),
+        board: feed.as_ref().map(board),
+        queue: held(&queue),
         merged: merged.as_deref(),
         now: hub_core::jobs::now(),
         pipeline: Some(&pipeline),
-        alerts: Some(alerts.as_ref().map_err(String::as_str)),
-        infra: Some(Ok(&infra)),
-        costs: got(&costs),
-        releases: got(&releases),
-        schedules: got(&schedules),
-        projects: got(&projects),
+        alerts: held(&alerts),
+        infra: held(&infra),
+        costs: kept(&costs),
+        releases: kept(&releases),
+        schedules: kept(&schedules),
+        projects: kept(&projects),
     });
     (grid, built)
 }
@@ -197,7 +283,7 @@ mod tests {
 
     #[test]
     fn home_draws_work_cards_and_the_widget_every_card() {
-        let mut all = home_cards(Ok(hub_core::home::Home::default()));
+        let mut all = home_cards(Some(Ok(hub_core::home::Home::default())));
         all.extend(cards::grid(&Default::default()));
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
@@ -230,9 +316,39 @@ mod tests {
         assert!(all.iter().all(|c| c.unit == "reading"));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_overview_answers_while_one_source_is_cold() {
+        let wait = Some(Duration::from_secs(1));
+        let at = tokio::time::Instant::now();
+        let never = std::future::pending::<Result<Arc<hub_core::costs::Costs>, String>>();
+        let schedules = async { Ok(Arc::new(hub_core::schedules::Schedules::default())) };
+        let (costs, schedules) = tokio::join!(
+            source(wait, "costs", never),
+            source(wait, "schedules", schedules)
+        );
+        assert_eq!(at.elapsed(), Duration::from_secs(1), "answered at the bound");
+        let (costs, schedules) = (flat(costs), flat(schedules));
+        assert!(costs.is_none() && schedules.is_some());
+        let all = cards::grid(&cards::Reads {
+            costs: kept(&costs),
+            schedules: kept(&schedules),
+            ..Default::default()
+        });
+        let unit = |tab: &str| all.iter().find(|c| c.tab == tab).unwrap().unit.clone();
+        assert_eq!(unit("costs"), "reading", "the cold card says so");
+        assert_ne!(unit("schedules"), "reading", "the kept one draws");
+        // Negative control: the widget's read (no wait) waits for a slow source whole.
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            7
+        };
+        assert_eq!(source(None, "costs", slow).await, Some(Ok(7)));
+        assert!(home_cards(None).iter().all(|c| c.unit == "reading"));
+    }
+
     #[test]
     fn a_home_that_could_not_be_read_is_no_data_on_both_cards() {
-        let c = home_cards(Err("fleet-sessions: timed out".into()));
+        let c = home_cards(Some(Err("fleet-sessions: timed out".into())));
         assert!(c
             .iter()
             .all(|c| c.level == hub_core::home::Level::Nodata && c.error.is_some()));
