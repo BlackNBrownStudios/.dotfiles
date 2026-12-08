@@ -81,12 +81,41 @@ const stable = (n) => ({ ...table(n), columns: ["stream", "project", "newest", "
 const home = (o = {}) => {
   const needs = ranked(o.needs || []);
   const streams = streamsOf(o.proposals || []);
-  return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table) };
+  const decisions = ranked(o.decisions || []);
+  return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions };
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
 const shipIt = { id: "a1", project: "p", kind: "question", question: "Ship it?", title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: "", created: now() - 120 };
 const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: "said twice", evidence: "", verb: "queue",
   does: "agent-queue add --project dotfiles -- x", created: "2026-11-05T10:00:00Z", expires: "2026-12-05T10:00:00Z", error: null, ...o });
+
+test("the Decide fold lists the day's decisions beside Parked, shut, and opens an answer card in place", () => {
+  const decisions = [
+    { kind: "ask", need: "ask", project: "p", text: "Pick a gate budget?", id: "d1", since: now() - 3900, score: { holds: "session" } },
+    { kind: "ask", need: "ask", project: "q", text: "Rename the lane?", id: "d2", since: now() - 600 },
+  ];
+  ctx.list = cards();
+  vm.runInContext("hst.cards = list; hst.cardsErr = null; askst.open = {}; pkd.data = { rows: [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }], table: { total: 1, shown: 1, state: 'all', states: [], facets: [], columns: [], sort: 'back', dir: 'asc', page: 1, pages: 1, from: 1 } }", ctx);
+  const html = draw(home({ decisions }));
+  const fold = /<details[^>]*data-k="decide"[^>]*>[\s\S]*?<\/details>/.exec(html);
+  assert.ok(fold, html);
+  assert.match(fold[0], /Decide <span class="muted">2<\/span>/);
+  assert.doesNotMatch(fold[0], /open/, "shut until opened");
+  assert.match(fold[0], /data-need="ask:d1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td>.*Pick a gate budget\?/);
+  assert.match(fold[0], /data-need="ask:d2"><td class="n">2<\/td>/);
+  assert.doesNotMatch(fold[0], /data-tsort/, "the fold's headers do not sort Needs you's table");
+  assert.match(fold[0], /<th class="n"[^>]*data-label="rank">rank<\/th>/, "and carry no sort caret");
+  assert.doesNotMatch(html.slice(0, html.indexOf('data-k="decide"')), /data-need="ask:d1"/, "a decision is not a Needs you row");
+  assert.ok(html.indexOf('data-k="decide"') > -1 && html.indexOf('data-k="decide"') < html.indexOf("Parked <span"), "Decide sits beside Parked, ahead of it");
+  // An opened decision draws its answer card under its row, in the fold.
+  assert.match(draw(home({ decisions }), [], ["ask:d1"]), /class="jr sel" data-need="ask:d1">[\s\S]*?<tr class="wdet">/);
+  // Negative control: no decision, no fold.
+  assert.doesNotMatch(draw(home()), /data-k="decide"/);
+  // An answer cached before the server sent `decisions` draws no fold either.
+  const old = home(); delete old.decisions;
+  assert.doesNotMatch(draw(old), /data-k="decide"/);
+  vm.runInContext("pkd.data = null", ctx);
+});
 
 test("Needs you is the shared table: the columns, the server's chips, the rank as the order", () => {
   const html = draw(home({
@@ -764,7 +793,15 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     assert.deepEqual(picked, [['#home tr[data-need="ask\\:a2"]', "center"]], "and scrolls its row into view, once");
     assert.equal(vm.runInContext("hst.scroll", ctx), null);
     assert.doesNotMatch(vm.runInContext("needsHead(hst.data.table)", ctx), /no longer waits/);
-    vm.runInContext(`st.arg = "ask/gone1"; takeAskArg()`, ctx);
+    // A link to a decision opens it inside the Decide fold, which opens with it.
+    const withDecision = home({ needs: [a("a1")], decisions: [a("d9")] });
+    ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : withDecision) });
+    vm.runInContext(`askst.open = {}; hst.open = new Set(); st.arg = "ask/d9"; takeAskArg()`, ctx);
+    await vm.runInContext("refreshHome()", ctx);
+    assert.equal(vm.runInContext("JSON.stringify([[...hst.open], askst.open.decide, hst.gone])", ctx), '[["ask:d9"],true,null]');
+    assert.equal(vm.runInContext("hst.unfold", ctx), false, "the fold is marked open once, after the paint");
+    ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
+    vm.runInContext(`askst.open = {}; st.arg = "ask/gone1"; takeAskArg()`, ctx);
     await vm.runInContext("refreshHome()", ctx);
     assert.match(vm.runInContext("needsHead(hst.data.table)", ctx), /Ask gone1 no longer waits on you: it was answered or withdrawn\./);
     vm.runInContext(`takeAskArg()`, ctx);
