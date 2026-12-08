@@ -188,12 +188,16 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   # p.bats only quotes the guard, as ci_gate.bats and this file do.
   printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/n.bats"
   printf 'load '"'"'common'"'"'\n' >"$w/tests/integ/h/via.bats"
+  # rel.bats loads the same helper double-quoted, by a path under its directory.
+  printf 'load "h/common"\n' >"$w/tests/integ/rel.bats"
   printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/h/common.bash"
   printf 'printf %%s '"'"'[ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN x"'"'"'\n' >"$w/tests/integ/p.bats"
   export JOBS_OUT='^fail-before'
   run jobs_step pull_request 'fix: a' tests/integ/n.bats .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
   run jobs_step pull_request 'fix: a' tests/integ/h/via.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  run jobs_step pull_request 'fix: a' tests/integ/rel.bats .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
   # The flag is for any changed file that reads it, among others too.
   run jobs_step pull_request 'fix: a' "$(printf 'tests/integ/p.bats\ntests/integ/n.bats')" .local/src/hub-core

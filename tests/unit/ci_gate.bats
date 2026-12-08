@@ -701,16 +701,17 @@ PY
   assert_output 'timeout-minutes is 15, not 10'
 }
 
-# bin_keys <wf> <action>: the notes binary key and the cargo cache key of the notes job, then of the
-# notes-bin action the fail-before job uses (ar-7956), one a line
+# bin_keys <wf> <action>: the notes binary's path and key, then the cargo cache's key and restore-keys,
+# of the notes job, then of the notes-bin action the fail-before job uses (ar-7956), one a line
 bin_keys() {
   python3 -I - "$1" "$2" <<'PY'
 import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["notes"]["steps"]
 act = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
 for ss in (steps, act):
-    print(next(s["with"]["key"] for s in ss if s.get("id") == "bin"))
-    print(next(s["with"]["key"] for s in ss if s.get("uses") == "./.github/actions/cargo-cache"))
+    b = next(s["with"] for s in ss if s.get("id") == "bin")
+    c = next(s["with"] for s in ss if s.get("uses") == "./.github/actions/cargo-cache")
+    print(b["path"], b["key"], c["key"], c["restore-keys"], sep="\n")
 PY
 }
 
@@ -718,13 +719,17 @@ PY
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/notes-bin/action.yml"
   run bin_keys "$WF" "$ACT"
   assert_success
-  [ "${#lines[@]}" -eq 4 ] || fail "want four keys: $output"
-  [ "${lines[0]}" = "${lines[2]}" ] || fail "the notes binary keys differ: ${lines[0]} / ${lines[2]}"
-  [ "${lines[1]}" = "${lines[3]}" ] || fail "the cargo cache keys differ: ${lines[1]} / ${lines[3]}"
-  # Negative control: a key that drifted in the action is caught.
+  [ "${#lines[@]}" -eq 8 ] || fail "want four values a side: $output"
+  local i
+  for i in 0 1 2 3; do
+    [ "${lines[i]}" = "${lines[i+4]}" ] || fail "value $i differs between the notes job and the action: ${lines[i]} / ${lines[i+4]}"
+  done
+  # Negative control: a key that drifted in the action is caught, and only that one.
   sed 's/notes-bin-\${{ runner.os }}/notes-bin-x-${{ runner.os }}/' "$ACT" >"$BATS_TEST_TMPDIR/act.yml"
   run bin_keys "$WF" "$BATS_TEST_TMPDIR/act.yml"
-  [ "${lines[0]}" != "${lines[2]}" ]
+  assert_success
+  [ "${lines[5]}" = "${lines[1]/notes-bin-/notes-bin-x-}" ] || fail "want the drifted key, got ${lines[5]}"
+  [ "${lines[0]}" = "${lines[4]}" ]
   # The build runs only on a miss and in the rust stage; the job builds only for a flagged pull request,
   # and passes the binary to the run as a path inside the container.
   run python3 -I -c 'import sys, yaml
