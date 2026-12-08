@@ -113,26 +113,38 @@ room_record() {
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
 }
 
-# room_fits <active items json> <room> -> room, capped at the runnable items (RUNNABLE_JQ) some place takes now: a
-# worker (place_host, the workstation last) or this machine's free units (UNITS_FREE) for an item it runs (here_runs).
-# A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or
-# on a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
-# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). It stops at
-# room and asks once per project, weight, harness and cluster login, so a kick round pays a few lookups.
+# room_fits <active items json> <room> -> room, capped at the starts the runnable items (RUNNABLE_JQ) make now: each
+# item takes its run units (weight_units) from the first place that takes it and has them left, a worker host_takers
+# names whose host_why is clear (its HOST_FREE), else this machine's UNITS_FREE for an item it runs (here_runs).
+# A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or on
+# a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
+# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). One jq read
+# of the queue; the places are asked once per project, weight and the fields host_agent reads (a non-claude item,
+# whose thread may resume here, once per item); it stops at room or when no place has a unit left. A queue jq
+# cannot read leaves room as it was.
 room_fits() {
-  local it p w c key need n=0; local -A fit=()
+  local rows slug w key it need place n=0 left; local -A places=() budget=()
   [ "$2" -gt 0 ] || { echo 0; return 0; }
-  while IFS= read -r it; do
-    read -r p w < <(jq -r '[.project, (.weight // "light")] | join(" ")' <<<"$it")
-    need=$(weight_units "$w"); c=0; ! cluster_login_item "$it" || c=1
-    key="$p $need $c $(host_agent "$it")"
-    if [ -z "${fit[$key]+set}" ]; then
-      fit[$key]=0
-      { place_host "$it" >/dev/null || place_host "$it" last >/dev/null || { [ "$need" -le "$UNITS_FREE" ] && here_runs "$it"; }; } && fit[$key]=1
+  rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | (" " + (.tags // "") + " ") as $t
+    | [.slug, (.weight // "light"), .project, (.agent // "claude"), ((.stacked_on // "") != ""),
+       ([" red ", " cloud-ok ", " trainee-batch ", " needs:cluster "] | map(. as $x | $t | contains($x))),
+       ((.from // "") | startswith("research:"))] | "\(.[0]) \(.[1]) \(.[2:] | tostring)"' <<<"$1" 2>/dev/null) || { echo "$2"; return 0; }
+  budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
+  for place in "${!HOST_FREE[@]}"; do budget[$place]=${HOST_FREE[$place]:-0}; left=$(( left + ${budget[$place]} )); done
+  while read -r slug w key; do
+    [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
+    [[ "$key" == *'"claude"'* ]] || key+=" $slug"
+    need=$(weight_units "$w"); key+=" $need"
+    if [ -z "${places[$key]+set}" ]; then
+      it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
+      places[$key]=$(for place in $(host_takers "$it"); do
+          [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     fi
-    n=$(( n + ${fit[$key]} ))
-    [ "$n" -lt "$2" ] || break
-  done < <(jq -c "$RUNNABLE_JQ"'select(.state == "queued" and runnable)' <<<"$1" 2>/dev/null)
+    for place in ${places[$key]}; do
+      [ "${budget[$place]:-0}" -ge "$need" ] || continue
+      budget[$place]=$(( ${budget[$place]} - need )); left=$(( left - need )); n=$(( n + 1 )); break
+    done
+  done <<<"$rows"
   echo "$n"
 }
 
@@ -191,7 +203,8 @@ pass_room() {
   # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
   gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
   [ "$room" -le "$gap" ] || room=$gap
-  [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
+  [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
+    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
   [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS

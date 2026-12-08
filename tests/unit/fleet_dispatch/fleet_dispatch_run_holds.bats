@@ -693,10 +693,23 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ -s "$f" ] || fail "no room record: $output"
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
-  # NEGATIVE CONTROL: the same item with no cloud-ok tag goes to the worker, so its free unit is room
+  # NEGATIVE CONTROL: the same item with no cloud-ok tag goes to the worker, so one of its free units is room
   agent-queue add --project game --slug goes-out --priority high "goes out" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(head -n 2 "$f" | tail -n 1 | jq -c '[.runnable, .room >= 1]')" '[2,true]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[2,1]'
+}
+
+@test "room record: each start uses up its place's units; two items that stay here take the one unit free here, not the worker's (ar-4935)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  six_of_six_units
+  # one of this machine's 7 run units is free, and the worker has 2: free units alone read room 3
+  export DISPATCH_TARGET_AWAY=10 FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:7"
+  WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
+  agent-queue add --project game --slug stays-a --priority high --tags cloud-ok "stays a" >/dev/null
+  agent-queue add --project game --slug stays-b --priority high --tags cloud-ok "stays b" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -s "$f" ] || fail "no room record: $output"
+  assert_equal "$(head -n 1 "$f" | jq -c '[.runnable, .room]')" '[2,1]'
 }
 
 @test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {
