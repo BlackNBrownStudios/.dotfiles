@@ -535,7 +535,9 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.watch.clear();
         s.inbox.clear();
         projects::GATHERED.clear();
+        projects::written();
         board::KEPT.clear();
+        sprints::clear();
     }
     res
 }

@@ -107,7 +107,7 @@ impl Shown {
     /// A record's name. A board row in the `<plan> P4: <words>` shape is its words; the
     /// slash command, `type(area):` and ids a title does not need go ([`text::title`]).
     pub fn title(raw: &str) -> Shown {
-        let raw = plans::legacy(raw).map_or(raw, |(.., words)| words);
+        let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
         Shown::fit(Role::Title, &t.title, &one_line(&whole))
