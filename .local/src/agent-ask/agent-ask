@@ -19,7 +19,11 @@
 #                       one only from under the outbound ledger dir, where `mkt draft` puts them
 #     --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
 #                       the ask while it passes, and assume-due answers it with --recommend once
-#                       it does (see "THE CHECK")
+#                       it does (see "THE CHECK"). A check that reads `settings get KEY` of a
+#                       who: human key needs --set naming KEY
+#     --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
+#                       answer applies the picked one's (`settings set k v --ask <id>`, by
+#                       agent-web from its page); the judge, an agent and a relay leave it to them
 #     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
 #     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
 #     physical one, or a credential we do not hold) becomes a hold plus a `run(` human-sheet row
@@ -125,8 +129,8 @@
 #                                       times running (project, kind, shape, answer, count, ids; TSV);
 #                                       --propose files each as one agent-propose, which on accept
 #                                       queues the standing-orders.conf row. assume-due runs it hourly
-#   agent-ask batch [--take]            the daily Decisions batch: park what the last batch listed and nobody
-#                                       answered, list today's, or with --take answer it with its recommendations
+#   agent-ask batch [--take]            the daily Decisions batch: park, once per ask, what the last batch listed
+#                                       and nobody answered, list today's, or with --take answer it with its recommendations
 #                                       (cmd_batch; README, "The daily Decisions batch")
 #   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
 #                                       (model, time, cost, prompt sha, raw) and Langfuse link
@@ -238,6 +242,8 @@ ASK_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); a lib's BASH_SOURCE is the lib
 
 : "${AGENT_ASK_QUEUE_CMD:=agent-queue}"
+# settings: what applies an ask's `set:` on the human's answer (answer_setting)
+: "${AGENT_ASK_SETTINGS_CMD:=$ASK_BIN/settings}"
 # jq: a dollar amount to the cent ("$0.08"), for the card's telemetry line and trace's call line.
 JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 | tostring | if length < 2 then "0" + . else . end)";'
 : "${AGENT_ASK_QUESTION_MAX:=150}"
@@ -454,10 +460,16 @@ JQ_SHAPE='def shape: ascii_downcase | gsub("\"[^\"]*\"|`[^`]*`"; "Q") | gsub("[0
 
 # A write here reaches the other machines at once: store-sync pushes the queue and asks (it does
 # nothing when they are clean, or when these asks are not the store's). AGENT_STORE_HOOK: as in
-# agent-queue, a write under the hook's own sync starts none.
-[[ "$ASKS_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
-  trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
+# agent-queue, a write under the hook's own sync starts none. A read verb (ASK_READ_VERBS) writes
+# nothing, so it starts none either: the hub reads `list` twice per board read, and each read's sync
+# committed and merged the store it watches, whose merge started the next read (razer, 2026-12-07:
+# about 1800 lists and 187 store-sync commits an hour). A verb not in the list syncs, as in
+# agent-queue's AQ_READ_VERBS. A read sees the store as of the last sync (a write's hook or
+# store-sync.timer), the same trade agent-queue made in ar-7705.
+ASK_READ_VERBS="list count show card decision answer-names capability-keys live-sessions titles trace resumable precedents -h --help help"
 sub="${1:-list}"; shift 2>/dev/null || true
+[[ " $ASK_READ_VERBS " == *" $sub "* ]] || [[ "$ASKS_ROOT/" != "$(store_root)/"* ]] ||
+  [ -n "${AGENT_STORE_HOOK:-}" ] || trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
 case "$sub" in
   post)   cmd_post "$@" ;;
   list)   cmd_list "$@" ;;

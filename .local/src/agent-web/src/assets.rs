@@ -1275,6 +1275,19 @@ mod tests {
     }
 
     #[test]
+    fn settings_js_loads_before_the_flow_panels_that_read_its_prefixes() {
+        // flow-intake.js and flow-dispatch.js read GATES_PRE and CONTROLS_PRE, declared in
+        // settings.js, at load: either one listed first throws and drops its whole panel.
+        let at = |s: &str| {
+            INDEX
+                .find(&format!("/static/{s}?"))
+                .unwrap_or_else(|| panic!("{s} not loaded"))
+        };
+        assert!(at("settings.js") < at("flow-intake.js"));
+        assert!(at("settings.js") < at("flow-dispatch.js"));
+    }
+
+    #[test]
     fn css_names_the_fonts_at_the_current_version() {
         // web-kit's tokens.css names the fonts relative to itself, so they resolve under /static/.
         let b = built();

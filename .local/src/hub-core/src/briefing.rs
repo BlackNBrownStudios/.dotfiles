@@ -348,7 +348,8 @@ fn decision_line(n: &Need, now: i64) -> String {
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
 /// levelled below critical, a plan approval), in Home's rank order, one line each with its pick,
 /// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
-/// parks the asks the last batch listed and nobody answered, so each shows once, never twice.
+/// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
+/// ask is listed here each day until it is answered or closed.
 pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
     let rows: Vec<&Need> = rows.iter().filter(|n| n.is_decision()).collect();
     if rows.is_empty() {
@@ -366,7 +367,7 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: Take all picks (Briefing, agent-web) answers each ask with its pick; the rest park."
+        "Reply once: Take all picks (Briefing, agent-web); the rest park once, then return daily."
             .into(),
     );
     lines

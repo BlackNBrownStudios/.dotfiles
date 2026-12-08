@@ -150,6 +150,9 @@ cmd_answer_cli() {
       local f id="${1:-}"; shift 2>/dev/null || true
       relay_proof "$id" "$quote" "$(oneline "$*")" || { echo "agent-ask: cannot record this as the human's answer (why: above)" >&2; return 1; }
       f="$(find_ask "$id")"
+      # An option that sets a who: human key is the human's own pick: a relay would close it with nothing applied.
+      local opt; opt="$(named_option "$(field "$f" options)" "$(oneline "$*")")"
+      if [ -n "$opt" ] && session_sets "$f" "$opt" >&2; then return 1; fi
       cmd_answer --by human "$id" "$@" || return $?
       fm_set "$f" relayed_by "$(caller_session)" answer_note "relayed in session $(caller_session): $RELAY_NOTE$(cut -c1-300 <<<"$quote")"
       return 0
@@ -157,7 +160,39 @@ cmd_answer_cli() {
       echo "agent-ask: an agent session answers as agent, not $by; the human answers from a board or in the session, and an attended session relays their words with --by human --quote '<their words>'" >&2; return 2
     fi
   fi
+  if [ "$by" = human ]; then answer_setting "$@" || return; fi
   cmd_answer --by "$by" "$@"
+}
+
+# answer_setting <id> <answer...>: the human's own answer (agent-web, a board, their terminal) to an ask
+# that carries `set:` applies the setting of the option it names, before the answer is recorded, so a
+# refused set leaves the ask pending and says why. Run by agent-web's audited route (AGENT_AUDITED is
+# this process's parent, settings' actor test), settings runs as agent-web, with this shell's pid
+# passed on as its parent's; else as hand. The row's by names the ask. An answer that names no option,
+# or an option that sets nothing, sets nothing. Only a pending ask applies one: a second click or a
+# stale page on an ask already answered or closed is refused, so no setting moves on a settled question.
+answer_setting() {
+  local id="${1:-}" f opt kv st; shift
+  f="$(find_ask "$id")"; [ -n "$f" ] && [ -n "$(field "$f" set)" ] || return 0
+  opt="$(named_option "$(field "$f" options)" "$(oneline "$*")")"
+  [ -n "$opt" ] && kv="$(ask_set_of "$f" "$opt")" && [ -n "$kv" ] || return 0
+  st="$(field "$f" status)"
+  [ "$st" = pending ] || { echo "agent-ask: $id is $st already, so its option $opt does not set ${kv%%=*} now; run 'settings set ${kv%%=*} ${kv#*=}' to change it" >&2; return 1; }
+  local run=("$AGENT_ASK_SETTINGS_CMD" set "${kv%%=*}" "${kv#*=}" --ask "$(field "$f" id)")
+  if [ "${AGENT_AUDITED:-}" = "$PPID" ]; then AGENT_AUDITED=$BASHPID "${run[@]}" >&2
+  else "${run[@]}" >&2; fi && return 0
+  echo "agent-ask: $id is still pending: its option $opt sets ${kv%%=*} to ${kv#*=}, and settings refused that (above)" >&2
+  return 1
+}
+
+# session_sets <file> <option>: exit 0, and tell the session (stdout, which ask-settle.sh hands it),
+# when the option the human picked in chat, or a session relays, sets a who: human key: the session cannot apply it (the
+# settings-who-human rule), so the ask stays pending for their pick on agent-web or their own
+# `settings set`, and is not closed as answered with nothing applied.
+session_sets() {
+  local kv; kv="$(ask_set_of "$1" "$2")"
+  [ -n "$kv" ] || return 1
+  echo "agent-ask: ask $(field "$1" id) stays pending: its option $2 sets ${kv%%=*} to ${kv#*=}, which only the human applies. Tell them to pick $2 on agent-web, or run 'settings set ${kv%%=*} ${kv#*=}' in their terminal."
 }
 
 cmd_answer() {
@@ -224,6 +259,7 @@ agent_refused() {
   elif [ "$(field "$f" judge)" = human ] && [ "$(field "$f" judge_rule)" != grounded ]; then
     why="$(field "$f" judge_reason)"; echo "the judge sent it to the human${why:+: ${why%.}}"
   elif why="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then echo "it ${why%$'\n'}"
+  elif why="$(ask_sets_words "$f")"; then echo "it ${why%$'\n'}"
   else return 1; fi
 }
 
@@ -494,8 +530,10 @@ cmd_settle_session() {
     grep -qxF "claude_session: $owner" "$f" || continue
     review_judge_answer "$f" "$text" "in session"
     [ "$(field "$f" status)" = pending ] || continue
-    opts="$(field "$f" options)"
-    if [ -n "$opts" ] && pick="$(picked_option "$opts" "$*")" && [ -n "$pick" ]; then
+    opts="$(field "$f" options)"; pick=""
+    [ -z "$opts" ] || pick="$(picked_option "$opts" "$*")" || pick=""
+    if [ -n "$pick" ]; then
+      ! session_sets "$f" "$pick" || continue
       fm_set "$f" answer_note "in session: $text"
       record_answer "$f" human "$pick"
     elif is_parked "$f"; then
@@ -506,6 +544,7 @@ cmd_settle_session() {
       # "yes" to a card that marks a recommendation takes it (agrees), unless other sessions
       # share the ask or the reply names two options; a cancel here left a drain the human
       # approved waiting 12 hours (2026-11-18, ar-3091).
+      ! session_sets "$f" "$pick" || continue
       fm_set "$f" answer_note "in session: $text (a yes: the recommendation)"
       record_answer "$f" human "$pick"
     elif [ -z "$opts" ] && ! not_an_answer "$full"; then
