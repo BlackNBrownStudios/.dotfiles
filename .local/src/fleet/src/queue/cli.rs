@@ -162,6 +162,32 @@ fn busy_named(t: &lock::Taker) -> i32 {
     EX_TEMPFAIL
 }
 
+/// `read` under the shared queue lock, taken and let go here, unless the caller holds one
+/// (`--held`) or there is no queue yet (lock_read's rule). `Err` is the exit for a lock that stayed
+/// busy, its miss written.
+fn read_shared<T>(
+    c: &Call,
+    dir: &Path,
+    read: impl FnOnce() -> T,
+) -> Result<Result<T, i32>, String> {
+    if c.flag("--held").is_some() || !dir.is_dir() {
+        return Ok(Ok(read()));
+    }
+    let t = c.taker()?;
+    let f = File::create(dir.join(".lock"))
+        .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
+    Ok(
+        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
+            lock::Took::Held(held) => {
+                let v = read();
+                drop(held);
+                Ok(v)
+            }
+            lock::Took::Busy => Err(busy_named(&t)),
+        },
+    )
+}
+
 /// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
@@ -169,16 +195,10 @@ fn op_find(c: &Call) -> Result<i32, String> {
     let dir: PathBuf = c.need("--dir")?.into();
     let slug = c.word(0, "a slug")?;
     let mut copies = store::active_copies(&dir, slug);
-    if copies.len() > 1 && c.flag("--held").is_none() {
-        let t = c.taker()?;
-        let f = File::create(dir.join(".lock"))
-            .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
-        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
-            lock::Took::Held(held) => {
-                copies = store::active_copies(&dir, slug);
-                drop(held);
-            }
-            lock::Took::Busy => return Ok(busy_named(&t)),
+    if copies.len() > 1 {
+        match read_shared(c, &dir, || store::active_copies(&dir, slug))? {
+            Ok(again) => copies = again,
+            Err(busy) => return Ok(busy),
         }
     }
     if copies.len() > 1 {
@@ -411,9 +431,13 @@ fn op_admission_rows(_: &Call) -> Result<i32, String> {
 
 /// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
 /// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
-/// The caller holds the queue lock (live_owner takes the shared one).
+/// It reads under the shared lock unless `--held`.
 fn op_owners(c: &Call) -> Result<i32, String> {
-    let items = owners::active_items(Path::new(c.need("--dir")?));
+    let dir = Path::new(c.need("--dir")?);
+    let items = match read_shared(c, dir, || owners::active_items(dir))? {
+        Ok(items) => items,
+        Err(busy) => return Ok(busy),
+    };
     let q = owners::Ask {
         kind: c.need("--kind")?,
         value: c.need("--value")?,
@@ -435,7 +459,11 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
     if c.words.is_empty() {
         return Err("overlaps needs a row id".into());
     }
-    let items = owners::active_items(Path::new(c.need("--dir")?));
+    let dir = Path::new(c.need("--dir")?);
+    let items = match read_shared(c, dir, || owners::active_items(dir))? {
+        Ok(items) => items,
+        Err(busy) => return Ok(busy),
+    };
     let me: Vec<&str> = c
         .flag("--self")
         .unwrap_or("")
@@ -469,8 +497,8 @@ fn own_flags(op: &str) -> &'static [&'static str] {
             "--board-gate",
         ],
         "pull-ok" => &["--signals"],
-        "owners" => &["--kind", "--value", "--self", "--own-plan"],
-        "overlaps" => &["--self", "--own-plan"],
+        "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
+        "overlaps" => &["--self", "--own-plan", "--held"],
         "plan-phase" => &["--line"],
         "row-last-done" => &["--row"],
         _ => &[],

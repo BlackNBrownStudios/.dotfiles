@@ -99,17 +99,16 @@ impl Item {
     /// names the file.
     pub fn names_plan(&self, plan: &str) -> bool {
         let b = base(plan);
-        base(&self.plan) == b
-            || (!self.replay() && self.task.contains(&format!("/{}", b.unwrap_or(""))))
+        base(&self.plan) == b || (!self.replay() && self.task.contains(&format!("/{b}")))
     }
 
     /// live_owner's `holds_phase`: the item holds phase `n` of `file`: `phases:` of its `plan:`,
     /// else its task's first line, "P4 of <plan>" or "Plan: <plan> phase 4".
     fn holds_phase(&self, file: &str, n: &str) -> bool {
-        let b = base(file).unwrap_or("").to_ascii_lowercase();
         if !self.plan.is_empty() {
             return words(&self.phases).iter().any(|w| w == n) && self.names_plan(file);
         }
+        let b = base(file).to_ascii_lowercase();
         let first = self
             .task
             .split('\n')
@@ -120,9 +119,20 @@ impl Item {
     }
 }
 
-/// The last `/` part of a path, as jq's `split("/") | last`: `None` for the empty string.
-fn base(p: &str) -> Option<&str> {
-    (!p.is_empty()).then(|| p.rsplit('/').next().unwrap_or(p))
+/// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
+/// "" does here).
+fn base(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or(p)
+}
+
+/// What may follow a plan file named in a task: `[.,;:) ]` or the end.
+fn ends_ref(t: &str) -> bool {
+    t.is_empty() || t.starts_with(['.', ',', ';', ':', ')', ' '])
+}
+
+/// `s` with `opt` cut from its front when it starts so, then `s`: a regex's `(opt)?`.
+fn maybe<'a>(s: &'a str, opt: &str) -> impl Iterator<Item = &'a str> {
+    [s.strip_prefix(opt), Some(s)].into_iter().flatten()
 }
 
 /// A field's words, as jq's `ascii_downcase | split("[ ,]+")` read them, empties dropped.
@@ -136,11 +146,9 @@ fn words(f: &str) -> Vec<String> {
 
 /// The places `rest` can start `(\S*/)?<b>`: the offsets just past the optional path, where `b`
 /// must follow. Offset 0 always; else each `/` in the run before the first whitespace.
-fn path_starts(rest: &str) -> Vec<usize> {
+fn path_starts(rest: &str) -> impl Iterator<Item = usize> + '_ {
     let run = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    std::iter::once(0)
-        .chain(rest[..run].match_indices('/').map(|(i, _)| i + 1))
-        .collect()
+    std::iter::once(0).chain(rest[..run].match_indices('/').map(|(i, _)| i + 1))
 }
 
 /// `^(phase |p)<n> of (the plan )?(\S*/)?<b>([.,;:) ]|$)` on a lowercased line.
@@ -153,16 +161,8 @@ fn phase_of_plan(line: &str, n: &str, b: &str) -> bool {
         else {
             return false;
         };
-        [rest.strip_prefix("the plan "), Some(rest)]
-            .into_iter()
-            .flatten()
-            .any(|r| {
-                path_starts(r).into_iter().any(|i| {
-                    r[i..].strip_prefix(b).is_some_and(|t| {
-                        t.is_empty() || t.starts_with(['.', ',', ';', ':', ')', ' '])
-                    })
-                })
-            })
+        maybe(rest, "the plan ")
+            .any(|r| path_starts(r).any(|i| r[i..].strip_prefix(b).is_some_and(ends_ref)))
     })
 }
 
@@ -170,24 +170,21 @@ fn phase_of_plan(line: &str, n: &str, b: &str) -> bool {
 fn plan_phase(line: &str, n: &str, b: &str) -> bool {
     line.match_indices("plan: ").any(|(at, m)| {
         let r = &line[at + m.len()..];
-        path_starts(r).into_iter().any(|i| {
+        path_starts(r).any(|i| {
             let Some(t) = r[i..]
                 .strip_prefix(b)
                 .and_then(|t| t.strip_prefix(" phase "))
             else {
                 return false;
             };
-            [t.strip_prefix('p'), Some(t)]
-                .into_iter()
-                .flatten()
-                .any(|t| {
-                    t.strip_prefix(n).is_some_and(|after| {
-                        !after
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c.is_alphanumeric() || c == '_')
-                    })
+            maybe(t, "p").any(|t| {
+                t.strip_prefix(n).is_some_and(|after| {
+                    !after
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
                 })
+            })
         })
     })
 }
@@ -219,17 +216,14 @@ pub struct Ask<'a> {
 /// `pr <owner>/<repo>#<N>` (a validate item reviews and owns none), `plan <file>[#<phase>]`.
 pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     let lv = q.value.to_ascii_lowercase();
-    let (file, phase) = match q.value.split_once('#') {
-        Some((f, rest)) => (f, Some(rest.split('#').next().unwrap_or(rest))),
-        None => (q.value, None),
-    };
+    let mut hash = q.value.split('#');
+    let (file, phase) = (hash.next().unwrap_or(""), hash.next());
     let i = lv.find(':').unwrap_or(0);
     let (area_project, area) = (&lv[..i], lv.get(i + 1..).unwrap_or(""));
     let owns = |it: &Item| -> Result<bool, String> {
         Ok(match q.kind {
             "area" => {
-                it.project.to_ascii_lowercase() == area_project
-                    && it.area.to_ascii_lowercase() == area
+                it.project.eq_ignore_ascii_case(area_project) && it.area.eq_ignore_ascii_case(area)
             }
             "cause" => it.tagged(q.value) && (q.own_plan.is_empty() || !it.names_plan(q.own_plan)),
             "row" => it.row == q.value || words(&it.takes).contains(&lv),
@@ -262,14 +256,17 @@ pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Ve
     if !own_plan.is_empty() {
         plans.push(own_plan);
     }
-    let is = |v: &str, id: &str| v == id || v.ends_with(&format!(":{id}"));
+    // Who may overlap does not hang on the id: decide it, and read each one's takes, once.
+    let others: Vec<(&Item, Vec<String>)> = items
+        .iter()
+        .filter(|it| !me.contains(&it.slug.as_str()) && !plans.iter().any(|p| it.names_plan(p)))
+        .map(|it| (it, words(&it.takes)))
+        .collect();
+    let is = |v: &str, id: &str| v == id || v.strip_suffix(id).is_some_and(|p| p.ends_with(':'));
     let mut out = Vec::new();
     for id in ids {
-        for it in items {
-            if me.contains(&it.slug.as_str()) || plans.iter().any(|p| it.names_plan(p)) {
-                continue;
-            }
-            if is(&it.row, id) || words(&it.takes).iter().any(|t| is(t, id)) {
+        for (it, takes) in &others {
+            if is(&it.row, id) || takes.iter().any(|t| is(t, id)) {
                 out.push(format!("{id}\t{}\t{}\t{}", it.slug, it.state, it.sessions));
             }
         }
@@ -280,7 +277,8 @@ pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Ve
 /// The non-space run at the start of `s` that ends in `.md`, longest first, each with what follows.
 fn md_paths(s: &str) -> impl Iterator<Item = (&str, &str)> {
     let run = s.find(char::is_whitespace).unwrap_or(s.len());
-    (1..=run)
+    // At least one character before ".md", as `[^[:space:]]+\.md` needs.
+    (4..=run)
         .rev()
         .filter(move |&e| s.is_char_boundary(e) && s[..e].ends_with(".md"))
         .map(move |e| (&s[..e], &s[e..]))
@@ -298,14 +296,11 @@ pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
     let first = ["Phase ", "P"].iter().find_map(|lead| {
         let (n, rest) = digits(line.strip_prefix(lead)?)?;
         let rest = rest.strip_prefix(" of ")?;
-        [rest.strip_prefix("the plan "), Some(rest)]
-            .into_iter()
-            .flatten()
-            .find_map(|r| {
-                md_paths(r)
-                    .find(|(_, t)| t.is_empty() || t.starts_with(['.', ',', ';', ':', ')', ' ']))
-                    .map(|(p, _)| (p.to_string(), n.to_string()))
-            })
+        maybe(rest, "the plan ").find_map(|r| {
+            md_paths(r)
+                .find(|(_, t)| ends_ref(t))
+                .map(|(p, _)| (p.to_string(), n.to_string()))
+        })
     });
     first.or_else(|| {
         line.match_indices("Plan: ").find_map(|(at, m)| {
@@ -322,18 +317,16 @@ pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
 /// <row>` or `from: board:<row>` anywhere in the file, any case (as `grep -lixF` matched it).
 pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
     let want = [format!("from: board:{row}"), format!("row: {row}")];
-    let done = dir.join("done");
-    let days = fs::read_dir(&done).ok()?.filter_map(|e| {
-        let n = e.ok()?.file_name().into_string().ok()?;
-        (!n.starts_with('.')).then(|| done.join(n))
-    });
-    let named = days.flat_map(|d| store::items_in(&d)).filter(|f| {
-        fs::read(f).is_ok_and(|b| {
-            String::from_utf8_lossy(&b)
-                .split('\n')
-                .any(|l| want.iter().any(|w| l.eq_ignore_ascii_case(w)))
-        })
-    });
+    let named = store::done_days(dir)
+        .into_iter()
+        .flat_map(|d| store::items_in(&d))
+        .filter(|f| {
+            fs::read(f).is_ok_and(|b| {
+                String::from_utf8_lossy(&b)
+                    .split('\n')
+                    .any(|l| want.iter().any(|w| l.eq_ignore_ascii_case(w)))
+            })
+        });
     store::newest_done(named.collect::<Vec<_>>())
 }
 
@@ -573,6 +566,11 @@ mod tests {
         );
         assert_eq!(tp("P6 of /p/x.mdx"), None);
         assert_eq!(tp("P of /p/x.md"), None);
+        assert_eq!(
+            tp("P6 of .md"),
+            None,
+            "a path is one character or more before .md"
+        );
         assert_eq!(tp("Plan: /p/x.md phase"), None);
         assert_eq!(tp("fix the add"), None);
     }

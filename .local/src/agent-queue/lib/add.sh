@@ -263,10 +263,10 @@ file_story() {
 #   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
-# The store op `owners` reads it (fleet src/queue/owners.rs). Exits LOCK_BUSY's rc when the queue stayed locked.
+# The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
+# Exits LOCK_BUSY's rc when the queue stayed locked.
 live_owner() {
-  [ -n "${AQ_HELD-}" ] || lock_read
-  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" || store_rc $?
+  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || store_rc $?
 }
 
 # cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an
@@ -285,8 +285,7 @@ cmd_overlaps() {
   done
   [ $# -gt 0 ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."
   [ -z "${AQ_OVERLAP_SELF:-}" ] || self+=("$AQ_OVERLAP_SELF")
-  [ -n "${AQ_HELD-}" ] || lock_read
-  aq_store overlaps --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
+  aq_store overlaps ${AQ_HELD:+--held} --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
 }
 
 # area_held <project> <area> [<slug>] -- warn when another active item of the project already holds the area.

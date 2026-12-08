@@ -82,7 +82,7 @@ pub fn newest_done(files: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> 
 }
 
 /// The day dirs under `<dir>/done`.
-fn done_days(dir: &Path) -> Vec<PathBuf> {
+pub fn done_days(dir: &Path) -> Vec<PathBuf> {
     let done = dir.join("done");
     names(&done)
         .into_iter()
