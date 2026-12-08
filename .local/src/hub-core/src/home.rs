@@ -754,8 +754,16 @@ impl Home {
             .filter_map(|s| s["target"].as_str().filter(|t| !t.is_empty()))
             .map(String::from)
             .collect();
+        let parked = state.map_or(0, |s| {
+            let list = s["parked_asks_list"].as_array();
+            list.into_iter()
+                .flatten()
+                .filter(|a| has_decision(a))
+                .count()
+        });
         Home {
             live_sessions,
+            parked,
             ..Home::default()
         }
     }
@@ -1287,12 +1295,6 @@ pub fn build(
     ));
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
-    h.parked = state["parked_asks_list"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|a| has_decision(a))
-        .count();
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }

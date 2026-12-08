@@ -41,21 +41,25 @@ fn more(out: &mut Vec<Line<'static>>, len: usize, shown: usize, what: &str, p: P
 
 /// NEEDS YOU under `view`, which says only what shows here: everything else that reads Home's
 /// needs keeps the whole list, and the rows keep their rank unless a sort is asked for.
+/// What the Needs you card says when it lists no rows: decisions and parked asks wait on the human
+/// too (`Home::waiting`), listed on their own tables.
+fn none_here(h: &Home) -> String {
+    match h.waiting().count {
+        0 => "nothing waits on you".to_string(),
+        n => format!(
+            "no rows here; {n} wait: {} decisions, {} parked",
+            h.decisions.len(),
+            h.parked
+        ),
+    }
+}
+
 fn needs(h: &Home, view: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
     if h.needs.is_empty() {
-        // Decisions and parked asks wait on the human too (`Home::waiting`), listed on their own tables.
-        let said = match h.waiting().count {
-            0 => "nothing waits on you".to_string(),
-            n => format!(
-                "no rows here; {n} wait: {} decisions, {} parked",
-                h.decisions.len(),
-                h.parked
-            ),
-        };
         out.push(Line::from(vec![
             Span::styled("NEEDS YOU  ", p.head()),
-            Span::styled(said, p.dim()),
+            Span::styled(none_here(h), p.dim()),
         ]));
         return out;
     }

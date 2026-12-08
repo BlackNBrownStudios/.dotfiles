@@ -48,10 +48,20 @@ fn an_action_row_and_the_persons_own_decision_still_file() {
     let runner = Writer::of(None, None, s("agent-ask"), None, &[], false).triage(Triage::Off);
     // An action is the human's to do: a `run(...)` row files on their sheet.
     assert_eq!(
-        add(&v, &runner, Lane::Human, "run(scratch): plug in the key #high").unwrap(),
+        add(
+            &v,
+            &runner,
+            Lane::Human,
+            "run(scratch): plug in the key #high"
+        )
+        .unwrap(),
         0
     );
-    assert!(v.read().contains("run(scratch): plug in the key"), "{}", v.read());
+    assert!(
+        v.read().contains("run(scratch): plug in the key"),
+        "{}",
+        v.read()
+    );
     // NEGATIVE CONTROLS: the person's own decide row, and the same row on the agent lane, are no
     // human-lane automated write, so this door does not turn them away.
     let person = Writer::of(None, None, None, None, &[], false);
@@ -59,13 +69,23 @@ fn an_action_row_and_the_persons_own_decision_still_file() {
         add(&v, &person, Lane::Human, "decide(scratch): which lane #low").unwrap(),
         0
     );
-    assert!(v.read().contains("decide(scratch): which lane"), "{}", v.read());
+    assert!(
+        v.read().contains("decide(scratch): which lane"),
+        "{}",
+        v.read()
+    );
     let triage_unit = Writer {
         ingest: true,
         ..Writer::of(None, None, s("inbox-triage"), None, &[], false)
     };
     assert_eq!(
-        add(&v, &triage_unit, Lane::Human, "decide(scratch): the human's own words #low").unwrap(),
+        add(
+            &v,
+            &triage_unit,
+            Lane::Human,
+            "decide(scratch): the human's own words #low"
+        )
+        .unwrap(),
         0
     );
 }
