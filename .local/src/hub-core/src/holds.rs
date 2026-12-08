@@ -6,7 +6,7 @@
 //! on the human. A hold by: human with no until is one they set until released (ar-7723), so it
 //! stands only after `HUMAN_STANDING_SECS`, the week the plan names as its reminder. The rule is `agent-hold aged`'s, whose `hold-age` watch pages the same holds
 //! (ar-4645). A hold forgotten for days kept its resource from every session and nobody saw it.
-//! A chore hold (`by: agent-ask`, set for a physical action) never stands while its sheet row is
+//! A chore hold (`by: agent-ask`, set for an action) never stands while its sheet row is
 //! open: the row is the chore's record (`chore_open`, agent-hold's `chore_row_open`, ar-4665).
 
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ pub fn dir() -> PathBuf {
     agent_core::store::env_dir("AGENT_HOLD_DIR", "holds")
 }
 
-/// The `by:` of a hold agent-ask set for a physical action, with a sheet row the human closes.
+/// The `by:` of a hold agent-ask set for an action, with a sheet row the human closes.
 pub const CHORE_SETTER: &str = "agent-ask";
 
 /// True while a row not ticked `[x]` carries `agent-hold release <resource>)` on a lab sheet (a
