@@ -198,6 +198,29 @@ pub struct Row {
     pub verdict: Option<String>,
     #[serde(skip_deserializing)]
     pub blocked: Vec<String>,
+    /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
+    /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
+    /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
+    /// done item's close status, how a backlog row would start, and a line's kept answer.
+    #[serde(skip_deserializing)]
+    pub order: Option<u64>,
+    #[serde(skip_deserializing)]
+    pub r#in: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub run: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub hold: Option<String>,
+    #[serde(skip_deserializing)]
+    pub ci: Option<String>,
+    #[serde(skip_deserializing)]
+    pub stuck: Option<String>,
+    #[serde(skip_deserializing)]
+    pub status: Option<String>,
+    #[serde(skip_deserializing)]
+    pub start: Option<String>,
+    #[serde(skip_deserializing)]
+    pub answer: Option<String>,
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -395,7 +418,8 @@ impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
-        "lane", "stage", "source", "worker", "account",
+        "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci",
+        "stuck", "status", "start", "why", "blocked", "closed", "answer",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
@@ -454,6 +478,20 @@ impl crate::table::Row for Row {
             "source" => some(self.source.as_deref()),
             "worker" => some(self.worker.as_deref()),
             "account" => some(self.account.as_deref()),
+            "order" => self.order.map_or(Val::None, |n| Val::Num(n as f64)),
+            "in" => self.r#in.map_or(Val::None, |m| Val::Num(m as f64)),
+            "run" => self.run.map_or(Val::None, |m| Val::Num(m as f64)),
+            "hold" => some(self.hold.as_deref()),
+            "pr" => some(self.pr.as_deref()),
+            "ci" => some(self.ci.as_deref()),
+            "stuck" => some(self.stuck.as_deref()),
+            "status" => some(self.status.as_deref()),
+            "start" => some(self.start.as_deref()),
+            "why" => some(self.why.as_deref()),
+            "blocked" if self.blocked.is_empty() => Val::None,
+            "blocked" => Val::Text(self.blocked.join(", ")),
+            "closed" => some(self.closed.as_deref()),
+            "answer" => some(self.answer.as_deref()),
             _ => Val::None,
         }
     }
@@ -1323,7 +1361,7 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 
 pub mod count;
 mod join;
-pub use join::{all, Sources, LABELS};
+pub use join::{all, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES};
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]
