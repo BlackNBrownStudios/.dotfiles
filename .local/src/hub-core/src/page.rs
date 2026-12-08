@@ -825,7 +825,7 @@ fn status_in(
     if let Some(j) = joined.cards.into_iter().next() {
         (card.running, card.waiting) = (j.running, j.waiting);
     }
-    card.state = crate::projects::state(&card, today);
+    card.state = crate::projects::state(&card, today).into();
     Ok(status_line(&p, &card))
 }
 
@@ -1319,7 +1319,7 @@ mod tests {
         };
         let mut c = Card {
             version: Some("v0.1.0".into()),
-            state: crate::projects::IDLE,
+            state: crate::projects::IDLE.into(),
             ..Default::default()
         };
         assert_eq!(

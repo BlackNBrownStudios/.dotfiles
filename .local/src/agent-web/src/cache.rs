@@ -29,6 +29,14 @@ pub use kept::save_on_stop;
 /// it, so reqlog cannot see it, and a source that slows down must still show.
 pub const SLOW_REFRESH: Duration = crate::reqlog::SLOW;
 
+/// How young a kept read of an [`EventCache`] stays fresh through an event, unless its module sets
+/// its own (`at_most_every`). Events land in bursts (a queue write every 17 s on the lease holder,
+/// several files per write), so a read with no floor ran once per burst for as long as a page
+/// was open. A module whose read is slower sets about four times its median refresh, so a read
+/// is busy at most a fifth of the time; this default covers the reads under a second or so.
+// mechanism: bounds how often an event reruns a read, not an operator setting
+pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
+
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
 /// tests), nothing is announced.
 static READY: OnceLock<broadcast::Sender<String>> = OnceLock::new();
@@ -103,7 +111,7 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
     /// An event outdates a kept read only once it is `floor` old: a read that costs more than the
     /// events' pace runs at most once a `floor`. A request that sees an event inside it answers the
     /// kept read and schedules one refresh for when the floor ends, announced as `ready` like any
-    /// other. A clear still waits for a fresh read.
+    /// other. A clear is read at once, floor or not (`after_floor`).
     pub const fn at_most_every(mut self, floor: Duration) -> Self {
         self.floor = floor;
         self
@@ -300,7 +308,8 @@ async fn refresh<T, K: PartialEq, E: Debug>(
 
 /// A [`ReadCache`] that an event outdates: the page refreshes on the same events, so a read
 /// goes stale when one of `kinds` arrives, and never lives past the TTL should the watcher be
-/// down.
+/// down. An event inside the floor (`EVENT_FLOOR`, or the module's `at_most_every`) is read
+/// once the floor ends; a write (`clear`) is read at once.
 pub struct EventCache<T, const TTL_SECS: u64, K = ()> {
     events: std::sync::Mutex<broadcast::Receiver<String>>,
     kinds: &'static [&'static str],
@@ -340,7 +349,7 @@ where
         Self {
             events: std::sync::Mutex::new(events),
             kinds,
-            last: ReadCache::new(name),
+            last: ReadCache::new(name).at_most_every(EVENT_FLOOR),
         }
     }
 
@@ -376,7 +385,7 @@ where
         self.last.clear();
     }
 
-    /// As [`ReadCache::at_most_every`].
+    /// As [`ReadCache::at_most_every`], in place of `EVENT_FLOOR`.
     pub fn at_most_every(mut self, floor: Duration) -> Self {
         self.last = self.last.at_most_every(floor);
         self
@@ -779,7 +788,9 @@ mod tests {
     async fn an_event_cache_goes_stale_on_its_kind_and_not_otherwise() {
         let mut rx = announced();
         let (tx, _) = broadcast::channel(8);
-        let c: EventCache<u32, 60> = EventCache::new(tx.subscribe(), &["queue"], "event-test");
+        // No floor, so this is about which kinds outdate it (the floor's tests are below).
+        let c: EventCache<u32, 60> =
+            EventCache::new(tx.subscribe(), &["queue"], "event-test").at_most_every(Duration::ZERO);
         assert_eq!(*c.get((), || 1).await.unwrap(), 1);
         tx.send(r#"{"kind":"transcript"}"#.into()).unwrap();
         tx.send(r#"{"kind":"ready","of":"queue"}"#.into()).unwrap();
@@ -868,6 +879,49 @@ mod tests {
             2,
             "refreshed behind, not held to the floor"
         );
+    }
+
+    /// Every event cache has a floor, not only the ones a module tuned: with none, the home and
+    /// queue reads ran once per queue write for as long as a page was open (1,623 and 1,457 runs a
+    /// day on razer). An event inside it waits for the floor's end; a write does not wait.
+    #[tokio::test(start_paused = true)]
+    async fn an_event_cache_has_a_floor_by_default_and_a_write_inside_it_reads_at_once() {
+        let mut rx = announced();
+        let (tx, _) = broadcast::channel(8);
+        let c: EventCache<u32, 60> = EventCache::new(tx.subscribe(), &["queue"], "default-floor");
+        let reads = counter();
+        let read = |n: u32| {
+            let reads = reads.clone();
+            move || {
+                reads.fetch_add(1, Ordering::SeqCst);
+                n
+            }
+        };
+        assert_eq!(*c.get((), read(1)).await.unwrap(), 1);
+        tx.send(r#"{"kind":"queue"}"#.into()).unwrap();
+        assert_eq!(*c.get((), read(2)).await.unwrap(), 1, "the kept read");
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "the event waits for the floor"
+        );
+        tokio::time::advance(EVENT_FLOOR).await;
+        landed(&mut rx, "default-floor").await;
+        assert_eq!(*c.get((), read(3)).await.unwrap(), 2, "read once it ended");
+
+        tx.send(r#"{"kind":"queue"}"#.into()).unwrap();
+        assert_eq!(*c.get((), read(4)).await.unwrap(), 2, "a new floor: kept");
+        settle().await;
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "waiting again");
+        c.clear();
+        landed(&mut rx, "default-floor").await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            3,
+            "a write inside it read at once"
+        );
+        assert_eq!(*c.get((), read(5)).await.unwrap(), 4);
     }
 
     #[tokio::test(start_paused = true)]

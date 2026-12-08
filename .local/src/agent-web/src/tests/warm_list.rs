@@ -37,7 +37,7 @@ const WARMED: [&str; 29] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 20] = [
+const ON_OPEN: [(&str, &str); 23] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -76,7 +76,19 @@ const ON_OPEN: [(&str, &str); 20] = [
             "sprints-across",
             "one per project, keyed by the Sprint tab opened; its open window draws without it",
         ),
-            (
+        (
+            "sprints-feed",
+            "the Sprints tab's windows, one sheet feed read, kept 15 s so a keystroke narrows it",
+        ),
+        (
+            "sprints-past",
+            "one per project, keyed by the Sprint tab opened; a scored history",
+        ),
+        (
+            "sprints-page",
+            "one per window, keyed by the page opened: nothing to warm before a version is opened",
+        ),
+        (
             "proposals",
             "Home's Proposals search; Home's first paint reads them in `home`. agent-propose list, 54 ms on razer 2026-12-07",
         ),
