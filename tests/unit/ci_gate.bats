@@ -900,8 +900,16 @@ print("\n".join(str(x) for x in sorted(hs)))' "$1"
   sweep=$(sed -nE "s/^      SWEEP: .*github\.event\.schedule == '([^']+)'.*/\1/p" "$WF")
   [ -n "$sweep" ] || fail "no SWEEP cron read from the image job"
   grep -qF -- "- cron: '$sweep'" "$WF" || fail "SWEEP names cron '$sweep', which no schedule entry lists"
-  # Negative control: a daily-only schedule leaves a gap.
-  python3 -I -c 'import sys, re; s = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(re.sub(r"\n    - cron: .17 1,7[^\n]*", "", s))' "$WF" "$BATS_TEST_TMPDIR/daily.yml"
+  # One wire from SWEEP to every reader: the image job's output, its seed steps, the ui matrix,
+  # and the matrix lists the five versions unseeded() reads.
+  grep -qxF '      sweep: ${{ env.SWEEP }}' "$WF" || fail "the image job does not output SWEEP"
+  [ "$(grep -cF "if: \${{ env.SWEEP == 'true' }}" "$WF")" = 4 ] || fail "not every sweep seed step reads SWEEP"
+  [ "$(grep -E "^ +tmux: .*needs\.image\.outputs\.sweep == 'true'" "$WF" | grep -oE '"3\.[0-9a-z]+"' | wc -l)" = 6 ] || fail "the ui matrix does not read the image job's sweep"
+  # The concurrency group keys on the firing cron, so a pending 04:17 sweep is not replaced by the next run.
+  run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
+  assert_output --partial '${{ github.event.schedule }}'
+  # Negative control: a schedule left with only the sweep's cron (daily) leaves a gap.
+  python3 -I -c 'import sys, re; s = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(re.sub(r"\n    - cron: (?!." + re.escape(sys.argv[3]) + ").*", "", s))' "$WF" "$BATS_TEST_TMPDIR/daily.yml" "$sweep"
   run cron_hours "$BATS_TEST_TMPDIR/daily.yml"
   assert_output 4
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
