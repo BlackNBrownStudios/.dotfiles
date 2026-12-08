@@ -206,6 +206,12 @@ test("a stage a session claimed reads held with no switch, and its panel names w
   assert.deepEqual([posted, prompts], [[], []]);
 });
 
+test("a state draws its strip lines under its sublines, and a state with none draws no extra line", () => {
+  const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"] } } }));
+  assert.match(html, /data-rail="review"[^]*?<span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/button>/);
+  assert.doesNotMatch(drawStrip(rail()), /24h in/);
+});
+
 test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
   const html = drawStrip(rail({ nodes: { review: { stopped: true } } }));
   assert.match(html, /class="rnode hot" data-rail="queued"/);

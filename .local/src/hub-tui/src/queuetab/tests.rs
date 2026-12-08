@@ -990,6 +990,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                 problems: vec![],
                 moves: vec![],
                 said: vec![],
+                strip: vec![],
             })
             .collect(),
         ..hub_core::flow::Rail::default()
@@ -1056,6 +1057,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         moves: vec![],
         question: None,
         said: vec![],
+        strip: vec![],
     };
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);

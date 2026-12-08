@@ -950,6 +950,7 @@ fn entry_of(step: &str) -> &str {
 /// `Bottleneck: on a PR, 60 items, 412h of work in 24h (41%): land failed, checks: gate (31).`
 fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
     let held = strip::held_work(p?);
+    let whole = held.len() == strip::IN_FLIGHT.len();
     let total: f64 = held.iter().map(|h| h.2).sum();
     let (key, s, min) =
         held.into_iter()
@@ -960,10 +961,11 @@ fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
             })?;
     let mut parts = vec![step_label(key)];
     parts.extend(s.wip.map(|n| format!("{n} items")));
+    let pct = whole.then(|| format!(" ({}%)", (min / total * 100.0).round()));
     parts.push(format!(
-        "{}h of work in 24h ({}%)",
-        (min / 60.0).round(),
-        (min / total * 100.0).round()
+        "{} of work in 24h{}",
+        work_time(min),
+        pct.unwrap_or_default()
     ));
     let tone = if past_bound(s) {
         Level::Warn
@@ -972,6 +974,15 @@ fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
     };
     let text = bottleneck(&parts.join(", "), first_reason(key, s));
     Some((1, f64::MAX / 2.0, head(text, tone, entry_of(key))))
+}
+
+/// Work time in whole hours, or whole minutes under an hour so a small pile never reads "0h".
+fn work_time(min: f64) -> String {
+    if min < 60.0 {
+        format!("{}m", min.round())
+    } else {
+        format!("{}h", (min / 60.0).round())
+    }
 }
 
 /// An entry's verdict lines: a red line after a held link and a stopped state, an amber one last.
@@ -995,9 +1006,10 @@ fn said_ranks<'a>(
     })
 }
 
-/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber (a paused
-/// link, a state or link past its bound, furthest first, then an amber verdict line); within a
-/// level, in that order and then flow order.
+/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber. Within
+/// amber the in-flight step that held the most work in 24h (`work_rank`) comes first, whether or not
+/// it is past its bound, then a paused link, a state or link past its bound (furthest first), then
+/// an amber verdict line; within a level, in that order and then flow order.
 fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>) -> Option<Head> {
     let score = |k: &str| {
         p.and_then(|p| p.step(k))

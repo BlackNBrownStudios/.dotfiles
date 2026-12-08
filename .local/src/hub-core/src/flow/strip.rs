@@ -25,9 +25,13 @@ pub(super) fn held_work(p: &Pipeline) -> Vec<(&'static str, &Step, f64)> {
         .collect()
 }
 
-/// `step`'s share of the in-flight work, in whole percent; None outside it or with none held.
+/// `step`'s share of the in-flight work, in whole percent; None outside it, with none held, or
+/// when a step did not report (a partial total would inflate the share).
 fn share(p: &Pipeline, step: &str) -> Option<f64> {
     let held = held_work(p);
+    if held.len() < IN_FLIGHT.len() {
+        return None;
+    }
     let total: f64 = held.iter().map(|h| h.2).sum();
     let mine = held.iter().find(|h| h.0 == step)?.2;
     (total > 0.0).then(|| (mine / total * 100.0).round())
@@ -35,10 +39,10 @@ fn share(p: &Pipeline, step: &str) -> Option<f64> {
 
 /// `1070h of work, 49%`: the hours, and the share when the step is in flight.
 pub(super) fn work_words(min: f64, pct: Option<f64>) -> String {
-    let h = (min / 60.0).round();
+    let h = super::work_time(min);
     match pct {
-        Some(pct) => format!("{h}h of work, {pct}%"),
-        None => format!("{h}h of work"),
+        Some(pct) => format!("{h} of work, {pct}%"),
+        None => format!("{h} of work"),
     }
 }
 
