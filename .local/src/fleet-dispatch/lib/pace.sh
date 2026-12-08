@@ -86,16 +86,17 @@ freed_units() {
   echo "$u"
 }
 
-# own_room <live units> -- UNITS_FREE, the run units this machine's own starts may take: holder_units less
+# own_room <live units> [<gap>] -- UNITS_FREE, the run units this machine's own starts may take: holder_units less
 # <live units>, at most HOLDER_FREE, what the holder cap (holder_cap) leaves once the freed sessions are
-# counted too (freed_units). HOLDER_FREE is empty where no cap names this machine. A floor passes the pace
-# target with its own UNITS_FREE, never HOLDER_FREE, which each start here takes from (start_units, pick_item).
+# counted too (freed_units), and none when <gap>, the pace target's room for any session, is 0. HOLDER_FREE is
+# empty where no cap names this machine. A floor passes the pace target with its own UNITS_FREE, never
+# HOLDER_FREE, which each start here takes from (start_units, pick_item).
 own_room() {
-  local cap; cap=$(holder_cap)
-  UNITS_FREE=$(( $(holder_units) - $1 )) HOLDER_FREE=''
-  [ -n "$cap" ] || return 0
-  HOLDER_FREE=$(( cap - $1 - $(freed_units) ))
-  [ "$UNITS_FREE" -le "$HOLDER_FREE" ] || UNITS_FREE=$HOLDER_FREE
+  local cap free; cap=$(holder_cap) free=$(( $(holder_units) - $1 ))
+  [ -z "$cap" ] || cap=$(( cap - $1 - $(freed_units) ))
+  [ -z "$cap" ] || [ "$free" -le "$cap" ] || free=$cap
+  [ "${2:-1}" -gt 0 ] || free=0
+  UNITS_FREE=$free HOLDER_FREE=$cap
 }
 
 # holder_takes <item json> <units> -- the holder cap leaves room for a start of <units> here (HOLDER_FREE), or

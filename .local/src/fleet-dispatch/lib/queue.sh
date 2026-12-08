@@ -363,6 +363,18 @@ pick_holds() {
   [ -z "$why" ] || { why+=", and no fleet worker that runs it takes it now"; cause='harness login elsewhere' kind=harness; }
 }
 
+# units_why <item json> <units> <free> -> why run units hold the item, when they do: it needs more than <free>,
+# or more than the holder cap leaves for an item a worker could run (holder_takes). Fails when they do not hold it.
+units_why() {
+  if [ "$2" -gt "$3" ]; then
+    printf '%s needs %s run units, %s free' "$([ "$2" -gt 1 ] && echo heavy || echo light)" "$2" "$3"
+    ! cluster_login_item "$1" || printf ', and %s' "$(cluster_login_why "$1" -)"
+  elif ! holder_takes "$1" "$2"; then
+    printf "this machine's holder cap has %s run units left of %s (DISPATCH_HOLDER_MAX_LIVE, sessions waiting on the human counted), and no fleet worker takes it" \
+      "$(( HOLDER_FREE > 0 ? HOLDER_FREE : 0 ))" "$(holder_cap)"
+  else return 1; fi
+}
+
 # pick_item <item json lines> -- PICKED is the first item that has a place and nothing
 # holds, except that the first urgent item or fresh ask (runs_now) waiting only on run units (PICK_RESERVED, which
 # preempt_pick may make room for) keeps the free ones: a later item that would use them waits too. Rc 1 with the reason in PICK_WHY when every one is held.
@@ -405,9 +417,7 @@ pick_item() {
     elif [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
     elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
-    elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
-      ! cluster_login_item "$it" || why+=", and $(cluster_login_why "$it" -)"
-    elif ! holder_takes "$it" "$need"; then uwait=1; why="this machine's holder cap has $(( HOLDER_FREE > 0 ? HOLDER_FREE : 0 )) run units left of $(holder_cap) (DISPATCH_HOLDER_MAX_LIVE, sessions waiting on the human counted), and no fleet worker takes it"
+    elif why=$(units_why "$it" "$need" "$free"); then uwait=1
     elif cwhy=$(cluster_login_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     fi

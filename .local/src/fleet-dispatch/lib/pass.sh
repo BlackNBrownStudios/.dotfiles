@@ -159,14 +159,14 @@ pass_room() {
   probe_hosts "$runs"
   RED_LIVE=$(live_reds | grep -c . || true) RED_WATCH=$(watch_reds) PLAN_LIVE=$(live_plans | grep -c . || true)
   CHAIN_LIVE=0; [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null && CHAIN_LIVE=$(live_chains | grep -c . || true)
-  own_room "$live"
+  # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
+  # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
+  gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || gap=0
+  own_room "$live" "$gap"
   # Room is this machine's units plus every placed worker's that takes a session now (workers_free).
   remote=$(workers_free)
   room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
   room=$(( room + remote ))
-  # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
-  # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
-  gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
   [ "$room" -le "$gap" ] || room=$gap
   room_record "${ACTIVE_SNAP:-}" "$room"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
