@@ -30,7 +30,7 @@ esac
 EOF
   chmod +x "$SANDBOX/bin/gh"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/claude-acct"
+  source "$REPO_ROOT/.local/src/claude-acct/claude-acct"
   audit_append() { echo "$*" >> "$SANDBOX/audit"; }
 }
 
