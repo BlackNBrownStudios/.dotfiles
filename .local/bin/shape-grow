@@ -95,6 +95,7 @@ rough, but it runs the same way on both sides, so the growth it reports holds.
 """
 import ast
 import fnmatch
+import functools
 import os
 import re
 import subprocess
@@ -329,9 +330,10 @@ def file_hit(was_path, path, text, cap, base, cwd):
     return ('Grow', os.path.basename(path), f'{path} file {was}->{n} lines, over {cap}') if n > was else None
 
 
+@functools.lru_cache(maxsize=None)
 def deleted(base, head, cwd):
-    """(path, path) per file the change deletes (renames followed): what it defined went somewhere, so a
-    definition now in another file was moved, not copied."""
+    """(path, path) per file the change deletes (renames followed), read once per run: what it defined
+    went somewhere, so a definition now in another file was moved, not copied."""
     r = git(['diff', '-z', '-M', '--name-only', '--diff-filter=D', base, head], cwd)
     return [(p, p) for p in r.stdout.split('\0') if p]
 

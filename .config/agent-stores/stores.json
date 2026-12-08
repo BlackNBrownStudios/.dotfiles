@@ -40,7 +40,7 @@
     "proposals": {"writer": ".local/bin/agent-propose", "holds": "pending agent proposals"},
     "prs": {"writer": ".local/src/schedules-sync/schedules_sync/prs.py", "holds": "the PR store, per repo"},
     "quarantine": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/quarantine.sh"], "holds": "Sentinel watch quarantine records"},
-    "queue": {"writers": [".local/src/agent-queue/agent-queue", ".local/src/fleet/src/queue", ".local/src/agent-queue/lib/add.sh", ".local/src/agent-queue/lib/settle.sh", ".local/src/agent-queue/lib/move.sh", ".local/src/agent-queue/lib/set.sh", ".local/src/agent-queue/lib/plan.sh", ".local/src/agent-queue/lib/admission.sh"], "holds": "the work items: queued, running, waiting, review, done"},
+    "queue": {"writers": [".local/src/agent-queue/agent-queue", ".local/src/fleet/src/queue/store.rs", ".local/src/fleet/src/queue/lock.rs", ".local/src/agent-queue/lib/add.sh", ".local/src/agent-queue/lib/settle.sh", ".local/src/agent-queue/lib/move.sh", ".local/src/agent-queue/lib/set.sh", ".local/src/agent-queue/lib/plan.sh", ".local/src/agent-queue/lib/admission.sh"], "holds": "the work items: queued, running, waiting, review, done"},
     "releases": {"writer": ".local/bin/release-state", "holds": "release-state's state.json"},
     "requests": {"writer": ".local/bin/agent-request", "holds": "hunk review request drafts, made on use", "lazy": true},
     "research": {"writers": [".local/bin/research-pick", "skill:deep-research", "skill:deep-research-code"], "holds": "research reports and the nightly picks"},

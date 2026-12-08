@@ -257,12 +257,16 @@ pub fn run(args: &[String]) -> i32 {
             c.only(own)?;
         }
         match c.op.as_str() {
-            "states" => Ok(paths(store::ACTIVE.iter().map(PathBuf::from))),
             "lock" => op_lock(&c),
             "find" => op_find(&c),
             "latest-done" => Ok(paths(store::latest_done(&dir()?, c.word(0, "a slug")?))),
-            "done-status" => Ok(store::done_status(&dir()?, c.word(0, "a slug")?)
-                .map_or(EX_NO, |s| paths([PathBuf::from(s)]))),
+            "done-status" => Ok(store::done_status(&dir()?, c.word(0, "a slug")?).map_or(
+                EX_NO,
+                |s| {
+                    println!("{s}");
+                    0
+                },
+            )),
             "newest-done" => Ok(paths(store::newest_done(
                 std::io::stdin()
                     .lock()
@@ -271,10 +275,10 @@ pub fn run(args: &[String]) -> i32 {
                     .filter(|l| !l.is_empty())
                     .map(PathBuf::from),
             ))),
-            "state" => Ok(paths([PathBuf::from(store::state_of(
-                &dir()?,
-                c.word(0, "a file")?,
-            ))])),
+            "state" => {
+                println!("{}", store::state_of(&dir()?, c.word(0, "a file")?));
+                Ok(0)
+            }
             "items" => {
                 store::items_in(Path::new(c.word(0, "a state dir")?))
                     .into_iter()

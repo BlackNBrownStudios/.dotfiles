@@ -3,11 +3,10 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The active states, in the order a lookup reads them.
-pub const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
 
 /// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
 /// for no such line or no readable file.
@@ -73,9 +72,7 @@ pub fn newest_done(files: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> 
         .into_iter()
         .map(|f| {
             let fin = header(&f, "finished").unwrap_or_default();
-            let mtime = fs::metadata(&f).map_or(0, |m| {
-                i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec())
-            });
+            let mtime = fs::metadata(&f).and_then(|m| m.modified()).ok();
             (fin, mtime, f)
         })
         .max()

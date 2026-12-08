@@ -79,7 +79,7 @@ pub fn line(r: &Report, hours: &str, max: &str, log: &str) -> String {
         "{} queue lock misses in the last {hours}h (bound {max})",
         r.count
     );
-    if let (true, Some(l)) = (r.count > 0, &r.latest) {
+    if let Some(l) = &r.latest {
         s.push_str(&format!("; the latest at {l} ({log})"));
     }
     s
