@@ -342,6 +342,51 @@ declare_game_in_hub() {
     fail "the lock outlived the run"
 }
 
+@test "new lets the repo lock go once it claims its slot, so a second new of the repo cuts the next slot while the first still prepares (ar-4935)" {
+  # A dispatch round launches its starts at once; with the lock held to exit, starts in one repo ran one after
+  # another. A git wrapper on the first new's PATH parks it in its fetch, then in its worktree add.
+  make_repo
+  local real st="$HOME/.local/state/wt"
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/gitbin"
+  mkfifo "$SANDBOX/at-fetch" "$SANDBOX/go-fetch" "$SANDBOX/at-add" "$SANDBOX/go-add"
+  cat > "$SANDBOX/gitbin/git" <<EOS
+#!/usr/bin/env bash
+case " \$* " in *" fetch "*) step=fetch ;; *" worktree add "*) step=add ;; *) step='' ;; esac
+if [ -n "\$step" ] && mkdir "$SANDBOX/held-\$step" 2>/dev/null; then # each wait has a guard: a failed check leaves none hung
+  timeout 30 bash -c 'echo in > "\$1"' _ "$SANDBOX/at-\$step"; timeout 30 cat "$SANDBOX/go-\$step" >/dev/null
+fi
+exec $(printf '%q' "$real") "\$@"
+EOS
+  chmod +x "$SANDBOX/gitbin/git"
+  # fd 3 closed: bats waits on whatever holds it, and a check that fails leaves the first new parked.
+  PATH="$SANDBOX/gitbin:$PATH" "$WT" new -c "$MAIN" > "$SANDBOX/first.out" 2>&1 3>&- &
+  local first=$!
+  go() { timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go-$1" || true; }
+  bail() { kill "$first" 2>/dev/null; fail "$1: $(cat "$SANDBOX/first.out")"; }
+  timeout 30 cat "$SANDBOX/at-fetch" >/dev/null || bail "the first new never fetched"
+  [ -L "$st/slot-repo-agent-1.claim" ] || bail "the first new holds no claim on its slot"
+  # Fetches of one repo take turns: four racing ones could each lose the ref race twice.
+  ! flock -n "$st/fetch-repo.lock" true || bail "the fetch holds no turn on fetch-repo.lock"
+  go fetch
+  timeout 30 cat "$SANDBOX/at-add" >/dev/null || bail "the first new never added its tree"
+  # No wait on the lock: the first let it go, and its claim keeps slot 1 out of this pick.
+  WT_LOCK_WAIT=0 run "$WT" new -c "$MAIN"
+  go add
+  wait "$first" || fail "the first new failed: $(cat "$SANDBOX/first.out")"
+  assert_success
+  assert_equal "${lines[-1]}" repo-agent-2
+  assert_equal "$(tail -n 1 "$SANDBOX/first.out")" repo-agent-1
+  [ -d "$WT_ROOT/repo-agent-1" ] && [ -d "$WT_ROOT/repo-agent-2" ] || fail "a slot was not cut"
+  [ -z "$(find "$st" -name 'slot-*.claim')" ] || fail "a claim outlived its new"
+  # A claim whose process is gone holds nothing: slot 1, clean and recyclable, is picked again.
+  sh -c 'exit 0' & local dead=$!; wait "$dead"
+  ln -s "$dead" "$st/slot-repo-agent-1.claim"
+  run "$WT" new -c "$MAIN"
+  assert_success
+  assert_equal "${lines[-1]}" repo-agent-1
+}
+
 @test "inside tmux, new lands you in the session BEFORE the slow work, which runs in its pane" {
   # The background version did fetch + checkout first (a whole asset-library fetch, once)
   # with nothing on screen, then switch-client yanked you out of wherever you had gone.

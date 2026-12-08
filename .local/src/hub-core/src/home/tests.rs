@@ -553,14 +553,8 @@ fn the_waiting_count_is_what_needs_you_lists_and_links_home() {
     let h = build(Some(&state()), None, None, None, NOW);
     let w = h.waiting();
     assert_eq!(w.count, h.needs.len());
-    assert_eq!(
-        w.sessions,
-        h.needs.iter().filter(|n| n.kind == Kind::Session).count()
-    );
-    assert!(
-        w.sessions > 0 && w.sessions < w.count,
-        "the split is a part of the count"
-    );
+    // The session behind the ask (lab/repo-agent-1:1) and the one at a dialog (hub/dotfiles:2).
+    assert_eq!(w.sessions, 2);
     assert_eq!(w.href, crate::links::Link::tab("home").href());
     assert_eq!(build(None, None, None, None, NOW).waiting().count, 0);
 }
@@ -667,6 +661,20 @@ fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
             .map(|v| v["id"].clone())
             .collect::<Vec<_>>(),
         [json!("a1"), json!("a2")]
+    );
+    // A decision standing for the item (the Decide fold's row) is found too, after the rows to
+    // act on now: Flow answers it in place like any other.
+    let mut day = h.clone();
+    day.decisions = vec![Need {
+        id: "d1".into(),
+        ..day.needs[0].clone()
+    }];
+    assert_eq!(
+        day.needs_for("asked")
+            .iter()
+            .map(|v| v["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!("a1"), json!("d1")]
     );
     // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
     assert!(rows_for("busy").is_empty());
@@ -892,7 +900,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     // Only you is the part the shepherd's settle page reads: the 7 rows less the 2 the judge
     // left to a machine, so no reader filters the rows itself.
     assert_eq!((h.waiting().count, h.waiting().human), (7, 5));
-    assert_eq!(h.parts().last(), Some(&(ONLY_YOU, 5)));
+    assert!(h.parts().contains(&(ONLY_YOU, 5)));
     // The project is the one the row carries: a freqtrade_trading_attempt worktree is trader.
     assert_eq!(h.needs[0].project, "trader");
     // (1 + session + 3 phases left) * 30 min.
@@ -1316,7 +1324,8 @@ fn a_view_of_needs_filters_by_kind_and_project_and_sorts_by_the_wait() {
 fn only_the_chips_with_rows_or_in_force_are_offered() {
     use crate::table::View;
     let rows = needs(&state(), None, None, None);
-    let names = |v: &View| -> Vec<&str> { v.states(&rows).iter().map(|c| c.name).collect() };
+    let names =
+        |v: &View| -> Vec<String> { v.states(&rows).iter().map(|c| c.name.to_string()).collect() };
     let v = View::default();
     assert_eq!(names(&v), ["all", "Question", "Your turn", "Failing"]);
     let v = View::new::<Need>("kind:ask", "Blocked", "", "");

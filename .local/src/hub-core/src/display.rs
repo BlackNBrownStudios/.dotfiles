@@ -107,7 +107,7 @@ impl Shown {
     /// A record's name. A board row in the `<plan> P4: <words>` shape is its words; the
     /// slash command, `type(area):` and ids a title does not need go ([`text::title`]).
     pub fn title(raw: &str) -> Shown {
-        let raw = plans::legacy(raw).map_or(raw, |(.., words)| words);
+        let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
         Shown::fit(Role::Title, &t.title, &one_line(&whole))
@@ -144,6 +144,11 @@ impl Shown {
 
     /// `text` cut to the role's caps; `whole` is what it was cut from.
     fn fit(role: Role, text: &str, whole: &str) -> Shown {
+        // No words is one value under every role, the default: a field a record leaves out reads
+        // as that, so it writes and reads back the same (agent-web's kept reads).
+        if text.is_empty() && whole.is_empty() {
+            return Shown::default();
+        }
         let caps = role.caps();
         let mut out = text.to_string();
         let words: Vec<&str> = out.split_whitespace().collect();
@@ -247,11 +252,17 @@ pub mod read {
         Written { text: String, full: Option<String> },
     }
 
+    impl Raw {
+        fn words(self) -> String {
+            match self {
+                Raw::Plain(s) => s,
+                Raw::Written { text, full } => full.unwrap_or(text),
+            }
+        }
+    }
+
     fn raw<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-        Ok(match Raw::deserialize(d)? {
-            Raw::Plain(s) => s,
-            Raw::Written { text, full } => full.unwrap_or(text),
-        })
+        Ok(Raw::deserialize(d)?.words())
     }
 
     fn with<'de, D: Deserializer<'de>>(d: D, f: fn(&str) -> Shown) -> Result<Shown, D::Error> {
@@ -271,12 +282,25 @@ pub mod read {
         Ok(Shown::name(raw(d)?.lines().next().unwrap_or("")))
     }
 
+    pub fn sub<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::sub)
+    }
+
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Shown::next)
     }
 
     pub fn note<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
         with(d, Shown::note)
+    }
+
+    pub fn chip<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Shown::chip)
+    }
+
+    /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
+    pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| Shown::note(&r.words())))
     }
 }
 
@@ -348,9 +372,11 @@ impl When {
 }
 
 /// A fact: a short label and its value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Fact {
+    #[serde(deserialize_with = "read::chip")]
     pub label: Shown,
+    #[serde(deserialize_with = "read::note")]
     pub value: Shown,
 }
 
@@ -465,16 +491,23 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
             }
         }
         Value::String(s) => {
-            if let Some(role) = role.filter(|_| !s.trim().is_empty()) {
+            let words = heading_words(s).unwrap_or(s);
+            if let Some(role) = role.filter(|_| !words.trim().is_empty()) {
                 out.push(Text {
                     path: path.to_string(),
                     role,
-                    text: s.clone(),
+                    text: words.to_string(),
                 });
             }
         }
         _ => {}
     }
+}
+
+/// The words of a `### Infra` heading line, the layout a briefing's details group by: the marker
+/// is no text a person reads, the words after it are, so they are graded without it.
+fn heading_words(s: &str) -> Option<&str> {
+    s.trim_start().strip_prefix("### ").map(str::trim)
 }
 
 /// The records `hub ui-text --json` prints, one JSON object per text, stamped `ts` for
@@ -577,6 +610,26 @@ mod tests {
         assert_eq!(plain.t, cut);
         // Neither shape: an error, not an empty title.
         assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
+    }
+
+    #[test]
+    fn no_words_is_the_default_under_every_role_so_an_absent_field_reads_back() {
+        for empty in [
+            Shown::title(""),
+            Shown::name(" "),
+            Shown::next(""),
+            Shown::chip(""),
+        ] {
+            assert_eq!(empty, Shown::default());
+        }
+        // The default a record that leaves the field out holds reads back as itself.
+        let wrote = json!({ "t": serde_json::to_value(Shown::default()).unwrap() });
+        assert_eq!(
+            serde_json::from_value::<Titled>(wrote).unwrap().t,
+            Shown::default()
+        );
+        // negative control: words keep their role
+        assert_eq!(Shown::next("prod").role(), Role::Next);
     }
 
     #[test]
@@ -684,6 +737,25 @@ mod tests {
         )));
         assert!(got.contains(&("home.money[0]".into(), Role::Note, "Spent $3".into())));
         assert_eq!(got.len(), 4, "{got:?}");
+    }
+
+    #[test]
+    fn walk_reads_a_heading_without_its_marker() {
+        let page = json!({"details": ["### Infra", "", "  ### Also", "###", "- chain-lag tripped at 14:01", "#1 is a tag"]});
+        let got: Vec<String> = walk("briefing", &page)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "Infra",
+                "Also",
+                "###",
+                "- chain-lag tripped at 14:01",
+                "#1 is a tag"
+            ]
+        );
     }
 
     /// Fakes of the pages agent-web and the TUI draw, built the way the builders build them.

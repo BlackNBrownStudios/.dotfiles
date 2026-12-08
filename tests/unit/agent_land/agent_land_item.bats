@@ -15,6 +15,53 @@ load 'common'
   assert_output 'notes --profile bnb ptask game done fix crash: on load --proof pr:o/r#42 commit:fedcba987654'
 }
 
+@test "a row notes refuses for open children is un-started, and the landing passes (row_parent_unstart)" {
+  item crasher 'board:game:fix it' human
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  # done is refused for open children; unstart and every other call succeed.
+  cat >"$SANDBOX/bin/notes" <<'EOF'
+#!/usr/bin/env bash
+printf 'notes %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+case "$*" in
+  *" done "*) echo "fix it has 2 open child row(s) (hp-1 hp-2); a parent is not closed over open children" >&2; exit 1 ;;
+esac
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item crasher
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_success
+  assert_line 'crasher: board row fix it un-started, it closes with its open children (hp-1 hp-2)'
+  assert_line --index -1 'landed #42'
+  run board_calls
+  assert_output - <<'EOF'
+notes ptask game done fix it --proof pr:o/r#42 commit:fedcba987654
+notes ptask game unstart fix it
+EOF
+}
+
+@test "a different notes refusal still fails the board step" {
+  item crasher 'board:game:fix it' human
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\necho "board locked" >&2; exit 1\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item crasher
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_failure 1
+  assert_output --partial 'board failed: board locked'
+}
+
+@test "an unstart that fails still fails the board step" {
+  item crasher 'board:game:fix it' human
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\ncase "$*" in *" done "*) echo "fix it has 2 open child row(s) (hp-1 hp-2); a parent is not closed over open children" >&2; exit 1 ;; *" unstart "*) exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item crasher
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_failure 1
+  assert_output --partial 'board failed: fix it has 2 open child row(s) (hp-1 hp-2)'
+}
+
 @test "an item taken from the session refuses a PR in another repo, before anything is touched" {
   repo_map
   ITEM_PROJECT=level item store 'board:level:store page' agent
@@ -115,8 +162,8 @@ load 'common'
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 14 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 15 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 16 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 17 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }

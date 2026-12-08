@@ -157,6 +157,29 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" theask
 }
 
+@test "busy_areas: a red item reap holds in review for its watch, every PR merged, holds no area; any other still does (ar-8064)" {
+  # review_item <slug> <area> <pr> <merged> [partial] [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
+  review_item() {
+    started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i merged: $4" -e "/^---\$/i partial: ${5:-}" "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
+    [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+    [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
+  }
+  local red='fix(red): PR o/game#12 merged but the watch of red item still trips after 72h'
+  review_item gone-merged watch 'o/game#12 o/core#3' 'aaa111 bbb222' '' "$red"
+  review_item gone-half combat 'o/game#13 o/core#4' 'ccc333' '' "$red"
+  review_item gone-partial tests 'o/game#14' 'ddd444' yes "$red"
+  review_item live-merged audio 'o/game#15' 'eee555'
+  review_item gone-nopr ui '' '' '' "$red"
+  review_item other-marker net 'o/game#16' 'fff666' '' 'chore(review): reap has not read agent-ask for 72h'
+  review_item running-red anim 'o/game#17' 'abc777' '' "$red" running
+  # A --repeat rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
+  review_item rerun-red perf 'o/game#18' 'abc888' '' "$red" review 2026-11-01
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/net","game/perf","game/tests","game/ui"]'
+}
+
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app
@@ -601,7 +624,7 @@ game low: fleet, #low, beta, 4d old"
   refute_output --partial 'report=<doc path>'
 }
 
-@test "item_brief: a proof kind (release) starts its skill and ends on live proof on the item and its row, never agent-land; its board rows stay off" {
+@test "item_brief: a proof kind (release) starts its skill and ends on live proof on the item and its row, never agent-land; its board rows dispatch by default" {
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   project game beta "$SANDBOX/repos/game"
   it='{"slug": "rel", "mode": "oneshot", "project": "game", "title": "release(steam): cut all 3pm, upload beta", "task": "release(steam): cut all 3pm, upload beta", "row": "game:ar-7", "lane": "agent"}'
@@ -629,9 +652,15 @@ game low: fleet, #low, beta, 4d old"
   assert_output --partial 'agent-ask post --task rel (your recommendation in --recommend) and stop: reap puts the item back on its board row behind the ask'
   refute_output --partial 'wind-down'
   refute_output --partial 'only that step is blocked'
-  # a release board row never dispatches on its own: the human starts it, or /release queues it
+  # a release board row dispatches by default (ar-7792: /release never cuts, so CD ships it with no ask)
   load_kinds
-  assert_equal "$(kind_off release game beta)" 'kind release is off'
+  assert_equal "$(kind_off release game beta)" ''
+  # the switch still holds one when the human turns it off (negative control), in a subshell so the
+  # registry the rest of this test reads is untouched
+  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
+  (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
+  # a trainee never takes one: a release ends on live proof its sandbox cannot reach
+  ! trainee_kind_ok release || fail "a trainee may take a release row"
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'

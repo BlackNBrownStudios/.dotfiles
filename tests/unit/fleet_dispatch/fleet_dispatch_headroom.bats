@@ -133,6 +133,81 @@ load 'main'
   assert_not_called 'wt new'
 }
 
+@test "a holder cap holds this machine's own run units under the pace target; a host it does not name keeps the target, and a malformed cap exits 78 (ar-7433)" {
+  two_items
+  started_item run-one lab:lab-run-1 run
+  printf 'lab-run-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  export FLEET_HOST=holder-a DISPATCH_TARGET_AWAY=6 DISPATCH_HOLDER_MAX_LIVE="other-b:1 holder-a:2"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  assert_equal "$(jq -r '[.max_live, .units_max, .live_runs, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t2\t1\t1\t1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
+  assert_output --partial "run units: 1/2 used (this machine's holder cap, DISPATCH_HOLDER_MAX_LIVE), 1 free"
+  # Negative control: a host the cap does not name keeps the whole target.
+  FLEET_HOST=third-c run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.units_max, .slots_free, .could_start] | @tsv' <<<"$output")" $'6\t5\t2'
+  # A cap above the target is the target.
+  DISPATCH_HOLDER_MAX_LIVE="holder-a:40" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r .units_max <<<"$output")" 6
+  # At the cap the held reason names the run units, not the pace target.
+  DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used\tslots'
+  for bad in holder-a "holder-a:two" "holder-a:1 holder-a:2"; do
+    DISPATCH_HOLDER_MAX_LIVE=$bad run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+    assert_failure 78
+    assert_output --partial 'DISPATCH_HOLDER_MAX_LIVE'
+  done
+}
+
+@test "a worker's room keeps what its k3s pods book, on its agent cores; no k3s reads as before, and an unread cluster is the whole-machine check, named (ar-8155)" {
+  project game beta "$SANDBOX/repos/game"
+  # No k3s node by that name: 40% free over the 20% floor, load 2 of the 0.7 x 16 = 11.2 pace, open, and no booking named.
+  echo '{"ms-a2": {"cpu": 30, "cpu_alloc": 32, "mem": 90000000000, "mem_alloc": 92000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  worker '2.0 16 1 40'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_success
+  assert_equal "$(jq -r '"\(.why)|\(.booked.cpu) \(.booked.mem_pct)|\(.booked_why)|\(.agent_cores)"' <<<"$output")" '|0 0||null'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  refute_output --partial 'pods book'
+  refute_output --partial 'unread'
+  # 40% free, and its pods book 25% of its memory: 15% is under the floor.
+  echo '{"razer-laptop": {"cpu": 1, "cpu_alloc": 16, "mem": 16000000000, "mem_alloc": 64000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: 40% memory free, less the 25% its k3s pods book (hub booked), is under the 20% floor'
+  assert_output --partial 'its k3s pods book 1 cores and 25% of its memory'
+  # The booked cores count as load on the pace: 2 + 10 is over 11.2, where 2 alone was not.
+  echo '{"razer-laptop": {"cpu": 10, "cpu_alloc": 16, "mem": 0, "mem_alloc": 64000000000}}' > "$NOTES_FIXTURE/hub.booked"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop: load 2.0 plus the 10 cores its k3s pods book (hub booked), on 16 cores, is over the'
+  # An unread cluster keeps the whole-machine check, which is open, and the line says why.
+  echo 1 > "$NOTES_FIXTURE/hub.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r .why <<<"$output")" ''
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial "the cluster's pod bookings are unread (hub booked: http://prom.test did not answer (curl exit status: 7)), so its room is the whole-machine check"
+  rm "$NOTES_FIXTURE/hub.rc" "$NOTES_FIXTURE/hub.booked"
+  # The pace divides by the inventory's agent_cpus, not nproc: load 9 is under 0.7 x 16 but over 0.7 x 12.
+  worker '9.0 16 1 90'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r .why <<<"$output")" ''
+  WORKER_AGENT_CPUS=0-5,8-13 worker '9.0 16 1 90'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_equal "$(jq -r .agent_cores <<<"$output")" 12
+  assert_output --partial 'razer-laptop: load 9.0 on 12 agent cores is over the'
+  # room_share takes the same booking out: 2 + 4 of 11.2 leaves 46; 40% less 25% booked is under the floor.
+  export MAX_LOAD=0.7 DISPATCH_HOST_MEM_MIN_PCT=20
+  run room_share 8 8 2 16 90 4 0
+  assert_output 46
+  run room_share 8 8 0 16 40 0 25
+  assert_output 0
+  run room_share 8 8 0 16 40
+  assert_output 25
+  run cpuset_count 0-5,8-13
+  assert_output 12
+  run cpuset_count 'x'
+  assert_output ''
+}
+
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
   two_items
   export DISPATCH_START_LOAD=1

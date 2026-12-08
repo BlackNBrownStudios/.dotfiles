@@ -83,6 +83,56 @@ pub struct Line {
     /// The registry's `releaseFrom` as the collector read it: where the line starts. None: the
     /// project has no line, and all of its history is legacy.
     pub from: Option<String>,
+    /// What the release branch holds past the newest tag; None in a snapshot written before it.
+    pub ahead: Option<Ahead>,
+}
+
+/// The commits on a project's release branch past its newest tag (under its path in a monorepo):
+/// what its next cut ships. `error` says why they were not counted.
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
+#[serde(default)]
+pub struct Ahead {
+    /// The remote ref read, `origin/develop`.
+    pub r#ref: Option<String>,
+    pub head: Option<String>,
+    pub commits: u64,
+    /// The release-cut lane's workflow for the project; None when no lane cuts it.
+    pub cut_workflow: Option<String>,
+    /// The lab's open version, the one the next cut tags (`v1.1.2`).
+    pub version: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Line {
+    /// What waits to be cut past the newest tag ([`Ahead::text`]); empty with no `ahead` fact.
+    pub fn waiting_text(&self) -> String {
+        let newest = self.tags.first().map_or("", |t| t.version.as_str());
+        self.ahead
+            .as_ref()
+            .map(|a| a.text(newest))
+            .unwrap_or_default()
+    }
+}
+
+impl Ahead {
+    /// `v1.1.2 waiting to cut (3 commits)`; `3 commits not cut, no cut workflow` when no lane cuts
+    /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's
+    /// bare version: an open version that equals it (the roll has not run yet) is not named.
+    pub fn text(&self, newest: &str) -> String {
+        if self.error.is_some() || self.head.is_none() || self.commits == 0 {
+            return String::new();
+        }
+        let commits = agent_core::fmt::counted(self.commits as usize, "commit");
+        let version = self
+            .version
+            .as_deref()
+            .filter(|v| v.trim_start_matches('v') != newest);
+        match (&self.cut_workflow, version) {
+            (Some(_), Some(v)) => format!("{v} waiting to cut ({commits})"),
+            (Some(_), None) => format!("{commits} waiting to cut"),
+            (None, _) => format!("{commits} not cut, no cut workflow"),
+        }
+    }
 }
 
 /// One channel a release reached: a successful Deployment of it, or the gitops pin that names it.
@@ -132,7 +182,8 @@ pub struct Shipment {
 
 /// The release a run made or ran for. It serializes with the `href` of its release page
 /// (`release_page::link`), so every surface that shows the tag links it the same way.
-#[derive(Debug, Default, Clone, PartialEq)]
+/// `href` is derived, so a read of it (a kept builds read) drops it and writes it again.
+#[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct RunRelease {
     pub project: String,
     pub tag: String,
@@ -327,7 +378,7 @@ fn titled(title: &str) -> Option<Named> {
 }
 
 /// Every run tag the backfill kept (see [`RunTag`]), and a line when the file did not read. No
-/// file is none kept yet, not an error.
+/// file is none kept yet, not an error; nor is a line with no tag (a log that named none).
 pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -339,7 +390,8 @@ pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| match serde_json::from_str::<RunTag>(l) {
-            Ok(t) if t.id > 0 && (t.tag.is_some() || t.of.is_some()) => Some(t),
+            // A log that named nothing is kept with no tag so it is read once: it joins no run.
+            Ok(t) if t.id > 0 => (t.tag.is_some() || t.of.is_some()).then_some(t),
             _ => {
                 bad += 1;
                 None

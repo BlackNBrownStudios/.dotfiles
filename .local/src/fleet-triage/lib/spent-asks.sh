@@ -39,7 +39,7 @@ red_family() {
 # not posted again while the cause stays: its answer went to a board row, its owner. A cause that clears
 # leaves the file, so its next spell of red is asked again, unless its last ask still holds it (ar-6233).
 # An ask agent-ask cannot show is kept, never posted twice. A post agent-ask routes instead of filing (a
-# physical action becomes a hold and a sheet row) keeps the id its hold names, so no pass routes it twice.
+# action becomes a hold and a sheet row) keeps the id its hold names, so no pass routes it twice.
 triage_spent_ask() {
   local id ask fam err q
   id=$(awk -F'\t' -v c="$1" '$1 == c && $3 != "" { print $3; exit }' "$TRIAGE_SPENT_FILE" 2>/dev/null)

@@ -4,7 +4,6 @@
 //! them), so it cannot disagree with Grafana or agent-web's Infra tab.
 
 use hub_core::infra::Infra;
-use hub_core::workload;
 use ratatui::text::{Line, Span};
 
 use crate::fit::{clip_line, wrap};
@@ -37,9 +36,9 @@ impl<'a> Board<'a> {
         out + &format!(", waiting {}, {} up", g.queued, g.up_line())
     }
 
-    /// The Space section (`hub_core::workload`): the cluster's cores and memory by class, one row
-    /// each with used, reserved and room, the machines with no split named under it. A cluster
-    /// with no class reading says no data, never an empty table.
+    /// The Space head (`hub_core::workload::Space`): the cluster's cores, memory and disk, the
+    /// machines read and other's share of the busy cores, amber at `workload::OTHER_HIGH`. Its
+    /// table, one row per machine by owner class, is `infratables`' `space`; `space_notes` closes it.
     pub fn space(&self, w: usize) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
         let mut head = vec![
@@ -52,30 +51,35 @@ impl<'a> Board<'a> {
                 self.p.dim(),
             ));
         }
-        let mut out = vec![clip_line(Line::from(head), w)];
-        let no = sp.no_split_note.clone();
-        if sp.classes.is_empty() {
-            out.push(self.dim(format!("  {}", hub_core::reading::NO_DATA)));
-            if !no.is_empty() {
-                out.push(self.dim(format!("  {no}")));
-            }
-            return out;
+        if sp.other_line.is_empty() {
+            return vec![clip_line(Line::from(head), w)];
         }
-        let cells: Vec<&[String]> = sp.classes.iter().map(|c| c.cells.as_slice()).collect();
-        let mut lines = aligned(&workload::COLUMNS, &cells, "  ").into_iter();
-        if let Some(h) = lines.next() {
-            out.push(Line::styled(h.to_uppercase(), self.p.dim()));
+        let other = match sp.other_warn {
+            true => Span::styled(sp.other_line.clone(), self.p.warn()),
+            false => Span::raw(sp.other_line.clone()),
+        };
+        // Other's share rides the head where it fits, else its own line, never clipped away.
+        let used: usize = head.iter().map(|s| crate::fit::len(&s.content)).sum();
+        if used + 2 + other.content.len() <= w {
+            head.insert(2, Span::raw(", "));
+            head.insert(3, other);
+            return vec![Line::from(head)];
         }
-        for (c, mut line) in sp.classes.iter().zip(lines) {
-            if !c.note.is_empty() {
-                line += &format!("  {}", c.note);
-            }
-            out.push(Line::raw(line));
-        }
-        if !no.is_empty() {
-            out.push(self.dim(format!("  {no}")));
-        }
-        out
+        vec![
+            clip_line(Line::from(head), w),
+            Line::from(vec![Span::raw("  "), other]),
+        ]
+    }
+
+    /// Under the Space table: what its columns add (run units, the apps' namespaces, the classes
+    /// other holds past the cap) and the machines with no split, dim.
+    pub fn space_notes(&self) -> Vec<Line<'static>> {
+        let sp = &self.infra.space;
+        [&sp.notes, &sp.no_split_note]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .map(|t| self.dim(format!("  {t}")))
+            .collect()
     }
 
     /// The CI pool in units (`hub_core::jobpods::Units`): its total, a bar of the share taken
@@ -212,7 +216,7 @@ pub fn infra(
     let table = |name| tables.draw(infra, name, inner, p, now, w);
     let mut machines = b.numbers(w);
     machines.push(blank());
-    machines.extend(b.space(w));
+    machines.extend([b.space(w), table("space"), b.space_notes()].concat());
     machines.push(blank());
     machines.extend(table("machines"));
     let mut ci = b.ci_head(failed, w);
@@ -1169,23 +1173,88 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_space_section_leads_machines_with_the_split_by_class() {
+    fn the_space_section_leads_machines_with_a_row_per_machine_by_class() {
         let mut i = fixture();
         with_split(&mut i);
         let out = text(&i, 160);
         assert!(
             has(
                 &out,
-                "SPACE  cores 14.6 of 16 busy, mem no data, 1 of 1 machines read"
+                "SPACE  cores 14.6 of 16 busy, mem no data, disk no data, 1 of 1 machines read, other 0% of busy"
             ),
             "{out}"
         );
-        assert!(has(&out, "agents 0.5 4.0 3.5 -"), "{out}");
-        assert!(has(&out, "run units 2 of 5"), "{out}");
+        // The class columns are the classes the series name, nothing fixed: agents only here.
         assert!(
-            out.find("SPACE").unwrap() < out.find("MACHINE").unwrap(),
+            has(&out, "MACHINE CORES FREE RUNAWAY AGENTS MEM FREE DISK FREE"),
+            "{out}"
+        );
+        assert!(
+            has(&out, "razer-laptop 16 1.4 - 0.5 no data no data"),
+            "{out}"
+        );
+        assert!(has(&out, "agents: run units 2 of 5"), "{out}");
+        assert!(
+            out.find("SPACE").unwrap() < out.find("MACHINES").unwrap(),
             "Space is above the machines table: {out}"
         );
+        // Nine classes, so one folds into other. At 80 columns the machine, what is free, a runaway,
+        // memory, other and the busiest class stay, and other's share takes its own line.
+        let class = |c: &str, v: &str| {
+            (
+                json!({"__name__": "cc:host_class_cores", "host": "razer-laptop", "class": c}),
+                v.to_string(),
+            )
+        };
+        let names = [
+            "ci", "apps", "docker", "trader", "hand", "system", "user", "media",
+        ];
+        let more: Vec<(Value, String)> = names.iter().map(|c| class(c, "0.1")).collect();
+        i.instant.get_mut("cc").unwrap().extend(series(
+            more.iter().map(|(j, v)| (j.clone(), v.as_str())).collect(),
+        ));
+        let narrow = text(&i, 80);
+        let head = narrow.lines().find(|l| l.starts_with("MACHINE ")).unwrap();
+        for c in ["FREE", "RUNAWAY", "MEM FREE", "OTHER", "AGENTS"] {
+            assert!(head.contains(c), "{c}: {head}");
+        }
+        let words: Vec<&str> = head.split_whitespace().collect();
+        let shown = names
+            .iter()
+            .filter(|c| words.contains(&c.to_uppercase().as_str()));
+        assert!(
+            shown.count() < names.len(),
+            "a class drops before other: {head}"
+        );
+        assert!(has(&narrow, "other 0% of busy"), "{narrow}");
+        let space = &narrow[narrow.find("SPACE").unwrap()..narrow.find("MACHINES").unwrap()];
+        assert!(space.lines().all(|l| crate::fit::len(l) <= 80), "{space}");
+    }
+
+    /// A firing runaway reads amber in its cell, the owner and the cores it holds.
+    #[test]
+    fn a_runaway_owner_is_amber_in_its_cell() {
+        let mut i = fixture();
+        with_split(&mut i);
+        i.instant.get_mut("cc").unwrap().extend(series(vec![(
+            json!({"__name__": "cc:host_owner_cores", "host": "razer-laptop", "class": "agents", "owner": "hub"}),
+            "0.4",
+        )]));
+        i.instant.insert(
+            "runaway",
+            series(vec![(
+                json!({"__name__": "ALERTS", "host": "razer-laptop", "class": "agents", "owner": "hub"}),
+                "1",
+            )]),
+        );
+        let p = Palette::default();
+        let lines = all_lines(&i, p);
+        let cell = lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .find(|s| s.content.trim() == "hub 0.4c")
+            .expect("the runaway cell");
+        assert_eq!(cell.style, p.warn());
     }
 
     /// The negative control: no class series reads no data, never a table of zeros.
