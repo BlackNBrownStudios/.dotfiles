@@ -880,6 +880,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_held_fill_trip_is_promotes_line_never_unnamed() {
+        // 2026-12-08: 33 passes held their fill on a board behind origin while the queue drained.
+        let fill = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_fill=1",
+        ]);
+        let l = fill.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (
+                "The fill held pass after pass on a board behind origin, with rows to pick",
+                "Run agentctl logs fleet-dispatch",
+                "promote"
+            )
+        );
+    }
+
+    #[test]
     fn each_promote_branch_rides_promote_and_an_item_trip_leads_on_dispatch() {
         let kv = [
             "watch_queue_starved.tripped=1",
@@ -898,17 +916,6 @@ pub(crate) mod tests {
         );
         let unjudged = judge(&[kv[0], "summary_dispatch.starve_unjudged=1"]);
         assert_eq!(unjudged.lines(Ready::default)[0].node, "promote");
-        // A held fill (2026-12-08: 33 passes held while the queue drained) is promote's and named, never unnamed.
-        let fill = judge(&[kv[0], "summary_dispatch.starve_fill=1"]);
-        let l = fill.lines(Ready::default);
-        assert_eq!(
-            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
-            (
-                "The fill held pass after pass on a board behind origin, with rows to pick",
-                "Run agentctl logs fleet-dispatch",
-                "promote"
-            )
-        );
         // An item trip beside a rows trip: dispatch's line leads, promote's follows.
         let both = judge(&[kv[0], kv[1], "summary_dispatch.starve_item=1"]);
         let l = both.lines(Ready::default);
