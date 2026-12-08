@@ -429,11 +429,13 @@ after_merge_steps() {
 
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
+# The title's area is deploy, not after-merge: `notes ptask` links a row to its area system's standing epic, and
+# after-merge is no system (hc-1842).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
 }
 
