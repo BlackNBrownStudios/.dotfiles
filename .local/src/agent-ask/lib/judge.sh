@@ -62,17 +62,7 @@ cmd_judge() {
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
   local approval=false
   [ "$(field "$f" kind)" != approval ] || approval=true
-  if $approval; then
-    # An approval's text does not change, so a level once scored stands: no call per sweep. A runner's own
-    # promotion ask (judge-eval, the judge's authority) is never levelled, whatever the policy's floor list says.
-    [ -z "$(field "$f" judge_level)" ] || return 0
-    if [ "$(field "$f" agent)" = judge-eval ]; then
-      # shellcheck disable=SC2086 # a word list
-      drop_field "$f" $VERDICT_FIELDS
-      judge_record "$f" human gate "an approval is the human's by rule; the judge's own authority is not levelled" ""
-      return 0
-    fi
-  fi
+  ! $approval || ! approval_unscored "$f" || return 0
   # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
   # one that carries set: is the human's too (ask_sets_words).
   local policy floor; policy="$(judge_conf PROMPT "")"
@@ -85,12 +75,7 @@ cmd_judge() {
   # A switched-off judge (runner.ask-judge.ENABLED not yes) makes no call: the verdict the ask already
   # has stands, and nothing is dropped. The two rules above need no call and apply either way.
   if ask_runner_off ask-judge; then
-    if $approval; then
-      # Off, an approval keeps the verdict it has (its level too); one never judged is recorded without a level.
-      [ -n "$(field "$f" judge)" ] ||
-        judge_record "$f" human gate "an approval is the human's by rule; the judge is off, so it has no level" ""
-      return 0
-    fi
+    ! $approval || { approval_judge_off "$f"; return 0; }
     echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2
     return "$EX_BUDGET"   # 75, as agentctl-run exits for an off runner
   fi
@@ -201,6 +186,25 @@ Return the verdict in the structured output."
     rm -f -- "$f.first"
   fi
   return 0
+}
+
+# approval_unscored <file>: succeeds, with the verdict recorded, when an approval needs no model call. Its
+# text does not change, so a level once scored stands (no call per sweep), and a runner's own promotion ask
+# (judge-eval: the judge's authority) is never levelled, whatever the policy's floor list says.
+approval_unscored() {
+  local f="$1"
+  [ -z "$(field "$f" judge_level)" ] || return 0
+  [ "$(field "$f" agent)" = judge-eval ] || return 1
+  # shellcheck disable=SC2086 # a word list
+  drop_field "$f" $VERDICT_FIELDS
+  judge_record "$f" human gate "an approval is the human's by rule; the judge's own authority is not levelled" ""
+}
+
+# approval_judge_off <file>: with the judge off an approval keeps the verdict it has, its level too; one
+# never judged is recorded human with no level.
+approval_judge_off() {
+  [ -n "$(field "$1" judge)" ] ||
+    judge_record "$1" human gate "an approval is the human's by rule; the judge is off, so it has no level" ""
 }
 
 # human_said <file>: what mem0 and the ask's project lessons already hold on its question, one
