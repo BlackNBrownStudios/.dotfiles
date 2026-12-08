@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# deploy-check - agent-web's deploy check. dotfiles-autopull runs it once it has restarted agent-web
+# on a new binary (attach_rust, deploy_check), so every landing that rebuilds agent-web is checked on
+# the live site.
+#
+# It waits for the restarted server to answer /healthz on the port its unit gives it, then times
+# every tab of every site host with agent-web-shot (--login --time --every-tab --budget) twice: first
+# just after the start (cold: the kept reads are loaded and every cache refreshes behind them),
+# against COLD_MS, then again on the warm server, against WARM_MS. The budgets are
+# deploy-check.conf beside this file.
+#
+# Prints each pass's `<ms> <host> #<tab>` lines, then one summary line: the slowest tab of each pass
+# when every tab drew within budget, else each tab over it with its ms.
+# Exit 0 every tab within budget, 1 a tab over it (or not drawn, or drawn as another tab), 2 it could
+# not run (no conf, no AGENT_WEB_ADDR in the unit, the server never answered, agent-web-shot failed).
+#
+#   AGENT_WEB_DEPLOY_CHECK_CONF  the conf (default: deploy-check.conf beside this file)
+#   AGENT_WEB_SHOT               the agent-web-shot to run (default: this checkout's)
+set -uo pipefail
+
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+conf="${AGENT_WEB_DEPLOY_CHECK_CONF:-$here/deploy-check.conf}"
+SHOT="${AGENT_WEB_SHOT:-$here/../../bin/agent-web-shot}"
+# agent-web-shot --login runs fleet-lease; a unit's or a runner's PATH may lack ~/.local/bin.
+PATH="$here/../../bin:$PATH"
+UNIT=agent-web.service
+# How many seconds the restarted server gets to answer /healthz. The unit is Type=simple, so
+# systemd sends no ready event; curl's own retry is the wait, bounded by this.
+# mechanism: a guard on a server that never comes up, not an operator setting
+READY_SECS=60
+
+die() { echo "agent-web deploy check: $1"; exit 2; }
+
+COLD_MS='' WARM_MS=''
+# shellcheck source=deploy-check.conf
+[ -r "$conf" ] && . "$conf" || die "cannot read $conf"
+[[ "$COLD_MS" =~ ^[0-9]+$ && "$WARM_MS" =~ ^[0-9]+$ ]] || die "$conf sets no numeric COLD_MS and WARM_MS"
+
+# The port from the unit's own AGENT_WEB_ADDR. Only that one word is kept: the unit's environment
+# holds tokens, and nothing else of it is printed.
+port=$(systemctl --user show "$UNIT" -p Environment --value 2>/dev/null | tr ' ' '\n' |
+  sed -n 's/^AGENT_WEB_ADDR=.*:\([0-9][0-9]*\)$/\1/p' | tail -n 1)
+[ -n "$port" ] || die "$UNIT sets no AGENT_WEB_ADDR=<host>:<port>"
+curl -fsS -o /dev/null --max-time 5 --retry "$READY_SECS" --retry-delay 1 --retry-max-time "$READY_SECS" \
+  --retry-connrefused "http://127.0.0.1:$port/healthz" 2>/dev/null ||
+  die "agent-web did not answer http://127.0.0.1:$port/healthz within ${READY_SECS}s of its restart"
+
+# pass <name> <budget ms>: one agent-web-shot run; its lines on stdout, and one word in $summary.
+fail=0 summary=()
+pass() {
+  local out rc err slow
+  err=$(mktemp) || die "cannot make a temp file"
+  out=$("$SHOT" --login --time --every-tab --budget "$2" 2>"$err")
+  rc=$?
+  printf '%s\n' "$out"
+  if [ "$rc" -ne 0 ]; then
+    # agent-web-shot names the pages over budget, each with its ms, on its last stderr line.
+    if grep -q "^agent-web-shot: over $2 ms: " "$err"; then
+      summary+=("$1 $(sed -n "s/^agent-web-shot: //p" "$err" | tail -n 1)")
+      fail=1
+    else
+      summary+=("$1 pass could not run: $(tail -n 1 "$err")")
+      [ "$fail" -eq 1 ] || fail=2
+    fi
+  else
+    slow=$(printf '%s\n' "$out" | sort -n | tail -n 1)
+    summary+=("$1 under $2 ms, slowest ${slow#* } ${slow%% *} ms")
+  fi
+  rm -f "$err"
+}
+
+pass cold "$COLD_MS"
+pass warm "$WARM_MS"
+line=''
+for s in "${summary[@]}"; do line+="${line:+; }$s"; done
+echo "agent-web deploy check: $line"
+exit "$fail"
