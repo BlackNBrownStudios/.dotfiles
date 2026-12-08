@@ -289,7 +289,8 @@ mod tests {
         );
         assert!(got.unwrap()["reading"].is_string());
         // The read goes on behind the answer; the next open gets it, and never reads again.
-        tx.send(kept(json!({ "project": "agent-runtime" }))).unwrap();
+        tx.send(kept(json!({ "project": "agent-runtime" })))
+            .unwrap();
         let got = answered(pages, PAGE_WAIT, never()).await.unwrap();
         assert_eq!(got["project"], "agent-runtime");
     }
