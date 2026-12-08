@@ -461,20 +461,29 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
 }
 
-@test "jobs: a moved repo's records filed under its old slug are its own, by the run ids the ledger lists under the new one" {
+@test "a moved repo: its rows under the old slug are refiled under the new one, which the ledger lists one of its run ids under" {
   mkdir -p "$(dirname "$JOBS")"
-  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":%s,"created_at":"2025-11-06T10:0%s:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
-  { rec github Old/Game 30 1 1; rec github Old/Game 31 1 2; rec github New/Game 31 1 2; rec github New/Game 32 1 3
-    rec github Other/Repo 40 1 4; rec forgejo Old/Game 30 1 5; } > "$JOBS"
-  # a sync pass re-lists the runs from before the move under the new slug; GitHub run ids are unique across repos
-  for id in 30 31; do printf '{"forge":"github","repo":"New/Game","id":%s,"attempt":1}\n' $id; done > "$LEDGER"
-  run "$SUBJECT" jobs new/game
+  run_row() { printf '{"forge":"github","repo":"%s","id":%s,"attempt":1,"status":"completed","conclusion":"success","created_at":"2025-11-06T0%s:00:00Z"}\n' "$@"; }
+  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":1,"created_at":"2025-11-06T0%s:00:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
+  # run 20 is listed under both slugs, as a pass re-lists a moved repo's runs; 21 and Gone/Repo's 22 only under their old one
+  { run_row O/Game 20 1; run_row Old/Game 20 1; run_row Old/Game 21 2; run_row Gone/Repo 22 3; } > "$LEDGER"
+  { rec github Old/Game 20 1; rec github Old/Game 21 2; rec github Gone/Repo 22 3; rec forgejo Old/Game 20 4; } > "$JOBS"
+  game_files
+  feed 0 e1 1 false ''
+  runs | page1
+  run "$SUBJECT"
   assert_success
-  run jq -c 'map([.forge, .repo, .run_id])' <<<"$output"
-  assert_output '[["github","Old/Game",30],["github","New/Game",31],["github","New/Game",32]]'
-  run "$SUBJECT" jobs New/Game --run 30
-  run jq -c 'map(.run_id)' <<<"$output"
-  assert_output '[30]'
+  assert_output --partial "schedules-sync: refiled Old/Game under O/Game"
+  run jq -sc 'map(select(.id < 30) | [.repo, .id]) | sort' "$LEDGER"
+  assert_output '[["Gone/Repo",22],["O/Game",20],["O/Game",21]]'
+  run jq -sc 'map(select(.run_id < 30) | [.forge, .repo, .run_id]) | sort' "$JOBS"
+  assert_output '[["forgejo","Old/Game",20],["github","Gone/Repo",22],["github","O/Game",20],["github","O/Game",21]]'
+  run "$SUBJECT" jobs o/game
+  run jq -c 'map(select(.run_id < 30) | .run_id)' <<<"$output"
+  assert_output '[20,21]'
+  # once: the next pass has nothing left to refile
+  run "$SUBJECT"
+  refute_output --partial "refiled"
 }
 
 @test "quarantine: a lane per repo with quarantine.py and quarantine.txt on its base: its report, and the last nightly's KNOWN and now-passing counts" {

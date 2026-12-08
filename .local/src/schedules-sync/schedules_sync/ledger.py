@@ -33,8 +33,6 @@ from .forge import gh
 from .forgejo import FjGone, fj_public, fj_web
 from .workflows import read_map
 
-RUN_ID = re.compile(r'"run_id":(\d+)')  # an archive record's own, the first in its line (base.job_record)
-
 
 def run_key(r):
     return (r["forge"], r["repo"], r["id"], r["attempt"])
@@ -113,6 +111,30 @@ def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewr
         with open(path, "a") as f:
             f.write(("\n" if torn else "") + "".join(line(r) for r in changed))
     return n + len(changed)
+
+
+def refile_moved(current, last, jlast):
+    """Refile the GitHub rows of a moved repo under its current slug, in the run ledger `last` and the
+    job archive `jlast`, in place -> {old slug: new slug}. A row keeps the slug its repo had when it
+    was written, so after a move (Kblack0610/.dotfiles -> kblack0610-lab/.dotfiles, 2026-12-08) every
+    reader by slug missed the repo's earlier runs and jobs. A slug outside `current` (the GitHub repos
+    the pass reads) has moved to the one current slug the ledger lists any of its run ids under: GitHub
+    run ids are unique across repos, and a pass lists a moved repo's runs under its new slug. A row the
+    current slug already holds is kept, and its old twin dropped."""
+    now = {r.lower() for r in current}
+    owner = {r["id"]: r["repo"] for r in last.values() if r["forge"] == "github" and r["repo"].lower() in now}
+    to = {}
+    for r in [*last.values(), *jlast.values()]:
+        rid = r.get("id", r.get("run_id"))
+        if r["forge"] == "github" and r["repo"].lower() not in now and rid in owner:
+            to.setdefault(r["repo"], set()).add(owner[rid])
+    moved = {old: new.pop() for old, new in to.items() if len(new) == 1}  # two would be no rename: leave it
+    for rows, key in ((last, run_key), (jlast, job_key)):
+        for k, r in [(k, r) for k, r in rows.items() if r["forge"] == "github" and r["repo"] in moved]:
+            del rows[k]
+            nr = {**r, "repo": moved[r["repo"]]}
+            rows.setdefault(key(nr), nr)
+    return moved
 
 
 def feed_get(cursor):
@@ -370,27 +392,13 @@ def jobs(argv):
     except ValueError:
         return 2, "jobs: --run is a run id, --since is YYYY-MM-DDTHH:MM:SSZ"
     name = argv[0].rpartition(":")[2].lower()
-    # The archive files a record under the slug its repo had when the run finished, and nothing
-    # refiles it after a move (Kblack0610/.dotfiles -> kblack0610-lab/.dotfiles, 2026-12-08). A sync
-    # pass lists those runs under the new slug, and a GitHub run id is unique across repos, so a
-    # github record whose run id the ledger lists under this slug is this repo's under any slug.
-    runs, _, _ = read_ledger(f'"repo":"{name}"')
-    ids = {r["id"] for r in (runs or {}).values() if r["forge"] == "github" and r["repo"].lower() == name}
-    mine = f'"repo":"{name}"'
-    last, _, _ = read_ledger(None, JOBS_LEDGER, job_key,
-                             pick=lambda line: mine in line.lower() or bool((m := RUN_ID.search(line)) and int(m[1]) in ids))
+    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key)
     if last is None:
         return 1, f"no job archive at {JOBS_LEDGER}"
-    rows = {}
-    for r in last.values():
-        ours = r["repo"].lower() == name
-        if (ours or (r["forge"] == "github" and r["run_id"] in ids)) and (run is None or r["run_id"] == run) \
-                and not (since and (when(r.get("created_at")) or since) < since):
-            k = (r["forge"], r["run_id"], r["attempt"])
-            if ours or k not in rows:  # one record per attempt, the current slug's when both hold one
-                rows[k] = r
-    out = sorted(rows.values(), key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
-    return 0, json.dumps(out, separators=(",", ":"))
+    rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
+            and not (since and (when(r.get("created_at")) or since) < since)]
+    rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
+    return 0, json.dumps(rows, separators=(",", ":"))
 
 
 def fj_log_text(steps, got):

@@ -82,8 +82,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           The hub's job log reads Forgejo here, never from Forgejo itself
   schedules-sync jobs <repo> [--run ID] [--since T]
                           the job archive's records of one repo, a JSON array in
-                          created_at order, one object per run attempt: forge, repo (the slug
-                          it was filed under: a moved repo's earlier runs keep its old one), run_id,
+                          created_at order, one object per run attempt: forge, repo, run_id,
                           attempt (the key), created_at, source (exporter, github, forgejo or forgejo-tasks), complete,
                           fetched_at, jobs (id, name, conclusion, runner_name, labels,
                           created_at, started_at, completed_at, url, steps, kind, billed_min, cost_usd). A run missing here,
@@ -260,6 +259,7 @@ from schedules_sync.ledger import (
     jobs,
     new_jobs,
     read_ledger,
+    refile_moved,
     repo_run_costs,
     run_key,
     stale_open,
@@ -431,6 +431,11 @@ def main(argv):
         print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         return 1
+    moved = refile_moved([r for f, r, _, _ in repos if f == "github"], last, jlast)
+    if moved:  # once per move: both files rewritten whole, the archive first, as a crash re-reads the ledger
+        jn, jtorn = write_ledger(jlast, jn, jtorn, [], t, JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=True), False
+        n, torn = write_ledger(last, n, torn, [], t, rewrite=True), False
+        print("schedules-sync: refiled " + ", ".join(f"{o} under {m}" for o, m in sorted(moved.items())), file=sys.stderr)
     opts["prune_prs"](repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
     if prune_sync(sync, repos):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
