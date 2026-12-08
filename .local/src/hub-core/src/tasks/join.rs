@@ -1,4 +1,4 @@
-//! One task row across the whole flow (plan is-allthe-wrok-beign-scalable-cat, P1): [`all`] reads the
+//! One task row across the whole flow (ar-8177, epic ar-7961, phase 1): [`all`] reads the
 //! three stores, each through the reader that owns it, and emits one [`Row`] per piece of work, so
 //! a view is a filter of this one list. It is a read projection: the inbox, the sheets and the
 //! queue keep their stores and writers.
@@ -10,6 +10,8 @@
 //!
 //! The stage ids are `flow.json`'s state ids (a test reads the fixture); a board row with a live
 //! item takes the item's stage, so it is drawn once. The task key is [`Row::key`].
+//! A done item with no board row and no `finished:` stamp has no day to say it finished today, so it
+//! is left out.
 
 use std::collections::HashMap;
 
@@ -117,13 +119,16 @@ fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
     r
 }
 
-fn put_candidate(r: &mut Row, cands: &[Candidate]) {
-    let Some(id) = r.id.as_deref() else { return };
-    let project = r.project.as_deref().unwrap_or_default();
-    let Some(c) = cands
-        .iter()
-        .find(|c| c.key == id && c.project.eq_ignore_ascii_case(project))
-    else {
+/// A backlog row's candidate facts, joined on (project, key) without case; a row a live item
+/// works is no candidate any more, so its stage's facts are the item's.
+fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
+    if r.stage != "backlog" {
+        return;
+    }
+    let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) else {
+        return;
+    };
+    let Some(c) = cands.get(&lower(p, id)) else {
         return;
     };
     r.why = Some(c.why.clone()).filter(|s| !s.is_empty());
@@ -187,6 +192,11 @@ pub fn all(src: &Sources) -> Vec<Row> {
         .iter()
         .map(|p| (p.project.to_lowercase(), p.profile.clone()))
         .collect();
+    let cands: HashMap<(String, String), &Candidate> = src
+        .candidates
+        .iter()
+        .map(|c| (lower(&c.project, &c.key), c))
+        .collect();
     let mut rows: Vec<Row> = src.inbox.iter().map(line_row).collect();
     let mut held: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for r in src.feed.rows.iter().chain(&src.feed.done) {
@@ -194,7 +204,7 @@ pub fn all(src: &Sources) -> Vec<Row> {
             held.insert(lower(p, id));
         }
         let mut row = join_row(r.clone(), &by);
-        put_candidate(&mut row, src.candidates);
+        put_candidate(&mut row, &cands);
         rows.push(row);
     }
     for i in src.items {
@@ -310,7 +320,7 @@ mod tests {
         let rows = run(&f, &[i], &[], &[]);
         assert_eq!(rows.len(), 1, "the row and its item are one task");
         let r = &rows[0];
-        assert_eq!((r.stage.as_str(), r.key()), ("running", "ar-1"));
+        assert_eq!((r.stage.as_str(), r.key().as_str()), ("running", "ar-1"));
         assert_eq!(r.item.as_deref(), Some("s1"));
         assert_eq!(r.session.as_deref(), Some("lab:s1"));
         assert_eq!(r.pr.as_deref(), Some("12"));
@@ -424,13 +434,39 @@ mod tests {
         l.from = "dotfiles".into();
         l.lane = Some("human".into());
         let rows = run(&f, &[], &[l, line("- from the outbox")], &[]);
-        let a = stage(&rows, "- fix the thing");
+        let a = stage(&rows, "dotfiles:- fix the thing");
         assert_eq!(a.stage, "inbox");
         assert_eq!(a.project.as_deref(), Some("dotfiles"));
         assert_eq!(a.lane, "human");
         assert_eq!(a.source.as_deref(), Some("capture"));
         assert_eq!(a.since.as_deref(), Some("2026-12-07"));
-        assert_eq!(stage(&rows, "- from the outbox").project, None);
+        assert_eq!(stage(&rows, "outbox:- from the outbox").project, None);
+    }
+
+    #[test]
+    fn one_line_waiting_in_two_inboxes_is_two_tasks() {
+        let f = feed(vec![], vec![]);
+        let mut a = line("- check CI");
+        a.from = "dotfiles".into();
+        let mut b = line("- check CI");
+        b.from = "game".into();
+        let rows = run(&f, &[], &[a, b], &[]);
+        let keys: std::collections::BTreeSet<String> = rows.iter().map(Row::key).collect();
+        assert_eq!(keys.len(), 2);
+    }
+
+    #[test]
+    fn only_a_backlog_row_carries_candidate_facts() {
+        let f = feed(vec![board("ar-1", "open")], vec![]);
+        let c = Candidate {
+            project: "dotfiles".into(),
+            key: "ar-1".into(),
+            why: "stale".into(),
+            ..Candidate::default()
+        };
+        let running = [item("a", State::Running, Some("ar-1"))];
+        let rows = run(&f, &running, &[], std::slice::from_ref(&c));
+        assert_eq!(rows[0].why, None, "a candidate snapshot may lag the queue");
     }
 
     #[test]
@@ -458,7 +494,7 @@ mod tests {
         let items = [item("a", State::Running, Some("ar-2"))];
         let rows = run(&f, &items, &[line("- x")], &[]);
         let v = View::new::<Row>("stage:running", "all", "", "");
-        let keys: Vec<&str> = v.apply(&rows).iter().map(|r| r.key()).collect();
+        let keys: Vec<String> = v.apply(&rows).iter().map(|r| r.key()).collect();
         assert_eq!(keys, ["ar-2"]);
         let v = View::new::<Row>("stage:inbox", "all", "", "");
         assert_eq!(v.apply(&rows).len(), 1);
