@@ -178,19 +178,20 @@ sandbox_real_tools() {
 # sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
+# A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
+# the built front copied to $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> linking to it, so the front finds the
+# copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
 sandbox_split_tool() {
+  local front="fleet/target/release/$1"
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
-  ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
-  # agent-queue's bash calls the Rust front for its store ops (`$AQ_BIN/agent-queue store`), so its bin
-  # entry is the built front, as on a node. A copy at the repo's layout, never a link: the front finds its
-  # bash four levels up from its own canonical path (front::bash_dir), which must be this copy.
-  local front="$REPO_ROOT/.local/src/fleet/target/release/$1"
-  if [ "$1" = agent-queue ] && [ -x "$front" ]; then
-    mkdir -p "$SANDBOX/src/fleet/target/release"
-    cp "$front" "$SANDBOX/src/fleet/target/release/$1"
-    ln -sfn "../src/fleet/target/release/$1" "$SANDBOX/bin/$1"
+  if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
+    mkdir -p "$SANDBOX/src/${front%/*}"
+    cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
+    ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+  else
+    ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
 }
 
