@@ -262,11 +262,18 @@ async function parkAsk(id, unpark) {
   if (askst.sending[key]) return;
   markSending(key, unpark ? "unpark" : "park");
   askst.parkErr = "";
-  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, throws: true }); }
+  // Done, the row leaves the Parked list now, on a copy (mutate into), never the answer drawn; the
+  // read refreshAsks starts below says the rest.
+  const gone = (d) => {
+    if (!d?.rows?.some((a) => a.id === id)) return undefined;
+    d.rows = d.rows.filter((a) => a.id !== id); d.table.total--; d.table.shown--;
+    return d;
+  };
+  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, into: { [PARKED_API]: gone }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
-  // The row leaves the page now; the read refreshAsks starts below says the rest.
-  if (pkd.data?.rows.some((a) => a.id === id)) { pkd.data.rows = pkd.data.rows.filter((a) => a.id !== id); pkd.data.table.total--; pkd.data.table.shown--; }
+  const p = queryPeek(pkd.path()); // the list is on no queryTab: it takes the copy here
+  if (p && p.path === pkd.path()) pkd.take(p);
   drawAsks();
   refreshAsks();
   if (typeof refreshHome === "function") refreshHome();
@@ -276,10 +283,10 @@ async function parkAsk(id, unpark) {
 // shared table (table.js) under its own `p` view keys (pq, ps, psort, pdir, ppg), served by
 // /api/asks/parked (hub_core::parked_asks). A search in it repaints only its own rows, so typing
 // keeps focus; another table's search leaves it for the next draw (home.js HOME_TABLES).
-const PARKED_PRE = "p";
+const PARKED_PRE = "p", PARKED_API = "/api/asks/parked";
 const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question: ["question"], ask: ["ask"] };
 const pkd = tblTab({
-  tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: "/api/asks/parked", hint: "search, or project:dotfiles",
+  tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: PARKED_API, hint: "search, or project:dotfiles",
   open: () => askst.open, wrap: (h) => `<div data-tbl="${PARKED_PRE}">${h}</div>`,
   render: () => { if (st.tab === "home" && !pkd.repaint()) renderHome(); },
   body: (t) => parkedBody(t.data),

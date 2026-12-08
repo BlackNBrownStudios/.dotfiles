@@ -55,8 +55,11 @@ pub struct BoardQuery {
 /// The feed with its rows narrowed to the scope and the view, one page of them (`layout`'s
 /// `board` size), and the controls that drew them. Each row carries the hub's words for it:
 /// `label`, its section cell (`NEXT UP (10)` over a section's first row, and over a page's first
-/// row so a later page still names its section), and `when`, its queue state and forecast or its
-/// close day and PRs. `rows` is the page and nothing else, so a write's row index is into it.
+/// row so a later page still names its section, or every row's own section where a sort or the
+/// tree chip reorders them), `when`, its queue state and forecast or its close day and PRs, and
+/// `owner`, who does it (`Row::who`: its tag, else its sheet); `depth` is its place in the tree
+/// while the tree chip keeps its own order, else 0. `rows` is the page and nothing else, so a
+/// write's row index is into it.
 /// `tiers` is the scope's agent board and epic counts, the words the hub's Board heading shows.
 /// The release windows are Projects' Sprints inner tab's (`crate::sprints`), not the board's.
 fn shown(f: &Feed, q: &BoardQuery) -> Value {
@@ -64,7 +67,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut kept, mut table) = view.summary(&rows);
     let all: Vec<&Row> = kept.iter().map(|r| **r).collect();
-    let mut labels = tasks::section_labels(&all, !q.sort.is_empty());
+    let mut labels = tasks::section_labels(&all, view.sorted::<Row>());
     let page = q.pg.parse().unwrap_or(1);
     table::page(&mut kept, &mut table, page, layout::page_rows("board"));
     if let Some(p) = table.pager {
@@ -80,12 +83,15 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
         }
     }
     let kept: Vec<&Row> = kept.into_iter().copied().collect();
+    let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
         .iter()
         .zip(labels)
         .map(|(r, label)| {
             let mut v = json!(r);
             v["label"] = json!(label);
+            v["owner"] = json!(r.who());
+            v["depth"] = json!(if tree { r.depth } else { 0 });
             v["when"] = json!(r.when());
             v["actions"] = json!(r.actions());
             v
@@ -358,6 +364,10 @@ mod tests {
             .collect();
         assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)", "DONE 11-05 (1)"]);
         assert_eq!(all["rows"][3]["when"], "11-05  pr 63");
+        assert_eq!(
+            all["rows"][0]["owner"], "agent",
+            "who does it, the sheet with no tag"
+        );
         assert_eq!(all["today"], "2026-11-06");
         assert_eq!(all["table"]["total"], 4);
         assert!(
@@ -385,11 +395,29 @@ mod tests {
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
-        assert_eq!(one["table"]["states"][7]["name"], "urgent");
+        assert_eq!(one["table"]["states"][8]["name"], "urgent");
         assert_eq!(
-            one["table"]["states"][7]["n"], 0,
+            one["table"]["states"][8]["n"], 0,
             "the query narrows the chips"
         );
+    }
+
+    #[test]
+    fn the_tree_chip_sends_each_rows_depth_and_a_picked_sort_sends_none() {
+        let mut f = fixture();
+        f.rows[1].depth = 1;
+        let q = |sort: &str| BoardQuery {
+            s: tasks::TREE.into(),
+            sort: sort.into(),
+            ..Default::default()
+        };
+        let depth = |v: Value| -> Vec<u64> {
+            let rows = v["rows"].as_array().unwrap().clone();
+            rows.iter().map(|r| r["depth"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(depth(shown(&f, &q(""))).iter().sum::<u64>(), 1);
+        // NEGATIVE CONTROL: a sort the human picks reorders the rows, so no title steps in.
+        assert_eq!(depth(shown(&f, &q("text"))), [0, 0, 0]);
     }
 
     #[test]

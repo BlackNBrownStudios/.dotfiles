@@ -63,23 +63,26 @@ function pFocusDialog(f) {
   pst.pfkey = key;
   $(P_FOCUS_DLG + "-body").innerHTML = pFocusFields(f);
 }
-// Focus from the dialog: a refusal stays in it, a success closes it and the list reads again.
+// The keys a project write moves: the list (every card under an opened project) and Settings'
+// project table, which shows the prio.
+const P_WRITES = ["/api/projects", "/api/settings"];
+// Focus from the dialog: a refusal stays in it, a success closes it and the list reads again
+// (mutate's invalidates, as every write here).
 async function pFocusGo() {
   const { key, hours } = pst.pfocus;
   if (!key) { dialogSay(P_FOCUS_DLG, "Pick a project."); return; }
   const [profile, name] = key.split("/");
   dialogSay(P_FOCUS_DLG, "", true, "Focusing...");
   try {
-    await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, throws: true });
+    await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, invalidates: P_WRITES, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
   pst.pfmsg = "";
   dialogClose(P_FOCUS_DLG);
-  refreshProjects();
 }
 async function pFocusClear(key) {
   const [profile, name] = key.split("/");
-  try { await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "normal" }, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
-  refreshProjects();
+  try { await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "normal" }, invalidates: P_WRITES, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  renderProjects();
 }
 
 // Deliverables: one row per open feature epic across every project (/api/deliverables,
@@ -322,12 +325,11 @@ async function pAct(name, key) {
   renderProjects();
   try {
     const [action, params, ask] = run;
-    const r = await mutate({ action, params, ask, throws: true });
+    const r = await mutate({ action, params, ask, invalidates: P_WRITES, throws: true });
     if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
   } catch (e) { a.msg = e.message; a.bad = true; }
   a.busy = false;
   renderProjects();
-  refreshProjects();
   pReadPage(c.name);
 }
 

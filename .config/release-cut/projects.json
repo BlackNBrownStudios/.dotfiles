@@ -15,5 +15,11 @@
     "tag_prefix": "binks-",
     "cut_hour": "22:00",
     "tests": { "workflow": "ci.yml", "tested": "head" }
+  },
+  "bnb-studios": {
+    "cut_workflow": "cut-bnb-studios.yml",
+    "tag_prefix": "bnb-studios-",
+    "cut_hour": "22:00",
+    "tests": { "workflow": "ci.yml", "tested": "head" }
   }
 }
