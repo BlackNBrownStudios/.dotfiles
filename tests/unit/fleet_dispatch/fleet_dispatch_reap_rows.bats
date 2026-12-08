@@ -798,6 +798,16 @@ rerun_item() {
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 
+# ended_on_row <slug> <finished> <status> [field: value]... -- a second ended item on pr_item's row, written into done/
+# with its end fields: a cancel through agent-queue closes the item's session, whose helper the sandbox lacks.
+ended_on_row() {
+  local slug=$1 fin=$2 st=$3 f; shift 3
+  started_item "$slug" lab:game-agent-2 run '' 'board:game:fix crash' done/2026-11-03
+  f="$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$slug.md"
+  sed -i "s/^lane: human/lane: agent/; /^---$/i status: $st\nfinished: $fin" "$f"
+  local kv; for kv in "$@"; do sed -i "/^---$/i $kv" "$f"; done
+}
+
 @test "reap: an older returned item leaves the row to a newer one cancelled as done, which drops it (ar-7930)" {
   # 2026-12-07: the returned item settled first and un-started ar-7930, so its rerun's cancel --as done never dropped it.
   pr_item OPEN
@@ -805,9 +815,7 @@ rerun_item() {
   agent-queue move fix-crash done --status cancelled >/dev/null
   local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
-  started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
-  agent-queue set fix-crash-2 lane=agent >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel fix-crash-2 --why "already fixed by #12" --as done >/dev/null
+  ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: already fixed by #12' 'cancel_as: done'
   run settle_row fix-crash
   assert_success
   assert_output ''
@@ -827,11 +835,7 @@ rerun_item() {
   agent-queue move fix-crash done --status failed >/dev/null
   local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/' "$f"
-  started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
-  agent-queue set fix-crash-2 lane=agent >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel fix-crash-2 --why "parked on a gate" >/dev/null
-  f=$(grep -rl '^slug: fix-crash-2' "$AGENT_QUEUE_DIR/done" | head -1)
-  sed -i '0,/^status: /s//end_reason: returned\n&/' "$f"
+  ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
   run settle_row fix-crash
   assert_success
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed)'
