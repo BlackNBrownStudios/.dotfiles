@@ -4,11 +4,10 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::R;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, head, Value};
 use std::cmp::Ordering;
-
-type R<T> = Result<T, String>;
 
 /// What reds_json gathered beside the queue items, and its settings.
 pub struct Facts {
@@ -98,19 +97,10 @@ fn title(item: &Value) -> R<&str> {
     }
 }
 
-/// The first `n` codepoints of `s` (jq's `.[0:n]` on a string).
-fn head(s: &str, n: usize) -> &str {
-    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
-}
-
 /// The board row the item works as, its id alone (ar-5133): its row:, else the row it was
 /// promoted from, past its last `:`; null when that is empty.
 fn rowid(item: &Value) -> R<Value> {
-    let row = match item.at("row") {
-        Value::Null | Value::Bool(false) => "",
-        Value::Str(s) => s.as_str(),
-        other => return Err(format!("row {} is not text", other.to_json())),
-    };
+    let row = text_or_empty(item, "row")?;
     let r = if !row.is_empty() {
         row
     } else {
@@ -185,22 +175,19 @@ fn cleanup_row(item: &Value, went: &[&Value], held: &[&str], f: &Facts) -> R<Val
 
 /// `(x // 0) > fin` in jq's order of values.
 fn after(x: &Value, fin: f64) -> bool {
-    let x = if x.truthy() {
-        x.clone()
-    } else {
-        Value::Num(0.0)
-    };
-    json::cmp(&x, &Value::Num(fin)) == Ordering::Greater
+    let zero = Value::Num(0.0);
+    let x = if x.truthy() { x } else { &zero };
+    json::cmp(x, &Value::Num(fin)) == Ordering::Greater
 }
 
 /// A merged fix's outcome: fixed while nothing it was queued for is red; else its route's word
 /// when its title is routed; owned when its watch was quarantined after the merge; came back when
 /// its watch tripped after the merge; else still red.
-fn merged_outcome(t: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &Facts) -> R<Value> {
+fn merged_outcome(flat: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &Facts) -> R<Value> {
     if !red {
         return Ok(s("fixed"));
     }
-    let routed = lookup(&f.alerted, &s(&t.replace('\n', " ")))?;
+    let routed = lookup(&f.alerted, &s(flat))?;
     if *routed != Value::Null {
         return Ok(routed.clone());
     }
@@ -219,7 +206,7 @@ fn merged_outcome(t: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &Fact
 /// A red fix's outcome: queued, fixing, the merged outcome, cancelled, needs merge, cleared or no fix.
 fn outcome(
     item: &Value,
-    t: &str,
+    flat: &str,
     parsed: &Value,
     red: bool,
     fin: Option<f64>,
@@ -231,7 +218,7 @@ fn outcome(
     } else if !is("state", "done") {
         "fixing"
     } else if *item.at("merged") != Value::Null {
-        return merged_outcome(t, parsed, red, fin, f);
+        return merged_outcome(flat, parsed, red, fin, f);
     } else if is("status", "cancelled") {
         "cancelled"
     } else if *item.at("pr") != Value::Null {
@@ -246,7 +233,8 @@ fn outcome(
 /// One red fix's row, without its due time.
 fn red_row(item: &Value, f: &Facts) -> R<Value> {
     let t = title(item)?;
-    let parsed = lookup(&f.parsed, &s(&t.replace('\n', " ")))?;
+    let flat = t.replace('\n', " ");
+    let parsed = lookup(&f.parsed, &s(&flat))?;
     let parsed = if parsed.truthy() {
         parsed
     } else {
@@ -278,7 +266,7 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
         &["state", "session", "queued", "finished", "pr", "merged"],
     ));
     kv.push(("fix_min".into(), fix_min));
-    kv.push(("outcome".into(), outcome(item, t, parsed, red, fin, f)?));
+    kv.push(("outcome".into(), outcome(item, &flat, parsed, red, fin, f)?));
     Ok(Value::Obj(kv))
 }
 
@@ -330,17 +318,16 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
         .collect::<R<Vec<_>>>()?;
     let p90 = p90(&reds, f.samples);
     let mut out = Vec::with_capacity(reds.len() + cleanups.len());
-    for r in reds {
+    for mut r in reds {
         let in_hand = [s("queued"), s("fixing")].contains(r.at("outcome"));
         let due = match p90.filter(|_| in_hand) {
             Some(p) => ep(r.at("queued"))?.map_or(Value::Null, |q| Value::Num(q + p * 60.0)),
             None => Value::Null,
         };
-        let Value::Obj(mut kv) = r else {
-            unreachable!()
-        };
-        kv.push(("due".into(), due));
-        out.push(Value::Obj(kv));
+        if let Value::Obj(kv) = &mut r {
+            kv.push(("due".into(), due));
+        }
+        out.push(r);
     }
     out.extend(cleanups);
     Ok(out)

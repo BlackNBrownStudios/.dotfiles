@@ -3,10 +3,9 @@
 //! ledger.sh keeps the read. A field jq could not have read the same way (an age that is not a
 //! number, a question that is not text) fails the call, as it failed the jq.
 
+use super::R;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
-
-type R<T> = Result<T, String>;
 
 fn rows(v: &Value) -> R<&[Value]> {
     match v {
@@ -45,9 +44,11 @@ fn or_dash(row: &Value, k: &str) -> String {
 /// A question as a table cell: its pipes escaped, past 140 codepoints cut with "...".
 fn cell(q: &str) -> String {
     let q = q.replace('|', "\\|");
-    match q.char_indices().nth(140) {
-        Some((i, _)) => format!("{}...", &q[..i]),
-        None => q,
+    let h = json::head(&q, 140);
+    if h.len() < q.len() {
+        format!("{h}...")
+    } else {
+        q
     }
 }
 

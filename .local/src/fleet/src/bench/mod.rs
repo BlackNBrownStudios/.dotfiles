@@ -8,3 +8,6 @@ pub mod kpi;
 pub mod ledger;
 pub mod outcomes;
 pub mod reds;
+
+/// A reader's result: its value, or why jq would have failed.
+pub(crate) type R<T> = Result<T, String>;
