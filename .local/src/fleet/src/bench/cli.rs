@@ -30,8 +30,23 @@
 //!   what the fleet did since, compact JSON or with `--text` its lines.
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
+//!
+//! The reds ops (reds.sh's math over what it gathered):
+//!
+//! - `reds-json --live FILE --watches FILE --holds FILE --parsed FILE --alerted FILE
+//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
+//!   row a line, from the queue items' array on stdin; `--live` is a file of keys, one a line, the
+//!   rest each a JSON value in its file.
+//! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N`: those rows, read on stdin,
+//!   as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text.
+//!
+//! The asks ops read ask_rows' array on stdin:
+//!
+//! - `asks-page --last TEXT`: the digest page, the sessions sampled at TEXT.
+//! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
+//! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
-use super::{board, flow, kpi, outcomes};
+use super::{board, flow, kpi, ledger, outcomes, reds};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -72,17 +87,30 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
 }
 
+/// stdin's text, a bad byte read as U+FFFD, as jq reads it.
+fn stdin_text() -> Result<String, Fail> {
+    let mut b = Vec::new();
+    std::io::stdin()
+        .read_to_end(&mut b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
 /// The one JSON value on stdin (a board report).
 fn stdin_value() -> Result<json::Value, Fail> {
-    let mut s = String::new();
-    std::io::stdin()
-        .read_to_string(&mut s)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    json::stream(&s)
+    json::stream(&stdin_text()?)
         .next()
         .and_then(Result::ok)
         .map(|(v, _)| v)
         .ok_or_else(|| Fail::Read("stdin holds no JSON".into()))
+}
+
+/// Every JSON value on stdin, as `jq -s` slurps them.
+fn stdin_values() -> Result<Vec<json::Value>, Fail> {
+    json::stream(&stdin_text()?)
+        .map(|r| r.map(|(v, _)| v))
+        .collect::<Result<_, _>>()
+        .map_err(|_| Fail::Read("stdin is not JSON".into()))
 }
 
 fn print(text: &str) -> Result<(), Fail> {
@@ -139,6 +167,8 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
+        op if op.starts_with("reds-") => reds_op(c)?,
+        op if op.starts_with("asks-") => asks_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -287,6 +317,92 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
         }
     }
     print(&out)
+}
+
+/// The lines of the file a flag names, empty ones left out (`jq -Rs 'split("\n")'` less "").
+fn lines_flag(c: &Call, flag: &str) -> Result<Vec<String>, Fail> {
+    let f = need(c, flag)?;
+    let b = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+    let text = String::from_utf8_lossy(&b);
+    Ok(text
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// reds-json: reds_json's rows from the items on stdin and what reds.sh gathered.
+fn reds_json(c: &Call) -> Result<(), Fail> {
+    const FILES: [&str; 6] = [
+        "--live",
+        "--watches",
+        "--holds",
+        "--parsed",
+        "--alerted",
+        "--quarantined",
+    ];
+    flags_only(
+        c,
+        &[&FILES[..], &["--now", "--hold-s", "--samples"]].concat(),
+    )?;
+    let (now, hold_s, samples) = (
+        whole::<i64>(c, "--now")?,
+        number(c, "--hold-s")?,
+        number(c, "--samples")?,
+    );
+    let f = reds::Facts {
+        live: lines_flag(c, "--live")?,
+        watches: json_flag(c, "--watches")?,
+        holds: json_flag(c, "--holds")?,
+        parsed: json_flag(c, "--parsed")?,
+        alerted: json_flag(c, "--alerted")?,
+        quarantined: json_flag(c, "--quarantined")?,
+        now: now as f64,
+        hold_s,
+        samples,
+    };
+    let rows = reds::rows(&stdin_value()?, &f).map_err(Fail::Read)?;
+    print(&rows.iter().map(|r| r.to_json() + "\n").collect::<String>())
+}
+
+fn reds_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        "reds-json" => return reds_json(c),
+        "reds-counts" => {
+            flags_only(c, &["--fix", "--partial"])?;
+            let (fix, rc) = (whole::<i64>(c, "--fix")?, whole::<i32>(c, "--partial")?);
+            reds::counts(&stdin_values()?, fix as f64, rc != 0)
+        }
+        "reds-table" => {
+            flags_only(c, &["--days"])?;
+            let days = whole::<u32>(c, "--days")?;
+            reds::table(&stdin_values()?, &days.to_string())
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text.map_err(Fail::Read)?)
+}
+
+fn asks_op(c: &Call) -> Result<(), Fail> {
+    let text = match c.op.as_str() {
+        "asks-page" => {
+            flags_only(c, &["--last"])?;
+            let last = need(c, "--last")?;
+            ledger::page(&stdin_value()?, last)
+        }
+        "asks-line" => {
+            flags_only(c, &["--top", "--max"])?;
+            let (top, max) = (whole::<usize>(c, "--top")?, number(c, "--max")?);
+            ledger::line(&stdin_value()?, top, max)
+        }
+        "asks-counts" => {
+            flags_only(c, &["--stale-days"])?;
+            let d = number(c, "--stale-days")?;
+            ledger::counts(&stdin_value()?, d)
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text.map_err(Fail::Read)?)
 }
 
 pub fn run(args: &[String]) -> i32 {

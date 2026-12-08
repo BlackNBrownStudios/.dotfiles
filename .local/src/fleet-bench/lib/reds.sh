@@ -533,55 +533,14 @@ reds_json() {
   alerted=$(routed_titles "$items") || return 1
   quarantined=$(quarantined_watches "$t") || return 1
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
-  live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u | jq -Rsc 'split("\n") | map(select(. != ""))')
+  live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u)
   watches=$(watch_trips)
-  jq -c --slurpfile live <(printf '%s\n' "$live") --slurpfile w <(printf '%s\n' "$watches") \
-    --slurpfile holds <(printf '%s\n' "$holds") --argjson clock "$t" \
-    --slurpfile parsed <(printf '%s\n' "$parsed") --slurpfile alerted <(printf '%s\n' "$alerted") \
-    --slurpfile quarantined <(printf '%s\n' "$quarantined") \
-    --argjson h "$((HOLD_HOURS * 3600))" --argjson n "$REDS_ETA_SAMPLES" "$JQ_LIB"'
-    # each grows with the queue or the watches, past the 128 KB one argument can carry: they come in as files
-    $live[0] as $live | $w[0] as $w | $holds[0] as $holds | $parsed[0] as $parsed | $alerted[0] as $alerted | $quarantined[0] as $quarantined
-    | def title: .title // .task // "";
-    # the board row the item works as, its id alone (ar-5133): its row:, else the row it was promoted from (agent-queue item_row)
-    def rowid: (.row // "") as $r | (.from // "") as $f
-        | (if $r != "" then $r elif ($f | startswith("board:")) then ($f | ltrimstr("board:")) else "" end)
-        | (split(":") | last // "") | if . == "" then null else . end;
-    ([$holds[].merges[].slug]) as $went
-    | ([.[] | select(tagged("red")) | title | select(startswith("fix(hold): "))]) as $held
-    | ([.[] | select(tagged("cleanup") and (tagged("red") | not) and (.merged // "") != "")
-        | {slug, row: rowid, project: (.project // ""), red: ("cleanup " + (title[0:60])), cause: null, state, queued, finished, pr, merged,
-           fix_min: null, cleanup: true,
-           outcome: (.slug as $s | if $s | IN($went[]) then "went red"
-                     elif any($held[]; contains(" \($s) (")) then "recovered"
-                     elif $clock - ((.finished | ep) // 0) < $h then "holding" else "held" end)}]) as $cleanups
-    | [.[] | select(tagged("red")) | title as $t
-    | ($parsed[$t | gsub("\n"; " ")] // {}) as $r
-    | ((" " + (.tags // "") + " ") | capture(" cause:(?<c>[^ ]+) ").c // null) as $cause
-    | ([$live[] as $k | select($t | startswith($k))] | length > 0) as $red
-    | (.finished | ep) as $fin
-    | {slug, row: rowid, project: (.project // ""), red: (if $r.name then "\($r.area) \($r.name)" else $t[0:60] end), cause: $cause, state,
-       session, queued, finished, pr, merged,
-       fix_min: (if .merged != null and $fin != null and (.queued | ep) != null then ((($fin - (.queued | ep)) / 60) | floor) else null end),
-       outcome: (
-         if .state == "queued" then "queued"
-         elif .state != "done" then "fixing"
-         elif .merged != null then
-           (if $red | not then "fixed"
-            elif $alerted[$t | gsub("\n"; " ")] != null then $alerted[$t | gsub("\n"; " ")]
-            elif $r.area == "watch" and $fin != null and ($quarantined[$r.name] // 0) > $fin then "owned"
-            elif $r.area == "watch" and $fin != null and ($w[$r.name] // 0) > $fin then "came back"
-            else "still red" end)
-         elif .status == "cancelled" then "cancelled"
-         elif .pr != null then "needs merge"
-         elif .status == "ok" then "cleared"
-         else "no fix" end)}] as $reds
-    # A fix in hand is due once it has taken as long as 9 in 10 of the window'"'"'s merged fixes did
-    # (nearest rank), counted from when it was queued; fewer than $n merged fixes give no due time.
-    | ([$reds[] | .fix_min // empty] | sort) as $m
-    | (if ($m | length) >= $n then $m[((($m | length) * 0.9) | ceil) - 1] else null end) as $p90
-    | ($reds[] | . + {due: (if $p90 != null and (.outcome == "queued" or .outcome == "fixing") and (.queued | ep) != null
-                             then (.queued | ep) + $p90 * 60 else null end)}), $cleanups[]' <<<"$items" || return 1
+  # the math is the binary's (src/bench/reds.rs); each input grows with the queue or the watches,
+  # past the 128 KB one argument can carry, so they go in as files
+  bench_store reds-json --live <(printf '%s\n' "$live") --watches <(printf '%s\n' "$watches") \
+    --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --alerted <(printf '%s\n' "$alerted") \
+    --quarantined <(printf '%s\n' "$quarantined") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }
 
@@ -590,11 +549,9 @@ reds_json() {
 # reds_unfixed alone is ? when a cleanup hold cannot be (reds_json returns 3), since it reads what is red now
 reds_counts() {
   local rows rc=0
-  rows=$(reds_json "$1" | jq -cs .) || rc=$?
+  rows=$(reds_json "$1") || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { echo "reds_unfixed=?"; echo "red_fix_min_p50=?"; return 0; }
-  jq -r --argjson fix "$FIX_SINCE" --argjson part "$rc" "$JQ_LIB"'"reds_unfixed=\(if $part != 0 then "?" else [.[] | select((.outcome == "still red" or .outcome == "came back")
-      and ((.finished | ep) // $fix) >= $fix)] | length end)",
-    "red_fix_min_p50=\([.[] | .fix_min // empty] | sort | if length == 0 then "?" else .[(length - 1) / 2 | floor] end)"' <<<"$rows"
+  bench_store reds-counts --fix "$FIX_SINCE" --partial "$rc" <<<"$rows"
 }
 
 cmd_reds() {
@@ -618,11 +575,5 @@ cmd_reds() {
   fi
   if [ "$json" = 1 ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   [ -n "$rows" ] || { echo "no red fix queued in the last $REDS_DAYS days"; return 0; }
-  jq -rs --arg d "$REDS_DAYS" '
-    def words: group_by(.outcome) | map("\(length) \(.[0].outcome)") | join(", ");
-    map(select(.cleanup | not)) as $f | map(select(.cleanup)) as $c
-    | (if $f == [] then empty else "\($f | length) red fix\(if ($f | length) == 1 then "" else "es" end) in \($d)d: \($f | words)" end),
-    (if $c == [] then empty else "\($c | length) cleanup merge\(if ($c | length) == 1 then "" else "s" end) in \($d)d: \($c | words)" end),
-    "", "| item | red | outcome | queued | fix min | PR |", "|---|---|---|---|---|---|",
-    (.[] | "| \(.slug) | \(.red) | \(.outcome) | \(.queued // "-" | .[0:16]) | \(.fix_min // "-") | \(.pr // "-") |")' <<<"$rows"
+  bench_store reds-table --days "$REDS_DAYS" <<<"$rows"
 }
