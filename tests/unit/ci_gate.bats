@@ -500,7 +500,7 @@ unseeded() {
   local v dflt
   dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
   [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
-  for v in $(grep -E "^ +tmux: .*schedule" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
+  for v in $(grep -E "^ +tmux: .*sweep" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
     [ "$v" = "$dflt" ] || grep -qF "          tmux: '$v'" "$1" || echo "$v"
   done
 }
@@ -745,7 +745,7 @@ EOF
     run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
     assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
   done
-  # The schedule is the only run on main that is not manual (ci.md: a nightly on main runs the full suite).
+  # The schedule is the only run on main that is not manual (ci.md: the full suite runs on main at least every three hours).
   run python3 -I -c 'import sys, yaml
 on = yaml.safe_load(open(sys.argv[1]))[True]
 print(sorted(on))' "$WF"
@@ -878,9 +878,32 @@ True"
   assert_output 1
 }
 
-@test "main's full suite runs daily, and a manual run cannot cancel the pending schedule run" {
-  run grep -E "^    - cron: '[0-9]+ [0-9]+ \* \* \*'" "$WF"
+# cron_hours <wf>: the UTC hours the schedule fires, one per line, sorted
+cron_hours() {
+  python3 -I -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+hs = set()
+for e in (d.get(True) or d.get("on"))["schedule"]:
+    m, h, *rest = e["cron"].split()
+    assert rest == ["*", "*", "*"], e
+    hs.update(int(x) for x in h.split(","))
+print("\n".join(str(x) for x in sorted(hs)))' "$1"
+}
+
+@test "main's full suite runs at least every three hours, the drift sweep's run among them, and a manual run cannot cancel the pending schedule run" {
+  # ci.md Tiers: the full suite runs on main at least every three hours.
+  run cron_hours "$WF"
   assert_success
+  gaps=$(printf '%s\n' "$output" | awk 'NR == 1 { first = $1 } NR > 1 && $1 - prev > 3 { bad = 1 } { prev = $1 } END { if (24 - prev + first > 3) bad = 1; print bad + 0 }')
+  [ "$gaps" = 0 ] || fail "a gap of more than three hours between schedule runs: $output"
+  # The cron SWEEP names is one the schedule lists.
+  sweep=$(sed -nE "s/^      SWEEP: .*github\.event\.schedule == '([^']+)'.*/\1/p" "$WF")
+  [ -n "$sweep" ] || fail "no SWEEP cron read from the image job"
+  grep -qF -- "- cron: '$sweep'" "$WF" || fail "SWEEP names cron '$sweep', which no schedule entry lists"
+  # Negative control: a daily-only schedule leaves a gap.
+  python3 -I -c 'import sys, re; s = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(re.sub(r"\n    - cron: .17 1,7[^\n]*", "", s))' "$WF" "$BATS_TEST_TMPDIR/daily.yml"
+  run cron_hours "$BATS_TEST_TMPDIR/daily.yml"
+  assert_output 4
   run sed -n '/^concurrency:$/,/^[a-z]/{s/^  group: //p}' "$WF"
   assert_output --partial '${{ github.event_name }}'
   # Negative control: a group without the event, as before, is caught.
