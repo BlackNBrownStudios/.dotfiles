@@ -204,12 +204,17 @@ starved_run() {
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
   # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
-  # pass can start that item until one copy goes.
+  # pass can start that item until one copy goes. On a trip it goes before the probe's own lines, whose last
+  # one triage files the red under; on a clean probe it replaces the body, which said nothing starved.
   local twins
   twins=$(queue_twins)
   if [ -n "$twins" ]; then
-    starve_mark twin; [ "$rc" -gt 1 ] || rc=1
-    printf '%s\n' "$twins" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
+    starve_mark twin
+    if [ "$rc" = 0 ]; then
+      rc=1; printf '%s\n' "$twins" >"$out"
+    else
+      printf '%s\n' "$twins" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
+    fi
   fi
   [ "$rc" -gt 1 ] || starve_record "$starve_marks"
   [ "$rc" != 1 ] || starve_reason "$starve_marks"
@@ -1051,7 +1056,7 @@ starve_fresh() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_unjudged and starve_low as 0/1
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_unjudged and starve_low as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from

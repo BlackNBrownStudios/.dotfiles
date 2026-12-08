@@ -747,7 +747,9 @@ load 'main'
   stub agent-hold 'exit 1'
   run starved_run
   assert_failure
-  assert_output --partial 'twin is one item in 2 active files'
+  # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
+  refute_output --partial 'so nothing is starved'
+  [[ "${lines[-1]}" == 'twin is one item in 2 active files'* ]]
   # Negative control: one copy gone, nothing trips.
   rm "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
   run starved_run

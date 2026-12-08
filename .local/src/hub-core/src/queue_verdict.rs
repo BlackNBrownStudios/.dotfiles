@@ -70,11 +70,12 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// The queue-starved probe's branches as `fleet-dispatch stats` publishes them (`starve_<branch>`,
 /// the record `fleet-dispatch starved` writes), in the order their lines are raised. Hold and item
 /// are dispatch's (queued -> running); unowned rows, unjudged rows and low water are promote's
-/// (backlog -> queued), which a dispatch pass cannot clear.
-const TRIPS: &[&str] = &["hold", "item", "rows", "unjudged", "low"];
+/// (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active queue
+/// files) rides its own line too: no pass or gate clears it, only deleting the extra copy.
+const TRIPS: &[&str] = &["hold", "item", "twin", "rows", "unjudged", "low"];
 
-/// A branch whose line rides dispatch; the rest ride promote. `unnamed` is a trip the feed names no
-/// branch for.
+/// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
+/// is a trip the feed names no branch for.
 fn on_dispatch(trip: &str) -> bool {
     matches!(trip, "hold" | "item" | "unnamed")
 }
@@ -107,6 +108,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
             "{rows} board row(s) stuck: unowned two passes with no route move, or on a gate that never clears"
         ),
         "unjudged" => "Board rows sat unjudged, and no pass judged any for an hour".into(),
+        "twin" => "A queue item sits in two active files, so no pass can start it".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
 }
@@ -118,7 +120,7 @@ fn act(key: &str) -> &'static str {
         "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
         "rows" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
-        "unnamed" => "Run fleet-dispatch starved",
+        "unnamed" | "twin" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
@@ -151,7 +153,7 @@ pub const BACKLOG: &str = "#flow/candidates";
 fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
-        | "unnamed" => UP_NEXT,
+        | "unnamed" | "twin" => UP_NEXT,
         "rows" | "unjudged" | "low" => BACKLOG,
         "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
@@ -311,7 +313,8 @@ impl Verdict {
         self.trips().into_iter().any(on_dispatch)
     }
 
-    /// The lines of the branches that tripped on promote, in `TRIPS` order, each with its key.
+    /// The lines of the branches off dispatch's starve sentence (promote's, and a twin), in `TRIPS`
+    /// order, each with its key.
     fn promote_starves(&self) -> Vec<(String, &'static str)> {
         let rows = self.get("dispatch.starve_rows").unwrap_or(0);
         self.trips()
@@ -875,6 +878,35 @@ pub(crate) mod tests {
                 "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
                 "Paused: the fleet is at its session target of 24",
             ]
+        );
+    }
+
+    #[test]
+    fn a_twin_trip_is_its_own_red_dispatch_line_past_a_gate() {
+        // A twin (fix-queue-twin-item-write) is named on its own red dispatch line, never as
+        // "unnamed", and a gate that paused the pass does not swallow it.
+        let twin = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_twin=1",
+            "summary_dispatch.room_held_slots=1",
+        ]);
+        let l = twin.lines(Ready::default);
+        let t = l
+            .iter()
+            .find(|l| l.text.contains("two active files"))
+            .unwrap_or_else(|| panic!("{l:?}"));
+        assert_eq!(
+            (t.level, t.act.as_str(), t.node, t.to.as_str()),
+            (
+                Level::Red,
+                "Run fleet-dispatch starved",
+                "dispatch",
+                UP_NEXT
+            )
+        );
+        assert!(
+            !l.iter().any(|l| l.text.contains("does not say on what")),
+            "{l:?}"
         );
     }
 
