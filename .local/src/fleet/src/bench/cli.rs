@@ -30,8 +30,15 @@
 //!   what the fleet did since, compact JSON or with `--text` its lines.
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
+//!
+//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
+//!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE] [--cap FILE]
+//!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
+//!   when the stage registry cannot be read.
 
-use super::{board, flow, kpi, outcomes};
+use super::{board, flow, kpi, outcomes, pipeline};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -138,6 +145,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
+        "pipeline-json" => pipeline_cmd(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -287,6 +295,61 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
         }
     }
     print(&out)
+}
+
+/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
+    const OPTIONAL: [&str; 14] = [
+        "--ingest",
+        "--conf-dir",
+        "--stopped",
+        "--items",
+        "--done",
+        "--feed",
+        "--record",
+        "--verdicts",
+        "--headroom",
+        "--passes",
+        "--cap",
+        "--low-water",
+        "--holder",
+        "--intake-dir",
+    ];
+    let required = [
+        "--now",
+        "--registry",
+        "--limits",
+        "--profile",
+        "--intake-tail",
+    ];
+    flags_only(c, &[&OPTIONAL[..], &required].concat())?;
+    let path = |f: &str| c.flag(f).map(Path::new);
+    let low_water = match c.flag("--low-water") {
+        Some(_) => Some(whole::<u64>(c, "--low-water")? as f64),
+        None => None,
+    };
+    let src = pipeline::Sources {
+        t: whole(c, "--now")?,
+        registry: Path::new(need(c, "--registry")?),
+        limits: Path::new(need(c, "--limits")?),
+        profile: need(c, "--profile")?,
+        ingest: path("--ingest"),
+        conf_dir: path("--conf-dir"),
+        intake_dir: c.flag("--intake-dir"),
+        intake_tail: whole(c, "--intake-tail")?,
+        stopped: path("--stopped"),
+        items: path("--items"),
+        done: path("--done"),
+        feed: path("--feed"),
+        record: path("--record"),
+        verdicts: path("--verdicts"),
+        headroom: path("--headroom"),
+        passes: path("--passes"),
+        cap: path("--cap"),
+        low_water,
+        holder: c.flag("--holder").unwrap_or(""),
+    };
+    print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
 pub fn run(args: &[String]) -> i32 {

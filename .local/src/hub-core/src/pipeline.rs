@@ -42,9 +42,9 @@ pub struct Problem {
     pub n: usize,
 }
 
-/// One dispatch gate and the work it passed over (fleet-bench `pipeline_gates`, from the chain event
-/// log's `skipped` events): how many rows or items it holds now, the oldest of those, and the waits
-/// that ended in the last 24 hours.
+/// One dispatch gate and the work it passed over (`fleet-bench store pipeline-json`, from the chain
+/// event log's `skipped` events): how many rows or items it holds now, the oldest of those, and the
+/// waits that ended in the last 24 hours.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GateWait {
     pub gate: String,
@@ -90,8 +90,8 @@ pub struct PromoteWhy {
     pub n: u64,
 }
 
-/// The promote stage's own events over 24h (fleet-bench `pipeline_gates`, from the chain event
-/// log), with the low water that bounds it and the machine that runs it.
+/// The promote stage's own events over 24h (`fleet-bench store pipeline-json`, from the chain
+/// event log), with the low water that bounds it and the machine that runs it.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteDay {
     pub promoted: u64,
@@ -145,7 +145,8 @@ pub struct Step {
     pub problems_n: Option<usize>,
     #[serde(default)]
     pub problems: Vec<Problem>,
-    /// A stage row's forward moves over 24h (fleet-bench `ingest_flow`); None when it could not count.
+    /// A stage row's forward moves over 24h (`fleet-bench store pipeline-json`); None when it
+    /// could not count.
     #[serde(default)]
     pub moves_24h: Option<u64>,
     /// The dispatch stage's gates, the most held first; None when the chain event log could not be read.

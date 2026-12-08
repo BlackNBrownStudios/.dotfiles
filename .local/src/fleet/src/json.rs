@@ -209,6 +209,11 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+/// The first `n` codepoints of `s` (jq's `.[0:n]` on a string).
+pub fn head(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
 /// A number as jq prints it: whole numbers without a fraction.
 pub fn num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e17 {

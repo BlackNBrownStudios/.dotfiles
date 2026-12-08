@@ -6,3 +6,4 @@ pub mod cli;
 pub mod flow;
 pub mod kpi;
 pub mod outcomes;
+pub mod pipeline;
