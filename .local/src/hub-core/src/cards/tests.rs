@@ -1058,7 +1058,7 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 #[test]
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     k.fleet_cost.usd = "$573".into();
     k.budget.needs = vec!["projected over cap".into()];
     let c = costs(&k);
@@ -1201,7 +1201,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     // A nightly day is not the last 24h: its dearer session is no line.
     k.spend_days = vec![Day {
         sessions: std::sync::Arc::new(vec![sess("big-but-old", 90.0)]),

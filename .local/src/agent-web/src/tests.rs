@@ -2,6 +2,27 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
+/// `new_state` over its own event channel, as `main` builds it: what `app_on` routes, and what a
+/// test of the state alone (`warm::kept`) reads.
+pub(crate) fn state(
+    sessions: auth::Sessions,
+    sites: Arc<sites::Sites>,
+    phone: phone::Config,
+) -> AppState {
+    let (events, _) = broadcast::channel(16);
+    let (stop, stopping) = watch::channel(false);
+    std::mem::forget(stop);
+    new_state(
+        auth::OAuth::for_test(BASE),
+        sessions,
+        sites,
+        phone,
+        events,
+        stopping,
+        WatchOff::default(),
+    )
+}
+
 /// The response headers `path` gets from `app` when the browser takes br.
 async fn headers_br(app: Router, path: &str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -771,9 +792,6 @@ mod phone_routes {
         notes: &str,
         sites: Arc<sites::Sites>,
     ) -> (Router, String) {
-        let (events, _) = broadcast::channel(16);
-        let (stop, stopping) = watch::channel(false);
-        std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
         let cookie = format!(
@@ -781,17 +799,13 @@ mod phone_routes {
             auth::SESSION_COOKIE,
             sessions.create("kblack0610").unwrap()
         );
-        let state = Arc::new(new_state(
-            auth::OAuth::for_test(BASE),
+        let state = Arc::new(state(
             sessions,
             sites,
             phone::Config::new(
                 token.map(String::from),
                 &stubs().join(notes).to_string_lossy(),
             ),
-            events,
-            stopping,
-            WatchOff::default(),
         ));
         (router(state), cookie)
     }

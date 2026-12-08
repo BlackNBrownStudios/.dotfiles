@@ -128,6 +128,8 @@ function bDialog() {
 // A row action's outcome, under the head: done in muted text, refused in the error hue.
 function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 
+// A row button's pending id: its verb on the row (bSel, which a re-read keeps; the index does not).
+const bPend = (verb, r) => `board:${verb}:${bSel(r)}`;
 // The opened row, under its line in the table: its whole text and tags, then its actions.
 function bRow(r, i) {
   const tags = [r.version, r.tier && "tier " + r.tier, r.worker && "worker " + r.worker,
@@ -147,10 +149,10 @@ function bRow(r, i) {
     // The buttons hub-core's `Row::actions` gives this row.
     const can = (a) => (r.actions || []).includes(a);
     acts = `<div class="opts">` +
-      (can("start") ? `<button class="btn sm" data-start="${i}">Start</button>` : "") +
+      (can("start") ? `<button class="btn sm" data-start="${i}"${pendingAttrs(bPend("start", r))}>Start</button>` : "") +
       (can("done") ? `<button class="btn sm" data-done="${i}">Done...</button>` : "") +
-      (can("promote") ? `<button class="btn sm" data-promote="${i}" title="one release sooner">Sooner</button>` : "") +
-      (can("demote") ? `<button class="btn sm" data-demote="${i}" title="one release later">Later</button>` : "") +
+      (can("promote") ? `<button class="btn sm" data-promote="${i}" title="one release sooner"${pendingAttrs(bPend("promote", r))}>Sooner</button>` : "") +
+      (can("demote") ? `<button class="btn sm" data-demote="${i}" title="one release later"${pendingAttrs(bPend("demote", r))}>Later</button>` : "") +
       (can("move") ? `<button class="btn sm" data-move="${i}">Move...</button>` : "") +
       (can("edit") ? `<button class="btn sm" data-edit="${i}">Edit...</button>` : "") +
       (can("prio") ? `<button class="btn sm" data-prio="${i}">Priority...</button>` : "") +
@@ -262,7 +264,7 @@ const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backl
 // One board write through mutate: the row shows its new state at once, and a failure (a stale row
 // most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
 // dialog's line for an add). The answer, or null.
-function bMutate(body, say, button) {
+function bMutate(body, say, pending) {
   const same = (x) => x.raw === body.raw && x.profile === body.profile && x.project === body.project && x.lane === body.lane;
   const one = B_PATCH[body.verb], gone = body.verb === "drop";
   const patch = one || gone ? { "/api/board": (d) => {
@@ -270,7 +272,7 @@ function bMutate(body, say, button) {
     if (gone) d.rows = d.rows.filter((x) => !same(x)); else d.rows.filter(same).forEach((x) => one(x, body));
     return d;
   } } : null;
-  return mutate({ route: "/api/board", params: body, button, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
+  return mutate({ route: "/api/board", params: body, pending, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
 }
 
 // Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
@@ -317,7 +319,7 @@ $("b-root").addEventListener("click", (e) => {
 
 // A row button's write (Start, Sooner, Later): pending on the button in the click, said under the head.
 async function bRowWrite(button, body, r, okMsg) {
-  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button);
+  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button.dataset.pending);
   if (a) bSay(okMsg || a.out || "");
 }
 

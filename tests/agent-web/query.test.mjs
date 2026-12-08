@@ -124,14 +124,69 @@ test("querySet answers at once and a read in flight lands on nothing; a patch sh
   assert.deepEqual(await read, { n: "late" }, "the read's own caller still gets its answer");
   assert.deepEqual(p.peek("/api/x").data, { n: "set" }, "but the entry keeps what was set after it started");
   assert.deepEqual(told, ['{"n":"set"}'], "a tab hears the set, not the late read");
-  p.run(`undo = queryPatch("/api/x", (d) => ({ ...d, n: "patched" }))`);
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "patched" }))`);
   assert.deepEqual(p.peek("/api/x").data, { n: "patched" });
   assert.equal(p.run(`queryPeek("/api/x").data !== queryPeek("/api/x").data`), false);
-  assert.equal(p.run("undo()"), true);
+  p.run("pin.undo()");
   assert.deepEqual(p.peek("/api/x").data, { n: "set" }, "undo restores");
-  p.run(`undo = queryPatch("/api/x", (d) => ({ ...d, n: "patched" })); querySet("/api/x", { n: "server" })`);
-  assert.equal(p.run("undo()"), false, "NEGATIVE CONTROL: an undo after the server answered changes nothing");
-  assert.deepEqual(p.peek("/api/x").data, { n: "server" });
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "patched" })); querySet("/api/x", { n: "server", m: 1 })`);
+  assert.deepEqual(p.peek("/api/x").data, { n: "patched", m: 1 }, "a set while the write runs keeps the patch on top");
+  p.run("pin.undo()");
+  assert.deepEqual(p.peek("/api/x").data, { n: "server", m: 1 }, "an undo after the server answered shows the server's answer, not the one from before");
+});
+
+test("a read landing on a patched key mid-write keeps the patch on top until the write settles, then the next read wins", async () => {
+  const p = page();
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 1, m: "a" });
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "patched" }))`);
+  // A re-read started after the patch (a pushed event) lands before the write answers.
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 1, m: "b" });
+  assert.deepEqual(p.peek("/api/x").data, { n: "patched", m: "b" }, "the read lands under the patch");
+  p.run("pin.settle()");
+  assert.deepEqual(p.peek("/api/x").data, { n: "patched", m: "b" }, "settling changes nothing shown");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 2, m: "c" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 2, m: "c" }, "after the write settles, the server's answer shows");
+  // A refused write: its undo shows the newest read without the patch, not the answer from before it.
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "again" }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 3, m: "d" });
+  assert.deepEqual(p.peek("/api/x").data, { n: "again", m: "d" });
+  p.run("pin.undo()");
+  assert.deepEqual(p.peek("/api/x").data, { n: 3, m: "d" });
+  // Two writes on one key: the first settling keeps the second's patch on top of the next read.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "B" })); a.undo()`);
+  assert.deepEqual(p.peek("/api/x").data, { n: 3, m: "B" }, "undoing one patch keeps the other");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 4, m: "e" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 4, m: "B" });
+  p.run("b.settle()");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 5, m: "f" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 5, m: "f" });
+  // One write settles, then another on the key fails: the settled write's change stays until the
+  // next answer, with or without a read landing between.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "B" })); b.settle(); a.undo()`);
+  assert.deepEqual(p.peek("/api/x").data, { n: 5, m: "B" }, "no read between");
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "C" }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 6, m: "g" });
+  p.run("b.settle(); a.undo()");
+  assert.deepEqual(p.peek("/api/x").data, { n: 6, m: "C" }, "a read between");
+  // The base a write's record is built on carries the patches settled, never the ones in flight.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" }))`);
+  assert.deepEqual(p.peek("/api/x").base, { n: 6, m: "C" });
+  p.run("a.settle()");
+  assert.deepEqual(p.peek("/api/x").base, { n: "A", m: "C" });
+  // A pin that throws on an answer of another shape is skipped, and the read still lands.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: d.n.length }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { m: "h" });
+  assert.deepEqual(p.peek("/api/x").data, { m: "h" });
+  assert.equal(p.peek("/api/x").err, null);
+  p.run("a.settle()");
 });
 
 test("a failed re-read keeps the last answer and says why beside it", async () => {

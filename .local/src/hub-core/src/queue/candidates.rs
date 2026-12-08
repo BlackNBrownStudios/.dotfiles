@@ -11,8 +11,8 @@ pub const CANDIDATES_SHOWN: usize = 30;
 #[serde(default)]
 pub struct Candidate {
     /// Its place in fleet-dispatch's ranking, from 1: the line it is on (`parse_candidates`), kept
-    /// when the parse moves the human's rows after the backlog.
-    #[serde(skip_deserializing)]
+    /// when the parse moves the human's rows after the backlog; the parse sets it over any a line
+    /// carries, and a kept read reads it back.
     pub rank: usize,
     pub profile: String,
     pub project: String,
@@ -183,7 +183,7 @@ impl crate::table::Row for Candidate {
 }
 
 /// The ranked list, every row in rank order, with what its head says about all of them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Candidates {
     pub rows: Vec<Candidate>,
     pub auto: usize,
@@ -193,7 +193,6 @@ pub struct Candidates {
     pub uncovered: Vec<String>,
     /// When the snapshot file was written (its mtime), None when the rows came from no file. Kept
     /// raw so a reader that keeps the parse words it at serve time (`as_of`).
-    #[serde(skip)]
     pub written: Option<std::time::SystemTime>,
 }
 
