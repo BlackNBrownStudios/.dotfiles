@@ -330,6 +330,22 @@ load 'common'
   assert_failure
 }
 
+# 2026-12-07, razer-laptop: a kick's `wt new` started the lab tmux server inside agentctl@fleet-dispatch-kick.service,
+# so the kick's end killed it and every session on it, again on each restart. Under a unit, wt new runs in a scope.
+@test "under a systemd unit a start's wt new, which may start the tmux server, runs in a scope of its own" {
+  two_items
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"'
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  INVOCATION_ID=kick1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  assert_called "systemd-run --user --scope --quiet --collect wt new"
+  [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
+  # The scope keeps no_inherit's other half: none of the start's lock descriptors.
+  [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  assert_failure
+}
+
 @test "start --resume opens its tmux session with none of its caller's lock descriptors" {
   project game beta "$SANDBOX/repos/game"
   tmux_script 'case "$*" in *new-session*) for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/tmux.fds"; echo %1 ;; *has-session*) exit 1 ;; esac; exit 0'

@@ -276,9 +276,10 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
-    # and, on its second line, the reason notes says on stderr
-    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
+    # a sheet that refuses the row: touch $F/refuse.<project> (or $F/refuse.<project>.<lane>, one side only), or write
+    # notes' exit code in it (6: the gate or the daily cap) and, on its second line, the reason notes says on stderr
+    r="$F/refuse.$p"; [ -f "$r" ] || r="$F/refuse.$p.$lane"
+    [ "${args[2]}" != add ] || [ ! -f "$r" ] || { sed -n 2p "$r" >&2; exit "$(grep -m1 . "$r" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
     [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
     [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
@@ -756,6 +757,26 @@ regate_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+}
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
+# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+steps_gh() {
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in
+api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+*"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
+*) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+}
+lost_rollup() {
+  local head=$1; shift
+  jq -cn --arg h "$head" '[["fast (1/2)", "FAILURE", 11, "10:00:00", "10:10:00"], ["lint", "SUCCESS", 12, "10:00:00", "10:01:00"], ["gate", "FAILURE", 13, "10:10:05", "10:10:09"]]
+    | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+        startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
+  jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
+  jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
 }
 ann() {
   local id=$1; shift

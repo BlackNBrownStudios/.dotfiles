@@ -623,15 +623,17 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
 
 test("a release's page draws its cut as a pipeline, then every cut with each workflow's result", async () => {
   const job = (name, state, failing = "") => ({ id: 1, name, state, took_text: "1m", failing, log: "" });
-  const act = (workflow, state, jobs, href) => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, jobs_note: "" });
+  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text, jobs_note: "" });
   relpage = { asked: "2", errors: [], page: {
     project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: "11-05", app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
+    cut: { label: "The cut", actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
     stages: [
-      { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9")] },
+      { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
       { label: "Started by a run", actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
     ],
     channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
     workflows: ["Release builds", "iOS release"],
+    before_version: "1",
     cuts: [
       { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], wall_text: "14m", wall_vs_text: "+2m", wait_text: "40s", times: [{ took_text: "12m", wait_text: "10s", attempts: 2, vs_text: "+2m" }, { took_text: "3m", wait_text: "10s", attempts: 1, vs_text: "-" }], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
       { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], wall_text: "12m", wall_vs_text: "-", wait_text: "10s", times: [{ took_text: "10m", wait_text: "10s", attempts: 1, vs_text: "-" }, { took_text: "-", wait_text: "10s", attempts: 0, vs_text: "-" }], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
@@ -642,16 +644,19 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/releases/")), ["/api/releases/release?app=binks&version=2"], "the show reads the release, never the app's status");
   const b = box.innerHTML;
   assert.match(b, /Releases \/ binks \/ <b>2<\/b> <span class="bad">red<\/span><\/span><a class="btn sm" href="#releases\/apps\/binks">binks<\/a>/);
+  assert.match(b, /<div class="rgraph"><div class="rcol"><div class="muted">The cut<\/div><div class="rjob green"><a href="#infra\/runs\/binks%2F8"><b>Cut<\/b>.*?<\/div><\/div><\/div><div class="rcol"><div class="muted">Tag<\/div>/, "the cut run is drawn before the tag it made");
   assert.match(b, /<div class="rcol"><div class="muted">Tag<\/div><div class="rjob"><b>binks-v2<\/b><div class="muted">tagged 11-05<\/div><div class="muted">abcdef012<\/div>/);
   assert.match(b, /<div class="rjob red"><a href="#infra\/runs\/binks%2F9"><b>Release builds<\/b><\/a>/, "a stage box opens its run's page");
   assert.match(b, /<div class="bad">Steam \/ Upload red at Upload<\/div><div class="muted">1 job green<\/div>/, "the failing step shows, green jobs fold into a count");
+  assert.match(b, /forge<\/a><\/div><div class="muted">jobs queued 2h06: Pool &lt;linux&gt; 2h04, Build 2m<\/div><div class="bad">Steam/, "a run box names its jobs' runner waits, escaped, above its failing jobs");
+  assert.equal((b.match(/jobs queued/g) || []).length, 1, "a run with no wait line draws none");
   assert.match(b, /<div class="muted">Started by a run<\/div><div class="rjob green">/);
   assert.match(b, /<div class="rjob"><b>binks-prod<\/b><div class="muted">not reached, live binks-v1<\/div>/, "an unreached channel says what is live");
   assert.match(b, /<th>Release builds<\/th><th>iOS release<\/th>/);
   assert.match(b, /<tr class="sel"><td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/, "the cut on show is picked in the cuts table");
   assert.match(b, /<td class="bad">red<\/td><td class="">green<\/td>/);
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
-  assert.match(b, /Timings against the older cut/);
+  assert.match(b, /Timings against the older cut, the first against 1 <span class="n">/, "the heading names the version the first cut is timed against");
   assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td><td class="n">12m <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/td><td class="n">3m<\/td>/, "a slower cut shows its change in red, a re-run says so");
   relpage = {};
 });
@@ -716,7 +721,7 @@ test("a legacy release's neutral level reads muted, apart from ok and from atten
 // running the game-build runner. The stub DOM has no dialog, so the tests call the dialog's own
 // input and submit handlers.
 const buildForm = (o = {}) => {
-  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', done: '', busy: false })");
+  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', done: '' })");
   Object.assign(run("relBuild"), o);
   show();
 };
@@ -781,7 +786,7 @@ const showFlags = async (d) => {
   appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
   body = data();
   run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''; relCh = null");
-  Object.assign(run("flst"), { data: d, err: null, msg: {}, busy: "" });
+  Object.assign(run("flst"), { data: d, err: null, msg: {} });
   Object.assign(relst, { data: body, err: null, sel: null });
   run("relst.render()");
   await settled();
@@ -793,7 +798,7 @@ test("Flags lists each app's flags with its rollout and commit, a switch per boo
   const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
   assert.match(h, /id="sec-flags">Flags <span class="n">1<\/span>/);
   assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
-  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button>/);
   assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
   assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
 });
@@ -845,7 +850,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   assert.ok(!asked.includes("/api/settings/apps"), "the page reads its own flags, not every app's");
   let h = box.innerHTML;
   assert.match(h, /<h2 class="sec">Flags <span class="n">1<\/span><\/h2>/);
-  assert.match(h, /data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.match(h, /data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button>/);
   assert.ok(h.indexOf("data-named>deployed") < h.indexOf(">Flags <"), "the channels lead, the flags follow");
   asked.length = 0; posted.length = 0; yes = true;
   flip("a/X_ENABLED", "false");

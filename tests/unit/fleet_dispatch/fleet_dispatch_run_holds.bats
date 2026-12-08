@@ -623,6 +623,10 @@ chain_phase() {
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
+  # The start says each step's seconds, so a slow start names its slow step; the round's one pull is not one (ar-8066).
+  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*pull'
+  assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }
 
 # ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
@@ -652,6 +656,25 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
+}
+
+# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
+# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
+@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  six_of_six_units
+  export DISPATCH_TARGET_AWAY=10
+  fleet_state 10
+  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -s "$f" ] || fail "no room record"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
+  local n; n=$(wc -l < "$f")
+  # NEGATIVE CONTROL: a dry run reads the room but writes no record
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_equal "$(wc -l < "$f")" "$n"
 }
 
 @test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {

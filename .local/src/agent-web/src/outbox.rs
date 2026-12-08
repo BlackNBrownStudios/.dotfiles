@@ -5,11 +5,10 @@
 //! `GET /api/outbox/handled` is the same page's "Handled today": what intake did with its lines today
 //! (`hub_core::outbox::Step`), a table on the shared table under the `h` prefix, kept in an event
 //! cache like the review's.
-//! `GET /api/outbox/review` is Flow's inbox panel (`#flow/inbox`, `hub_core::intake_review`):
-//! every line waiting in the outbox and the projects' inboxes, with its source, age, why held and
-//! triage's kept answer, as a table on the shared table (`hub_core::table`, view keys under the
-//! `i` prefix). The read is kept in an event cache, so a keystroke in the search re-reads nothing.
-//! Its buttons are action-table rows (`POST /api/action/intake-*`, `outbox-move`, `outbox-drop`,
+//! `ReviewCache` keeps the read of Flow's inbox (`hub_core::intake_review`): every line waiting in
+//! the outbox and the projects' inboxes, which the task list joins (`tasks::stage`, the inbox
+//! stage). The read is kept in an event cache, so a keystroke in the search re-reads nothing.
+//! The inbox rows' buttons are action-table rows (`POST /api/action/intake-*`, `outbox-move`, `outbox-drop`,
 //! `inbox-drop`); this file writes nothing for them, and `wrote` (main.rs) drops the cache after one.
 
 use axum::extract::{Query, State};
@@ -17,16 +16,17 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get as read;
 use axum::{Json, Router};
-use hub_core::intake_review::{self, Line, Review};
+use hub_core::intake_review::{self, Review};
 use hub_core::outbox::{self, Step};
 use hub_core::session_actions::{argv, System};
 use hub_core::table::{self, Keys};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::EventCache;
+use crate::cache::{EventCache, Keep};
 use crate::{bad, cli, ApiResult, Shared};
 
 /// The kinds that move a waiting line or a switch: the outbox doc and the chain event log, and
@@ -34,12 +34,15 @@ use crate::{bad, cli, ApiResult, Shared};
 const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// The backstop for a change no event names (a sweep's kept answers), should none arrive.
 const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
+/// The review took 5.4 s at the median on razer: about four times that, under its TTL
+/// (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const REVIEW_EVERY: Duration = Duration::from_secs(20);
 
 /// The most text the page may save; the outbox holds asks waiting a sweep, not documents.
 const MAX_TEXT: usize = 64 * 1024;
 
-/// The outbox's routes: the doc and its save. Flow's inbox panel's read (`review`) needs the
-/// shared state for its cache, so main.rs routes it.
+/// The outbox's routes: the doc and its save.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/api/outbox", read(get).put(save))
 }
@@ -106,8 +109,13 @@ pub async fn handled(
 pub struct ReviewCache(EventCache<Review, REVIEW_FOR_SECS>);
 
 impl ReviewCache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox"))
+        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox").at_most_every(REVIEW_EVERY))
     }
 
     pub fn clear(&self) {
@@ -127,43 +135,6 @@ impl ReviewCache {
                 })
             })
     }
-}
-
-/// The panel's head (runner, projects to move to, the inbox switches, errors), the page of rows
-/// the view keeps with its summary, and `live`: every line's kept-answer hash, filtered or not,
-/// which the page's approvals are pruned against.
-fn shown(r: &Review, k: Keys) -> Value {
-    let (mut rows, mut t) = k.view::<Line>().summary(&r.lines);
-    table::page(
-        &mut rows,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows("flow/inbox"),
-    );
-    let live: Vec<&str> = r
-        .lines
-        .iter()
-        .filter(|l| !l.off)
-        .filter_map(|l| l.hash.as_deref())
-        .collect();
-    json!({
-        "rows": rows,
-        "table": t,
-        "live": live,
-        "runner_on": r.runner_on,
-        "projects": r.projects,
-        "inboxes": r.inboxes,
-        "errors": r.errors,
-    })
-}
-
-/// The inbox table's view keys are under its `i` prefix (table.js), the same in the URL and here.
-pub async fn review(
-    State(s): State<Shared>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Json<Value> {
-    let r = s.inbox.gathered().await;
-    Json(shown(&r, Keys::of(&q, "i")))
 }
 
 #[derive(Deserialize)]
@@ -207,21 +178,6 @@ pub async fn save(Json(b): Json<Body>) -> Response {
 mod tests {
     use super::*;
 
-    fn line(from: &str, text: &str, hash: Option<&str>) -> Line {
-        Line {
-            from: from.into(),
-            lane: (from != "outbox").then(|| "human".into()),
-            raw: format!("- {text}"),
-            text: text.into(),
-            source: "human",
-            since: None,
-            held: None,
-            hash: hash.map(Into::into),
-            says: None,
-            off: false,
-        }
-    }
-
     fn step(action: &str, to: &str, text: &str) -> Step {
         Step {
             ts: "2026-12-07T09:10:00-08:00".into(),
@@ -256,34 +212,5 @@ mod tests {
         assert_eq!(n("", "filed"), 2);
         assert_eq!(n("", "left"), 1);
         assert_eq!(n("tidy", ""), 1, "a bare word finds a step by its line");
-    }
-
-    #[test]
-    fn the_inbox_view_narrows_the_rows_and_keeps_every_live_hash() {
-        let r = Review {
-            lines: vec![
-                line("outbox", "a capture", None),
-                line("dotfiles", "fix the chip", Some("a1")),
-                line("game", "a game line", Some("b2")),
-            ],
-            ..Review::default()
-        };
-        let v = shown(
-            &r,
-            Keys {
-                q: "project:dotfiles",
-                ..Keys::default()
-            },
-        );
-        let rows = v["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["from"], "dotfiles");
-        assert_eq!(v["table"]["total"], 3);
-        assert_eq!(v["table"]["shown"], 1);
-        assert_eq!(
-            v["live"],
-            json!(["a1", "b2"]),
-            "approvals prune against every line, not the page"
-        );
     }
 }

@@ -207,7 +207,7 @@ test("a page switch drops an idle action bar that is neither drawn nor in a held
   doc.querySelectorAll = (sel) => (sel === "[data-abar]" ? [{ dataset: { abar: "drawn" } }] : []);
   try {
     run(`AB.rows = [{ name: "x", label: "X", describe: "x", params: [{ name: "why", required: true }], confirm: "yes" }];
-      AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.busy = {}; AB.msg = {};
+      AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.msg = {};
       ["gone", "armed", "typed", "drawn", "held"].forEach((k) => actBar(k, ["x"]));
       AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" };
       PAINT_HELD.set({}, { html: '<div>' + actBar("held", ["x"]) + '</div>', open: null })`);

@@ -240,6 +240,49 @@ fn a_queued_sprint_reads_its_start_and_queued() {
     );
 }
 
+/// The windows table splits open from queued by its chips, narrows by project, and finds a
+/// window by its version.
+#[test]
+fn the_windows_table_splits_open_from_queued_and_narrows_by_project() {
+    use crate::table::View;
+    let mut open = sprint(Some("2026-11-20T21:59"), 2, 4.0);
+    open.version = "v0.3.0".into();
+    let mut queued = open.clone();
+    queued.version = "v0.3.1".into();
+    queued.queued = true;
+    let mut other = open.clone();
+    other.project = "garden".into();
+    other.version = "v1.2.0".into();
+    let f = Feed {
+        sprints: vec![open, queued, other],
+        ..Default::default()
+    };
+    let rows = f.sprint_rows(None, at("2026-11-19T15:10"));
+    let versions = |v: View| -> Vec<String> {
+        v.summary(&rows)
+            .0
+            .iter()
+            .map(|r| r.version.clone())
+            .collect()
+    };
+    assert_eq!(
+        versions(View::new::<SprintRow>("", "queued", "", "")),
+        ["v0.3.1"]
+    );
+    assert_eq!(
+        versions(View::new::<SprintRow>("", "open", "", "")),
+        ["v0.3.0", "v1.2.0"]
+    );
+    assert_eq!(
+        versions(View::new::<SprintRow>("project:garden", "", "", "")),
+        ["v1.2.0"]
+    );
+    assert_eq!(
+        versions(View::new::<SprintRow>("v0.3.1", "", "", "")),
+        ["v0.3.1"]
+    );
+}
+
 #[test]
 fn a_sprint_reads_its_time_left_and_projected_finish() {
     let now = at("2026-11-19T15:10");
@@ -671,10 +714,10 @@ fn an_epic_counts_closed_rows_from_closed_of_not_the_done_window() {
     );
 }
 
-#[test]
-fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
-    use crate::table::{Row as _, View};
-    let fake = Fake {
+/// A board with an epic, its sub-epic, open and closed children, and a namesake in another
+/// project.
+fn epic_board() -> Fake {
+    Fake {
         out: Ok(r#"{"today":"2026-11-12","rows":[
                 {"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode","priority":"high"},
                 {"project":"ucp","lane":"human","id":"ucp-5","type":"epic","section":"epics","text":"epic(ui): empty one"},
@@ -686,7 +729,13 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
                 "done":[
                 {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1","tags":["of/ucp-1"]}]}"#),
         calls: RefCell::default(),
-    };
+    }
+}
+
+#[test]
+fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
+    use crate::table::{Row as _, View};
+    let fake = epic_board();
     let f = feed(&fake).unwrap();
     let kids = |i: usize| f.rows[i].children;
     assert_eq!(
@@ -762,7 +811,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
-        (chips[0].name, chips[0].n),
+        (&*chips[0].name, chips[0].n),
         ("mine", 1),
         "the default chip counts what it lists"
     );
@@ -784,6 +833,14 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
         found("id:=ucp-2", "epics").is_empty(),
         "a chip past the first still lists only its own rows"
     );
+}
+
+/// agent-web keeps the feed across a restart: titles, children and tree places read back.
+#[test]
+fn the_board_feed_reads_back_with_its_tree() {
+    let f = feed(&epic_board()).unwrap();
+    assert!(f.rows.iter().any(|r| r.depth > 0 && !r.tree.is_empty()));
+    crate::assert_reads_back(&f);
 }
 
 fn add(text: &str, priority: &str, to: Option<&str>) -> Verb {

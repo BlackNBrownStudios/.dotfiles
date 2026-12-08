@@ -461,9 +461,11 @@ fn machine_can_answer(kind: &str, judge: &str) -> bool {
 /// One running queue item, with its plan's progress when its session has a checklist, and each
 /// thing it links to, joined at read time from the store that owns it (lifecycle.md: nothing
 /// stores a link): its board row and that row's epic (`#of/`), its session's PR and CI.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Running {
     pub slug: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
     pub project: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -500,105 +502,6 @@ pub struct Running {
     /// checklist of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overdue: bool,
-}
-
-impl Running {
-    /// `2/4`, or empty with no checklist.
-    pub fn phase(&self) -> String {
-        self.phases.as_ref().map_or(String::new(), |p| p.shown())
-    }
-
-    /// fleet-sessions writes the PR's CI as `PASS`, `FAIL`, `PENDING` or `NONE` (fleet-states.md).
-    pub fn ci_failing(&self) -> bool {
-        self.ci.as_deref() == Some("fail")
-    }
-}
-
-impl crate::table::Row for Running {
-    const COLUMNS: &'static [&'static str] = &[
-        "item", "project", "row", "epic", "phase", "eta", "pr", "ci", "since",
-    ];
-    const STATES: &'static [&'static str] = &["all", "Overdue", "CI failing", "No session"];
-    const FACETS: &'static [&'static str] = &["project", "epic", "ci"];
-    const HIDE_EMPTY: bool = true;
-    const LEAD: &'static str = "item";
-    const GLANCE: &'static [&'static str] = &["project", "eta", "since"];
-
-    fn val(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        let text = |s: Option<&str>| s.map_or(Val::None, Val::word);
-        match col {
-            "item" => text(Some(self.title.full())),
-            "project" => text(Some(&self.project)),
-            "row" => text(self.row.as_deref()),
-            "epic" => text(self.epic.as_deref()),
-            "phase" => text(Some(&self.phase())),
-            "eta" => self
-                .phases
-                .as_ref()
-                .and_then(|p| p.eta_epoch)
-                .map_or(Val::None, |e| Val::Num(e as f64)),
-            "pr" => text(self.pr.as_deref()),
-            "ci" => text(self.ci.as_deref()),
-            "since" => text(self.started.as_deref()),
-            _ => Val::None,
-        }
-    }
-
-    /// The phase sorts by how far through it is, not by its text (`10/12` after `2/4`).
-    fn rank(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        match (col, &self.phases) {
-            ("phase", Some(p)) if p.total > 0 => Val::Num(p.done as f64 / p.total as f64),
-            _ => self.val(col),
-        }
-    }
-
-    /// The item opens its session, else its queue item; project, row and epic their own homes; PR
-    /// and CI their forge pages.
-    fn link(&self, col: &str) -> Option<crate::links::Link> {
-        use crate::links::{Kind, Link};
-        let some = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(String::from);
-        match col {
-            "item" => Some(match some(self.target.as_deref()) {
-                Some(t) => Link::To(Kind::Session, t),
-                None => Link::to(Kind::Queue, &self.slug),
-            }),
-            "project" => some(Some(&self.project)).map(|p| Link::To(Kind::Project, p)),
-            "row" => some(self.row.as_deref()).map(|r| Link::To(Kind::Row, r)),
-            "epic" => some(self.epic.as_deref()).map(|e| Link::To(Kind::Row, e)),
-            "pr" => some(self.pr_url.as_deref()).map(Link::Url),
-            "ci" => some(self.ci_url.as_deref()).map(Link::Url),
-            _ => None,
-        }
-    }
-
-    fn in_state(&self, s: &str) -> bool {
-        match s {
-            "Overdue" => self.overdue,
-            "CI failing" => self.ci_failing(),
-            "No session" => self.target.is_none(),
-            _ => false,
-        }
-    }
-
-    /// A bare word searches the title, the slug, the project, the row, the epic and the next phase.
-    fn text(&self) -> String {
-        let next = self.phases.as_ref().and_then(|p| p.next.as_deref());
-        [
-            Some(self.title.full()),
-            Some(self.slug.as_str()),
-            Some(self.project.as_str()),
-            self.row.as_deref(),
-            self.epic.as_deref(),
-            next,
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1003,7 +906,9 @@ fn said_lower(live: Option<&Value>, k: &str) -> Option<String> {
 
 /// The running queue items, each with its session's plan progress when it has a checklist and
 /// the links a row opens: the Queue's running state and each Projects card's in-flight list. `board`
-/// gives each row's epic; without it the epic is left blank, never guessed.
+/// gives each row's epic; without it the epic is left blank, never guessed. A hand-typed
+/// `<slug> P6: <words>` title is its words ([`crate::plans::words`]): the ui channel forbids a title
+/// led by a plan slug and phase.
 pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
     let sessions: Vec<&Value> = state["sessions"]
         .as_array()
@@ -1032,7 +937,7 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
                 slug: i.slug.clone(),
-                title: crate::display::Shown::name(&i.title()),
+                title: crate::display::Shown::name(crate::plans::words(&i.title())),
                 project: i.project.clone(),
                 started: i.started.clone(),
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
@@ -1360,5 +1265,7 @@ pub fn build(
 
 #[cfg(test)]
 mod parked_tests;
+#[cfg(test)]
+mod running_tests;
 #[cfg(test)]
 mod tests;

@@ -17,7 +17,9 @@
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
 
-const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
+const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, msg: {} };
+// A bar's pending id: the write its Yes runs (mutate's o.pending), busy until it settles.
+const abPend = (key) => `ab:${key}`;
 // The rows, read once a page through query.js, here and nowhere else: every page that names a row
 // (a bar, Daily's capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can
 // disagree. The browser keeps them, so a page opened again draws its bars at once from the last
@@ -64,7 +66,7 @@ function abInner(key) {
   if (!AB.rows) {
     return AB.err ? abErr() + `<button class="btn sm" data-abretry${AB.read ? " disabled>Retrying" : ">Retry"}</button>` : "";
   }
-  const busy = !!AB.busy[key], a = AB.armed[key], m = AB.msg[key];
+  const busy = mutating(abPend(key)), a = AB.armed[key], m = AB.msg[key];
   const label = (r) => esc(abLabel(b, r));
   let h;
   if (a) {
@@ -78,7 +80,7 @@ function abInner(key) {
     }).join(" ");
     const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
     h = `<span class="capask">${[(a.twice ? "Sure? " : "") + ask, inputs,
-      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo ${busy || abMissing(key).length ? "disabled" : ""}>Yes, ${label(r).toLowerCase()}</button>`,
+      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo${pendingAttrs(abPend(key), { off: abMissing(key).length > 0 })}>Yes, ${label(r).toLowerCase()}</button>`,
       `<button class="btn sm" data-abno ${busy ? "disabled" : ""}>Cancel</button>`].filter(Boolean).join(" ")}</span>`;
   } else {
     h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
@@ -113,7 +115,7 @@ function abPrune() {
   // A held paint is HTML, so its keys are compared as actBar escaped them.
   const held = new Set([...PAINT_HELD.values()].flatMap((p) => [...p.html.matchAll(/data-abar="([^"]*)"/g)].map((m) => m[1])));
   for (const key of Object.keys(AB.bars)) {
-    if (!(AB.armed[key] || AB.vals[key] || AB.busy[key] || AB.msg[key] || drawn.has(key) || held.has(esc(key)))) delete AB.bars[key];
+    if (!(AB.armed[key] || AB.vals[key] || mutating(abPend(key)) || AB.msg[key] || drawn.has(key) || held.has(esc(key)))) delete AB.bars[key];
   }
 }
 
@@ -132,7 +134,7 @@ function abRedrawAll() {
 
 async function abRun(key) {
   const b = AB.bars[key], a = AB.armed[key], r = a && abRow(a.name);
-  if (!r || AB.busy[key]) return;
+  if (!r || mutating(abPend(key))) return;
   // The server refuses a row without its required params, so a blank one is said here instead.
   const missing = abMissing(key);
   if (missing.length) { AB.msg[key] = { text: `Type ${missing.join(" and ")} first.`, err: true }; abRedraw(key); return; }
@@ -140,11 +142,11 @@ async function abRun(key) {
   const given = { ...(AB.vals[key] || {}), ...b.fixed }, body = { confirm: true };
   for (const p of r.params) if (String(given[p.name] || "").trim()) body[p.name] = given[p.name];
   const what = `${abLabel(b, r)}${body.target ? ` (${body.target})` : ""}`;
-  AB.busy[key] = true;
+  const run = mutate({ action: r.name, params: body, pending: abPend(key), throws: true });
   AB.msg[key] = { text: `${what}: running.` };
   abRedraw(key);
   try {
-    const out = await mutate({ action: r.name, params: body, throws: true });
+    const out = await run;
     AB.msg[key] = { text: `${what}: done.${out && out.output ? "\n" + out.output : ""}` };
     delete AB.armed[key];
     delete AB.vals[key];
@@ -154,7 +156,6 @@ async function abRun(key) {
     AB.msg[key] = { text: `${what} failed. ${e.message}`, err: true };
     if (AB.armed[key]) AB.armed[key].twice = false;
   }
-  delete AB.busy[key];
   abRedraw(key);
   if (b.after) b.after();
 }
@@ -195,6 +196,6 @@ function abType(t) {
   const key = bar.dataset.abar;
   (AB.vals[key] ||= {})[t.dataset.abin] = t.value;
   const yes = bar.querySelector("[data-abgo]");
-  if (yes) yes.disabled = !!AB.busy[key] || abMissing(key).length > 0;
+  if (yes) yes.disabled = mutating(abPend(key)) || abMissing(key).length > 0;
 }
 document.addEventListener("input", (e) => abType(e.target));

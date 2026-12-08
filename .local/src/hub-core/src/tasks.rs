@@ -140,10 +140,10 @@ pub struct Row {
     /// The id its `#of/<id>` names.
     pub parent: Option<String>,
     /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
-    #[serde(skip_deserializing)]
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].
-    #[serde(skip_deserializing)]
+    #[serde(deserialize_with = "crate::display::read::sub")]
     pub summary: Shown,
     /// The title of the epic `parent` names, when that row is on the board; set by [`feed`].
     pub epic: Option<String>,
@@ -152,9 +152,7 @@ pub struct Row {
     pub children: Option<Children>,
     /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
     /// project's tree (`tree_order`); set by [`Feed::titles`].
-    #[serde(skip_deserializing)]
     pub depth: usize,
-    #[serde(skip)]
     pub tree: String,
     /// The `#size/` weight, 1 unsized.
     pub weight: u32,
@@ -171,33 +169,62 @@ pub struct Row {
     /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
-    #[serde(skip_deserializing)]
     pub stage: String,
     /// Who put it there: a queue item's `from:` word (`human`, `board`, `shepherd`), or an inbox
     /// line's source (`red`, `follow-up`, `capture`, `human`); set by [`all`].
-    #[serde(skip_deserializing)]
     pub source: Option<String>,
     /// The account the item ran on; set by [`all`].
-    #[serde(skip_deserializing)]
     pub account: Option<String>,
     /// The slug of the queue item that works the task; set by [`all`].
-    #[serde(skip_deserializing)]
     pub item: Option<String>,
     /// That item's session, PR and start stamp; set by [`all`].
-    #[serde(skip_deserializing)]
     pub session: Option<String>,
-    #[serde(skip_deserializing)]
     pub pr: Option<String>,
-    #[serde(skip_deserializing)]
     pub started: Option<String>,
+    /// A finished item's facts, the Log > Work table's: when it finished (local
+    /// `YYYY-MM-DDTHH:MM`), its plan and phase (`Item::plan_label`), its cost in dollars, its first
+    /// PR's page and label, and whether it finished ok with no PR and no report; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub finished: Option<String>,
+    #[serde(skip_deserializing)]
+    pub plan: Option<String>,
+    #[serde(skip_deserializing)]
+    pub cost: Option<f64>,
+    #[serde(skip_deserializing)]
+    pub pr_url: Option<String>,
+    /// `repo#N` of its first PR, then `+N` for each other one.
+    #[serde(skip_deserializing)]
+    pub pr_label: Option<String>,
+    #[serde(skip_deserializing)]
+    pub unproven: bool,
     /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
     /// judge's verdict, and each reason no worker would start it; set by [`all`].
-    #[serde(skip_deserializing)]
     pub why: Option<String>,
-    #[serde(skip_deserializing)]
     pub verdict: Option<String>,
-    #[serde(skip_deserializing)]
     pub blocked: Vec<String>,
+    /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
+    /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
+    /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
+    /// done item's close status, how a backlog row would start, and a line's kept answer.
+    #[serde(skip_deserializing)]
+    pub order: Option<u64>,
+    #[serde(skip_deserializing)]
+    pub r#in: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub run: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub hold: Option<String>,
+    #[serde(skip_deserializing)]
+    pub ci: Option<String>,
+    #[serde(skip_deserializing)]
+    pub stuck: Option<String>,
+    #[serde(skip_deserializing)]
+    pub status: Option<String>,
+    #[serde(skip_deserializing)]
+    pub start: Option<String>,
+    #[serde(skip_deserializing)]
+    pub answer: Option<String>,
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -377,6 +404,14 @@ impl Row {
         }
     }
 
+    /// When a closed task finished: its item's local minute, else the day its row closed. None
+    /// for a task that is not done, or one no day is known for.
+    pub fn done_at(&self) -> Option<&str> {
+        (self.stage == "done" || self.state == "done")
+            .then(|| self.finished.as_deref().or(self.closed.as_deref()))
+            .flatten()
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -395,7 +430,9 @@ impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
-        "lane", "stage", "source", "worker", "account",
+        "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci",
+        "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost",
+        "finished",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
@@ -454,6 +491,23 @@ impl crate::table::Row for Row {
             "source" => some(self.source.as_deref()),
             "worker" => some(self.worker.as_deref()),
             "account" => some(self.account.as_deref()),
+            "order" => self.order.map_or(Val::None, |n| Val::Num(n as f64)),
+            "in" => self.r#in.map_or(Val::None, |m| Val::Num(m as f64)),
+            "run" => self.run.map_or(Val::None, |m| Val::Num(m as f64)),
+            "hold" => some(self.hold.as_deref()),
+            "pr" => some(self.pr.as_deref()),
+            "ci" => some(self.ci.as_deref()),
+            "stuck" => some(self.stuck.as_deref()),
+            "status" => some(self.status.as_deref()),
+            "start" => some(self.start.as_deref()),
+            "why" => some(self.why.as_deref()),
+            "blocked" if self.blocked.is_empty() => Val::None,
+            "blocked" => Val::Text(self.blocked.join(", ")),
+            "closed" => some(self.closed.as_deref()),
+            "answer" => some(self.answer.as_deref()),
+            "plan" => some(self.plan.as_deref()),
+            "cost" => self.cost.map_or(Val::None, Val::Num),
+            "finished" => some(self.finished.as_deref()),
             _ => Val::None,
         }
     }
@@ -636,7 +690,7 @@ pub struct ProfileTotal {
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
 /// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
 /// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
@@ -1323,7 +1377,11 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 
 pub mod count;
 mod join;
-pub use join::{all, Sources, LABELS};
+#[cfg(test)]
+mod one_type;
+pub use join::{
+    all, finished, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES,
+};
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]

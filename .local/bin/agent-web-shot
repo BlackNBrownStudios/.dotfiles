@@ -19,7 +19,8 @@ of its load to the drawn mark, so it is what a person waits for, page and reads 
 host that serves one site (the page's `kb-site` meta), only that site's tabs (app.js TAB_SITE): the
 others leave for their own host. A host that lists no tab, or whose page is not the signed-in app,
 stops the run.
---budget exits 1 naming each page over that many ms, not drawn in time, or drawn as another tab.
+--budget exits 1 naming each page over that many ms with its ms, not drawn in time, or drawn as another tab
+(`over_budget`), so a deploy check that runs it says which tab and how long.
 
 --base may be given once per host, for one agent-web serving several sites: each host is signed in
 with the cookie and shot in turn. A HASH named on the command line is opened on every base. With
@@ -166,8 +167,9 @@ def sign_in(m, base, cookie):
 
 
 def open_page(m, base, h, label):
-    """Load base/#h fresh and wait for it to draw: (ms, wrong), ms None when it did not draw and
-    wrong when it drew another tab. Each miss is said on stderr."""
+    """Load base/#h fresh and wait for it to draw. Answers (ms, drew): ms is None when the page
+    did not draw; drew is the tab it drew when that is not h's own, else None. Each miss is said
+    on stderr."""
     # A new hash on the same page would not reload it: leave it for a blank page, so each load is fresh.
     m.cmd("WebDriver:Navigate", url="about:blank")
     m.cmd("WebDriver:Navigate", url=f"{base}/#{h}")
@@ -176,14 +178,24 @@ def open_page(m, base, h, label):
         drawn, ms = m.cmd("WebDriver:ExecuteAsyncScript", script=READY)["value"]
     except RuntimeError as e:
         print(f"agent-web-shot: {label} had not drawn in {DRAW_TIMEOUT_MS} ms ({e})", file=sys.stderr)
-        return None, False
+        return None, None
     if drawn is None:
         print(f"agent-web-shot: {label} is not the app (no #main): is --cookie signed in?", file=sys.stderr)
-        return None, False
+        return None, None
     if drawn != tab:
         print(f"agent-web-shot: {label} opened the {drawn} tab", file=sys.stderr)
-        return ms, True
-    return ms, False
+        return ms, drawn
+    return ms, None
+
+
+def over_budget(label, ms, drew, budget):
+    """How a page missed the budget, with its ms, or None when it drew its own tab within it. A
+    page that drew another tab never drew this one, so it is not under budget."""
+    if ms is None:
+        return f"{label} not drawn"
+    if drew is not None:
+        return f"{label} drew #{drew} ({ms} ms)"
+    return f"{label} {ms} ms" if ms > budget else None
 
 
 # --login: the sign-in key on the agent-web host. TAKE_KEY prints `existing <key>` or `minted
@@ -330,12 +342,12 @@ def main():
                 pages += [(base, h) for h in every_tab(m, base)]
         for base, h in pages:
             label, stem = page_name(base, h, len(bases) > 1)
-            ms, wrong = open_page(m, base, h, label)
+            ms, drew = open_page(m, base, h, label)
             if a.time:
                 print(f"{ms if ms is not None else 'none'} {label}", flush=True)
-                # A page that drew another tab never drew this one, so it is not under budget.
-                if a.budget is not None and (ms is None or wrong or ms > a.budget):
-                    over.append(label)
+                miss = over_budget(label, ms, drew, a.budget) if a.budget is not None else None
+                if miss:
+                    over.append(miss)
                 continue
             png = whole_page(m, a.width, a.height)
             path = os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")

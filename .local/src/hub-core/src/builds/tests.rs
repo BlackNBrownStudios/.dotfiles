@@ -533,6 +533,11 @@ fn the_release_footer_counts_what_infra_runs_lists_with_the_release_facet() {
         });
     }
     b.released = Counts::of(b.rows_in(Scope::Release), NOW);
+    // agent-web keeps the read across a restart: every joined and worded field reads back.
+    b.rows[1].prs = vec![7];
+    b.rows[1].owner = "s1".into();
+    assert!(b.rows[1].usual.is_some() && !b.class_totals.is_empty());
+    crate::assert_reads_back(&b);
     // The Runs table's own query, as the footer's link carries it.
     let view = crate::table::View::new::<Run>("release:*", "", "", "");
     let (listed, _) = view.summary(&b.rows);
@@ -860,6 +865,15 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
         "Deploy v2",
         "a tag folds only after of"
     );
+    assert_eq!(
+        timed_as(
+            "Cut v0.5.8 at 5ea684e11e97ff430e709e6268ec1169e43f065a",
+            "x"
+        ),
+        "Cut"
+    );
+    assert_eq!(timed_as("Cut v0.5.9", "x"), "Cut");
+    assert_eq!(timed_as("Cut", "x"), "Cut");
     assert_eq!(
         timed_as(
             "github_actions in / for actions/checkout - Update #1687367140",
