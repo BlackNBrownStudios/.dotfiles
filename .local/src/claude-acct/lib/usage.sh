@@ -595,6 +595,13 @@ live_of() {
     done <<< "$rows"
 }
 
+# all_lives -> every live session's line, then the pending ones. A live_of that fails (the core is
+# unbuilt) is not an idle fleet: it fails here too, so usage_json stops instead of counting 0 sessions.
+all_lives() {
+    live_of || return
+    pending_lives
+}
+
 # weight_of <pid> <var> -- sets var to what an hour of that claude spends against an hour of Opus,
 # by the --model on its command line (pace.conf MODEL_WEIGHT_*): a Sonnet or Haiku session uses less
 # of the week, so burn and the rate count Opus-equivalents (ar-3230). No --model, or one it does not
@@ -664,8 +671,7 @@ usage_json() {
     read -r slack reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$RESERVE_PCT")
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
     if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
-    # A live_of that fails (the core is unbuilt) is not an idle fleet: stop, never count 0 sessions.
-    lives=$(live_of || exit 1; pending_lives) || return
+    lives=$(all_lives) || return
     while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
         case "$kind" in
             claude) json=$(fetch "$name"); rc=$?; rate=$(session_rate "${1:-}") ;;
