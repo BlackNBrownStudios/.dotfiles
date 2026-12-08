@@ -19,4 +19,5 @@ list=$(curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: appl
   "$api/repos/$GITHUB_REPOSITORY/actions/artifacts?name=shard-weights&per_page=100") ||
   { echo "weights-run: could not list the shard-weights artifacts" >&2; exit 1; }
 jq -er '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty' <<<"$list" ||
-  [ "$(jq -r '[.artifacts[] | select(.expired | not)] | length' <<<"$list")" = 0 ]
+  [ "$(jq -r '[.artifacts[] | select(.expired | not)] | length' <<<"$list")" = 0 ] ||
+  { echo "weights-run: the artifact list has no run id for its newest entry" >&2; exit 1; }

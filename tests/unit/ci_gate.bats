@@ -726,6 +726,7 @@ EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
   weights_step "$1" "$2" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
@@ -810,16 +811,21 @@ sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 uses = [s.get("uses", "") for s in steps]
-find = [s for s in steps if s.get("id") == "restore"][0]
+find = [s for s in steps if s.get("id") == "find"][0]
 dl = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")][0]
 print(any(u.startswith("actions/cache") for u in uses), "tests/weights-run.sh" in find["run"], dl["with"]["name"], dl.get("continue-on-error", False), find.get("continue-on-error", False))' "$WF"
   assert_output 'False True shard-weights False False'
-  # Negative control: a workflow that restores the table from the cache again is caught.
-  sed 's#uses: actions/download-artifact@v4#uses: actions/cache/restore@v4#' "$WF" >"$BATS_TEST_TMPDIR/cache.yml"
-  run python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
-print(any(s.get("uses", "").startswith("actions/cache") for s in steps))' "$BATS_TEST_TMPDIR/cache.yml"
-  assert_output 'True'
+  # A lookup that fails fails the step (an `echo "run=$(...)"` would swallow it); negative control:
+  # that form exits 0 on the same stub.
+  STUB_WR_RC=1 run run_weights "$WF" find pull_request
+  assert_failure
+  sed 's#^          run=\$(tests/weights-run.sh)$#          echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"#; /^          echo "run=\$run" >>"\$GITHUB_OUTPUT"$/d' "$WF" >"$BATS_TEST_TMPDIR/swallow.yml"
+  STUB_WR_RC=1 run run_weights "$BATS_TEST_TMPDIR/swallow.yml" find pull_request
+  assert_success
+  STUB_WR_OUT=77 run run_weights "$WF" find pull_request
+  assert_success
+  run grep '^run=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output 'run=77'
 }
 
 # run_gate_table <wf> <full>: the gate job's table step in a scratch dir, with the real shard.sh,

@@ -220,21 +220,23 @@ jobs:
       # weights job split by @test count (run 46734186680, ar-8047). A failed lookup or download
       # fails this job; only a repo that never saved a table, or past its retention, has none.
       - name: Find the run that saved main's shard weights table
-        id: restore
+        id: find
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"
+        run: |
+          run=$(tests/weights-run.sh)
+          echo "run=$run" >>"$GITHUB_OUTPUT"
       - name: Download main's shard weights table
-        if: ${{ steps.restore.outputs.run != '' }}
+        if: ${{ steps.find.outputs.run != '' }}
         uses: actions/download-artifact@v4
         with:
           name: shard-weights
-          run-id: ${{ steps.restore.outputs.run }}
+          run-id: ${{ steps.find.outputs.run }}
           github-token: ${{ github.token }}
       - name: Shard weights
         id: table
         env:
-          SAVED: ${{ steps.restore.outputs.run }}
+          SAVED: ${{ steps.find.outputs.run }}
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
@@ -656,29 +658,33 @@ jobs:
           pattern: junit-*
           path: junit
       - name: Find the run that saved the shard weights table
-        id: saved
+        id: find
         if: ${{ env.TABLE == 'true' && env.FULL != 'true' && steps.checkout.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"
+        run: |
+          run=$(tests/weights-run.sh)
+          echo "run=$run" >>"$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         id: previous
-        if: ${{ steps.saved.outputs.run != '' }}
+        if: ${{ steps.find.outputs.run != '' }}
         timeout-minutes: 1
         continue-on-error: true
         with:
           name: shard-weights
-          run-id: ${{ steps.saved.outputs.run }}
+          run-id: ${{ steps.find.outputs.run }}
           github-token: ${{ github.token }}
       - name: Lay this run's shard times over main's table
         id: table
-        if: ${{ env.TABLE == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' }}
+        # Without the previous table (a failed lookup or download) this run's few files would replace
+        # the whole table, so a non-full run lays nothing then; a full run starts the table over anyway.
+        if: ${{ env.TABLE == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' && (env.FULL == 'true' || (steps.find.outcome == 'success' && (steps.find.outputs.run == '' || steps.previous.outcome == 'success'))) }}
         timeout-minutes: 1
         continue-on-error: true
         env:
-          SAVED: ${{ steps.saved.outputs.run }}
+          SAVED: ${{ steps.find.outputs.run }}
         run: |
           for t in unit integ editors; do
             ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*
@@ -706,7 +712,7 @@ jobs:
       - name: Say when the table was not saved
         if: ${{ env.TABLE == 'true' && (steps.checkout.outcome != 'success' || steps.junit.outcome != 'success' || steps.table.outcome != 'success' || steps.save.outcome != 'success') }}
         run: |
-          msg="shard weights table not saved: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, table ${{ steps.table.outcome }}, save ${{ steps.save.outcome }}"
+          msg="shard weights table not saved: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, previous table lookup ${{ steps.find.outcome }} and download ${{ steps.previous.outcome }}, table ${{ steps.table.outcome }}, save ${{ steps.save.outcome }}"
           echo "::warning::$msg"
           echo "$msg" >>"$GITHUB_STEP_SUMMARY"
       # bats names a suite by its file's basename, and a basename can exist in two tiers
