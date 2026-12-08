@@ -716,6 +716,8 @@ function connect() {
     // The action table (GET /api/action) is the server binary's own: it changes only with a new
     // one, which drops the stream, and no event names it. So a reopen after a drop reads it again.
     if (was) abRead();
+    // An asks event sent while the stream was down is lost: the tabs that read asks read again.
+    if (was) for (const t of Object.values(TABS)) t.onEvent({ kind: "asks" });
     if (was) catchUp(read); else showConn();
     drawnCheck();
   };

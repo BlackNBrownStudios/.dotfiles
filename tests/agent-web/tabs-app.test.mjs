@@ -198,9 +198,17 @@ test("only Home reads the parked asks: another tab, the stream opening and an as
   const table = { ...FIXTURES["/api/asks/parked"].table, total: 1, shown: 1 };
   await p.answer({ ...FIXTURES, "/api/asks/parked": { rows: [{ id: "a1", question: "q1" }], table } });
   assert.equal(p.run(`pkd.data.rows[0].id`), "a1", "and the Parked fold takes the answer");
+  p.run(`dispatch({ kind: "sessions" }); dispatch({ kind: "queue" })`);
+  await p.settle();
+  assert.equal(count(p, "/api/asks/parked"), 1, "on Home a sessions or queue event re-reads Home, never the parked list");
+  await p.answer(FIXTURES);
   p.run(`dispatch({ kind: "asks" })`);
   await p.settle();
-  assert.equal(count(p, "/api/asks/parked"), 2, "on Home an asks event reads it again");
+  assert.equal(count(p, "/api/asks/parked"), 2, "an asks event reads it again");
+  await p.answer(FIXTURES);
+  p.run(`conn.down = 1; es.onopen()`);
+  await p.settle();
+  assert.equal(count(p, "/api/asks/parked"), 3, "and so does the stream reopening after a drop, which may have lost one");
 });
 
 test("parking an ask drops its row from a copy: the answer the Parked list drew from is never changed in place", async () => {

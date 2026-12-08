@@ -88,6 +88,9 @@ function takeHome(p, path) {
 // answer of each stays up under a failed re-read. The browser keeps them, so Home opened again
 // draws at once. The parked list is read here and nowhere else: no other tab draws it.
 const HOME_READS = { "/api/home/cards": ["cards", "cardsErr"], "/api/home/chain": ["chain", "chainErr"] };
+// The keys every Home event and tick reads again. The parked list is not one: only an asks event
+// (or a resync) changes it, and each read of it runs agent-ask on the server.
+const HOME_KEYS = ["/api/home", "/api/home/cards", "/api/briefing", "/api/home/chain"];
 const homeQ = queryTab("home", {
   reads: () => [homePath(), "/api/home/cards", "/api/briefing", "/api/home/chain", pkd.path()],
   got(p, path) {
@@ -104,7 +107,8 @@ const homeQ = queryTab("home", {
   },
   draw: () => renderHome(),
   // sessions and asks too: Needs you reads who is waiting live.
-  kinds: ["watch", "queue", "asks", "proposals", "sessions"],
+  kinds: { watch: HOME_KEYS, queue: HOME_KEYS, proposals: HOME_KEYS, sessions: HOME_KEYS, asks: [...HOME_KEYS, PARKED_API] },
+  every: HOME_KEYS,
   ms: HOME_REFRESH_MS,
 });
 // Every Home read again (after a write).

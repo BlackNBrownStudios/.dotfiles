@@ -272,9 +272,10 @@ async function parkAsk(id, unpark) {
 
 // Home's Parked fold: the asks parked until a date, soonest back first, shut until opened. The
 // shared table (table.js) under its own `p` view keys (pq, ps, psort, pdir, ppg), served by
-// /api/asks/parked (hub_core::parked_asks) and read only by Home (home.js homeQ): that read runs
-// agent-ask on the server, uncached, so a page on another tab never waits on it. A search in it repaints only its own rows, so typing
-// keeps focus; another table's search leaves it for the next draw (home.js HOME_TABLES).
+// /api/asks/parked (hub_core::parked_asks). Only Home reads it (home.js homeQ): the read runs
+// agent-ask on the server, uncached, so a page on another tab never waits on it.
+// A search in it repaints only its own rows, so typing keeps focus; another table's search leaves
+// it for the next draw (home.js HOME_TABLES).
 const PARKED_PRE = "p", PARKED_API = "/api/asks/parked";
 const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question: ["question"], ask: ["ask"] };
 const pkd = tblTab({

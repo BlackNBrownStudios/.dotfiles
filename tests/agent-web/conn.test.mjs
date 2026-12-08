@@ -128,7 +128,7 @@ test("paths the server cannot watch still say so, below a drop", async () => {
 
 test("setTab takes the last tab's mark off and marks the new one once its reads land, a path heard before included", async () => {
   assert.equal(parts.main.dataset.drawn, "kblab", "the stream is open and every read landed");
-  vm.runInContext('TABS.costs = { show() { api("/api/agents"); } }; setTab("costs")', ctx);
+  vm.runInContext('TABS.costs = { show() { api("/api/agents"); }, onEvent() {} }; setTab("costs")', ctx);
   assert.equal(parts.main.dataset.drawn, undefined, "the sessions read was heard on the Overview, and counts again");
   await land();
   assert.equal(parts.main.dataset.drawn, "costs");
