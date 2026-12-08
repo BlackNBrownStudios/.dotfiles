@@ -289,7 +289,10 @@ fn startup_op(c: &Call) -> Result<i32, Fail> {
         print(&(j.to_json() + "\n"))?;
         return Ok(0);
     }
-    print(&startup::text(&j))?;
+    match startup::text(&j) {
+        Some(line) => print(&line)?,
+        None => eprintln!("fleet-bench startup: a hook phase has no p50, so there is no line"),
+    }
     Ok(if c.flag("--check").is_some() {
         startup::code(&j)
     } else {

@@ -65,19 +65,21 @@ fn hooks(v: &Value) -> Vec<&Value> {
     }
 }
 
+/// The start index of jq's `.[-$n:]` over `len` items: `floor(-n)`, from the end when negative,
+/// clamped to the array.
+fn last_from(len: usize, n: f64) -> usize {
+    let s = (-n).floor();
+    let i = if s < 0.0 { len as f64 + s } else { s };
+    i.clamp(0.0, len as f64) as usize
+}
+
 /// cmd_startup's JSON over every SessionStart row; `None` where its jq failed.
 pub fn report(rows: &[Value], lim: &Value, t: i64) -> Option<Value> {
     let n = lim.or("startup_rolling_n", &Value::Num(20.0)).clone();
     let stale = lim.or("startup_stale_h", &Value::Num(48.0)).clone();
     let max = lim.at("startup_ready_ms_p50_max").clone();
     let all = starts(rows);
-    let k = n.as_f64()? as i64;
-    let skip = if k <= 0 {
-        0
-    } else {
-        all.len().saturating_sub(k as usize)
-    };
-    let w = &all[skip..];
+    let w = &all[last_from(all.len(), n.as_f64()?)..];
     let ready = p50(w.iter().map(|r| r.at("ready_ms")));
     let newest = rows.last().map_or(Value::Null, |r| r.at("epoch").clone());
     let ph = phases(w);
@@ -128,8 +130,9 @@ fn secs(v: &Value) -> String {
     }
 }
 
-/// startup's line.
-pub fn text(j: &Value) -> String {
+/// startup's line; `None` where its jq failed (a phase with no p50, which `sort_by(-.value)`
+/// cannot negate).
+pub fn text(j: &Value) -> Option<String> {
     let line = match j.at("status").as_str() {
         Some("stale") => match j.at("newest_epoch").as_f64() {
             None => "startup: no Claude Code start recorded, is startup-telemetry.sh deployed?".into(),
@@ -142,12 +145,12 @@ pub fn text(j: &Value) -> String {
         Some("blind") => {
             "startup: rows are written but the newest start has no ready time: is its claude process found?".into()
         }
-        _ => ok_line(j),
+        _ => ok_line(j)?,
     };
-    line + "\n"
+    Some(line + "\n")
 }
 
-fn ok_line(j: &Value) -> String {
+fn ok_line(j: &Value) -> Option<String> {
     let th = j.at("threshold");
     let mut s = format!(
         "startup: ready p50 {} over the last {} starts",
@@ -168,6 +171,9 @@ fn ok_line(j: &Value) -> String {
         Value::Obj(kv) => kv.iter().collect(),
         _ => Vec::new(),
     };
+    if ph.iter().any(|(_, v)| v.as_f64().is_none()) {
+        return None;
+    }
     ph.sort_by(|a, b| {
         let neg = |v: &Value| -v.as_f64().unwrap_or(0.0);
         neg(&a.1).total_cmp(&neg(&b.1))
@@ -186,7 +192,7 @@ fn ok_line(j: &Value) -> String {
             s += &format!(", mcp spawn {}", m.join(", "));
         }
     }
-    s
+    Some(s)
 }
 
 /// `--check`'s exit: 0 ok, 1 past the threshold, 2 stale or blind.
@@ -221,9 +227,25 @@ mod tests {
         );
         assert_eq!(code(&j), 1);
         assert_eq!(
-            text(&j),
+            text(&j).unwrap(),
             "startup: ready p50 5s over the last 2 starts, past startup_ready_ms_p50_max 4.5s: process 1.1s, hooks 2.1s (pre.a 1.5s, pre.b 0.01s), mcp spawn x 0.3s\n"
         );
+    }
+
+    #[test]
+    fn the_window_slices_as_jqs_last_n_does() {
+        // jq -nc '[1,2,3,4,5,6,7] | .[-$n:]' for each n
+        for (n, from) in [
+            (2.0, 5),
+            (0.0, 0),
+            (-5.0, 5),
+            (2.5, 4),
+            (-2.5, 2),
+            (9.0, 0),
+            (-9.0, 7),
+        ] {
+            assert_eq!(last_from(7, n), from, "n={n}");
+        }
     }
 
     #[test]
@@ -231,11 +253,22 @@ mod tests {
         let j = report(&[], &Value::Obj(vec![]), 100).unwrap();
         assert_eq!(code(&j), 2);
         assert_eq!(
-            text(&j),
+            text(&j).unwrap(),
             "startup: no Claude Code start recorded, is startup-telemetry.sh deployed?\n"
         );
         let r = rows(&[r#"{"source":"startup","epoch":100}"#]);
         let j = report(&r, &Value::Obj(vec![]), 100).unwrap();
         assert_eq!(j.at("status").as_str(), Some("blind"));
+    }
+
+    #[test]
+    fn a_phase_with_no_p50_prints_no_line_as_its_jq_did() {
+        let r = rows(&[
+            r#"{"source":"startup","epoch":100,"ready_ms":4000,"hooks":[{"name":"pre","phases":{"a":"x"}}]}"#,
+        ]);
+        let j = report(&r, &Value::Obj(vec![]), 100).unwrap();
+        assert_eq!(j.at("phases_p50").to_json(), r#"{"pre.a":null}"#);
+        assert_eq!(text(&j), None);
+        assert_eq!(code(&j), 0);
     }
 }
