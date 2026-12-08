@@ -296,7 +296,7 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
         sites,
         [
             "kblab: kblab",
-            "work: home daily reports projects",
+            "work: home daily reports projects tasks",
             "agents: agents flow sessions log costs stack settings",
             "ops: ops alerts infra releases schedules",
         ]

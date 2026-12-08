@@ -39,14 +39,11 @@ const alst = run("alst");
 
 const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
-const fixes = {
-  open: [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170", links: [
+const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170", links: [
     { what: "row", text: "ar-3", href: "#projects/all?q=id:=ar-3" }, { what: "item", text: "red-x-1124", href: "#queue/red-x-1124" },
     { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610%2F.dotfiles%231170" }] }),
-    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })],
-  settled: [fix("ar-1", "fixed"), fix("ar-4", "cancelled")],
-  summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m",
-};
+    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })];
+const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
 const alert = (what, o = {}) => ({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
@@ -63,12 +60,18 @@ const strip = { firing: 2, fixes: 2, watches: 2 };
 const watchesTable = { q: "", state: "", sort: "", dir: "", total: 3, shown: 3,
   states: [{ name: "all", n: 3 }, { name: "trip", n: 1, tone: "bad" }, { name: "error", n: 1, tone: "bad" }, { name: "new", n: 0 }, { name: "ok", n: 1, tone: "ok" }],
   columns: ["name", "state", "severity", "project", "system", "since", "lastrun", "place"].map(col), facets: [] };
+// Fixes' summary (hub_core::table over Red): it opens on the open ones; `settled` holds the rest.
+const fixesTable = { q: "", state: "", sort: "", dir: "", total: 4, shown: 2, states: [{ name: "open", n: 2 }, { name: "settled", n: 2 }, { name: "all", n: 4 }],
+  columns: ["outcome", "row", "red", "project", "queued"].map(col), facets: [] };
+// The spooled pages' summary (hub_core::table over Pending).
+const pendingTable = (n) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], columns: ["at", "priority", "title"].map(col), facets: [] });
 const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "loud", n: 0 }, { name: "failed", n: 0 }],
   columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
 const data = (o = {}) => ({
   at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
   firing, rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
   watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
+  fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
   watches_table: watchesTable, history_table: historyTable, ...o,
 });
 const show = (d, inner = "") => { run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`); Object.assign(alst, { data: d, err: null, sel: null }); for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k]; run("alst.render()"); return box.innerHTML; };
@@ -137,19 +140,55 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   show(data({ firing: [alertRow], rows: [alertRow], counts: { ...counts, firing: 1 } }));
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
   assert.ok(!box.innerHTML.includes("data-hrel"), "only a hold has one");
-  const asked = [], was = { fetch: ctx.fetch, confirm: ctx.confirm, refresh: alst.refresh };
-  let refreshed = 0;
-  alst.refresh = async () => { refreshed++; };
-  ctx.fetch = async (url, init) => { asked.push([url, init?.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "hold-release", output: "" }), text: async () => "" }; };
-  const click = () => run(`releaseHold({ dataset: { hrel: "dispatch" } }, "hold|hold dispatch|~/.agent/holds/dispatch (by human)")`);
+  // The hold open again, its answer on query.js as a read leaves it (Release patches that), then
+  // Release clicked through the tab's own listener.
+  const withHold = data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } });
+  const held = () => { show(withHold); ctx.__d = withHold; run("querySet(alst.path(), __d)"); };
+  held();
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  assert.match(box.innerHTML, /data-hrel="dispatch"/);
+  // A write waits for reply(); a read of the list answers at once with what the server holds now.
+  const asked = [], reads = [], was = { fetch: ctx.fetch, confirm: ctx.confirm };
+  let answer = null, server = withHold;
+  const json = (status, body) => ({ ok: status === 200, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => (typeof body === "string" ? body : "") });
+  ctx.fetch = (url, init) => {
+    if (!init?.method || init.method === "GET") { reads.push(url); return Promise.resolve(json(200, server)); }
+    asked.push([url, init?.body]); return new Promise((done) => { answer = done; });
+  };
+  const reply = (status, body) => answer(json(status, body));
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  const attrs = {};
+  const btn = { dataset: { hrel: "dispatch" }, tagName: "BUTTON", disabled: false, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, insertAdjacentHTML() {}, querySelector: () => null };
+  const click = () => fire("click", { target: { closest: (sel) => (sel === "[data-hrel]" ? btn : null), dataset: {} } });
   ctx.confirm = () => false;
-  await click();
+  click();
+  await settle();
   assert.deepEqual(asked, [], "declined: nothing is posted");
   ctx.confirm = () => true;
-  await click();
+  click();
+  assert.equal(attrs["aria-busy"], "true", "pending in the click");
+  assert.ok(btn.disabled, "the button is disabled while the write runs");
+  assert.ok(!box.innerHTML.includes("data-hrel"), "the hold's row leaves the table before the action answers");
+  assert.equal(withHold.rows.length, 1, "on a copy: the answer read keeps its row");
   assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
-  assert.equal(refreshed, 1, "the list is read again");
-  Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm }); alst.refresh = was.refresh;
+  assert.deepEqual(reads, [], "nothing is read before the write answers");
+  server = data({ firing: [], rows: [], counts: { ...counts, firing: 0 } });
+  reply(200, { action: "hold-release", output: "" });
+  await settle();
+  assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the list is read again, behind");
+  assert.ok(!box.innerHTML.includes("data-hrel"), "and the read agrees");
+  assert.ok(!btn.disabled && !attrs["aria-busy"], "the button is free once it answers");
+  // A refusal puts the row back and says why under it; the read after it still has the row.
+  server = withHold;
+  held();
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  click();
+  assert.ok(!box.innerHTML.includes("data-hrel"), "gone in the click again");
+  reply(409, "hold dispatch is not held");
+  await settle();
+  assert.match(box.innerHTML, /data-hrel="dispatch"/, "the row is back");
+  assert.match(box.innerHTML, /hold dispatch is not held/, "and the refusal says why");
+  Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm });
 });
 
 test("a rule firing in one place keeps its row and names its alert's summary", () => {
@@ -202,37 +241,40 @@ test("a source that failed is an error line, and nothing firing says so", () => 
   assert.match(h, /cchip ">no data<\/span>/);
 });
 
-test("fixes: open rows lead with their ticket, then outcome, red, run, PR, CI and age; the settled fold to a count", () => {
-  const h = run(`alertsFixes(${JSON.stringify(data())})`);
+test("fixes: a table of the open ones, each leading with its outcome and ticket, then red, run, PR, CI and age", () => {
+  const h = show(data(), "fixes");
   assert.match(h, /<h2 class="sec">Fixes <span class="n">2<\/span><\/h2>/);
-  const [openPart, foldPart] = h.split('<details class="sec-d" data-k="fixes-settled">');
-  assert.ok(openPart.indexOf("Came back") < openPart.indexOf("Queued"), "the server's order is kept");
-  assert.match(openPart, /Came back<\/span><span class="by"><a class="tl" href="#projects\/all\?q=id:=ar-3">ar-3<\/a><\/span><span class="pt">watch ar-3</, "the ticket leads");
-  assert.match(openPart, /item <a class="tl" href="#queue\/red-x-1124">red-x-1124<\/a>/);
-  assert.match(openPart, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
-  assert.match(openPart, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610\/.dotfiles#1170<\/a>/);
-  assert.equal(openPart.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
-  assert.match(openPart, /CI runs of Kblack0610\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
-  assert.match(openPart, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
-  assert.match(openPart, /<span class="by">3h00m<\/span>/);
-  assert.match(foldPart, /<summary class="muted fold">\+2 settled<\/summary>/);
-  assert.ok(!openPart.includes("Fixed") && foldPart.includes("Fixed"));
+  const part = h.slice(h.indexOf('id="sec-fixes"'), h.indexOf('id="sec-watches"'));
+  assert.match(part, /<div data-tbl="f">.*id="al-f-q"/s, "its own search, in the block its keys belong to");
+  assert.match(part, /data-ts="settled"/, "the settled ones are a tile, no fold");
+  assert.ok(part.indexOf("Came back") < part.indexOf("Queued"), "the server's order is kept");
+  assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#projects\/all\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
+  assert.match(part, /item <a class="tl" href="#queue\/red-x-1124">red-x-1124<\/a>/);
+  assert.match(part, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
+  assert.match(part, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610\/.dotfiles#1170<\/a>/);
+  assert.equal(part.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
+  assert.match(part, /CI runs of Kblack0610\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
+  assert.match(part, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
+  assert.match(part, /<td class="n">3h00m<\/td>/);
+  assert.doesNotMatch(part, /fixes-settled/);
 });
 
-test("fixes: a failed read says so, never an empty list, and the open ones draw the page they are sent with its pager", async () => {
-  const failed = run(`alertsFixes(${JSON.stringify(data({ fixes: { open: [], settled: [], summary: "" }, errors: ["fleet-bench reds: exit 1"] }))})`);
+test("fixes: a failed read says so, never an empty list; a view that keeps none says which; the page sent draws its pager", () => {
+  const failed = show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 }, errors: ["fleet-bench reds: exit 1"] }), "fixes");
   assert.match(failed, /<h2 class="sec bad">Fixes<\/h2><\/summary><div class="kb-card err">not read: the fixes\.<\/div>/);
   assert.ok(!failed.includes("No red was queued"));
+  assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, total: 0, shown: 0 } }), "fixes"), /No red was queued as a fix this week\./);
+  assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, shown: 0 } }), "fixes"), /No fix is open\./);
+  assert.match(show(data({ fix_rows: [], fixes_table: { ...fixesTable, shown: 0, q: "project:x" } }), "fixes"), /No fix matches\./);
   // Page 2 of 2 of 53 open: the head counts every open fix, the rows are the page.
   const sent = Array.from({ length: 3 }, (_, i) => fix(`ar-${50 + i}`, "queued"));
-  const paged = data({ fixes: { open: sent, settled: [], summary: "53 open" }, counts: { ...counts, fixes_open: 53 }, fixes_table: { total: 53, shown: 53, pager: { page: 2, pages: 2, per: 50 } } });
-  const many = run(`alertsFixes(${JSON.stringify(paged)})`);
-  assert.equal(many.match(/Queued/g).length, 3);
-  assert.match(many, /Fixes <span class="n">53<\/span>/);
-  assert.match(many, /<div data-tbl="f"><nav class="tpager".*rows 51-53 of 53<\/span><\/nav><\/div>/s);
-  assert.doesNotMatch(many, /\+\d+ more/);
+  const many = show(data({ fix_rows: sent, counts: { ...counts, fixes_open: 53 }, fixes_table: { ...fixesTable, total: 53, shown: 53, pager: { page: 2, pages: 2, per: 50 } } }), "fixes");
+  const part = many.slice(many.indexOf('id="sec-fixes"'), many.indexOf('id="sec-watches"'));
+  assert.equal(part.match(/Queued/g).length, 3);
+  assert.match(part, /Fixes <span class="n">53<\/span>/);
+  assert.match(part, /<nav class="tpager".*rows 51-53 of 53<\/span><\/nav>/s);
   // Negative control: a list on one page draws no pager.
-  assert.doesNotMatch(run(`alertsFixes(${JSON.stringify(data())})`), /tpager/);
+  assert.doesNotMatch(show(data(), "fixes"), /tpager/);
 });
 
 test("history counts the older pages and sends them to Log", () => {
@@ -301,16 +343,20 @@ test("a search in Watches or History asks the server with that table's own keys,
   run("st.views.alerts = ''");
 });
 
-test("a page pick under the open fixes asks the server for that page by `fpg`, beside the other keys", async () => {
+test("a page pick or a search in Fixes or the spooled pages asks the server by their own keys, beside the other keys", async () => {
   const asked = [];
   ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() }; };
   show(data(), "fixes");
   run("st.views.alerts = 's=error'");
   const pg = { dataset: { tpg: "2" }, disabled: false };
-  fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === '[data-tbl="f"] [data-tpg]' ? pg : sel === "[data-tbl]" ? { dataset: { tbl: "f" } } : null) } });
+  fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-tpg]" ? pg : sel === "[data-tbl]" ? { dataset: { tbl: "f" } } : null) } });
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(asked, ["/api/alerts?s=error&fpg=2"]);
   assert.equal(run("st.views.alerts"), "s=error&fpg=2");
+  fire("input", { type: "input", target: { dataset: { tsearch: "" }, value: "priority:high", closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "p" } } : null) } });
+  typed();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(asked[1], "/api/alerts?s=error&fpg=2&pq=priority%3Ahigh");
   run("st.views.alerts = ''");
 });
 
@@ -338,7 +384,7 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
   const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
   const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170" })];
-  const page = data({ pending, firing: mine, rows: mine });
+  const page = data({ pending, pending_table: pendingTable(1), firing: mine, rows: mine });
   // Each run refreshes the page, so the read answers with the same alerts.
   const posted = [];
   ctx.fetch = async (url, o) => {

@@ -64,26 +64,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         } => cmd_ptask(prof, log, &name, agent, exact, sub)?,
         cmd @ Cmd::Board { .. } => cmd_board(log, cmd)?,
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
-        cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd)?,
-        Cmd::Log {
-            trace: Some(words),
-            json,
-            ..
-        } => ingest::trace(prof, &words, json)?,
-        Cmd::Log {
-            day,
-            days,
-            project,
-            id,
-            action,
-            by,
-            item,
-            json,
-            ..
-        } => {
-            let filter = ingest::Filter::new(project, id, action, by, item);
-            ingest::log(prof, day.as_deref(), days, &filter, json)?
-        }
+        cmd @ Cmd::Log { .. } => cmd_log(prof, cmd)?,
         Cmd::Phone { sub } => phone::run(prof, log, sub)?,
         Cmd::Improve(a) => improve::run(prof, log, a)?,
         Cmd::Ingest { sub } => crate::ingest_sub(prof, log, sub)?,
@@ -229,6 +210,23 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
     }
 }
 
+/// Every verb that writes holds the ptask lock across its read-modify-write and id minting, so
+/// two writers never lose a row or mint one id twice.
+fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::FileLock>> {
+    Ok(match sub {
+        None
+        | Some(
+            PtaskCmd::List { .. }
+            | PtaskCmd::Epics
+            | PtaskCmd::Inbox { .. }
+            | PtaskCmd::Similar { .. }
+            | PtaskCmd::Propose { .. }
+            | PtaskCmd::Redate { dry_run: true, .. },
+        ) => None,
+        Some(_) => Some(project_tasks::lock(prof)?),
+    })
+}
+
 /// `notes ptask <name> [--agent] [verb]`: the sheet's verbs, writers under the ptask lock.
 fn cmd_ptask(
     prof: &Prof,
@@ -248,20 +246,11 @@ fn cmd_ptask(
             None => Ok(pick),
         }
     };
-    // Every verb that writes holds the ptask lock across its read-modify-write and id
-    // minting, so two writers never lose a row or mint one id twice.
-    let _lock = match &sub {
-        None
-        | Some(
-            PtaskCmd::List { .. }
-            | PtaskCmd::Epics
-            | PtaskCmd::Inbox { .. }
-            | PtaskCmd::Similar { .. }
-            | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. },
-        ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
-    };
+    // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
+    if let Some(rc) = crate::ptask_decision(log, &name, lane, &sub)? {
+        return Ok(rc);
+    }
+    let _lock = write_lock(prof, &sub)?;
     let writer = project_tasks::Writer::from_env(None);
     let Some(sub) = sub else {
         return project_tasks::list(prof, &name, None, false, lane);
@@ -279,12 +268,10 @@ fn cmd_ptask(
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
         PtaskCmd::Lane { to, details, id } => {
-            let to = if to == "agent" {
-                Lane::Agent
-            } else {
-                Lane::Human
-            };
             project_tasks::move_lane(prof, log, &name, &id, to, &details)
+        }
+        PtaskCmd::Owner { id, who } => {
+            project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
         _ => cmd_ptask_verb(&ctx, sub),
     }
@@ -356,9 +343,8 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } | PtaskCmd::Lane { .. } => {
-            unreachable!("routed by cmd_ptask")
-        }
+        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => unreachable!("routed by cmd_ptask"),
+        PtaskCmd::Lane { .. } | PtaskCmd::Owner { .. } => unreachable!("routed by cmd_ptask"),
     }
 }
 
@@ -448,6 +434,38 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
 }
 
 /// `notes board`: the board page, or one of its printed views.
+/// `notes log`: the steps replay, one row's git history, one line's trace, or the filtered record.
+fn cmd_log(prof: &Prof, cmd: Cmd) -> Result<i32> {
+    match cmd {
+        cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd),
+        Cmd::Log {
+            history: Some(id),
+            json,
+            ..
+        } => crate::history::run(prof, &id, json),
+        Cmd::Log {
+            trace: Some(words),
+            json,
+            ..
+        } => ingest::trace(prof, &words, json),
+        Cmd::Log {
+            day,
+            days,
+            project,
+            id,
+            action,
+            by,
+            item,
+            json,
+            ..
+        } => {
+            let filter = ingest::Filter::new(project, id, action, by, item);
+            ingest::log(prof, day.as_deref(), days, &filter, json)
+        }
+        _ => unreachable!("cmd_log takes Cmd::Log"),
+    }
+}
+
 fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
     let Cmd::Board {
         json,
