@@ -213,6 +213,43 @@ SH
   [ "$want" != WORKING ]
 }
 
+@test "end to end: a STALLED row the shepherd paged after a failed takeover reads takeover_paged until its fact moves on (ar-8000)" {
+  clean_fixture
+  queue_item running lab:s1
+  S="$REPO_ROOT/.local/bin/fleet-sessions"
+  run "$S" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  fact="$(jq -r .fact <<<"$output")"
+  mkdir -p "$FLEET_SHEPHERD_DIR"
+  # negative controls first: another session's page, a page of another fact, and a close line for the branch mark nothing
+  printf 'page\tsid-other\t%s\npage\tsid-9\tSTALLED PR #1 CI red @feat/y\nclose\tfeat/x\t1\tsid-9\n' "$fact" > "$FLEET_SHEPHERD_DIR/.takeover"
+  run "$S" --json
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  # takeover_sample's page line for this session and its current fact marks the row
+  printf 'page\tsid-9\t%s\n' "$fact" >> "$FLEET_SHEPHERD_DIR/.takeover"
+  run "$S" --json
+  [ "$(jq -r .takeover_paged <<<"$output")" = true ]
+  [ "$(jq -r .fact <<<"$output")" = "$fact" ]
+  # the state document carries the mark, so its live count (WAITS_JQ) leaves the session out
+  . "$REPO_ROOT/.local/lib/fleet-live.sh"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
+  assert_success
+  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
+  [ "$(fleet_live_count "$SANDBOX/state.json")" = 0 ]
+  # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
+  # paged: the mark drops, and the session counts live again
+  echo draft > "$SANDBOX/wt/f"
+  panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
+  run "$S" --json
+  [ "$(jq -r .fact <<<"$output")" != "$fact" ]
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
+  assert_success
+  [ "$(fleet_live_count "$SANDBOX/state.json")" = 1 ]
+}
+
 @test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
   clean_fixture
   S="$REPO_ROOT/.local/bin/fleet-sessions"
