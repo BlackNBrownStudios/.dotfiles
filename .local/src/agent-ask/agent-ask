@@ -124,8 +124,8 @@
 #                                       times running (project, kind, shape, answer, count, ids; TSV);
 #                                       --propose files each as one agent-propose, which on accept
 #                                       queues the standing-orders.conf row. assume-due runs it hourly
-#   agent-ask batch [--take]            the daily Decisions batch: park what the last batch listed and nobody
-#                                       answered, list today's, or with --take answer it with its recommendations
+#   agent-ask batch [--take]            the daily Decisions batch: park, once per ask, what the last batch listed
+#                                       and nobody answered, list today's, or with --take answer it with its recommendations
 #                                       (cmd_batch; README, "The daily Decisions batch")
 #   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
 #                                       (model, time, cost, prompt sha, raw) and Langfuse link

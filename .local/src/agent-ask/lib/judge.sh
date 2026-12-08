@@ -488,7 +488,8 @@ cmd_batch() {
     # The stamp goes first, so a run cut off between the two writes leaves it listed, never parked twice.
     [ -z "$(field "$f" batch_parked)" ] || continue
     fm_set "$f" batch_parked "$(now_iso)" || continue
-    cmd_park "$id" </dev/null 2>/dev/null ||
+    # cmd_park can exit 0 without its write landing, so the park is read back, not taken on its word.
+    cmd_park "$id" </dev/null 2>/dev/null && [[ "$(field "$f" parked_until)" > "$(now_utc)" ]] ||
       { drop_field "$f" batch_parked; echo "agent-ask batch: could not park $id; it stays in the batch" >&2; }
   done < <(cut -f2 "$AGENT_ASK_BATCH" 2>/dev/null)
   mkdir -p "$(dirname "$AGENT_ASK_BATCH")" || return 1
