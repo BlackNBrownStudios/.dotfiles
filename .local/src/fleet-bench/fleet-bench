@@ -1056,8 +1056,6 @@ KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day chu
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the
 # thresholds rather than here: the runner confs' SCORE= is the one list of lanes.
 
-STARTUP_JQ='def starts: map(select(.source == "startup" and (.ready_ms | numbers)));'
-
 # Items in, with $sessions (the state document's rows), $etas (a cell per target) and $since:
 # the requests. An item finds its live session row by the Claude session ids its `sessions:`
 # lists (the ledger join), never by window name: the newest such row when it has several.
@@ -1123,41 +1121,6 @@ def cell($label; $v): if $v == null then empty else "\($label)\($v)" end;
      (if (.prs | length) == 0 then "no PR" else (.prs | map("#\(.)") | join(" ")) end),
      (.finished | fromdateiso8601 | hm), cell("report: "; .report)] | join(", ")) end)
 '
-
-# CHURN_JQ: the runtime churn KPIs as jq, one bucket a local day. churn_rows builds {began, merges_known, days: {<date>: {merges, filed,
-# closed, dropped, reopened, followups, admitted, refused}}} from the ingest events (inflow_events) and the merge dates; churn_kpis reads the $d complete days
-# before the day of $at (a rate is never read from a part day), clipped to the record's first day.
-# filed: a row's first added or filed event, counted once; followups: those no runner or hand wrote, a session's own (its 8-hex id is the writer
-# and no origin); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
-# admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and turned away, as `notes ingest cap` counts them.
-CHURN_JQ='
-def churn_rows($merges; $cap):
-  . as $ev
-  | ([$ev[] | select(.action == "added" or .action == "filed")] | group_by(.id) | map(min_by(.ts))) as $arr
-  | ([($arr[] | {d: .ts[0:10], k: "filed"}),
-      ($arr[] | select((.origin == null or .origin == "") and ((.by // "") | test("^[0-9a-f]{8}$"))) | {d: .ts[0:10], k: "followups"}),
-      ($ev[] | select(.action == "done" or (.action == "settled" and (.pr // "") != "")) | {d: .ts[0:10], k: "closed"}),
-      ($ev[] | select(.action == "dropped" or .action == "dup") | {d: .ts[0:10], k: "dropped"}),
-      ($ev[] | select(.action == "reopened") | {d: .ts[0:10], k: "reopened"}),
-      (($merges // [])[] | {d: ., k: "merges"})]
-     | group_by(.d) | map({key: .[0].d, value: (group_by(.k) | map({key: .[0].k, value: length}) | from_entries)}) | from_entries) as $days
-  | ([($days | keys[]), (($cap // {}) | keys[])] | unique | map({key: ., value: (($days[.] // {}) + (($cap // {})[.] // {}))}) | from_entries) as $all
-  | {began: ([$ev[].ts[0:10]] | min // ""), merges_known: ($merges != null), cap_known: ($cap != null), days: $all};
-def churn_dates($at; $d):
-  ($at | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) as $noon
-  | [range(1; $d + 1) | ($noon - . * 86400) | strftime("%Y-%m-%d")];
-def churn_kpis($ch; $at; $d):
-  if $ch == null then {churn_merges_per_day: null, churn_filed_per_closed: null, churn_reopens_per_day: null, churn_followups_per_pr: null, churn_admitted_per_day: null, churn_refused_per_day: null}
-  else (churn_dates($at; $d) | map(select(. >= $ch.began))) as $ds
-    | ($ds | length) as $n
-    | def sum($k): [$ds[] | ($ch.days[.] // {})[$k] // 0] | add // 0;
-      {churn_merges_per_day: (if $ch.merges_known and $n > 0 then (sum("merges") / $n * 1000 | round / 1000) else null end),
-       churn_filed_per_closed: ratio(sum("filed"); sum("closed")),
-       churn_reopens_per_day: (if $n > 0 then (sum("reopened") / $n * 1000 | round / 1000) else null end),
-       churn_followups_per_pr: (if $ch.merges_known then ratio(sum("followups"); sum("merges")) else null end),
-       churn_admitted_per_day: (if $ch.cap_known and $n > 0 then (sum("admitted") / $n * 1000 | round / 1000) else null end),
-       churn_refused_per_day: (if $ch.cap_known and $n > 0 then (sum("refused") / $n * 1000 | round / 1000) else null end)}
-  end;'
 
 # --- improve: one KPI past its threshold at a time, each with a check written before the work ---
 # effect.jsonl holds two kinds of line. A claim, {type: "claim", at, kpi, subject, from, bound,

@@ -17,11 +17,26 @@
 //!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
 //!   counts, the thresholds and the live KPIs, each a JSON object in its file.
 //! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
-//! - `kpi-trend <rows> --at EPOCH --days N`: one compact row a day, each ending in `at`.
+//! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
+//!   churn KPIs as of that day's end.
 //! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
 //!   [--text]`: effect's JSON, compact, or with `--text` its table.
+//!
+//! `<churn>` is `--events FILE`, agent-runtime's chain events (inflow_events), `--cap FILE`, the
+//! board's daily cap counts, and `--merges FILE`, the dotfiles merge dates; `--no-events`,
+//! `--no-cap` or `--no-merges` says that input could not be read, which leaves its KPIs null.
+//!
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --parity FILE --asks FILE
+//!   [--no-asks] --starts FILE --calls FILE --pool FILE`: kpi_live's object, compact. comms,
+//!   judge, owners and parity are what those readers printed, asks `agent-ask list --all`'s
+//!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
+//!   VictoriaMetrics answer (nothing with no pool knob).
+//! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
+//! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
+//!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 
-use super::{board, kpi, outcomes};
+use super::{board, churn, kpi, live, outcomes, startup};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -82,7 +97,7 @@ fn print(text: &str) -> Result<(), Fail> {
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
 }
 
-fn dispatch(c: &Call) -> Result<(), Fail> {
+fn dispatch(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "outcomes-newest" => {
             flags_only(c, &["--dir", "--rows"])?;
@@ -126,9 +141,11 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             print(&board::tree(&feed, &items, t))?;
         }
         op if op.starts_with("kpi-") => kpi_op(c)?,
+        "startup" => return startup_op(c),
+        "churn" => return churn_op(c),
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
-    Ok(())
+    Ok(0)
 }
 
 const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
@@ -195,6 +212,126 @@ fn kpi_effect(c: &Call) -> Result<(), Fail> {
     print(&text)
 }
 
+const CHURN: [&str; 6] = [
+    "--events",
+    "--cap",
+    "--merges",
+    "--no-events",
+    "--no-cap",
+    "--no-merges",
+];
+
+/// A file's text, or `None` when `off` says its reader failed.
+fn text_flag(c: &Call, flag: &str, off: &str) -> Result<Option<String>, Fail> {
+    if c.flag(off).is_some() {
+        return Ok(None);
+    }
+    let p = need(c, flag)?;
+    let b = std::fs::read(p).map_err(|e| Fail::Read(format!("{p}: {e}")))?;
+    Ok(Some(String::from_utf8_lossy(&b).into_owned()))
+}
+
+/// The churn record over the `<churn>` flags; `None` with `--no-events`, or where churn_rows' jq
+/// failed on the events.
+fn churn_in(c: &Call) -> Result<Option<churn::Churn>, Fail> {
+    if c.flag("--no-events").is_some() {
+        return Ok(None);
+    }
+    let Ok(ev) = board::values(Path::new(need(c, "--events")?)) else {
+        return Ok(None);
+    };
+    let cap = text_flag(c, "--cap", "--no-cap")?.and_then(|t| churn::cap(&t));
+    let merges = text_flag(c, "--merges", "--no-merges")?.and_then(|t| churn::merges(&t));
+    Ok(churn::rows(&ev, merges, cap))
+}
+
+/// The objects a reader printed before its output stopped parsing.
+fn objects_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    let p = live::prefix(Path::new(need(c, flag)?));
+    Ok(p.into_iter()
+        .filter(|v| matches!(v, json::Value::Obj(_)))
+        .collect())
+}
+
+/// kpi-live: kpi_live's object over what its readers gathered.
+fn kpi_live(c: &Call) -> Result<(), Fail> {
+    let files = [
+        "--comms", "--judge", "--owners", "--parity", "--asks", "--starts", "--calls", "--pool",
+    ];
+    flags_only(c, &[&files[..], &CHURN, &["--at", "--no-asks"]].concat())?;
+    let t = whole(c, "--at")?;
+    // sandbox_kpi reads no calls from an empty file, nor from one jq cannot read whole
+    let calls = Path::new(need(c, "--calls")?);
+    let calls = (std::fs::metadata(calls).is_ok_and(|m| m.len() > 0))
+        .then(|| board::values(calls).ok())
+        .flatten();
+    let i = live::Inputs {
+        comms: objects_flag(c, "--comms")?,
+        judge: objects_flag(c, "--judge")?,
+        asks: text_flag(c, "--asks", "--no-asks")?,
+        starts: objects_flag(c, "--starts")?,
+        calls,
+        pool: board::values(Path::new(need(c, "--pool")?)).ok(),
+        churn: churn_in(c)?,
+        owners: objects_flag(c, "--owners")?,
+        parity: objects_flag(c, "--parity")?,
+    };
+    print(&(live::report(&i, t).to_json() + "\n"))
+}
+
+/// startup: its line, or with `--json` its JSON; `--check` exits on its status.
+fn startup_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(c, &["--now", "--limits", "--starts", "--json", "--check"])?;
+    let t = whole(c, "--now")?;
+    let lim = json_flag(c, "--limits")?;
+    let j = startup::report(&objects_flag(c, "--starts")?, &lim, t)
+        .ok_or_else(|| Fail::Read("startup: a limit or an MCP name is not one jq reads".into()))?;
+    if c.flag("--json").is_some() {
+        print(&(j.to_json() + "\n"))?;
+        return Ok(0);
+    }
+    print(&startup::text(&j))?;
+    Ok(if c.flag("--check").is_some() {
+        startup::code(&j)
+    } else {
+        0
+    })
+}
+
+/// churn: its table, or with `--json` its rows; `--check` prints only a trip, and exits 1 on one.
+fn churn_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(
+        c,
+        &[
+            &CHURN[..],
+            &["--now", "--days", "--run-days", "--json", "--check"],
+        ]
+        .concat(),
+    )?;
+    let (t, days, k) = (
+        whole::<i64>(c, "--now")?,
+        whole::<i64>(c, "--days")?,
+        whole::<usize>(c, "--run-days")?,
+    );
+    let check = c.flag("--check").is_some();
+    let Some(ch) = churn_in(c)? else {
+        eprintln!("churn: the chain event log cannot be read");
+        return Ok(if check { 2 } else { 1 });
+    };
+    let rows = churn::table_rows(&ch, t, days);
+    if check {
+        return match churn::check(&rows, k) {
+            None => Ok(0),
+            Some(trip) => print(&trip).map(|()| 1),
+        };
+    }
+    let out = match c.flag("--json") {
+        Some(_) => rows.iter().map(|r| r.to_json() + "\n").collect(),
+        None => churn::table(&rows),
+    };
+    print(&out).map(|()| 0)
+}
+
 fn kpi_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "kpi-json" => kpi_json(c),
@@ -204,24 +341,37 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
             print(&kpi::table(&stdin_value()?, days))
         }
         "kpi-trend" => {
-            let rows = kpi_rows(c, &["--at", "--days"])?;
+            let rows = kpi_rows(c, &[&CHURN[..], &["--at", "--days"]].concat())?;
             let (t, days) = (whole(c, "--at")?, whole(c, "--days")?);
-            let out: String = (kpi::trend(&rows, t, days).iter())
-                .map(|r| r.to_json() + "\n")
-                .collect();
+            let ch = churn_in(c)?;
+            let out: String = (kpi::trend(&rows, t, days, |at| churn::kpis(ch.as_ref(), at, 7))
+                .iter())
+            .map(|r| r.to_json() + "\n")
+            .collect();
             print(&out)
         }
+        "kpi-live" => kpi_live(c),
         "kpi-effect" => kpi_effect(c),
         op => Err(Fail::Usage(format!("no op {op}"))),
     }
 }
 
+const SWITCHES: [&str; 7] = [
+    "--text",
+    "--json",
+    "--check",
+    "--no-asks",
+    "--no-events",
+    "--no-cap",
+    "--no-merges",
+];
+
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--text"])
+    match Call::parse(args, &SWITCHES)
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
-        Ok(()) => 0,
+        Ok(code) => code,
         Err(Fail::Usage(e)) => {
             eprintln!("fleet-bench: store: {e}");
             EX_USAGE
