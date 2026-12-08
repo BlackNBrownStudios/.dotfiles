@@ -631,3 +631,42 @@ test("every list of records is the shared table: the off-table count per file on
   assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
   assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });
+
+// Row drag (ar-8246): where a dropped row lands among the table's rows, and what a drag on a
+// table's root calls the tab with.
+test("tblDropAt names the row a dropped one follows, first at the top, and nothing for the place it has", () => {
+  const at = (drag, over, before) => run(`tblDropAt(["a", "b", "c", "d"], ${JSON.stringify(drag)}, ${JSON.stringify(over)}, ${before})`);
+  assert.deepEqual({ ...at("d", "b", false) }, { after: "b" }, "dropped under b");
+  assert.deepEqual({ ...at("d", "b", true) }, { after: "a" }, "dropped over b is under a");
+  assert.deepEqual({ ...at("c", "a", true) }, { first: true }, "dropped over the first row");
+  assert.deepEqual({ ...at("a", "d", false) }, { after: "d" }, "the first row to the end");
+  assert.equal(at("b", "a", false), null, "NEGATIVE CONTROL: under the row it already follows");
+  assert.equal(at("b", "c", true), null, "NEGATIVE CONTROL: over the row that already follows it");
+  assert.equal(at("a", "a", true), null, "NEGATIVE CONTROL: onto itself");
+  assert.equal(at("a", "z", true), null, "NEGATIVE CONTROL: onto a row the table does not hold");
+  assert.equal(at("z", "a", true), null, "NEGATIVE CONTROL: a row the table does not hold");
+});
+
+test("tblDrag calls the tab once, with the row and its place, on a drop that moves it", () => {
+  const ons = {}, root = { addEventListener: (ev, f) => { ons[ev] = f; }, querySelectorAll: () => [] };
+  const rows = ["a", "b", "c"].map((id) => ({ dataset: { drag: id }, classList: { add() {}, remove() {} }, getBoundingClientRect: () => ({ top: 0, height: 10 }) }));
+  const table = { querySelectorAll: () => rows };
+  for (const r of rows) r.closest = (sel) => (sel === "table" ? table : r);
+  const drops = [];
+  vm.runInContext("(root, f) => tblDrag(root, f)", ctx)(root, (id, at) => drops.push([id, { ...at }]));
+  const ev = (tr, y) => ({ target: { closest: () => tr }, clientY: y, preventDefault() {}, dataTransfer: { setData() {} } });
+  ons.drop(ev(rows[0], 9));
+  assert.deepEqual(drops, [], "NEGATIVE CONTROL: a drop with no drag started calls nothing");
+  ons.dragstart(ev(rows[2], 0));
+  ons.drop(ev(rows[0], 2));
+  assert.deepEqual(drops, [["c", { first: true }]], "c dropped on the top half of a goes first");
+  ons.drop(ev(rows[1], 2));
+  assert.equal(drops.length, 1, "NEGATIVE CONTROL: the drag ended with the drop");
+  ons.dragstart(ev(rows[0], 0));
+  ons.drop(ev(rows[1], 9));
+  assert.deepEqual(drops[1], ["a", { after: "b" }], "a dropped on the bottom half of b follows b");
+  ons.dragstart(ev(rows[1], 0));
+  ons.drop(ev(rows[0], 9));
+  assert.equal(drops.length, 2, "NEGATIVE CONTROL: b dropped under a is where it already is");
+  assert.equal(vm.runInContext("tblDragRow('x\"y')", ctx), ' draggable="true" data-drag="x&quot;y"');
+});
