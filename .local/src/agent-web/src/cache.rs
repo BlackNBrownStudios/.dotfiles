@@ -10,7 +10,10 @@
 //! `clear`, which outdates the kept read like an event: the next read is answered from it at
 //! once and refreshes behind, so no reader waits on a write. The page shows its write when the
 //! `ready` event brings the refreshed read, or from the write route's answer once it reads it.
+//! An answer made from a kept read a write has outdated says so (`stamped`), so the page keeps
+//! the write it settled on top of it until an answer from after the write lands.
 
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -36,6 +39,26 @@ pub const SLOW_REFRESH: Duration = crate::reqlog::SLOW;
 /// is busy at most a fifth of the time; this default covers the reads under a second or so.
 // mechanism: bounds how often an event reruns a read, not an operator setting
 pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
+
+/// The header on an answer made from a kept read that a write since has outdated (`stamped`).
+pub const BEFORE_WRITE: &str = "x-before-write";
+
+tokio::task_local! {
+    /// Set inside `stamped` once a cache answers the request a kept read from before a write.
+    static READ_BEFORE_WRITE: Cell<bool>;
+}
+
+/// Runs a request's handler, and says whether any cache answered it a kept read that a write
+/// this server made since has outdated: the answer may not hold that write yet. Reads made
+/// outside the handler's task (a refresh behind) are not counted.
+pub async fn stamped<F: Future>(handler: F) -> (F::Output, bool) {
+    READ_BEFORE_WRITE
+        .scope(Cell::new(false), async {
+            let out = handler.await;
+            (out, READ_BEFORE_WRITE.with(Cell::get))
+        })
+        .await
+}
 
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
 /// tests), nothing is announced.
@@ -184,6 +207,9 @@ where
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
             // follows and the open page shows it with no further event to prompt it.
+            if k.cleared != now_cleared {
+                let _ = READ_BEFORE_WRITE.try_with(|b| b.set(true));
+            }
             let settled = k.settled && k.cleared == now_cleared;
             let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
                 (!no_event).then(|| self.floor.saturating_sub(age))
@@ -770,6 +796,57 @@ mod tests {
             *c.get((), count(&reads, 7)).await.unwrap(),
             6,
             "refreshed after the write"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_kept_from_before_a_write_is_stamped_until_the_refresh_after_it_lands() {
+        let c: ReadCache<u32, 60> = ReadCache::new("test");
+        let reads = counter();
+        let (v, before) = stamped(c.get((), count(&reads, 1))).await;
+        assert_eq!((*v.unwrap(), before), (1, false), "a first read");
+        let (v, before) = stamped(c.get((), count(&reads, 2))).await;
+        assert_eq!((*v.unwrap(), before), (1, false), "kept, no write since");
+        c.outdate();
+        let (v, before) = stamped(c.get((), count(&reads, 2))).await;
+        assert_eq!((*v.unwrap(), before), (1, false), "an event is no write");
+        settle().await;
+
+        // A refresh that started before a write lands stamped too.
+        let gate = Arc::new(Notify::new());
+        let g = gate.clone();
+        c.outdate();
+        let slow = async move {
+            g.notified().await;
+            Ok::<_, String>(40)
+        };
+        assert_eq!(*c.get((), slow).await.unwrap(), 2);
+        c.clear();
+        let (v, before) = stamped(c.get((), count(&reads, 5))).await;
+        assert_eq!(
+            (*v.unwrap(), before),
+            (2, true),
+            "the copy from before the write"
+        );
+        settle().await;
+        gate.notify_waiters();
+        settle().await;
+        let (v, before) = stamped(c.get((), count(&reads, 6))).await;
+        assert_eq!(
+            (*v.unwrap(), before),
+            (40, true),
+            "a refresh from before the write"
+        );
+        settle().await;
+        let (v, before) = stamped(c.get((), count(&reads, 7))).await;
+        assert_eq!((*v.unwrap(), before), (6, false), "read after the write");
+        assert!(
+            !stamped(async {}).await.1,
+            "a request no cache answered is not stamped"
+        );
+        assert!(
+            include_str!("../static/ui.js").contains(&format!("\"{BEFORE_WRITE}\")")),
+            "the page reads the stamp by this name"
         );
     }
 

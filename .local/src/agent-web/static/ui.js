@@ -93,8 +93,13 @@ async function apiRead(path, opts) {
   const r = await reach(path, opts);
   if (r.status === 401) signedOut();
   if (!r.ok) throw await refusal(path, r, "read");
-  return answerOf(r);
+  const v = await answerOf(r);
+  if (v && typeof v === "object" && r.headers.get("x-before-write") === "1") READ_BEFORE_WRITE.add(v);
+  return v;
 }
+// Answers a server cache kept from before a write it made (`x-before-write`, cache.rs `stamped`):
+// the patch of a settled write stays on top of them (query.js queryPinned).
+const READ_BEFORE_WRITE = new WeakSet();
 function signedOut() { drawnGone = true; location.reload(); throw new Error("Signed out. Reloading to sign in again."); }
 const answerOf = async (r) => (r.status === 204 ? null : (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text());
 // What failed first, then the server's own words, then what to do (comms-standard, UI text).
@@ -120,8 +125,8 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 //                control drawn with it is disabled and aria-busy="true" in the click itself, and
 //                a redraw while the write runs draws it so again, until the write settles
 //   patch        { key: fn(copy) }: the new answer of a kept key, shown at once (queryPatch), on
-//                top of every answer that lands on the key until the write settles, and put back
-//                on a failure
+//                top of every answer that lands on the key until a read the server answered from
+//                after the write lands, and put back on a failure
 //   into         { key: fn(copy, answer) }: the changed record the server answered, written into
 //                the kept key (querySet); a fn that returns undefined leaves the key as it is
 //   after        fn(answer) awaited on success before the control is freed, TanStack's onSuccess
@@ -182,9 +187,9 @@ async function mutate(o) {
     mutateStale(o.invalidates);
   }
 }
-// The patches, each pinned until the write settles: a kept key at the path it was read at (a key
-// with nothing held has nothing to patch). Each pin goes into `pins` as its patch lands, so a
-// patch that throws still has the earlier ones put back.
+// The patches, each pinned until a read from after the write lands: a kept key at the path it
+// was read at (a key with nothing held has nothing to patch). Each pin goes into `pins` as its
+// patch lands, so a patch that throws still has the earlier ones put back.
 function mutatePatch(patch, pins) {
   for (const [k, fn] of Object.entries(patch || {})) {
     const p = queryPeek(k);

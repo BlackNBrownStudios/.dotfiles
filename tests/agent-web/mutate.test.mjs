@@ -33,9 +33,9 @@ function page() {
     // Each request waits for answer(status, body); every one is recorded with its method and body.
     fetch: (path, init = {}) => {
       sent.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
-      return new Promise((done) => held.push((status, b) => done({
+      return new Promise((done) => held.push((status, b, head = {}) => done({
         ok: status < 400, status, statusText: "",
-        headers: { get: () => (typeof b === "string" ? "text/plain" : "application/json") },
+        headers: { get: (n) => head[n.toLowerCase()] ?? (typeof b === "string" ? "text/plain" : "application/json") },
         json: async () => b, text: async () => (typeof b === "string" ? b : JSON.stringify(b)),
       })));
     },
@@ -48,7 +48,7 @@ function page() {
   return {
     ctx, run, sent, settle, byId, drawn, control,
     val: (src) => JSON.parse(run(`JSON.stringify(${src})`)),
-    async answer(status, b) { const f = held.shift(); assert.ok(f, "no request waits"); f(status, b); await settle(); },
+    async answer(status, b, head) { const f = held.shift(); assert.ok(f, "no request waits"); f(status, b, head); await settle(); },
     async answerAt(i, status, b) { const [f] = held.splice(i, 1); assert.ok(f, "no request waits there"); f(status, b); await settle(); },
     // A key held as if read: querySet is the read layer's own way in.
     hold: (path, data) => run(`querySet(${JSON.stringify(path)}, ${JSON.stringify(data)})`),
@@ -119,6 +119,26 @@ test("a read landing mid-write keeps the patched value, and after the write sett
   await p.settle();
   await p.answer(200, { rows: [{ id: "a", state: "blocked" }] });
   assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "once settled, the next read wins");
+});
+
+test("after a write settles, a read the server answered from before it shows the write, and one from after its refresh shows the server", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, patch: ${patchA} })`);
+  await p.settle();
+  await p.answer(200, { out: "ok" });
+  // The server's cache answers the row it kept from before the write (cache.rs `clear`).
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "todo" }, { id: "b", state: "done" }] }, { "x-before-write": "1" });
+  const old = p.val(`queryPeek("/api/board").data`);
+  assert.equal(old.rows[0].state, "doing", "the old row never shows after the write settled");
+  assert.equal(old.rows[1].state, "done", "the read's other rows do");
+  // Its refresh lands, and the next read is from after the write.
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "blocked" }] });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "the server's value shows");
 });
 
 test("a write's record goes in under the patch of another write still in flight, which applies once", async () => {
