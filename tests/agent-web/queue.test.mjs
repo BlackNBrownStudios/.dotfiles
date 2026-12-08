@@ -89,8 +89,8 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   const flipped = drawStrip(rail({ order: [...ORDER].reverse() }));
   assert.deepEqual([...flipped.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), [...ORDER].reverse(), "the order is hub-core's, not worked out here");
   assert.match(html, /class="rnode arrow stopped" data-rail="dispatch"/, "a held link is red");
-  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" aria-label="dispatch is held: release it">held<\/button>/);
-  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
+  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" data-pending="rail:dispatch" data-lock="rail" aria-label="dispatch is held: release it">held<\/button>/);
+  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" data-pending="rail:promote" data-lock="rail" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
   assert.equal((html.match(/sec-state/g) || []).length, 0, "a shut rail is one row, no panel");
   assert.match(html, /<div class="kb-pact"><span class="muted fnote">as of 10:20 <a class="glink" href="https:\/\/g\.example\/d\/kb-agents-overview"/, "the age and graph sit in the page head");
@@ -160,7 +160,7 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
 test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
   const on = rail({ links: { promote: { passes: "the human's own Start on a row" } } });
   const html = drawStrip(on, null, "promote");
-  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
+  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released" data-pending="rail:promote:until" data-lock="rail">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
   assert.match(html, /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/);
   assert.match(html, /<span class="cchip state ok">On<\/span>/, "a running link's pill says on");
   // NEGATIVE CONTROL: a held link offers only its release, and a link with no passes says nothing of it.
@@ -1030,10 +1030,10 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
     run(`abPress("item:r1", { abn: "item-return" })`);
     let h = run(`abInner("item:r1")`);
     assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
-    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" data-off disabled>Yes, return to board<\/button>/, "Yes waits for the why");
     // While its write runs, a redraw draws Yes busy and Cancel off (the layer's pending, not the bar's own).
     run(`MUTATE_PENDING.add("ab:item:r1")`);
-    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1" disabled aria-busy="true">.*data-abno disabled>/);
+    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1"(?: data-off)? disabled aria-busy="true">.*data-abno disabled>/);
     run(`MUTATE_PENDING.delete("ab:item:r1")`);
     posted = [];
     run(`abPress("item:r1", { abgo: "" })`);
