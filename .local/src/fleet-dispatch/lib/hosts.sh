@@ -263,6 +263,15 @@ probe_hosts() {
   [ -z "$d" ] || rm -rf "$d"
 }
 
+# workers_free -> the run units free on every placed worker that takes a session now (host_why), from the
+# last probe_hosts: the room a pass adds to this machine's own. pass_room and headroom both read it, so the
+# headroom the rail shows judges the room the pass starts into.
+workers_free() {
+  local h n=0
+  for h in "${!HOST_FREE[@]}"; do [ -n "$(host_why "$h")" ] || n=$(( n + HOST_FREE[$h] )); done
+  echo "$n"
+}
+
 # host_runs <name> <harness> -- the harness's launcher is in that worker's kit (probe_hosts), and
 # past claude the worker lists the harness in fleet_harnesses and its probe found it ready: a worker
 # runs only the harness it has, and a non-Claude one only by assignment. Under DISPATCH_SANDBOX_PROFILE

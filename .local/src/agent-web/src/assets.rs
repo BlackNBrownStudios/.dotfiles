@@ -85,6 +85,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../static/settings-live.js"),
     ),
+    ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     (
         "flow-intake.js",
@@ -434,10 +435,17 @@ mod tests {
             col_keys(actions, "const ACTION_COLS = {"),
             hub_core::actions::Action::COLUMNS
         );
-        assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::worklog::Work::COLUMNS
-        );
+        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
+        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
+        let at: Vec<usize> = (work.iter())
+            .map(|k| {
+                hub_core::tasks::Row::COLUMNS
+                    .iter()
+                    .position(|c| c == k)
+                    .unwrap()
+            })
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
@@ -580,6 +588,20 @@ mod tests {
             .filter(|k| !k.is_empty())
             .collect();
         assert_eq!(keys, hub_core::projects::Card::COLUMNS);
+    }
+
+    #[test]
+    fn the_project_lists_are_hub_cores_view_prefixes() {
+        // The page's lists read /api/projects/<name>/lists/<kind> under the prefix hub_core gives the kind.
+        let js = include_str!("../static/projects.js");
+        let at = js.find("const P_LIST_PRE = {").expect("no P_LIST_PRE");
+        let body = &js[at + "const P_LIST_PRE = {".len()..at + js[at..].find("};").unwrap()];
+        let got: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim().trim_matches('"'), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(got, hub_core::project_lists::LISTS);
     }
 
     #[test]

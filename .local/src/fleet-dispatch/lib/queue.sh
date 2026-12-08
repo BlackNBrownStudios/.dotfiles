@@ -577,7 +577,7 @@ unpark_preempted() {
     if [ -z "$held" ]; then keep=$(weight_units "$(jq -r '.weight // "light"' <<<"$first")")
     else
       held="unpark keeps no run units for $(runs_now_label "$first") $(jq -r .slug <<<"$first"): $held"
-      say "$held"; [ "$DRY" = 1 ] || logline "$held"
+      say "$held"
     fi
   fi
   free=$(( $(holder_units) - $(live_units) - keep ))
@@ -592,9 +592,9 @@ unpark_preempted() {
     # A bulk wake: each takes one from the shared budget (wake-pace.sh), the rest wait for a later pass.
     wake_take preempt "$key" || { say "unpark $key waits for the wake budget"; break; }
     if out=$(claude-acct unpark "$key" 2>&1); then
-      say "unparked $key"; logline "unparked $key"
+      say "unparked $key"
     else
-      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; logline "unpark $key failed: $out"; continue
+      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; continue
     fi
     free=$(( free - units ))
   done <<<"$ledgers"
@@ -630,7 +630,7 @@ start_item_prep() {
   local project; project=$(jq -r '.project // ""' <<<"$it")
   [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
   if [ -n "$project" ] && ! project_visible "$project"; then
-    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; return 5
+    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1

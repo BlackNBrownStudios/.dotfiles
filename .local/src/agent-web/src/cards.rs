@@ -10,6 +10,7 @@
 use axum::extract::State;
 use axum::Json;
 use hub_core::cards::{self, Card};
+use hub_core::home::Home;
 use hub_core::projects;
 use hub_core::releases::{self, Releases};
 use hub_core::session_actions::System;
@@ -19,9 +20,9 @@ use std::sync::Arc;
 
 use std::future::Future;
 use std::ops::Deref;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use crate::cache::{self, off, within, ReadCache};
+use crate::cache::{self, off, within, ReadCache, Same, ViewCache};
 use crate::Shared;
 
 /// release-state's read takes seconds and Home re-reads on every queue event, so the card keeps
@@ -42,6 +43,7 @@ pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
         crate::projects::kept(),
     );
     let board = board(&feed);
+    let home = home.as_deref().map_err(String::as_str);
     Json(
         page(home, board, got(&projects))
             .into_iter()
@@ -61,7 +63,7 @@ fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
 /// Home's page cards over the reads its work cards take; a card whose read is not here would say
 /// reading for ever, which `home_reads_every_card_it_draws` checks.
 fn page(
-    home: Result<hub_core::home::Home, String>,
+    home: Result<&Home, &str>,
     board: Result<&hub_core::tasks::Feed, &str>,
     projects: cards::Got<'_, projects::Projects>,
 ) -> Vec<Card> {
@@ -110,12 +112,9 @@ pub(crate) async fn read(s: &Shared) -> Vec<Card> {
     all
 }
 
-/// Every card, each source waited on at most `wait` (`source`).
+/// Every card, each source waited on at most `wait` (`source`), the kept draw over them (`drawn`).
 async fn every(s: &Shared, wait: Option<Duration>) -> Vec<Card> {
-    let (grid, home) = grid(s, wait).await;
-    let mut all = home_cards(home);
-    all.extend(grid);
-    all
+    (*drawn(&CARDS, sources(s, wait).await).await).clone()
 }
 
 /// The newest `read` that landed and when it started: the push, the warm-up and the widget each
@@ -148,12 +147,12 @@ const RED: (&str, &str) = ("red", "Main red");
 
 /// Needs you and Main red, from Home's read: reading before it lands, NO DATA on both when it
 /// could not be read.
-fn home_cards(home: Option<Result<hub_core::home::Home, String>>) -> Vec<Card> {
+fn home_cards(home: Option<Result<&Home, &str>>) -> Vec<Card> {
     match home {
         None => vec![Card::reading(NEEDS.0, NEEDS.1), Card::reading(RED.0, RED.1)],
-        Some(Ok(h)) => vec![cards::needs(&h), cards::main_red(&h)],
+        Some(Ok(h)) => vec![cards::needs(h), cards::main_red(h)],
         Some(Err(e)) => vec![
-            Card::failed(NEEDS.0, NEEDS.1, "", e.clone()),
+            Card::failed(NEEDS.0, NEEDS.1, "", e),
             Card::failed(RED.0, RED.1, "", e),
         ],
     }
@@ -188,45 +187,193 @@ fn kept<T: ?Sized, P: Deref<Target = T>>(r: &Option<Result<P, String>>) -> cards
     r.as_ref().and_then(got)
 }
 
-/// Home over its own parts and the queue, board and infra reads: the build `/api/home` and the
-/// cards each run.
-pub(crate) fn build_home(
+/// How old a kept view's ages and clock text get: its key, not this, ends a kept view.
+const VIEW_SECS: u64 = 30; // mechanism: how stale a drawn age may be
+
+/// The Home build over its reads, kept while each is the same one (`ViewCache`): `/api/home`, the
+/// badge, a waiting item's cards and the cards' Needs you each take this one build.
+static HOME: ViewCache<Home, VIEW_SECS, HomeKey> = ViewCache::new("home-view");
+type HomeKey = (
+    Same<crate::HomeParts>,
+    Same<Result<Feed, String>>,
+    crate::queue::ReadsKey,
+    Same<InfraRead>,
+);
+/// The Infra tab's kept answer.
+type InfraRead = (
+    hub_core::infra::Infra,
+    serde_json::Map<String, serde_json::Value>,
+);
+
+/// What Home is built from, each the kept read behind it.
+#[derive(Clone)]
+pub(crate) struct HomeReads {
+    pub(crate) parts: Arc<crate::HomeParts>,
+    pub(crate) feed: Arc<Result<Feed, String>>,
+    pub(crate) queue: crate::queue::Reads,
+    pub(crate) infra: Arc<InfraRead>,
+}
+
+/// Home over its reads, built once per set of them; a build that panicked is its error.
+pub(crate) async fn home(r: HomeReads) -> Result<Arc<Home>, String> {
+    let key = (
+        Same::of(&r.parts),
+        Same::of(&r.feed),
+        r.queue.key(),
+        Same::of(&r.infra),
+    );
+    HOME.get(key, move || {
+        build_home(&r.parts, &r.queue.queue(), &r.feed, &r.infra.0)
+    })
+    .await
+}
+
+/// Home over its own parts and the queue, board and infra reads.
+fn build_home(
     p: &crate::HomeParts,
     queue: &hub_core::queue::Queue,
     feed: &Result<Feed, String>,
     infra: &hub_core::infra::Infra,
-) -> hub_core::home::Home {
+) -> Home {
     let now = hub_core::jobs::now();
     let mut home = hub_core::home::build(Some(&p.state), Some(queue), Some(feed), Some(infra), now);
     home.set_proposals(&p.open);
     home
 }
 
+/// Every card, kept while each source under it is the same read (`Sources::key`): the Overview,
+/// the widget and the push each take this one draw.
+static CARDS: Cards = ViewCache::new("cards-view");
+type Cards = ViewCache<Vec<Card>, VIEW_SECS, Key>;
+
 /// A card source as the grid holds it: None while it is cold past the wait.
 type Src<T> = Option<Result<T, String>>;
+/// A source by identity, the part of the cards' key it adds: a cold one None, a failed one its words.
+type Id<T> = Option<Result<Same<T>, String>>;
 
-/// The grid's first reads, side by side, each bounded by the wait.
+fn id<T>(s: &Src<Arc<T>>) -> Id<T> {
+    s.as_ref().map(Same::of_read)
+}
+
+/// Every card's sources, each bounded by the wait, and the Home build over them.
 struct Sources {
-    infra: Src<hub_core::infra::Infra>,
-    queue: Src<hub_core::queue::Queue>,
+    infra: Src<Arc<InfraRead>>,
+    queue: Src<crate::queue::Reads>,
+    verdict: Src<Arc<hub_core::queue_verdict::Verdict>>,
     sessions: Src<Arc<crate::sessions::Read>>,
-    alerts: Src<hub_core::alerts::Alerts>,
+    alerts: Src<Arc<hub_core::alerts::Alerts>>,
     costs: Src<Arc<hub_core::costs::Costs>>,
     schedules: Src<Arc<hub_core::schedules::Schedules>>,
     projects: Src<Arc<projects::Projects>>,
     feed: Src<Arc<Result<Feed, String>>>,
-    parts: Src<Arc<crate::HomeParts>>,
+    home: Src<Arc<Home>>,
+    releases: Src<Arc<Releases>>,
+    /// The flow snapshot's write time, which `pipeline::read` reads in the draw.
+    pipeline: Option<SystemTime>,
+    /// The projects of today's merged PRs (`phone::merged_today`, a stat when unchanged).
+    merged: Option<Vec<String>>,
 }
 
-/// Every source but those that wait on another, each bounded by `wait`; the queue carries its
-/// verdict once both landed.
+/// Every source by identity: a refresh, a cold source landing or a new error is a new key.
+#[derive(PartialEq)]
+struct Key {
+    infra: Id<InfraRead>,
+    queue: Option<Result<crate::queue::ReadsKey, String>>,
+    verdict: Id<hub_core::queue_verdict::Verdict>,
+    sessions: Id<crate::sessions::Read>,
+    alerts: Id<hub_core::alerts::Alerts>,
+    costs: Id<hub_core::costs::Costs>,
+    schedules: Id<hub_core::schedules::Schedules>,
+    projects: Id<projects::Projects>,
+    feed: Id<Result<Feed, String>>,
+    home: Id<Home>,
+    releases: Id<Releases>,
+    pipeline: Option<SystemTime>,
+    merged: Option<Vec<String>>,
+}
+
+impl Sources {
+    fn key(&self) -> Key {
+        Key {
+            infra: id(&self.infra),
+            queue: self
+                .queue
+                .as_ref()
+                .map(|r| r.as_ref().map(|q| q.key()).map_err(Clone::clone)),
+            verdict: id(&self.verdict),
+            sessions: id(&self.sessions),
+            alerts: id(&self.alerts),
+            costs: id(&self.costs),
+            schedules: id(&self.schedules),
+            projects: id(&self.projects),
+            feed: id(&self.feed),
+            home: id(&self.home),
+            releases: id(&self.releases),
+            pipeline: self.pipeline,
+            merged: self.merged.clone(),
+        }
+    }
+
+    /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The Sessions card's
+    /// Need you is the sessions Home's Needs you stands for (`Home::waiting_sessions`), so the two
+    /// cards come from one build and read one number (ar-8059).
+    fn draw(&self) -> Vec<Card> {
+        let mut queue = self
+            .queue
+            .as_ref()
+            .map(|r| r.as_ref().map(|q| q.queue()).map_err(Clone::clone));
+        // The Queue card's Flow rows and room parts.
+        if let (Some(Ok(q)), Some(Ok(v))) = (queue.as_mut(), &self.verdict) {
+            q.verdict = Some((**v).clone());
+        }
+        let home = self
+            .home
+            .as_ref()
+            .map(|h| h.as_deref().map_err(String::as_str));
+        let waits = home.map(|h| h.map(|h| h.waiting_sessions()));
+        // A worker that died is a failed read, said on the Queue card, never no bottleneck.
+        let pipeline = hub_core::pipeline::read();
+        let sessions = self.sessions.as_ref();
+        let infra = self
+            .infra
+            .as_ref()
+            .map(|r| r.as_ref().map(|a| &a.0).map_err(String::as_str));
+        let mut all = home_cards(home);
+        all.extend(cards::grid(&cards::Reads {
+            sessions: sessions.map(|r| {
+                r.as_ref()
+                    .map(|r| r.rows.as_slice())
+                    .map_err(String::as_str)
+            }),
+            waits: waits.as_ref().map(|w| w.as_ref().map_err(|e| *e)),
+            silent: sessions
+                .and_then(|r| r.as_ref().ok())
+                .map_or(&[], |r| r.silent.as_slice()),
+            board: self.feed.as_ref().map(board),
+            queue: held(&queue),
+            merged: self.merged.as_deref(),
+            now: hub_core::jobs::now(),
+            pipeline: Some(&pipeline),
+            alerts: kept(&self.alerts),
+            infra,
+            costs: kept(&self.costs),
+            releases: kept(&self.releases),
+            schedules: kept(&self.schedules),
+            projects: kept(&self.projects),
+        }));
+        all
+    }
+}
+
+/// Every source, each bounded by `wait`: those that wait on another (releases on the queue's
+/// items, Home on its four reads) start once those landed.
 async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
     let at = |s: &Shared| s.clone();
     let (s1, s2, s3, s4, s5, s6) = (at(s), at(s), at(s), at(s), at(s), at(s));
-    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed, parts) = tokio::join!(
-        source(wait, "infra", async move { s1.infra.infra().await }),
-        source(wait, "queue", async move { s2.queue.queue().await }),
-        source(wait, "queue-verdict", crate::queue::verdict()),
+    let (infra, queue, verdict, sessions, alerts, costs, schedules, projects, feed, parts) = tokio::join!(
+        source(wait, "infra", async move { s1.infra.answer().await }),
+        source(wait, "queue", async move { s2.queue.reads().await }),
+        source(wait, "queue-verdict", crate::queue::kept_verdict()),
         source(wait, "session-table", async move {
             s3.session_table.read(&s3).await
         }),
@@ -245,92 +392,78 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
             s6.home.get((), crate::HomeParts::read).await
         }),
     );
-    // The Queue card's Flow rows and room parts.
-    if let (Some(Ok(q)), Some(Ok(v))) = (queue.as_mut(), verdict) {
-        q.verdict = Some(v);
-    }
+    let (feed, parts) = (flat(feed), flat(parts));
+    // release-state waits on the queue's items. The day-log read keeps its last parse until the
+    // record changes (`phone::merged_today`).
+    let items = queue.as_ref().and_then(|q| q.as_ref().ok()).cloned();
+    let releases = async move {
+        let items = items?;
+        let read = move || releases::read(&System, &items.items().unwrap_or_default());
+        let read = RELEASES.get((), off(read));
+        flat(source(wait, "releases-card", read).await)
+    };
+    let stamps = off(|| {
+        let merged = hub_core::phone::merged_today();
+        (hub_core::pipeline::written(), merged)
+    });
+    let (releases, home, stamps) =
+        tokio::join!(releases, home_of(&parts, &feed, &queue, &infra), stamps);
+    let (pipeline, merged) = stamps.unwrap_or_default();
     Sources {
         infra,
         queue,
+        verdict,
         sessions: flat(sessions),
         alerts: flat(alerts),
         costs: flat(costs),
         schedules: flat(schedules),
         projects: flat(projects),
-        feed: flat(feed),
-        parts: flat(parts),
+        feed,
+        home,
+        releases,
+        pipeline,
+        merged,
     }
 }
 
 /// Home over the same reads: None (reading) while one is cold, failed with the first that failed.
-async fn home_of(src: &Sources) -> Src<hub_core::home::Home> {
-    let q = src.queue.as_ref().and_then(|q| q.as_ref().ok());
-    let inputs = match (&src.parts, &src.feed, q, &src.infra) {
-        (Some(p), Some(f), Some(q), Some(Ok(i))) => p
-            .clone()
-            .and_then(|p| f.clone().map(|f| (p, f, q.clone(), i.clone()))),
+async fn home_of(
+    parts: &Src<Arc<crate::HomeParts>>,
+    feed: &Src<Arc<Result<Feed, String>>>,
+    queue: &Src<crate::queue::Reads>,
+    infra: &Src<Arc<InfraRead>>,
+) -> Src<Arc<Home>> {
+    let reads = match (parts, feed, queue, infra) {
+        (Some(p), Some(f), Some(q), Some(i)) => (|| {
+            Ok(HomeReads {
+                parts: p.clone()?,
+                feed: f.clone()?,
+                queue: q.clone()?,
+                infra: i.clone()?,
+            })
+        })(),
         _ => return None,
     };
-    match inputs {
-        Ok((p, f, q, i)) => Some(off(move || build_home(&p, &q, &f, &i)).await),
-        Err(e) => Some(Err(e)),
-    }
+    Some(match reads {
+        Ok(r) => home(r).await,
+        Err(e) => Err(e),
+    })
 }
 
-/// The grid, a card per tab after the two Home cards, and the Home build it read (None while one
-/// of its sources is cold): the Sessions card's Need you is the sessions Home's Needs you stands
-/// for (`Home::waiting_sessions`), so the two cards come from one build and read one number
-/// (ar-8059).
-async fn grid(s: &Shared, wait: Option<Duration>) -> (Vec<Card>, Src<hub_core::home::Home>) {
-    let src = sources(s, wait).await;
-    let items = src
-        .queue
-        .as_ref()
-        .and_then(|q| q.as_ref().ok())
-        .map(|q| q.items.clone());
-    // release-state waits on the queue's items. The day-log read keeps its last parse until the
-    // record changes (`phone::merged_today`).
-    let releases = async move {
-        let items = items?;
-        let read = RELEASES.get((), off(move || releases::read(&System, &items)));
-        flat(source(wait, "releases-card", read).await)
-    };
-    let (releases, pipeline, merged, built) = tokio::join!(
-        releases,
-        off(hub_core::pipeline::read),
-        off(hub_core::phone::merged_today),
-        home_of(&src),
-    );
-    let waits = built
-        .as_ref()
-        .map(|b| b.as_ref().map(|h| h.waiting_sessions()));
-    let merged = merged.ok().flatten();
-    // A worker that died is a failed read, said on the Queue card, never no bottleneck.
-    let pipeline = pipeline.and_then(|r| r);
-    let sessions = src.sessions.as_ref();
-    let grid = cards::grid(&cards::Reads {
-        sessions: sessions.map(|r| {
-            r.as_ref()
-                .map(|r| r.rows.as_slice())
-                .map_err(String::as_str)
-        }),
-        waits: waits.as_ref().map(|w| w.as_ref().map_err(|e| e.as_str())),
-        silent: sessions
-            .and_then(|r| r.as_ref().ok())
-            .map_or(&[], |r| r.silent.as_slice()),
-        board: src.feed.as_ref().map(board),
-        queue: held(&src.queue),
-        merged: merged.as_deref(),
-        now: hub_core::jobs::now(),
-        pipeline: Some(&pipeline),
-        alerts: held(&src.alerts),
-        infra: held(&src.infra),
-        costs: kept(&src.costs),
-        releases: kept(&releases),
-        schedules: kept(&src.schedules),
-        projects: kept(&src.projects),
-    });
-    (grid, built)
+/// Every card drawn over `src`, the kept draw while each of its reads is the same one; a draw
+/// that panicked is every card failed with why.
+async fn drawn(cache: &Cards, src: Sources) -> Arc<Vec<Card>> {
+    let key = src.key();
+    cache
+        .get(key, move || src.draw())
+        .await
+        .unwrap_or_else(|e| {
+            let all = reading(hub_core::jobs::now()).into_iter();
+            Arc::new(
+                all.map(|c| Card::failed(c.tab, c.title, "", e.clone()))
+                    .collect(),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -339,7 +472,7 @@ mod tests {
 
     #[test]
     fn home_draws_work_cards_and_the_widget_every_card() {
-        let mut all = home_cards(Some(Ok(hub_core::home::Home::default())));
+        let mut all = home_cards(Some(Ok(&hub_core::home::Home::default())));
         all.extend(cards::grid(&Default::default()));
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
@@ -356,7 +489,7 @@ mod tests {
     #[test]
     fn home_reads_every_card_it_draws() {
         let (feed, projects) = Default::default();
-        let drawn = page(Ok(Default::default()), Ok(&feed), Some(Ok(&projects)));
+        let drawn = page(Ok(&Default::default()), Ok(&feed), Some(Ok(&projects)));
         let tabs: Vec<_> = drawn.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, ["board", "projects", "needs"]);
         for c in &drawn {
@@ -370,6 +503,59 @@ mod tests {
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER);
         assert!(all.iter().all(|c| c.unit == "reading"));
+    }
+
+    fn cold() -> Sources {
+        Sources {
+            infra: None,
+            queue: None,
+            verdict: None,
+            sessions: None,
+            alerts: None,
+            costs: None,
+            schedules: None,
+            projects: None,
+            feed: None,
+            home: None,
+            releases: None,
+            pipeline: None,
+            merged: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_overview_over_the_same_reads_does_not_redraw() {
+        let cache: Cards = ViewCache::new("test");
+        let costs = Arc::new(hub_core::costs::Costs::default());
+        let schedules = Arc::new(hub_core::schedules::Schedules::default());
+        let over = |c: &Arc<_>| Sources {
+            costs: Some(Ok(Arc::clone(c))),
+            schedules: Some(Ok(Arc::clone(&schedules))),
+            ..cold()
+        };
+        let first = drawn(&cache, over(&costs)).await;
+        let again = drawn(&cache, over(&costs)).await;
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the same reads keep the drawn cards"
+        );
+        // Negative controls: a refreshed read, equal in value, and a cold source landing each draw again.
+        let refreshed = drawn(&cache, over(&Arc::new((*costs).clone()))).await;
+        assert!(
+            !Arc::ptr_eq(&again, &refreshed),
+            "a refreshed read draws again"
+        );
+        let mut landed = over(&costs);
+        landed.alerts = Some(Ok(Arc::new(hub_core::alerts::Alerts::default())));
+        let landed = drawn(&cache, landed).await;
+        assert!(
+            !Arc::ptr_eq(&refreshed, &landed),
+            "a landed source draws again"
+        );
+        let red =
+            |all: &Arc<Vec<Card>>| all.iter().find(|c| c.tab == "alerts").unwrap().unit.clone();
+        assert_eq!(red(&first), "reading");
+        assert_ne!(red(&landed), "reading", "the landed source's card is drawn");
     }
 
     #[tokio::test(start_paused = true)]
@@ -408,7 +594,7 @@ mod tests {
 
     #[test]
     fn a_home_that_could_not_be_read_is_no_data_on_both_cards() {
-        let c = home_cards(Some(Err("fleet-sessions: timed out".into())));
+        let c = home_cards(Some(Err("fleet-sessions: timed out")));
         assert!(c
             .iter()
             .all(|c| c.level == hub_core::home::Level::Nodata && c.error.is_some()));

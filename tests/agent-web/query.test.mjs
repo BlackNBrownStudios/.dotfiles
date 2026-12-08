@@ -18,10 +18,11 @@ function page(store = new Map(), o = {}) {
     st: { tab: "a" }, conn: { open: true }, location: { reload() {} }, behind: false,
     setInterval: () => 1, clearInterval() {},
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k), get length() { return store.size; } },
-    // Each read waits for answer(path, body); a number body is a failed read with that status.
-    fetch: (path) => { sent.push(path); return new Promise((done) => held.set(path, (body) => done(typeof body === "number"
+    // Each read waits for answer(path, body, head); a number body is a failed read with that
+    // status; head is the answer's other headers, by lower-case name.
+    fetch: (path) => { sent.push(path); return new Promise((done) => held.set(path, (body, head = {}) => done(typeof body === "number"
       ? { ok: false, status: body, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" }
-      : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }))); },
+      : { ok: true, status: 200, headers: { get: (n) => head[n.toLowerCase()] ?? "application/json" }, json: async () => body }))); },
     ...(o.frames ? { requestAnimationFrame: (f) => frames.push(f) } : {}),
   });
   // keptDrop walks Object.keys(localStorage): give it the store's keys.
@@ -34,7 +35,7 @@ function page(store = new Map(), o = {}) {
   const val = (src) => JSON.parse(run(`JSON.stringify(${src})`));
   return {
     ctx, run, val, sent, store, settle,
-    async answer(path, body) { const f = held.get(path); assert.ok(f, `no read of ${path} waits: ${[...held.keys()]}`); held.delete(path); f(body); await settle(); },
+    async answer(path, body, head) { const f = held.get(path); assert.ok(f, `no read of ${path} waits: ${[...held.keys()]}`); held.delete(path); f(body, head); await settle(); },
     waiting: () => [...held.keys()],
     frame() { for (const f of frames.splice(0)) f(); },
     q: (path, opts = {}) => run(`query(${JSON.stringify(path)}, ${JSON.stringify(opts)})`),
@@ -113,6 +114,25 @@ test("a page opened again peeks what this browser kept, for this build only, and
   assert.equal(p.peek("/api/bad"), null, "a broken kept copy is nothing");
 });
 
+test("an answer that lands while the page still parses is told to the tabs at DOMContentLoaded", async () => {
+  const p = page();
+  const told = [], heard = {}, adds = [];
+  p.ctx.told = told;
+  p.ctx.document.readyState = "loading";
+  p.ctx.document.addEventListener = (ev, f, o) => { heard[ev] = f; adds.push([ev, o?.once]); };
+  // A tab whose reads() needs a later script's function throws if it is told before that script ran.
+  p.run(`QUERY_TABS.add({ tell: (e) => { told.push(laterScript(e.data.n)); }, restale(ks) { told.push(laterScript("stale " + ks)); } })`);
+  p.run(`querySet("/api/x", { n: 1 }); querySet("/api/x", { n: 2 }); queryStale("/api/x")`);
+  assert.deepEqual(told, [], "nothing is told while the page parses");
+  assert.deepEqual(adds, [["DOMContentLoaded", true]], "three held tells wait on one listener, run once");
+  p.run(`laterScript = (n) => "told " + n`);
+  p.ctx.document.readyState = "interactive";
+  heard.DOMContentLoaded();
+  assert.deepEqual(told, ["told 2", "told 2", "told stale /api/x"], "each held tell runs once every script has, in order, reading the entry as it is by then");
+  p.run(`querySet("/api/x", { n: 3 })`);
+  assert.deepEqual(told.at(-1), "told 3", "once loaded a tab hears at once");
+});
+
 test("querySet answers at once and a read in flight lands on nothing; a patch shows at once and its undo puts the old back", async () => {
   const p = page();
   const told = [];
@@ -187,6 +207,42 @@ test("a read landing on a patched key mid-write keeps the patch on top until the
   assert.deepEqual(p.peek("/api/x").data, { m: "h" });
   assert.equal(p.peek("/api/x").err, null);
   p.run("a.settle()");
+});
+
+// What the server's caches stamp on an answer read before a write it made (cache.rs `stamped`).
+const BEFORE_WRITE = { "x-before-write": "1" };
+
+test("after a write settles, an answer the server read before it keeps the write on top, until one read after its refresh lands", async () => {
+  const p = page();
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 1, m: "a" });
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "new" }))`);
+  p.run("pin.settle()");
+  // The server answers its kept copy from before the write at once and refreshes it behind.
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 1, m: "b" }, BEFORE_WRITE);
+  assert.deepEqual(p.peek("/api/x").data, { n: "new", m: "b" }, "the old row lands under the settled write");
+  assert.deepEqual(p.peek("/api/x").base, { n: "new", m: "b" }, "and a write's record builds on it with the write in");
+  // The refresh lands (its `ready`); the read after it is the server's own, whatever it says.
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: "server", m: "c" });
+  assert.deepEqual(p.peek("/api/x").data, { n: "server", m: "c" }, "a read from after the refresh shows the server's value");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 1, m: "d" }, BEFORE_WRITE);
+  assert.deepEqual(p.peek("/api/x").data, { n: 1, m: "d" }, "the settled write is gone: a later answer shows as it is");
+  // An undo of a write in flight keeps a settled one the server has not read yet.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "B" })); a.settle(); b.undo()`);
+  assert.deepEqual(p.peek("/api/x").data, { n: "A", m: "d" });
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 1, m: "e" }, BEFORE_WRITE);
+  assert.deepEqual(p.peek("/api/x").data, { n: "A", m: "e" });
+  // A read that started before the write settled may have been answered before the server's write:
+  // unstamped and still old, it keeps the write on top too.
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, m: "W" }))`);
+  p.q("/api/x", { stale: 0 });
+  p.run("pin.settle()");
+  await p.answer("/api/x", { n: 1, m: "f" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 1, m: "W" }, "a read from before the settle drops no settled write");
 });
 
 test("a failed re-read keeps the last answer and says why beside it", async () => {

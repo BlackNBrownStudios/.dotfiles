@@ -23,13 +23,13 @@ load 'common'
   # when it did not (2026-11-21, ar-4357); it passes --queue-only, so pull-after starts none.
   AGENT_QUEUE_START=0 "$AQ" add --project level --running --slug z1 "parent" >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move z1 done --status ok >/dev/null
-  assert_called 'fleet-dispatch pull-after --queue-only lv-9'
+  assert_called 'fleet-dispatch pull-after --queue-only lv-11'   # ph1 lv-9, f1 lv-10: the stub mints a new id a row
   : > "$NOTES_FIXTURE/calls.log"
   # A pull that fails leaves the rows to the next pass, and the close stands.
   "$AQ" add --project level --running --slug x1 "parent" >/dev/null
   FD_EXIT=1 run "$AQ" move x1 done --status ok
   assert_success
-  assert_output --partial 'the rows after lv-9 were not pulled now, so the next dispatch pass promotes them'
+  assert_output --partial 'the rows after lv-12 were not pulled now, so the next dispatch pass promotes them'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x1.md)" status)" = ok ]
 }
 
@@ -184,7 +184,8 @@ EOF
 }
 
 @test "add --plan: a phase that takes a row is ranked by it, the higher of the plan's priority and the row's" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  # the rows P3 and P4 file are minted past the board's, as notes does: one live item a row (story_owner)
+  story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "urgent"},
                  {project: "level", id: "lv-2", state: "open", priority: "low"},
                  {project: "level", id: "lv-3", state: "done", priority: "urgent"}]}' > "$NOTES_FIXTURE/board.json"
@@ -641,6 +642,52 @@ EOF
   assert_output --partial "after base closed failed, dead"
 }
 
+@test "a check phase after a live item with an open PR is not stacked: it holds until that item closes ok; a build phase still stacks (ar-8044)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  printf '%s\t%s\t%s\t%s\t1\n' 'check(game): measure live' check game 'measure live' >> "$NOTES_FIXTURE/row.parse"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base open_pr=Org/game#7
+  legacy chk "after: base" --project game --title "check(game): measure live" "Phase 3 of the plan $SANDBOX/p.md: measure live"
+  legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/queued/*-chk.md)" type)" = check ]
+  # A check measures what is live, so base's open PR is no base for it: it waits, and the row reads waits.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"chk\") | \"\\(.hold) \\(.stacked_on // \"none\")\"'"
+  assert_output "after base none"
+  # NEGATIVE CONTROL: the build phase after the same item stacks on its open PR (ar-3852).
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | \"[\\(.hold // \"\")] \\(.stacked_on)\"'"
+  assert_output "[] base=Org/game#7"
+  # A --running check phase after it is refused, as a held one; the build phase's --running add is not.
+  run "$AQ" add --project game --slug chk2 --running --after base --title "check(game): measure live" "Phase 3 of the plan $SANDBOX/p.md: measure live"
+  assert_failure
+  assert_output --partial "chk2 waits on after base"
+  run "$AQ" add --project game --slug b2 --running --after base "Phase 2 of the plan $SANDBOX/p.md: b"
+  assert_success
+  # The landing releases the check.
+  "$AQ" move base done --status ok
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"chk\") | \"[\\(.hold // \"\")] \\(.stacked_on // \"none\")\"'"
+  assert_output "[] none"
+}
+
+@test "gate --all keeps after/<row-id> pending for a check phase's row while the row's item has an open PR (ar-8044)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base row=level:ar-2
+  "$AQ" set base open_pr=Org/game#7
+  st() { jq -r 'select(.tag == "after/ar-2") | "\(.state)|\(.why)|\(.stack)"' <<<"$output"; }
+  jq -n --arg d "Phase 3 of the plan $SANDBOX/p.md: measure live" '{rows: [{id: "ar-1", state: "open", type: "check", tags: ["after/ar-2"], details: [$d]},
+    {id: "ar-2", state: "doing", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json --all
+  assert_failure 3
+  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase that builds, not a check)|"
+  # NEGATIVE CONTROL: the same row typed as a build phase clears as stacked.
+  jq '.rows[0].type = "feat"' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json --all
+  assert_success
+  assert_equal "$(st)" "clear|stacked on Org/game#7|base"
+}
+
 @test "gate after/<row-id> clears as stacked for a plan phase's row while the row's item has an open PR, and says which (ar-3852)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
@@ -659,10 +706,10 @@ EOF
   mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
   run "$AQ" gate --json --all
   assert_failure 3
-  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase)|"
+  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase that builds, not a check)|"
   run "$AQ" gate --json after/ar-2
   assert_failure 3
-  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase)|"
+  assert_equal "$(st)" "pending|after ar-2 (open; its item's open PR Org/game#7 is a base only for a plan phase that builds, not a check)|"
   # With no open PR the row is plain pending.
   "$AQ" set base open_pr=
   run "$AQ" gate --json after/ar-2
