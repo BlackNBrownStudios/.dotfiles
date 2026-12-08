@@ -568,17 +568,19 @@ cancel_drop() {
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
-# fill starts the row), or ended ok after it (its landing closes the row: land_orphan). The row started is that item's, so an older run settling again (reap reads two
+# fill starts the row), or ended after it, however it ended (its own settle decides the row: an ok landing
+# closes it, land_orphan; a cancel --as done drops it, cancel_drop; a failure un-starts it). The row started is that item's, so an older run settling again (reap reads two
 # days of ended items) must not un-start it or count its own failure twice: on 2026-11-21 one failed
 # item un-started ar-4041 under its rerun three times, and its two "failures" asked about a row whose
-# PR had merged (ar-4678). A queue that cannot be read reads as none, the behaviour before.
+# PR had merged (ar-4678); on 2026-12-07 a returned item un-started ar-7930 before its rerun, cancelled
+# as done, could drop it, and the row was promoted again. A queue that cannot be read reads as none, the behaviour before.
 row_newer_item() {
   local row fin file since
   IFS=$'\x1f' read -r row fin file < <(jq -r '[.row // "", .finished // "", .file // ""] | join("\u001f")' <<<"$1")
   since=$(date -d "${fin:0:10} -1 day" +%F 2>/dev/null) || since=$(date -d '-2 days' +%F)
   { agent-queue list --json 2>/dev/null; agent-queue list --json --state done --since "$since" 2>/dev/null; } |
     jq -se --arg r "$row" --arg f "$fin" --arg file "$file" \
-      'any(.[]; .row == $r and .file != $file and (.state != "done" or (.status == "ok" and (.finished // "") > $f)))' >/dev/null
+      'any(.[]; .row == $r and .file != $file and (.state != "done" or (.finished // "") > $f))' >/dev/null
 }
 
 # item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR; fails when its forge cannot

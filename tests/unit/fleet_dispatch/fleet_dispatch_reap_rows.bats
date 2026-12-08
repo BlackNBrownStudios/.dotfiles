@@ -798,6 +798,27 @@ rerun_item() {
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 
+@test "reap: an older returned item leaves the row to a newer one cancelled as done, which drops it (ar-7930)" {
+  # 2026-12-07: the returned item settled first and un-started ar-7930, so its rerun's cancel --as done never dropped it.
+  pr_item OPEN
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  agent-queue move fix-crash done --status cancelled >/dev/null
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
+  started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
+  agent-queue set fix-crash-2 lane=agent >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel fix-crash-2 --why "already fixed by #12" --as done >/dev/null
+  run settle_row fix-crash
+  assert_success
+  assert_output ''
+  grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "the older item un-started the row"
+  run settle_row fix-crash-2
+  assert_success
+  assert_output --partial 'dropped game: fix crash (queue item fix-crash-2 cancelled: already fixed by #12)'
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  ! grep -qs '"verdict":"failed"' "$VERDICTS" || fail "a returned item or a cancel as done was recorded failed"
+}
+
 @test "reap: an item that ended returned with its row gated records no failure; one with no gate on its row still does (ar-5955)" {
   # NEGATIVE CONTROL: before ar-5955 each return counted as a failed run; two asked "start again after 2 runs failed?" and every
   # answered retry started another session on the same blocked row. A return that left no gate would refill at once, so it counts.
