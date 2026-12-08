@@ -113,6 +113,24 @@ test("a page opened again peeks what this browser kept, for this build only, and
   assert.equal(p.peek("/api/bad"), null, "a broken kept copy is nothing");
 });
 
+test("an answer that lands while the page still parses is told to the tabs at DOMContentLoaded", async () => {
+  const p = page();
+  const told = [], heard = {};
+  p.ctx.told = told;
+  p.ctx.document.readyState = "loading";
+  p.ctx.document.addEventListener = (ev, f) => { heard[ev] = f; };
+  // A tab whose reads() needs a later script's function throws if it is told before that script ran.
+  p.run(`QUERY_TABS.add({ tell: (e) => { told.push(laterScript(e.data.n)); }, restale(ks) { told.push(laterScript("stale " + ks)); } })`);
+  p.run(`querySet("/api/x", { n: 1 }); querySet("/api/x", { n: 2 }); queryStale("/api/x")`);
+  assert.deepEqual(told, [], "nothing is told while the page parses");
+  p.run(`laterScript = (n) => "told " + n`);
+  p.ctx.document.readyState = "interactive";
+  heard.DOMContentLoaded();
+  assert.deepEqual(told, ["told 2", "told 2", "told stale /api/x"], "each held tell runs once every script has, in order, reading the entry as it is by then");
+  p.run(`querySet("/api/x", { n: 3 })`);
+  assert.deepEqual(told.at(-1), "told 3", "once loaded a tab hears at once");
+});
+
 test("querySet answers at once and a read in flight lands on nothing; a patch shows at once and its undo puts the old back", async () => {
   const p = page();
   const told = [];

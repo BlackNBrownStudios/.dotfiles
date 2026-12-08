@@ -52,12 +52,24 @@ function queryEntry(path) {
   return e;
 }
 // A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
+// A tab hears nothing while the page still parses: its reads() may call a later script's function
+// (infra.js's calls ci.js's ciRunId), so what lands before every script has run is held and told
+// at DOMContentLoaded, in order.
+const queryHeld = [];
+function queryEach(f) {
+  if (document.readyState === "loading") {
+    if (!queryHeld.length) document.addEventListener("DOMContentLoaded", () => { for (const g of queryHeld.splice(0)) queryEach(g); }, { once: true });
+    queryHeld.push(f);
+    return;
+  }
+  for (const t of QUERY_TABS) try { f(t); } catch (err) { (globalThis.reportError || console.error)(err); }
+}
 // rev counts across every entry, so one made again for a key (the map cleared) never repeats the
 // rev a tab last drew and is drawn.
 let queryRev = 0;
 function queryTell(e) {
   e.rev = ++queryRev;
-  for (const t of QUERY_TABS) try { t.tell(e); } catch (err) { (globalThis.reportError || console.error)(err); }
+  queryEach((t) => t.tell(e));
 }
 
 function queryFetch(e, path) {
@@ -151,7 +163,7 @@ function queryStale(pred) {
   const want = typeof pred === "function" ? null : new Set([].concat(pred).filter(Boolean).map(queryKey));
   const at = ++queryClock, keys = [];
   for (const [k, e] of QUERY) if (want ? want.has(k) : pred(k, e)) { e.stale = true; e.staleAt = at; keys.push(k); }
-  if (keys.length) for (const t of QUERY_TABS) try { t.restale(keys); } catch (err) { (globalThis.reportError || console.error)(err); }
+  if (keys.length) queryEach((t) => t.restale(keys));
   return keys;
 }
 
