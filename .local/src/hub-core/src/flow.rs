@@ -673,6 +673,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
             "intake" => facts.extend(cap_lines(s, &local_day(now))),
+            "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
     }
@@ -750,6 +751,66 @@ fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
         ),
         fact("By board, admitted/refused", boards.join(", ")),
     ]
+}
+
+/// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
+/// and refused, when it last promoted, the lease holder that runs it, the boards it took from, the
+/// queue against the low water that drives the top-up, and the top reasons it held or refused rows.
+/// A missing block says so, never a blank box.
+fn promote_lines(s: &Step) -> Vec<Fact> {
+    let Some(p) = s.promote_24h.as_ref() else {
+        return vec![fact(
+            "Promote counts",
+            format!("{NOT_READ} (fleet-bench promote_24h)"),
+        )];
+    };
+    let mut facts = vec![fact(
+        "Promoted 24h",
+        if p.promoted + p.held + p.refused == 0 {
+            "none".to_string()
+        } else {
+            format!(
+                "{}, rows held {}, refused {}",
+                p.promoted, p.held, p.refused
+            )
+        },
+    )];
+    if let Some(m) = p.last_min {
+        facts.push(fact(
+            "Last promoted",
+            format!("{} ago", agent_core::fmt::age_min(m)),
+        ));
+    }
+    if let Some(h) = &p.holder {
+        facts.push(fact("Runs on the lease holder", h.as_str()));
+    }
+    if !p.by_board.is_empty() {
+        let boards: Vec<String> = p
+            .by_board
+            .iter()
+            .map(|b| format!("{} {}", b.project, b.n))
+            .collect();
+        facts.push(fact("By board", boards.join(", ")));
+    }
+    if let Some(q) = p.queued {
+        facts.push(fact("Queued", q.to_string()));
+    }
+    facts.push(fact(
+        "Low water",
+        match p.low_water {
+            None => format!("{NOT_READ} (settings dispatch.LOW_WATER)"),
+            Some(0) => "0: a pass fills only an empty queue".into(),
+            Some(lw) => format!("{lw}: each pass tops the runnable queue up to it"),
+        },
+    ));
+    facts.extend(p.why_top.iter().map(|w| {
+        let mut a = w.action.clone();
+        if let Some(c) = a.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        fact(format!("{a} {}", w.n), w.why.as_str())
+    }));
+    facts
 }
 
 /// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.

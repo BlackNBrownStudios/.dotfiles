@@ -5,6 +5,8 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod promote;
+
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
@@ -338,7 +340,7 @@ fn a_state_and_an_arrow_say_their_question_from_the_registry() {
     let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
     assert_eq!(
         node_at(&r, "inbox").question.as_deref(),
-        Some("Where does a new line wait until triage files, drops or merges it?")
+        Some("Where does a new line wait until intake routes it?")
     );
     assert_eq!(
         link_at(&r, "dispatch").question.as_deref(),
@@ -875,7 +877,11 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let r = build(Some(&queue()), Some(p), &stages());
     let n = link_at(&r, "promote");
     assert_eq!(n.count, Some(12));
-    assert!(n.facts.is_empty());
+    // A stage with no promote block says its counts were not read, never a blank box.
+    assert_eq!(
+        lines(&n.facts),
+        ["Promote counts: not read (fleet-bench promote_24h)"]
+    );
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
@@ -884,13 +890,21 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
             value: "56 (checks: gate 31, queue doc 25)".into()
         }]
     );
-    // NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
-    // nothing about a cap: promote has no measure line now.
+}
+
+/// NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
+/// nothing about a cap: promote has no measure line now.
+#[test]
+fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
     let mut p = pipe(0.5);
     let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
     let r = build(Some(&queue()), Some(p), &stages());
-    assert!(link_at(&r, "promote").facts.is_empty());
+    let facts = lines(&link_at(&r, "promote").facts);
+    assert!(
+        !facts.iter().any(|f| f.to_lowercase().contains("cap")),
+        "{facts:?}"
+    );
     assert_eq!(
         link_at(&r, "intake").count,
         None,

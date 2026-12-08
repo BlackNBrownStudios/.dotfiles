@@ -74,7 +74,7 @@ async function railWrite(key, name, body, ask, toast, paint) {
   if (ask && !confirm(ask)) return;
   rsw.busy = key; rsw.msg = ""; railToast(null, paint);
   paint();
-  try { await actRun(name, body, true); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }
+  try { await mutate({ action: name, params: body, ask: true, throws: true }); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }
   rsw.busy = "";
   paint();
   refreshFlow();
