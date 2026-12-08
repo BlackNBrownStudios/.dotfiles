@@ -33,9 +33,9 @@ function page() {
     // Each request waits for answer(status, body); every one is recorded with its method and body.
     fetch: (path, init = {}) => {
       sent.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
-      return new Promise((done) => held.push((status, b) => done({
+      return new Promise((done) => held.push((status, b, head = {}) => done({
         ok: status < 400, status, statusText: "",
-        headers: { get: () => (typeof b === "string" ? "text/plain" : "application/json") },
+        headers: { get: (n) => head[n.toLowerCase()] ?? (typeof b === "string" ? "text/plain" : "application/json") },
         json: async () => b, text: async () => (typeof b === "string" ? b : JSON.stringify(b)),
       })));
     },
@@ -48,7 +48,7 @@ function page() {
   return {
     ctx, run, sent, settle, byId, drawn, control,
     val: (src) => JSON.parse(run(`JSON.stringify(${src})`)),
-    async answer(status, b) { const f = held.shift(); assert.ok(f, "no request waits"); f(status, b); await settle(); },
+    async answer(status, b, head) { const f = held.shift(); assert.ok(f, "no request waits"); f(status, b, head); await settle(); },
     async answerAt(i, status, b) { const [f] = held.splice(i, 1); assert.ok(f, "no request waits there"); f(status, b); await settle(); },
     // A key held as if read: querySet is the read layer's own way in.
     hold: (path, data) => run(`querySet(${JSON.stringify(path)}, ${JSON.stringify(data)})`),
@@ -119,6 +119,46 @@ test("a read landing mid-write keeps the patched value, and after the write sett
   await p.settle();
   await p.answer(200, { rows: [{ id: "a", state: "blocked" }] });
   assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "once settled, the next read wins");
+});
+
+test("after a write settles, a read the server answered from before it shows the write, and one from after its refresh shows the server", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, patch: ${patchA} })`);
+  await p.settle();
+  await p.answer(200, { out: "ok" });
+  // The server's cache answers the row it kept from before the write (cache.rs `clear`).
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "todo" }, { id: "b", state: "done" }] }, { "x-before-write": "1" });
+  const old = p.val(`queryPeek("/api/board").data`);
+  assert.equal(old.rows[0].state, "doing", "the old row never shows after the write settled");
+  assert.equal(old.rows[1].state, "done", "the read's other rows do");
+  // Its refresh lands, and the next read is from after the write.
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "blocked" }] });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "the server's value shows");
+});
+
+test("a later write's record goes over an earlier settled patch, and both hold over a read from before them", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.one = mutate({ route: "/api/board", params: { id: "a" }, patch: ${patchA} })`);
+  await p.settle();
+  await p.answer(200, { out: "ok" });
+  p.run(`globalThis.two = mutate({ route: "/api/board/close", params: { id: "a" }, into: { "/api/board": (d, r) => { d.rows[0].state = r.state; return d; } } })`);
+  await p.settle();
+  await p.answer(200, { state: "done" });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "done", "the record of the later write shows");
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "todo" }, { id: "b", state: "todo" }] }, { "x-before-write": "1" });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "done", "and holds over a read from before both writes");
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "archived" }] });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "archived", "a read from after them shows the server's value");
 });
 
 test("a write's record goes in under the patch of another write still in flight, which applies once", async () => {
@@ -274,4 +314,80 @@ test("an into that throws on the answer is not told as a failed write", async ()
   assert.deepEqual(await p.run("a"), { out: "ok" });
   assert.equal(p.val("said").length, 0);
   assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "doing", "the patch stands");
+});
+
+test("a lock is one write per group: mutating reads the prefix, a sibling drawn or on the page is off with no spinner, and the settle frees it", async () => {
+  const p = page();
+  const go = el("button"), other = el("button"), stranger = el("button"), off = el("button");
+  Object.assign(go.dataset, { pending: "tri:propose", lock: "tri" });
+  Object.assign(other.dataset, { pending: "tri:apply", lock: "tri" });
+  // "tric" shares the letters, not the group: a lock is matched at a ":" boundary.
+  Object.assign(stranger.dataset, { pending: "tric:x", lock: "tric" });
+  // Off for its own reason (pendingAttrs off draws data-off): the settle leaves it off.
+  Object.assign(off.dataset, { pending: "tri:file:h1", lock: "tri", off: "" });
+  off.disabled = true;
+  p.drawn.splice(0, p.drawn.length, go, other, stranger, off);
+  p.run(`globalThis.done = mutate({ action: "intake-propose", params: {}, pending: "tri:propose" })`);
+  assert.equal(p.run(`mutating("tri")`), true);
+  assert.equal(p.run(`mutating("tri:propose")`), true);
+  assert.equal(p.run(`mutating("tri:apply")`), false);
+  assert.equal(p.run(`mutating("tr")`), false, "a prefix is a whole id part");
+  assert.ok(go.disabled && go.getAttribute("aria-busy") === "true", "the clicked one spins");
+  assert.ok(other.disabled && other.getAttribute("aria-busy") === null, "its sibling is off, unspun");
+  assert.ok(!stranger.disabled, "another group is untouched");
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri" })`), ' data-pending="tri:apply" data-lock="tri" disabled', "a redraw draws the sibling off");
+  await p.settle();
+  await p.answer(200, { output: "" });
+  assert.ok(!go.disabled && !other.disabled && go.getAttribute("aria-busy") === null);
+  assert.ok(off.disabled, "one off for its own reason stays off");
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri" })`), ' data-pending="tri:apply" data-lock="tri"');
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri", off: true })`), ' data-pending="tri:apply" data-lock="tri" data-off disabled', "off is the control's own reason");
+});
+
+test("params as an async fn: pending through the read before the write, and a throw in it is the write's failure", async () => {
+  const p = page();
+  const b = p.control("close:t-1");
+  p.run(`globalThis.read = null; globalThis.done = mutate({ route: "/api/board", params: () => new Promise((r) => { read = r; }), pending: "close:t-1", throws: true })`);
+  assert.ok(b.disabled && b.getAttribute("aria-busy") === "true", "busy while it reads");
+  await p.settle();
+  assert.deepEqual(p.sent, [], "nothing is sent before the body is known");
+  p.run(`read({ verb: "drop", why: "stale" })`);
+  await p.settle();
+  assert.deepEqual(p.sent.map((s) => [s.method, s.path, s.body]), [["POST", "/api/board", { verb: "drop", why: "stale" }]]);
+  assert.ok(b.disabled, "still busy through the write");
+  await p.answer(200, {});
+  assert.ok(!b.disabled && b.getAttribute("aria-busy") === null);
+  // A read that refuses: no write, the control freed, the caller told.
+  p.run(`globalThis.failed = mutate({ route: "/api/board", params: async () => { throw new Error("t-1 is not open"); }, pending: "close:t-1", throws: true }).catch((e) => e.message)`);
+  await p.settle();
+  assert.equal(await p.run("failed"), "t-1 is not open");
+  assert.equal(p.sent.length, 1, "no write went out");
+  assert.ok(!b.disabled && p.run(`mutating("close:t-1")`) === false);
+});
+
+test("after: the control stays pending until the re-read it awaits lands, and a throw in it is no failed write", async () => {
+  const p = page();
+  const b = p.control("prop:a1:accept");
+  p.run(`globalThis.reread = null; globalThis.done = mutate({ route: "/api/proposals/accept", params: { id: "a1" }, pending: "prop:a1:accept", after: () => new Promise((r) => { reread = r; }) })`);
+  await p.settle();
+  await p.answer(200, {});
+  assert.ok(b.disabled && b.getAttribute("aria-busy") === "true", "busy while the re-read is out");
+  assert.equal(p.run(`mutating("prop:a1")`), true);
+  p.run("reread()");
+  await p.settle();
+  assert.ok(!b.disabled && b.getAttribute("aria-busy") === null, "free once it lands");
+  p.run(`globalThis.said = []; globalThis.reportError = () => {}; globalThis.got = mutate({ route: "/api/proposals/accept", params: { id: "a2" }, pending: "prop:a2:accept", say: (m) => said.push(m), after: () => { throw new Error("draw broke"); } })`);
+  await p.settle();
+  await p.answer(200, { ok: 1 });
+  assert.deepEqual(await p.run("got"), { ok: 1 }, "the write is still its answer");
+  assert.equal(p.val("said").length, 0, "and is not told as failed");
+  assert.equal(p.run(`mutating("prop:a2")`), false);
+});
+
+test("a write that reads first with no pending id is refused before anything is read", async () => {
+  const p = page();
+  p.run(`globalThis.why = mutate({ route: "/api/board", params: async () => ({}) }).catch((e) => e.message)`);
+  assert.match(await p.run("why"), /needs a pending id/);
+  await p.settle();
+  assert.deepEqual(p.sent, []);
 });

@@ -39,7 +39,7 @@ const qst = tblTab({
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
     table: null, items: [], state: "", all: 0, stuck: 0, waiting: null, only: "", selRow: null, needs: 0, sel: "",
-    projects: [], projectsErr: null, busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
+    projects: [], projectsErr: null, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
     // need: an opened waiting row's Needs you rows, by slug: {rows} once read (empty when none
@@ -627,14 +627,14 @@ function qSaveDraft() {
 // Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
 // under the head.
 async function qAdd() {
-  if (qst.busy) return;
+  if (mutating(Q_DLG)) return;
   qSaveDraft();
   const d = qst.draft;
   if (!d.project) { dialogSay(Q_DLG, qst.projectsErr ? `Projects ${NOT_READ}, so none can be picked: ${qst.projectsErr}` : "Pick a project."); $("q-project").focus(); return; }
   if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
-  qst.busy = true; qst.msg = ""; dialogSay(Q_DLG, "", true, "Adding...");
+  qst.msg = ""; dialogSay(Q_DLG, "");
   // Where a new item sits in a filtered, paged table is the server's to say: the table reads again.
-  const r = await mutate({ route: "/api/queue", params: d, invalidates: [...Q_KEYS, "/api/flow"], say: (m) => dialogSay(Q_DLG, m) });
+  const r = await mutate({ route: "/api/queue", params: d, pending: Q_DLG, invalidates: [...Q_KEYS, "/api/flow"], say: (m) => dialogSay(Q_DLG, m) });
   if (r) {
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.
     qst.msg = (r.out || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
@@ -643,7 +643,6 @@ async function qAdd() {
     for (const id of ["q-task", "q-after"]) $(id).value = "";
     dialogClose(Q_DLG);
   }
-  qst.busy = false;
   renderQueue();
 }
 
@@ -734,12 +733,12 @@ $("flow").addEventListener("keydown", (e) => {
 });
 
 // Flow's reads, all at once: the table, the rail, the projects the add form picks from (once), and
-// the picked panel's rows (Candidates, the inbox, the intake's hours, the settings intake and dispatch edit). A panel the
+// the picked panel's rows (Candidates, the inbox, the intake's hours, the settings intake and dispatch edit, and the dispatch picture). A panel the
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath()],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings"],
+    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
@@ -748,6 +747,8 @@ const flowQ = queryTab("flow", {
     if (p.key === TRI_API) return tri.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }
     if (p.key === "/api/settings") { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; }
+    if (p.key === "/api/settings/projects") { if (p.data !== undefined) sset.projects = p.data; sset.projectsErr = p.err; }
+    if (p.key === "/api/dispatch/now") { if (p.data !== undefined) dnow.data = p.data; dnow.err = p.err; }
   },
   draw() {
     renderQueue();
@@ -758,8 +759,8 @@ const flowQ = queryTab("flow", {
   },
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch
   // writes the candidates' snapshot. Outbox lines move in bursts: the panels wait for quiet.
-  kinds: { queue: [...Q_KEYS, "/api/flow"], candidates: [Q_CANDS], settings: ["/api/settings"] },
-  ms: FLOW_REFRESH_MS, every: ["/api/flow"],
+  kinds: { queue: [...Q_KEYS, "/api/flow", "/api/dispatch/now"], candidates: [Q_CANDS], settings: ["/api/settings", "/api/dispatch/now"], "settings-projects": ["/api/settings/projects"] },
+  ms: FLOW_REFRESH_MS, every: ["/api/flow", "/api/dispatch/now"],
 });
 
 TABS.flow = {

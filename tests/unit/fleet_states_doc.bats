@@ -435,7 +435,7 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' 'STATE_DIR="${AGENTCTL_STATE:-$HOME/.local/state/agentctl}"' > "$t/one-old"
   printf '%s\n' 'STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"' > "$t/one-new"
   printf '%s\n' '  printf "%s" "${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"' > "$t/both"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/bin/agent-queue" "$t/landed" "$t/one-old" "$t/one-new" "$t/both"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/agent-queue/agent-queue" "$t/landed" "$t/one-old" "$t/one-new" "$t/both"
   assert_failure
   for f in landed one-old one-new; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/both"

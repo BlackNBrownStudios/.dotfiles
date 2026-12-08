@@ -46,7 +46,7 @@ pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -
 ///
 /// Before anything is written each row must pass what any row on the board passes
 /// ([`checked_block`]). A split replaces work already on the board, so it is no new want: the
-/// intake hold and the daily cap pass it by the admission row `notes-cap-split`, and with that row
+/// per-project pause and the daily cap pass it by the admission row `notes-cap-split`, and with that row
 /// off they hold it as any new row. Refused before any write: a row with no id, an epic, and a row
 /// with open children (file or drop them first). A started row is split too, so its shaping item
 /// can split the row it owns.
@@ -168,7 +168,11 @@ fn checked_block(
         eprintln!("'{t}' twins open row {twin}: drop the row with --dup {twin}, or split it into rows that are new, so nothing was split");
         return Ok(Err(3));
     }
-    let block = child_block(p, name, dir, content, children)?;
+    // On one sheet a child is done by whoever does its parent.
+    let parent = content.lines().nth(n.saturating_sub(1)).unwrap_or("");
+    let owner = crate::agent_sheet::owner_or(parent, Lane::Human);
+    let block =
+        crate::agent_sheet::stamp_lane(child_block(p, name, dir, content, children)?, owner, dir);
     if let Some(why) = projects::row_findings(&block.join("\n"), lane == Lane::Agent).first() {
         bail!("{why}, so nothing was split");
     }

@@ -148,7 +148,7 @@ pass_reset() {
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
-  local ACTIVE_SNAP runs h q key rc remote=0; local -A SESSION_SNAP=()
+  local ACTIVE_SNAP runs q key rc remote; local -A SESSION_SNAP=()
   if q=$(agent-queue list --json --state active 2>/dev/null); then
     ACTIVE_SNAP=$q
     while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q")
@@ -160,9 +160,8 @@ pass_room() {
   RED_LIVE=$(live_reds | grep -c . || true) RED_WATCH=$(watch_reds) PLAN_LIVE=$(live_plans | grep -c . || true)
   CHAIN_LIVE=0; [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null && CHAIN_LIVE=$(live_chains | grep -c . || true)
   UNITS_FREE=$(( $(holder_units) - live ))
-  # Room is this machine's units plus every placed worker's.
-  # A worker adds room only when it takes a session now (host_why), not merely by being placed.
-  for h in "${!HOST_FREE[@]}"; do [ -n "$(host_why "$h")" ] || remote=$(( remote + HOST_FREE[$h] )); done
+  # Room is this machine's units plus every placed worker's that takes a session now (workers_free).
+  remote=$(workers_free)
   room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
   room=$(( room + remote ))
   # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
@@ -222,6 +221,11 @@ cmd_kick() {
   if [ "$round" -ge "$rounds" ]; then
     kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
+  # The workers' reasons from this kick's newest probe, under the lock as a pass writes them: written only at a
+  # pass's end, a cleared store conflict stayed on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside
+  # a pass, or with no round that probed, the pass's own write covers it. The 7-day failure rates are the last
+  # snapshot's (--kick): a fresh one is a queue read of a week of done items on every kick.
+  if [ "$locked" = 1 ] && [ ${#HOST_PROBE[@]} -gt 0 ]; then hosts_write --kick || true; pass_mark hosts; fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -426,7 +430,7 @@ cmd_run() {
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
   [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
-  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; return 0; }
+  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the human is $TARGET_WHEN: the live ones plus the Opus sessions the Claude spend has spare at pace, at most present $DISPATCH_TARGET_PRESENT, away $DISPATCH_TARGET_AWAY)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark room

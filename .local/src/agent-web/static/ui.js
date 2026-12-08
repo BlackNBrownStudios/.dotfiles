@@ -93,8 +93,14 @@ async function apiRead(path, opts) {
   const r = await reach(path, opts);
   if (r.status === 401) signedOut();
   if (!r.ok) throw await refusal(path, r, "read");
-  return answerOf(r);
+  const v = await answerOf(r);
+  if (v && typeof v === "object" && r.headers.get("x-before-write") === "1") READ_BEFORE_WRITE.add(v);
+  return v;
 }
+// Answers a server cache kept from before a write it made (`x-before-write`, cache.rs `stamped`):
+// the patch of a settled write stays on top of them (query.js queryPinned). Only an object answer
+// can be marked; every key a write patches holds one.
+const READ_BEFORE_WRITE = new WeakSet();
 function signedOut() { drawnGone = true; location.reload(); throw new Error("Signed out. Reloading to sign in again."); }
 const answerOf = async (r) => (r.status === 204 ? null : (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text());
 // What failed first, then the server's own words, then what to do (comms-standard, UI text).
@@ -110,17 +116,25 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
 //   route        a write route ("/api/board"), sent as o.method (POST unless named)
-//   params       the body
+//   params       the body, or an async fn giving it for a write that reads first (Home's sheet
+//                close reads its row): the control is pending through that read, and a throw in
+//                it is the write's failure; such a write is told apart from another only by pending,
+//                so one with no pending is refused
 //   ask          the row's confirm: a prompt, [first, second] for a row that asks twice, or true
 //                when the page already asked (a two-click card), which sends the confirm unasked
 //   pending      the id of the control the write runs from, drawn with pendingAttrs(id): every
 //                control drawn with it is disabled and aria-busy="true" in the click itself, and
 //                a redraw while the write runs draws it so again, until the write settles
 //   patch        { key: fn(copy) }: the new answer of a kept key, shown at once (queryPatch), on
-//                top of every answer that lands on the key until the write settles, and put back
-//                on a failure
+//                top of every answer that lands on the key until a read the server answered from
+//                after the write lands, and put back on a failure
 //   into         { key: fn(copy, answer) }: the changed record the server answered, written into
-//                the kept key (querySet); a fn that returns undefined leaves the key as it is
+//                the kept key and held as a settled patch is (queryHold); a fn that returns
+//                undefined leaves the key as it is
+//   after        fn(answer) awaited on success before the control is freed, TanStack's onSuccess
+//                returning its refetch: a write whose row the re-read removes (Home's Accept)
+//                stays pending until that read lands, so no second click reaches the old row; a
+//                throw in it is reported, never told as a failed write
 //   invalidates  the keys marked stale once it answers (queryStale): each tab showing one reads
 //                it again, and nothing else is read
 //   say          fn(words): where a failure is told; without one, the page's write toast says it
@@ -138,14 +152,14 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 const MUTATING = new Set(), MUTATE_PENDING = new Set();
 async function mutate(o) {
   const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
-  const id = o.pending || null, one = o.repeat ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
+  const id = o.pending || null, one = o.repeat || typeof o.params === "function" ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
+  if (typeof o.params === "function" && !id) throw new Error(`mutate ${path}: a write that reads first needs a pending id`);
   if ((one && MUTATING.has(one)) || (id && MUTATE_PENDING.has(id))) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
   const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
-  const body = o.action && (asks.length || o.ask === true) ? { ...o.params, confirm: true } : o.params;
   if (one) MUTATING.add(one);
   if (id) { MUTATE_PENDING.add(id); mutateMark(id, true); }
   // The control is freed before anything redraws from the answer, so that redraw draws it free.
@@ -153,11 +167,14 @@ async function mutate(o) {
   const pins = [];
   try {
     mutatePatch(o.patch, pins);
+    const params = typeof o.params === "function" ? await o.params() : o.params;
+    const body = o.action && (asks.length || o.ask === true) ? { ...params, confirm: true } : params;
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
     if (r.status === 401) signedOut();
     const based = o.base && (r.ok || r.status === 409);
     if (!r.ok && !based) throw await refusal(path, r, "send to");
     const v = based ? { stale: r.status === 409, doc: await r.json() } : (await answerOf(r)) ?? {};
+    if (o.after) try { await o.after(v); } catch (e) { (globalThis.reportError || console.error)(e); }
     settled();
     for (const p of pins) p.settle();
     if (!based) mutateInto(o.into, v);
@@ -172,24 +189,24 @@ async function mutate(o) {
     mutateStale(o.invalidates);
   }
 }
-// The patches, each pinned until the write settles: a kept key at the path it was read at (a key
-// with nothing held has nothing to patch). Each pin goes into `pins` as its patch lands, so a
-// patch that throws still has the earlier ones put back.
+// The patches, each pinned until a read from after the write lands: a kept key at the path it
+// was read at (a key with nothing held has nothing to patch). Each pin goes into `pins` as its
+// patch lands, so a patch that throws still has the earlier ones put back.
 function mutatePatch(patch, pins) {
   for (const [k, fn] of Object.entries(patch || {})) {
     const p = queryPeek(k);
     if (p && p.data !== undefined) pins.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
   }
 }
-// The server's record into each kept key, built on its base so the patches of writes still in
-// flight go on top once. The write is done by now: a fn that throws on an odd answer is reported
-// and the key left to its invalidate, never told as a failed write.
+// The server's record into each kept key (queryHold), built on its base so the patches of writes
+// still in flight go on top once, and held over the answers the server read before the write. The
+// write is done by now: a fn that throws on an odd answer is reported and the key left to its
+// invalidate, never told as a failed write.
 function mutateInto(into, v) {
   for (const [k, fn] of Object.entries(into || {})) {
     try {
       const p = queryPeek(k);
-      const next = p && p.base !== undefined ? fn(JSON.parse(JSON.stringify(p.base)), v) : undefined;
-      if (next !== undefined) querySet(p.path, next);
+      if (p && p.base !== undefined && fn(JSON.parse(JSON.stringify(p.base)), v) !== undefined) queryHold(p.path, (d) => fn(d, v) ?? d);
     } catch (e) { (globalThis.reportError || console.error)(e); }
   }
 }
@@ -199,16 +216,26 @@ function mutateStale(inv) {
 }
 // A control a write may run from, as attributes for its HTML: data-pending names it (mutate's
 // o.pending), and while a write from it runs it is drawn disabled and aria-busy, which app.css
-// spins. A draw reads it each time, so a redraw mid-write keeps the mark.
-const mutating = (id) => MUTATE_PENDING.has(id);
-const pendingAttrs = (id) => ` data-pending="${esc(id)}"${mutating(id) ? ' disabled aria-busy="true"' : ""}`;
-// The controls drawn with id on the page now, marked in the click and freed when the write
-// settles (a redraw between draws them through pendingAttrs).
+// spins. A draw reads it each time, so a redraw mid-write keeps the mark. o.lock names a group
+// (an id prefix, as mutating takes it) whose writes disable it too, unspun: one write at a time
+// over a whole panel, only the clicked control spinning. o.off disables it for its own reason,
+// drawn as data-off so the mark a write leaves on it keeps it disabled.
+// Every per-tab busy flag lives here: text.test.mjs refuses one, or an aria-busy, anywhere else.
+// mutating(key) is true while a write whose pending id is key, or under it (key + ":..."), runs:
+// TanStack's useIsMutating, whose keys match by prefix the same way.
+const mutating = (key) => { for (const id of MUTATE_PENDING) if (id === key || id.startsWith(key + ":")) return true; return false; };
+const pendingAttrs = (id, o = {}) => ` data-pending="${esc(id)}"${o.lock ? ` data-lock="${esc(o.lock)}"` : ""}${o.off ? " data-off" : ""}` +
+  (MUTATE_PENDING.has(id) ? ' disabled aria-busy="true"' : o.off || (o.lock && mutating(o.lock)) ? " disabled" : "");
+// The controls drawn with id on the page now, and those locked by a group it is under, marked in
+// the click and freed when the write settles (a redraw between draws them through pendingAttrs);
+// one off for its own reason (data-off) stays disabled when freed.
 function mutateMark(id, on) {
   for (const b of document.querySelectorAll ? document.querySelectorAll("[data-pending]") : []) {
-    if (b.dataset.pending !== id) continue;
-    b.disabled = on;
-    if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+    const lock = b.dataset.lock, off = "off" in b.dataset;
+    if (b.dataset.pending === id) {
+      b.disabled = on || off;
+      if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+    } else if (lock && (id === lock || id.startsWith(lock + ":"))) b.disabled = on || off;
   }
 }
 // A failure no tab says itself: a toast at the foot of the page until dismissed or the next one.

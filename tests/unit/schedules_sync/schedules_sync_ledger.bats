@@ -91,7 +91,7 @@ lrow() {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" \
        "$(gh_run 20 .github/workflows/test.yml 2025-11-05T10:01:00Z completed failure)" | page1
-  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/20/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/20/attempts/1/jobs?per_page=30'
   SCHEDULES_RUNS=1 run "$SUBJECT"
   assert_success
   run jq -c '.repos[0].workflows[0].runs | map([.id, .failed_jobs])' "$STATE"
@@ -356,7 +356,7 @@ lrow() {
   assert_success
   runs "$(gh_run 31 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed success 1 push)" \
        "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success 2)" | page1
-  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/30/attempts/2/jobs?per_page=100'
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/30/attempts/2/jobs?per_page=30'
   SCHEDULES_NOW=1762431600 run "$SUBJECT"
   assert_success
   run jq -sc 'map([.id, .attempt, .status])' "$LEDGER"

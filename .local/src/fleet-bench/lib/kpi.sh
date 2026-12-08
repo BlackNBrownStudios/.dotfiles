@@ -607,7 +607,9 @@ landed_events() {
 # phase for an item of a plan chain, else untyped. source is its board row's (row_source, the rule inflow counts by; no row). target
 # is the first that holds: kpi (a claim in effect.jsonl names its row or item:<slug>, or the row carried
 # #kpi/), red (a red item: its red tag, a red( task, or a reds row), requested (#requested or
-# #why/requested), why/<reason> (the last #why/ the row carried), none. The row's tags are folded from
+# #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (ask_target in
+# landed-target.sh: its plan's other phases' rows, then what filed it: the human is requested, a board row or an item is
+# that one's target, a session is session, its own filing with no ask recorded), none. The row's tags are folded from
 # its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#.
 # Per group: landed, share, dollars (gateway beats list, as in models_json) and their share, held (no
 # outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
@@ -625,15 +627,9 @@ landed_json() {
      --slurpfile ev <(landed_events) \
      --slurpfile o <(outcomes_by_session '.prs // []') \
      --slurpfile eff <(effect_lines | jq -c 'select(.subject and .kpi)') \
-     --slurpfile reds <(printf '%s\n' "$reds" | jq -c 'select(.slug and (.cleanup | not)) | {slug, outcome}') "$JQ_LIB"'
+     --slurpfile reds <(printf '%s\n' "$reds" | jq -c 'select(.slug and (.cleanup | not)) | {slug, outcome}') "$JQ_LIB$LANDED_JQ"'
     def sids: (.sessions // "") | split(" ") | map(select(. != ""));
     def usd: [.gateway_cost_usd, .cost_usd] | map(select(. != null and . != "") | tonumber? ) | first;
-    def tagset: [scan("#(why/[a-z-]+|kpi/[a-z0-9_]+|requested)\\b") | .[0]];
-    # in the order the row took them, the newest last, so the last #why/ is the one it carries now
-    def fold: reduce (sort_by(.ts)[]) as $e ([];
-      if $e.action == "tagged" then ($e.why // "" | [scan("\\+#(why/[a-z-]+|kpi/[a-z0-9_]+|requested)\\b") | .[0]]) as $add
-        | (. - $add - ($e.why // "" | [scan("-#(why/[a-z-]+|kpi/[a-z0-9_]+|requested)\\b") | .[0]])) + $add
-      else ($e.text // "" | tagset) as $add | (. - $add) + $add end);
     ($o[0] // {}) as $o
     | ($reds | map({key: .slug, value: .outcome}) | from_entries) as $red
     | ($ev | group_by("\(.from):\(.id)") | map({key: "\(.[0].from):\(.[0].id)", value: .}) | from_entries) as $by
@@ -661,7 +657,7 @@ landed_json() {
           target: (if ($kc | length) > 0 or any($tags[]; startswith("kpi/")) then "kpi"
                    elif $isred then "red"
                    elif ($tags | index("requested")) or $why == "why/requested" then "requested"
-                   elif $why != null then $why else "none" end),
+                   elif $why != null then $why else (ask_target($it; 2; $items; $by; $claims) // "none") end),
           cost_usd: usd, work_min: (.work_min // "" | tonumber? // null),
           reverted: any(sids[] | $o[.] // [] | .[]; .reverted == true and (itemkey | IN($pk[]))),
           kpis: $kc, red: (if $isred then $red[.slug] // "unread" else null end)}] as $rows

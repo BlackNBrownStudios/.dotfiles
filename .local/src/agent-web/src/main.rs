@@ -23,6 +23,7 @@ mod cli;
 mod costs;
 mod deliverables;
 mod departments;
+mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
 mod feed;
@@ -33,11 +34,13 @@ mod hosts;
 mod infra;
 mod intake;
 mod jobs;
+mod logbench;
 mod outbox;
 mod outcomes;
 mod parked_asks;
 mod phone;
 mod pipelines;
+mod project_lists;
 mod projects;
 mod proposals;
 mod push;
@@ -126,14 +129,17 @@ struct AppState {
     machines: infra::Pages<hub_core::machine_page::MachinePage>,
     pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
-    apps: infra::Pages,
+    apps: infra::Pages<hub_core::app_status::AppStatus>,
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
-    work: worklog::Cache,
     intake: intake::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
+    /// Daily's outbox "Handled today" (`outbox::handled`).
+    steps: outbox::StepsCache,
+    /// Log Day's sessions with a time record (`logbench::get`).
+    bench: logbench::Cache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -211,9 +217,10 @@ fn new_state(
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
-        work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
+        steps: outbox::StepsCache::new(events.subscribe()),
+        bench: logbench::Cache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -317,9 +324,10 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
+        .route("/api/log/bench", get(logbench::get))
+        .route("/api/outbox/handled", get(outbox::handled))
 }
 
 /// Every route, behind the layers each one needs.
@@ -383,18 +391,17 @@ fn router(state: Shared) -> Router {
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
-        .route("/api/projects/{name}/page", get(projects::page))
+        .merge(project_lists::routes())
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
         .route("/api/focus", get(focus::get).put(focus::save))
-        .route("/api/reports", get(reports::get))
-        .route("/api/reports/read", post(reports::read))
+        .merge(reports::routes())
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes().merge(queue::routes()))
+        .merge(alerts::routes())
         .route("/api/shepherd", get(shepherd::get))
         .route("/api/outcomes", get(outcomes::ranked))
         .route("/api/outcomes/card", get(outcomes::card))
-        .route("/api/alerts", get(alerts_board))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
         .merge(log_routes())
@@ -525,18 +532,27 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// After a write through this server (an answer, a park, a board or session action), the first
 /// paint's own caches are outdated before its file event lands: the page's next read answers at
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
-/// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
+/// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
+/// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let res = next.run(req).await;
+    let (mut res, before) = cache::stamped(next.run(req)).await;
+    if before {
+        res.headers_mut().insert(
+            header::HeaderName::from_static(cache::BEFORE_WRITE),
+            header::HeaderValue::from_static("1"),
+        );
+    }
     if write && res.status().is_success() {
         s.live.clear();
         s.home.clear();
         s.watch.clear();
         s.inbox.clear();
+        s.steps.clear();
         projects::GATHERED.clear();
         projects::written();
-        board::KEPT.clear();
+        board::clear();
         sprints::clear();
     }
     res
@@ -951,7 +967,7 @@ async fn home_board(
     let home = home_read(&s)
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(home_shown(home, &q)))
+    Ok(Json(home_shown((*home).clone(), &q)))
 }
 
 /// How many rows Needs you lists and where they are answered (`Home::waiting`): the one count the
@@ -1010,29 +1026,38 @@ async fn directory(
     }
 }
 
-/// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too.
-async fn home_read(s: &Shared) -> Result<Home, String> {
-    let (home, _, _) = home_inputs(s.clone()).await?;
-    Ok(home)
+/// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
+/// build is kept while each read under it is the same one (`cards::home`).
+async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
+    home_built(s).await.map(|(home, _)| home)
 }
 
-/// Home over the cached state, queue and infra reads, with the state and queue it was built from,
-/// for a reader that joins more onto them (the briefing), so none of them reads twice.
-async fn home_inputs(
-    s: Shared,
-) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
+/// Home and the reads it was built from.
+async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String> {
     let (infra, queue, parts, feed) = tokio::join!(
-        s.infra.infra(),
-        s.queue.queue(),
+        s.infra.answer(),
+        s.queue.reads(),
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let p = parts?;
-    let feed = feed?;
-    // The build walks every row of the state, board and queue: off the async workers.
+    let reads = cards::HomeReads {
+        parts: parts?,
+        feed: feed?,
+        queue,
+        infra,
+    };
+    Ok((cards::home(reads.clone()).await?, reads))
+}
+
+/// Home with the state and queue it was built from, for a reader that joins more onto them (the
+/// briefing), so none of them reads twice.
+async fn home_inputs(
+    s: Shared,
+) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
+    let (home, reads) = home_built(&s).await?;
     cache::off(move || {
-        let home = cards::build_home(&p, &queue, &feed, &infra);
-        (home, p.state.clone(), queue)
+        let queue = reads.queue.queue();
+        ((*home).clone(), reads.parts.state.clone(), queue)
     })
     .await
 }
@@ -1105,14 +1130,17 @@ async fn infra_machine(
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-#[derive(Deserialize)]
-struct AppQuery {
-    app: String,
-}
-
-/// One app's status page, read only when `#releases/apps/<app>` opens. An unknown name is a 404.
-async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> ApiResult<Response> {
-    let json = s.apps.app(q.app).await?;
+/// One app's status page, read only when `#releases/apps/<app>` opens, its incidents under the
+/// view the page's `ri` keys ask for. An unknown name is a 404.
+async fn releases_app(
+    State(s): State<Shared>,
+    Query(q): Query<infra::ViewQuery>,
+) -> ApiResult<Response> {
+    let app = q.get("app").cloned().unwrap_or_default();
+    if app.is_empty() {
+        return Err(bad(StatusCode::BAD_REQUEST, "an app is required"));
+    }
+    let json = s.apps.app(app, q).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1179,19 +1207,16 @@ async fn jobs_list(State(s): State<Shared>, Query(q): Query<jobs::JobsQuery>) ->
         .into_response()
 }
 
-async fn releases_list(State(s): State<Shared>, Query(q): Query<releases::Query>) -> Response {
+async fn releases_list(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        releases::get(q, s.queue.items().await).await,
+        releases::get(q.into(), s.queue.items().await).await,
     )
         .into_response()
 }
 
 /// One release's page (`hub_core::release_page`), read when `#releases/apps/<app>/<version>` opens.
-async fn releases_release(
-    State(s): State<Shared>,
-    Query(q): Query<releases::ReleaseQuery>,
-) -> Response {
+async fn releases_release(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::release(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),
@@ -1199,10 +1224,7 @@ async fn releases_release(
 }
 
 /// One version's page (`hub_core::version_page`), read when `#releases/versions/<project>/<version>` opens.
-async fn releases_version(
-    State(s): State<Shared>,
-    Query(q): Query<releases::VersionQuery>,
-) -> Response {
+async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::version(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),
@@ -1327,17 +1349,6 @@ async fn tests_cases(
         .await
         .map_err(|(code, e)| bad(code, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
-}
-
-async fn alerts_board(
-    State(s): State<Shared>,
-    Query(q): Query<std::collections::HashMap<String, String>>,
-) -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json")],
-        s.alerts.get(&s.infra, q).await,
-    )
-        .into_response()
 }
 
 async fn schedules_list(State(s): State<Shared>, Query(q): Query<schedules::Query>) -> Response {

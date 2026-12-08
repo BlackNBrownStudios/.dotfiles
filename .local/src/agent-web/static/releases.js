@@ -3,8 +3,9 @@
 // /api/releases (hub_core::releases). The table is the shared one (table.js): the server filters
 // and sorts by the view in the URL. A row opens the app's page, `#releases/apps/<name>`
 // (links::Kind::App), in place of the table: its status (Gatus checks, uptime, incidents), its
-// headline env's channels, the other envs in a
-// fold under them, its releases, builds and changelog, and its flags. A new snapshot pushes the `releases` event.
+// channels, its releases, builds and changelog, and its flags. Every list on a page is a shared
+// table too (relTable, hub_core::release_lists), its view keys under its own prefix (REL_TABLES).
+// A new snapshot pushes the `releases` event.
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the head, the
 // table or an app's page) and Flow (swimlanes, hub_core::lanes), the strip above them. Release runs
 // are Infra's Runs with the release facet: the Apps footer counts them and links there.
@@ -29,10 +30,11 @@ const relst = tblTab({
   tab: "releases", id: "rel", el: "releases", api: "/api/releases", hint: "search, or stage:alpha channel:prod status:drift",
   open: () => REL_OPEN,
   // The open page's app is read whatever the view hides; its changelog is read each time its
-  // page opens (a read with no app closes it), so a reopened app shows its newest tags.
-  params: (p) => { if (relApp()) p.set("app", relApp()); },
+  // page opens (a read with no app closes it), so a reopened app shows its newest tags. The read
+  // carries the app's channels, history and builds, each under its own view.
+  params: (p) => { if (relApp()) { p.set("app", relApp()); relParams(p, "channels", "history", "builds"); } },
   got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; relClOpen(a.project); } },
-  draw: (html) => paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
+  draw: (html) => relListRepaint() || paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
   body: (t) => releasesBody(t.data),
@@ -71,25 +73,102 @@ function releaseRow(a, i) {
     `<td class="${relDim(a.last_deploy_text, levelClass(a.deploy_level))}">${esc(a.last_deploy_text)}</td></tr>`;
 }
 
-// One channel of an opened app; its own detail opens under it on a click.
-function channelRow(r) {
-  const open = chKey(r) === relCh;
-  const where = r.status_text === NOT_READ ? `<span class="warn">${esc(r.live.error || r.pinned.error || "")}</span>` : esc(r.where || "");
-  const row = `<tr class="rc${open ? " sel" : ""}" data-ch="${esc(chKey(r))}"><td>${esc(r.channel)}</td><td class="wrap">${esc(r.id)}</td>` +
-    `<td class="${r.status === "drift" ? "bad" : ""}">${esc(r.live_text)}</td><td>${esc(r.pinned_text)}</td>` +
-    `<td class="${levelClass(r.status_level)}">${esc(r.status_text)}</td><td class="wrap muted">${where}</td></tr>`;
-  return open ? row + releaseDetail(r) : row;
+// The lists on an app's, a release's and a version's page, each a shared table whose view keys
+// carry its prefix (agent-web releases::TABLES): the channels table reads rcq, rcs, rcsort, rcdir, rcpg.
+const REL_TABLES = { channels: "rc", history: "rh", builds: "rb", incidents: "ri", flags: "rf", cuts: "rk", rows: "rv", apps: "ra" };
+// The view keys of the lists a read carries, added to its params.
+function relParams(p, ...names) {
+  for (const n of names) for (const [k, v] of tblParams(st.views.releases, REL_TABLES[n])) p.set(k, v);
+  return p;
+}
+// A read's path: its own params, then the view keys of the lists it carries.
+const relUrl = (path, p, ...names) => { const q = relParams(p, ...names).toString(); return path + (q ? "?" + q : ""); };
+// The view with no list's keys: opening an app, or going back to the table, starts its lists plain.
+function relMainView() {
+  const p = new URLSearchParams(st.views.releases || "");
+  for (const pre of Object.values(REL_TABLES)) for (const k of TBL_KEYS) p.delete(pre + k);
+  return p.toString();
 }
 
-const CH_HEAD = '<tr><th data-role="lead">channel</th><th>id</th><th data-role="glance" data-named>deployed</th><th>pinned</th><th data-role="glance">status</th><th data-role="glance">where</th></tr>';
-const chTable = (rows) => `<div class="kb-scroll">${tblTable(CH_HEAD, rows.map(channelRow))}</div>`;
+// One list's rows under its served head (Row::COLUMNS order); `tr(r, cells, n)` wraps a row
+// whose tr carries more than its cells (a click target, a detail or a message row under it).
+function relBody(d, labels, cells, empty, tr) {
+  if (!d) return "";
+  const t = d.table;
+  if (!d.rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
+  const keys = t.columns.map((c) => c.key).filter((k) => labels[k]);
+  return tblPanel(tblHead(t, labels), d.rows.map((r, i) => {
+    const html = keys.map((k) => cells[k](r, tblLinks(t, i))).join("");
+    return tr ? tr(r, html, keys.length) : `<tr>${html}</tr>`;
+  }));
+}
+
+// One list as a tblTab drawn inside the tab's page: `src()` is the read that carries it under
+// `tables`, `read()` reads it again with the view, and the page draws its html() where it goes.
+// `labels` may be a function, for a column a page leaves out (the app on one app's page).
+function relTable(name, src, read, labels, cells, hint, empty, tr) {
+  const pre = REL_TABLES[name], data = () => src()?.tables?.[name];
+  const t = tblTab({
+    tab: "releases", id: "rel-" + pre, el: "releases", pre, hint,
+    refresh: () => read(), render: () => relst.render(), table: () => data()?.table,
+    wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
+    body: () => relBody(data(), typeof labels === "function" ? labels() : labels, cells, empty, tr),
+  });
+  t.list = data;
+  t.drawn = () => !!data()?.table && !!$(`rel-${pre}-body`);
+  return t;
+}
+// A list where its page draws it: nothing until its read is in, `none` with no bar when it has no
+// rows at all, else the table.
+function relList(name, none) {
+  const t = REL_T[name], d = t.list();
+  if (!d?.table) return "";
+  return d.table.total ? t.html() : `<div class="panel muted">${esc(none)}</div>`;
+}
+// A list's count for its heading, "N of M" while its view hides some.
+const relN = (name) => { const t = REL_T[name].list()?.table; return t ? tblCount(t) : null; };
+// With focus in a list's search box or dropdown, only that list repaints around it and the others
+// drawn redraw (renderInfra does the same); false when focus is elsewhere, so the page draws whole.
+function relListRepaint() {
+  const lists = Object.values(REL_T), busy = lists.find((t) => t.list()?.table && t.repaint());
+  if (!busy) return false;
+  for (const t of lists) if (t !== busy && t.drawn()) t.redraw();
+  return true;
+}
+
+// Each list's headers by column, in hub_core::release_lists' Row::COLUMNS order (assets.rs checks it).
+const REL_CH_COLS = { channel: ["channel"], id: ["id"], live: ["deployed", "", true], pinned: ["pinned"], status: ["status"], where: ["where"] };
+const REL_HIST_COLS = { tag: ["release"], at: ["released", "n", true], prev: ["prev"], reached: ["reached"], prs: ["prs"], rows: ["rows"] };
+const REL_BUILD_COLS = { tag: ["tag"], workflow: ["workflow"], state: ["state"], started: ["started", "n"], ended: ["finished", "n"] };
+const REL_FLAG_COLS = { app: ["app"], name: ["flag"], value: ["value", "", true], gates: ["gates"] };
+const REL_CUT_COLS = { app: ["app"], tag: ["cut"], at: ["tagged", "n"], state: ["state"], runs: ["runs"], wall: ["wall", "n"], wait: ["runner wait", "n"], reached: ["reached"], prs: ["prs"] };
+const REL_ROW_COLS = { id: ["row"], title: ["title"], state: ["state"], priority: ["priority"], assignee: ["assignee"], prs: ["prs"] };
+const REL_APP_COLS = { app: ["app"], tag: ["cut"], state: ["state"], reached: ["reached"], fixing: ["fixing"], cuts: ["cuts", "n"] };
+const REL_INC_COLS = { check: ["check"], from: ["from"], to: ["to"], fails: ["failed"] };
+// A page about one app leaves its app column out.
+const relOneApp = (cols) => Object.fromEntries(Object.entries(cols).filter(([k]) => k !== "app"));
+
+// One channel of an opened app; its own detail opens under it on a click.
+const REL_CH_CELLS = {
+  channel: (r) => td("", esc(r.channel)),
+  id: (r) => td("wrap", esc(r.id)),
+  live: (r) => td(r.status === "drift" ? "bad" : "", esc(r.live_text)),
+  pinned: (r) => td("", esc(r.pinned_text)),
+  status: (r) => td(levelClass(r.status_level), esc(r.status_text)),
+  where: (r) => td("wrap muted", r.status_text === NOT_READ ? `<span class="warn">${esc(r.live.error || r.pinned.error || "")}</span>` : esc(r.where || "")),
+};
+function channelRow(r, cells, n) {
+  const open = chKey(r) === relCh;
+  const row = `<tr class="rc${open ? " sel" : ""}" data-ch="${esc(chKey(r))}">${cells}</tr>`;
+  return open ? row + releaseDetail(r, n) : row;
+}
 
 // An app's page: its header with the way back to the table and to its Projects card, its status
-// (appStatus), then its headline env's channels, the other envs in a fold that starts open, its release history, its
-// builds and what the picked tag shipped, then its flags (appFlags). An app the snapshot does not have says so.
+// (appStatus), then its channels, its release history, its builds and what the picked tag
+// shipped, then its flags (appFlags). An app the snapshot does not have says so.
 function appPage(d) {
-  const name = relApp(), view = st.views.releases;
-  const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
+  const name = relApp();
+  const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), relMainView())}">All apps</a>`;
   // A read asked for another app (or none) is still the old page's: wait for this one's, or say why
   // it failed. Only this app's own read is "the last read" a failure keeps.
   if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>` + (relst.err ? errPanels([relst.err]) : `<div class="empty">reading...</div>`);
@@ -98,18 +177,16 @@ function appPage(d) {
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
   return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> <span class="${levelClass(a.level)}">${esc(a.status_text)}</span></span><span>${back}${project}</span></div>` +
-    `${down}${appStatus()}${secHead("", "Channels")}<div class="panel">${appDetail(a)}</div>${appFlags()}`;
+    `${down}${appStatus()}${secHead("", "Channels", relN("channels"))}${appDetail(a)}${appFlags()}`;
 }
 
+// The app's stage and coverage, its channels in the app's order (the headline env's first), then
+// its history, builds and changelog.
 function appDetail(a) {
-  const lead = a.channels.slice(0, a.lead), rest = a.channels.slice(a.lead);
-  const others = rest.length
-    ? cfold(`rel-env:${a.project}`, `<b>${rest.length} other channel${rest.length === 1 ? "" : "s"}</b> <span class="muted">${esc(a.others_text)}</span>`, chTable(rest), REL_OPEN, true)
-    : "";
   const stage = `<div class="cline"><b>Stage</b> <span class="${levelClass(a.stage_level) || "muted"}">${esc(a.stage_text)}</span></div>` +
     (a.coverage_text ? `<div class="cline"><b>Coverage</b> <span class="muted">${esc(a.coverage_text)}</span></div>` : "");
-  return `<div class="sdet">${stage}${chTable(lead)}${others}${releaseHistory(a)}${appBuilds(a)}` +
-    `<div class="cline"><b>Changelog</b> ${releaseChangelog(a)}</div></div>`;
+  return `${stage}${relList("channels", "No channel pins this app.")}${releaseHistory(a)}${appBuilds(a)}` +
+    `<div class="cline"><b>Changelog</b> ${releaseChangelog(a)}</div>`;
 }
 
 // Which tags a history lists, as the collector named the line.
@@ -117,29 +194,39 @@ const LINE_SAYS = { release: "release tags", build: "build tags (no release tag 
 
 // The opened app's releases, newest first: when each was tagged, the one before it, the
 // channels it reached, its PRs and their board rows (hub_core::release_graph). A click shows that tag's changelog below.
+const REL_HIST_CELLS = {
+  tag: (s) => td("", `<a href="${esc(s.href)}" title="this release as a pipeline">${esc(s.tag)}</a>`),
+  at: (s) => td("n", esc(s.at_text)),
+  prev: (s) => td("muted", esc(s.prev_text)),
+  reached: (s) => td(`wrap${s.reached.length ? "" : " muted"}`, esc(s.reached_text)),
+  prs: (s) => td(`wrap${s.prs.length ? "" : " muted"}`, esc(s.prs_text)),
+  rows: (s) => td(`wrap${s.rows.length ? "" : " muted"}`, esc(s.rows_text)),
+};
+function historyRow(s, cells) {
+  const shown = relcl.project === relApp() ? relcl.data?.tag : null;
+  return `<tr class="rh${s.tag === shown ? " sel" : ""}" data-project="${esc(relApp())}" data-tag="${esc(s.tag)}">${cells}</tr>`;
+}
 function releaseHistory(a) {
-  const h = a.history || [];
-  if (!h.length) return `<div class="cline"><b>Releases</b> <span class="muted">no tags read</span></div>`;
-  const shown = relcl.project === a.project ? relcl.data?.tag : null;
-  const rows = h.map((s) => `<tr class="rh${s.tag === shown ? " sel" : ""}" data-project="${esc(a.project)}" data-tag="${esc(s.tag)}">` +
-    `<td><a href="${esc(s.href)}" title="this release as a pipeline">${esc(s.tag)}</a></td><td class="n">${esc(s.at_text)}</td><td class="muted">${esc(s.prev_text)}</td>` +
-    `<td class="wrap${s.reached.length ? "" : " muted"}">${esc(s.reached_text)}</td>` +
-    `<td class="wrap${s.prs.length ? "" : " muted"}">${esc(s.prs_text)}</td><td class="wrap${s.rows.length ? "" : " muted"}">${esc(s.rows_text)}</td></tr>`).join("");
-  const body = `<div class="kb-scroll">${tblTable(`<tr><th data-role="lead">release</th><th class="n" data-role="glance" data-named>released</th><th>prev</th><th data-role="glance">reached</th><th>prs</th><th>rows</th></tr>`, rows)}</div>`;
-  return cfold(`rel-hist:${a.project}`, `<b>Releases</b> <span class="muted">${h.length} ${esc(LINE_SAYS[a.line] || "tags")}</span>`, body, REL_OPEN, true);
+  const t = REL_T.history.list()?.table;
+  if (!t?.total) return `<div class="cline"><b>Releases</b> <span class="muted">no tags read</span></div>`;
+  return cfold(`rel-hist:${a.project}`, `<b>Releases</b> <span class="muted">${tblCount(t)} ${esc(LINE_SAYS[a.line] || "tags")}</span>`, REL_T.history.html(), REL_OPEN, true);
 }
 
 // The opened app's build runs, newest first (hub_core::releases::AppBuild): each run the release
-// graph joins to one of its tags, whether it is queued, running, failed or shipped.
+// graph joins to one of its tags, whether it is queued, running, failed or shipped; its run link
+// sits by its tag.
+const REL_BUILD_CELLS = {
+  tag: (x) => td("", esc(x.tag) + (/^https:/.test(x.url || "") ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">run</a>` : "")),
+  workflow: (x) => td("", esc(x.workflow)),
+  state: (x) => td(levelClass(x.level), esc(x.state_text)),
+  started: (x) => td("n", esc(x.started_text)),
+  ended: (x) => td(`n${x.live ? " muted" : ""}`, esc(x.ended_text)),
+};
 function appBuilds(a) {
-  const b = a.builds || [];
-  if (!b.length) return `<div class="cline"><b>Builds</b> <span class="muted">no build run joined to a tag in the last 30 days</span></div>`;
-  const rows = b.map((x) => `<tr><td>${esc(x.tag)}</td><td>${esc(x.workflow)}</td><td class="${levelClass(x.level)}">${esc(x.state_text)}</td>` +
-    `<td class="n">${esc(x.started_text)}</td><td class="n${x.live ? " muted" : ""}">${esc(x.ended_text)}</td>` +
-    `<td>${/^https:/.test(x.url || "") ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">run</a>` : ""}</td></tr>`).join("");
-  const live = b.filter((x) => x.live).length;
-  const body = `<div class="kb-scroll">${tblTable(`<tr><th data-role="lead">tag</th><th>workflow</th><th data-role="glance">state</th><th class="n" data-role="glance">started</th><th class="n">finished</th><th>link</th></tr>`, rows)}</div>`;
-  return cfold(`rel-builds:${a.project}`, `<b>Builds</b> <span class="muted">${b.length} run${b.length === 1 ? "" : "s"}${live ? `, ${live} in progress` : ""}</span>`, body, REL_OPEN, true);
+  const t = REL_T.builds.list()?.table;
+  if (!t?.total) return `<div class="cline"><b>Builds</b> <span class="muted">no build run joined to a tag in the last 30 days</span></div>`;
+  const live = (a.builds || []).filter((x) => x.live).length, n = t.total;
+  return cfold(`rel-builds:${a.project}`, `<b>Builds</b> <span class="muted">${tblCount(t)} run${n === 1 ? "" : "s"}${live ? `, ${live} in progress` : ""}</span>`, REL_T.builds.html(), REL_OPEN, true);
 }
 
 function releaseSide(s, text) {
@@ -185,10 +272,11 @@ function releaseDeploy(d) {
   return `<div>${when(d.at)} ${esc(d.version)}${d.build ? ` <span class="muted">build ${esc(d.build)}</span>` : ""} <span class="${d.state === "fail" ? "warn" : ""}">${esc(d.state)}</span>${run}</div>`;
 }
 
-// An opened channel: both sides with their sources, its deploys, watches and deps.
-function releaseDetail(r) {
+// An opened channel: both sides with their sources, its deploys, watches and deps, across the
+// table's `n` columns.
+function releaseDetail(r, n) {
   const status = [r.drift_since ? `drift since ${when(r.drift_since)}` : "", r.probed_at ? `probed ${when(r.probed_at)}` : ""].filter(Boolean).join(", ");
-  return `<tr class="rcd"><td colspan="6"><div class="sdet"><div class="muted">${status || esc(r.status_text)}</div>` +
+  return `<tr class="rcd"><td colspan="${n}"><div class="sdet"><div class="muted">${status || esc(r.status_text)}</div>` +
     kvLine("Pinned", releaseSide(r.pinned, r.pinned_text)) + kvLine("Live", releaseSide(r.live, r.live_text)) +
     kvLine("Tag", esc(r.tag || "")) + kvLine("Where", esc(r.where || "")) +
     kvLine("Prev", esc(r.prev_text)) + kvLine("Last deploy", r.deploys.last ? esc(r.last_deploy_text) : "") +
@@ -226,7 +314,7 @@ function releasesHead(d) {
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false, key: null };
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", key: null };
 const REL_DLG = "rel-new";
 
 // The words the runner starts with, or why the form is not ready. Players ticked none means every player.
@@ -302,12 +390,12 @@ const relSay = (msg) => { relBuild.msg = msg; dialogSay(REL_DLG, msg); };
 // Queue from the dialog: a refusal stays in it, a success closes it and says so under the head.
 async function relBuildQueue() {
   const b = relBuild, r = relBuildRun(b);
-  if (b.busy) return;
+  if (mutating(REL_DLG)) return;
   if (!r.run) { relSay(r.err); return; }
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
-  b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
+  b.done = ""; relSay("");
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
@@ -316,7 +404,6 @@ async function relBuildQueue() {
   } catch (e) {
     relSay(e.message);
   }
-  b.busy = false;
   relst.render();
 }
 // The Flow inner tab: one project's CI lanes (its runs tied to no release, one lane a workflow)
@@ -369,37 +456,48 @@ function relFlowBlock() {
 // compliance asks to be confirmed first. PMP's own in-app flags are a link. Forgejo and the cluster
 // are slow, so the read runs only while the Flags inner tab shows.
 const REL_FLAGS_REFRESH_MS = 300e3;
-const flst = { data: null, err: null, msg: {}, busy: "" };
+// One flip commits at a time: every flip locks on `flip` while one is pending, and the clicked one spins.
+const flst = { data: null, err: null, msg: {} };
 const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
 const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
 
-function flagsFlag(a, f) {
-  const key = `${a.app}/${f.name}`, busy = flst.busy === key;
-  const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
-    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || flst.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
-  return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
-    (flst.msg[key] ? `<tr><td colspan="4">${errPanel(flst.msg[key])}</td></tr>` : "");
+// One flag: its value with the switch beside it (a flag whose value is not a yes or no changes by
+// a PR), and a refused flip's words in a row under it.
+const flagKey = (f) => `${f.app}/${f.name}`;
+const REL_FLAG_CELLS = {
+  app: (f) => td("", esc(f.app)),
+  name: (f) => td("", esc(f.name)),
+  value: (f) => {
+    const key = flagKey(f);
+    const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
+      : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${pendingAttrs(`flip:${key}`, { lock: "flip" })}>${f.on ? "Turn off" : "Turn on"}</button>`;
+    return td("", `<b>${esc(f.value)}</b> ${flip}`);
+  },
+  gates: (f) => td("wrap", esc(shownFull(f.gates))),
+};
+const flagRow = (f, cells, n) => `<tr>${cells}</tr>` + (flst.msg[flagKey(f)] ? `<tr><td colspan="${n}">${errPanel(flst.msg[flagKey(f)])}</td></tr>` : "");
+// Where the flags read is: an app's page reads its own, Releases > Flags every app's.
+const flagsData = () => (relPage() ? afst.data : flst.data);
+
+// One flag file: its app, whether the cluster holds what master says, the commit that last
+// changed it and its path.
+function flagsFile(a) {
+  return `<div class="cline"><span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span> ` +
+    `<code>${esc(a.path)}</code> <span class="muted">${esc(shownFull(a.commit_what))}</span></div>`;
 }
 
-function flagsApp(a) {
-  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
-  const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
-    tblPanel(`<tr><th data-role="lead">flag</th><th data-role="glance" data-named>value</th><th>gates</th><th></th></tr>`, a.items.map((f) => flagsFlag(a, f)));
-  return cfold("flags:" + a.app, sum, `<div class="sdet">${inner}</div>`, REL_OPEN);
-}
-
-// A read's flags: how a flip lands, each flag file's fold and the in-app flag screens. Releases >
-// Flags draws every app's, an app's page its own.
+// A read's flags: how a flip lands, each flag file, the in-app flag screens, then every flag in
+// one table. Releases > Flags draws every app's, an app's page its own.
 function flagsBody(d) {
   const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
   return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
-    `${d.apps.map(flagsApp).join("")}${links}</div>`;
+    `${d.apps.map(flagsFile).join("")}${links}</div>${relList("flags", "No flag in these files.")}`;
 }
 function relFlagsBlock() {
   const d = flst.data;
   if (!d) return readPanel(flst.err, "Reading the app flags...");
   if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
-  return secHead("flags", "Flags", d.apps.length) + stalePanel(flst.err) + flagsBody(d);
+  return secHead("flags", "Flags", relN("flags")) + stalePanel(flst.err) + flagsBody(d);
 }
 
 // After a flip, the flags (every app's, or the open app's: one key) are read again.
@@ -408,15 +506,13 @@ const flagsRefresh = () => queryStale("/api/settings/apps");
 // A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
 async function flagsFlip(key, to) {
   const [app, name] = key.split("/");
-  const find = (d) => d?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
-  const it = find(relPage() ? afst.data : flst.data);
-  if (!it) return;
+  const it = (flagsData()?.tables?.flags?.rows || []).find((f) => f.app === app && f.name === name);
+  if (!it || mutating("flip")) return;
   if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
-  flst.busy = key; flst.msg[key] = "";
+  flst.msg[key] = "";
   relst.render();
-  try { await mutate({ route: "/api/settings/apps/set", params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
+  try { await mutate({ route: "/api/settings/apps/set", pending: `flip:${key}`, params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
-  flst.busy = "";
   if (relPage()) refreshAppFlags(); else flagsRefresh();
 }
 
@@ -432,7 +528,7 @@ function appFlags() {
   if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
   if (d.error) return secHead("", "Flags", 0) + errPanel(d.error, { card: true });
   if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
-  return secHead("", "Flags", d.apps.length) + stalePanel(afst.err) + flagsBody(d);
+  return secHead("", "Flags", relN("flags")) + stalePanel(afst.err) + flagsBody(d);
 }
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
@@ -447,42 +543,64 @@ const apst = { page: "", data: null, err: null };
 // a pipeline (the tag, the runs it started, the runs those started, the channels), then every cut
 // of the version with each workflow's result. A version may be one cut's tag, which draws that cut.
 const rlst = { page: "", data: null, err: null };
-// One run of a stage: its workflow (to its run page), state and time, then each job not green.
+// One run of a stage: its workflow (to its run page), state and time, its jobs' runner waits, then each job not green.
 function relAction(a) {
   const jobs = a.jobs.filter((j) => j.state !== "green");
   const green = a.jobs.length - jobs.length;
   const job = (j) => `<div class="${j.state === "red" ? "bad" : "muted"}">${esc(j.name)} ${esc(j.state)}${j.failing ? ` at ${esc(j.failing)}` : ""}</div>`;
   return `<div class="rjob ${esc(a.state)}"><a href="${esc(a.href)}"><b>${esc(a.workflow)}</b></a> <span class="${a.state === "red" ? "bad" : "muted"}">${esc(a.state)}</span>` +
     `<div class="muted">${esc(a.started_text)}, took ${esc(a.took_text)}${/^https:/.test(a.url || "") ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">forge</a>` : ""}</div>` +
-    jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
+    (a.wait_text ? `<div class="muted">${esc(a.wait_text)}</div>` : "") + jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
     (a.jobs_note ? `<div class="muted">${esc(a.jobs_note)}</div>` : "") + `</div>`;
 }
-// One release_page::Page's pipeline (the cut on show: tag, runs by what started them, channels)
-// and its cuts table, under headings at `tag` (h2 on a release's page, h3 inside a version's).
+// One release_page::Page's pipeline (the cut on show: its cut run, tag, runs by what started them,
+// channels), under a heading at `tag` (h2 on a release's page, h3 inside a version's).
 function relPipeline(p, tag = "h2") {
   const box = `<div class="rcol"><div class="muted">Tag</div><div class="rjob"><b>${esc(p.tag)}</b><div class="muted">tagged ${esc(p.at_text)}</div>` +
     `${p.sha ? `<div class="muted">${esc(p.sha.slice(0, 9))}</div>` : ""}</div></div>`;
-  const stages = p.stages.map((s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`).join("") ||
+  const col = (s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`;
+  // The cut run that made the tag is drawn before it.
+  const cut = p.cut ? col(p.cut) : "";
+  const stages = p.stages.map(col).join("") ||
     `<div class="rcol"><div class="muted">Runs</div><div class="rjob muted">no run of this cut in the ledger</div></div>`;
   const chans = `<div class="rcol"><div class="muted">Channels</div>` + (p.channels_note ? `<div class="rjob muted">${esc(p.channels_note)}</div>` : "") +
     p.channels.map((c) => `<div class="rjob${c.reached ? " green" : ""}"><b>${esc(c.id)}</b><div class="${c.reached ? "" : "muted"}">${esc(c.text)}</div></div>`).join("") + `</div>`;
-  const pipe = secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${box}${stages}${chans}</div>` +
-    `<div class="cline"><b>PRs</b> ${esc(p.prs_text)} <b>Rows</b> ${esc(p.rows_text)}</div></div>`;
-  const wf = p.workflows.map((w) => `<th>${esc(w)}</th>`).join("");
-  const res = (r) => `<td class="${r === "red" ? "bad" : r === "green" ? "" : "muted"}">${esc(r)}</td>`;
-  const rows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td><td class="n">${esc(c.at_text)}</td>` +
-    `<td class="${levelClass(c.level)}">${esc(c.state)}</td>${c.results.map(res).join("")}<td class="wrap muted">${esc(c.reached_text)}</td><td class="wrap muted">${esc(c.prs_text)}</td></tr>`).join("");
-  const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
-    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>`, rows, "", { tail: ((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note)) });
-  // Each cut timed against the next older one: the wall, the runner wait, then each workflow's time and its change.
-  const vs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
-  const cell = (t) => `<td class="n">${esc(t.took_text || "-")}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
-  const trows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td>` +
-    `<td class="n">${esc(c.wall_text || "-")}${vs(c.wall_vs_text || "-")}</td><td class="n">${esc(c.wait_text || "-")}</td>${(c.times || []).map(cell).join("")}</tr>`).join("");
-  const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th>` +
-    `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>`, trows);
-  return pipe + cuts + timings;
+  const note = shownFull(p.note);
+  return secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${cut}${box}${stages}${chans}</div>` +
+    `<div class="cline"><b>PRs</b> ${esc(p.prs_text)} <b>Rows</b> ${esc(p.rows_text)}</div>${note ? `<div class="cline muted">${esc(note)}</div>` : ""}</div>`;
 }
+
+// The Cuts table: every cut of the version (a release's page: its app's; a version's: every
+// app's), each with its workflows' results and times against the next older cut (the first
+// against the previous version's cuts, named in a release page's heading), its wall and runner wait.
+
+// The release page a cut is of, for its workflows' names and the cut on show.
+const relCutPage = (c) => (relVersion() ? vrst.data?.page?.apps.find((a) => a.app === c.app)?.page : rlst.data?.page);
+// A time's change against the older cut: slower is red, the rest muted, none or the same left out.
+const relVs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
+// Each workflow of the cut: its result, how long it took, its tries and its change.
+function relRuns(c) {
+  const wf = relCutPage(c)?.workflows || [];
+  const res = (r) => (r === "red" ? "bad" : r === "green" ? "" : "muted");
+  return c.results.map((r, i) => {
+    const t = (c.times || [])[i] || {};
+    return `<div>${esc(wf[i] || "")} <span class="${res(r)}">${esc(r)}</span> <span class="n">${esc(t.took_text || "-")}</span>` +
+      `${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${relVs(t.vs_text)}</div>`;
+  }).join("") || `<span class="muted">-</span>`;
+}
+const REL_CUT_CELLS = {
+  app: (c) => td("", esc(c.app)),
+  tag: (c) => td("", `<a href="${esc(c.href)}">${esc(c.tag)}</a>`),
+  at: (c) => td("n", esc(c.at_text)),
+  state: (c) => td(levelClass(c.level), esc(c.state)),
+  runs: (c) => td("wrap", relRuns(c)),
+  wall: (c) => td("n", esc(c.wall_text || "-") + relVs(c.wall_vs_text || "-")),
+  wait: (c) => td("n", esc(c.wait_text || "-")),
+  reached: (c) => td("wrap muted", esc(c.reached_text)),
+  prs: (c) => td("wrap muted", esc(c.prs_text)),
+};
+const cutRow = (c, cells) => `<tr class="${c.tag === relCutPage(c)?.tag ? "sel" : ""}">${cells}</tr>`;
+const relCuts = (tag = "h2", before = "") => secHead("", "Cuts" + (before ? `, the first timed against ${before}` : ""), relN("cuts"), undefined, tag) + relList("cuts", "No cut of this version.");
 function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
   const back = p?.app_href ? `<a class="btn sm" href="${esc(p.app_href)}">${esc(app)}</a>` : "";
@@ -493,12 +611,13 @@ function releasePage() {
   const down = stalePanel(rlst.err) + errPanels(d.errors);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
   const up = p.version_href ? `<div class="cline"><a href="${esc(p.version_href)}">every app's cut of ${esc(p.version)}, and its rows</a></div>` : "";
-  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p);
+  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p) + relCuts("h2", p.before_version);
 }
 
 // A version's page, `#releases/versions/<project>/<version>` (hub_core::version_page): the header
 // (status, newest cut, window days), a bar of its rows by state, every row aimed at it with who
-// works it and its PRs, then each app's cut of it, linked to that app's release page.
+// works it and its PRs, each app's cut of it (linked to that app's release page), every app's cuts
+// in one table, then each app's pipeline.
 const vrst = { page: "", data: null, err: null };
 const VER_BAR = [["done", "ok"], ["doing", "doing"], ["open", ""], ["dropped", "dropped"]];
 function versionPage() {
@@ -510,21 +629,31 @@ function versionPage() {
   const bar = total ? `<div class="kbar">${VER_BAR.map(([k, c]) => (b[k] ? `<i class="${c}" style="flex:${b[k]}" title="${b[k]} ${k}"></i>` : "")).join("")}</div>` : "";
   const facts = `<div class="panel"><div class="cline"><b>Cut</b> ${esc(p.cut_text)} <b>Opened</b> ${esc(p.opened_text)} <b>Due</b> ${esc(p.due_text)}</div>${bar}` +
     `<div class="cline muted">${VER_BAR.map(([k]) => `${b[k]} ${k}`).join(", ")}</div></div>`;
-  const pr = (c) => (c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.text)}</a>` : esc(c.text)) + (c.state ? ` <span class="muted">${esc(c.state)}</span>` : "");
-  const who = (r) => (r.assignee ? `<a href="${esc(r.assignee_href)}">${esc(r.assignee)}</a> <span class="muted">${esc(r.assignee_state)}</span>` : `<span class="muted">-</span>`);
-  const rows = p.rows.map((r) => `<tr><td>${r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"}</td><td class="wrap">${esc(shownFull(r.title))}</td>` +
-    `<td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${esc(r.priority)}</td><td>${who(r)}</td><td class="wrap">${r.prs.map(pr).join(", ") || `<span class="muted">-</span>`}</td></tr>`).join("");
-  const table = secHead("", "Rows", p.rows.length) + `<div class="panel kb-scroll">` + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") +
-    (rows ? tblTable(`<tr><th data-role="lead">row</th><th>title</th><th data-role="glance">state</th><th>priority</th><th>assignee</th><th>prs</th></tr>`, rows) : "") + `</div>`;
-  const app = (a) => `<tr><td>${a.href ? `<a href="${esc(a.href)}">${esc(a.app)}</a>` : esc(a.app)}</td><td>${esc(a.tag || "-")}</td>` +
-    `<td class="${levelClass(a.level)}">${esc(a.state)}</td><td class="wrap muted">${esc(a.reached_text || "-")}</td><td>${a.fixing ? esc(a.fixing) : `<span class="muted">-</span>`}</td>` +
-    `<td class="n">${a.page ? a.page.cuts.length : 0}</td></tr>`;
-  const apps = secHead("", "Apps", p.apps.length) + tblPanel(`<tr><th data-role="lead">app</th><th>cut</th><th data-role="glance">state</th>` +
-    `<th>reached</th><th>fixing</th><th class="n">cuts</th></tr>`, p.apps.map(app));
-  // Each app's cut as its release page draws it: the pipeline, then every cut of the version.
+  const rows = secHead("", "Rows", relN("rows")) + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") + relList("rows", "No row names this version.");
+  const apps = secHead("", "Apps", relN("apps")) + relList("apps", "No app has a cut of it.");
+  // Each app's cut as its release page draws it: the pipeline; every app's cuts are one table above.
   const pipes = p.apps.filter((a) => a.page).map((a) => secHead("", `${a.app} ${a.tag}`, undefined, a.level) + relPipeline(a.page, "h3")).join("");
-  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(p.level)}">${esc(p.status)}</span>`) + down + facts + table + apps + pipes;
+  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(p.level)}">${esc(p.status)}</span>`) + down + facts + rows + apps + relCuts() + pipes;
 }
+// One row aimed at the version: its id to its record, who works it, its PRs to their pages.
+const relPr = (c) => (c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.text)}</a>` : esc(c.text)) + (c.state ? ` <span class="muted">${esc(c.state)}</span>` : "");
+const REL_ROW_CELLS = {
+  id: (r) => td("", r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"),
+  title: (r) => td("wrap", esc(shownFull(r.title))),
+  state: (r) => td(levelClass(r.level), esc(r.state)),
+  priority: (r) => td("", esc(r.priority)),
+  assignee: (r) => td("", r.assignee ? `<a href="${esc(r.assignee_href)}">${esc(r.assignee)}</a> <span class="muted">${esc(r.assignee_state)}</span>` : `<span class="muted">-</span>`),
+  prs: (r) => td("wrap", r.prs.map(relPr).join(", ") || `<span class="muted">-</span>`),
+};
+// One app's cut of the version, to that app's release page; its cuts counted from its page.
+const REL_APP_CELLS = {
+  app: (a) => td("", a.href ? `<a href="${esc(a.href)}">${esc(a.app)}</a>` : esc(a.app)),
+  tag: (a) => td("", esc(a.tag || "-")),
+  state: (a) => td(levelClass(a.level), esc(a.state)),
+  reached: (a) => td("wrap muted", esc(a.reached_text || "-")),
+  fixing: (a) => td("", a.fixing ? esc(a.fixing) : `<span class="muted">-</span>`),
+  cuts: (a) => td("n", vrst.data?.page?.apps.find((x) => x.app === a.app)?.page?.cuts.length || 0),
+};
 // A day's bar colour: no results grey, no failure green, under 1% failed amber, more red.
 function dayColor(d) {
   if (!d.ok && !d.fail) return APP_DAY_COLOR.none;
@@ -559,11 +688,13 @@ function appCheck(c, now) {
     dayBars(c.days) + `<div class="cline muted">Response time, hourly average, 24 hours</div>` + latencyBars(c.latency, now) + `</div>`;
 }
 const LEVEL_COLOR = { ok: "var(--idle)", warn: "var(--busy)", bad: "var(--wait)" };
-function appIncidents(list) {
-  if (!list.length) return `<div class="panel muted">No incidents in 7 days.</div>`;
-  return tblPanel(`<tr><th data-role="lead">check</th><th data-role="glance">from</th><th data-role="glance">to</th><th>failed</th></tr>`,
-    list.map((i) => `<tr><td>${esc(i.check)}</td><td>${stamp(i.from)}</td><td${i.to ? "" : ' class="bad"'}>${i.to ? stamp(i.to) : "ongoing"}</td><td>${esc(i.fails)}</td></tr>`));
-}
+// An incident of the app's checks: when it began and ended, or ongoing in red.
+const REL_INC_CELLS = {
+  check: (i) => td("", esc(i.check)),
+  from: (i) => td("", stamp(i.from)),
+  to: (i) => td(i.to ? "" : "bad", i.to ? stamp(i.to) : "ongoing"),
+  fails: (i) => td("", esc(i.fails)),
+};
 // The open app's status section: what its Gatus checks say, each check's card, then its incidents.
 function appStatus() {
   const d = apst.data;
@@ -577,8 +708,20 @@ function appStatus() {
   h += secHead("", "Checks", d.checks.length || null);
   if (d.checks.length && d.unchecked.length) h += `<div class="cline muted">No Gatus check yet: ${esc(d.unchecked.join(", "))}</div>`;
   h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;
-  return h + secHead("", "Incidents", d.incidents.length || null) + appIncidents(d.incidents);
+  return h + secHead("", "Incidents", relN("incidents")) + relList("incidents", "No incidents in 7 days.");
 }
+
+// Every list on the tab's pages, with the read that carries it.
+const REL_T = {
+  channels: relTable("channels", () => relst.data, () => relTab.read(), REL_CH_COLS, REL_CH_CELLS, "search, or channel:prod status:drift", "", channelRow),
+  history: relTable("history", () => relst.data, () => relTab.read(), REL_HIST_COLS, REL_HIST_CELLS, "search, or reached:prod", "", historyRow),
+  builds: relTable("builds", () => relst.data, () => relTab.read(), REL_BUILD_COLS, REL_BUILD_CELLS, "search, or workflow:build state:failed"),
+  incidents: relTable("incidents", () => apst.data, () => relTab.read(), REL_INC_COLS, REL_INC_CELLS, "search, or check:home"),
+  flags: relTable("flags", flagsData, () => relTab.read(), () => (relPage() ? relOneApp(REL_FLAG_COLS) : REL_FLAG_COLS), REL_FLAG_CELLS, "search, or app:site", "", flagRow),
+  cuts: relTable("cuts", () => (relVersion() ? vrst.data : rlst.data), () => relTab.read(), () => (relVersion() ? REL_CUT_COLS : relOneApp(REL_CUT_COLS)), REL_CUT_CELLS, "search, or state:red", "", cutRow),
+  rows: relTable("rows", () => vrst.data, () => relTab.read(), REL_ROW_COLS, REL_ROW_CELLS, "search, or state:open assignee:agent-3"),
+  apps: relTable("apps", () => vrst.data, () => relTab.read(), REL_APP_COLS, REL_APP_CELLS, "search, or state:red"),
+};
 
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
@@ -593,10 +736,9 @@ $("releases").addEventListener("click", (e) => {
   if (ch) { relCh = relCh === ch.dataset.ch ? null : ch.dataset.ch; relst.render(); return; }
   const tr = t.closest("tr.jr");
   if (!tr) return;
-  // An in-app link: Back returns to the table as it was.
-  const view = st.views.releases;
+  // An in-app link: Back returns to the table as it was; the app's lists open plain.
   relCh = null;
-  location.hash = withQuery(hrefTo("app", tr.dataset.key), view);
+  location.hash = withQuery(hrefTo("app", tr.dataset.key), relMainView());
 });
 
 $("releases").addEventListener("change", (e) => {
@@ -621,11 +763,14 @@ $("releases").addEventListener("change", (e) => {
 const REL_READS = {
   "/api/releases/lanes": { path: () => (relFlowOn() ? "/api/releases/lanes?" + relFlowAsked() : null), into: () => relFlow, bad: relFlowBad,
     took: (d) => { [relFlow.from, relFlow.to] = relFlowDays(d.window); } },
-  "/api/settings/apps": { path: () => (relFlagsOn() ? "/api/settings/apps" : appFlagsOn() ? "/api/settings/apps?app=" + encodeURIComponent(relApp()) : null), into: () => (relPage() ? afst : flst) },
-  "/api/releases/app": { path: () => (relPage() && !relVer() ? "/api/releases/app?app=" + encodeURIComponent(relApp()) : null), into: () => apst },
-  "/api/releases/release": { path: () => (relVer() ? `/api/releases/release?app=${encodeURIComponent(relApp())}&version=${encodeURIComponent(relVer())}` : null), into: () => rlst },
+  "/api/settings/apps": {
+    path: () => (relFlagsOn() ? relUrl("/api/settings/apps", new URLSearchParams(), "flags") : appFlagsOn() ? relUrl("/api/settings/apps", new URLSearchParams({ app: relApp() }), "flags") : null),
+    into: () => (relPage() ? afst : flst),
+  },
+  "/api/releases/app": { path: () => (relPage() && !relVer() ? relUrl("/api/releases/app", new URLSearchParams({ app: relApp() }), "incidents") : null), into: () => apst },
+  "/api/releases/release": { path: () => (relVer() ? relUrl("/api/releases/release", new URLSearchParams({ app: relApp(), version: relVer() }), "cuts") : null), into: () => rlst },
   "/api/releases/version": {
-    path: () => { const [project, version] = relVersionOf(); return version ? `/api/releases/version?project=${encodeURIComponent(project)}&version=${encodeURIComponent(version)}` : null; },
+    path: () => { const [project, version] = relVersionOf(); return version ? relUrl("/api/releases/version", new URLSearchParams({ project, version }), "rows", "apps", "cuts") : null; },
     into: () => vrst,
   },
   "/api/releases/changelog": { path: relClPath, into: () => relcl },

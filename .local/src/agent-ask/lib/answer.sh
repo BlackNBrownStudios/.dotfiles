@@ -330,10 +330,33 @@ record_answer() {
   local f="$1" by="$2" answer="$3"; shift 3
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    case "$by" in judge|hold|agent) [ "$(field "$f" status)" = pending ] || exit 1 ;; esac
+    case "$by" in
+      judge|agent) [ "$(field "$f" status)" = pending ] || exit 1 ;;
+      # A hold answers only the routed ask it stands for, once (cmd_released).
+      hold) is_routed "$f" || exit 1 ;;
+    esac
     FM_LOCKED=1 fm_set "$f" status answered answer "$answer" answered_at "$(now_iso)" answered_by "$by" "$@"
   ) 9>"$(dirname "$f")/.lock" || return 1
   queue_changed
+}
+
+# cmd_released <id> <hold>: the human did the action a routed ask stood for (route_physical) and
+# released its hold, which carried the ask (agent-hold set --ask): the ask is answered `done` by
+# hold and delivered as any answer is, typed into each live session on it and its resume run (a
+# `reopen` restarts the sessions that closed over it). Once only: record_answer takes a cancelled
+# routed ask, and the answer makes it answered. Refused unless agent-hold reads the hold free.
+cmd_released() {
+  local id="${1:-}" hold="${2:-}" f
+  [ -n "$id" ] && [ -n "$hold" ] || { echo "usage: agent-ask released <id> <hold>" >&2; return 2; }
+  f="$(find_ask "$id")"
+  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
+  [ "$(field "$f" routed_hold)" = "$hold" ] || { echo "agent-ask: $id was not routed to hold $hold" >&2; return 1; }
+  hold_free "$hold" || { echo "agent-ask: hold $hold still stands (or could not be read); agent-hold release $hold answers $id" >&2; return 1; }
+  record_answer "$f" hold done answer_note "hold $hold released: the action is done" \
+      delivery queued delivery_at "$(now_iso)" ||
+    { echo "agent-ask: $id is $(field "$f" status), not a routed ask waiting on its hold" >&2; return 1; }
+  delivery_changed
+  echo "answered $id: done (hold $hold released)" >&2
 }
 
 # audit_answer <audit file> <id of the ask it audits> <answer> <by>: the audit's answer is the
