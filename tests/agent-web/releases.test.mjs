@@ -746,7 +746,7 @@ test("a legacy release's neutral level reads muted, apart from ok and from atten
 // running the game-build runner. The stub DOM has no dialog, so the tests call the dialog's own
 // input and submit handlers.
 const buildForm = (o = {}) => {
-  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', done: '', busy: false })");
+  run("Object.assign(relBuild, { action: 'cut', version: '', sha: '', tag: '', players: [], when: 'now', at: '', msg: '', done: '' })");
   Object.assign(run("relBuild"), o);
   show();
 };
@@ -814,7 +814,7 @@ const showFlags = async (d) => {
   appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
   body = data();
   run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''; relCh = null");
-  Object.assign(run("flst"), { data: d, err: null, msg: {}, busy: "" });
+  Object.assign(run("flst"), { data: d, err: null, msg: {} });
   Object.assign(relst, { data: body, err: null, sel: null });
   run("relst.render()");
   await settled();
@@ -827,7 +827,7 @@ test("Flags lists each app's flags with its rollout and commit, a switch per boo
   assert.match(h, /id="sec-flags">Flags <span class="n">2<\/span>/, "the head counts the flags");
   assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
   assert.match(h, /<div data-tbl="rf">/, "the flags are a table with their own view keys");
-  assert.match(h, /<tr><td>a<\/td><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button><\/td><td class="wrap">Tool calls in chat\.<\/td><\/tr>/, "each flag names its app, its switch sits by its value");
+  assert.match(h, /<tr><td>a<\/td><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button><\/td><td class="wrap">Tool calls in chat\.<\/td><\/tr>/, "each flag names its app, its switch sits by its value");
   assert.match(h, /<td>MODE<\/td><td><b>fast<\/b> <span class="muted">change it by a PR<\/span><\/td>/, "a flag that is not true or false has no switch");
   assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
 });
@@ -879,7 +879,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   assert.ok(!asked.includes("/api/settings/apps"), "the page reads its own flags, not every app's");
   let h = box.innerHTML;
   assert.match(h, /<h2 class="sec">Flags <span class="n">1<\/span><\/h2>/);
-  assert.match(h, /<tr><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/, "an app's page leaves its app column out");
+  assert.match(h, /<tr><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button>/, "an app's page leaves its app column out");
   assert.ok(h.indexOf('data-label="deployed"') < h.indexOf(">Flags <"), "the channels lead, the flags follow");
   asked.length = 0; posted.length = 0; yes = true;
   flip("a/X_ENABLED", "false");

@@ -314,7 +314,7 @@ function releasesHead(d) {
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false, key: null };
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", key: null };
 const REL_DLG = "rel-new";
 
 // The words the runner starts with, or why the form is not ready. Players ticked none means every player.
@@ -390,12 +390,12 @@ const relSay = (msg) => { relBuild.msg = msg; dialogSay(REL_DLG, msg); };
 // Queue from the dialog: a refusal stays in it, a success closes it and says so under the head.
 async function relBuildQueue() {
   const b = relBuild, r = relBuildRun(b);
-  if (b.busy) return;
+  if (mutating(REL_DLG)) return;
   if (!r.run) { relSay(r.err); return; }
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
-  b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
+  b.done = ""; relSay("");
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
@@ -404,7 +404,6 @@ async function relBuildQueue() {
   } catch (e) {
     relSay(e.message);
   }
-  b.busy = false;
   relst.render();
 }
 // The Flow inner tab: one project's CI lanes (its runs tied to no release, one lane a workflow)
@@ -457,7 +456,8 @@ function relFlowBlock() {
 // compliance asks to be confirmed first. PMP's own in-app flags are a link. Forgejo and the cluster
 // are slow, so the read runs only while the Flags inner tab shows.
 const REL_FLAGS_REFRESH_MS = 300e3;
-const flst = { data: null, err: null, msg: {}, busy: "" };
+// One flip commits at a time: every flip locks on `flip` while one is pending, and the clicked one spins.
+const flst = { data: null, err: null, msg: {} };
 const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
 const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
 
@@ -468,9 +468,9 @@ const REL_FLAG_CELLS = {
   app: (f) => td("", esc(f.app)),
   name: (f) => td("", esc(f.name)),
   value: (f) => {
-    const key = flagKey(f), busy = flst.busy === key;
+    const key = flagKey(f);
     const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
-      : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || flst.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
+      : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${pendingAttrs(`flip:${key}`, { lock: "flip" })}>${f.on ? "Turn off" : "Turn on"}</button>`;
     return td("", `<b>${esc(f.value)}</b> ${flip}`);
   },
   gates: (f) => td("wrap", esc(shownFull(f.gates))),
@@ -507,13 +507,12 @@ const flagsRefresh = () => queryStale("/api/settings/apps");
 async function flagsFlip(key, to) {
   const [app, name] = key.split("/");
   const it = (flagsData()?.tables?.flags?.rows || []).find((f) => f.app === app && f.name === name);
-  if (!it) return;
+  if (!it || mutating("flip")) return;
   if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
-  flst.busy = key; flst.msg[key] = "";
+  flst.msg[key] = "";
   relst.render();
-  try { await mutate({ route: "/api/settings/apps/set", params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
+  try { await mutate({ route: "/api/settings/apps/set", pending: `flip:${key}`, params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
-  flst.busy = "";
   if (relPage()) refreshAppFlags(); else flagsRefresh();
 }
 

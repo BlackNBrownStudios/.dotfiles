@@ -8,11 +8,12 @@ use crate::cache::Keep;
 /// back the same. One left out holds what does not (a live process list, bytes, a verdict) or
 /// reads cold in well under a second.
 pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
-    let [list, stats] = s.queue.keep();
+    let [list, stats, ever] = s.queue.keep();
     vec![
         &s.home,
         list,
         stats,
+        ever,
         s.alerts.keep(),
         s.schedules.keep(),
         s.session_table.keep(),
@@ -21,7 +22,6 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         &queue::CANDIDATES,
         s.inbox.keep(),
         &costs::LAST,
-        s.work.keep(),
         &settings::LAST,
         &settings::APPS,
         &epics::LAST,
@@ -105,7 +105,7 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "briefing", s.briefing.get(home_inputs(s.clone())));
     step!(s, "judge-eval", s.fleet.judge_eval());
     step!(s, "shepherd-stats", s.shepherd.stats());
-    step!(s, "worklog", s.work.gathered());
+    step!(s, "worklog", s.queue.ever());
     step!(
         s,
         "intake",
@@ -157,13 +157,13 @@ mod tests {
                 "projects",
                 "queue",
                 "queue-candidates",
+                "queue-ever",
                 "queue-stats",
                 "schedules",
                 "session-table",
                 "settings",
                 "settings-apps",
                 "stages",
-                "worklog",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

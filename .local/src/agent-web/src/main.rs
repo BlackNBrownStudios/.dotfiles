@@ -130,7 +130,6 @@ struct AppState {
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
-    work: worklog::Cache,
     intake: intake::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
@@ -211,7 +210,6 @@ fn new_state(
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
-        work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
@@ -317,7 +315,6 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
 }
