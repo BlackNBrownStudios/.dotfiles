@@ -8,9 +8,6 @@ use super::store;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The active states, in the order the bash listing read them.
-const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
-
 /// The fields of an active item an owner check reads.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Item {
@@ -198,7 +195,7 @@ fn plan_phase(line: &str, n: &str, b: &str) -> bool {
 /// The active items in `dir`, in listing order: by state (queued, running, waiting, review), then
 /// by file name. A file gone or unreadable by the time it is read is no item.
 pub fn active_items(dir: &Path) -> Vec<Item> {
-    ACTIVE
+    store::ACTIVE
         .iter()
         .flat_map(|st| {
             store::items_in(&dir.join(st))

@@ -5,8 +5,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-/// The active states, in the order a lookup reads them.
-const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+/// The active states, in the order a lookup and a listing read them.
+pub const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
 
 /// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
 /// for no such line or no readable file.
