@@ -91,9 +91,10 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
 # A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
-# a fresh worktree, and this image has no toolchain, so the base borrows this checkout's build too. It is
-# sound while the front only execs the base's own bash entry; a phase that ports a verb natively builds
-# the base's binary here instead, or the base would run this change's port.
+# a fresh worktree, and this image has no toolchain, so the base borrows this checkout's build too. The
+# front serves `store <op>` natively (P4), so that is sound only while this change leaves the crate as the
+# base has it: when it does not, the base's store calls run this change's port, and the verdict says so.
+# The fix is a base build from the queue-bin job (outbox, from plesa-wlak-me-through-expressive-p4).
 # shellcheck source=../.local/lib/crate-links.sh
 . "$ROOT/.local/lib/crate-links.sh"
 while IFS=$'\t' read -r _ t; do
@@ -101,6 +102,8 @@ while IFS=$'\t' read -r _ t; do
   [ ! -e "$tree/base/$t" ] && [ -f "$ROOT/$t" ] || continue
   mkdir -p "$tree/base/${t%/*}" && cp -p "$ROOT/$t" "$tree/base/$t"
 done < <(crate_links "$tree/base")
+git -C "$ROOT" diff --quiet "$mb" HEAD -- .local/src/fleet ||
+  echo "fail-before: this change edits .local/src/fleet and the base borrows its build, so the base's agent-queue store calls run this change's code"
 
 total=0 real=0
 while read -r f; do

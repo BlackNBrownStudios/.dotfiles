@@ -25,6 +25,8 @@ const settingsShows = (parts) => st.tab === "settings" && parts.includes(setting
 
 const sset = {
   data: null, err: null,
+  // Flow's two project tables, read apart from the registry (/api/settings/projects): null, or its answer; `projectsErr` is its last failed read.
+  projects: null, projectsErr: null,
   open: {},
   // Per key: the editor's draft and the last refusal. A key's writes (Set, End, Promote) are mutate's
   // pending under `set:<key>`, a project's switches under `p:<profile/name>` (setPend, projPend).
@@ -56,32 +58,6 @@ function settingsTally(d) {
     `<div class="muted fold">Precedence: a window in force, then the standing override, then the default in the registry. An override can last a span or a window; a standing one lasts until it is ended. <code>settings</code> on the command line is the same store.</div></div>`;
 }
 
-// A project's share: a percent pick; a change posts at once.
-function settingsSwitch(r, field, words) {
-  const key = `${r.profile}/${r.name}`, v = r[field];
-  const pick = `<select data-pp="${esc(key)}" data-pf="${field}"${projPend(key, field)}>${words.map(([w, l]) => `<option value="${w}"${String(v) === w ? " selected" : ""}>${l}</option>`).join("")}</select>`;
-  return `<td>${pick}</td>`;
-}
-// A two-state switch (ui.md rule 7): one button that reads the state in force, warn when it is not
-// the default `[on, off]`, and a click posts the other.
-function settingsToggle(r, field, [on, off]) {
-  const key = `${r.profile}/${r.name}`, v = String(r[field]), to = v === on ? off : on;
-  return `<td><button class="btn sm" data-pp="${esc(key)}" data-pf="${field}" data-pv="${to}" title="${field} ${esc(v)}: click for ${to}"${projPend(key, field)}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button></td>`;
-}
-// A pick of three that posts on its click (ui.md rule 7): a segmented group, the state in force
-// pressed and marked when it is not the default, the first of `words`.
-function settingsSeg(r, field, words) {
-  const key = `${r.profile}/${r.name}`, v = String(r[field]);
-  const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} data-pp="${esc(key)}" data-pf="${field}" data-pv="${esc(w)}" aria-pressed="${w === v}"${projPend(key, field, w)}>` +
-    (w === v && w !== words[0] ? `<span class="warn">${esc(w)}</span>` : esc(w)) + `</button>`).join("");
-  return `<td><div class="seg" role="group" aria-label="${field}">${b}</div></td>`;
-}
-// A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
-function settingsPrio(r, hours) {
-  const key = `${r.profile}/${r.name}`, on = r.prio === "focus";
-  const opts = [["normal", "normal"], [on ? "keep" : "focus", on ? `focus until ${r.focus_until || "?"}` : "focus"], ...hours.map((h) => [`focus:${h}`, `focus ${h}h`])];
-  return `<td><select data-pp="${esc(key)}" data-pf="prio"${projPend(key, "prio")}>${opts.map(([w, l]) => `<option value="${w}"${(w === "normal" && !on) || w === "keep" ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>`;
-}
 const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
@@ -148,21 +124,26 @@ function settingsRender() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// /api/settings with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
+// /api/settings/projects with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
 // Their view keys carry these prefixes (gbq, dpq, ...) in the URL and in /api/settings (settings.rs
 // INTAKE_PRE, DISPATCH_PRE). Declared here, not in those scripts: every landing read asks each tab
 // for its reads, and one that lands while the page still fetches a later script would find no name.
 const GATES_PRE = "gb";
 const CONTROLS_PRE = "dp";
-const settingsPath = () => {
+const settingsPath = () => "/api/settings";
+const settingsProjectsPath = () => {
   const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
-  return "/api/settings" + (p ? "?" + p : "");
+  return "/api/settings/projects" + (p ? "?" + p : "");
 };
 
 // Read again now (after a write or a view change), on whichever tab shows the registry (here, or
 // Flow's panels); a reader of the key already out shares the read.
 async function settingsRefresh() {
-  try { sset.data = await queryFresh(settingsPath()); sset.err = null; } catch (e) { sset.err = e.message; }
+  const flow = st.tab === "flow";
+  await Promise.all([
+    queryFresh(settingsPath()).then((d) => { sset.data = d; sset.err = null; }, (e) => { sset.err = e.message; }),
+    flow && queryFresh(settingsProjectsPath()).then((d) => { sset.projects = d; sset.projectsErr = null; }, (e) => { sset.projectsErr = e.message; }),
+  ]);
   settingsRender();
 }
 
@@ -173,6 +154,15 @@ async function settingsRecentLoad() {
   settingsRender();
 }
 
+// One key's fresh item (the answer of a Set or End) put in its place in the read the page holds.
+function settingsPatch(item) {
+  if (!item?.key || !sset.data) return;
+  for (const g of sset.data.groups) {
+    const i = g.items.findIndex((x) => x.key === item.key);
+    if (i >= 0) { g.items[i] = item; return; }
+  }
+}
+
 // A write: pending for its span, then the draft is dropped and the registry is read again (mutate's
 // invalidates: whichever tab shows it, here or Flow's panels), and Recent changes too once it was read.
 async function settingsAct(key, path, body, done, pending = `set:${key}:set`) {
@@ -181,7 +171,13 @@ async function settingsAct(key, path, body, done, pending = `set:${key}:set`) {
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   let wrote = false;
-  try { await mutate({ route: path, params: body, pending, invalidates: ["/api/settings"], throws: true }); if (done) done(); wrote = true; }
+  try {
+    // The answer is the key's item as the store now holds it: the row shows that at once, and the page is read again behind it.
+    const item = await mutate({ route: path, params: body, pending, invalidates: ["/api/settings"], throws: true });
+    settingsPatch(item);
+    if (done) done();
+    wrote = true;
+  }
   catch (e) { sset.msg[key] = e.message; }
   settingsRender();
   if (wrote && sset.recent) settingsRecentLoad();
@@ -200,8 +196,8 @@ async function settingsProjectSet(key, field, value, pending) {
   sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings", "/api/projects"], throws: true });
-    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, pending, invalidates: ["/api/settings"], throws: true });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings/projects", "/api/projects"], throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, pending, invalidates: ["/api/settings/projects"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   settingsRender();
 }

@@ -7,6 +7,9 @@
 _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
 
 # _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
+# Nothing for a skip because another machine holds the lane's lease: the status file is the last run here,
+# and a fresh `updated` over it made that old content read as current on every machine off the holder
+# (the workstation, 2026-12-07, ar-7982). The holder's own status is the lane's; `agentctl list` reads it.
 # A skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
 _skip_kvs() {
@@ -18,8 +21,7 @@ _skip_kvs() {
     lease=${lease%%$'\n'*}
     case $lrc in
         # lease_skip: this fire was the holder's run, so liveness here does not hold it to one (_lease_skipped).
-        1) printf '%s\n' state=idle "detail=${lease#fleet-lease: }"
-           { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
+        1) { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
         2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
     esac
     if [ "$lrc" != 0 ] || [ "$(settings_runner_enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
