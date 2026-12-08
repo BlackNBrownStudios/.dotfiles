@@ -1,7 +1,7 @@
 //! The accounts file as `.local/lib/accounts.sh` reads it, and the paths a launch verb works from:
 //! the environment the bash entry read, resolved once.
 
-use super::core::norm_dir;
+use agent_core::account::norm_dir;
 use std::path::{Path, PathBuf};
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
@@ -44,10 +44,6 @@ impl Ctx {
         }
     }
 
-    fn main_str(&self) -> String {
-        self.main_dir.to_string_lossy().into_owned()
-    }
-
     /// `(name, dir)` per account line: dir empty for the main one, a leading `~` made `$HOME`.
     pub fn accounts(&self) -> Vec<(String, String)> {
         let text = std::fs::read(&self.accounts_file).unwrap_or_default();
@@ -77,12 +73,21 @@ impl Ctx {
             Some(rest) => format!("{}{rest}", self.home.display()),
             None => want.to_string(),
         };
-        let main = self.main_str();
-        let want = norm_dir(&main, want.as_bytes());
+        let want = norm_dir(&want, &self.home);
         self.accounts()
             .into_iter()
-            .find(|(n, d)| n == arg || norm_dir(&main, d.as_bytes()) == want)
+            .find(|(n, d)| n == arg || norm_dir(d, &self.home) == want)
             .map(|(n, _)| n)
+    }
+
+    /// The account named for a dir as `accounts` spells it: the file's own name for that dir, else
+    /// the dir itself, else `default`.
+    pub fn name_of(&self, dir: &str) -> String {
+        match self.accounts().into_iter().find(|(_, d)| d == dir) {
+            Some((n, _)) => n,
+            None if dir.is_empty() => "default".into(),
+            None => dir.into(),
+        }
     }
 }
 

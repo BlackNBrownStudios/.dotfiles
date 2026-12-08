@@ -8,6 +8,10 @@ build = "build.rs"
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+# The one parked-session type and account reader (agent-core parked.rs, account.rs).
+agent-core = { path = "../agent-core" }
+
 [[bin]]
 name = "agent-queue"
 path = "src/bin/agent-queue.rs"
