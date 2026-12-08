@@ -443,6 +443,11 @@ load 'common'
   assert_failure 1
   [[ "$stderr" == *"hold human-$id still stands"* ]]
   grep -qx 'status: cancelled' "$f"
+  # a hold agent-hold cannot read is not a released one
+  echo 2 > "$BATS_TEST_TMPDIR/hold.rc"
+  run "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure 1
+  grep -qx 'status: cancelled' "$f"
   # another hold is not this ask's
   echo 0 > "$BATS_TEST_TMPDIR/hold.rc"
   run --separate-stderr "$AGENT_ASK" released "$id" human-other
@@ -455,7 +460,7 @@ load 'common'
   assert_line 'status: answered'
   assert_line 'answer: done'
   assert_line 'answered_by: hold'
-  assert_line "answer_note: the human did it: hold human-$id released"
+  assert_line "answer_note: hold human-$id released: the action is done"
   assert_line 'delivery: queued'
   run "$AGENT_ASK" resumable demo
   assert_output "$id	demo	run: echo go	done"
@@ -500,4 +505,34 @@ load 'common'
   assert_failure 2
   assert_equal "$(the_ask | wc -l)" 2
   assert_called 'ptask demo add'
+}
+
+@test "assume-due: a routed ask whose hold is gone is answered done, as its release would; one whose hold stands, or a plain routed ask, is left (ar-8190)" {
+  sandbox_runner_on ask-judge
+  hold_stub
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'run: echo go' 'plug in the drive?'
+  assert_failure 2
+  local f; f="$(the_ask)"
+  run "$AGENT_ASK" post --project other --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  local plain; plain="$(the_ask other)"
+  # the hold stands: nothing is answered
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: cancelled' "$f"
+  # the hold is gone (the release's own call failed, or the file went by hand): the pass answers it, once
+  echo 0 > "$BATS_TEST_TMPDIR/hold.rc"
+  run --separate-stderr "$AGENT_ASK" assume-due
+  [[ "$stderr" == *"$(basename "$f" .md) answered done"* ]]
+  run cat "$f"
+  assert_line 'status: answered'
+  assert_line 'answered_by: hold'
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run grep -c '^answered_at: ' "$f"
+  assert_output 1
+  # negative control: a plain routed ask carried no resume or blocker, so it stays cancelled
+  grep -qx 'status: cancelled' "$plain"
 }
