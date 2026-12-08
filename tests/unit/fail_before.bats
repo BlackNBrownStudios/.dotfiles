@@ -95,6 +95,21 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial '"an old case that fails on base": fails on base for the bug'
 }
 
+@test "a comment changed outside every case counts no case, a bats directive counts each (ar-7879)" {
+  printf '# shard-seconds: 5\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  commit "a declaration only"
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/old.bats: no new or changed case'
+  refute_output --partial 'an old case that fails on base'
+  # The negative control: a bats directive changes which cases run, so it counts like a setup.
+  printf '# bats file_tags=slow\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  commit "a directive"
+  run fail_before
+  assert_success
+  assert_output --partial '"an old case that fails on base": fails on base for the bug'
+}
+
 @test "a one-line case counts, and a failure that only quotes a structural phrase is the bug" {
   printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
   printf '@test "sum adds, on one line" { run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2; [ "$output" = 3 ]; }\n' >"$FIX/tests/unit/one.bats"
