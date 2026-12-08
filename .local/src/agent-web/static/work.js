@@ -48,15 +48,5 @@ function workTail(d) {
   return `<div class="muted small">${from ? from + ". " : ""}Not started yet lives on Projects' <a href="${hrefTo("section", "projects/all")}?s=agents">Board</a>, under agents.</div>`;
 }
 
-const workFeed = pushed("log", ["queue", "log"], wrk.refresh, () => logShows("work"));
-LOG_PARTS.push({
-  sec: "work",
-  show() {
-    // A link or Back changed the view since the last read: read it again.
-    const fresh = wrk.read !== st.views.log;
-    wrk.read = st.views.log;
-    wrk.render();
-    workFeed.show(fresh);
-  },
-  onEvent: workFeed.onEvent,
-});
+const workQ = tblReads(wrk, { tab: "log-work", kinds: ["queue", "log"] });
+LOG_PARTS.push({ sec: "work", show: () => workQ.show(), onEvent: workQ.onEvent });

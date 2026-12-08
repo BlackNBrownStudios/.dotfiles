@@ -39,19 +39,27 @@ function dropDraft(path) { try { localStorage.removeItem(DRAFT + path); } catch 
 
 const focusTarget = () => st.arg || "daily";
 const focusHref = (t) => hrefTo("note", t);
-const readNote = (t) => api("/api/focus?t=" + encodeURIComponent(t));
+const focusPath = (t) => "/api/focus?t=" + encodeURIComponent(t);
+// The note as it is now, whatever was read before (a write that found its row moved).
+const readNote = (t) => queryFresh(focusPath(t));
 const isDone = (name) => /^done$/i.test(name || "");
 
-const refreshFocus = coalesce(async () => {
-  const t = focusTarget();
-  try {
-    const d = await readNote(t);
-    // A read that finished after the reader moved on is not what the page asks for now.
-    if (t !== focusTarget()) return;
-    fcs.data = d; fcs.err = null;
-  } catch (e) { fcs.err = e.message; }
-  redraw();
+// Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the note reads on every show
+// (stale 0), which a note link or a day button is too, and on Refresh; what this browser kept of
+// the same note draws while it does. A page opened straight on the outbox reads one note, for the
+// nav's places. A read that lands after the reader moved on is not what the page asks for now.
+const focusQ = queryTab("daily", {
+  reads: () => [focusPath(focusTarget())],
+  shown: () => st.tab === "daily" && (!outboxOpen() || !fcs.links),
+  stale: 0,
+  got(p, path) {
+    if (p.data !== undefined && p.path === path) fcs.data = p.data;
+    fcs.err = p.errPath === path ? p.err : null;
+  },
+  draw: () => redraw(),
 });
+// The note read again now; resolves once it landed (an action waits for it before saying how it went).
+const refreshFocus = () => focusQ.refresh();
 // A re-read while editing must not touch what is being typed: only the line under it changes.
 function redraw() {
   if (st.tab !== "daily") return;
@@ -573,27 +581,26 @@ $("d-nav").addEventListener("click", (e) => {
 });
 OUTBOX.changed = () => { if (st.tab === "daily") dayNav(); };
 
-// Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the tab reads on every show,
-// which a note link or a day button is too, and on Refresh.
 // `#daily/outbox` swaps the note for the outbox editor (outbox.js OUTBOX), which keeps its own
-// pushed reads.
+// reads.
 TABS.daily = {
   show() {
     $("d-note").hidden = outboxOpen();
     $("outbox").hidden = !outboxOpen();
     dayNav();
     // A page opened straight on the outbox has read no note yet; one read brings the nav's places.
-    if (outboxOpen()) { OUTBOX.show(); if (!fcs.links) refreshFocus(); return; }
+    if (outboxOpen()) { OUTBOX.show(); return focusQ.show(); }
     // A different note than the one drawn starts from its own top.
     if (fcs.data && fcs.data.note.target !== focusTarget().split(/[|#]/)[0].trim()) { fcs.data = null; fcs.copied = false; $("daily").scrollTop = 0; }
     // Another note than the one being edited closes the editor; the draft stays on the device.
     if (fcs.edit && fcs.edit.target !== focusTarget()) fcs.edit = null;
     if (fcs.edit) fcs.edit.drawn = false;
     fcs.menu = null; fcs.did = null;
-    renderFocus(); refreshFocus(); loadActs();
+    loadActs();
+    return focusQ.show();
   },
   onEvent(ev) {
     OUTBOX.onEvent(ev);
-    if (st.tab === "daily" && !outboxOpen() && ev.kind === "resync") refreshFocus();
+    focusQ.onEvent(ev);
   },
 };

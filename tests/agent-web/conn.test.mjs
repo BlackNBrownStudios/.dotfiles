@@ -124,27 +124,6 @@ test("paths the server cannot watch still say so, below a drop", async () => {
   assert.equal(pill.innerHTML, "live updates off, reload to refresh");
 });
 
-test("coalesce: a call while a read runs returns that run, its trailing refetch included", async () => {
-  const lands = [];
-  let n = 0;
-  const read = vm.runInContext("coalesce", ctx)(() => new Promise((r) => lands.push(() => { n++; r(); })));
-  const first = read(), second = read(), third = read();
-  assert.equal(second, first, "one run");
-  assert.equal(third, first);
-  let done = false;
-  second.then(() => { done = true; });
-  lands.shift()();
-  await settle();
-  assert.equal(done, false, "the trailing refetch has not landed");
-  assert.equal(lands.length, 1, "three calls, two reads");
-  lands.shift()();
-  await settle();
-  assert.equal(done, true);
-  assert.equal(n, 2);
-  // NEGATIVE CONTROL: a call after the run ends starts a new one.
-  assert.notEqual(read(), first);
-});
-
 test("setTab takes the last tab's mark off and marks the new one once its reads land, a path heard before included", async () => {
   assert.equal(parts.main.dataset.drawn, "kblab", "the stream is open and every read landed");
   vm.runInContext('TABS.costs = { show() { api("/api/agents"); } }; setTab("costs")', ctx);
@@ -153,14 +132,14 @@ test("setTab takes the last tab's mark off and marks the new one once its reads 
   assert.equal(parts.main.dataset.drawn, "costs");
 });
 
-test("a cache that landed re-reads only the open tab, the sidebar's re-reads the sidebar; negative control: a closed tab reads nothing", async () => {
-  vm.runInContext('globalThis.heardBy = []; TABS.home = { show() {}, onEvent(ev) { heardBy.push(["home", ev.kind]); } }; TABS.flow = { show() {}, onEvent(ev) { heardBy.push(["queue", ev.kind]); } }; st.tab = "home"', ctx);
+test("a cache that landed tells no tab to resync (query.js marks what it fed stale), and the sidebar's re-reads the sidebar", async () => {
+  vm.runInContext('globalThis.heardBy = []; TABS.home = { show() {}, onEvent(ev) { heardBy.push(["home", ev.kind]); } }; st.tab = "home"', ctx);
   const es = streams.at(-1);
   es.onmessage({ data: JSON.stringify({ kind: "ready", of: "queue" }) });
-  assert.equal(vm.runInContext("JSON.stringify(heardBy)", ctx), '[["home","resync"]]', "the open tab reads again, the closed one does not");
+  assert.equal(vm.runInContext("JSON.stringify(heardBy)", ctx), "[]", "a shown tab's stale reads re-read through QUERY_READY (query.test), never a whole resync");
   agentsRead = null;
   es.onmessage({ data: JSON.stringify({ kind: "ready", of: "agents" }) });
   assert.ok(agentsRead, "the sidebar reads again");
-  assert.equal(vm.runInContext("heardBy.length", ctx), 1, "and no tab does");
+  assert.equal(vm.runInContext("heardBy.length", ctx), 0, "and no tab hears it");
   await land();
 });
