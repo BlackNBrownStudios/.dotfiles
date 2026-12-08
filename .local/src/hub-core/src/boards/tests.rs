@@ -392,6 +392,7 @@ impl Runner for Fixed {
             "agent-ask list --all --pending" => self.0.clone(),
             // The answered read: the same failure, else none answered.
             "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
+            "agent-ask list --all --parked" => self.0.clone().map(|_| String::new()),
             other => panic!("unexpected command: {other}"),
         }
     }

@@ -1129,7 +1129,13 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Sessions counts the sessions the rows stand for: these rows name none.
     assert_eq!(
         parts,
-        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+        [
+            ("Your turn", "4"),
+            ("Decisions", "0"),
+            ("Parked", "0"),
+            ("Only you", "4"),
+            ("Sessions", "0")
+        ]
     );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
