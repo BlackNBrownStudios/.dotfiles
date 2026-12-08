@@ -584,10 +584,11 @@ STUB
 @test "an item write with no queue lock dies and writes nothing, and AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
   "$AQ" add --project game --slug solo "one item"
   f="$(item queued solo)"
-  export AQ
-  # The functions without the entry point: a write that holds no lock is refused before it touches the file.
+  # The functions without the entry point, from the bash entry (.local/bin/agent-queue is the Rust
+  # front, which no shell can source): a write that holds no lock is refused before it touches the file.
+  export AQ_SH="$REPO_ROOT/.local/src/agent-queue/agent-queue"
   for w in 'fm_set "$1" note x' 'header_del "$1" priority' 'move_to "$1" running'; do
-    run bash -c '. "$AQ"; '"$w" _ "$f"
+    run bash -c '. "$AQ_SH"; '"$w" _ "$f"
     assert_failure
     assert_output --partial 'was to be written without the queue lock'
   done
