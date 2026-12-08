@@ -47,6 +47,9 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from agent_store import store_under  # noqa: E402
+
 CONSUMED = re.compile(
     r"(?P<unit>\S+): Consumed (?P<cpu>.+?) CPU time"
     r"(?: over (?P<wall>.+?) wall clock time)?"
@@ -359,7 +362,7 @@ def load_counts(env, home):
     rows = {p["name"]: (sum(int((p.get("progress") or {}).get(k) or 0) for k in ("open", "done")), p.get("dir"))
             for p in stats}
     big = max(rows, key=lambda n: rows[n][0]) if rows else None
-    plans = sum(1 for _ in (Path(home) / ".agent/plans").rglob("*.md"))
+    plans = sum(1 for _ in Path(store_under(home, "plans")).rglob("*.md"))
     return {"projects": len(stats), "biggest": big, "biggest_rows": rows[big][0] if big else 0, "plans": plans}, rows
 
 
@@ -369,10 +372,11 @@ def load_seed(home):
     if (home / ".qb-load").exists():
         return
     skip = shutil.ignore_patterns(".git")
-    for rel in (".notes/lab", ".agent/plans", ".agent/queue", ".config/notes", ".config/shared-hooks"):
-        src = live / rel
+    pairs = [(live / rel, home / rel) for rel in (".notes/lab", ".config/notes", ".config/shared-hooks")]
+    pairs += [(Path(store_under(live, n)), Path(store_under(home, n))) for n in ("plans", "queue")]
+    for src, dst in pairs:
         if src.exists():
-            shutil.copytree(src, home / rel, ignore=skip, ignore_dangling_symlinks=True, dirs_exist_ok=True)
+            shutil.copytree(src, dst, ignore=skip, ignore_dangling_symlinks=True, dirs_exist_ok=True)
     (home / ".qb-load").write_text(clock().isoformat(timespec="seconds") + "\n")
 
 
@@ -409,7 +413,7 @@ def load_raise(env, home, args, c, rows):
                for n in range(have, args.rows)]
         board.parent.mkdir(parents=True, exist_ok=True)
         board.write_text("".join(lines[:at] + new + lines[at:]))
-    plans = home / ".agent/plans/loadtest"
+    plans = Path(store_under(home, "plans")) / "loadtest"
     for n in range(c["plans"], args.plans):
         plans.mkdir(parents=True, exist_ok=True)
         (plans / f"plan-{n + 1:04d}.md").write_text(f"# load test plan {n + 1}\n\n## Phases\n\n- [ ] one\n")
