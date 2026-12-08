@@ -214,6 +214,29 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   [[ $stderr == *"a full pick is 5 shards and N is 9, so hosted fits 0; this pick has 4, 4 of them on the pool"* ]] || fail "stderr: $stderr"
 }
 
+@test "--matrix keeps at most SHARD_POOL_MAX shards on the pool for a heavy full pick, under every number tests.yml tunes the split by" {
+  # N (the repo variable CI_POOL_SHARDS) is the ceiling on a run's pool pods: 80 pool shards a run
+  # on the 88-pod arc-repo-room quota fired CiSmallJobQueuedTooLong pool=personal (ar-6373).
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" list="$BATS_TEST_TMPDIR/list" n
+  local -a tuning
+  mapfile -t tuning < <(sed -nE 's/^ +(SHARD_[A-Z_]+): ([0-9.]+)( .*)?$/\1=\2/p' "$wf")
+  ((${#tuning[@]} > 0)) || fail "no SHARD_* number in $wf"
+  : > "$SHARD_WEIGHTS" && : > "$list"
+  for f in a b c d e f; do
+    fixture "unit/$f.bats" "t$f"
+    printf '1000\tunit/%s.bats\n' "$f" >> "$SHARD_WEIGHTS"
+    echo "unit/$f.bats" >> "$list"
+  done
+  for n in 0 1 2 4; do
+    run --separate-stderr env "${tuning[@]}" SHARD_POOL_MAX=$n "$SUBJECT" --matrix "$list" unit=6 integ=1
+    assert_success
+    jq -e --argjson n "$n" '[.[] | select(.runner == "pool")] | length <= $n' <<<"$output" >/dev/null ||
+      fail "N=$n: $(jq '[.[] | select(.runner == "pool")] | length' <<<"$output") shards on the pool; stderr: $stderr"
+  done
+  # Negative control: a matrix with N+1 pool shards fails the same check.
+  ! jq -e '[.[] | select(.runner == "pool")] | length <= 1' <<<'[{"runner":"pool"},{"runner":"pool"}]' >/dev/null || fail "two pool shards passed N=1"
+}
+
 @test "the split loads a pool shard at 1/SHARD_HOSTED_SPEED of a hosted one, every file still in exactly one shard" {
   for f in a b c d e; do fixture "unit/$f.bats" "t$f"; done
   printf '300\tunit/a.bats\n100\tunit/b.bats\n100\tunit/c.bats\n100\tunit/d.bats\n100\tunit/e.bats\n' > "$SHARD_WEIGHTS"
