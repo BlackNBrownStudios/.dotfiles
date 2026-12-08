@@ -614,8 +614,12 @@ chain_phase() {
   # moves running to done instead of a stale queued copy (a rename/rename that stopped razer-laptop's
   # sync, ar-3439). The push is a full sync in the foreground: a --now one leaves its write to a sync
   # already waiting and returns before origin has it (cachyos-x8664-main, 2026-12-02).
-  local push pull check
+  local push pull check prepush
   ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
+  # The item reaches origin before the pane opens, so the worker's session reads it from its first command
+  # (ar-8035): a full sync between the start's account link and its wt new (a pass's fill syncs earlier).
+  prepush=$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
+  [ -n "$prepush" ] || fail "the start did not push before its pane opened on the worker (link=$link wt=$wtnew)"
   # The first bare sync after wt new is the start's own push.
   push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
@@ -624,7 +628,7 @@ chain_phase() {
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
   # The start says each step's seconds, so a slow start names its slow step; the round's one pull is not one (ar-8066).
-  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, sync [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
   refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*pull'
   assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }

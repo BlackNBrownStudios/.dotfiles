@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pool-test-failures sync - the runner pool's failing-test ledger, read from each red Tests run's
-# summary artifacts.
+# summary artifacts. pool-test-failures drop - remove it (fleet-lease renew, off the fleet holder).
 #
 # A local gate writes ~/.local/state/unity-test-runs/test-failures.tsv (playground
 # scripts/test/slots.sh). A gate on the runner pool (playground #1256) leaves its names only in its
@@ -141,8 +141,20 @@ sync() {
   return 0
 }
 
+# drop: remove the ledger and the runs read, printing each file's name. fleet-lease renew runs it on a
+# machine that lost the fleet lease: its copy is that tenure's, days old, and the next holder's sync
+# rebuilds the ledger from the red runs it lists (ar-7982).
+drop() {
+  local f
+  for f in "$LEDGER" "$SEEN" "$SEEN.fail"; do
+    if [ -e "$f" ]; then rm -f "$f" && printf '%s\n' "${f##*/}"; fi
+  done
+  return 0
+}
+
 case "${1:-}" in
   sync) sync ;;
   cases) [ -d "${2:-}" ] || die "usage: pool-test-failures cases <artifact dir>"; failed_cases "$2" ;;
-  *) echo "usage: pool-test-failures sync | cases <artifact dir>" >&2; exit 2 ;;
+  drop) drop ;;
+  *) echo "usage: pool-test-failures sync | cases <artifact dir> | drop" >&2; exit 2 ;;
 esac
