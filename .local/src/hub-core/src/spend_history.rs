@@ -6,6 +6,7 @@
 use crate::table::{Row, Summary, Val, View};
 use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -71,7 +72,7 @@ pub struct Sess {
 
 /// One priced day. `sessions` is empty for a day snapshotted before the rows were kept; it is
 /// shared, so a cached or cloned day never copies its few hundred rows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Day {
     pub date: String,
     pub usd: f64,
@@ -83,7 +84,7 @@ pub struct Day {
 
 /// One bar of a chart: a day (`key` 2026-11-09) or a month (2026-11). `usd` is None for a day
 /// with no figure, which draws as a gap, never a $0 bar.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bar {
     pub key: String,
     pub label: String,
@@ -94,9 +95,9 @@ pub struct Bar {
 }
 
 /// One row: a year (`2026`), a month (`2026-11`) or a day (`11-09`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Period {
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     pub period: String,
     pub total: String,
     pub days: usize,
@@ -108,7 +109,7 @@ pub struct Period {
 }
 
 /// The section both surfaces draw. `why` is set when there is nothing to show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct History {
     pub why: Option<String>,
     /// The headline's two clauses: this month's pace against the last, then the last day
@@ -121,7 +122,7 @@ pub struct History {
     /// Days from the first snapshot to the newest with no figure: no file, or a $0 or null total.
     pub missing: usize,
     pub stale: bool,
-    pub note: &'static str,
+    pub note: Cow<'static, str>,
     /// The last `CHART_DAYS` calendar days, oldest first, a gap where a day has no figure.
     pub chart: Vec<Bar>,
     /// Every month with a priced day, oldest first: its total, $/day in the tip.
@@ -186,7 +187,7 @@ pub fn build(all: &[Day], today: &str) -> History {
     let (Some(first), Some(last)) = (all.first(), days.last()) else {
         return History {
             why: Some("no snapshot with a fleet figure yet (agent-usage tokens snapshot)".into()),
-            note: NOTE,
+            note: NOTE.into(),
             ..History::default()
         };
     };
@@ -224,7 +225,7 @@ pub fn build(all: &[Day], today: &str) -> History {
         missing: (span as usize).saturating_sub(days.len()),
         // the newest snapshot is of yesterday; older means the nightly run stopped
         stale: day_number(today) - day_number(&last.date) > 1,
-        note: NOTE,
+        note: NOTE.into(),
         chart: chart(all, newest),
         months: month_bars(days),
         table: None,
@@ -832,7 +833,7 @@ impl Sums {
 fn period(kind: &'static str, key: &str, s: Sums, prev_per_day: Option<f64>) -> Period {
     let per_day = s.usd / s.days as f64;
     Period {
-        kind,
+        kind: kind.into(),
         period: key.to_string(),
         total: usd_est(s.usd),
         days: s.days,
@@ -953,6 +954,8 @@ mod tests {
             day("2026-11-01", 150.0, 30.0),
         ];
         let h = build(&d, "2026-11-02");
+        crate::assert_reads_back(&h);
+        crate::assert_reads_back(&d.to_vec());
         let nov = h.rows.iter().find(|r| r.period == "2026-11").unwrap();
         assert_eq!(
             (
@@ -970,7 +973,7 @@ mod tests {
         let year = &h.rows[0];
         assert_eq!(
             (
-                year.kind,
+                &*year.kind,
                 year.period.as_str(),
                 year.total.as_str(),
                 year.days

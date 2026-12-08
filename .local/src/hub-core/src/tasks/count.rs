@@ -13,7 +13,7 @@ pub const EVERY_TASK: &str = "every task";
 /// (empty is the default chip), `chips` its counts under the same search, `shown` the rows matched.
 pub fn words(state: &str, chips: &[Chip], shown: usize) -> String {
     let on = if state.is_empty() {
-        chips.first().map_or("", |c| c.name)
+        chips.first().map_or("", |c| &*c.name)
     } else {
         state
     };
@@ -33,7 +33,7 @@ mod tests {
 
     fn chip(name: &'static str, n: usize) -> Chip {
         Chip {
-            name,
+            name: name.into(),
             n,
             tone: None,
             means: None,

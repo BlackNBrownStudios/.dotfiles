@@ -16,7 +16,9 @@ const el = () => new Proxy({}, {
 const on = {};
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [], addEventListener: (ev, f) => { (on[ev] ||= []).push(f); } });
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
-const doc = { getElementById: (id) => (id === "alerts" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+// `drawn` is the controls drawn with a pending id now (ui.js mutateMark finds them by data-pending).
+const drawn = [];
+const doc = { getElementById: (id) => (id === "alerts" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: (sel) => (sel === "[data-pending]" ? drawn : []), createElement: el, body: el(), activeElement: null };
 // A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
 const timers = [];
 const typed = () => { for (const f of timers.splice(0)) f?.(); };
@@ -135,7 +137,7 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   assert.ok(!h.includes("data-hrel"), "closed rows carry no button");
   const tr = { dataset: { key: "hold|hold dispatch|~/.agent/holds/dispatch (by human)" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
-  assert.match(box.innerHTML, /<button class="btn sm" data-hrel="dispatch">Release<\/button>/);
+  assert.match(box.innerHTML, /<button class="btn sm" data-hrel="dispatch" data-pending="hold:dispatch">Release<\/button>/);
   const alertRow = alert("CVEs in nginx", { source: "alertmanager", state: "firing", place: "image=nginx", about: "x" });
   show(data({ rows: [alertRow], counts: { ...counts, firing: 1 } }));
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
@@ -158,7 +160,8 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   const reply = (status, body) => answer(json(status, body));
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
   const attrs = {};
-  const btn = { dataset: { hrel: "dispatch" }, tagName: "BUTTON", disabled: false, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, insertAdjacentHTML() {}, querySelector: () => null };
+  const btn = { dataset: { hrel: "dispatch", pending: "hold:dispatch" }, tagName: "BUTTON", disabled: false, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, insertAdjacentHTML() {}, querySelector: () => null };
+  drawn.push(btn);
   const click = () => fire("click", { target: { closest: (sel) => (sel === "[data-hrel]" ? btn : null), dataset: {} } });
   ctx.confirm = () => false;
   click();

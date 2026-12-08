@@ -40,7 +40,7 @@ use crate::{bad, ApiResult};
 /// read at once, so this only bounds the stale-days clock: a standing override turns stale by time.
 const SETTINGS_SECS: u64 = 120;
 
-static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
+pub(crate) static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
 
 /// The live switches (holds, the machine mode, the watches) are files and a CLI no event
 /// follows, so they are read again after this long, and at once after any write made here. The Settings
@@ -53,7 +53,7 @@ static LIVE: ReadCache<Live, LIVE_SECS> = ReadCache::new("settings-live");
 /// this bounds how long a rollout state shown as pending stays so after Flux applied it.
 const APPS_SECS: u64 = 30;
 
-static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
+pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
 /// The Settings tab's routes: the page, one key's history, the live switches, the Apps group, the project switches and the audited writes.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
@@ -408,10 +408,10 @@ mod tests {
         let row = |name: &str, intake: &'static str, dispatch: &'static str| ProjectRow {
             profile: "personal".into(),
             name: name.into(),
-            intake,
-            inbox: "on",
-            dispatch,
-            prio: "normal",
+            intake: intake.into(),
+            inbox: "on".into(),
+            dispatch: dispatch.into(),
+            prio: "normal".into(),
             ..ProjectRow::default()
         };
         let mut p = Page::default();

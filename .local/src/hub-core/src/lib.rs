@@ -122,14 +122,19 @@ pub mod widget_doc;
 pub mod workload;
 pub mod worklog;
 
-/// `v` writes, reads back and writes the same JSON: what agent-web needs of a cache it loads
-/// after a restart (`agent-web/src/cache/kept.rs` refuses one that reads back different).
+/// `v` writes, reads back equal to itself and writes the same JSON: what agent-web needs of a
+/// cache it loads after a restart (`agent-web/src/cache/kept.rs` refuses one that reads back
+/// different). The equality catches a field the JSON leaves out, which the JSON check cannot.
 #[cfg(test)]
-pub(crate) fn assert_reads_back<T: serde::Serialize + serde::de::DeserializeOwned>(v: &T) {
+pub(crate) fn assert_reads_back<T>(v: &T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
     let wrote = serde_json::to_value(v).expect("writes");
     let back: T =
         serde_json::from_value(wrote.clone()).unwrap_or_else(|e| panic!("reads back: {e}"));
     assert_eq!(serde_json::to_value(&back).expect("writes again"), wrote);
+    assert_eq!(&back, v, "reads back whole");
 }
 
 #[cfg(test)]

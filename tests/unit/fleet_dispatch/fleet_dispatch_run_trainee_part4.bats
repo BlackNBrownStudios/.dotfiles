@@ -1,0 +1,97 @@
+#!/usr/bin/env bats
+# fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
+# One of four files (fleet_dispatch_run_trainee.bats, _part2, _part3, _part4), split so CI shards can spread them: the first
+# alone weighed 422 s against ci.md's 220 s per-file ceiling (ar-8050, ar-5740). The setup and fixtures all four use are in
+# fleet_dispatch_run_trainee.bash beside them.
+# shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
+
+load 'fleet_dispatch_run_trainee'
+
+@test "trainee floor: with no fleet worker a trainee start reads this machine's pace itself, and the batch review waits on it; under the pace both start" {
+  trainee_ready
+  acct main:ok
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
+  fleet_state 8
+  d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
+  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #pts/1" >/dev/null
+  agent-queue set w-1 agent=gotrain trainee=gotrain:glm >/dev/null
+  agent-queue move w-1 running >/dev/null; agent-queue move w-1 review >/dev/null
+  printf 'diff --git a/x b/x\n' > "$d/w-1.patch"; echo base0 > "$d/w-1.base"
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  # Over the pace: the floor is open, yet neither the batch review nor the trainee row starts here.
+  over_pace_here
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'trainee floor: shut'
+  assert_output --regexp 'trainee floor: the batch review and a trainee PR.s owner \(claude\) wait: load [0-9.]+ .*over the [0-9.]+ pace.*; the trainee slots still fill'
+  assert_output --regexp 'machine pace: t-one \(load [0-9.]+ .*, and no fleet worker takes it\), the trainee floor.s item waits'
+  refute_output --partial 'started queue item'
+  assert_not_called 'opencode run'
+  # Under it with Claude usage unreadable, the trainee row starts and the batch review waits, never a BLOCKED pass.
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  acct main:unread
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'trainee floor: the batch review and a trainee PR'"'"'s owner (claude) wait: account usage unreadable'
+  refute_output --partial 'waits: account usage unreadable'
+  assert_output --regexp 'started queue item t-one on gotrain \(glm\), a trainee run .*, on the trainee floor'
+  refute_output --regexp 'started queue item trainee-batch'
+  # With room, the batch review starts too.
+  acct main:ok
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'started queue item trainee-batch-[0-9-]+ on the trainee floor: a batch review of the waiting trainee diffs'
+}
+
+@test "trainee floor: a batch review of the waiting diffs starts at review_batch, or when a trainee holds max_waiting diffs, and not before; one at a time" {
+  trainee_ready
+  acct "main:ok"
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
+  fleet_state 8
+  d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
+  local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"'
+  for s in w-1 w-2; do
+    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+    agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
+    agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
+    printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo base0 > "$d/$s.base"
+  done
+  # An approved row whose PR has not merged yet is no waiting diff: it would make 3 below.
+  agent-queue add --project game --slug w-pr --tags tier1 "Fix the w-pr label #pts/1" >/dev/null
+  agent-queue set w-pr agent=gotrain trainee=gotrain:glm >/dev/null
+  agent-queue move w-pr running >/dev/null; agent-queue move w-pr review >/dev/null
+  agent-queue set w-pr pr=o/r#7 >/dev/null
+  printf 'diff --git a/x b/x\n' > "$d/w-pr.patch"
+  batches() { agent-queue list --json | jq -r 'select(.slug | startswith("trainee-batch-")) | .slug'; }
+  # Under review_batch, and no trainee at max_waiting (5): nothing is filed.
+  TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":3}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --regexp 'trainee floor: 2 of review_batch 3 diffs wait, the oldest [0-9]+h of DISPATCH_TRAINEE_REVIEW_HOURS=[0-9]+, and no trainee holds its max_waiting diffs'
+  [ -z "$(batches)" ] || fail "a batch was filed under review_batch"
+  # At review_batch: one item, both rows in its brief, on the reviewer's model, started on the floor.
+  TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":2}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --regexp 'trainee floor: trainee-batch-[0-9-]+ reviews 2 diff\(s\)'
+  assert_output --regexp 'started queue item trainee-batch-[0-9-]+ on the trainee floor: a batch review of the waiting trainee diffs'
+  b=$(batches)
+  [ "$(grep -c . <<<"$b")" = 1 ] || fail "not one batch item: $b"
+  it=$(agent-queue show "$b" --json)
+  assert_equal "$(jq -r .model <<<"$it")" opus
+  [[ " $(jq -r .tags <<<"$it") " == *" trainee-batch "* ]] || fail "no trainee-batch tag: $it"
+  run jq -r .task <<<"$it"
+  assert_output --partial '## Queue item w-1'
+  assert_output --partial '## Queue item w-2'
+  # While it is open no second batch is filed.
+  TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":1}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'trainee floor: 2 diff(s) wait for the batch review already open'
+  # Short of review_batch, a trainee at max_waiting (its 3 rows in review, w-pr counted) makes the batch due.
+  agent-queue move "$b" done --status ok >/dev/null
+  TRAINEE_LANE="$lane,\"max_waiting\":2,\"review_batch\":9}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --regexp 'reviews 2 diff\(s\), as gotrain holds its max_waiting diffs'
+  # A batch that cannot be filed (the queue refuses the add) is logged, and the pass goes on.
+  for b in $(batches); do agent-queue move "$b" done --status ok >/dev/null; done
+  mkdir -p "$SANDBOX/aqfail"
+  printf '#!/usr/bin/env bash\n[ "$1" != add ] || exit 1\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/aqfail/agent-queue"
+  chmod +x "$SANDBOX/aqfail/agent-queue"
+  PATH="$SANDBOX/aqfail:$PATH" TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":1}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'trainee floor: the batch review did not file or start (rc 1); the trainee slots still fill'
+}
