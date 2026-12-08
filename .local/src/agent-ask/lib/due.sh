@@ -148,7 +148,8 @@ timed_out_reason() { printf '%s%ss%s' "$TIMED_OUT" "$AGENT_ASK_JUDGE_TIMEOUT" "$
 # rejudge <file> [guard reason]: judge the pending ask again (behind the guard when a reason is
 # given) and act on the verdict: joined to an older ask, else a live answer through
 # cmd_answer's delivery (typed into a live session, else a board row, then resume), or armed when
-# its type waits. Prints the settle, `answered <x>`, `armed <x>`, or `yours`.
+# its type waits; an action ask post left with the human is routed to a sheet row (reroute_action).
+# Prints the settle, `routed`, `answered <x>`, `armed <x>`, or `yours`.
 rejudge() {
   local f="$1" id ans settled said=yours rc=0
   id="$(field "$f" id)"
@@ -158,6 +159,8 @@ rejudge() {
   if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
+  elif reroute_action "$f" 2>/dev/null; then
+    said=routed
   elif ans="$(live_answer "$f")"; then
     if ! live_due "$f" "$ans"; then said="armed $ans"
     elif cmd_answer --by judge "$id" "$ans" 2>/dev/null; then said="answered $ans"; fi

@@ -281,8 +281,32 @@ route_knowledge() {
         return 2
       fi ;;
   esac
-  [ "$type" = human_physical_action ] && route_physical "$f" && return 2
+  case "$type" in
+    credential_or_account | human_physical_action) route_physical "$f" post && return 2 ;;
+  esac
   return 1
+}
+
+# reroute_action <file>: the same route for a pending action ask that post left with the human (the
+# hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
+# and rejudge call it. A plain question only, as at post, and one no queue item waits on (its answer
+# releases that work, so the ask stays). It refuses nothing: an unkeyed action, a held credential
+# or an unreadable queue leave the ask as it is, since no asker is at the other end of a refusal.
+# Succeeds when the ask was routed.
+reroute_action() {
+  local f="$1" keys
+  [ "$(field "$f" status)" = pending ] && ! is_parked "$f" || return 1
+  [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" blocker)$(field "$f" audit_of)$(field "$f" resume)" ] || return 1
+  case "$(field "$f" judge_type)" in
+    human_physical_action) ;;
+    credential_or_account) ! held_credential "$(field "$f" question)" >/dev/null 2>&1 || return 1 ;;
+    *) return 1 ;;
+  esac
+  load_queue_asks
+  [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$(field "$f" id)" || return 1
+  keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
+  ! capability_unkeyed "$f" "$keys" >/dev/null 2>&1 || return 1
+  route_physical "$f" sweep
 }
 
 # capability_unkeyed <file> <keys>: when the ask's context names none of <keys> (the human-only
@@ -307,13 +331,15 @@ capability_unkeyed() {
   printf 'capability %s is no key of the human-only table\n' "$(head -n1 <<<"$named")"
 }
 
-# route_physical <file>: a physical action is no decision, so the pending ask becomes a row on the
-# project's human sheet and a resource hold `human-<id>` the waiting work checks (agent-hold check),
-# and is cancelled. Prints what was filed on stderr, nothing on stdout. Fails, filing no hold,
-# when the sheet row cannot be added (no sheet for the project), and the ask stays the human's.
+# route_physical <file> <when>: an action is no decision, so the pending ask becomes a `run(` row at
+# `#high` on the project's human sheet, which Needs you counts under To do (a `chore(` row with no
+# priority was never counted), and a resource hold `human-<id>` the waiting work checks (agent-hold
+# check), and is cancelled "routed at <when>" (post or sweep). Prints what was filed on stderr,
+# nothing on stdout. Fails, filing no hold, when the sheet row cannot be added (no sheet for the
+# project), and the ask stays the human's.
 # The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
 route_physical() {
-  local f="$1" id project profile board q hold row rid rc=0
+  local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
   board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
   q="$(board_text "$(field "$f" question)")"
@@ -326,7 +352,7 @@ route_physical() {
     echo "agent-ask post: a physical action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
-  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "chore($project): $q (agent-ask $id; when done: agent-hold release $hold)" 2>/dev/null)" || rc=$?
+  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>/dev/null)" || rc=$?
   # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
   if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
@@ -336,13 +362,13 @@ route_physical() {
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
   [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
-  if ! close_ask cancelled "$id" "routed at post: a physical action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+  if ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
     echo "agent-ask post: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  echo "agent-ask post: no ask filed: a physical action is the human's to do, not to decide. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+  echo "agent-ask post: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
 }
 
 ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }

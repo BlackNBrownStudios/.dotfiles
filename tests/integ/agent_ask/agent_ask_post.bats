@@ -133,6 +133,10 @@ load 'common'
     '| mem0 API keys | `POST /api-keys` with the admin JWT | x |' '' '## Other accounts' '| Steam | the human | x |' \
     > "$BATS_TEST_TMPDIR/credentials.md"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md"
+  # An unheld credential is routed to a sheet row (the routed test below); a hold that cannot be set
+  # keeps it an ask, so these negative controls read the held-credential check alone.
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/hold-fail"; chmod +x "$BATS_TEST_TMPDIR/hold-fail"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold-fail"
   touch "$NOTES_FIXTURE/locked"
   fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
   run --separate-stderr "$AGENT_ASK" post --project demo 'mint me a MEM0 key for the panel?'
@@ -184,6 +188,10 @@ load 'common'
   export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   printf '%s\n' github github-runner-exporter-pat > "$NOTES_FIXTURE/rbw.list"
+  # An unheld credential is routed to a sheet row (the routed test below); a hold that cannot be set
+  # keeps it an ask, so these negative controls read the held-credential check alone.
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/hold-fail"; chmod +x "$BATS_TEST_TMPDIR/hold-fail"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold-fail"
   fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
   run --separate-stderr "$AGENT_ASK" post --project demo 'can I have the GitHub-Runner-Exporter-PAT?'
   assert_failure 2
@@ -220,6 +228,8 @@ load 'common'
   assert_output ""
   [[ "$stderr" == *"Filed sheet row sh-9 and hold human-$id"* ]]
   assert_called 'notes ptask demo add'
+  assert_called "run(demo): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
+  assert_not_called 'chore(demo)'
   assert_called "agent-hold release human-$id"
   run cat "$BATS_TEST_TMPDIR/hold.calls"
   assert_output "set human-$id --kind resource --by agent-ask the human must: plug in the drive? (agent-ask $id, a row on the demo sheet); release when done"
@@ -271,6 +281,65 @@ load 'common'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
 }
 
+@test "sweep: a pending action ask post left with the human becomes a run row at #high; a resume, a queue hold, no key or a held credential stays" {
+  sandbox_runner_on ask-judge
+  queue_stub
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
+  chmod +x "$BATS_TEST_TMPDIR/hold"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold" AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  touch "$NOTES_FIXTURE/locked"
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical' id
+  # post ran with the judge off, so the ask is pending and untyped; the sweep judges it
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run "$AGENT_ASK" sweep demo
+  assert_line --regexp "^demo	$id	routed	"
+  assert_called "run(demo): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
+  run cat "$(ask_file "$id")"
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: routed at sweep: an action, not a decision: sheet row sh-9, hold human-'
+  run cat "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output --partial "set human-$id --kind resource --by agent-ask"
+  # a second sweep finds nothing to route
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AGENT_ASK" sweep demo
+  refute_output --partial "$id"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  # negative controls: each is judged the same way and stays the human's
+  stays() {
+    : > "$NOTES_FIXTURE/calls.log"
+    run "$AGENT_ASK" sweep demo
+    assert_line --regexp "^demo	$1	yours	"
+    assert_not_called 'run(demo)'
+    grep -qx 'status: pending' "$(ask_file "$1")"
+    rm -rf "$HOME/.agent/asks/demo"
+  }
+  # a resume runs on the answer, so the ask is the thing that carries it
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" --resume 'run: echo go' 'plug in the drive?')"
+  stays "$id"
+  # an action with no human-only key is the agent's, not routed to the human
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo 'plug in the drive?')"
+  stays "$id"
+  # a credential held in rbw is refused at post, never routed
+  printf '%s\n' github-runner-exporter-pat > "$NOTES_FIXTURE/rbw.list"; rm -f "$NOTES_FIXTURE/locked"
+  fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
+  stays "$id"
+  touch "$NOTES_FIXTURE/locked"
+  # a queue item waiting on the ask: answering it releases work, so it is not cancelled
+  printf '#!/usr/bin/env bash\n[ "$1" = ask-holds ] && printf "item-1\\t%%s\\topt\\n" "$HELD_ASK"\nexit 0\n' > "$BATS_TEST_TMPDIR/aq-held"
+  chmod +x "$BATS_TEST_TMPDIR/aq-held"
+  export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq-held"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  HELD_ASK="$id" stays "$id"
+  # a queue that cannot be read routes nothing
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/aq-held"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  stays "$id"
+}
+
 @test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
@@ -300,15 +369,18 @@ load 'common'
   run "$AGENT_ASK" post --project demo 'a Steam partner login?'
   assert_failure 2
   rm -rf "$HOME/.agent/asks/demo"
-  # negative control: a human-only key posts
-  run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
-  assert_success
+  # negative control: a human-only key passes the check, and the unheld credential is routed to a row
+  run --separate-stderr "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
+  assert_failure 2
+  [[ "$stderr" == *"Filed sheet row"* ]]
   run cat "$(the_ask)"
-  assert_line 'status: pending'
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: routed at post: an action, not a decision'
+  assert_called 'run(demo): a Steam partner login?'
   rm -rf "$HOME/.agent/asks/demo"
   # a prose mention of capability: before the key line does not hide the key
   run "$AGENT_ASK" post --project demo --context $'no capability: sso here, a plain partner login\ncapability: outside-credential' 'a Steam partner login?'
-  assert_success
+  assert_failure 2
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: another type needs no key
   fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
