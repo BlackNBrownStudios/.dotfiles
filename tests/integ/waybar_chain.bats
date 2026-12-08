@@ -137,7 +137,7 @@ send() {
   assert_equal "$(class)" warn
   assert_output --partial "no host sent a summary/bar on agents/+/summary/bar"
   rm -f "$CHAIN_CACHE"
-  MQTT_SUB_RC=1 run "$MODULE" inbox
+  MQTT_SUB_FIXTURE="$FX/none" MQTT_SUB_RC=1 run "$MODULE" inbox
   assert_equal "$(text)" "<span color='$Y'>In ?</span>"
   assert_output --partial "cannot reach the broker broker.test:1883"
   rm -f "$CHAIN_CACHE"
