@@ -34,6 +34,7 @@ mod hosts;
 mod infra;
 mod intake;
 mod jobs;
+mod logbench;
 mod outbox;
 mod outcomes;
 mod parked_asks;
@@ -135,6 +136,10 @@ struct AppState {
     intake: intake::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
+    /// Daily's outbox "Handled today" (`outbox::handled`).
+    steps: outbox::StepsCache,
+    /// Log Day's sessions with a time record (`logbench::get`).
+    bench: logbench::Cache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -214,6 +219,8 @@ fn new_state(
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
+        steps: outbox::StepsCache::new(events.subscribe()),
+        bench: logbench::Cache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -319,6 +326,8 @@ fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
+        .route("/api/log/bench", get(logbench::get))
+        .route("/api/outbox/handled", get(outbox::handled))
 }
 
 /// Every route, behind the layers each one needs.
@@ -386,8 +395,7 @@ fn router(state: Shared) -> Router {
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
         .route("/api/focus", get(focus::get).put(focus::save))
-        .route("/api/reports", get(reports::get))
-        .route("/api/reports/read", post(reports::read))
+        .merge(reports::routes())
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes().merge(queue::routes()))
         .merge(alerts::routes())
@@ -541,6 +549,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.home.clear();
         s.watch.clear();
         s.inbox.clear();
+        s.steps.clear();
         projects::GATHERED.clear();
         projects::written();
         board::KEPT.clear();
