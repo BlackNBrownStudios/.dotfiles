@@ -23,7 +23,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 
 mod kept;
-pub use kept::save_on_stop;
+pub use kept::{dir as kept_dir, save_on_stop, Keep};
 
 /// A refresh that takes longer than this writes a journal line: the request no longer waits on
 /// it, so reqlog cannot see it, and a source that slows down must still show.

@@ -11,6 +11,7 @@
 use crate::display::Shown;
 use crate::table::{Keys, Row, Summary, Val};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::path::Path;
 
 use agent_core::fmt::usd_est;
@@ -83,7 +84,7 @@ pub fn load(path: &Path) -> Result<File, String> {
 }
 
 /// One bill. Money columns are "-" when the bill has no such figure (no cap, or unread).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bill {
     pub name: String,
     /// Its group's heading (`Agents`, `CI`, `Infra`), a column of the web's one bills table.
@@ -93,6 +94,7 @@ pub struct Bill {
     pub spent: String,
     /// The month's estimate: the fee, the bill's pace, or AWS's own forecast.
     pub month: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub note: crate::display::Shown,
     /// `ok`, `over`, `unread` or `unpriced`; a surface draws anything but `ok` amber.
     pub status: String,
@@ -100,7 +102,7 @@ pub struct Bill {
 
 /// What the bills pay for: the agents (the plans and the gateway), CI, infra. A metered bill's
 /// group is its conf's `lane=`; a subscription or the gateway pays for agent work.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
     /// The heading both surfaces print: `Agents`, `CI`, `Infra`.
@@ -120,14 +122,14 @@ fn group_of(l: &Line) -> String {
 }
 
 /// One project or lane of the split.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Share {
     pub name: String,
     pub usd: String,
 }
 
 /// The block both surfaces draw. `why` is set when there is nothing to show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
     pub why: Option<String>,
     /// "Nov, day 11 of 30".
@@ -152,7 +154,7 @@ pub struct Budget {
     /// The split's lanes under their group, worded once: `Agents: queue $175`, `interactive $171`,
     /// `CI: ci $141`. A lane no group is named for is agent work.
     pub by_lane: Vec<String>,
-    pub foot: &'static str,
+    pub foot: Cow<'static, str>,
 }
 
 impl Budget {
@@ -358,7 +360,7 @@ pub fn build(f: &File, now: i64) -> Budget {
         groups,
         by_project: shares(&f.by_project),
         by_lane,
-        foot: FOOT,
+        foot: Cow::Borrowed(FOOT),
         ..Budget::default()
     }
 }
@@ -534,6 +536,7 @@ mod tests {
         assert_eq!(names("aws", ""), ["aws"]);
         let mut b = build(&file(&[]), NOW);
         b.view(Keys::default(), 50);
+        crate::assert_reads_back(&b);
         let t = b.table.unwrap();
         assert_eq!((t.total, t.shown), (4, 4));
         assert!(t.facets.iter().any(|f| f.key == "group"));

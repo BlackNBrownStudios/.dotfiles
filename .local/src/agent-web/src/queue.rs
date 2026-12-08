@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 
-use crate::cache::{EventCache, ReadCache};
+use crate::cache::{EventCache, Keep, ReadCache};
 use crate::{bad, failed, ApiResult, Shared};
 
 /// How many days back, today included, the list reads finished items (a link to one opens it).
@@ -54,10 +54,9 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// Its kept list and stats survive a restart (`cache/kept.rs`).
-    pub fn keep_across_restarts(&self) {
-        self.list.keep_across_restarts();
-        self.stats.keep_across_restarts();
+    /// Its list, stats and all-history list, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> [&dyn Keep; 3] {
+        [&self.list, &self.stats, &self.ever]
     }
 
     pub fn new(events: &broadcast::Sender<String>) -> Self {
@@ -266,7 +265,7 @@ fn item_view(i: &Item, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value 
 /// this only bounds how long one is kept at all. The kept parse holds the raw write time and
 /// `as_of` is worded per answer, so it names the day once the snapshot is old.
 const CANDIDATES_SECS: u64 = 3600;
-static CANDIDATES: ReadCache<Candidates, CANDIDATES_SECS, Option<(SystemTime, u64)>> =
+pub(crate) static CANDIDATES: ReadCache<Candidates, CANDIDATES_SECS, Option<(SystemTime, u64)>> =
     ReadCache::new("queue-candidates");
 
 /// fleet-dispatch's snapshot through hub-core, parsed once per write (it runs to megabytes) and

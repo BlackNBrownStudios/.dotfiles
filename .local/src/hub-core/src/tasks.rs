@@ -140,10 +140,10 @@ pub struct Row {
     /// The id its `#of/<id>` names.
     pub parent: Option<String>,
     /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
-    #[serde(skip_deserializing)]
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].
-    #[serde(skip_deserializing)]
+    #[serde(deserialize_with = "crate::display::read::sub")]
     pub summary: Shown,
     /// The title of the epic `parent` names, when that row is on the board; set by [`feed`].
     pub epic: Option<String>,
@@ -152,9 +152,7 @@ pub struct Row {
     pub children: Option<Children>,
     /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
     /// project's tree (`tree_order`); set by [`Feed::titles`].
-    #[serde(skip_deserializing)]
     pub depth: usize,
-    #[serde(skip)]
     pub tree: String,
     /// The `#size/` weight, 1 unsized.
     pub weight: u32,
@@ -171,24 +169,17 @@ pub struct Row {
     /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
-    #[serde(skip_deserializing)]
     pub stage: String,
     /// Who put it there: a queue item's `from:` word (`human`, `board`, `shepherd`), or an inbox
     /// line's source (`red`, `follow-up`, `capture`, `human`); set by [`all`].
-    #[serde(skip_deserializing)]
     pub source: Option<String>,
     /// The account the item ran on; set by [`all`].
-    #[serde(skip_deserializing)]
     pub account: Option<String>,
     /// The slug of the queue item that works the task; set by [`all`].
-    #[serde(skip_deserializing)]
     pub item: Option<String>,
     /// That item's session, PR and start stamp; set by [`all`].
-    #[serde(skip_deserializing)]
     pub session: Option<String>,
-    #[serde(skip_deserializing)]
     pub pr: Option<String>,
-    #[serde(skip_deserializing)]
     pub started: Option<String>,
     /// A finished item's facts, the Log > Work table's: when it finished (local
     /// `YYYY-MM-DDTHH:MM`), its plan and phase (`Item::plan_label`), its cost in dollars, its first
@@ -208,11 +199,8 @@ pub struct Row {
     pub unproven: bool,
     /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
     /// judge's verdict, and each reason no worker would start it; set by [`all`].
-    #[serde(skip_deserializing)]
     pub why: Option<String>,
-    #[serde(skip_deserializing)]
     pub verdict: Option<String>,
-    #[serde(skip_deserializing)]
     pub blocked: Vec<String>,
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
