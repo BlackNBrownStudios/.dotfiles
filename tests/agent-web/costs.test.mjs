@@ -23,8 +23,13 @@ const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 const doc = { getElementById: (id) => (id === "costs" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [];
 let body = {};
+// A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
@@ -34,7 +39,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "costs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "actions.js", "jobs.js", "ci.js", "costs.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const cost = run("cost");
 const tick = () => new Promise((r) => setImmediate(r));
@@ -89,7 +94,33 @@ const board = (o = {}) => ({
   table: { q: "", state: "", sort: "cost", dir: "asc", total: 2, shown: 2, states: [], columns: LINE_COLS.map((k) => (k === "cost" ? col(k, "asc", ["", "desc"]) : col(k))), facets: [{ key: "harness", on: null, clear: "", values: [{ value: "codex", n: 1, q: "harness:codex" }] }] },
   grafana: "https://grafana.example/d/kb-agents-overview", burn: burn(), pace: pace(), ...o,
 });
-const show = (d) => { run("st.tab = 'costs'"); Object.assign(cost, { data: d, err: null }); run("cost.render()"); return box.innerHTML; };
+// A section table's summary as hub_core::table sends it: every row shown, no state but all.
+const view = (rows, keys) => ({ q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }], columns: keys.map((k) => col(k)), facets: [] });
+// What agent-web's costs.rs serves for each section table (Budget::view, DayView::view_groups,
+// History::view, Burn::view, Tokens::view), applied to a fixture that does not set it itself.
+function served(d) {
+  if (d.burn && !d.burn.table) {
+    const accounts = d.burn.accounts.filter((a) => !a.nested);
+    d.burn = { ...d.burn, accounts, table: view(accounts, ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"]) };
+  }
+  if (d.budget && !d.budget.why && !d.budget.table) {
+    const rows = d.budget.groups.flatMap((g) => g.bills.map((b) => ({ group: g.name, ...b })));
+    d.budget = { ...d.budget, rows, groups: d.budget.groups.map((g) => ({ ...g, bills: [] })), table: view(rows, ["bill", "group", "kind", "cap", "spent", "month", "note"]) };
+  }
+  if (d.history && !d.history.why && !d.history.table) d.history = { ...d.history, table: view(d.history.rows, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"]) };
+  if (d.day?.total && !d.day.group_table) d.day = { ...d.day, group_table: view(d.day.groups, ["name", "sessions", "cost", "share", "per_session", "est"]) };
+  if (d.tokens) d.tokens = servedTokens(d.tokens);
+  return d;
+}
+function servedTokens(t) {
+  if (!t) return t;
+  const split = (w) => (w.table ? w : { ...w, tools: w.tools.map((r, i) => ({ ...r, slot: r.other ? null : i })), table: view(w.tools, ["tool", "calls", "output", "share", "carried", "time", "avg"]) });
+  const lf = t.langfuse?.figures && !t.langfuse.table ? { ...t.langfuse, table: view(t.langfuse.figures.tools, ["tool", "calls", "p50", "p95", "total"]) } : t.langfuse;
+  return { ...t, week: split(t.week), day: split(t.day), ...(lf ? { langfuse: lf } : {}) };
+}
+// The header labels of the section table under prefix `pre`, in the order they are drawn.
+const heads = (h, pre) => { const b = h.slice(h.indexOf(`data-tbl="${pre}"`)); return [...b.slice(0, b.indexOf("</tr>")).matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]); };
+const show = (d) => { run("st.tab = 'costs'"); Object.assign(cost, { data: served(d), err: null }); run("cost.render()"); return box.innerHTML; };
 // `tbl` is the section table the target sits in (its block's data-tbl), blank for the main one.
 const target = ({ tbl = "", ...attrs }) => ({ dataset: attrs, closest: (sel) => (sel === "[data-tbl]" ? (tbl ? { dataset: { tbl } } : null) : (sel === "[data-tsort]" && "tsort" in attrs) || (sel === "[data-ts]" && "ts" in attrs) || (sel === "[data-cv]" && "cv" in attrs) ? { dataset: attrs } : null) });
 
@@ -197,6 +228,7 @@ test("a Consumers header, search or tile is its own view, apart from the main ta
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=harness%3Acodex&sort=cost&csort=priority&cdir=asc");
   fire("input", { type: "input", target: { ...target({ tsearch: "", tbl: "c" }), value: "priority:low" } });
+  typed();
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=harness%3Acodex&sort=cost&cq=priority%3Alow&csort=priority&cdir=asc");
   fire("click", { type: "click", target: target({ ts: "mismatch", tbl: "c" }) });
@@ -211,8 +243,10 @@ test("a Consumers header, search or tile is its own view, apart from the main ta
 test("a dollar source is a burn row with its kind, dollars and reserve, and no pace cells", () => {
   const key = acct("reserve", { kind: "litellm-key", unpaced: true, used: 41, used_text: "41% $41/$100", gone: null, reserve: 15, parent: "lazer", burn: 9, sustain: 1, idle_at: null, resets: null });
   const h = show(board({ burn: burn({ accounts: [acct("main", { reserve: 15 }), key] }) }));
-  assert.match(h, /<tr><th data-role="lead">source<\/th><th>kind<\/th><th class="n">live<\/th><th>bar<\/th><th class="n" data-role="glance" data-named>used<\/th><th class="n" data-role="glance" data-named>gone<\/th><th class="n">reserve<\/th><th data-role="glance">room<\/th>/);
-  assert.match(h, /<th class="n">\$24h<\/th><\/tr>/, "the pool column is gone: a key nests under its pool");
+  const cols = heads(h, "a");
+  assert.deepEqual(cols.slice(0, 8), ["source", "kind", "live", "bar", "used", "gone", "reserve", "room"]);
+  assert.equal(cols.at(-1), "$24h", "the pool column is gone: a key nests under its pool");
+  assert.match(h, /data-label="used" data-named>/, "used names itself on a phone row");
   assert.match(h, /<td>reserve<\/td><td>litellm-key<\/td><td class="n">0<\/td><td>.*?<\/td><td class="n">41% \$41\/\$100<\/td><td class="n">-<\/td><td class="n">15%<\/td>/);
   // negative control: its 9 pts/h over a 1 pts/h line would be amber on a paced row
   assert.match(h, /<td class="n">-<\/td><td class="n">-<\/td><td>-<\/td><td>-<\/td><td>-<\/td><td>-<\/td>/, "burn, keeps and both pace cells say nothing");
@@ -251,6 +285,7 @@ test("a click becomes the view keys in the URL and the request", async () => {
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=harness%3Acodex&sort=cost&dir=asc&by=runner&w=24h");
   fire("input", { type: "input", target: { ...target({ tsearch: "" }), value: "-model:opus" } });
+  typed();
   await tick();
   assert.equal(asked.at(-1), "/api/costs?q=-model%3Aopus&sort=cost&dir=asc&by=runner&w=24h");
 });
@@ -281,7 +316,7 @@ test("every term hub-core's burn::LEGEND defines, bar the headline's unit, is a 
   assert.ok(terms.length > 5, `read ${terms.length} terms`);
   const h = show(board());
   for (const t of terms.filter((t) => t !== "pts/h")) {
-    assert.ok(h.includes(`>${t.toLowerCase()}</th>`), `${t} is not a column`);
+    assert.ok(heads(h, "a").includes(t.toLowerCase()), `${t} is not a column`);
   }
 });
 
@@ -412,7 +447,7 @@ test("a Sections fold the reader closed stays closed through the repaint a sort 
 
 test("a burn row carries the 5h window, when it resets and the day's dollars", () => {
   const h = show(board({ burn: burn({ accounts: [acct("main", { five_hour: 61.4, five_hour_resets: 1794007200, cost_24h: 12.5 }), acct("alt", { state: "idle" })] }) }));
-  assert.match(h, /<th>resets<\/th><th class="n">5h<\/th><th>5h resets<\/th><th class="n">\$24h<\/th><\/tr>/);
+  assert.deepEqual(heads(h, "a").slice(-4), ["resets", "5h", "5h resets", "$24h"]);
   assert.match(h, /<td class="n">61%<\/td><td>[^<-][^<]*<\/td><td class="n">\$12\.50<\/td><\/tr>/);
   assert.match(h, /<td>alt<\/td><td colspan="16" class="muted">no usage read yet/, "a note row spans every column");
   const none = show(board({ burn: burn({ accounts: [acct("main", {})] }) }));
@@ -468,12 +503,15 @@ const bashParts = () => ["sed -n", "grep", "cat", "rg", "git show", "ls"].map((n
 const tokenSplit = (context) => ({ days: 7, partial: 0, context, per_response: 120000, carried_share: 0.15,
   tools: [tokenRow("Bash", 331000000, 0.823, false, bashParts()), tokenRow("Other (22)", 10000000, 0.026, true, [tokenRow("Edit", 9, 0.001, false, [tokenRow("code .rs", 8, 0.001)]), tokenRow("Write", 1, 0)])] });
 const tokens = (o = {}) => ({ date: "2026-11-05", generated_at: 1793942659, stale: false, week: tokenSplit(18000000000), day: tokenSplit(3900000000), ...o });
+const tsec = (t) => ctx.tokensSection({ tokens: servedTokens(t) });
+const lsec = (t) => ctx.langfuseSection({ tokens: servedTokens(t) });
 // `opened` is the view's tok key, the open rows' paths.
-const tail = (t, opened = "") => { const f = run("cost"); f.open = {}; f.tokWin = "week"; run(`st.views.costs = ${JSON.stringify(opened && "tok=" + encodeURIComponent(opened))}`); return ctx.tokensSection({ tokens: t }); };
+const tail = (t, opened = "") => { const f = run("cost"); f.open = {}; f.tokWin = "week"; run(`st.views.costs = ${JSON.stringify(opened && "tok=" + encodeURIComponent(opened))}`); return ctx.tokensSection({ tokens: servedTokens(t) }); };
 
 test("the tokens section starts open while fresh, with the week in its body", () => {
   const h = tail(tokens());
-  assert.match(h, /<details class="csec" data-k="tokens" id="sec-tokens" open><summary><h2 class="sec">Where the tokens go<\/h2><\/summary><div class="panel kb-scroll">/);
+  assert.match(h, /<details class="csec" data-k="tokens" id="sec-tokens" open><summary><h2 class="sec">Where the tokens go<\/h2><\/summary><div class="panel"><div class="seg fseg">/);
+  assert.match(h, /data-tbl="t"><div id="costs-tok-tiles">/, "the tool rows search and sort under their own keys");
   assert.match(h, /7d: 18\.0B context, [^,]+, tool output carried 15%/);
   assert.match(h, /by tool/);
   assert.doesNotMatch(h, /by Bash command/, "the commands table moved into the Bash row");
@@ -499,7 +537,7 @@ test("a tool row with parts opens to every one of them, and Other opens to each 
 test("a click opens a row into the view's tok key and a second click closes it, the rest of the view kept", () => {
   const f = run("cost");
   tail(tokens());
-  f.data = board({ tokens: tokens() });
+  f.data = served(board({ tokens: tokens() }));
   run("st.tab = 'costs'; st.views.costs = 'by=tool&tok=Other'");
   const click = (p) => fire("click", { target: { closest: (sel) => (sel === "tr[data-tokpart]" ? { dataset: { tokpart: p } } : null) } });
   click("Bash");
@@ -515,7 +553,7 @@ test("a row shows its wall time and the mean per timed call, and a row with none
   Object.assign(t.week.tools[0], { ms: 9000000, timed: 3000 });
   Object.assign(t.week.tools[1], { ms: 480, timed: 40 });
   const h = tail(t, "Bash");
-  assert.match(h, /<th class="n">time<\/th><th class="n">avg<\/th>/);
+  assert.match(h, /data-label="time"><button[^>]*>time<\/button><\/th><th class="n" data-role="" data-label="avg">/);
   assert.match(h, /Bash<\/td>.*?<td class="n">2\.5B<\/td><td class="n">2h30m<\/td><td class="n">3\.0s<\/td><\/tr>/);
   assert.match(h, /Other \(22\)<\/td>.*?<td class="n">480ms<\/td><td class="n">12ms<\/td><\/tr>/, "under a second reads in ms, never 0s");
   assert.match(h, />sed -n<\/td>.*?<td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "a snapshot from before the timing");
@@ -541,7 +579,7 @@ test("a stale snapshot opens the section with an amber head, until the human shu
   assert.match(h, /id="sec-tokens" open>/);
   assert.match(h, /<h2 class="sec warn">Where the tokens go<\/h2><\/summary><div class="cline warn">stale: newest snapshot 2026-11-05<\/div>/);
   run("cost").open.tokens = false;
-  assert.doesNotMatch(ctx.tokensSection({ tokens: tokens({ stale: true }) }), /id="sec-tokens" open>/);
+  assert.doesNotMatch(tsec(tokens({ stale: true })), /id="sec-tokens" open>/);
 });
 
 test("no snapshot is an amber head with nothing to open", () => {
@@ -553,7 +591,7 @@ test("no snapshot is an amber head with nothing to open", () => {
 test("the window switch picks yesterday, and a partial window says so", () => {
   const f = run("cost");
   tail(tokens());
-  f.data = board({ tokens: tokens({ day: { ...tokenSplit(3900000000), days: 1, partial: 1 } }) });
+  f.data = served(board({ tokens: tokens({ day: { ...tokenSplit(3900000000), days: 1, partial: 1 } }) }));
   run("st.tab = 'costs'");
   fire("click", { target: { closest: (sel) => (sel === "[data-tokwin]" ? { dataset: { tokwin: "day" } } : null) } });
   assert.equal(f.tokWin, "day");
@@ -568,7 +606,7 @@ test("a stale day names its date, not yesterday", () => {
   const f = run("cost");
   f.open = {};
   f.tokWin = "day";
-  const h = ctx.tokensSection({ tokens: tokens({ stale: true }) });
+  const h = tsec(tokens({ stale: true }));
   assert.match(h, /2026-11-05: 3\.9B context/);
   assert.doesNotMatch(h, /yesterday: /);
   f.tokWin = "week";
@@ -577,11 +615,11 @@ test("a stale day names its date, not yesterday", () => {
 test("the fold keeps what paint remembered, fresh or stale, under one key", () => {
   const f = run("cost");
   f.open = { tokens: true };
-  assert.match(ctx.tokensSection({ tokens: tokens() }), /id="sec-tokens" open>/);
+  assert.match(tsec(tokens()), /id="sec-tokens" open>/);
   f.open = { tokens: false };
-  assert.doesNotMatch(ctx.tokensSection({ tokens: tokens() }), /id="sec-tokens" open>/);
-  assert.doesNotMatch(ctx.tokensSection({ tokens: tokens({ stale: true }) }), /id="sec-tokens" open>/, "going stale does not undo the reader's fold");
-  assert.match(ctx.tokensSection({ tokens: tokens({ stale: true }) }), /data-k="tokens" id="sec-tokens"><summary><h2 class="sec warn">/, "the folded head still wears amber");
+  assert.doesNotMatch(tsec(tokens()), /id="sec-tokens" open>/);
+  assert.doesNotMatch(tsec(tokens({ stale: true })), /id="sec-tokens" open>/, "going stale does not undo the reader's fold");
+  assert.match(tsec(tokens({ stale: true })), /data-k="tokens" id="sec-tokens"><summary><h2 class="sec warn">/, "the folded head still wears amber");
   f.open = {};
 });
 
@@ -592,18 +630,18 @@ const lfFigures = () => ({
   gateway_calls: 194, gateway_errors: 26, gateway_error_share: 0.134, gateway_error_classes: [{ name: "invalid_key", n: 16 }], gateway_error_line: "invalid_key 16",
   gateway_cost_usd: 3.59, gateway_tokens: 2271863, gateway_models: [{ model: "claude-sonnet-5.5", calls: 33, errors: 0, cost_usd: 3.45 }], gateway_other_models: 14, truncated: false,
 });
-const lfTail = (t) => { const f = run("cost"); f.open = {}; return ctx.langfuseSection({ tokens: t }); };
+const lfTail = (t) => { const f = run("cost"); f.open = {}; return ctx.langfuseSection({ tokens: servedTokens(t) }); };
 
 test("the langfuse section starts open while it reads, with both error shares and the gateway's cost first in its body", () => {
   const h = lfTail(tokens({ langfuse: { figures: lfFigures(), why: null } }));
-  assert.match(h, /id="sec-langfuse" open><summary><h2 class="sec">What Langfuse sees<\/h2><\/summary><div class="panel kb-scroll"><div><b>tool errors<\/b> 2%, <b>gateway errors<\/b> 13%, <b>gateway cost<\/b> \$3\.59<\/div>/);
+  assert.match(h, /id="sec-langfuse" open><summary><h2 class="sec">What Langfuse sees<\/h2><\/summary><div class="panel"><div><b>tool errors<\/b> 2%, <b>gateway errors<\/b> 13%, <b>gateway cost<\/b> \$3\.59<\/div>/);
   assert.doesNotMatch(h, /cline warn/, "fresh, no warn line");
 });
 
 test("open, it draws the slowest tools, the error classes and the dearest models", () => {
   const f = run("cost");
   f.open = { langfuse: true };
-  const h = ctx.langfuseSection({ tokens: tokens({ langfuse: { figures: lfFigures(), why: null } }) });
+  const h = lsec(tokens({ langfuse: { figures: lfFigures(), why: null } }));
   assert.match(h, /<td><a href="#costs\/tokens\?tok=Bash">Bash<\/a><\/td><td class="n">35,243<\/td><td class="n">99ms<\/td><td class="n">17\.5s<\/td>/, "Bash links to its commands, each with its time");
   assert.match(h, /854 of 38,947 executions \(ShellError 781\)/);
   assert.match(h, /194 calls, 26 errors \(invalid_key 16\)/);
@@ -621,7 +659,7 @@ test("no figures is an amber head that says why; a stale snapshot is amber too; 
   assert.match(stale, /<h2 class="sec warn">What Langfuse sees<\/h2><\/summary><div class="cline warn">stale: newest snapshot 2026-11-05<\/div>/);
   const f = run("cost");
   f.open = { langfuse: false };
-  assert.match(ctx.langfuseSection({ tokens: tokens({ stale: true, langfuse: { figures: lfFigures(), why: null } }) }), /data-k="langfuse" id="sec-langfuse"><summary>/);
+  assert.match(lsec(tokens({ stale: true, langfuse: { figures: lfFigures(), why: null } })), /data-k="langfuse" id="sec-langfuse"><summary>/);
   f.open = {};
 });
 
@@ -673,7 +711,8 @@ test("the spend table opens grouped with the total row on top; a group row opens
   assert.match(t, /<tr class="allrow"><td>total<\/td><td class="n">4<\/td><td class="n">\$120<\/td><td class="n">92%<\/td><td class="n">\$30\.00<\/td><td class="n">25%<\/td><\/tr>/);
   assert.match(t, /<tr data-grp="queue items" class=""><td>queue items<\/td>/, "a group row opens it");
   assert.match(t, /\+\$10 not in a session row \(helper calls and the gateway\)/);
-  assert.doesNotMatch(t, /data-sid|tfacet|<select|data-tsearch/, "groups, not sessions: no search or dropdowns");
+  assert.doesNotMatch(t, /data-sid/, "groups, not sessions");
+  assert.match(t, /<div data-tbl="gr"><div id="costs-grp-tiles"><\/div><div class="tqbar"><input id="costs-grp-q" data-tsearch/, "the groups search and sort under their own keys");
   assert.doesNotMatch(t, /data-grp=""/, "nowhere to go back to from the groups");
   // an opened group: the total row (back), the group's row, then its sessions
   const srow = (sid, session, cost) => ({ sid, session, who: "queue items", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
@@ -723,7 +762,8 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const history = { why: null, month: "Nov $1,579/day vs Oct $1,102/day (+43%)", last_day: "11-09 $1,312 vs 7d median $1,120 (+17%)",
     rows: [p("year", "2026", "$61,300", 54, "$1,135", "$2.40", "-", "38%"), p("month", "2026-11", "$14,210", 9, "$1,579", "$2.51", "+43%", "21%"),
       p("day", "11-09", "$1,312", 1, "$1,312", "-", "+69%", "21%")],
-    older: 3, missing: 2, stale: false, note: "est. is the share priced from tokens", chart, months: [bar("2026-11", 130, 80, 50)] };
+    older: 3, missing: 2, stale: false, note: "est. is the share priced from tokens", chart, months: [bar("2026-11", 130, 80, 50)],
+    table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
   const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: "2026-11-09: 2 sessions, $95 of the day's $100", outside: "", groups: [], in_group: "" }),
     rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: "$95",
@@ -749,7 +789,9 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   assert.match(h, /data-tbl="d">[\s\S]*data-tsort="cost"/, "the day table sorts in its own block, on its own keys");
   assert.match(h, /shepherd <span class="muted">\$15 in the chart's 30 days/);
   assert.ok(h.indexOf("Year, month and day rows") > h.indexOf("big run"), "the spend table comes before the period rows");
-  assert.match(h, /data-named title="what one session cost on an average day">\$\/session<\/th>/, "one $/session column");
+  const per = h.slice(h.indexOf('data-tbl="h"'));
+  assert.equal(per.match(/data-label="\$\/session"/g)?.length, 1, "one $/session column");
+  assert.match(per, /\$\/session: what one session cost on an average day/);
   assert.match(h, /<tr class="allrow"><td>2026-11<\/td><td class="n">\$14,210<\/td><td class="n">9<\/td><td class="n">\$1,579<\/td><td class="n">\$2\.51<\/td><td class="n">\+43%<\/td><td class="n">21%<\/td><\/tr>/);
   assert.match(h, /<td>11-09<\/td><td class="n">\$1,312<\/td><td class="n">1<\/td><td class="n">\$1,312<\/td><td class="n">-<\/td>/, "a day with no session rows is -, never $0");
   assert.match(h, /\+3 older/);
@@ -890,17 +932,18 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   const h = show(board({ budget }));
   assert.ok(shown(h, "budget") && !shown(h, "limits"));
   const b = h.slice(h.indexOf('id="sec-budget"'));
-  assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel kb-scroll"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
+  assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
   assert.ok(b.indexOf("Needs a look 1") < b.indexOf("<table"), "what needs a look leads the bills");
   assert.match(b, /<tr><td class="warn">github<\/td>/, "a bill off ok is amber");
-  assert.match(b, /<tr><td class="warn">do<\/td><td class="muted">digitalocean<\/td><td class="n">\$100<\/td><td class="n warn">\$150<\/td>/, "a bill over its cap is amber");
+  assert.match(b, /<tr><td class="warn">do<\/td><td class="muted">CI<\/td><td class="muted">digitalocean<\/td><td class="n">\$100<\/td><td class="n warn">\$150<\/td>/, "a bill over its cap is amber");
   assert.doesNotMatch(b, /lazer/, "a bill someone else pays is a Limits row, not a Budget bill");
   assert.match(b, /<tr><td class="">max4<\/td>.*<td class="n ">\$200<\/td>/, "an ok bill is not amber");
   assert.match(b, /<b>By project<\/b> unity-core-playground \$334, unattributed \$91/);
-  assert.match(b, /<tr class="allrow"><td>Agents<\/td><td><\/td><td><\/td><td class="n">\$200<\/td>/, "a group heads its bills with our cash");
-  assert.ok(b.indexOf(">Agents<") < b.indexOf(">max4<") && b.indexOf(">max4<") < b.indexOf(">CI<") && b.indexOf(">CI<") < b.indexOf(">aws<"), "each bill sits under its group");
+  assert.match(b, /<b>By group<\/b> Agents \$200 so far, ~\$200 by month end; CI \$113 so far, ~\$380 by month end/, "each group's cash leads the bills");
+  assert.match(b, /<td class="">max4<\/td><td class="muted">Agents<\/td>/, "each bill names its group");
+  assert.match(b, /<div data-tbl="b"><div id="costs-bill-tiles">/, "the bills search and filter under their own keys");
   assert.match(b, /<b>By lane<\/b> Agents: queue \$175, CI: ci \$141/);
-  assert.match(b, /<th data-role="lead">bill<\/th>/, "the table folds to a phone row");
+  assert.match(b, /<tr><th data-role="" data-label="bill">/, "the bill leads the header");
   assert.doesNotMatch(b, /of \$\d[\d,]*\/mo/, "no list price shown as a share of a fee");
   assert.match(show(board({ budget: { ...budget, stale: true } })), /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="cline warn">stale, as of /);
   // negative control: no file says so, never a $0 table

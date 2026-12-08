@@ -25,6 +25,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod history;
 mod improve;
 mod inbox;
 mod index;
@@ -42,6 +43,7 @@ mod live_plans;
 mod logging;
 mod md;
 mod meeting;
+mod one_sheet;
 mod outbox;
 mod outbox_cmd;
 mod phone;
@@ -247,10 +249,11 @@ enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
         ids: Vec<String>,
-        /// Read `git grep` lines of agent sheets on stdin (`[<rev>:]<path>/agent/README.md:<line>`)
-        /// and print one JSON object per task row with an id: project, id, state (open, done,
-        /// dropped) and weight by the rule every rollup uses. READ-ONLY: day-log weighs the board
-        /// at a past notes commit through this, so the points rule has one home
+        /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
+        /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
+        /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
+        /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
+        /// points rule has one home
         #[arg(long, conflicts_with_all = ["json", "agent", "version", "done_days"])]
         weigh: bool,
     },
@@ -415,6 +418,12 @@ enum Cmd {
         /// the queue items they became, to the merge. For "where did my line go?"
         #[arg(long, value_name = "WORDS", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps"])]
         trace: Option<String>,
+        /// One row's stage changes from git alone, oldest first: its line on its sheet (the vault's
+        /// autocommits) and the queue items that worked it (`~/.agent`'s), every machine's and
+        /// older than the record's week. Also takes an item slug. TSV: time, source (board or
+        /// queue), row or item, stage, host, commit
+        #[arg(long, value_name = "ID", conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item", "steps", "trace"])]
+        history: Option<String>,
         /// One JSON event per line (one object per step with --steps)
         #[arg(long)]
         json: bool,
@@ -588,8 +597,9 @@ struct ProjectsArgs {
     /// (its lines wait, none is dropped), --set on takes it back
     #[arg(long, value_name = "NAME")]
     inbox: Option<String>,
-    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows (they stay
-    /// with the human), --set on puts it back
+    /// Print `on`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set backfill takes them only once no other board has a row
+    /// that qualifies, --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
     /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
@@ -597,7 +607,7 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     share: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off`, `share 30`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
@@ -802,6 +812,10 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
+        /// owner). The sheet it lands on is still the lane's
+        #[arg(long, value_name = "WHO")]
+        owner: Option<agent_sheet::Lane>,
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
     },
@@ -857,17 +871,35 @@ enum PtaskCmd {
     },
     /// Move the open row with this id to the other lane of the same project, keeping its id:
     /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
+    /// can do it). Not intake, so the pause and cap do not gate it; `--agent` is not needed
     Lane {
         /// The lane it goes to
-        #[arg(value_parser = ["agent", "human"])]
-        to: String,
+        to: agent_sheet::Lane,
         /// A detail line to add under the row as it moves (repeatable), such as the
         /// `capability:` line saying why it is the human's
         #[arg(long = "detail", value_name = "LINE")]
         details: Vec<String>,
         /// The row's id, as `ar-142`
         id: String,
+    },
+    /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had, on
+    /// whichever sheet holds it: nothing moves between files. The id finds the row on either
+    /// lane, so `--agent` is not needed
+    Owner {
+        /// The row's id, as `ar-142`
+        id: String,
+        /// Who does it
+        who: agent_sheet::Lane,
+    },
+    /// Move the project's agent board into its own sheet: each open row gets its `#owner/`,
+    /// each agent row lands under its parent, the agent inbox joins this one, and the head gets
+    /// `Sheet: one`. Prints what it would do; --apply writes the sheet and removes
+    /// `agent/README.md` (`agent/versions/` stays). Exit 1 when the agent sheet has lines with
+    /// no place on one sheet. Ignores `--agent`
+    OneSheet {
+        /// Write the merged sheet and remove the agent board
+        #[arg(long)]
+        apply: bool,
     },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
@@ -990,7 +1022,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and the intake hold and cap pass them (`notes-cap-split`)
+    /// each must pass the ready check, and the pause and cap pass them (`notes-cap-split`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,

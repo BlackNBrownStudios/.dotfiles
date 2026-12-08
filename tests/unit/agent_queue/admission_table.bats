@@ -1,12 +1,16 @@
 #!/usr/bin/env bats
 # admission.json (ar-6692, plan fleet-code P3): the one table of every intake exemption. agent-queue reads it
-# through .local/src/agent-queue/lib/admission-table.sh and notes-cli through src/admission.rs; both ask by row id and treat a
+# through the fleet crate (src/queue/admission.rs, `agent-queue store admission-exempt`) and notes-cli through src/admission.rs; both ask by row id and treat a
 # row that is absent or inactive as no exemption. This file pins the table against the code that reads it:
 #   (a) every row has the fields a reader of the table needs, and an id once;
 #   (b) every id the code names is a row, and every row is named by the code: no dead row, no silent skip;
-#   (c) a row turned off removes its skip (a negative control through the shell reader);
-#   (d) the real file, the private overlay's copy, has the same ids as the fixture the tests read (skipped
-#       where the overlay is absent, as in public CI; the private repo's workflow runs it where it is).
+#   (c) a row turned off removes its skip: admission_reader.bats, apart because it runs the built agent-queue and
+#       this file also runs in the private repo's queue doc job and agent-land's overlay gate, which build none;
+#   (d) the real file, the private overlay's copy, has every id of the fixture the tests read, and so every id
+#       the code names (skipped where the overlay is absent, as in public CI; the private repo's workflow runs it
+#       where it is). It may hold a row the code does not name yet: a new id's row lands in the private repo
+#       first, and agent-land's overlay_gate holds the public PR that names it until then (hc-1859), so
+#       private main is never red between the two; a retired id leaves the code and the fixture first.
 # Each check takes the file as an argument, so a negative control runs it on a planted copy.
 
 setup() {
@@ -17,7 +21,6 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/admission/admission.json"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   REAL="$PRIVATE/.config/agentctl/admission.json"
-  TABLE_LIB="$REPO_ROOT/.local/src/agent-queue/lib/admission-table.sh"
 }
 
 # check_schema <file> -> each problem, one a line; none when the table is well formed
@@ -32,10 +35,12 @@ check_schema() {
     (.exemptions | group_by(.id)[] | select(length > 1) | "id \(.[0].id) is listed twice")' "$1"
 }
 
-# ids_in_code -> every row id the readers name: `admission_exempt <id>` in a shell tool, and the quoted ids in admission.rs
+# ids_in_code -> every row id the readers name: `admission_exempt <id>` in a shell tool, the PULL_ ids of the fleet crate's
+# admission.rs (each is read by pull_ok through its signal table), and the quoted ids in notes-cli's admission.rs
 ids_in_code() {
   {
     grep -rhoE 'admission_exempt (aq|notes)-[a-z0-9-]+' "$REPO_ROOT/.local/bin" "$REPO_ROOT/.local/lib" "$REPO_ROOT/.local/src" --include='*.sh' --include='agent-queue' --include='agentctl-*' 2>/dev/null | cut -d' ' -f2
+    sed -nE 's/^pub const PULL_[A-Z_]+: &str = "(aq-[a-z0-9-]+)";.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/queue/admission.rs"
     # a Rust id counts once its constant is read outside admission.rs, not for being defined there
     local name id src="$REPO_ROOT/.local/src/notes-cli/src"
     while read -r name id; do
@@ -80,35 +85,23 @@ check_ids() {
   assert_output --partial 'the code names no row: aq-pull-plan'
 }
 
-@test "the shell reader: a row is an exemption only while it is listed and active, and a missing table exempts nothing" {
-  . "$TABLE_LIB"
-  AGENT_ADMISSION_FILE="$FIXTURE" run admission_exempt aq-pull-running
-  assert_success
-  AGENT_ADMISSION_FILE="$FIXTURE" run admission_exempt aq-pull-nothing
-  assert_failure
-  jq '(.exemptions[] | select(.id == "aq-pull-running") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
-  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run admission_exempt aq-pull-running
-  assert_failure
-  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/none.json" run admission_exempt aq-pull-running
-  assert_failure
-}
+# check_real <file> -> each fixture id the real table lacks; a row the fixture lacks is one landed ahead of its code
+check_real() { comm -23 <(row_ids "$FIXTURE") <(row_ids "$1") | sed 's/^/the real table has no row: /'; }
 
-@test "agent-queue admission --exemptions prints a line for each row, on or off" {
-  jq '(.exemptions[] | select(.id == "aq-pull-plan") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
-  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run "$REPO_ROOT/.local/src/agent-queue/agent-queue" admission --exemptions
-  assert_success
-  [ "${#lines[@]}" = "$(jq '.exemptions | length' "$FIXTURE")" ] || fail "a line per row: $output"
-  assert_line --regexp '^aq-pull-plan	off	'
-  assert_line --regexp '^aq-pull-running	on	'
-}
-
-@test "the real table (the private overlay's copy) lists the same ids as the fixture and is well formed" {
+@test "the real table (the private overlay's copy) holds every fixture id and is well formed; a row ahead of the code is no failure" {
   has_private || skip "private: $PRIVATE is not a checkout, admission.json unchecked"
   [ -f "$REAL" ] || fail "no $REAL: the overlay must carry the table the tools read"
   run check_schema "$REAL"
   assert_output ''
-  run check_ids "$REAL"
+  run check_real "$REAL"
   assert_output ''
-  run diff <(row_ids "$FIXTURE") <(row_ids "$REAL")
-  assert_success
+}
+
+@test "negative control: a real table missing a fixture id is reported, and one with a row ahead of the code is not" {
+  jq '.exemptions |= map(select(.id != "aq-pull-plan"))' "$FIXTURE" >"$BATS_TEST_TMPDIR/behind.json"
+  run check_real "$BATS_TEST_TMPDIR/behind.json"
+  assert_output 'the real table has no row: aq-pull-plan'
+  jq '.exemptions += [(.exemptions[0] | .id = "aq-pull-ahead")]' "$FIXTURE" >"$BATS_TEST_TMPDIR/ahead.json"
+  run check_real "$BATS_TEST_TMPDIR/ahead.json"
+  assert_output ''
 }

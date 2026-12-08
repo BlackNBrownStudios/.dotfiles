@@ -185,8 +185,8 @@ pub fn move_to_project(
 /// Board Start), or onto it when only the human can do it (dispatch's sheet exit). The row keeps
 /// its id, tags, details and children, since ids are per project across both lanes; only its
 /// `#v` tag stays too, since the release it aims at is the project's, not the lane's. It is not
-/// intake or a sprint change: the row is already filed and stays in its release, so the intake
-/// hold, a frozen sprint, the twin check and the daily cap do not apply. An active queue item on the
+/// intake or a sprint change: the row is already filed and stays in its release, so the
+/// per-project pause, a frozen sprint, the twin check and the daily cap do not apply. An active queue item on the
 /// row is re-pointed to the new lane (`agent-queue rehome --lane`). Before it, a lane change was
 /// a copy plus a drop under a new id, and the copy was refused while intake was held (ar-7495).
 pub fn move_lane(
@@ -200,11 +200,11 @@ pub fn move_lane(
     if !md::is_row_id(id) {
         bail!("lane takes a row id such as ar-142, not '{id}'");
     }
-    let from = match to {
-        Lane::Human => Lane::Agent,
-        Lane::Agent => Lane::Human,
-    };
+    let from = to.other();
     let proj = projects::project_dir(p, name)?;
+    if crate::agent_sheet::one_sheet(&proj) {
+        return relane(p, log, name, (&proj, id), (from, to), details);
+    }
     let (Some(src_sheet), Some(dest_sheet)) =
         (task_sheet(&from.dir(&proj)), task_sheet(&to.dir(&proj)))
     else {
@@ -224,7 +224,7 @@ pub fn move_lane(
     let brief = [brief_of(&src_content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "moved to the agent lane")?;
     let dest_content = fs::read_to_string(&dest_sheet)?;
-    let Some(moved) = lift_lane(&src_content, &dest_content, &pick, details)? else {
+    let Some(moved) = lift_lane(&src_content, &dest_content, &pick, to, details)? else {
         eprintln!("no open task {id} on {name}'s {} lane", from.name());
         return Ok(1);
     };
@@ -241,6 +241,78 @@ pub fn move_lane(
     Ok(0)
 }
 
+/// [`move_lane`] on a [`crate::agent_sheet::one_sheet`] project: both lanes are one file, so the
+/// row stays where it is and its `#owner/` becomes `to`'s, with `details` added to its brief.
+fn relane(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    (proj, id): (&Path, &str),
+    (from, to): (Lane, Lane),
+    details: &[String],
+) -> Result<i32> {
+    let Some(sheet) = task_sheet(proj) else {
+        bail!("'{name}' has no task sheet");
+    };
+    let pick = Pick::new(id, false)?;
+    let content = fs::read_to_string(&sheet)?;
+    let Some(row) = find_open(&content, &pick) else {
+        eprintln!("no open task {id} on {name}'s sheet");
+        return Ok(1);
+    };
+    if crate::agent_sheet::owner_or(&row, Lane::Human) == to {
+        println!("{id} is already on the {} lane", to.name());
+        return Ok(0);
+    }
+    let brief = [brief_of(&content, &row), details.to_vec()].concat();
+    door(p, name, to, &row, &brief, "moved to the agent lane")?;
+    let Some((new, line)) = relane_in(&content, &pick, to, details) else {
+        eprintln!("no open task {id} on {name}'s sheet");
+        return Ok(1);
+    };
+    write_sheet(&sheet, &new)?;
+    log.info(
+        "ptask",
+        &format!(
+            "owner of {id} -> {} in {} ({name})",
+            to.name(),
+            sheet.display()
+        ),
+    );
+    lane_moved(p, name, id, from, to, &line);
+    Ok(0)
+}
+
+/// Pure core of [`relane`]: `content` with the open row `pick` names owned by `to` and `details`
+/// added at the end of its brief, plus its new line. None when no open row matches.
+pub(crate) fn relane_in(
+    content: &str,
+    pick: &Pick,
+    to: Lane,
+    details: &[String],
+) -> Option<(String, String)> {
+    let lines: Vec<&str> = content.lines().collect();
+    let span = md::section_span(&lines, sheet::TASKS)?;
+    let i = span
+        .clone()
+        .find(|&i| md::is_open_task(lines[i]) && pick.hits(lines[i]))?;
+    let line = retag(lines[i].trim_end(), &[to.owner_tag()], &[]);
+    let indent = &lines[i][..lines[i].len() - lines[i].trim_start().len()];
+    // The new detail lines close its own brief, above any child row.
+    let end = md::brief_end(&lines, i);
+    let at = (i + 1..end).find(|&j| md::is_task(lines[j])).unwrap_or(end);
+    let mut out: Vec<String> = lines[..i].iter().map(|l| l.to_string()).collect();
+    out.push(line.clone());
+    out.extend(lines[i + 1..at].iter().map(|l| l.to_string()));
+    out.extend(md::brief_lines(indent, details));
+    out.extend(lines[at..].iter().map(|l| l.to_string()));
+    let mut joined = out.join("\n");
+    if content.ends_with('\n') {
+        joined.push('\n');
+    }
+    Some((joined, line.trim().to_string()))
+}
+
 /// After [`move_lane`] wrote both sheets: record the move, say it, and re-point the row's
 /// active queue item to the new lane.
 fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &str) {
@@ -255,11 +327,13 @@ fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &st
 
 /// Pure core of [`move_lane`]: the open row `pick` names, with its detail lines and child rows,
 /// cut from `src` and put under `dest`'s `## Tasks`, plus `details` as new detail lines. Its `#v`
-/// tag and `#of/` parent stay, since both lanes are one project.
+/// tag and `#of/` parent stay, since both lanes are one project. An `#owner/` tag it carries
+/// becomes `to`'s, so the row's owner never disagrees with the lane it was moved to.
 pub(super) fn lift_lane(
     src: &str,
     dest: &str,
     pick: &Pick,
+    to: Lane,
     details: &[String],
 ) -> Result<Option<Lifted>> {
     if !sheet::has_tasks(dest) {
@@ -270,7 +344,12 @@ pub(super) fn lift_lane(
     else {
         return Ok(None);
     };
-    let line = line.trim().to_string();
+    let line = line.trim();
+    let line = if crate::agent_sheet::owner_words(line).is_empty() {
+        line.to_string()
+    } else {
+        retag(line, &[to.owner_tag()], &[])
+    };
     block.extend(md::detail_lines("", details));
     let mut landed = vec![line.clone()];
     landed.extend(block);
@@ -280,6 +359,34 @@ pub(super) fn lift_lane(
         line,
         unlinked: None,
     }))
+}
+
+/// `notes ptask <name> owner <id> <human|agent>`: who does the open row with this id, as its
+/// `#owner/` tag ([`tag`], which replaces the one it had), on whichever sheet holds it. Nothing
+/// moves between files: the feed's `lane` follows the tag (plan ar-7683).
+pub fn set_owner(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    id: &str,
+    who: Lane,
+    writer: &Writer,
+) -> Result<i32> {
+    if !md::is_row_id(id) {
+        bail!("owner takes a row id such as ar-142, not '{id}'");
+    }
+    let proj = projects::project_dir(p, name)?;
+    let pick = Pick::new(id, false)?;
+    let holds = |lane: Lane| {
+        task_sheet(&lane.dir(&proj))
+            .and_then(|s| fs::read_to_string(s).ok())
+            .is_some_and(|c| find_open(&c, &pick).is_some())
+    };
+    let Some(lane) = [Lane::Human, Lane::Agent].into_iter().find(|&l| holds(l)) else {
+        eprintln!("no open task {id} on {name}'s sheets");
+        return Ok(1);
+    };
+    tag(p, log, name, &pick, &[who.owner_tag()], &[], lane, writer)
 }
 
 /// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
@@ -690,12 +797,8 @@ pub fn reopen(
     }
     let closed =
         |l: &str| l.starts_with("- [") && md::is_checked(l) && md::row_id(l).as_deref() == Some(id);
-    let other = match lane {
-        Lane::Human => Lane::Agent,
-        Lane::Agent => Lane::Human,
-    };
     let mut sheets = 0;
-    for lane in [lane, other] {
+    for lane in [lane, lane.other()] {
         let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
             continue;
         };
@@ -711,7 +814,8 @@ pub fn reopen(
             println!("reopened {}", row.trim());
         };
         if let Some((row, brief)) = row_with_brief(&content, id).filter(|(r, _)| closed(r)) {
-            door(p, name, lane, &row, &brief, "reopened")?;
+            let owner = crate::agent_sheet::lane_at(&row, lane, sheet.parent().unwrap_or(&sheet));
+            door(p, name, owner, &row, &brief, "reopened")?;
         }
         if let Some((new, _)) =
             md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
@@ -881,7 +985,10 @@ pub fn tag(
     writer: &Writer,
 ) -> Result<i32> {
     let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
-    let remove: Vec<String> = remove.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
+    let remove: Vec<String> = remove
+        .iter()
+        .map(|t| untag_token(t))
+        .collect::<Result<_>>()?;
     if add.is_empty() && remove.is_empty() {
         bail!("tag needs --add <tag> or --remove <tag>");
     }
@@ -937,6 +1044,20 @@ fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     })
 }
 
+/// `t` as a `#tag` to take off a row: any `#owner/` word, so the one `notes doctor --projects`
+/// names (`#owner/bob`) can come off with `tag --remove`; everything else as [`tag_token`].
+pub(crate) fn untag_token(t: &str) -> Result<String> {
+    let w = t.trim().trim_start_matches('#');
+    let owner = crate::agent_sheet::OWNER;
+    if w.len() > owner.len()
+        && w[..owner.len()].eq_ignore_ascii_case(owner)
+        && !w.contains(char::is_whitespace)
+    {
+        return Ok(format!("#{w}"));
+    }
+    tag_token(t)
+}
+
 /// `t` as the `#tag` a row carries, or why it is not one. A release tag is refused: moving a
 /// row between versions is `move`, which also clears what is only legal in the open version.
 pub(crate) fn tag_token(t: &str) -> Result<String> {
@@ -946,6 +1067,16 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
     }
     if md::is_version_tag(t) {
         bail!("#{t} is a release: use move, promote or demote");
+    }
+    let owner = crate::agent_sheet::OWNER;
+    if let Some(who) = t
+        .get(..owner.len())
+        .filter(|n| n.eq_ignore_ascii_case(owner))
+    {
+        let Some(lane) = Lane::parse(&t[who.len()..]) else {
+            bail!("#{t} names no owner: #{owner}human or #{owner}agent");
+        };
+        return Ok(lane.owner_tag());
     }
     if let Some(n) = t.strip_prefix("pts/") {
         // Digits only, written back canonical: `+5` and `05` would parse but never match `#pts/5`.
@@ -995,21 +1126,26 @@ pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
         .filter(|w| sized && w.starts_with("#pts/") && !add.iter().any(|a| a == w))
         .map(str::to_string)
         .collect();
-    // A row has one reason: a new `#why/` replaces the one it had.
-    let old_why: Vec<String> = if add.iter().any(|t| t.starts_with("#why/")) {
+    // A row has one reason and one owner: a new `#why/` or `#owner/` replaces the one it had.
+    let replaced = |prefix: &str| -> Vec<String> {
+        if !add.iter().any(|t| t.starts_with(prefix)) {
+            return Vec::new();
+        }
         head.split_whitespace()
             .map(|w| w.trim_end_matches(','))
-            .filter(|w| w.to_lowercase().starts_with("#why/") && !add.iter().any(|a| a == w))
+            .filter(|w| w.to_lowercase().starts_with(prefix) && !add.iter().any(|a| a == w))
             .map(str::to_string)
             .collect()
-    } else {
-        Vec::new()
     };
+    let owner_prefix = format!("#{}", crate::agent_sheet::OWNER);
+    let old_why = replaced("#why/");
+    let old_owner = replaced(&owner_prefix);
     let mut l = old
         .into_iter()
         .map(str::to_string)
         .chain(old_pts)
         .chain(old_why)
+        .chain(old_owner)
         .chain(remove.iter().cloned())
         .fold(line.to_string(), |l, t| md::drop_tag(&l, &t));
     if add.iter().any(|a| md::is_priority(a)) {

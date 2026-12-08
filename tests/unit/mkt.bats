@@ -222,6 +222,14 @@ ask_of() { "$MKT" show "$1" | jq -r .ask; }
   refute_output --partial $'fee\t'
   run "$MKT" costs "$f" --max-age-days 100000
   refute_output --partial $'old\t'
+  # --age-only: the unverified row is no longer due, the old and undated rows still are
+  run "$MKT" costs "$f" --age-only
+  assert_failure 1
+  refute_output --partial $'snip\t'
+  assert_output --partial $'old\tOld price\tchecked 2020-01-01, over 183 days ago'
+  assert_output --partial '2 of 4 rows'
+  run "$MKT" costs "$f" --age-only --max-age-days 100000
+  refute_output --partial $'old\t'
   run "$MKT" costs "$SANDBOX/work/missing.csv"
   assert_failure 2
   assert_output --partial 'unreadable: costs file'

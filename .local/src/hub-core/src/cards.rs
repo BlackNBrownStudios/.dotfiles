@@ -11,8 +11,11 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod cap;
 mod health;
+mod need_card;
 pub use health::health;
+pub use need_card::needs;
 
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
@@ -65,6 +68,10 @@ pub struct Rows {
 /// The heading over a card's one list when it has nothing more particular to say.
 pub const FIRST_HEAD: &str = "Where to look first";
 
+/// The rows a drawn card keeps across all its lists (`Card::drawn`), so every card in a grid is
+/// about the same height and the rest are one click away on its tab.
+pub const ROWS_SHOWN: usize = 3; // mechanism: the card's shape on every surface, not a per-host choice
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
     /// The card's id: the `hub_core::layout` tab it opens, or for a card with no tab of its own
@@ -88,6 +95,8 @@ pub struct Card {
     /// Why the reader could not answer; the card then says NO DATA, never green.
     pub error: Option<String>,
     pub link: Link,
+    /// The rows `drawn` left off, which its tab lists; 0 on a card not drawn.
+    pub more: usize,
 }
 
 impl Card {
@@ -104,15 +113,19 @@ impl Card {
             counted: counted.into(),
             error: None,
             link: Link::tab(opens(tab)),
+            more: 0,
         }
     }
 
-    /// The card as Home's grid draws it: a chip counting none is left out, since a count of zero
-    /// says nothing is there, and only the headline (`big`) stays when it is zero. Every reader
-    /// that looks a part up by its label (the widget, the phone, the waybar chips) takes the
-    /// whole card, so this is applied only where a grid is drawn.
+    /// The card as a grid draws it: a chip counting none is left out, since a count of zero
+    /// says nothing is there, and only the headline (`big`) stays when it is zero; its lists keep
+    /// `ROWS_SHOWN` rows (`cap::cap`) and `more` counts the rest. Every reader that looks a part
+    /// up by its label or wants every row (the widget, the phone, the waybar chips) takes the
+    /// whole card, so this is applied only where a grid is drawn: Home, the Overview and the site
+    /// roots, each card's tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
+        self.more = cap::cap(&mut self.lists, ROWS_SHOWN);
         self
     }
 
@@ -853,7 +866,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
 
 /// Costs: the fleet's 24h figure, this month's bill and the burn pace.
 pub fn costs(k: &crate::costs::Costs) -> Card {
-    let burn = match k.burn.level {
+    let burn = match &*k.burn.level {
         "bad" => Level::Red,
         "warn" => Level::Warn,
         "ok" => Level::Ok,
@@ -888,8 +901,14 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .needs
         .iter()
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
-    let head = (!k.burn.head.is_empty())
-        .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
+    let head = (!k.burn.head.is_empty()).then(|| {
+        row(
+            k.burn.head.clone(),
+            k.burn.stale.as_deref().unwrap_or(""),
+            burn,
+            None,
+        )
+    });
     c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
@@ -1246,38 +1265,6 @@ pub struct Reads<'a> {
     pub projects: Got<'a, crate::projects::Projects>,
 }
 
-/// Needs you: a count of Home's Needs you, which stays the one list of asks: the card links
-/// there and lists no copy. The count and the kind split are Home's own (`Home::waiting`,
-/// `Home::split`), the same numbers the phone, the badge and the briefing show.
-pub fn needs(home: &crate::home::Home) -> Card {
-    let count = home.waiting().count;
-    let mut c = Card::new(
-        "needs",
-        "Needs you",
-        "Home's Needs you: what only the human can do; agent work is routed, not listed",
-    );
-    c.big = count.to_string();
-    c.unit = "waiting on you".into();
-    for (label, n) in home.parts() {
-        c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
-            // Not a kind, so no list to filter to: a count of the rows already listed.
-            c.part(label, n, Level::Nodata)
-        } else {
-            let to = Link::to(crate::links::Kind::Needs, label);
-            c.part_to(label, n, lvl(n, Level::Warn), Some(to))
-        };
-    }
-    // Nothing waiting is a green zero, never no data: Home answered.
-    c.level = lvl(count, Level::Warn);
-    if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
-        if c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    c
-}
-
 /// Main red: the repos whose nightly on main is red.
 pub fn main_red(home: &crate::home::Home) -> Card {
     let red = crate::phone::red_repos(home);
@@ -1370,41 +1357,35 @@ pub struct Section {
     pub cards: Vec<Card>,
 }
 
-/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards from
-/// `SECTION`, red first, then amber and no data, then green (dashboards rule 4), `ORDER` within a
-/// level. A card `all` lacks is left out, never drawn empty.
+/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
+/// (`site`), under its title.
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
+    OVERVIEW
+        .iter()
+        .map(|id| Section {
+            site: id,
+            title: crate::layout::site(id).map_or(id, |s| s.title),
+            cards: site(&all, id),
+        })
+        .collect()
+}
+
+/// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
+/// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
+/// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
+/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
+/// left out, never drawn empty.
+pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn | Level::Nodata => 1,
         Level::Ok => 2,
     };
-    OVERVIEW
-        .iter()
-        .map(|site| {
-            let mut cards: Vec<Card> = in_section(site)
-                .filter_map(|id| all.iter().find(|c| c.tab == id).cloned())
-                .collect();
-            cards.sort_by_key(|c| rank(&c.level));
-            Section {
-                site,
-                title: crate::layout::site(site).map_or(site, |s| s.title),
-                cards,
-            }
-        })
-        .collect()
-}
-
-/// The cards Home draws from `all`, in its order: only those in Home's own site's Overview section
-/// (`SECTION`), so the work site's page holds work's headline cards and every other site's cards
-/// stay on the Overview and that site's tabs. Main red is an ops card, so the page leaves it out.
-pub fn home(all: Vec<Card>) -> Vec<Card> {
-    let Some(home) = crate::layout::resolve("home") else {
-        return Vec::new();
-    };
-    all.into_iter()
-        .filter(|c| section(c.tab) == Some(home.site))
-        .collect()
+    let mut cards: Vec<Card> = in_section(id)
+        .filter_map(|c| all.iter().find(|x| x.tab == c).cloned())
+        .collect();
+    cards.sort_by_key(|c| rank(&c.level));
+    cards
 }
 
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card

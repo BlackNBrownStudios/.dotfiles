@@ -218,6 +218,14 @@ pub fn read() -> Result<Option<Pipeline>, String> {
     read_file(&crate::boards::pipeline_snapshot())
 }
 
+/// When the snapshot `read` reads was last written, or None with none: a reader that keeps what it
+/// drew from the snapshot keys it by this.
+pub fn written() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::boards::pipeline_snapshot())
+        .and_then(|m| m.modified())
+        .ok()
+}
+
 /// The stamp: a clock time for today, with the date when the snapshot was last written on an
 /// earlier day, so a writer that stopped cannot pass for a fresh reading.
 pub(crate) fn stamp(epoch: i64, now: i64) -> String {
@@ -370,8 +378,12 @@ pub(crate) mod tests {
     fn the_stamp_says_when_the_snapshot_was_written() {
         let mut p = snapshot(&[("queued", 3, 60.0, 0.5)]);
         assert_eq!(p.as_of_label(), None, "unknown age adds nothing");
-        p.as_of = Some(Local::now().timestamp() - 60);
-        assert_eq!(p.as_of_label(), Some(clock(p.as_of.unwrap())));
+        let t = Local::now().timestamp() - 60;
+        p.as_of = Some(t);
+        // A minute ago is yesterday in the first minute of a day, so the label may carry the date
+        // (CI, 2026-12-08 00:00:05Z); the day rule is checked on a fixed clock below.
+        let label = p.as_of_label().unwrap();
+        assert!(label.ends_with(&clock(t)), "{label}");
     }
 
     #[test]

@@ -217,12 +217,11 @@ stowed_rel() { if [ "$1" = pub ]; then echo "${PUB_STOWED#"$HOME"/}"; else echo 
 # that kills systemd-run before the manager attaches it fails that scope, and the next read pulls
 # again (ar-6516). On a peer the checkout is named under that host's $HOME, and --bg detaches it there.
 pull_one() {
-  local h=$1 dir rel autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull} wrap=()
+  local h=$1 dir rel autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull}
   if [ "$2" = pub ]; then dir=$PUB; else dir=$PRIV; fi
   rel=$(stowed_rel "$2")
   if [ "$h" = "$FLEET_HOST" ]; then
-    [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
-    "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1
+    no_inherit "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1
   else
     # shellcheck disable=SC2016 # the peer's shell expands $HOME
     # Backgrounded there too: with no setsid (macOS) --bg runs the pass inline and would hold this read.
@@ -325,7 +324,7 @@ restore_world() {
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
     mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
-    prompt='' said='' START_PANE=''
+    it=$(newest_owner "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' START_PANE=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
@@ -364,6 +363,14 @@ restore_world() {
     [ "$(sha256sum < "$f")" = "$walked" ] || { echo "$srv: its record grew during the restore; rerun fleet-dispatch restore"; exit 1; }
     mv -f "$f" "${f%.lost.json}.restored.json"
   ) 7>"$PANES/.lock"
+}
+
+# newest_owner <claude id> < item json -> the item json back when <claude id> is the item's newest Claude,
+# else nothing. An item dispatch restarted after a server death has a later Claude, so its earlier
+# conversation on the lost record is not its own: restore reopens that one in the item's mode but
+# unprompted, so it does not carry on beside the item's session (restoring's rule in settle.sh).
+newest_owner() {
+  jq -c --arg id "$1" 'select(((.sessions // "") | split(" ") | map(select(. != "")) | last) == $id)' 2>/dev/null
 }
 
 # cmd_restore [--here] -- the one verb after a lost server or a reboot: this machine's lost servers,

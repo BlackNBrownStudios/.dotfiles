@@ -310,6 +310,54 @@ load 'common'
   [ "$output" = - ]
 }
 
+@test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
+  # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q m='moved:db-527 moved on (cancelled)' h='handed:row:db-527 pr 9'
+  q="$(jq -nc '{slug: "db-527", state: "done", from: "board:dodginballs:db-527"}')"
+  board() {
+    jq -n --arg t "$1" --argjson g "$2" '{rows: [{project: "dodginballs", id: "db-527", state: "open", tags: $g, text: "feat(gameplay): dive", details: [$t]},
+      {project: "dodginballs", id: "db-9", state: "open", tags: ["after/x"], text: "follow-up from o/c#9"}]}' > "$CACHE/board.json"
+  }
+  board 'land the branch and C#9 once the gate clears' '["at/2026-12-04/0600"]'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output "$h"
+  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
+  assert_output 'DONE PR #9 handed back to board row db-527, which owns it'
+  session_finished idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed back to board row db-527, which owns it"}' | cut -d: -f1)" = now ]
+  # a full name or a pull URL names it; an open item that names it outranks the row
+  board 'land o/c#9' '["hold/gpu"]'
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output 'row:db-527'
+  board 'see https://github.com/O/C/pull/9' '["ask/abc"]'
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output 'row:db-527'
+  run handed_item "$m" moved OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output 'handed:ucp-3413 pr 9'
+  # no new owner, so the PR stays the session's: a session with no item (another row naming the PR is no hand-back),
+  # an item with no row, or its row with no gate, gated on the PR itself, naming another repo or number, or closed
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-9
+  [ "$output" = - ]
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 -
+  assert_output "$m"
+  local t
+  for t in 'land o/c#9|["size/s"]' 'land o/c#9 #pr/o/c/9|["pr/o/c/9"]' 'land other/c#9, c-d#9 and c#90|["after/x"]'; do
+    board "${t%|*}" "${t#*|}"
+    run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+    assert_output "$m"
+  done
+  board 'land o/c#9' '["after/x"]'; jq '.rows[0].state = "done"' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output ''
+  # handed back but with work outside the PR: still the session's
+  board 'land o/c#9' '["after/x"]'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output "$m"
+}
+
 @test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {
   local start=1000 t=$'\t'
   qi() { printf '%s\n' "$@"; }
@@ -483,6 +531,19 @@ load 'common'
     > "$HOME/.agent/queue/running/20261103-100500-side-fix.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -c '[.item.slug, .item.also]' <<<"$output")" = '["hand-fix",["side-fix"]]' ]
+  [ "$(jq -r .item.canary <<<"$output")" = null ]
+  # a running canary eval names itself in item.canary, behind a side item too: the shepherd's takeover closes its
+  # row with no branch check (ar-5878)
+  local c=canary-telemetry-r-1975-2026w50-haiku-ma
+  printf 'slug: %s\nproject: agent-runtime\nmode: oneshot\npriority: low\nfrom: canary\nagent: claude\nqueued: 2026-11-03T10:06:00Z\nsessions: sid-9\n---\nCanary eval\n' "$c" \
+    > "$HOME/.agent/queue/running/20261103-100600-$c.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.item.slug, .item.canary]' <<<"$output")" = "[\"hand-fix\",\"$c\"]" ]
+  # negative control: a sandboxed lane's item (its canary: id set) is dispatch's to score and close, so no canary here
+  printf 'canary: telemetry-r\n' | cat - "$HOME/.agent/queue/running/20261103-100600-$c.md" > "$HOME/c.md"
+  mv "$HOME/c.md" "$HOME/.agent/queue/running/20261103-100600-$c.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.item.slug, .item.canary, .item.also]' <<<"$output")" = "[\"hand-fix\",null,[\"side-fix\",\"$c\"]]" ]
 }
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {
@@ -828,9 +889,16 @@ load 'common'
   # a worker's run reads moved: while its item runs under the hub's name
   run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'moved:canary-x-2026w49 moved on (running in lab:dotfiles-agent-8)'
   assert_output "STALLED 2 dirty file(s), $step"
-  # negative controls: a closed canary, a sandboxed lane's canary (scored by dispatch's tail), an item that only
-  # starts with canary-, and any other item keep the PR wording
-  for it in 'moved:canary-x-2026w49 moved on (done)' 'own:canary-x-2026w49-codex' 'own:canary-score-fix' 'own:ar-1'; do
+  # every lane's canary runs that brief: a claude lane with a model (hp-victus agent-1 read "no PR" for 7h on
+  # 2026-12-07), a harness lane, and one beside a side item
+  for it in 'own:canary-x-2026w50-haiku-ma' 'own:canary-x-2026w50-codex' 'own:ar-2,canary-x-2026w50-sonnet-me'; do
+    local slug="canary-${it##*canary-}"
+    run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
+    assert_output "STALLED 2 dirty file(s), ${step//canary-x-2026w49/$slug}"
+  done
+  # negative controls: a closed canary, an item that only starts with canary-, one with no week, and any other
+  # item keep the PR wording
+  for it in 'moved:canary-x-2026w49 moved on (done)' 'own:canary-score-fix' 'own:canary-x-w49-haiku' 'own:ar-1'; do
     run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
     assert_output 'STALLED 2 dirty file(s), no PR'
   done

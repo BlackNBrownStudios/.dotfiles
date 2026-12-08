@@ -62,6 +62,26 @@ human_floor() {
   else return 1; fi
 }
 
+# ask_set_of <file> <option>: the `key=value` the ask's `set:` names for that option (pipe-aligned
+# with `options:`); nothing when it names none.
+ask_set_of() {
+  local i os=() ss=()
+  IFS='|' read -r -a os <<< "$(field "$1" options)"; IFS='|' read -r -a ss <<< "$(field "$1" set)"
+  for i in "${!os[@]}"; do [ "${os[i]}" = "$2" ] && { printf '%s' "${ss[i]:-}"; return 0; }; done
+  return 0
+}
+
+# ask_sets_words <file>: why only the human answers an ask that carries `set:`, worded to follow
+# "the ask"; fails on none. Only the human's own answer applies its setting (answer_setting), so an
+# answer of the judge's, an agent's or a standing order's would close it with nothing applied, and
+# the asker would ask again: YGMLab was answered and AlNjOu asked the same (ar-8181).
+ask_sets_words() {
+  local s; s="$(field "$1" set)"
+  [ -n "${s//|/}" ] || return 1
+  printf 'sets %s on its answer, which only the human gives\n' \
+    "$(tr '|' '\n' <<<"$s" | sed -n 's/=.*//p' | sort -u | paste -sd, - | sed 's/,/, /g')"
+}
+
 load_ask() {
   ASK=()
   local line k
@@ -116,6 +136,10 @@ wrap() {
 # card_slug <project>: its short name (project-name.sh project_slug), the one the questions
 # panel rows use.
 card_slug() { project_slug "$1"; }
+
+# ask_board <project>: the notes board an ask's rows go on, project_board's (dotfiles -> agent-runtime),
+# else the project's own name when the map names none.
+ask_board() { local b; b="$(project_board "$1" 2>/dev/null)"; printf '%s\n' "${b:-$1}"; }
 
 ask_files() {
   # $1 = project | --all  -> newline list of ask file paths
