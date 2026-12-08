@@ -598,12 +598,10 @@ mod tests {
             page("high", "Sentinel: spend"),
             page("-", "clear Needs you"),
         ];
-        let v: serde_json::Value = serde_json::from_str(&render(
-            &a,
-            Ok(&spooled),
-            &query(&[("fq", "project:dotfiles"), ("pq", "priority:high")]),
-        ))
-        .unwrap();
+        let view = |q: &[(&str, &str)]| -> serde_json::Value {
+            serde_json::from_str(&render(&a, Ok(&spooled), &query(q))).unwrap()
+        };
+        let v = view(&[("fq", "project:dotfiles"), ("pq", "priority:high")]);
         let slugs: Vec<&str> = v["fix_rows"]
             .as_array()
             .unwrap()
@@ -615,20 +613,14 @@ mod tests {
         assert_eq!(v["pending"].as_array().unwrap().len(), 1);
         assert_eq!(v["pending"][0]["title"]["text"], "Sentinel: spend");
         assert_eq!(v["pending_table"]["total"], 2);
-        let v: serde_json::Value = serde_json::from_str(&render(
-            &a,
-            Ok(&spooled),
-            &query(&[("fs", "settled"), ("ps", "clear")]),
-        ))
-        .unwrap();
+        let v = view(&[("fs", "settled"), ("ps", "clear")]);
         assert_eq!(v["fix_rows"][0]["slug"], "ar-3", "the settled chip");
         assert_eq!(
             v["pending"][0]["title"]["text"], "clear Needs you",
             "the clear chip"
         );
         // Negative control: Firing's plain keys leave both whole.
-        let v: serde_json::Value =
-            serde_json::from_str(&render(&a, Ok(&spooled), &query(&[("q", "dotfiles")]))).unwrap();
+        let v = view(&[("q", "dotfiles")]);
         assert_eq!(v["fix_rows"].as_array().unwrap().len(), 2);
         assert_eq!(v["pending"].as_array().unwrap().len(), 2);
     }
