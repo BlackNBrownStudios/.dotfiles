@@ -488,6 +488,13 @@ pub async fn projects() -> Json<Vec<String>> {
 mod tests {
     use super::*;
 
+    impl Reads {
+        /// Reads a test hands a view that joins the queue, as `Cache::reads` would.
+        pub(crate) fn of(list: Kept<Vec<Item>>, stats: Kept<Stats>) -> Reads {
+            Reads { list, stats }
+        }
+    }
+
     /// The reads that run `agent-queue` (seconds apiece on a loaded machine) live only here, so a
     /// tab reads `Cache` and never waits on the CLI. `/api/board` once called
     /// `sheet_view::feed`, which runs `agent-queue list` and `stats` per request: 4 to 19 s.

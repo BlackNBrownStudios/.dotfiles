@@ -151,7 +151,11 @@ load 'main'
   assert_equal "$(jq -r .units_max <<<"$output")" 6
   # At the cap the held reason names the run units, not the pace target.
   DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used\tslots'
+  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used, and no worker has one free\tslots'
+  # A placed worker with free units is room the pass starts into (pass_room): no hold, and could_start counts it.
+  WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
+  DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.slots_free, .workers_free, .could_start, .held] | @tsv' <<<"$output")" $'0\t2\t2\t'
   for bad in holder-a "holder-a:two" "holder-a:1 holder-a:2"; do
     DISPATCH_HOLDER_MAX_LIVE=$bad run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
     assert_failure 78
@@ -269,7 +273,7 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.live_runs, .live_hand, .held_kind] | @tsv' <<<"$output")" $'1\t1\tslots'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'run units: 1/1 used, 0 free (heavy 2, light 1), 1 more started by hand'
+  assert_output --partial 'run units: 1/1 used, 0 free (heavy 2, light 1), 0 more free on the workers, 1 more started by hand'
   export DISPATCH_TARGET_AWAY=6
   echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json

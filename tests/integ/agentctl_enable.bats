@@ -90,13 +90,13 @@ setup() {
 # The stage switch (ar-7723): a oneshot whose conf names a flow stage (STAGE=) is skipped while that
 # stage's hold stands; a persistent one reads the hold itself, so the unit never skips it.
 @test "stage-free: 1 naming the hold while the conf's stage is held; free, no STAGE or persistent is 0 (negative controls)" {
-  echo 'STAGE=intake' >> "$AGENTCTL_CONF_DIR/alpha.conf"
+  echo 'STAGE=promote' >> "$AGENTCTL_CONF_DIR/alpha.conf"
   run "$AGENTCTL_BIN" stage-free alpha
   assert_success
-  "$REPO_ROOT/.local/bin/agent-hold" set intake --by test "closed" >/dev/null
+  "$REPO_ROOT/.local/bin/agent-hold" set promote --by test "closed" >/dev/null
   run "$AGENTCTL_BIN" stage-free alpha
   assert_failure 1
-  assert_output --partial 'held: intake'
+  assert_output --partial 'held: promote'
   run "$AGENTCTL_BIN" stage-free beta
   assert_success
   sed -i 's/^KIND=oneshot/KIND=persistent/' "$AGENTCTL_CONF_DIR/alpha.conf"
@@ -106,7 +106,7 @@ setup() {
   # The skipped start reports the stage's hold, not a failed gate, and adds no skip_streak.
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
-  grep -q '^detail=held: intake ' "$AGENTCTL_STATE_DIR/alpha/status"
+  grep -q '^detail=held: promote ' "$AGENTCTL_STATE_DIR/alpha/status"
   [ ! -e "$AGENTCTL_STATE_DIR/alpha/skip_streak" ]
 }
 

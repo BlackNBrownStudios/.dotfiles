@@ -5,7 +5,7 @@
 // the gate admitted and turned away, and what was started and finished. Then the daily cap and the
 // admission window (the registry rows of /api/settings, edited as on Settings), and each board's
 // intake and inbox switch. Today's cap counts are the intake link's own lines above (flow.rs
-// `cap_lines`). The fleet-wide switch is the intake hold, the panel's own Hold button above.
+// `cap_lines`). Each board's own switch is the only intake switch; none is fleet-wide.
 // The cap and window are setrow.js rows; the writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. Both reads happen only while the panel is picked (dashboards rule 10).
 

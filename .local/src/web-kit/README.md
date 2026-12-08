@@ -122,7 +122,7 @@ A tile's `.tl`, `.tv` and `.ts1` are defined only inside `.kb-tile`, so a site m
 A pinned site's `kit.lock` is JSON: `repo`, `commit`, `path` (this directory) and `files`, a sha256 per kit file it serves. Its image build fetches `fetch-kit.py` at the pinned commit and runs it, so a file whose hash is not the lock's fails the build before any file is written:
 
 ```dockerfile
-ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com/Kblack0610/.dotfiles/<commit>/.local/src/web-kit/fetch-kit.py /tmp/fetch-kit.py
+ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/<commit>/.local/src/web-kit/fetch-kit.py /tmp/fetch-kit.py
 RUN python3 /tmp/fetch-kit.py web/kit.lock web/static/kit
 ```
 

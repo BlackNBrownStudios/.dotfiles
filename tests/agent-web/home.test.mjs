@@ -37,11 +37,14 @@ const ctx = vm.createContext({
   location: { hash: "", pathname: "/", search: "" },
   fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path === "/api/home/chain" ? chain() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
 });
-// Every Home refresh also reads the cards (refreshCards) and the chain (refreshChain), so a test's own fetch stub answers that
-// read with the fixture cards and only has to stub the reads it is about.
+// Every Home refresh also reads the cards (refreshCards), the chain (refreshChain) and the Parked
+// fold (none parked), so a test's own fetch stub answers those reads with the fixtures and only
+// has to stub the reads it is about.
+const PARKED_NONE = { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } };
+const fixed = (path) => (path === "/api/home/chain" ? chain() : path.startsWith("/api/asks/parked") ? PARKED_NONE : path === "/api/home/cards" ? cards() : undefined);
 let fetchNow = ctx.fetch;
 Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
-  fetchNow = f.cards ? f : Object.assign((path, o) => (path === "/api/home/cards" || path === "/api/home/chain" ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/chain" ? chain() : cards()) }) : f(path, o)), { cards: true });
+  fetchNow = f.cards ? f : Object.assign((path, o) => (fixed(path) !== undefined ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => fixed(path) }) : f(path, o)), { cards: true });
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
