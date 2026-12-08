@@ -218,10 +218,12 @@ pub(crate) fn runs_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a 
 }
 
 /// The tag of `want` a cut run names but the app does not hold, as a cut: the cut failed or
-/// still runs. None when the app holds the tag or no cut run names it.
+/// still runs. None when the app holds a cut of `want` (`v0.5.9`, `v0.5.9-game1`) or no cut run
+/// names it.
 fn untagged(app: &App, runs: &[Run], want: &str) -> Option<Shipment> {
     let tag = format!("v{want}");
-    if app.history.iter().any(|s| s.tag == tag) || runs_of(runs, &app.project, &tag).is_empty() {
+    if app.history.iter().any(|s| cut_of(s) == want) || runs_of(runs, &app.project, &tag).is_empty()
+    {
         return None;
     }
     const NONE: &str = "not tagged";
@@ -1011,9 +1013,9 @@ mod tests {
         let failed = vec![lost];
         let p = build(&a, &failed, &HashMap::new(), "0.5.9").expect("a failed cut is a page");
         assert_eq!((p.tag.as_str(), p.at_text.as_str()), ("v0.5.9", "not yet"));
-        let cut = p.cut.as_ref().unwrap();
+        let stage = p.cut.as_ref().unwrap();
         assert_eq!(
-            (cut.label.as_str(), cut.actions[0].state.as_str()),
+            (stage.label.as_str(), stage.actions[0].state.as_str()),
             ("The cut", "red")
         );
         assert_eq!(p.cuts.len(), 1);
@@ -1029,6 +1031,17 @@ mod tests {
         assert!(
             build(&a, &[], &HashMap::new(), "0.5.9").is_none(),
             "no tag and no cut run is no page"
+        );
+        let built = App {
+            history: vec![cut("v0.5.9-game1", t + 2000, vec![])],
+            ..a
+        };
+        let p = build(&built, &failed, &HashMap::new(), "0.5.9").unwrap();
+        let tags: Vec<_> = p.cuts.iter().map(|c| c.tag.as_str()).collect();
+        assert_eq!(
+            tags,
+            ["v0.5.9-game1"],
+            "a cut its build tag holds is not also untagged"
         );
     }
 

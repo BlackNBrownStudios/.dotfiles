@@ -504,6 +504,8 @@ fn a_cut_run_name_names_the_tag_the_cut_makes() {
     assert_eq!(cut_version("Cut"), None, "a cut from before the run name");
     assert_eq!(cut_version("Cut vv0.5.5"), None, "a version not X.Y.Z");
     assert_eq!(cut_version("Cut views"), None);
+    assert_eq!(cut_version("Cut v2 rollout"), None, "a word, not a version");
+    assert_eq!(cut_version("Cut v0.5"), None);
 }
 
 /// cut.yml's run name (`Cut v<version>[ at <sha>]`, ucp#3567) joins the tag the cut made; a cut

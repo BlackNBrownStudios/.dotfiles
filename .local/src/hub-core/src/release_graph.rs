@@ -363,11 +363,13 @@ enum Named {
 }
 
 /// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567):
-/// `0.5.8`, whose tag is `v0.5.8`.
+/// `0.5.8`, whose tag is `v0.5.8`. The version is `X.Y.Z`, with any `-suffix` kept.
 pub(crate) fn cut_version(title: &str) -> Option<&str> {
     let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
-    word.starts_with(|c: char| c.is_ascii_digit())
-        .then_some(word)
+    let core = word.split_once('-').map_or(word, |(c, _)| c);
+    let parts: Vec<&str> = core.split('.').collect();
+    let numeric = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    (parts.len() == 3 && parts.iter().all(numeric)).then_some(word)
 }
 
 /// What a run name names after its last ` of `: a tag (`Release builds of v0.5.0`) or, all
@@ -770,7 +772,8 @@ impl<'a> Graph<'a> {
     /// run -> release, the run's own: the Deployment whose URL names the run, else a run on one
     /// of the line's tags (a tag push), else the line's tag its name or log names. A cut run
     /// joins the tag it made; one that made none (it failed) joins that tag of its repo's one
-    /// release line all the same, so a failed cut shows on the release page.
+    /// release line all the same, so a failed cut shows on the release page; with several
+    /// release lines in the repo (a monorepo) it joins none and is not shown.
     pub fn release(&self, r: &Run) -> Option<RunRelease> {
         self.own(r, self.named(r).as_ref())
     }
