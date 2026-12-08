@@ -468,6 +468,9 @@ def _emit_call(w, r, i, nxt, later, call, ro, prior, nctx):
         fc = fail_class(text)
         emit("n", kind, project, "failed", 1, nctx)
         emit("group", "fail", fc, 1, len(text) * later, nctx)
+        deny = GUARD_DENY.match(text)
+        if deny:
+            emit("guard", kind, project, deny.group(1) or "an unnamed guard", w.sid, nctx)
         emit("group", "fail_tool", "__".join(name.split("__")[:2]) if name.startswith("mcp__") else name, 1, len(text) * later, nctx)
         masked = re.sub(r"\d+", "N", re.sub(r"^Exit code \d+\s*", "", text)[:56]).replace("\n", " ")
         emit("group", "fail_text", f"{fc}: {head}: {masked}", 1, 0, nctx)
@@ -529,7 +532,7 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
     project = project or "?"
     emit("session", kind, project)
     w = SimpleNamespace(
-        emit=emit, kind=kind, project=project, resps=resps, results=results, notified=notified, noticed=noticed,
+        emit=emit, kind=kind, project=project, sid=str(path), resps=resps, results=results, notified=notified, noticed=noticed,
         seen_words=set(), repeats={}, edits=0,
         spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi)]
         written={},  # path -> the response index of its last write, older grep hits are stale
@@ -560,58 +563,30 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 
 
-def cmd_tool_calls(a):
-    since = window_bound(a.since or days_ago(a.days))
-    until = window_bound(a.until)[0] if a.until else "9999"
-    buckets, groups, tools, sessions = {}, {}, {}, {}
+def add_guard(guards, kind, guard, sid, ctx):
+    """Count one guard denial under its session kind and under all: calls, the sessions it denied in, ctx after."""
+    for k in (f"kind:{kind}", "all"):
+        g = guards.setdefault(k, {}).setdefault(guard, {"key": guard, "denials": 0, "sessions": set(), "ctx": 0})
+        g["denials"] += 1
+        g["sessions"].add(sid)
+        g["ctx"] += ctx
 
-    def emit(what, *v):
-        if what == "session":
-            if not a.project or a.project in v[1]:
-                for k in (f"kind:{v[0]}", f"project:{v[1]}", "all"):
-                    sessions[k] = sessions.get(k, 0) + 1
-        elif what == "n":
-            kind, project, field, n, ctx = v
-            if a.project and a.project not in project:
-                return
-            for k in (f"kind:{kind}", f"project:{project}", "all"):
-                b = buckets.setdefault(k, {})
-                b[field] = b.get(field, 0) + n
-                b[field + "_ctx"] = b.get(field + "_ctx", 0) + ctx
-        elif what == "tool":
-            name, chars, carried, nctx = v
-            t = tools.setdefault(name, {"key": name, "calls": 0, "chars": 0, "carried": 0, "next_ctx": 0})
-            t["calls"] += 1
-            t["chars"] += chars
-            t["carried"] += carried
-            t["next_ctx"] += nctx
-        else:
-            group, key, n, carried, ctx = v
-            g = groups.setdefault(group, {}).setdefault(key, {"key": key, "calls": 0, "carried": 0, "ctx": 0})
-            g["calls"] += n
-            g["carried"] += carried
-            g["ctx"] += ctx
 
-    seen, seen_msgs = set(), set()
-    for f in iter_files():
-        try:
-            real = f.resolve()
-            if real in seen or real.stat().st_mtime < since[1]:
-                continue
-        except OSError:
-            continue
-        seen.add(real)
-        tool_calls_file(real, since[0], until, seen_msgs, emit)
-    out = {"since": since[0], "until": a.until and until, "sessions": sessions, "buckets": buckets,
-           "tools": sorted(tools.values(), key=lambda t: -t["next_ctx"])[:a.top or None],
-           "groups": {g: sorted(v.values(), key=lambda r: -r["ctx"])[:a.top or None]
-                      for g, v in groups.items()}}
-    if a.json:
-        print(json.dumps(out, indent=1))
-        return 0
+def guard_report(guards, top):
+    """Each kind's denials, distinct sessions and per-guard rows (most denials first) -> the JSON `guards` block."""
+    return {k: {"denials": sum(g["denials"] for g in v.values()),
+                "sessions": len(set().union(*(g["sessions"] for g in v.values()))),
+                "rows": sorted(({**g, "sessions": len(g["sessions"])} for g in v.values()),
+                               key=lambda g: (-g["denials"], g["key"]))[:top or None]}
+            for k, v in guards.items()}
+
+
+def print_tool_calls(a, out):
+    """Print the text report of `tool-calls` from its JSON result -> exit code."""
+    buckets, sessions = out["buckets"], out["sessions"]
     al = buckets.get("all", {})
     resp, ctx = al.get("responses", 0), al.get("responses_ctx", 0)
-    print(c(BOLD, f"since {since[0]}: {sessions.get('all', 0):,} sessions, {resp:,} responses, "
+    print(c(BOLD, f"since {out['since']}: {sessions.get('all', 0):,} sessions, {resp:,} responses, "
                   f"{al.get('calls', 0):,} tool calls"))
     print(f"  {ctx // max(resp, 1):,} context tokens per response, {ctx:,} in all; "
           f"{100 * al.get('parallel_responses', 0) / max(al.get('tool_responses', 0), 1):.1f}% of "
@@ -650,4 +625,65 @@ def cmd_tool_calls(a):
             print(c(DIM, f"\n  {'calls':>8} {'ctx tokens':>14} {'carried~tok':>12}  {title}"))
             for r in out["groups"][g]:
                 print(f"  {r['calls']:>8,} {r['ctx']:>14,} {r['carried'] // 4:>12,}  {r['key']}")
+    gd = out["guards"].get("kind:hand")
+    if gd:
+        print(c(DIM, f"\n  {'denials':>8} {'sessions':>8} {'ctx tokens':>14}  hook denials in hand sessions: "
+                     f"{gd['denials']:,} in {gd['sessions']:,} sessions, by guard"))
+        for g in gd["rows"]:
+            print(f"  {g['denials']:>8,} {g['sessions']:>8,} {g['ctx']:>14,}  {g['key']}")
     return 0
+
+
+def cmd_tool_calls(a):
+    since = window_bound(a.since or days_ago(a.days))
+    until = window_bound(a.until)[0] if a.until else "9999"
+    buckets, groups, tools, sessions, guards = {}, {}, {}, {}, {}
+
+    def emit(what, *v):
+        if what == "session":
+            if not a.project or a.project in v[1]:
+                for k in (f"kind:{v[0]}", f"project:{v[1]}", "all"):
+                    sessions[k] = sessions.get(k, 0) + 1
+        elif what == "n":
+            kind, project, field, n, ctx = v
+            if a.project and a.project not in project:
+                return
+            for k in (f"kind:{kind}", f"project:{project}", "all"):
+                b = buckets.setdefault(k, {})
+                b[field] = b.get(field, 0) + n
+                b[field + "_ctx"] = b.get(field + "_ctx", 0) + ctx
+        elif what == "guard":
+            if not a.project or a.project in v[1]:
+                add_guard(guards, v[0], *v[2:])
+        elif what == "tool":
+            name, chars, carried, nctx = v
+            t = tools.setdefault(name, {"key": name, "calls": 0, "chars": 0, "carried": 0, "next_ctx": 0})
+            t["calls"] += 1
+            t["chars"] += chars
+            t["carried"] += carried
+            t["next_ctx"] += nctx
+        else:
+            group, key, n, carried, ctx = v
+            g = groups.setdefault(group, {}).setdefault(key, {"key": key, "calls": 0, "carried": 0, "ctx": 0})
+            g["calls"] += n
+            g["carried"] += carried
+            g["ctx"] += ctx
+
+    seen, seen_msgs = set(), set()
+    for f in iter_files():
+        try:
+            real = f.resolve()
+            if real in seen or real.stat().st_mtime < since[1]:
+                continue
+        except OSError:
+            continue
+        seen.add(real)
+        tool_calls_file(real, since[0], until, seen_msgs, emit)
+    out = {"since": since[0], "until": a.until and until, "sessions": sessions, "buckets": buckets, "guards": guard_report(guards, a.top),
+           "tools": sorted(tools.values(), key=lambda t: -t["next_ctx"])[:a.top or None],
+           "groups": {g: sorted(v.values(), key=lambda r: -r["ctx"])[:a.top or None]
+                      for g, v in groups.items()}}
+    if a.json:
+        print(json.dumps(out, indent=1))
+        return 0
+    return print_tool_calls(a, out)

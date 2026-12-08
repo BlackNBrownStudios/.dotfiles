@@ -443,29 +443,33 @@ test("a row action after the server filtered names the row on screen, not its pl
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "the re-read keeps the view");
 });
 
-// hub_core::tasks::SprintRow as /api/sprints sends it: the columns and heads of one table, a row per window.
-const SPR_COLS = ["project", "version", "started", "cut", "left", "done", "finish", "build"].map((key) => ({ key, role: key === "project" ? "lead" : "" }));
+// The shared table's summary of `n` rows over `keys` (hub_core::table::Summary), `lead` the phone's lead column.
+const sprSum = (keys, n, lead, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [],
+  columns: keys.map((key) => ({ key, role: key === lead ? "lead" : "", sort: null, next_sort: key, next_dir: "desc" })), ...o });
+// hub_core::tasks::SprintRow as /api/sprints sends it: the `sw` table, a row per window, and its heads.
 const SPR_HEADS = { project: "PROJECT", version: "VERSION", started: "STARTED", cut: "CUT", left: "LEFT", done: "DONE", finish: "FINISH (7d rate)", build: "BUILD" };
 const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", queued: false, started: "11-19 14:25", cut: "11-19 15:59", left: "49m", done: "0/2", finish: "~15:40", late: false, build: "none", ...o });
 const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: "queued", done: "0/1" });
 // The other tables' heads ride the same read (hub_core::project_sprints PAST_HEADS, LAST_HEADS, sprint_page::GROUP_HEAD).
 const SPR_PAST_HEADS = { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" };
 const SPR_LAST_HEADS = { project: "PROJECT", version: "VERSION", line: "SCORE" };
-const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS,
+const sprLink = (project, version) => `#projects/bnb%2F${project}/sprint/${version}`;
+const sprAnswer = (rows, o = {}) => ({ rows, table: { ...sprSum(Object.keys(SPR_HEADS), rows.length, "project"), links: rows.map((r) => ({ version: sprLink(r.project, r.version) })) }, heads: SPR_HEADS,
   past_heads: SPR_PAST_HEADS, last_heads: SPR_LAST_HEADS, group_head: "AREA", ...o });
+// The unscoped read's Last score table (`sl`), one row per project.
+const sprLastOf = (last) => ({ last, last_table: { ...sprSum(Object.keys(SPR_LAST_HEADS), last.length, "project"), links: last.map((l) => ({ version: sprLink(l.project, l.version) })) } });
 
 test("a failed re-read of the sprints keeps the windows and says above them that they were not read", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], { last: [] }) };
+  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], sprLastOf([])) };
   vm.runInContext(`sprst.data = null; st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
   ctx.answers["/api/sprints"] = "notes down";
   vm.runInContext("refreshSprints();", ctx);
   await settle(); await settle();
-  const html = box("p-sprints").innerHTML;
-  assert.match(html, /^<div class="kb-card err">Last read kept, not read again: Could not read sprints \(HTTP 502\): notes down/);
-  assert.match(html, /v0\.3\.0/, "the windows last read stay");
+  assert.match(box("p-sprints").innerHTML, /^<div class="kb-card err">Last read kept, not read again: Could not read sprints \(HTTP 502\): notes down/);
+  assert.match(box("p-sw-all").innerHTML, /v0\.3\.0/, "the windows last read stay");
   // NEGATIVE CONTROL: a good read takes the line off.
-  ctx.answers["/api/sprints"] = sprAnswer([sprRow({})], { last: [] });
+  ctx.answers["/api/sprints"] = sprAnswer([sprRow({})], sprLastOf([]));
   vm.runInContext("refreshSprints();", ctx);
   await settle(); await settle();
   assert.doesNotMatch(box("p-sprints").innerHTML, /Last read kept/);
@@ -477,71 +481,75 @@ test("Board shows rows only: the windows are the Sprints tab's", async () => {
   assert.doesNotMatch(read().rows, /Sprints|v0\.3\.0|de-1/, "a window is not a row");
 });
 
-test("Projects > Sprints is one row per window, its version a link to its page, then each project's last score", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], { last: [{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }] }) };
+test("Projects > Sprints is the windows' shared table, its version a link to its page, then each project's last score", async () => {
+  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], sprLastOf([{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }])) };
   vm.runInContext(`sprst.data = null; queryStale("/api/sprints"); st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
-  const html = box("p-sprints").innerHTML;
-  assert.match(html, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2>/);
+  assert.match(box("p-sprints").innerHTML, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2><div id="p-sw-all"><\/div>.*Last score <span class="n">1<\/span>.*<div id="p-sl"><\/div>/s);
+  const html = box("p-sw-all").innerHTML, last = box("p-sl").innerHTML;
+  assert.match(html, /<div data-tbl="sw">.*id="p-sw-all-q"/s, "the windows draw with their own bar, under their own prefix");
   assert.match(html, /<td><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.1">v0\.3\.1<\/a><\/td><td>11-19 15:59<\/td><td>11-20 15:59<\/td><td class="muted">queued<\/td>/, "a queued sprint starts at the open one's cut");
   assert.match(html, />FINISH \(7d rate\)</);
   assert.match(html, /<td>11-19 14:25<\/td><td>11-19 15:59<\/td><td>49m<\/td><td>0\/2<\/td><td>~15:40<\/td><td>-<\/td>/);
   assert.match(html, /<td class="warn">over<\/td>.*<td class="warn">~11-20 09:00 late<\/td>/s, "a finish after the cut is marked late");
-  assert.match(html, /Last score <span class="n">1<\/span>.*<td>demo<\/td><td>v0\.2\.0<\/td><td class="wrap muted">delivered 3 of 4<\/td>/s);
-  assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>/, "a version links to its sprint page");
+  assert.match(last, /<div data-tbl="sl">.*<td>demo<\/td><td><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a><\/td><td class="wrap muted">delivered 3 of 4<\/td>/s);
   assert.doesNotMatch(html, /data-spr|data-stask|de-1/, "no window folds open to its tasks");
-  // The control: no window at all is a line, never an empty table.
-  ctx.answers["/api/sprints"] = sprAnswer([], { last: [] });
-  vm.runInContext(`sprst.data = null; refreshSprints();`, ctx);
+  // A view change re-reads the windows under their own keys.
+  ctx.sent = [];
+  vm.runInContext(`st.views.projects = "swq=project:late"; refreshSprints();`, ctx);
   await settle(); await settle();
-  assert.match(box("p-sprints").innerHTML, /No window is open or queued\..*No project has a scored window\./s);
+  assert.ok(ctx.sent.some((x) => x.u === "/api/sprints?swq=project%3Alate"), JSON.stringify(ctx.sent));
+  // The control: no window at all is a line, never an empty table.
+  ctx.answers["/api/sprints"] = sprAnswer([], sprLastOf([]));
+  vm.runInContext(`st.views.projects = ""; sprst.data = null; refreshSprints();`, ctx);
+  await settle(); await settle();
+  assert.match(box("p-sw-all").innerHTML, /No window is open or queued\./);
+  assert.match(box("p-sl").innerHTML, /No project has a scored window\./);
 });
 
-test("a project's Sprint tab has its open window, the queued one, and the scored past newest first, each version a link", async () => {
-  const past = [{ version: "v0.2.0", link: "#projects/bnb%2Fdemo/sprint/v0.2.0", opened: "11-10", cut: "11-17", committed: 5, delivered: 4, carried: 1, dropped: 0, interrupted: 2, timing: "1d late", line: "delivered 4 of 5" }, { version: "v0.1.0", link: "#projects/bnb%2Fdemo/sprint/v0.1.0", opened: null, cut: null, committed: 3, delivered: 3, carried: 0, dropped: 0, interrupted: 0, timing: null, line: "delivered 3 of 3" }];
-  const areas = { heads: ["v0.1.0", "v0.2.0"].map((version) => ({ version, link: `#projects/bnb%2Fdemo/sprint/${version}` })),
-    lines: [{ group: "Tests, CI and benches", cells: ["3/8", "48/80"] }, { group: "Engine", cells: [null, "40/90"] }], errors: ["v0.0.9: no sprints/v0.0.9.md"] };
-  ctx.answers = { "/api/projects/demo/page": { ...page, sprint_past: past }, "/api/sprints?scope=bnb%2Fdemo": sprAnswer([sprRow({}), sprQueued()]), "/api/sprints/across?scope=bnb%2Fdemo": areas };
-  vm.runInContext("sprst.data = null; sprst.across = null", ctx);
+test("a project's Sprint tab has its windows on one table, the scored past newest first, and By area across sprints", async () => {
+  const past = [{ version: "v0.2.0", opened: "11-10", cut: "11-17", committed: 5, delivered: 4, carried: 1, dropped: 0, interrupted: 2, timing: "1d late", line: "delivered 4 of 5" }, { version: "v0.1.0", opened: null, cut: null, committed: 3, delivered: 3, carried: 0, dropped: 0, interrupted: 0, timing: null, line: "delivered 3 of 3" }];
+  const past_table = { ...sprSum(Object.keys(SPR_PAST_HEADS), 2, "version"), links: past.map((p) => ({ version: sprLink("demo", p.version) })) };
+  const areas = { scope: "bnb/demo", heads: ["v0.1.0", "v0.2.0"].map((version) => ({ version, link: sprLink("demo", version) })),
+    lines: [{ group: "Tests, CI and benches", cells: ["3/8", "48/80"] }, { group: "Engine", cells: [null, "40/90"] }], table: sprSum(["group"], 2, "group"), errors: ["v0.0.9: no sprints/v0.0.9.md"] };
+  ctx.answers = { "/api/projects/demo/page": page, "/api/sprints?scope=bnb%2Fdemo": sprAnswer([sprRow({}), sprQueued()], { past, past_table, errors: [] }), "/api/sprints/across?scope=bnb%2Fdemo": areas };
+  vm.runInContext("sprst.data = null; sprAcross.data = null", ctx);
   draw(list([card({})]), "bnb/demo");
   vm.runInContext(`pInner("sprint");`, ctx);
-  await settle(); await settle();
+  await settle(); await settle(); await settle();
   const sprint = pinOf(read().pane, "sprint");
   assert.doesNotMatch(sprint, /hidden/, "the Sprint tab shows");
   const at = (re) => sprint.search(re);
-  const [open, queued, pastAt] = [at(/id="sec-p-sprint">Sprint <span class="n">1</), at(/id="sec-p-sprint-queued">Queued <span class="n">1</), at(/id="sec-p-sprint-past">Past <span class="n">2</)];
-  assert.ok(open >= 0 && open < queued && queued < pastAt, sprint);
-  assert.match(sprint.slice(open, queued), /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>/, "the open window's version links to its page");
-  assert.doesNotMatch(sprint.slice(open, queued), /v0\.3\.1/, "the queued window is not the open one");
-  assert.match(sprint.slice(queued, pastAt), /v0\.3\.1.*queued/s);
-  const acrossAt = at(/id="sec-p-sprint-across">By area across sprints <span class="n">2</);
-  assert.ok(pastAt < acrossAt, "By area across sprints sits under Past");
-  const pastHtml = sprint.slice(pastAt, acrossAt), across = sprint.slice(acrossAt);
+  const [open, pastAt, acrossAt] = [at(/id="sec-p-sprint">Sprint <span class="n">2</), at(/id="sec-p-sprint-past">Past <span class="n">2</), at(/id="sec-p-sprint-across">By area across sprints <span class="n">2</)];
+  assert.ok(open >= 0 && open < pastAt && pastAt < acrossAt, sprint);
+  assert.doesNotMatch(sprint, /sec-p-sprint-queued/, "queued is a chip of the windows' table, not a section");
+  const windows = box("p-sw").innerHTML, pastHtml = box("p-sh").innerHTML, across = box("p-sa").innerHTML;
+  assert.match(windows, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>.*v0\.3\.1.*queued/s, "the open and queued windows share one table");
   assert.match(across, /<th class="n" data-label="v0\.1\.0"><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.1\.0">v0\.1\.0<\/a><\/th><th class="n" data-label="v0\.2\.0">/, "one column per window, oldest first, each head a link to its page");
   assert.match(across, /<td>Tests, CI and benches<\/td><td class="n">3\/8<\/td><td class="n">48\/80<\/td>/);
   assert.match(across, /<td>Engine<\/td><td class="n muted">-<\/td>/, "a window with no row of the area says -");
   assert.match(across, /<div class="kb-card err">v0\.0\.9: no sprints\/v0\.0\.9\.md<\/div>/, "a window that failed to read is said");
+  assert.match(across, /<div data-tbl="sa">/, "By area across sprints keeps its own view keys");
   assert.ok(pastHtml.indexOf("v0.2.0") >= 0 && pastHtml.indexOf("v0.2.0") < pastHtml.indexOf("v0.1.0"), "newest first");
   assert.match(pastHtml, /<td class="warn">1d late<\/td>/, "a late cut is marked");
   assert.match(pastHtml, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a>/, "a scored version links to its page");
   assert.doesNotMatch(pastHtml, /delivered 4 of 5|data-past/, "no past row folds open");
-  assert.match(pastHtml, /<th data-role="lead" data-label="VERSION">VERSION<\/th><th data-role="" data-label="OPENED">/, "Past's heads are the served ones");
-  assert.match(across, /<tr><th data-role="lead" data-label="AREA">AREA<\/th>/, "the area column's head is the served one");
+  assert.match(pastHtml, /<th data-role="lead" data-label="VERSION">/, "Past's heads are the served ones");
+  assert.match(across, /<th data-role="lead" data-label="AREA">/, "the area column's head is the served one");
   assert.ok(ctx.sent.some((x) => x.u === "/api/sprints?scope=bnb%2Fdemo"), "the project's windows are read under its scope");
 });
 
 test("a sprint page's deep link splits off its version, and its By area rows narrow the rows below", () => {
   const sp = JSON.parse(vm.runInContext(`JSON.stringify(pSplit("bnb/demo/sprint/v0.3.0"))`, ctx));
   assert.deepEqual(sp, { key: "bnb/demo", inner: "sprint", dept: "", sprint: "v0.3.0" });
-  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: ["11-19 to 11-20", "delivered 2 of 3"], errors: [], by_area: [{ group: "Engine", rows: 2 }, { group: "Look and UI", rows: 1 }] }, area_heads: { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" }, table: { total: 3 }, rows: [] };
+  const area_heads = { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" };
+  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: ["11-19 to 11-20", "delivered 2 of 3"], errors: [] },
+    areas: [{ group: "Engine", rows: 2 }, { group: "Look and UI", rows: 1 }], area_table: sprSum(Object.keys(area_heads), 2, "group"), area_heads, table: { total: 3 }, rows: [] };
   const html = vm.runInContext(`spgHead(${JSON.stringify(d)})`, ctx);
   assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">previous<\/a> <span class="muted">next<\/span>/, "prev and next are links where there is a neighbour");
-  assert.match(html, /<tr class="jr" data-tqc="group:Engine"/);
-  assert.match(html, /data-tqc="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
-  const head = html.match(/<tr><th.*?<\/tr>/)[0];
-  assert.equal((head.match(/data-role="lead"/g) || []).length, 1, "the By area header leads with the area");
-  assert.ok((head.match(/data-role="glance"/g) || []).length <= 3, "and glances at no more than 3");
-  assert.match(html, /<div class="panel kb-scroll" data-tbl="sp">/, "the rollup sits inside the table's own block, so the table's click handler hears it");
+  assert.match(html, /<tr class="jr" data-spgroup="group:Engine"/);
+  assert.match(html, /data-spgroup="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
+  assert.match(html, /<div data-tbl="sb">.*id="spg-area-q"/s, "the rollup is its own shared table, under its own prefix");
 });
 
 test("Enter on a row opens its project, and Back shows no list read under the old view", async () => {
