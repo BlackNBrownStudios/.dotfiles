@@ -6,38 +6,27 @@
 # object (store kpi-live, src/bench/live.rs, says what each is). comms and judge are their snapshot's KPI
 # object, none when there is none or it is stale, so both KPIs show - rather than an old number. owners is
 # `fact-owners count --json`'s {owner_debt, unowned}, counted there and never here, read as now rows. An
-# agent-ask that cannot be read gives no ask KPIs. Every read runs at once (reads_go).
+# agent-ask that cannot be read gives no ask KPIs. Every read runs at once (par_go).
 kpi_live() {
-  local d rc NO=()
-  local -A READS=()
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-live.XXXXXX") || return 1
-  reads_go "$d" asks $BENCH_ASKS_ALL_CMD
-  reads_go "$d" comms $BENCH_COMMS_CMD kpi --json
-  reads_go "$d" judge $BENCH_JUDGE_CMD kpi --json
-  reads_go "$d" owners timeout 60 $BENCH_OWNERS_CMD count --json
-  reads_go "$d" parity parity_kpi "$1"
-  reads_go "$d" pool pool_reads "$1"
-  churn_go "$d"
-  reads_wait asks cap merges
-  bench_store kpi-live --at "$1" "${NO[@]}" --events "$d/events" --cap "$d/cap" --merges "$d/merges" \
-    --asks "$d/asks" --comms "$d/comms" --judge "$d/judge" --owners "$d/owners" --parity "$d/parity" \
-    --starts "$CLAUDE_STARTUP_LOG" --calls "$BENCH_CALLS" --pool "$d/pool"
-  rc=$?; rm -rf "$d"; return "$rc"
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads kpi_live "$@"; return; }
+  local PAR PAR_PIDS no
+  par_open || return 1
+  par_go asks quiet $BENCH_ASKS_ALL_CMD
+  par_go comms quiet $BENCH_COMMS_CMD kpi --json
+  par_go judge quiet $BENCH_JUDGE_CMD kpi --json
+  par_go owners quiet timeout 60 $BENCH_OWNERS_CMD count --json
+  par_go parity parity_kpi "$1"
+  par_go pool pool_reads "$1"
+  churn_go
+  par_wait
+  mapfile -t no < <(par_failed asks events cap merges)
+  bench_store kpi-live --at "$1" "${no[@]}" --events "$PAR/events" --cap "$PAR/cap" --merges "$PAR/merges" \
+    --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --parity "$PAR/parity" \
+    --starts "$CLAUDE_STARTUP_LOG" --calls "$BENCH_CALLS" --pool "$PAR/pool"
 }
 
-# reads_go <dir> <name> <cmd>... -> runs cmd in the background, its stdout in <dir>/<name> and its pid in
-# the caller's READS[<name>] (`local -A READS=()`), so a verb's reads run at once, as process
-# substitutions did, and still give their exit status.
-reads_go() { local d=$1 n=$2; shift 2; "$@" >"$d/$n" 2>/dev/null & READS[$n]=$!; }
-
-# reads_wait <name>... -> waits for every read reads_go started and adds --no-<name> to the caller's NO
-# for each named one that failed: the store op then reads that input as unknown, never as empty.
-reads_wait() {
-  local n
-  for n in "${!READS[@]}"; do
-    wait "${READS[$n]}" || case " $* " in *" $n "*) NO+=("--no-$n") ;; esac
-  done
-}
+# quiet <cmd>... -> cmd with its stderr dropped: a reader whose failure the store op reports itself.
+quiet() { "$@" 2>/dev/null; }
 
 # pool_reads <now> -> what pool_busy_share is read from: the time average of cc:pool_busy over
 # cc:pool_slots, summed over the pools fleet-dispatch's idle-pool rank term watches (BENCH_CLASSES
@@ -55,27 +44,28 @@ pool_reads() {
   done
 }
 
-# churn_go <dir> -> starts the churn inputs' reads (store churn, src/bench/churn.rs): events,
-# agent-runtime's chain events (inflow_events), cap, the board's daily cap counts (notes', one reader of
-# the predicate), and merges, the dotfiles merge dates. An event log that cannot be read adds
-# --no-events to the caller's NO; reads_wait marks a failed cap or merges read. Each leaves its KPIs
-# null, never 0.
+# churn_go -> starts the churn inputs' sections (store churn, src/bench/churn.rs): events,
+# agent-runtime's chain events (churn_events), cap, the board's daily cap counts (notes', one reader of
+# the predicate), and merges, the dotfiles merge dates. par_failed marks each read that failed, so its
+# KPIs read null, never 0.
 churn_go() {
-  [ -r "$BENCH_INGEST" ] || NO+=(--no-events)
-  reads_go "$1" events inflow_events agent-runtime
-  reads_go "$1" cap $BENCH_INTAKE_CMD
-  reads_go "$1" merges $BENCH_CHURN_MERGES_CMD
+  par_go events churn_events
+  par_go cap quiet $BENCH_INTAKE_CMD
+  par_go merges quiet $BENCH_CHURN_MERGES_CMD
 }
+
+# churn_events -> agent-runtime's chain events; fails when the event log cannot be read.
+churn_events() { [ -r "$BENCH_INGEST" ] || return 1; inflow_events agent-runtime; return 0; }
 
 # churn_reads <cmd> <arg>... -> cmd with the churn inputs added.
 churn_reads() {
-  local d rc NO=()
-  local -A READS=()
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-churn.XXXXXX") || return 1
-  churn_go "$d"
-  reads_wait cap merges
-  "$@" "${NO[@]}" --events "$d/events" --cap "$d/cap" --merges "$d/merges"
-  rc=$?; rm -rf "$d"; return "$rc"
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads churn_reads "$@"; return; }
+  local PAR PAR_PIDS no
+  par_open || return 1
+  churn_go
+  par_wait
+  mapfile -t no < <(par_failed events cap merges)
+  "$@" "${no[@]}" --events "$PAR/events" --cap "$PAR/cap" --merges "$PAR/merges"
 }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
