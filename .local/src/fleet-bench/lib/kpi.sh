@@ -607,7 +607,9 @@ landed_events() {
 # phase for an item of a plan chain, else untyped. source is its board row's (row_source, the rule inflow counts by; no row). target
 # is the first that holds: kpi (a claim in effect.jsonl names its row or item:<slug>, or the row carried
 # #kpi/), red (a red item: its red tag, a red( task, or a reds row), requested (#requested or
-# #why/requested), why/<reason> (the last #why/ the row carried), none. The row's tags are folded from
+# #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (ask_target: its plan's
+# other phases' rows, then what filed it: the human is requested, a board row or an item is that one's target, a session
+# is session, its own filing with no ask recorded), none. The row's tags are folded from
 # its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#.
 # Per group: landed, share, dollars (gateway beats list, as in models_json) and their share, held (no
 # outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
@@ -644,7 +646,27 @@ landed_json() {
     | ([$ev[] | .ts[0:10]] | min) as $began
     | ($eff | map(select(.type == "claim"))) as $claims
     | ($eff | map(select(.type == "verdict")) | group_by([.subject, .kpi]) | map({key: "\(.[0].subject) \(.[0].kpi)", value: (sort_by(.at) | last | .verdict)}) | from_entries) as $verdict
-    | [$items[] | select(.project == $p and landed)
+    # a row'"'"'s target from its tags and claims alone, null when they name none
+    | def tag_target: ([.[] | select(startswith("why/"))] | last) as $w
+        | if any(.[]; startswith("kpi/")) then "kpi"
+          elif index("requested") or $w == "why/requested" then "requested"
+          else $w end;
+      def row_target($rk): if any($claims[]; .subject == ($rk | split(":")[1])) then "kpi" else ($by[$rk] // [] | fold | tag_target) end;
+      # the ask behind an item whose own row names no target: its plan'"'"'s (a phase takes the target another phase'"'"'s row
+      # carries), else what filed it: the human is a request, a board row is that row'"'"'s target, an item is that item'"'"'s
+      # ($d levels up), a session is its own
+      def ask_target($it; $d):
+        def of_row: (rowkey // "") | select(. != "") | row_target(.);
+        ($it | of_row)
+        // (if ($it.plan // "") != "" then first($items[] | select(.plan == $it.plan) | of_row) else null end)
+        // ($it.from // "" | if . == "human" then "requested"
+            elif startswith("board:") then ltrimstr("board:") as $k
+              | ([$by[$k][]? | select(.action == "added" or .action == "filed") | .by] | first) as $filer
+              | row_target($k) // (if $d > 0 then first($items[] | select(rowkey == $k or .slug == $filer) | ask_target(.; $d - 1)) else null end)
+            elif startswith("item:") and $d > 0 then first($items[] | select(.slug == ($it.from | ltrimstr("item:"))) | ask_target(.; $d - 1))
+            elif . == "session" then "session"
+            else null end);
+      [$items[] | select(.project == $p and landed)
        | select(.finished | ep | . != null and . >= $since and . <= $t)
        | . as $it | (rowkey // "") as $rk | ($rk | split(":")) as [$rp, $rid]
        | ($by[$rk] // []) as $evs
@@ -661,7 +683,7 @@ landed_json() {
           target: (if ($kc | length) > 0 or any($tags[]; startswith("kpi/")) then "kpi"
                    elif $isred then "red"
                    elif ($tags | index("requested")) or $why == "why/requested" then "requested"
-                   elif $why != null then $why else "none" end),
+                   elif $why != null then $why else (ask_target($it; 2) // "none") end),
           cost_usd: usd, work_min: (.work_min // "" | tonumber? // null),
           reverted: any(sids[] | $o[.] // [] | .[]; .reverted == true and (itemkey | IN($pk[]))),
           kpis: $kc, red: (if $isred then $red[.slug] // "unread" else null end)}] as $rows

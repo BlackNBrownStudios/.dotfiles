@@ -209,7 +209,8 @@
 #   fleet-bench landed [--project P] [--days N] [--json]
 #                                the items of a project (default agent-runtime) that landed in the last N days
 #                                (LANDED_DAYS, 14) by kind, by the source of their row and by target (a KPI claim,
-#                                a red, the human's request, the row's #why/, none): share, dollars, held, KPI
+#                                a red, the human's request, the row's #why/, else the ask behind a plan phase or a queue
+#                                item: its plan's, the human's, its board row's, session; none when no ask is recorded): share, dollars, held, KPI
 #                                verdicts and reds fixed behind each
 #   fleet-bench sources [--json] every claude-acct source over BENCH_QUEUE_DAYS: window points used,
 #                                dollars, landed PRs, dollars and PRs per point, and the provider hold a source stands under
