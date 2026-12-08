@@ -403,9 +403,8 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
         flat(source(wait, "releases-card", read).await)
     };
     let stamps = off(|| {
-        let at =
-            std::fs::metadata(hub_core::boards::pipeline_snapshot()).and_then(|m| m.modified());
-        (at.ok(), hub_core::phone::merged_today())
+        let merged = hub_core::phone::merged_today();
+        (hub_core::pipeline::written(), merged)
     });
     let (releases, home, stamps) =
         tokio::join!(releases, home_of(&parts, &feed, &queue, &infra), stamps);

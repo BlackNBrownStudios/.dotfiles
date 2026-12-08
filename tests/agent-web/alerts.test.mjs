@@ -46,6 +46,9 @@ function rowRead(url) {
 }
 const slim = ({ about, action, evidence, pages, ...a }) => ({ ...a, ...(pages?.length ? { alerts: pages.length } : {}), ...(pages?.length === 1 ? { page: pages[0].what } : {}) });
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+// The open row's read in flight (alerts.js `alertFull`); the tab redraws in its own reaction,
+// attached first, so the row is drawn once this resolves.
+const rowLanded = () => Promise.resolve(run('QUERY.get("/api/alerts/row")?.fetching')).catch(() => {});
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const alst = run("alst");
@@ -135,7 +138,7 @@ test("a rule firing in many places is one row with its count, and opens its aler
   const tr = { dataset: { key: "alertmanager|HomelabCriticalVulnerability|" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
   assert.match(box.innerHTML, /Reading\.\.\./, "its alerts are their own read");
-  await settle();
+  await rowLanded();
   const o = box.innerHTML;
   assert.ok(!o.includes("Reading..."), "read once opened");
   assert.match(o, /<b>What to do<\/b> routed to ntfy/);
@@ -245,7 +248,7 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
   const tr = { dataset: { key: "sentinel|playground-nightly|GitHub, unity" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
   assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the list did not send the words");
-  await settle();
+  await rowLanded();
   const h = box.innerHTML;
   assert.match(h, /<b>What it checks<\/b> the nightly on main/);
   assert.match(h, /<b>Where<\/b> GitHub, unity/);
@@ -256,7 +259,7 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
   run("alst.render()");
   assert.match(box.innerHTML, /<pre class="joblog">PlayMode 2 failed<\/pre>/, "no flash of Reading...");
   assert.ok(!box.innerHTML.includes("Reading..."));
-  await settle();
+  await rowLanded();
 });
 
 test("a source that failed is an error line, and nothing firing says so", () => {
