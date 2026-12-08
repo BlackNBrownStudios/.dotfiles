@@ -97,6 +97,7 @@ pub mod session_table;
 pub mod settings;
 pub mod settings_live;
 pub mod settings_page;
+pub mod settings_rows;
 pub mod sheet_view;
 pub mod shepherd;
 pub mod signals;

@@ -524,6 +524,10 @@ const setItem = (key, label, kind, value, def, source, extra = {}) => ({
   schedule: [{ value: String(value), from: "-", until: "-", by: "agent-web", state: "In force", start: null, can_end: source !== "default" }, { value: String(def), from: "-", until: "-", by: "config file", state: "Default", start: null, can_end: false }],
   ...extra,
 });
+const PROJECT_SWITCHES = [
+  { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" },
+  { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30, prio: "focus", focus_until: "12-01 14:30" },
+];
 const settings = {
   error: null,
   tally: { total: 4, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: "Tue 22:00", stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
@@ -537,13 +541,12 @@ const settings = {
       setItem("dispatch.MODE", "Mode", "enum", "open", "open", "default", { values: ["open", "clock", "closed"] }),
     ] },
   ],
-  // The Projects group (hub_core::settings_page::ProjectsGroup): one row per project, its switches.
+  // The Projects group as settings.rs serves it: its rows as Flow's two switch tables
+  // (hub_core::settings_rows IntakeSwitches and DispatchSwitches), each with its own view.
   projects: {
     error: null,
-    rows: [
-      { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" },
-      { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30, prio: "focus", focus_until: "12-01 14:30" },
-    ],
+    intake: { rows: PROJECT_SWITCHES, table: table(2, ["project", "intake", "inbox"], ["all", "paused", "inbox off"], { intake: ["open", "paused"], inbox: ["on", "off"] }) },
+    dispatch: { rows: PROJECT_SWITCHES, table: table(2, ["project", "stage", "dispatch", "share", "focus"], ["all", "capped", "focus"], { stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }) },
     focus_hours: [2, 8, 24],
   },
 };
@@ -570,6 +573,9 @@ const settingsLive = {
       { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" },
       { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
     ],
+    // settings.rs cuts the rows to the view (hub_core::settings_rows) and names every hold in `held`.
+    table: table(2, ["resource", "kind", "by", "since", "until", "why"], ["all", "resource", "claim"], { kind: ["resource", "claim"], by: ["human", "agent-23"] }),
+    held: [{ resource: "dispatch", by: "human", until: "Mon 30 Nov 12:00", level: "ok" }, { resource: "mac-desktop", by: "agent-23", until: "-", level: "ok" }],
   },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
   watches: {
@@ -579,6 +585,7 @@ const settingsLive = {
       { name: "gateway-latency", state: "OK", level: "ok", severity: "medium", system: "llm", what: shown("note", "The gateway answers within its p95 budget"), paused: false, quarantine: null, can_quarantine: false },
       { name: "store-sync-lag", state: "OK", level: "neutral", severity: "low", system: "notes", what: shown("note", "The notes store syncs within ten minutes"), paused: true, quarantine: null, can_quarantine: false },
     ],
+    table: table(3, ["watch", "state", "severity", "system", "checks", "quarantine"], ["all", "red", "paused"], { state: ["TRIP", "OK"], severity: ["high", "medium", "low"], system: ["fleet", "llm", "notes"] }),
   },
 };
 
@@ -662,7 +669,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/home/cards sends the work site's (cards::home).
+// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/home/cards sends the work site's (cards::site).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label, value, tone: t })),
   lists: [{ head: first_head, rows: first.map(([text, sub, t = "warn"]) => ({ text, sub, tone: t, link: null })) }],
@@ -733,7 +740,7 @@ const CARDS_RS = readFileSync(new URL("../../../.local/src/hub-core/src/cards.rs
 const ids = (name) => [...CARDS_RS.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
 const byTab = (tab) => GRID_CARDS.find((c) => c.tab === tab) ?? (() => { throw new Error(`hub_core::cards has a card "${tab}" that fixtures.mjs GRID_CARDS lacks`); })();
 export const CARD_ORDER = ids("ORDER");
-// cards::home: the cards of Home's site's Overview section (cards::SECTION), in ORDER.
+// cards::site("work"): the cards of Home's site's Overview section (cards::SECTION), here in ORDER.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const homeCards = CARD_ORDER.filter((t) => SECTION.get(t) === "work").map(byTab);
 export const FIXTURES = {
