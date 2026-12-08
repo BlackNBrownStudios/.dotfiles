@@ -748,6 +748,33 @@ async fn a_ledger_pass_that_changes_nothing_the_view_reads_is_not_drawn_again() 
     );
 }
 
+/// The runs come through `from_builds`, as a request's do: two ledger reads that derive the same
+/// runs are one view key, a quarantine change is another.
+#[tokio::test]
+async fn two_ledger_reads_with_the_same_runs_draw_the_view_once() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (from, cache) = (FromCache::new("test-from"), ViewCache::new("test"));
+    let drawn = Counter::default();
+    let q = Query::default();
+    let mut bodies = vec![];
+    for (at, quarantine) in [(1, vec![]), (2, vec![]), (3, vec![Lane::default()])] {
+        let b = Arc::new(Builds {
+            at,
+            quarantine,
+            ..Default::default()
+        });
+        let src = Sources {
+            from: from_builds(&from, &b, None).await.unwrap(),
+            builds: b,
+            flake: Reading::default(),
+            registry: None,
+        };
+        bodies.push(shown(&cache, src, q.clone(), counted(&drawn, true)).await);
+        assert_eq!(drawn.load(SeqCst), if at < 3 { 1 } else { 2 });
+    }
+    assert_eq!(bodies[1], r#"{"at":2,"n":0}"#, "the kept draw, the new age");
+}
+
 /// NEGATIVE CONTROLS for the test above: a quarantine change is a new key, and an unsettled
 /// draw (a lane that failed to load) is shown and drawn again behind the next request.
 #[tokio::test]

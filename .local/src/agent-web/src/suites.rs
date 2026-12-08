@@ -26,7 +26,7 @@
 //! change wakes the section as the ledger's does (`Paths::is_ledger_file`).
 //!
 //! The drawn body is kept for the reads it was drawn from (`SHOWN`): the ledger read, the flake
-//! file and the registry, each by identity (the ledger's runs as the read before when unchanged), and the view keys. A reload, a second tab or the poll
+//! file and the registry, each by identity, and the view keys. The ledger's runs are interned (`interned`): a read that derives the same runs is the same `Arc`, so a key built from any other `Arc<FromBuilds>` never hits. A reload, a second tab or the poll
 //! on the same view inside one ledger read answers it without drawing again (one slot: two views
 //! asked in turn draw each time); a lane that failed to load or a flake
 //! file that did not read is shown and drawn again on the next request.
@@ -489,6 +489,7 @@ impl FromCache {
 }
 
 /// `new`, or the `Arc` of `last` when it holds the same runs and quarantine; `new` becomes `last`.
+/// Only the read just before is compared: a ledger that returns to earlier runs draws once more.
 fn interned(last: &Mutex<Option<Arc<FromBuilds>>>, new: FromBuilds) -> Arc<FromBuilds> {
     let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
     match last.as_ref() {
