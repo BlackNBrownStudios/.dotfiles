@@ -1272,19 +1272,19 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
     location: { pathname: "/", hash: "#flow/inbox" },
     history: { url: "", replaceState(a, b, u) { this.url = u; } },
     // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
-    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url.split("?")[0], () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
   });
   const page = readFileSync(new URL("../src/index.html", dir), "utf8");
   for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });
   ready.forEach((f) => f());
   vm.runInContext("conn.open = true; drawnCheck()", c);
   const flush = async () => { await settle(); await settle(); for (const f of frames.splice(0)) f(); await settle(); };
-  const answerAll = async (skip) => { for (const [u, f] of [...waits]) if (u !== skip) { waits.delete(u); f(); } await flush(); };
+  const answerAll = async (skip) => { for (const [u, f] of [...waits]) if (!skip || !u.startsWith(skip)) { waits.delete(u); f(); } await flush(); };
   await answerAll("/api/tasks/inbox");
   await answerAll("/api/tasks/inbox");
   assert.ok(urls.some((u) => u.startsWith("/api/tasks/inbox")), `the inbox's lines are read: ${urls.join(" ")}`);
   assert.equal(main.dataset.drawn, undefined, "the waiting lines are still out");
-  for (let i = 0; i < 4 && waits.size; i++) await answerAll();
+  for (let i = 0; i < 20 && waits.size; i++) await answerAll();
   await flush();
   assert.equal(main.dataset.drawn, "flow", `reads: ${urls.join(" ")}; tab ${vm.runInContext("st.tab", c)}`);
 });
