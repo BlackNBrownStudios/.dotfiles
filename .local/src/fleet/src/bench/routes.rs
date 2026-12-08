@@ -12,7 +12,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// The `date` triage_shape's watch row carries as a stand-in: 2026-01-01.
-const SHAPE_SINCE: i64 = 1_767_268_800;
+const SHAPE_SINCE: i64 = 1_767_268_800; // mechanism: the same day the alert shape names
 
 /// awk's `[[:space:]]`.
 fn is_space(c: char) -> bool {
@@ -496,13 +496,8 @@ impl Ctx {
         };
         let cause = short_sha(&with_fault(re));
         let owned = route.len() > 6 && route.starts_with("owned:");
-        if watch.is_some() && route == "alert" {
-            note = format!("agent work, one ask for the human's part: {fix}; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any");
-        } else if watch.is_some() && owned {
-            note = format!(
-                "owned by {}: {fix}; get that work running, or fix it here",
-                &route[6..]
-            );
+        if watch.is_some() {
+            note = watch_note(&route, &fix).unwrap_or(note);
         }
         if !note.is_empty() {
             text += &format!("; {note}");
@@ -514,17 +509,8 @@ impl Ctx {
                 text += &self.system_note(&ids, sk);
             }
         }
-        let mut extra: Vec<&str> = Vec::new();
-        for t in tags.split(is_ifs).filter(|t| !t.is_empty() && *t != "-") {
-            match t.starts_with('#') {
-                true => text += &format!(" {t}"),
-                false => extra.push(t),
-            }
-        }
-        format!(
-            "{key}\t{text}\t{pri}\t{route}\t{cause}\t{}\n",
-            extra.join(" ")
-        )
+        let (hashtags, extra) = split_tags(&tags);
+        format!("{key}\t{text}{hashtags}\t{pri}\t{route}\t{cause}\t{extra}\n")
     }
 
     /// The note route line `i` adds to a row, `None` for a route the table does not know (said).
@@ -628,6 +614,33 @@ impl Ctx {
         }
         out + &owned
     }
+}
+
+/// The note a watch's red carries for an alert or owned route, in place of the route's own.
+fn watch_note(route: &str, fix: &str) -> Option<String> {
+    match route {
+        "alert" => Some(format!("agent work, one ask for the human's part: {fix}; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any")),
+        r if r.len() > 6 && r.starts_with("owned:") => Some(format!(
+            "owned by {}: {fix}; get that work running, or fix it here",
+            &r[6..]
+        )),
+        _ => None,
+    }
+}
+
+/// A route line's tags split as triage_route reads them: each `#tag` appended to the text (` #a #b`),
+/// the rest as the extra column, space-joined; `-` is no tag.
+fn split_tags(tags: &str) -> (String, String) {
+    let mut hashtags = String::new();
+    let mut extra: Vec<&str> = Vec::new();
+    for t in tags.split(is_ifs).filter(|t| !t.is_empty() && *t != "-") {
+        if t.starts_with('#') {
+            hashtags += &format!(" {t}");
+        } else {
+            extra.push(t);
+        }
+    }
+    (hashtags, extra.join(" "))
 }
 
 /// `<dir>/*<ext>` as bash globs it: no dot-names, in the locale's order, each with its name less
