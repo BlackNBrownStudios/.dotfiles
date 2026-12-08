@@ -837,9 +837,15 @@ fn a_lane_move_keeps_the_id_release_parent_and_details_and_adds_the_new_ones() {
     let src = "# demo\nVersion: v0.4.0\n\n## Tasks\n- [ ] fix(api): the bug #v0.5.0 #of/dm-1 <!-- id:dm-7 -->\n  goal: it works\n- [ ] other row <!-- id:dm-8 -->\n";
     let dest =
         "# demo - agent board\nVersion: v0.4.0\n\n## Tasks\n- [ ] agent row <!-- id:dm-9 -->\n";
-    let m = lift_lane(src, dest, &w("dm-7"), &["capability: physical".into()])
-        .unwrap()
-        .unwrap();
+    let m = lift_lane(
+        src,
+        dest,
+        &w("dm-7"),
+        Lane::Human,
+        &["capability: physical".into()],
+    )
+    .unwrap()
+    .unwrap();
     // a row aimed at a later release keeps that aim on the other lane
     assert_eq!(
         m.line,
@@ -851,5 +857,52 @@ fn a_lane_move_keeps_the_id_release_parent_and_details_and_adds_the_new_ones() {
     assert!(!m.src.contains("dm-7") && !m.src.contains("goal: it works"));
     assert!(m.src.contains("dm-8") && m.dest.contains("dm-9"));
     // negative control: a row the source does not hold moves nothing
-    assert!(lift_lane(src, dest, &w("dm-9"), &[]).unwrap().is_none());
+    assert!(lift_lane(src, dest, &w("dm-9"), Lane::Human, &[])
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn a_lane_move_rewrites_an_owner_tag_to_the_new_lane_and_stamps_none() {
+    let src = "# demo\nVersion: v0.4.0\n\n## Tasks\n- [ ] fix(api): a #high #owner/agent <!-- id:dm-7 -->\n- [ ] fix(api): b #high <!-- id:dm-8 -->\n";
+    let dest = "# demo\nVersion: v0.4.0\n\n## Tasks\n";
+    let m = lift_lane(src, dest, &w("dm-7"), Lane::Human, &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        m.line,
+        "- [ ] fix(api): a #high #owner/human <!-- id:dm-7 -->"
+    );
+    // NEGATIVE CONTROL: a row with no owner tag moves as written; the stamp of every row is the migration's.
+    let m = lift_lane(src, dest, &w("dm-8"), Lane::Agent, &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.line, "- [ ] fix(api): b #high <!-- id:dm-8 -->");
+}
+
+#[test]
+fn an_owner_tag_is_human_or_agent_and_a_new_one_replaces_the_old() {
+    assert_eq!(tag_token("owner/Agent").unwrap(), "#owner/agent");
+    assert_eq!(tag_token("#OWNER/human").unwrap(), "#owner/human");
+    // NEGATIVE CONTROL: no other owner is written, so the feed never reads a third lane.
+    for bad in ["owner/bob", "owner/", "owner/agents"] {
+        assert!(tag_token(bad).is_err(), "{bad}");
+    }
+    let row = "- [ ] fix(a): b #high #owner/agent <!-- id:dm-1 -->";
+    assert_eq!(
+        retag(row, &["#owner/human".into()], &[]),
+        "- [ ] fix(a): b #high #owner/human <!-- id:dm-1 -->"
+    );
+    // Another tag leaves the owner as it was.
+    let low = retag(row, &["#low".into()], &[]);
+    assert!(
+        low.contains("#owner/agent") && !low.contains("#high"),
+        "{low}"
+    );
+    // The word doctor names as no owner can still be taken off.
+    let bob = untag_token("owner/bob").unwrap();
+    assert_eq!(
+        retag("- [ ] fix(a): b #owner/bob <!-- id:dm-1 -->", &[], &[bob]),
+        "- [ ] fix(a): b <!-- id:dm-1 -->"
+    );
 }
