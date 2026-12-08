@@ -66,7 +66,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
         layout::page_rows("tasks"),
     );
     if let Some(first) = table.states.first_mut() {
-        first.name = FIRST_CHIP;
+        first.name = FIRST_CHIP.into();
     }
     let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept

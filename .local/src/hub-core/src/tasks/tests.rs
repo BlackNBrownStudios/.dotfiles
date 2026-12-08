@@ -805,7 +805,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
-        (chips[0].name, chips[0].n),
+        (&*chips[0].name, chips[0].n),
         ("mine", 1),
         "the default chip counts what it lists"
     );

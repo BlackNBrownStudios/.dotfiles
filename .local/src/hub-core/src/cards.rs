@@ -866,7 +866,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
 
 /// Costs: the fleet's 24h figure, this month's bill and the burn pace.
 pub fn costs(k: &crate::costs::Costs) -> Card {
-    let burn = match k.burn.level {
+    let burn = match &*k.burn.level {
         "bad" => Level::Red,
         "warn" => Level::Warn,
         "ok" => Level::Ok,
@@ -902,7 +902,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .iter()
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty())
-        .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
+        .then(|| row(k.burn.head.clone(), k.burn.stale.as_deref().unwrap_or(""), burn, None));
     c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {

@@ -624,7 +624,7 @@ fn the_candidates_table_searches_every_row_and_facets_each_reason() {
         .collect();
     assert_eq!(values, [("judge: skip", 1), ("size/l: too big", 1)]);
     assert_eq!(
-        s.states.iter().map(|c| (c.name, c.n)).collect::<Vec<_>>(),
+        s.states.iter().map(|c| (&*c.name, c.n)).collect::<Vec<_>>(),
         [("agent", 91), ("clear", 90), ("blocked", 1), ("all", 91)]
     );
     assert_eq!(s.links[90]["project"], "#projects/trader");
