@@ -67,9 +67,8 @@ const rowTarget = (r) => ({ profile: r.profile, project: r.project, lane: r.lane
 // fleet those overlap and would hold the mark off forever. A first read takes it off; setTab
 // (drawnReset) takes it off and forgets what was heard, and the stream's open checks again.
 const drawnWait = new Set(), drawnHeard = new Set();
-// Tabs whose layout is not done though their reads are (cards.js packCards: a grid drawn while
-// hidden, packed once it shows); the shown tab's mark waits for it.
-const drawnHold = new Set();
+// Tabs with a redraw due in the next frame (query.js queryTab): the mark waits for its paint.
+const drawnFrames = new Set();
 let drawnGone = false; // signed out: the page is reloading to sign in, and never draws
 function drawnCheck() {
   if (typeof requestAnimationFrame !== "function") return; // a test's vm context without frames
@@ -78,7 +77,7 @@ function drawnCheck() {
   // drawnAt is the page's own clock (performance.now) at that frame, so agent-web-shot --time reads
   // when the tab drew, not when its poll next looked.
   requestAnimationFrame(() => {
-    if (drawnWait.size || drawnHold.has(st.tab) || !conn.open || drawnGone) return;
+    if (drawnWait.size || drawnFrames.size || !conn.open || drawnGone) return;
     const m = $("main");
     if (m.dataset.drawn !== st.tab) m.dataset.drawnAt = Math.round(performance.now());
     m.dataset.drawn = st.tab;
@@ -93,61 +92,136 @@ async function api(path, opts) {
 }
 async function apiRead(path, opts) {
   const r = await reach(path, opts);
-  if (r.status === 401) { drawnGone = true; location.reload(); throw new Error("Signed out. Reloading to sign in again."); }
-  if (!r.ok) {
-    // What failed first, then the server's own words, then what to do (comms-standard, UI text).
-    const what = path.replace(/^\/api\//, "").split(/[/?]/)[0] || "the page";
-    const said = ((await r.text()) || r.statusText).trim().slice(0, 300);
-    const verb = opts && opts.method && opts.method !== "GET" ? "send to" : "read";
-    throw new Error(`Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`);
-  }
-  return r.status === 204 ? null : (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
+  if (r.status === 401) signedOut();
+  if (!r.ok) throw await refusal(path, r, "read");
+  return answerOf(r);
 }
-// A first-paint read's last answer, kept in this browser so a page opened again paints it at once
-// while the read runs (stale-while-revalidate, as the server's caches do). One key per read
-// (`key`, the path less its query), holding the one path it was read at, so a search typed into
-// a table never adds keys. `at` is when it was read, for the page to say how old it is. Keys carry
-// the build (`?v=` on this script), so a deploy never draws an answer the new code does not know,
-// and the last build's keys go at load. Only an object answer with no `error` under KEPT_MAX is kept.
-const KEPT_BUILD = (() => { try { return new URL(document.currentScript.src).searchParams.get("v") || ""; } catch { return ""; } })();
-const KEPT_ALL = "aw:kept:", KEPT_PRE = `${KEPT_ALL}${KEPT_BUILD}:`, KEPT_MAX = 300e3;
-function keptDrop(keep = "") {
-  try { for (const k of Object.keys(localStorage)) if (k.startsWith(KEPT_ALL) && !(keep && k.startsWith(keep))) localStorage.removeItem(k); } catch { /* storage off: nothing kept */ }
+function signedOut() { drawnGone = true; location.reload(); throw new Error("Signed out. Reloading to sign in again."); }
+const answerOf = async (r) => (r.status === 204 ? null : (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text());
+// What failed first, then the server's own words, then what to do (comms-standard, UI text).
+async function refusal(path, r, verb) {
+  const what = path.replace(/^\/api\//, "").split(/[/?]/)[0] || "the page";
+  const said = ((await r.text()) || r.statusText).trim().slice(0, 300);
+  return new Error(`Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`);
 }
-keptDrop(KEPT_PRE);
-function kept(path, key = path.split("?")[0]) {
-  try { const k = JSON.parse(localStorage.getItem(KEPT_PRE + key) || "null"); return k && k.path === path && typeof k.at === "number" && k.v && typeof k.v === "object" ? k : null; } catch { return null; }
-}
-async function apiKept(path, key = path.split("?")[0]) {
-  const v = await api(path);
-  try {
-    const s = JSON.stringify({ at: Date.now(), path, v });
-    if (v && typeof v === "object" && !v.error && s.length <= KEPT_MAX) localStorage.setItem(KEPT_PRE + key, s); else localStorage.removeItem(KEPT_PRE + key);
-  } catch { /* storage off or full: the next open waits for its read */ }
-  return v;
-}
-// "2m ago" for a kept answer's `at`.
-const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
-const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
 // A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
 const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
-// Run one row of the action table (POST /api/action/<name>, hub_core::action_table) with its params.
-// `ask` is the row's confirm: none, one prompt, [first, second] for a row that asks twice, or true
-// when the page already asked (a two-click card): that sends the confirm. A prompt said no to runs
-// nothing and returns null; else { action, output }, or the server's refusal thrown.
-async function actRun(name, params, ask) {
-  const asks = ask == null || ask === true ? [] : [].concat(ask);
+// The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
+// static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
+//   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
+//   route        a write route ("/api/board"), sent as o.method (POST unless named)
+//   params       the body
+//   ask          the row's confirm: a prompt, [first, second] for a row that asks twice, or true
+//                when the page already asked (a two-click card), which sends the confirm unasked
+//   button       the clicked control: disabled with a spinner and aria-busy="true" in the click
+//                itself, until the write settles
+//   patch        { key: fn(copy) }: the new answer of a kept key, shown at once (queryPatch) and
+//                put back on a failure; or a fn for state not on query.js that patches and returns
+//                its undo
+//   into         { key: fn(copy, answer) }: the changed record the server answered, written into
+//                the kept key (querySet); a fn that returns undefined leaves the key as it is
+//   invalidates  the keys marked stale once it answers (queryStale), and nothing else reads again;
+//                a fn is the own re-read of a tab not on query.js
+//   say          fn(words): where a failure is told; without one, the page's write toast says it
+//   repeat       each call is sent, the same one in flight or not (a keystroke sent twice)
+//   throws       a failure is thrown to the caller instead of said, for a caller whose try/catch
+//                already tells it (the patches are still put back first)
+//   base         a write over a hash (`notes put --base`): a 409 answers { stale: true, doc } with
+//                the doc as it is now, any other answer { stale: false, doc }
+// A failure, a refusal most often (a row that moved under kept data), puts every patch back, says
+// why, and marks the invalidates stale too, so the key is read as it really is. The same write
+// while one is in flight (a double click) sends nothing. Resolves the answer ({} when the server
+// sent none), or null: a prompt said no, the same write in flight, or a failure (said). With
+// o.throws, the same write in flight and a failure are thrown instead.
+const MUTATING = new Set();
+async function mutate(o) {
+  const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
+  const b = o.button || null, one = o.repeat ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
+  if ((one && MUTATING.has(one)) || (b && b.getAttribute && b.getAttribute("aria-busy") === "true")) {
+    if (o.throws) throw new Error("The same write is still running; try again when it answers.");
+    return null;
+  }
+  const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
-  return post(`/api/action/${encodeURIComponent(name)}`, asks.length || ask === true ? { ...params, confirm: true } : params);
+  const body = o.action && (asks.length || o.ask === true) ? { ...o.params, confirm: true } : o.params;
+  if (one) MUTATING.add(one);
+  mutateBusy(b, true);
+  const undos = [];
+  try {
+    mutatePatch(o.patch, undos);
+    const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+    if (r.status === 401) signedOut();
+    if (o.base && (r.ok || r.status === 409)) return { stale: r.status === 409, doc: await r.json() };
+    if (!r.ok) throw await refusal(path, r, "send to");
+    const v = (await answerOf(r)) ?? {};
+    mutateInto(o.into, v);
+    return v;
+  } catch (e) {
+    for (const u of undos.reverse()) u();
+    if (o.throws) throw e;
+    (o.say || mutateToast)((e && e.message) || String(e));
+    return null;
+  } finally {
+    MUTATING.delete(one);
+    mutateBusy(b, false);
+    mutateStale(o.invalidates);
+  }
 }
-// One write over the hash it was read at (`notes put --base`): { stale, doc }, the doc as saved
-// or, on a 409, as it is now. Any other refusal throws, naming `what` and the server's words.
-async function putBase(path, body, what, then = "") {
-  const r = await reach(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (r.status === 401) { location.reload(); throw new Error("Signed out. Reloading to sign in again."); }
-  if (r.ok || r.status === 409) return { stale: r.status === 409, doc: await r.json() };
-  const said = ((await r.text()) || r.statusText).trim().slice(0, 300);
-  throw new Error(`Could not save ${what} (HTTP ${r.status})${said ? ": " + said : ""}.${then}`);
+// The patches, each with its undo: a kept key at the path it was read at (a key with nothing held
+// has nothing to patch), or the fn a tab off query.js patches its own state with.
+// Each undo goes into `undos` as its patch lands, so a patch that throws still has the earlier ones
+// put back.
+function mutatePatch(patch, undos) {
+  if (!patch) return;
+  if (typeof patch === "function") { const u = patch(); if (typeof u === "function") undos.push(u); return; }
+  for (const [k, fn] of Object.entries(patch)) {
+    const p = queryPeek(k);
+    if (p && p.data !== undefined) undos.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
+  }
+}
+// The server's record into each kept key. The write is done by now: a fn that throws on an odd
+// answer is reported and the key left to its invalidate, never told as a failed write.
+function mutateInto(into, v) {
+  for (const [k, fn] of Object.entries(into || {})) {
+    try {
+      const p = queryPeek(k);
+      const next = p && p.data !== undefined ? fn(JSON.parse(JSON.stringify(p.data)), v) : undefined;
+      if (next !== undefined) querySet(p.path, next);
+    } catch (e) { (globalThis.reportError || console.error)(e); }
+  }
+}
+function mutateStale(inv) {
+  const all = [].concat(inv || []);
+  const keys = all.filter((k) => typeof k === "string");
+  if (keys.length) queryStale(keys);
+  for (const f of all) if (typeof f === "function") Promise.resolve().then(f).catch((e) => (globalThis.reportError || console.error)(e));
+}
+// The pending state of the clicked control, set in the click and cleared when the write settles.
+function mutateBusy(b, on) {
+  if (!b || !b.setAttribute) return;
+  b.disabled = on;
+  if (on) {
+    b.setAttribute("aria-busy", "true");
+    if (String(b.tagName).toLowerCase() === "button" && b.insertAdjacentHTML) b.insertAdjacentHTML("afterbegin", '<span class="spin" data-mutate-spin aria-hidden="true"></span>');
+  } else {
+    b.removeAttribute("aria-busy");
+    const s = b.querySelector && b.querySelector("[data-mutate-spin]");
+    if (s) s.remove();
+  }
+}
+// A failure no tab says itself: a toast at the foot of the page until dismissed or the next one.
+function mutateToast(words) {
+  let el = $("mutate-say");
+  if (!el && document.body) {
+    el = document.createElement("div");
+    el.id = "mutate-say"; el.className = "toast mutate-say"; el.setAttribute("role", "alert");
+    el.addEventListener("click", (e) => { if (e.target.closest("[data-mutate-x]")) el.hidden = true; });
+    document.body.append(el);
+  }
+  if (!el) return;
+  el.innerHTML = `<span>${esc(words)}</span> <button class="btn sm" data-mutate-x>Dismiss</button>`;
+  el.hidden = false;
 }
 
 // Run fn, and if it is asked for again while running, run it once more after.

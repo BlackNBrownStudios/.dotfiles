@@ -3,10 +3,12 @@
 //! sublines that need action, then a links line (each stage between two states with its 24h moves,
 //! and `held` or `paused` when it does not run), and the open entry's detail. `[` and `]` walk the
 //! states and links in flow order and the head's entry starts open; `{` and `}` walk the open
-//! entry's problems and Enter opens the queue item the marked one names. An arrow is red into a
+//! entry's problems and Enter opens the queue item the marked one names. Done's detail carries
+//! today's merges per project per hour, the Log tab's grid (`day::hour_grid`). An arrow is red into a
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
+use hub_core::boards::HourGrid;
 use hub_core::flow::{Fact, Link, LinkState, Move, Node, Pick, Rail, Toggle, Trouble};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
@@ -280,7 +282,14 @@ fn question(q: Option<&String>, p: Palette, out: &mut Vec<Line<'static>>) {
 
 /// The open state's lines: why nothing leaves it, its question, its facts, the loops and exits
 /// that leave it, its problems.
-fn node_detail(n: &Node, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
+fn node_detail(
+    n: &Node,
+    v: &LineView,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     if let Some(s) = &n.stop {
         out.push(Line::styled(format!("STOPPED {}: {s}", n.label), p.bad()));
     }
@@ -293,6 +302,18 @@ fn node_detail(n: &Node, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
         out.push(Line::styled(INBOX_POINTER, p.dim()));
     }
     fact_lines(&n.facts, p, w, out);
+    // What landed today, per project per hour: the grid the Log tab draws from the day record.
+    if let Some(g) = grid.filter(|_| n.key == "done") {
+        out.extend(
+            crate::day::hour_grid(g, p, w.saturating_sub(2))
+                .into_iter()
+                .map(|l| {
+                    let mut spans = vec![Span::raw("  ")];
+                    spans.extend(l.spans);
+                    Line::from(spans).style(l.style)
+                }),
+        );
+    }
     for m in &n.moves {
         let c = m.count.map_or("-".to_string(), |c| c.to_string());
         out.push(Line::styled(
@@ -347,9 +368,16 @@ fn move_switch(m: &Move) -> String {
     }
 }
 
-fn detail(e: &Pick, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
+fn detail(
+    e: &Pick,
+    v: &LineView,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     match e {
-        Pick::Node(n) => node_detail(n, v, p, w, out),
+        Pick::Node(n) => node_detail(n, v, grid, p, w, out),
         Pick::Link(l) => link_detail(l, v, p, w, out),
     }
 }
@@ -449,7 +477,15 @@ fn links(r: &Rail, picked: Option<&str>, p: Palette, w: usize, out: &mut Vec<Lin
 
 /// One entry per line in flow order, for a page too narrow for the arrows: a state with its count
 /// and sublines, a link indented under the arrow; the open entry's detail under it.
-fn narrow(r: &Rail, at: usize, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
+fn narrow(
+    r: &Rail,
+    at: usize,
+    v: &LineView,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     for (i, e) in r.walk().iter().enumerate() {
         match e {
             Pick::Node(n) => {
@@ -472,7 +508,7 @@ fn narrow(r: &Rail, at: usize, v: &LineView, p: Palette, w: usize, out: &mut Vec
             }
         }
         if i == at {
-            detail(e, v, p, w, out);
+            detail(e, v, grid, p, w, out);
         }
     }
 }
@@ -493,7 +529,15 @@ fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
     }
 }
 
-pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// `grid` is today's merges by hour, drawn in done's detail when done is open.
+pub fn lines(
+    r: &Rail,
+    v: &LineView,
+    graph: bool,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out = header(r, graph, p);
     let walk = r.walk();
     let at = v.at(r);
@@ -508,7 +552,7 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
             };
             wide(r, node, &widths, p, &mut out);
             if let Some(e @ Pick::Node(_)) = open {
-                detail(e, v, p, w, &mut out);
+                detail(e, v, grid, p, w, &mut out);
             }
             let link = match open {
                 Some(Pick::Link(l)) => Some(l.key.as_str()),
@@ -516,10 +560,10 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
             };
             links(r, link, p, w, &mut out);
             if let Some(e @ Pick::Link(_)) = open {
-                detail(e, v, p, w, &mut out);
+                detail(e, v, grid, p, w, &mut out);
             }
         } else {
-            narrow(r, at, v, p, w, &mut out);
+            narrow(r, at, v, grid, p, w, &mut out);
         }
     }
     said(r, p, &mut out);
@@ -673,7 +717,7 @@ mod tests {
     }
 
     fn text(r: &Rail, v: &LineView, w: usize) -> Vec<String> {
-        lines(r, v, true, P, w)
+        lines(r, v, true, None, P, w)
             .iter()
             .map(|l| plain(l).trim_end().to_string())
             .collect()
@@ -714,6 +758,43 @@ mod tests {
             t.iter().all(|l| !l.contains('!') && !l.contains('%')),
             "no mark and no percent: {t:?}"
         );
+    }
+
+    #[test]
+    fn open_done_draws_todays_merges_by_hour_under_its_facts() {
+        let rec = serde_json::json!({"merged": [
+            {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-03T16:07:38Z"},
+            {"repo": "trader", "project": "trader", "merged_at": "2026-11-03T17:04:06Z"}
+        ]});
+        let g = hub_core::boards::merges_by_hour(&rec, &chrono::Utc);
+        let mut r = rail();
+        r.open = "done".into();
+        let t: Vec<String> = lines(&r, &LineView::default(), true, Some(&g), P, 80)
+            .iter()
+            .map(plain)
+            .collect();
+        let head = t
+            .iter()
+            .position(|l| l.starts_with("  hour"))
+            .expect("grid head");
+        assert_eq!(
+            t[head..head + 4],
+            [
+                "  hour     16 17  all",
+                "  dotfiles  1  .    1",
+                "  trader    .  1    1",
+                "  merged    1  1    2",
+            ],
+            "{t:?}"
+        );
+        // NEGATIVE CONTROL: another state open, or done with no grid, draws none.
+        r.open = "running".into();
+        let t = lines(&r, &LineView::default(), true, Some(&g), P, 80);
+        assert!(t.iter().all(|l| !plain(l).contains("merged ")), "{t:?}");
+        r.open = "done".into();
+        assert!(text(&r, &LineView::default(), 80)
+            .iter()
+            .all(|l| !l.contains("merged ")));
     }
 
     #[test]

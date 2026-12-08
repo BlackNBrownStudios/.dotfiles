@@ -1,7 +1,7 @@
 ---
 name: work-comms
 description: >-
-  Draft work messages in the user's voice: warm, short, technical, plus client EOD and weekly updates (was work-update). Use for "draft a reply to <name>", "tighten this message", "write my EOD", "draft the weekly". AI-tell cleanup: de-ai-writing.
+  Draft work messages in the user's voice: warm, short, technical, plus client EOD and weekly updates. Use for "draft a reply to <name>", "tighten this message", "write my EOD", "draft the weekly". AI-tell cleanup: de-ai-writing.
 metadata:
   category: messaging
   tags: [writing, voice, work, status, client]

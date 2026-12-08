@@ -25,6 +25,7 @@ setup() {
     *) printf "%s\n" "$*" >>"$CALLS" ;;
   esac'
   stub chromium 'echo "chromium $*" >>"$CALLS"'
+  stub firefox 'echo "firefox $*" >>"$CALLS"'
   stub setsid 'shift; "$@"'
   stub notify-send 'echo "$2" >>"$NOTES"'
 }
@@ -116,4 +117,74 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1";
   run cat "$NOTES"
   assert_line "views.conf missing: $KBLAB_APP_CONF/views.conf"
   assert [ ! -e "$CALLS" ]
+}
+
+@test "route: the front door's host and hosts under it open in the panel, any other in the browser" {
+  for url in https://lab.example/x https://Agents.lab.example/a?b=1 HTTPS://ops.lab.example/; do
+    run "$SUBJECT" route "$url"
+    assert_success
+  done
+  for url in https://example.org/ 'https://evil.example/?u=lab.example' 'https://evillab.example/' \
+    'https://evil.example\@lab.example/' file:///tmp/a.html; do
+    run "$SUBJECT" route "$url"
+    assert_success
+  done
+  run grep -o -- "--app=.*" "$CALLS"
+  assert_output "--app=https://lab.example/x
+--app=https://Agents.lab.example/a?b=1
+--app=https://ops.lab.example/"
+  run grep '^firefox' "$CALLS"
+  assert_output "firefox https://example.org/
+firefox https://evil.example/?u=lab.example
+firefox https://evillab.example/
+firefox https://evil.example\\@lab.example/
+firefox file:///tmp/a.html"
+}
+
+@test "route with sites.conf missing: a note names the file and the link still opens in the browser" {
+  rm "$KBLAB_APP_CONF/sites.conf"
+  run "$SUBJECT" route https://lab.example/x
+  assert_success
+  assert_equal "$(cat "$NOTES")" "sites.conf missing: $KBLAB_APP_CONF/sites.conf"
+  assert_equal "$(cat "$CALLS")" "firefox https://lab.example/x"
+}
+
+@test "route: a kblab link the panel cannot open still opens in the browser after the note" {
+  stub hyprctl 'exit 1'
+  run "$SUBJECT" route https://agents.lab.example/x
+  assert_success
+  assert_equal "$(cat "$NOTES")" "could not read the focused monitor from hyprctl"
+  assert_equal "$(cat "$CALLS")" "firefox https://agents.lab.example/x"
+}
+
+@test "route refuses a views.conf browser that would hand the link back to the default browser" {
+  sed -i 's/^browser .*/browser xdg-open/' "$KBLAB_APP_CONF/views.conf"
+  run "$SUBJECT" route https://example.org/
+  assert_failure
+  assert_equal "$(cat "$NOTES")" "views.conf browser must name a browser, not an opener: xdg-open"
+  assert [ ! -e "$CALLS" ]
+}
+
+@test "kblab-open.desktop hands http and https links to kblab-app route" {
+  local entry="$REPO_ROOT/.local/share/applications/kblab-open.desktop"
+  run grep -x 'Exec=kblab-app route %u' "$entry"
+  assert_success
+  run grep -x 'MimeType=x-scheme-handler/http;x-scheme-handler/https;' "$entry"
+  assert_success
+}
+
+@test "route refuses an argument that is not a link, so the browser never reads it as an option" {
+  run "$SUBJECT" route --kiosk
+  assert_failure
+  assert_equal "$(cat "$NOTES")" "not a link: --kiosk"
+  assert [ ! -e "$CALLS" ]
+}
+
+@test "a site listed with an empty group still counts as served" {
+  printf '#!/usr/bin/env bash\nprintf "Ops\\t\\thttps://ops.lab.example\\n"\n' \
+    >"$HOME_CONFIG/scripts/ingress/gen-ha-launcher.py"
+  run "$SUBJECT" section ops
+  assert_success
+  run cat "$CALLS"
+  assert_line --partial "--app=https://ops.lab.example/"
 }
