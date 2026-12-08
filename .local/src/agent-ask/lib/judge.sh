@@ -451,6 +451,8 @@ standing_pass() {
 #                             the last batch listed that is still pending, for its PARK_DAYS (the days
 #                             park.conf gives for its item's priority), never answering it, then list
 #                             today's batch and keep it. A second call the same day prints the same batch.
+#                             The batch parks an ask once (`batch_parked:`, which no park or unpark
+#                             drops): back from that park, it is listed each day until it is answered.
 #   agent-ask batch --take    answer each ask of the batch still pending with its recommendation, as the
 #                             one reply the human gives; one with no recommendation is left for its card.
 #                             An agent session answers as agent, so what only the human may answer stays pending.
@@ -481,7 +483,9 @@ cmd_batch() {
     f="$(find_ask "$id")"
     [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
     [[ "$(field "$f" parked_until)" > "$(now_utc)" ]] && continue
-    cmd_park "$id" </dev/null 2>/dev/null || true
+    # Once only: back from its batch park, an ask stays in each day's batch until answered.
+    [ -z "$(field "$f" batch_parked)" ] || continue
+    cmd_park "$id" </dev/null 2>/dev/null && fm_set "$f" batch_parked "$(now_iso)"
   done < <(cut -f2 "$AGENT_ASK_BATCH" 2>/dev/null)
   mkdir -p "$(dirname "$AGENT_ASK_BATCH")" || return 1
   tmp="$(mktemp "$AGENT_ASK_BATCH.XXXXXX")" || return 1

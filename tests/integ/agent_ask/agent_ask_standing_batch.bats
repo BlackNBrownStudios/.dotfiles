@@ -184,6 +184,29 @@ batch_ask() {
   assert_equal "$("$AGENT_ASK" show "$late" | sed -n 's/^parked_until: //p')" ''
 }
 
+@test "batch parks a decision once: back from its batch park it stays in the batch; a hand park does not use up the batch's" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  local back hand
+  back="$(batch_ask demo repo 'back?' yes)"
+  printf '2000-01-01\t%s\tdemo\tyes\tback?\n' "$back" > "$AGENT_ASK_BATCH"
+  "$AGENT_ASK" batch >/dev/null 2>&1
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p' | cut -c1-2)" 20
+  # its park runs out, and a later batch still lists it from yesterday
+  sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$back")"
+  # negative control: an ask parked by hand, now back, has its one batch park still to come
+  hand="$(batch_ask demo repo 'hand?' yes)"
+  "$AGENT_ASK" park "$hand" 2>/dev/null
+  sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$hand")"
+  printf '2000-01-03\t%s\tdemo\tyes\tback?\n2000-01-03\t%s\tdemo\tyes\thand?\n' "$back" "$hand" > "$AGENT_ASK_BATCH"
+  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1'
+  assert_success
+  assert_output "$back"
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_until: //p')" 2000-01-02T00:00:00Z
+  assert_equal "$("$AGENT_ASK" show "$hand" | sed -n 's/^parked_until: //p' | cut -c1-1)" 2
+  assert_equal "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p' | cut -c1-2)" 20
+}
+
 @test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
