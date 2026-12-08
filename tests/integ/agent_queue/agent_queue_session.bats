@@ -290,6 +290,14 @@ load 'common'
   FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub run "$AQ" claim inhub
   assert_success
   [ "$(field "$(item running inhub)" host)" = razer-laptop ]
+  # its work resumed on the holder by a second own claim: host: follows, so reap reads that machine's Claude
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub2 run "$AQ" claim inhub
+  assert_success
+  [ -z "$(field "$(item running inhub)" host)" ]
+  # a running item with a tmux session keeps the host: that names where that session lives
+  TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-w2 run "$AQ" claim onworker
+  assert_success
+  [ "$(field "$(item running onworker)" host)" = razer-laptop ]
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   "$AQ" add --project game --slug onholder "queued for the holder"
   TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-h run "$AQ" claim onholder

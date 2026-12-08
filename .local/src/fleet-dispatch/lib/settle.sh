@@ -1368,8 +1368,8 @@ reap_once() {
     # (reap_confirm), and until then the item is left as it is: its Claude is not read as live either.
     # A fleet worker that does not answer says nothing on one reap, so its item stays as it is; one
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
-    # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this
-    # agent-panel's sight: its pane ends with its claude (wt's _prepare), so its tmux session is the witness.
+    # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this agent-panel's
+    # sight: its tmux session is the witness (its pane ends with its claude), else that worker's Claude (host_item_gone).
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.

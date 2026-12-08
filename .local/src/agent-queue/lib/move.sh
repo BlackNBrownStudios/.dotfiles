@@ -42,7 +42,7 @@ cmd_claim() {
   # A session that claims a queued item for itself works it, so it runs, recorded as add --running
   # records a hand start: a queued item is dispatch's to start, and it started a second session on one
   # (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid claim is a starter's record.
-  [ -n "$own" ] && [ "$(state_of "$f")" = queued ] || return 0
+  [ -n "$own" ] && claim_starts "$f" || return 0
   area_held "$(fm_get "$f" project)" "$(fm_get "$f" area)" "$slug"
   local AQ_LOCKED=1
   cmd_move "$slug" running || return
@@ -55,6 +55,19 @@ cmd_claim() {
   set_hand_host "$f"
   unlock
   [ -z "${AQ_MARK-}" ] || mark_row "$f" "$AQ_MARK"
+}
+
+# claim_starts <file> -- exit 0 when the caller's own claim starts this queued item. An own claim of a running item
+# with no tmux session (a resume in a hub window or main checkout, maybe on another machine) re-points host: to this
+# machine instead, as the newest session is the one working it: reap judges such an item by its host's Claude
+# (host_item_gone), so a host: left on the first machine would settle the item once that machine's Claude ended
+# (ar-4935 P3 review). A running item with a tmux session keeps its host:, which names where that session lives.
+claim_starts() {
+  case "$(state_of "$1")" in
+    queued) return 0 ;;
+    running) [ -n "$(fm_get "$1" session)" ] || set_hand_host "$1" ;;
+  esac
+  return 1
 }
 
 # set_hand_host <file> -- host: is rewritten with each own claim, so a stale one from an earlier run never pairs with this machine's run.
