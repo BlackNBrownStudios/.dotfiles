@@ -157,7 +157,7 @@ check_pr_claim() {
 takes_owner() {
   local t own
   for t in $1; do
-    own="$(live_owner row "$t" "$2" 2>/dev/null)" || own=""
+    own="$(live_owner row "$t" "$2")"
     own="${own%%$'\t'*}"
     [ -z "$own" ] || die "takes ${t#*:}: $own already works that row; to take it over: agent-queue claim $own"
   done
@@ -319,7 +319,7 @@ unstart_takes() {
   command -v notes >/dev/null || return 0
   feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not un-started: notes board --json failed" >&2; return 1; }
   for t in "$@"; do
-    [ -z "$(live_owner row "$t" 2>/dev/null)" ] || continue
+    [ -z "$(live_owner row "$t")" ] || continue
     hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
     [ -n "$hit" ] || continue
     IFS=$'\x1f' read -r prof lane <<<"$hit"

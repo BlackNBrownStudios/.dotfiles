@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::links::Link;
+use crate::release_lists;
 
 /// A row's value in one column: what `key:value` matches and what the sort orders.
 #[derive(Debug, Clone, PartialEq)]
@@ -450,6 +451,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
     row_tables()
         .into_iter()
         .chain(fleet_tables())
+        .chain(release_lists::phone_tables())
         .chain(crate::project_lists::phone_tables())
         .chain(cost_tables())
         .collect()
