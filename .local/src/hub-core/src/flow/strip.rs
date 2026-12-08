@@ -25,16 +25,26 @@ pub(super) fn held_work(p: &Pipeline) -> Vec<(&'static str, &Step, f64)> {
         .collect()
 }
 
-/// `step`'s share of the in-flight work, in whole percent; None outside it, with none held, or
-/// when a step did not report (a partial total would inflate the share).
-fn share(p: &Pipeline, step: &str) -> Option<f64> {
+/// The work a state's node held in 24h, with its share of the in-flight work in whole percent:
+/// waiting's counts toward running, the node it opens (`entry_of`). None for a store (inbox,
+/// backlog) or none reported; the share is None when a step did not report, since a partial
+/// total would inflate it.
+fn node_work(p: &Pipeline, key: &str) -> Option<(f64, Option<f64>)> {
     let held = held_work(p);
-    if held.len() < IN_FLIGHT.len() {
+    let mine: Vec<f64> = held
+        .iter()
+        .filter(|h| super::entry_of(h.0) == key)
+        .map(|h| h.2)
+        .collect();
+    if mine.is_empty() {
         return None;
     }
-    let total: f64 = held.iter().map(|h| h.2).sum();
-    let mine = held.iter().find(|h| h.0 == step)?.2;
-    (total > 0.0).then(|| (mine / total * 100.0).round())
+    let (min, total) = (
+        mine.iter().sum::<f64>(),
+        held.iter().map(|h| h.2).sum::<f64>(),
+    );
+    let whole = held.len() == IN_FLIGHT.len() && total > 0.0;
+    Some((min, whole.then(|| (min / total * 100.0).round())))
 }
 
 /// `1070h of work, 49%`: the hours, and the share when the step is in flight.
@@ -63,8 +73,8 @@ pub(super) fn strip(p: Option<&Pipeline>, step: &str) -> Vec<String> {
     if !wait.is_empty() {
         out.push(format!("wait {}", wait.join(", ")));
     }
-    if let Some(m) = s.work_min_24h.filter(|m| *m > 0.0) {
-        out.push(work_words(m, p.and_then(|p| share(p, step))));
+    if let Some((m, pct)) = p.and_then(|p| node_work(p, step)).filter(|w| w.0 > 0.0) {
+        out.push(work_words(m, pct));
     }
     let reasons = s.why.iter().filter(|r| r.reason != "runnable" && r.n > 0);
     out.extend(reasons.take(REASONS).map(|r| {

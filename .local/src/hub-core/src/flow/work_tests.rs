@@ -100,6 +100,33 @@ fn a_state_strip_reads_its_flow_wait_work_and_top_reasons() {
             "land failed, checks: gate 31",
         ]
     );
+    // Running's strip carries waiting's work too, and a store's (backlog) has no work line.
+    let mut p = pipe(0.5);
+    for (k, m) in [("queued", 0.0), ("waiting", 60.0), ("backlog", 9000.0)] {
+        p.steps
+            .iter_mut()
+            .find(|s| s.step == k)
+            .unwrap()
+            .work_min_24h = Some(m);
+    }
+    p.steps.push(Step {
+        step: "running".into(),
+        work_min_24h: Some(120.0),
+        ..Step::default()
+    });
+    p.steps.push(Step {
+        step: "review".into(),
+        work_min_24h: Some(180.0),
+        ..Step::default()
+    });
+    let r = build(Some(&queue()), Some(p), &stages());
+    let strip = |k: &str| r.nodes.iter().find(|n| n.key == k).unwrap().strip.clone();
+    assert!(
+        strip("running").contains(&"3h of work, 50%".to_string()),
+        "{:?}",
+        strip("running")
+    );
+    assert!(!strip("backlog").iter().any(|l| l.contains("of work")));
     // NEGATIVE CONTROL: no snapshot, no strip.
     let r = build(Some(&queue()), None, &stages());
     assert!(r.nodes.iter().all(|n| n.strip.is_empty()));
