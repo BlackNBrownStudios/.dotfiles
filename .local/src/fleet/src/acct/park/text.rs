@@ -609,6 +609,7 @@ mod tests {
             "gh pr checks 9 --watch --interval 60",
             "until gh pr checks 9 | grep -q pass; do sleep 60; done",
             "until gh\u{3000}pr checks 9; do sleep 5; done",
+            "until gh\u{a0}pr checks 9; do sleep 5",
             "while ! gh run view 1 --json status | grep -q completed; do sleep 30; done",
         ] {
             assert_eq!(shell_kind(c), Kind::Remote, "{c}");
@@ -634,7 +635,6 @@ mod tests {
             "vi gh-run-waiter",
             "gh  runwatch",
             "until gh pr checks 9; sleep 5",
-            "until gh\u{a0}pr checks 9; do sleep 5",
         ] {
             assert_eq!(shell_kind(c), Kind::Other, "{c}");
         }
