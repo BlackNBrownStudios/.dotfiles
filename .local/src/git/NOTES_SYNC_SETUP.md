@@ -103,7 +103,7 @@ Run a task manually: `Start-ScheduledTask -TaskName notes-sync-fallback`.
 
    ```bash
    pkg install -y git \
-     && git clone --depth 1 https://github.com/Kblack0610/.dotfiles ~/.dotfiles \
+     && git clone --depth 1 https://github.com/kblack0610-lab/.dotfiles ~/.dotfiles \
      && ~/.dotfiles/.local/bin/notes-phone-setup
    ```
 

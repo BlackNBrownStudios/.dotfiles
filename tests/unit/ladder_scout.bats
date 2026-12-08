@@ -213,7 +213,7 @@ CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the
   export AGENTCTL_NAME=ladder-scout
   FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$CAP_ERR" run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap, pause or hold), filed again next run"
+  assert_output --partial "held by the board's intake (daily cap or pause), filed again next run"
   refute_output --partial "kept as an improvement"
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = NOOP ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"

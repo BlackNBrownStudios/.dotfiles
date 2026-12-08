@@ -219,7 +219,7 @@ EOF2
   assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
   assert_line --index 6 --partial 'checks: gh pr checks 42 --watch'
   assert_line --index 7 --partial 'fetch: git fetch origin'
-  assert_line --index 8 --partial 'overlay: on a kblack0610/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 8 --partial 'overlay: on a kblack0610-lab/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
   assert_line --index 10 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 11 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
@@ -462,7 +462,7 @@ EOF2
 @test "end to end: a promoted row closes by id after its text was edited" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
   sheet="$HOME/.notes/lab/projects/current/game/README.md"
   mkdir -p "${sheet%/*}" "$HOME/.config/notes"
   : >"${sheet%/*}/summary.md"

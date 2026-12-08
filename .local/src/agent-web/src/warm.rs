@@ -109,7 +109,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "briefing", s.briefing.get(home_inputs(s.clone())));
     step!(s, "judge-eval", s.fleet.judge_eval());
     step!(s, "shepherd-stats", s.shepherd.stats());
-    step!(s, "worklog", s.queue.ever());
+    step!(s, "queue-ever", s.queue.ever());
+    step!(s, "outbox-steps", s.steps.steps());
     step!(
         s,
         "intake",
