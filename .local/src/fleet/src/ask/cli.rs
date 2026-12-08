@@ -31,7 +31,7 @@ pub const VERBS: &[(&str, crate::front::Verb)] = &[
 ];
 
 const EX_BAD_CALL: i32 = 2; // mechanism: the exit the bash verbs gave a call with no id
-const EX_MISSING: i32 = 1;
+const EX_MISSING: i32 = 1; // mechanism: the exit the bash verbs gave for no such ask
 
 /// The project the current directory belongs to: what a call with no project names.
 fn here() -> String {
