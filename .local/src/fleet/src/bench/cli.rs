@@ -75,6 +75,16 @@ fn slurp(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
+/// The one JSON value of the file a flag names (jq's `--argfile` on a single value).
+fn first_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+    board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// A computed value as the line jq -c prints.
+fn json_line(v: json::Value) -> String {
+    v.to_json() + "\n"
+}
+
 /// The newest outcome row of each session in `dir`, in session order.
 fn outcome_rows(dir: &str) -> Result<Vec<json::Value>, Fail> {
     let files = outcomes::files(Path::new(dir)).map_err(Fail::Read)?;
@@ -155,7 +165,6 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
     Ok(())
 }
 
-/// review.sh's ops (src/bench/review.rs).
 /// `store review-merged`: the PR store files come as repo and file word pairs.
 fn review_merged(c: &Call) -> Result<String, Fail> {
     known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
@@ -195,33 +204,32 @@ fn review_row(c: &Call) -> Result<String, Fail> {
         number,
         sid: need(c, "--session")?,
     };
-    let pr = board::first(Path::new(need(c, "--pr")?)).map_err(Fail::Read)?;
-    let runs = board::first(Path::new(need(c, "--runs")?)).map_err(Fail::Read)?;
+    let (pr, runs) = (first_flag(c, "--pr")?, first_flag(c, "--runs")?);
     let f = need(c, "--paths")?;
     let paths = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
     let row = review::ci_row(p, &cfg, &pr, &runs, &String::from_utf8_lossy(&paths));
-    row.map(|v| v.to_json() + "\n").map_err(Fail::Read)
+    row.map(json_line).map_err(Fail::Read)
 }
 
+/// review.sh's ops (src/bench/review.rs).
 fn review_op(c: &Call) -> Result<(), Fail> {
-    let line = |v: json::Value| v.to_json() + "\n";
     let text = match c.op.as_str() {
-        "review-merged" => Ok(review_merged(c)?),
+        "review-merged" => review_merged(c)?,
         "review-keep-newest" => {
             flags_only(c, &["--ci"])?;
-            review::keep_newest(slurp(c, "--ci")?)
+            review::keep_newest(slurp(c, "--ci")?).map_err(Fail::Read)?
         }
-        "review-row" => Ok(review_row(c)?),
+        "review-row" => review_row(c)?,
         "review-sections" => {
             flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
             let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
             let (ci, rows) = (slurp(c, "--ci")?, outcome_rows(need(c, "--dir")?)?);
-            review::sections(t, days, &rows, &ci).map(line)
+            json_line(review::sections(t, days, &rows, &ci).map_err(Fail::Read)?)
         }
         "review-sections-table" => {
             flags_only(c, &["--top"])?;
             let top = whole::<i64>(c, "--top")?;
-            Ok(review::sections_table(&stdin_value()?, top))
+            review::sections_table(&stdin_value()?, top)
         }
         "review-prs" => {
             flags_only(
@@ -238,11 +246,11 @@ fn review_op(c: &Call) -> Result<(), Fail> {
                 slurp(c, "--items")?,
                 slurp(c, "--branches")?,
             );
-            review::open_prs(t, &lim, &off, &prs, &items, &br).map(line)
+            json_line(review::open_prs(t, &lim, &off, &prs, &items, &br).map_err(Fail::Read)?)
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
-    print(&text.map_err(Fail::Read)?)
+    print(&text)
 }
 
 pub fn run(args: &[String]) -> i32 {

@@ -43,20 +43,17 @@ fn each(v: &Value) -> R<Vec<&Value>> {
 
 /// `. + {k: v}`: the key's value replaced where it stands, else added last.
 fn put(o: &mut Value, k: &str, v: Value) -> R<()> {
-    match o {
-        Value::Obj(kv) => {
-            match kv.iter_mut().rev().find(|(x, _)| x == k) {
-                Some(e) => e.1 = v,
-                None => kv.push((k.to_owned(), v)),
-            }
-            Ok(())
-        }
-        Value::Null => {
-            *o = obj(vec![(k, v)]);
-            Ok(())
-        }
-        _ => Err(format!("cannot add an object to {}", o.to_json())),
+    if o == &Value::Null {
+        *o = Value::Obj(Vec::new());
     }
+    let Value::Obj(kv) = o else {
+        return Err(format!("cannot add an object to {}", o.to_json()));
+    };
+    match kv.iter_mut().rev().find(|(x, _)| x == k) {
+        Some(e) => e.1 = v,
+        None => kv.push((k.to_owned(), v)),
+    }
+    Ok(())
 }
 
 /// jq's `split(sep)` on a string: the empty string splits to nothing.
@@ -112,6 +109,16 @@ fn tsv(v: &Value) -> R<String> {
     })
 }
 
+/// One PR merged_new may count: `{repo, number, session_id, merged}`.
+fn merge_row(repo: Value, number: &Value, sid: Value, m: i64) -> Value {
+    obj(vec![
+        ("repo", repo),
+        ("number", number.clone()),
+        ("session_id", sid),
+        ("merged", epoch_num(m)),
+    ])
+}
+
 /// The PRs one outcome row says merged at `since` or later: `{repo, number, session_id, merged}`.
 fn outcome_merges(row: &Value, since: i64, out: &mut Vec<Value>) -> R<()> {
     let none = Value::Arr(Vec::new());
@@ -121,12 +128,8 @@ fn outcome_merges(row: &Value, since: i64, out: &mut Vec<Value>) -> R<()> {
         }
         let m = date(pr.at("merged_at"))?;
         if m >= since {
-            out.push(obj(vec![
-                ("repo", pr.at("repo").clone()),
-                ("number", pr.at("number").clone()),
-                ("session_id", row.at("session_id").clone()),
-                ("merged", epoch_num(m)),
-            ]));
+            let sid = row.at("session_id").clone();
+            out.push(merge_row(pr.at("repo").clone(), pr.at("number"), sid, m));
         }
     }
     Ok(())
@@ -141,12 +144,8 @@ fn listed_merges(repo: &str, prs: &Value, since: i64, out: &mut Vec<Value>) -> R
         }
         let m = date(at)?;
         if m >= since {
-            out.push(obj(vec![
-                ("repo", Value::Str(repo.to_owned())),
-                ("number", pr.at("number").clone()),
-                ("session_id", Value::Str(String::new())),
-                ("merged", epoch_num(m)),
-            ]));
+            let (r, sid) = (Value::Str(repo.to_owned()), Value::Str(String::new()));
+            out.push(merge_row(r, pr.at("number"), sid, m));
         }
     }
     Ok(())
@@ -171,12 +170,11 @@ pub fn merged(
     for (repo, list) in listed {
         listed_merges(repo, list, since, &mut prs)?;
     }
-    let mut keyed = prs
-        .into_iter()
-        .map(|p| Ok((key(&p)?, p)))
-        .collect::<R<Vec<_>>>()?;
-    keyed.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    keyed.dedup_by(|later, first| later.0 == first.0);
+    // unique_by(key): the first of each key, in key order
+    let mut keyed = BTreeMap::new();
+    for p in prs {
+        keyed.entry(key(&p)?).or_insert(p);
+    }
     let (mut old, mut have) = (BTreeMap::new(), BTreeMap::new());
     for c in ci {
         let k = key(c)?;
@@ -206,29 +204,27 @@ pub fn merged(
             continue;
         }
         let cells = ["repo", "number", "merged", "session_id"].map(|f| tsv(p.at(f)));
-        let [a, b, c, d] = cells;
-        let _ = writeln!(out, "{}\t{}\t{}\t{}", a?, b?, c?, d?);
+        out += &cells.into_iter().collect::<R<Vec<_>>>()?.join("\t");
+        out.push('\n');
     }
     Ok(out)
 }
 
 /// ci_keep_newest: the last row of each PR, by key, then all by merged_epoch, one a line.
 pub fn keep_newest(ci: Vec<Value>) -> R<String> {
-    let mut keyed = ci
-        .into_iter()
-        .map(|c| Ok((key(&c)?, c)))
-        .collect::<R<Vec<_>>>()?;
-    keyed.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    // group_by then last: a later row of the same key takes the kept slot
-    keyed.dedup_by(|later, kept| {
-        let same = later.0 == kept.0;
-        if same {
-            std::mem::swap(later, kept);
-        }
-        same
-    });
-    keyed.sort_by(|a, b| json::cmp(a.1.at("merged_epoch"), b.1.at("merged_epoch")));
-    Ok(keyed.iter().map(|(_, c)| c.to_json() + "\n").collect())
+    // group_by(key) | map(last): a later row of a key replaces the one before
+    let mut keyed = BTreeMap::new();
+    for c in ci {
+        keyed.insert(key(&c)?, c);
+    }
+    let mut rows: Vec<Value> = keyed.into_values().collect();
+    rows.sort_by(|a, b| json::cmp(a.at("merged_epoch"), b.at("merged_epoch")));
+    let mut out = String::new();
+    for c in rows {
+        out += &c.to_json();
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 const RED: [&str; 3] = ["failure", "timed_out", "startup_failure"];
@@ -442,6 +438,7 @@ fn stats(rows: &[&Row]) -> R<Vec<(String, Value)>> {
         .filter(|r| json::cmp(r.pr.or("gate_runs", &zero), &zero).is_gt())
         .collect();
     let first_try = g.iter().filter(|r| r.pr.at("gate_red") == &zero).count();
+    let gate_min = total(&g, "gate_min")?;
     let tokens = match mean(rows, "tokens") {
         Value::Num(x) => Value::Num(x.round()),
         v => v,
@@ -455,11 +452,8 @@ fn stats(rows: &[&Row]) -> R<Vec<(String, Value)>> {
         ),
         ("first_try", ratio(first_try as f64, g.len())),
         ("reds_per_pr", ratio(total(&g, "gate_red")?, g.len())),
-        ("gate_min_per_pr", ratio(total(&g, "gate_min")?, g.len())),
-        (
-            "gate_h",
-            Value::Num((total(&g, "gate_min")? / 60.0).round()),
-        ),
+        ("gate_min_per_pr", ratio(gate_min, g.len())),
+        ("gate_h", Value::Num((gate_min / 60.0).round())),
         ("green_lost", Value::Num(total(rows, "green_lost")?)),
         ("cost_per_pr", mean(rows, "cost")),
         ("tokens_per_pr", tokens),
@@ -478,16 +472,10 @@ fn by_section(rows: &[Row]) -> R<Vec<Value>> {
         }
     }
     pairs.sort_by(|a, b| json::cmp(a.0, b.0));
-    let mut groups: Vec<(&Value, Vec<&Row>)> = Vec::new();
-    for (s, r) in pairs {
-        match groups.last_mut() {
-            Some((g, rs)) if json::cmp(g, s).is_eq() => rs.push(r),
-            _ => groups.push((s, vec![r])),
-        }
-    }
     let mut out = Vec::new();
-    for (s, rs) in groups {
-        let mut kv = vec![("section".to_owned(), s.clone())];
+    for group in pairs.chunk_by(|a, b| json::cmp(a.0, b.0).is_eq()) {
+        let rs: Vec<&Row> = group.iter().map(|(_, r)| *r).collect();
+        let mut kv = vec![("section".to_owned(), group[0].0.clone())];
         kv.extend(stats(&rs)?);
         out.push(Value::Obj(kv));
     }
@@ -562,10 +550,8 @@ pub fn sections_table(r: &Value, top: i64) -> String {
     let mut out = String::from("| Section | PRs | First try | Gate reds per PR | Gate min per PR | Gate h | Greens lost | Cost per PR | Tokens per PR | Work min per PR |\n|---|---|---|---|---|---|---|---|---|---|\n");
     out += &table_line("All PRs", r.at("all"));
     let secs = r.at("sections").items();
-    let shown = match usize::try_from(top) {
-        Ok(n) if n > 0 => &secs[..secs.len().min(n)],
-        _ => secs,
-    };
+    let top = usize::try_from(top).ok().filter(|&n| n > 0);
+    let shown = top.map_or(secs, |n| &secs[..secs.len().min(n)]);
     for s in shown {
         out += &table_line(&s.at("section").text(), s);
     }
@@ -577,12 +563,8 @@ pub fn sections_table(r: &Value, top: i64) -> String {
         all.at("with_session").text(),
         all.at("prs").text()
     );
-    if top > 0 && secs.len() as i64 > top {
-        let _ = writeln!(
-            out,
-            "- {} more: `fleet-bench sections`.",
-            secs.len() as i64 - top
-        );
+    if let Some(n) = top.filter(|&n| secs.len() > n) {
+        let _ = writeln!(out, "- {} more: `fleet-bench sections`.", secs.len() - n);
     }
     out
 }
@@ -659,7 +641,7 @@ fn class_pr(
     off: &[&Value],
 ) -> R<Value> {
     let mut p = p.clone();
-    let idle = (t - epoch(p.or("commit", idx(&p, "updated")?))?).div_euclid(3600);
+    let idle = idle_hours(t, p.or("commit", idx(&p, "updated")?))?;
     let Value::Str(rf) = idx(&p, "ref")? else {
         return Err(format!(
             "a PR ref {} is not a string",
@@ -687,7 +669,6 @@ fn class_pr(
         };
         (t - epoch(p.at("created"))?) as f64 > w * 86_400.0
     };
-    let past = |k: &str| json::cmp(&epoch_num(idle), b.at(k)).is_ge();
     let class = if off.contains(&&name) {
         "off"
     } else if old {
@@ -696,15 +677,25 @@ fn class_pr(
         } else {
             "aged"
         }
-    } else if orphan && past("idle_h") {
+    } else if orphan && at_least(idle, b, "idle_h") {
         "stranded"
-    } else if stuck && past("blocked_h") {
+    } else if stuck && at_least(idle, b, "blocked_h") {
         "blocked"
     } else {
         "none"
     };
     put(&mut p, "class", Value::Str(class.into()))?;
     Ok(p)
+}
+
+/// prs_json's `idle_h`: whole hours from the gh time `at` to `t`.
+fn idle_hours(t: i64, at: &Value) -> R<i64> {
+    Ok((t - epoch(at)?).div_euclid(3600))
+}
+
+/// `idle >= $b.<k>`, as jq compares a number with whatever the bound holds.
+fn at_least(idle: i64, b: &Value, k: &str) -> bool {
+    json::cmp(&epoch_num(idle), b.at(k)).is_ge()
 }
 
 /// prs_json: the open PRs `prs` classed at `t`, owned by the queue `items`, with the bounds from
@@ -727,10 +718,10 @@ pub fn open_prs(
         .collect::<R<Vec<_>>>()?;
     let mut idle_branches = Vec::new();
     for br in branches {
-        let mut br = br.clone();
-        let idle = (t - epoch(idx(&br, "commit")?)?).div_euclid(3600);
-        put(&mut br, "idle_h", epoch_num(idle))?;
-        if json::cmp(&epoch_num(idle), b.at("idle_h")).is_ge() {
+        let idle = idle_hours(t, idx(br, "commit")?)?;
+        if at_least(idle, &b, "idle_h") {
+            let mut br = br.clone();
+            put(&mut br, "idle_h", epoch_num(idle))?;
             idle_branches.push(br);
         }
     }
