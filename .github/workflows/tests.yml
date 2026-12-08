@@ -254,7 +254,7 @@ jobs:
           table=
           if [ -s .shard-weights.tsv ]; then
             table=$(<.shard-weights.tsv)
-            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table run $SAVED saved" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table saved as $SAVED" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "::warning::no shard-weights artifact (run the workflow on main by hand to save one); every shard weighs its files by @test count"
             echo "Shard weights: none, so every shard weighs its files by @test count" >>"$GITHUB_STEP_SUMMARY"
@@ -632,13 +632,13 @@ jobs:
   # hang guard.
   # On main (not a pull request, not another branch's dispatch) whose fast shards ran, green, red or
   # cancelled (a main shard stops at its deadline before the timeout and uploads its finished files'
-  # times and its cut ones' floors; the other shards' times count too, so a cold cache is seeded
+  # times and its cut ones' floors; the other shards' times count too, so a missing artifact is seeded
   # from the first main run),
   # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
   # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
   # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
-  # them warns and leaves the gate to the tiers. Two main runs that overlap restore the same table
-  # and the later save wins, losing the other's times: a weight is only a balance hint, and the next
+  # them warns and leaves the gate to the tiers. Two main runs that overlap read the same table
+  # and the newer upload wins, losing the other's times: a weight is only a balance hint, and the next
   # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
@@ -689,6 +689,17 @@ jobs:
           name: shard-weights
           run-id: ${{ steps.find.outputs.run }}
           github-token: ${{ github.token }}
+      # Transition only (ar-8047), with the weights job's bridge: until an artifact exists, lay this run's
+      # times over the cache table, or the first main run would save its few files as the whole table.
+      - name: Read the old cache table while no artifact exists (transition)
+        id: bridge
+        if: ${{ env.TABLE == 'true' && env.FULL != 'true' && steps.find.outcome == 'success' && steps.find.outputs.run == '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .shard-weights.tsv
+          key: shard-weights-${{ github.run_id }}
+          restore-keys: shard-weights-
       - name: Lay this run's shard times over main's table
         id: table
         # Without the previous table (a failed lookup or download) this run's few files would replace
@@ -697,7 +708,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         env:
-          SAVED: ${{ steps.find.outputs.run }}
+          SAVED: ${{ steps.find.outputs.run || steps.bridge.outputs.cache-matched-key }}
         run: |
           for t in unit integ editors; do
             ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*

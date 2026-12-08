@@ -795,7 +795,7 @@ sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'
 @test "the weights job reads the table main saved as an artifact, and with none weighs by @test count" {
   STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial 'Shard weights: 2 files from the table run 77 saved'
+  assert_output --partial 'Shard weights: 2 files from the table saved as 77'
   run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
   assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
   run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
@@ -821,6 +821,13 @@ steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 c = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
 print(len(c), c[0]["id"], c[0]["if"])' "$WF"
   assert_output "1 bridge \${{ steps.find.outputs.run == '' }}"
+  # The gate has the same bridge, so the first main run after this change lays its times over the
+  # cache table instead of saving its few files as the whole artifact (review finding, ar-8047).
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
+c = [s for s in steps if s.get("uses", "").startswith("actions/cache")]
+print(len(c), c[0]["id"], "steps.find.outputs.run == \x27\x27" in c[0]["if"])' "$WF"
+  assert_output "1 bridge True"
   # A lookup that fails fails the step (an `echo "run=$(...)"` would swallow it); negative control:
   # that form exits 0 on the same stub.
   STUB_WR_RC=1 run run_weights "$WF" find pull_request
