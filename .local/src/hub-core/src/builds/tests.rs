@@ -867,6 +867,15 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
     );
     assert_eq!(
         timed_as(
+            "Cut v0.5.8 at 5ea684e11e97ff430e709e6268ec1169e43f065a",
+            "x"
+        ),
+        "Cut"
+    );
+    assert_eq!(timed_as("Cut v0.5.9", "x"), "Cut");
+    assert_eq!(timed_as("Cut", "x"), "Cut");
+    assert_eq!(
+        timed_as(
             "github_actions in / for actions/checkout - Update #1687367140",
             "dynamic/dependabot/dependabot-updates"
         ),
