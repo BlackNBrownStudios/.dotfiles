@@ -71,12 +71,16 @@ function queryTell(e) {
   e.rev = ++queryRev;
   queryEach((t) => t.tell(e));
 }
-// What a key shows for a server answer v: v with every patch of a write still in flight on top
-// (queryPatch), each on a copy. v itself is kept as the base: an undo goes back to it, a settled
-// write's patch folds into it, and a write's own record (mutateInto) is built on it.
-function queryPinned(e, v) {
-  e.base = v;
-  return e.pins.reduce((d, p) => queryApply(p.fn, d), v);
+// What a key shows for an answer v: v with the patches on top (queryPatch, queryHold), each on a
+// copy. A settled write's patch and record stay on until a read that started after it settled
+// lands with an answer the server read after the write: its cache answers the copy it kept from
+// before (READ_BEFORE_WRITE) while it refreshes. `from` is a landing read's start (queryClock), 0
+// for any other answer. v with the settled patches is the base: an undo goes back to it and a
+// write's own record is built on it; the patches of writes in flight go on top of it.
+function queryPinned(e, v, from = 0) {
+  if (from && !READ_BEFORE_WRITE.has(v)) e.pins = e.pins.filter((p) => !(p.settled && p.at < from));
+  e.base = e.pins.filter((p) => p.settled).reduce((d, p) => queryApply(p.fn, d), v);
+  return e.pins.filter((p) => !p.settled).reduce((d, p) => queryApply(p.fn, d), e.base);
 }
 // A pin's fn on a copy of d. One that throws on an answer of another shape is reported and skipped,
 // so a landing read is never told as a failed one.
@@ -92,7 +96,7 @@ function queryFetch(e, path) {
       const v = await api(path.split("#")[0]);
       // A newer read or a querySet owns the entry now: this answer is its caller's alone.
       if (seq !== e.seq) return v;
-      Object.assign(e, { path, data: queryPinned(e, v), at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
+      Object.assign(e, { path, data: queryPinned(e, v, from), at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
       if (e.keep) keptWrite(e);
       queryTell(e);
       return v;
@@ -149,26 +153,28 @@ function queryPut(e, path, data) {
 
 // queryPatch(path, fn): an optimistic write (TanStack Query's onMutate). fn gets a copy of the
 // answer and returns the new one, which shows at once. A read in flight lands on nothing, and
-// until the write settles every answer that lands on the key (a read, a querySet) shows with fn
-// on top, so a re-read that started mid-write never puts the old value back. Returns
-// { settle, undo }: settle when the write answered (fn folds into the base, so what shows stays
-// until the next answer wins); undo when it failed (the base shows without fn, under the patches
-// of writes still in flight). fn may run again on an answer that already holds the write, so it
-// sets or drops, never counts or toggles. A fn that throws here pins nothing.
+// every answer that lands on the key (a read, a querySet) shows with fn on top, so neither a
+// re-read that started mid-write nor the server's copy from before the write puts the old value
+// back. Returns { settle, undo }: settle when the write answered (fn stays on until a read the
+// server answered from after the write lands, which then wins); undo when it failed (the base
+// shows without fn, under the other patches). fn may run again on an answer that already holds
+// the write, so it sets or drops, never counts or toggles. A fn that throws here pins nothing.
 function queryPatch(path, fn) {
   const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
   if (!e.pins.length) e.base = e.data;
   const base = e.base, pin = { fn }, next = fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data)));
   e.pins.push(pin);
   queryPut(e, path, next);
-  const drop = () => { const i = e.pins.indexOf(pin); if (i >= 0) e.pins.splice(i, 1); return i >= 0; };
   return {
     settle() {
-      if (!drop()) return;
+      if (pin.settled || !e.pins.includes(pin)) return;
+      Object.assign(pin, { settled: true, at: ++queryClock });
       e.base = queryApply(fn, e.base);
     },
     undo() {
-      if (!drop()) return;
+      const i = pin.settled ? -1 : e.pins.indexOf(pin);
+      if (i < 0) return;
+      e.pins.splice(i, 1);
       // Nothing landed since the patch: the whole answer from before it, as it was.
       if (e.base === base && !e.pins.length) Object.assign(e, was);
       else e.data = queryPinned(e, e.base);
@@ -176,6 +182,16 @@ function queryPatch(path, fn) {
       queryTell(e);
     },
   };
+}
+
+// queryHold(path, fn): a settled write's own record (mutate's into): fn(copy) builds it on the
+// base, under the patches of writes in flight, and it stays on top of the answers the server read
+// before the write, as a settled patch does. fn sets or drops, as a patch's does. Returns what the
+// key shows.
+function queryHold(path, fn) {
+  const e = queryEntry(path), v = e.pins.length ? e.base : e.data;
+  e.pins.push({ fn, settled: true, at: ++queryClock });
+  return queryPut(e, path, queryPinned(e, v));
 }
 
 // queryFresh(path, opts): a Promise of an answer whose read started after this call, for a caller
@@ -209,8 +225,9 @@ const QUERY_READY = {
   "/api/flow": ["queue"],
   "/api/log/intake/hours": ["intake"],
   "/api/settings": ["settings"],
+  "/api/settings/projects": ["settings-projects"],
   "/api/projects": ["projects"],
-  "/api/board": ["queue"],
+  "/api/board": ["queue", "board", "board-stats"],
   "/api/tasks": ["queue", "inbox", "queue-candidates", "board"],
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
@@ -227,8 +244,10 @@ const QUERY_READY = {
   "/api/fleet": ["judge-eval"],
   "/api/fleet/runner": ["judge-eval"],
   "/api/actions": ["actions", "queue", "alerts"],
-  "/api/tasks/work": ["worklog", "board"],
+  "/api/tasks/work": ["queue-ever", "board"],
   "/api/log/intake": ["intake"],
+  "/api/log/bench": ["log-bench"],
+  "/api/outbox/handled": ["outbox-steps"],
   "/api/releases": ["builds", "queue", "releases-checks"],
   "/api/releases/lanes": ["builds", "queue"],
   "/api/releases/app": ["app-page"],
@@ -237,6 +256,8 @@ const QUERY_READY = {
   "/api/settings/apps": ["settings-apps"],
   "/api/settings/live": ["settings-live"],
   "/api/reports": ["reports"],
+  "/api/reports/today": ["reports"],
+  "/api/reports/archive": ["reports"],
   "/api/shepherd": ["shepherd-stats"],
   "/api/sessions/table": ["session-table", "agents", "queue"],
   "/api/sessions/capacity": ["session-capacity"],
@@ -248,7 +269,7 @@ const QUERY_READY = {
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],
   "/api/deliverables": ["epics"],
-  "/api/sprints": ["sprints-feed", "sprints-past", "queue", "queue-stats", "projects", "board"],
+  "/api/sprints": ["sprints-past", "queue", "queue-stats", "projects", "board", "board-stats"],
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],

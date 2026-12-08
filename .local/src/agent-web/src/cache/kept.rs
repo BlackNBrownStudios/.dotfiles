@@ -361,6 +361,9 @@ mod tests {
         loads_and_refreshes_once("kept-test-builds", (), builds::Builds::default()).await;
         let board: Result<tasks::Feed, String> = Ok(tasks::Feed::default());
         loads_and_refreshes_once("kept-test-board", (), board).await;
+        let stats: Result<Vec<hub_core::projects::Stats>, String> = Ok(Vec::new());
+        loads_and_refreshes_once("kept-test-board-stats", (), stats).await;
+        loads_and_refreshes_once("kept-test-stack", (), hub_core::stack::Stack::default()).await;
         loads_and_refreshes_once("kept-test-inbox", (), intake_review::Review::default()).await;
         let at = Some((
             std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
