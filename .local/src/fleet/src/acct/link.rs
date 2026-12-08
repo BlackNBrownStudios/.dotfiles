@@ -1,11 +1,10 @@
 //! `link` and `plans-store`: every account shares the main `~/.claude` setup, opens on its prompt
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
-use super::accounts::Ctx;
+use super::accounts::{stdout_of, write_new, Ctx};
 use crate::clock;
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{symlink, OpenOptionsExt};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 /// What every account shares with the main one. Everything else (`.claude.json`, stats, other
@@ -104,29 +103,14 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::File::open(dst)?.set_times(t)
 }
 
-/// `cp -p file to`.
-fn copy_file_p(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = fs::metadata(src)?;
-    fs::copy(src, dst)?;
-    fs::File::options().write(true).open(dst)?.set_times(
-        fs::FileTimes::new()
-            .set_modified(meta.modified()?)
-            .set_accessed(meta.accessed()?),
-    )
-}
-
 /// The plans store's dir, from the store registry's own reader (`store_dir plans`, agent-store.sh).
 fn plans_root(c: &Ctx) -> Option<PathBuf> {
-    let lib = c.local.join("lib/agent-store.sh");
-    let out = std::process::Command::new("bash")
-        .args(["-c", ". \"$1\" && store_dir plans", "_"])
-        .arg(&lib)
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .ok()?;
-    let root = String::from_utf8(out.stdout).ok()?;
-    let root = root.trim_end_matches('\n');
-    (out.status.success() && !root.is_empty()).then(|| PathBuf::from(root))
+    let root = stdout_of(
+        std::process::Command::new("bash")
+            .args(["-c", ". \"$1\" && store_dir plans", "_"])
+            .arg(c.local.join("lib/agent-store.sh")),
+    )?;
+    (!root.is_empty()).then(|| PathBuf::from(root))
 }
 
 /// `plans-store [--init]`: Claude Code writes plans to `~/.claude/plans`; the one store is `_live`
@@ -254,7 +238,7 @@ fn project_twins(root: &Path, live: &Path) {
             if !l.is_file() || is_link(&l) {
                 continue;
             }
-            if newer(&f, &l) && copy_file_p(&f, &l).is_err() {
+            if newer(&f, &l) && copy_tree(&f, &l).is_err() {
                 continue;
             }
             let _ = link_over(&Path::new("../_live").join(&name), &f);
@@ -302,13 +286,7 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
         return;
     };
     let tmp = PathBuf::from(format!("{}.{}.tmp", f.display(), std::process::id()));
-    let wrote = fs::File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut t| t.write_all(new.as_bytes()))
-        .and_then(|_| fs::rename(&tmp, &f));
+    let wrote = write_new(&tmp, new.as_bytes(), 0o600).and_then(|_| fs::rename(&tmp, &f));
     if wrote.is_err() {
         let _ = fs::remove_file(&tmp);
     }

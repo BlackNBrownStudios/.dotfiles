@@ -4,13 +4,13 @@
 //! The probe: claude -p "Reply with the word ok" --model haiku, on the new token, so a token that
 //! cannot run a call is never stored (PIPELINES.md lists it under this file).
 
-use super::accounts::{shell_quote, which, Ctx};
+use super::accounts::{shell_quote, which, write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
 use crate::clock;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -251,20 +251,12 @@ fn usage_note(tok: &str) -> String {
 fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
     let ent = tmp.0.join("entry");
     let ed = tmp.0.join("editor");
-    let write = |p: &Path, body: &str, mode: u32| {
-        fs::File::options()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(p)
-            .and_then(|mut f| f.write_all(body.as_bytes()))
-    };
-    write(&ent, entry, 0o600).map_err(|e| format!("{}: {e}", ent.display()))?;
+    write_new(&ent, entry.as_bytes(), 0o600).map_err(|e| format!("{}: {e}", ent.display()))?;
     let script = format!(
         "#!/bin/sh\ncat {} > \"$1\"\n",
         shell_quote(&ent.to_string_lossy())
     );
-    write(&ed, &script, 0o700).map_err(|e| format!("{}: {e}", ed.display()))?;
+    write_new(&ed, script.as_bytes(), 0o700).map_err(|e| format!("{}: {e}", ed.display()))?;
     let _ = fs::set_permissions(&ed, fs::Permissions::from_mode(0o700));
     let rbw_name = format!("{TOKEN_ENTRY}{name}");
     let verb = if rbw_get(&rbw_name).is_some() {

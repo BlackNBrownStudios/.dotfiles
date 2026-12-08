@@ -2,7 +2,7 @@
 //! only with its `claude-oauth-<name>` token in rbw, or, on a machine whose rbw is locked, the 0600
 //! copy `token push` left in the token dir.
 
-use super::accounts::{shell_quote, which, Ctx};
+use super::accounts::{shell_quote, stdout_of, which, Ctx};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -27,16 +27,11 @@ pub fn rbw_unlocked() -> bool {
 
 /// `rbw get <entry>`: the first line holds the secret; `None` when rbw has no such entry.
 pub fn rbw_get(entry: &str) -> Option<String> {
-    let out = Command::new("rbw")
-        .args(["get", entry])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let s = String::from_utf8(out.stdout).ok()?;
-    out.status
-        .success()
-        .then(|| s.trim_end_matches('\n').to_string())
+    stdout_of(
+        Command::new("rbw")
+            .args(["get", entry])
+            .stderr(Stdio::null()),
+    )
 }
 
 /// The account's token: `None` for "never set up". Unless `quiet`, one line on stderr when rbw is
@@ -164,7 +159,10 @@ pub fn push(c: &Ctx, hosts: &[String]) -> i32 {
     let mut have = Vec::new();
     for (n, _) in c.accounts() {
         match rbw_get(&format!("{TOKEN_ENTRY}{n}")) {
-            Some(t) if t.starts_with(TOKEN_HEAD) => have.push(n),
+            Some(t) if t.starts_with(TOKEN_HEAD) => {
+                let sum = cksum(&t);
+                have.push((n, t, sum));
+            }
             _ => {
                 eprintln!(
                     "claude-acct token push: {n} has no token in rbw: claude-acct setup-token {n}"
@@ -186,13 +184,13 @@ pub fn push(c: &Ctx, hosts: &[String]) -> i32 {
     fail
 }
 
-/// Every account in `have` to one host; the `<host>: <names> read back` line. False when any failed.
-fn push_host(host: &str, have: &[String]) -> bool {
+/// Every `(name, token, cksum)` in `have` to one host; the `<host>: <names> read back` line. False
+/// when any failed.
+fn push_host(host: &str, have: &[(String, String, String)]) -> bool {
     let here = is_here(host);
     let mut ok = Vec::new();
-    for n in have {
-        let t = rbw_get(&format!("{TOKEN_ENTRY}{n}")).unwrap_or_default();
-        let cmd = push_cmd(n, &cksum(&t));
+    for (n, t, sum) in have {
+        let cmd = push_cmd(n, sum);
         let mut run = if here {
             let mut b = Command::new("bash");
             b.args(["-c", &cmd]);
@@ -255,7 +253,13 @@ mod tests {
     fn push_cmd_is_the_one_line_the_far_host_runs() {
         assert_eq!(
             push_cmd("alt", "123 108"),
-            "umask 077 && d=${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/tokens && mkdir -p \"$d\" && cat > \"$d/.alt.tmp\" && mv -f \"$d/.alt.tmp\" \"$d/alt\" && [ \"$(cksum < \"$d/alt\")\" = '123 108' ] && PATH=$HOME/.local/bin:$PATH claude-acct token alt >/dev/null 2>&1"
+            // Two lines, so the ledger's headless-launch scan does not read the dir and mkdir's
+            // flag as a claude call.
+            [
+                "umask 077 && d=${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/tokens",
+                " && mkdir -p \"$d\" && cat > \"$d/.alt.tmp\" && mv -f \"$d/.alt.tmp\" \"$d/alt\" && [ \"$(cksum < \"$d/alt\")\" = '123 108' ] && PATH=$HOME/.local/bin:$PATH claude-acct token alt >/dev/null 2>&1",
+            ]
+            .concat()
         );
     }
 }

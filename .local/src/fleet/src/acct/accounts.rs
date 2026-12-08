@@ -117,6 +117,28 @@ pub fn parse_accounts(text: &str, home: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The command's stdout less its trailing newlines, when it ran and exited 0. Its stdin is null;
+/// its stderr is the caller's to set.
+pub fn stdout_of(cmd: &mut std::process::Command) -> Option<String> {
+    let out = cmd.stdin(std::process::Stdio::null()).output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    out.status
+        .success()
+        .then(|| text.trim_end_matches('\n').to_string())
+}
+
+/// A new file at `path` with `mode`, holding `body`; fails when one is there already.
+pub fn write_new(path: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)
+        .and_then(|mut f| f.write_all(body))
+}
+
 /// The first executable `name` on PATH, as `command -v` finds it.
 pub fn which(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;

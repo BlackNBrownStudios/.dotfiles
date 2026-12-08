@@ -3,11 +3,12 @@
 //! `setup-token`, `check tokens`). Usage is the bash tool's: pick reads its rows from the entry's
 //! `accounts-json` verb.
 
-use super::accounts::{env_set, which, Ctx};
+use super::accounts::{env_set, stdout_of, which, Ctx};
 use super::{link, setup, token};
 use crate::json::{self, Value};
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// The launch verb `args` names, run here; `None` for any other call (the front's).
@@ -16,47 +17,39 @@ pub fn main(args: &[OsString]) -> Option<i32> {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let verb = words.first()?.as_str();
-    let rest = &words[1..];
+    let (verb, rest) = words.split_first()?;
     let first = rest.first().map_or("", String::as_str);
-    let known = matches!(
-        verb,
-        "pick"
-            | "run"
-            | "scope"
-            | "link"
-            | "plans-store"
-            | "token"
-            | "token-prefix"
-            | "setup-token"
-    ) || (verb == "check" && first == "tokens");
-    if !known {
-        return None;
-    }
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .ok()?;
-    let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
-    Some(match verb {
-        "pick" => match pick(&c, first) {
+    let ctx = || -> Option<(Ctx, PathBuf)> {
+        let exe = std::env::current_exe()
+            .and_then(|p| p.canonicalize())
+            .ok()?;
+        let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
+        Some((c, exe))
+    };
+    Some(match (verb.as_str(), first) {
+        ("scope", _) => scope(rest),
+        ("pick", _) => match pick(&ctx()?.0, first) {
             Ok(dir) => {
                 println!("{dir}");
                 0
             }
             Err(code) => code,
         },
-        "run" => run(&c, &exe, rest),
-        "scope" => scope(rest),
-        "link" => {
-            link::link(&c);
+        ("run", _) => {
+            let (c, exe) = ctx()?;
+            run(&c, &exe, rest)
+        }
+        ("link", _) => {
+            link::link(&ctx()?.0);
             0
         }
-        "plans-store" => link::plans_store(&c, first == "--init"),
-        "token" if first == "push" => token::push(&c, &rest[1..]),
-        "token" => token::token(&c, first),
-        "token-prefix" => token::token_prefix(&c, first),
-        "setup-token" => setup::setup_token(&c, rest),
-        _ => token::check_tokens(&c),
+        ("plans-store", _) => link::plans_store(&ctx()?.0, first == "--init"),
+        ("token", "push") => token::push(&ctx()?.0, &rest[1..]),
+        ("token", _) => token::token(&ctx()?.0, first),
+        ("token-prefix", _) => token::token_prefix(&ctx()?.0, first),
+        ("setup-token", _) => setup::setup_token(&ctx()?.0, rest),
+        ("check", "tokens") => token::check_tokens(&ctx()?.0),
+        _ => return None,
     })
 }
 
@@ -218,22 +211,17 @@ fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
 }
 
-/// The command's stdout less its trailing newlines; empty when it cannot run.
-fn stdout_of(cmd: &mut Command) -> String {
-    cmd.stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 /// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
 fn unit_part(s: &str) -> String {
-    stdout_of(Command::new("systemd-escape").args(["--", s]))
+    if s.is_empty() {
+        return String::new();
+    }
+    stdout_of(
+        Command::new("systemd-escape")
+            .args(["--", s])
+            .stderr(Stdio::null()),
+    )
+    .unwrap_or_default()
 }
 
 /// The project the working dir belongs to, by the shared hooks' own resolver; empty when none.
@@ -250,8 +238,10 @@ fn project_name() -> String {
     stdout_of(
         Command::new("bash")
             .args(["-c", ". \"$1\" && resolve_project_name \"$2\"", "_", &lib])
-            .arg(pwd),
+            .arg(pwd)
+            .stderr(Stdio::null()),
     )
+    .unwrap_or_default()
 }
 
 /// The user manager's private socket, which `busctl --user` talks to.
