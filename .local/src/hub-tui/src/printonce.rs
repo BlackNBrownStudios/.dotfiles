@@ -117,7 +117,9 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
-        // The CHAIN strip joins the queue to the stage registry; Flow's rail reads the same.
+    }
+    // Home's CHAIN strip and Flow's rail join the queue to the stage registry.
+    if matches!(tab, None | Some(Tab::Home | Tab::Flow)) {
         a.line.stages = hub_core::stage_switch::Stages::read();
     }
 }
