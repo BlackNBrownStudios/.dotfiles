@@ -167,8 +167,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 11] = [
+const VERBS: [(&str, Verb); 12] = [
     ("actions", actions),
+    ("booked", booked),
     ("cards", cards),
     ("phone", phone),
     ("vitals", vitals),
@@ -267,13 +268,6 @@ fn main() {
         );
         return;
     }
-    if it.peek().map(|a| a.as_str()) == Some("booked") {
-        it.next();
-        if it.cloned().collect::<Vec<String>>() != ["--json"] {
-            die(USAGE);
-        }
-        std::process::exit(booked());
-    }
     while let Some(a) = it.next() {
         match a.as_str() {
             "--once" => once = true,
@@ -341,7 +335,10 @@ fn actions(args: Vec<String>) -> i32 {
 /// `hub booked --json`: what every k3s node owes its pods, `{node: {cpu, cpu_alloc, mem, mem_alloc}}`
 /// (`hub_core::jobpods::nodes_booked`: CPU in cores, memory in bytes, every pod's request against
 /// allocatable). fleet-dispatch's worker room reads it. Exits 1, saying why, when it is unread.
-fn booked() -> i32 {
+fn booked(args: Vec<String>) -> i32 {
+    if args != ["--json"] {
+        die(USAGE);
+    }
     match hub_core::jobpods::read_nodes() {
         Ok(by) => {
             let doc: serde_json::Map<String, serde_json::Value> = by
