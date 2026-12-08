@@ -2,7 +2,7 @@
 # front.sh - agent-queue's ci-front label: the PR of an urgent item runs at the front of CI.
 # Sourced by agent-queue, which supplies find_item, fm_get, fm_set, header_del, state_of, so_ref_forgejo and so_pr_dir.
 
-# front_sync <slug> -- the one writer of the PR label ci-front (tests.yml routes a labelled PR's whole run to
+# front_sync <slug> [no-promote] -- the one writer of the PR label ci-front (tests.yml routes a labelled PR's whole run to
 # GitHub-hosted runners, so urgent work never waits behind the pool's backlog; ci.md, Runners). The label is a
 # projection of priority: it is on the item's GitHub PR (open_pr:, pr:) exactly while the item is urgent and not
 # done, and `front:` on the item lists the PRs it was put on, so an item that never was urgent costs no gh call.
@@ -15,7 +15,6 @@
 FRONT_LABEL=ci-front
 FRONT_CONF="${AGENT_QUEUE_FRONT_CONF:-$HOME/.config/ci/front.json}"
 FRONT_CAP_DEFAULT=2
-FRONT_PROMOTING=''
 
 # front_cap -- the most PRs of one repo at the front at once: max_per_repo in $FRONT_CONF, else the default.
 front_cap() {
@@ -37,14 +36,13 @@ front_held() {
 }
 
 # front_promote <owner/repo> -- a slot freed: sync the live urgent items with a PR in the repo, oldest queued first,
-# until the cap is full again. front_sync does the cap check, so an item past it stays as it was.
+# until the cap is full again. front_sync does the cap check, so an item past it stays as it was; its no-promote
+# keeps the pass from starting another.
 front_promote() {
   local st f ref slug
-  [ -z "$FRONT_PROMOTING" ] || return 0
-  FRONT_PROMOTING=1
   while IFS=$'\t' read -r _ slug; do
     [ "$(front_held "$1")" -lt "$(front_cap)" ] || break
-    front_sync "$slug"
+    front_sync "$slug" no-promote
   done < <(
     for st in $ACTIVE; do
       while IFS= read -r f; do
@@ -58,7 +56,6 @@ front_promote() {
       done < <(items_in "$AQ_DIR/$st")
     done | sort
   )
-  FRONT_PROMOTING=''
 }
 
 front_sync() {
@@ -92,7 +89,7 @@ front_sync() {
     f="$(find_item "$1" any)" && [ -n "$f" ] && { if [ -n "$kept" ]; then fm_set "$f" front "$kept"; else header_del "$f" front; fi; }
     unlock
   fi
-  for ref in $(printf '%s\n' $"$freed" | sort -u); do front_promote "$ref"; done
+  [ "${2-}" = no-promote ] || for ref in $(tr ' ' '\n' <<<"$freed" | sort -u); do front_promote "$ref"; done
   return 0
 }
 
