@@ -128,13 +128,22 @@ function tblBar(id, t, hint, tiles = "", days = "") {
     `<span class="tqf" id="${id}-facets">${tblFacets(t)}${days}</span></div>`;
 }
 
+// The columns `labels` draws, in the summary's order: the ones tblHead draws, so a row's cells
+// follow them.
+const tblCols = (t, labels) => t.columns.filter((c) => labels[c.key]);
+
+// A table drawn inside its page's own render: the bar flush on its rows and its pager under them,
+// in the block whose prefix `pre` routes its events.
+const tblBlock = (pre, id, t, hint, rows) =>
+  `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${tblPaged(t, rows)}</div></div>`;
+
 // The header row. `labels` maps a column key to [text, class, named]; a column it leaves out is not
 // drawn, and a named one is worded with its label on a phone row ("pass 84%"). A second table on a
 // tab sorts apart from the first through its block's data-tbl (tblOf), not through these buttons.
 // `fixed` is the head of a list that has no view to change (a project page's In flight): plain
 // labels, no sort button and no filter row.
 function tblHead(t, labels, fixed = false) {
-  const cols = t.columns.filter((c) => labels[c.key]);
+  const cols = tblCols(t, labels);
   const th = (c, extra, inner) => {
     const [label, cls, named] = labels[c.key];
     return `<th${cls ? ` class="${cls}"` : ""}${extra} data-role="${c.role || ""}" data-label="${esc(label)}"${named ? " data-named" : ""}>${inner(label)}</th>`;
