@@ -251,13 +251,41 @@ pub fn tonumber(s: &str) -> Option<Value> {
     };
     let sign = if neg { "-" } else { "" };
     match body.to_ascii_lowercase().as_str() {
-        "nan" | "snan" => return Some(Value::Num(f64::NAN)),
-        "inf" | "infinity" => {
-            let big = if neg { f64::MIN } else { f64::MAX };
-            return Some(Value::Lit(big, format!("{sign}{BIGGEST}").into()));
-        }
-        _ => {}
+        "nan" | "snan" => Some(Value::Num(f64::NAN)),
+        "inf" | "infinity" => Some(biggest(neg)),
+        _ => decimal(body, sign),
     }
+}
+
+/// The largest double, signed, as jq prints an infinity.
+fn biggest(neg: bool) -> Value {
+    let big = if neg { f64::MIN } else { f64::MAX };
+    Value::Lit(
+        big,
+        format!("{}{BIGGEST}", if neg { "-" } else { "" }).into(),
+    )
+}
+
+/// An exponent's digits, signed, saturating well past decNumber's range: `None` where not digits.
+fn exponent(x: &str) -> Option<i64> {
+    let (eneg, x) = match x.as_bytes().first() {
+        Some(b'-') => (true, &x[1..]),
+        Some(b'+') => (false, &x[1..]),
+        _ => (false, x),
+    };
+    if x.is_empty() || !x.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mag = x.bytes().fold(0i64, |a, c| {
+        a.saturating_mul(10)
+            .saturating_add(i64::from(c - b'0'))
+            .min(1 << 60)
+    });
+    Some(if eneg { -mag } else { mag })
+}
+
+/// A signed decimal's body (digits, a point, an exponent) as decNumber prints it.
+fn decimal(body: &str, sign: &str) -> Option<Value> {
     let (mantissa, exp) = match body.find(['e', 'E']) {
         Some(i) => (&body[..i], Some(&body[i + 1..])),
         None => (body, None),
@@ -267,24 +295,7 @@ pub fn tonumber(s: &str) -> Option<Value> {
     if !digits(int) || !digits(frac) || int.len() + frac.len() == 0 {
         return None;
     }
-    let mut e: i64 = 0;
-    if let Some(x) = exp {
-        let (eneg, x) = match x.as_bytes().first() {
-            Some(b'-') => (true, &x[1..]),
-            Some(b'+') => (false, &x[1..]),
-            _ => (false, x),
-        };
-        if x.is_empty() || !digits(x) {
-            return None;
-        }
-        let mag = x.bytes().fold(0i64, |a, c| {
-            a.saturating_mul(10)
-                .saturating_add(i64::from(c - b'0'))
-                .min(1 << 60)
-        });
-        e = if eneg { -mag } else { mag };
-    }
-    e -= frac.len() as i64;
+    let e = exp.map_or(Some(0), exponent)? - frac.len() as i64;
     let all = format!("{int}{frac}");
     let coef = match all.trim_start_matches('0') {
         "" => "0",
@@ -293,8 +304,7 @@ pub fn tonumber(s: &str) -> Option<Value> {
     let zero = coef == "0";
     let adjusted = e.saturating_add(coef.len() as i64 - 1);
     if !zero && adjusted > 999_999_999 {
-        let big = if neg { f64::MIN } else { f64::MAX };
-        return Some(Value::Lit(big, format!("{sign}{BIGGEST}").into()));
+        return Some(biggest(sign == "-"));
     }
     let (coef, e) = if zero {
         (coef, e.clamp(-1_147_483_646, 999_999_999))

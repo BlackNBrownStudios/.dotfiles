@@ -163,37 +163,81 @@ fn layer(r: &Value, src: &str, gl: &[String], ganchors: &[String]) -> R<String> 
     Ok(String::new())
 }
 
-/// One register row with what ledger.sh read of it, and its derived fields as rules_states'
-/// jq set them, in its order.
-fn state(row: &Value, seen: &Seen, gl: &[String], ganchors: &[String], home: &str) -> R<Value> {
+/// The row with what ledger.sh read of it set on it, as the jq's `+` did.
+fn with_facts(row: &Value, seen: &Seen) -> R<Value> {
     let anchored = seen.field(0).and_then(json::parse);
     let anchored = anchored.ok_or("a fact line has no anchored value")?;
     let mut r = once(row)?;
     put(&mut r, "anchored", anchored);
-    put(
-        &mut r,
-        "value",
-        seen.field(1)
-            .and_then(json::tonumber)
-            .unwrap_or(Value::Null),
-    );
+    let value = seen.field(1).and_then(json::tonumber);
+    put(&mut r, "value", value.unwrap_or(Value::Null));
     put(
         &mut r,
         "limited",
         Value::Bool(seen.field(2) == Some("true")),
     );
-    put(
-        &mut r,
-        "enforcer",
-        seen.field(3).map_or(Value::Null, |s| Value::Str(s.into())),
-    );
+    let enforcer = seen.field(3).map_or(Value::Null, |s| Value::Str(s.into()));
+    put(&mut r, "enforcer", enforcer);
     put(
         &mut r,
         "err",
         Value::Str(seen.field(4).unwrap_or("").into()),
     );
+    Ok(r)
+}
 
+/// Whether a bounded row's measure reads its own source file (so its bound copies the reading).
+fn restates(r: &Value, raw: &str, src: &str, home: &str) -> R<bool> {
     let bounded = *r.at("max") != Value::Null || *r.at("min") != Value::Null;
+    if !(bounded && !raw.is_empty() && *r.at("measure") != Value::Null) {
+        return Ok(false);
+    }
+    let m = r.at("measure").as_str().ok_or("measure is not text")?;
+    let reads = m
+        .replace("${HOME}", "~")
+        .replace("$HOME", "~")
+        .replace('~', home);
+    Ok(!counts_itself(m) && reads.contains(src))
+}
+
+/// Whether a bounded row's value is inside its bounds: null for any other row.
+fn holds(r: &Value) -> Value {
+    let (v, max, min) = (r.at("value"), r.at("max"), r.at("min"));
+    if (*max == Value::Null && *min == Value::Null) || *v == Value::Null {
+        return Value::Null;
+    }
+    let within = (*max == Value::Null || json::cmp(v, max) != Ordering::Greater)
+        && (*min == Value::Null || json::cmp(v, min) != Ordering::Less);
+    Value::Bool(within)
+}
+
+/// The first of the states a derived row is in.
+fn state_name(r: &Value) -> &'static str {
+    let flag = |k: &str| *r.at(k) == Value::Bool(true);
+    let anchored = r.at("anchored");
+    if *anchored == Value::Bool(false) {
+        "stale"
+    } else if *anchored == Value::Null || flag("limited") {
+        "absent"
+    } else if flag("dead") {
+        "dead"
+    } else if flag("restates") {
+        "restates"
+    } else if flag("moved") {
+        "moved"
+    } else if *r.at("layer") != EMPTY {
+        "layer"
+    } else if matches!(r.at("enforcer").as_str(), Some("missing" | "bad" | "dead")) {
+        "enforcer"
+    } else {
+        "ok"
+    }
+}
+
+/// One register row with what ledger.sh read of it, and its derived fields as rules_states'
+/// jq set them, in its order.
+fn state(row: &Value, seen: &Seen, gl: &[String], ganchors: &[String], home: &str) -> R<Value> {
+    let mut r = with_facts(row, seen)?;
     let raw = text_or_empty(&r, "source")?;
     let src = home_sub(&raw, home);
     let form = match r.at("form") {
@@ -217,52 +261,17 @@ fn state(row: &Value, seen: &Seen, gl: &[String], ganchors: &[String], home: &st
     if !dead {
         put(&mut r, "err", EMPTY.clone());
     }
-    let measure = text_or_empty(&r, "measure")?;
-    let reads = measure
-        .replace("${HOME}", "~")
-        .replace("$HOME", "~")
-        .replace('~', home);
-    let mut restates = bounded && !raw.is_empty() && *r.at("measure") != Value::Null;
-    if restates {
-        let m = r.at("measure").as_str().ok_or("measure is not text")?;
-        restates = !counts_itself(m) && reads.contains(&src);
-    }
+    text_or_empty(&r, "measure")?;
+    let restates = restates(&r, &raw, &src, home)?;
     put(&mut r, "restates", Value::Bool(restates));
     let why = layer(&r, &src, gl, ganchors)?;
     put(&mut r, "layer", Value::Str(why));
-    let holds = if bounded && !no_value {
-        let v = r.at("value");
-        let (max, min) = (r.at("max"), r.at("min"));
-        let within = (*max == Value::Null || json::cmp(v, max) != Ordering::Greater)
-            && (*min == Value::Null || json::cmp(v, min) != Ordering::Less);
-        Value::Bool(within)
-    } else {
-        Value::Null
-    };
+    let holds = holds(&r);
     put(&mut r, "holds", holds.clone());
     let calm = *r.at("confidence") != Value::Str("low".into());
     let moved = holds != Value::Null && holds != Value::Bool(calm);
     put(&mut r, "moved", Value::Bool(moved));
-    let anchored = r.at("anchored");
-    let layer_set = *r.at("layer") != EMPTY;
-    let enforcer = r.at("enforcer").as_str().unwrap_or("");
-    let name = if *anchored == Value::Bool(false) {
-        "stale"
-    } else if *anchored == Value::Null || limited {
-        "absent"
-    } else if dead {
-        "dead"
-    } else if restates {
-        "restates"
-    } else if moved {
-        "moved"
-    } else if layer_set {
-        "layer"
-    } else if matches!(enforcer, "missing" | "bad" | "dead") {
-        "enforcer"
-    } else {
-        "ok"
-    };
+    let name = state_name(&r);
     put(&mut r, "state", Value::Str(name.into()));
     Ok(r)
 }

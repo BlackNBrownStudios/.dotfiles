@@ -184,9 +184,18 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         op if op.starts_with("reds-") => reds_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
         op if op.starts_with("rules-") => rules_op(c)?,
+        op if op.starts_with("ledger-") => ledger_op(c)?,
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    }
+    Ok(())
+}
+
+/// The ledger ops: `ledger-json` and `ledger-check`.
+fn ledger_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
         "ledger-json" => {
             flags_only(c, &[])?;
-            print(&(rules::ledger_json(&stdin_text()?)?.to_pretty() + "\n"))?;
+            print(&(rules::ledger_json(&stdin_text()?)?.to_pretty() + "\n"))
         }
         "ledger-check" => {
             flags_only(c, &["--baseline", "--keys"])?;
@@ -194,11 +203,10 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let base = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
             let base = String::from_utf8_lossy(&base);
             let lines = rules::ledger_check(&stdin_text()?, &base, keys)?;
-            print(&lines.iter().map(|l| l.clone() + "\n").collect::<String>())?;
+            print(&lines.iter().map(|l| l.clone() + "\n").collect::<String>())
         }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
+        op => Err(Fail::Usage(format!("no op {op}"))),
     }
-    Ok(())
 }
 
 const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
