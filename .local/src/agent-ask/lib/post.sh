@@ -356,11 +356,6 @@ cmd_post() {
     shared="$(blocker_ask "$blocker")"
     if [ -n "$shared" ] && join_blocker "$shared" "$owner" "$context"; then
       exec {blk}>&-
-      # Routed to the human's sheet already: this session waits on the same hold, told on its release.
-      if [ "$(field "$shared" status)" = cancelled ]; then
-        echo "agent-ask post: no ask filed: blocker $blocker is already an action on the human's sheet (ask $(field "$shared" id)); work that needs it waits on 'agent-hold check $(field "$shared" routed_hold)', and its release tells this session." >&2
-        return 2
-      fi
       joined_reply "$shared" "This blocker" "blocker $blocker" "$wait"
       return
     fi
@@ -455,9 +450,14 @@ attach_session() {
 
 # joined_reply <ask file> <attended subject> <headless subject> <wait>: a post that joined an
 # existing ask (a shared blocker, or the same question) says so, then prints that ask's id or,
-# with --wait, its answer.
+# with --wait, its answer. One routed to the human's sheet (`routed_hold:`) has no answer to wait
+# for: the session waits on that hold, told on its release, and post exits 2 as a routed post does.
 joined_reply() {
   local id; id="$(basename "$1" .md)"
+  if [ "$(field "$1" status)" = cancelled ]; then
+    echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet (ask $id); work that needs it waits on 'agent-hold check $(field "$1" routed_hold)', and its release tells this session." >&2
+    return 2
+  fi
   if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then
     { render_ask "$1"
       echo "$2 is already ask $id; this session waits on it too, and its answer comes here. End your turn on this question and its numbered options as written above."
