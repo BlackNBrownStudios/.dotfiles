@@ -361,6 +361,18 @@ load 'common'
   refute_output --partial 'empty state'
 }
 
+# notes asks the gate of every row before the cap of any (filing.rs followup_refusal), so a split's
+# unevidenced row is the gate's refusal, not hidden behind the cap its critical row meets first.
+@test "daily cap: a split with one non-critical row on a full board meets the gate and is kept as an improvement" {
+  settings set intake.daily_cap 0 >/dev/null
+  sheet '- [ ] fix(ui): the lobby crashes and the empty state is plain #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the lobby crashes #size/s #why/runtime-fault", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  assert_success
+  assert_output --partial 'held 0'
+  grep -q 'the lobby crashes and the empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
+}
+
 @test "daily cap: a line split into more rows than the board's room is held, and not asked again while the room is short of them (ar-6777)" {
   settings set intake.daily_cap 1 >/dev/null
   sheet '- [ ] fix(ui): the empty state and the lobby list crash #agent #from/ab12cd34\n' ''
