@@ -385,13 +385,12 @@ mod tests {
         assert_eq!(decision_in(&root, &args(&["J"])).unwrap(), "");
     }
 
+    fn run(a: &[&str]) -> Result<Out, String> {
+        Call::parse(&args(a), &["--one", "--held"]).and_then(|c| dispatch(&c))
+    }
+
     #[test]
-    fn store_ops_answer_parked_names_picks_decision_and_drop() {
-        let s = Scratch::new("ask-store");
-        let root = seed(&s);
-        let r = root.to_string_lossy().into_owned();
-        let run =
-            |a: &[&str]| Call::parse(&args(a), &["--one", "--held"]).and_then(|c| dispatch(&c));
+    fn the_named_options_op_prints_each_or_the_one() {
         assert_eq!(
             run(&["named-options", "--", "a|b|c", "go with b"])
                 .unwrap()
@@ -420,6 +419,13 @@ mod tests {
                 .0,
             "y"
         );
+    }
+
+    #[test]
+    fn the_parked_decision_line_and_drop_ops() {
+        let s = Scratch::new("ask-store");
+        let root = seed(&s);
+        let r = root.to_string_lossy().into_owned();
         let b1 = format!("{r}/other/B1.md");
         assert_eq!(run(&["parked", "--", &b1]).unwrap().1, 0);
         assert_eq!(run(&["parked", &format!("{r}/demo/A1.md")]).unwrap().1, 1);
