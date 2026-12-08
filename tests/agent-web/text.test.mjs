@@ -195,8 +195,8 @@ test("negative control: a second reader of the action table is found", () => {
 });
 
 // Every read goes through static/query.js (one entry per path, kept answers, stale marks, the
-// tab's show): the one raw fetch is ui.js's reach, under api, api itself is called by query.js
-// and ui.js's post (a write), and a tab's own timer, pushed-event refetch or coalesced read is
+// tab's show): the one raw fetch is ui.js's reach, under api and mutate, api itself is called
+// only by query.js and ui.js, and a tab's own timer, pushed-event refetch or coalesced read is
 // gone. A new tab that fetches or calls api on its own, or brings poll, pushed or coalesce back,
 // fails here.
 const ownReads = (all) => Object.entries(all).flatMap(([name, src]) => {
@@ -204,9 +204,9 @@ const ownReads = (all) => Object.entries(all).flatMap(([name, src]) => {
   const bad = [];
   const fetches = (code.match(/(?<![\w.])fetch\(/g) || []).length;
   const allowed = name === "ui.js" && /async function reach\(path, opts\) \{\s*try \{\s*return await fetch\(/.test(code) ? 1 : 0;
-  if (fetches > allowed) bad.push(`${name}: ${fetches - allowed} raw fetch: read with query() (query.js), write with post()`);
+  if (fetches > allowed) bad.push(`${name}: ${fetches - allowed} raw fetch: read with query() (query.js), write with mutate() (ui.js)`);
   const apis = name === "query.js" || name === "ui.js" ? 0 : (code.match(/(?<![\w.])api\(/g) || []).length;
-  if (apis) bad.push(`${name}: ${apis} api(: read with query() (query.js), write with post()`);
+  if (apis) bad.push(`${name}: ${apis} api(: read with query() (query.js), write with mutate() (ui.js)`);
   for (const f of ["poll", "pushed", "coalesce"]) {
     const n = (code.match(new RegExp(`(?<![\\w.])${f}\\(`, "g")) || []).length;
     if (n) bad.push(`${name}: ${n} ${f}(: a tab reads through queryTab (query.js), whose ms, every and kinds replace it`);
@@ -225,4 +225,53 @@ test("negative control: a raw fetch, an api read, a poll, a pushed and a coalesc
   assert.equal(bad.length, 5, bad.join("\n"));
   assert.ok(bad.every((b) => b.startsWith("queue.js")));
   assert.equal(ownReads({ "ui.js": real["ui.js"] + '\nconst c = () => fetch("/api/y");\n' }).length, 1, "a second fetch in ui.js is refused too");
+});
+
+// The write ratchet: every POST, PUT and DELETE in static/ goes through mutate (ui.js), the one
+// write layer, which holds the pending state, the patch and its rollback, the said failure and the
+// invalidates. A write is a quoted verb or a `method` key on a line with no mutate( call, outside
+// mutate's own body; fetch and reach, the low-level helpers, are ui.js's alone; and the writers
+// mutate replaced do not come back.
+const WRITE = [/["'`](?:POST|PUT|DELETE|PATCH)["'`]/, /[{,]\s*method\s*[:,}]/];
+const LOW = /(?<![.\w])(?:fetch|reach)\s*\(/;
+const GONE = /(?<![.\w])(?:post|actRun|putBase|bWrite|qAct|releaseHold|alActRun)\s*\(/;
+const MUTATE_BODY = /^async function mutate\(o\) \{[\s\S]*?^\}$/m;
+export const writers = (all) => {
+  const bad = [];
+  for (const [name, src] of Object.entries(all)) {
+    const body = name === "ui.js" ? src.replace(MUTATE_BODY, (m) => m.replace(/[^\n]/g, "")) : src;
+    body.split("\n").forEach((line, i) => {
+      const at = `${name}:${i + 1}`;
+      if (WRITE.some((re) => re.test(line)) && !/\bmutate\(/.test(line)) bad.push(`${at}: a write outside mutate`);
+      if (LOW.test(line) && name !== "ui.js") bad.push(`${at}: fetch or reach outside ui.js`);
+      if (GONE.test(line)) bad.push(`${at}: a writer mutate replaced`);
+    });
+  }
+  return bad;
+};
+
+test("every POST, PUT and DELETE in static/ goes through mutate", () => {
+  assert.deepEqual(writers(files()), []);
+});
+
+test("negative control: a raw write, a method key, a fetch, a gone writer and a write in ui.js outside mutate are refused", () => {
+  const real = files();
+  const planted = {
+    ...real,
+    "board.js": real["board.js"] + '\nconst w = () => api("/api/board", { method: "POST", body: "{}" });\n',
+    "queue.js": real["queue.js"] + '\nconst m = (method) => api("/api/queue", { method });\n',
+    "home.js": real["home.js"] + '\nconst f = () => fetch("/api/queue");\n',
+    "focus.js": real["focus.js"] + '\nconst g = () => actRun("batch-take", {});\n',
+    "ui.js": real["ui.js"] + '\nconst h = () => reach("/api/board", { method: "DELETE" });\n',
+  };
+  const said = writers(planted).map((s) => s.replace(/:\d+:/, ":"));
+  assert.deepEqual(said.sort(), [
+    "board.js: a write outside mutate",
+    "focus.js: a writer mutate replaced",
+    "home.js: fetch or reach outside ui.js",
+    "queue.js: a write outside mutate",
+    "ui.js: a write outside mutate",
+  ]);
+  // A mutate call naming its method is the layer itself, and stays clean.
+  assert.deepEqual(writers({ "x.js": 'mutate({ route: "/api/focus", method: "PUT", params: {} });\n' }), []);
 });

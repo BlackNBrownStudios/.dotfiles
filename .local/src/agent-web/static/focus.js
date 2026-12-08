@@ -83,11 +83,9 @@ function takeAll() {
 async function takePicks() {
   const t = fcs.take = { busy: true };
   renderFocus();
-  try {
-    const r = await actRun("batch-take", {}, "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.");
-    if (!r) { fcs.take = null; return renderFocus(); }
-    t.out = r.output || "Took each pick.";
-  } catch (e) { t.err = e.message; }
+  const r = await mutate({ action: "batch-take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
+  if (!r && !t.err) { fcs.take = null; return renderFocus(); }
+  if (r) t.out = r.output || "Took each pick.";
   t.busy = false;
   await refreshFocus();
 }
@@ -287,14 +285,14 @@ function endEdit() { if (fcs.edit) dropDraft(fcs.edit.path); fcs.edit = null; re
 function discardEdit() { const e = fcs.edit; if (e && e.text !== e.orig && !confirm("Throw away your edit of " + e.rel + "?")) return; endEdit(); }
 
 // One write of a whole note over the hash it was read at; a 409 answers with it as it is now.
-const putNote = (t, base, text, rel) => putBase("/api/focus", { t, base, text }, rel);
+const putNote = (t, base, text) => mutate({ route: "/api/focus", method: "PUT", params: { t, base, text }, base: true, throws: true });
 
 async function saveEdit(base) {
   const e = fcs.edit;
   if (!e || e.saving) return;
   e.saving = true; e.err = null; renderFocus();
   try {
-    const { doc: v, stale: conflict } = await putNote(e.target, base, e.text, e.rel);
+    const { doc: v, stale: conflict } = await putNote(e.target, base, e.text);
     if (!conflict) {
       dropDraft(e.path); fcs.edit = null; fcs.data = v;
       fcs.saved = { path: v.note.path, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
@@ -331,7 +329,7 @@ async function rowEdit(change, removed, base) {
   let ok = false;
   fcs.busy = true; fcs.undo = null; fcs.did = null;
   try {
-    const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"), v.note.rel);
+    const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"));
     fcs.data = view;
     fcs.err = conflict ? "The note changed somewhere else, so nothing was written; here it is as it is now." : null;
     if (!conflict && removed) fcs.undo = { path: view.note.path, what: removed, text: before, base: view.note.hash };
@@ -435,16 +433,16 @@ function didLine(out) {
 }
 
 const ROW_GONE = /no open focus item matches/;
-// Runs a notes row of the action table with `params`, asking first when the row says to; then
-// reads the note again and says what it printed or why it refused. True when it ran.
-async function runAction(name, params) {
+// Runs a notes row of the action table with `params` through mutate (pending on `button`), asking
+// first when the row says to; then reads the note again and says what it printed or why it refused. True when it ran.
+async function runAction(name, params, button) {
   const a = [...actsOn("daily"), ...actsOn("focus")].find((x) => x.name === name);
   if (!a || refusedBusy()) return false;
   const q = `${a.label}: ${a.describe}?`;
   const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
-  let res = null, err = null;
+  let err = null;
   fcs.busy = true;
-  try { res = await actRun(name, params, ask); } catch (e) { err = e.message; }
+  const res = await mutate({ action: name, params, ask, button, say: (m) => { err = m; } });
   fcs.busy = false;
   if (!res && !err) return false;
   // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,

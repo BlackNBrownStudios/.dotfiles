@@ -184,13 +184,13 @@ async function answerSession(card, e) {
   const text = e.target.dataset.reply !== undefined ? card.querySelector("[data-free]").value : "";
   if (!key && !text.trim()) return;
   // A key answers the dialog on screen, so no Escape is owed to an earlier one.
-  if (key) { delete askst.escaped[t]; await post("/api/send", { t, key }); }
+  if (key) { delete askst.escaped[t]; await mutate({ route: "/api/send", params: { t, key }, throws: true }); }
   else {
     // An Escape that went out already closed this dialog; a second one would interrupt the turn.
     // Another dialog (or one with no id) is closed first again.
     const dlg = card.dataset.dlg;
-    if (card.dataset.kind !== "text" && !(dlg && askst.escaped[t] === dlg)) { await post("/api/send", { t, key: "Escape" }); askst.escaped[t] = dlg || true; }
-    try { await post("/api/send", { t, text }); }
+    if (card.dataset.kind !== "text" && !(dlg && askst.escaped[t] === dlg)) { await mutate({ route: "/api/send", params: { t, key: "Escape" }, throws: true }); askst.escaped[t] = dlg || true; }
+    try { await mutate({ route: "/api/send", params: { t, text }, throws: true }); }
     catch (x) { throw askst.escaped[t] ? new Error(`The dialog was closed, but the reply did not go: ${x.message}`) : x; }
     delete askst.escaped[t];
   }
@@ -249,7 +249,7 @@ async function answerCard(card, e) {
   if (!answer || !answer.trim()) return;
   const id = card.dataset.id;
   markSending(key, quoted(answer.trim()));
-  try { await post("/api/asks/answer", { id, answer }); }
+  try { await mutate({ route: "/api/asks/answer", params: { id, answer }, throws: true }); }
   catch (x) { markSending(key, "", x.message); return; }
   // Answered: the server has closed it, so the badge and Home read again (Home's click handler refreshes the list).
   delete askst.sending[key];
@@ -262,7 +262,7 @@ async function parkAsk(id, unpark) {
   if (askst.sending[key]) return;
   markSending(key, unpark ? "unpark" : "park");
   askst.parkErr = "";
-  try { await post("/api/asks/park", { id, unpark }); }
+  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
   // The row leaves the page now; the read refreshAsks starts below says the rest.

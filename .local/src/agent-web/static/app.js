@@ -266,7 +266,7 @@ $("keys").innerHTML = KEYS.map(([label, key]) => `<button data-k="${key}">${labe
 $("keys").addEventListener("click", async (e) => {
   const k = e.target.dataset && e.target.dataset.k;
   if (!k || !st.sel) return;
-  try { await post("/api/send", { t: st.sel.target, key: k }); $("err").textContent = ""; if (st.view === "screen") loadScreen(); }
+  try { await mutate({ route: "/api/send", params: { t: st.sel.target, key: k }, repeat: true, throws: true }); $("err").textContent = ""; if (st.view === "screen") loadScreen(); }
   catch (err) { $("err").textContent = err.message; }
 });
 
@@ -274,7 +274,7 @@ async function sendText() {
   const text = $("text").value;
   if (!text.trim() || !st.sel) return;
   $("send").disabled = true;
-  try { await post("/api/send", { t: st.sel.target, text }); $("text").value = ""; $("err").textContent = ""; }
+  try { await mutate({ route: "/api/send", params: { t: st.sel.target, text }, throws: true }); $("text").value = ""; $("err").textContent = ""; }
   catch (err) { $("err").textContent = err.message; }
   $("send").disabled = false;
 }

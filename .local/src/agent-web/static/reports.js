@@ -101,7 +101,7 @@ async function readBody(r) {
 async function markRead(r) {
   if (!r.unread || rps.marked.has(r.id)) return;
   rps.marked.add(r.id);
-  try { rps.data = querySet("/api/reports", await post("/api/reports/read", { id: r.id })); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
+  try { rps.data = querySet("/api/reports", await mutate({ route: "/api/reports/read", params: { id: r.id }, throws: true })); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
   if (st.tab === "reports") renderReports();
 }
 

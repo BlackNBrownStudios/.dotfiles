@@ -95,7 +95,10 @@ function firstRead(text) {
   if (pos >= 0) b.setSelectionRange(lead.length + pos, lead.length + pos);
 }
 
-const putOutbox = (base, text) => putBase("/api/outbox", { base, text }, "the outbox", " Your text is still here; it saves again on the next change.");
+async function putOutbox(base, text) {
+  try { return await mutate({ route: "/api/outbox", method: "PUT", params: { base, text }, base: true, throws: true }); }
+  catch (e) { throw new Error(`${e.message} Your text is still here; it saves again on the next change.`); }
+}
 
 // One read or write at a time: a reply from an older state merged after a newer one would bring
 // back lines the sweep took. Asked again while one runs, it runs once more after, so a burst of

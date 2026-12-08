@@ -70,7 +70,7 @@ async function pFocusGo() {
   const [profile, name] = key.split("/");
   dialogSay(P_FOCUS_DLG, "", true, "Focusing...");
   try {
-    await post("/api/projects/prio", { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) });
+    await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
   pst.pfmsg = "";
   dialogClose(P_FOCUS_DLG);
@@ -78,7 +78,7 @@ async function pFocusGo() {
 }
 async function pFocusClear(key) {
   const [profile, name] = key.split("/");
-  try { await post("/api/projects/prio", { profile, name, prio: "normal" }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  try { await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "normal" }, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
   refreshProjects();
 }
 
@@ -321,7 +321,8 @@ async function pAct(name, key) {
   a.busy = true; a.msg = ""; a.bad = false;
   renderProjects();
   try {
-    const r = await actRun(...run);
+    const [action, params, ask] = run;
+    const r = await mutate({ action, params, ask, throws: true });
     if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
   } catch (e) { a.msg = e.message; a.bad = true; }
   a.busy = false;
