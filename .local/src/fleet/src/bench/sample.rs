@@ -186,6 +186,41 @@ pub struct Pace {
     pub basis_min: f64,
 }
 
+/// One estimate of the sample row `r` at `t`, `m` minutes a phase on `basis`, calibrated when that
+/// basis kind has a factor; the keys in the order the jq wrote them.
+fn estimate_row(
+    r: &Value,
+    t: i64,
+    m: f64,
+    basis: String,
+    acc: &HashMap<String, Acc>,
+) -> Result<Value, String> {
+    let (done, total) = (r.at("phases_done"), r.at("phases_total"));
+    let eta = t + ((total.f() - done.f()) * m * 60.0).floor() as i64;
+    let mut x = Value::obj(vec![
+        ("made_epoch", Value::Num(t as f64)),
+        ("made_at", Value::Str(clock::local_iso(t))),
+        ("session_id", r.at("session_id").clone()),
+        ("target", r.at("target").clone()),
+        ("project", r.at("project").clone()),
+        ("phases_done", done.clone()),
+        ("phases_total", total.clone()),
+        ("per_phase_min", num(m.floor())),
+        ("eta_epoch", num(eta as f64)),
+        ("eta", Value::Str(clock::local_iso(eta))),
+        ("basis", Value::Str(basis.clone())),
+    ]);
+    let a = acc.get(&kind(&Value::Str(basis))?);
+    if let Some((f, a)) = a.and_then(|a| a.factor.map(|f| (f, a))) {
+        let cal_eta = t + ((eta - t) as f64 * f).floor() as i64;
+        x.put("factor", num(f));
+        x.put("factor_n", num(a.n_ratio as f64));
+        x.put("cal_eta_epoch", num(cal_eta as f64));
+        x.put("cal_eta", Value::Str(clock::local_iso(cal_eta)));
+    }
+    Ok(x)
+}
+
 /// new_estimates: an estimate for every live, unfinished session of the sample at `t` with a
 /// phase count and no estimate yet at that count. The raw ETA is what gets scored; the factor
 /// is the median raw ratio of that basis kind's past scores, kept in its own fields.
@@ -236,29 +271,7 @@ pub fn estimates(
             pace.default_min,
             &[("session-median", sv), ("project-median", jv)],
         )?;
-        let eta = t + ((total.f() - done.f()) * m * 60.0).floor() as i64;
-        let mut x = Value::obj(vec![
-            ("made_epoch", now.clone()),
-            ("made_at", Value::Str(clock::local_iso(t))),
-            ("session_id", r.at("session_id").clone()),
-            ("target", r.at("target").clone()),
-            ("project", r.at("project").clone()),
-            ("phases_done", done.clone()),
-            ("phases_total", total.clone()),
-            ("per_phase_min", num(m.floor())),
-            ("eta_epoch", num(eta as f64)),
-            ("eta", Value::Str(clock::local_iso(eta))),
-            ("basis", Value::Str(basis.clone())),
-        ]);
-        let a = acc.get(&kind(&Value::Str(basis))?);
-        if let Some((f, a)) = a.and_then(|a| a.factor.map(|f| (f, a))) {
-            let cal_eta = t + ((eta - t) as f64 * f).floor() as i64;
-            x.put("factor", num(f));
-            x.put("factor_n", num(a.n_ratio as f64));
-            x.put("cal_eta_epoch", num(cal_eta as f64));
-            x.put("cal_eta", Value::Str(clock::local_iso(cal_eta)));
-        }
-        out.push(x);
+        out.push(estimate_row(r, t, m, basis, &acc)?);
     }
     Ok(out)
 }
@@ -381,62 +394,66 @@ pub fn window(since: f64, cap: f64, p: &[Value]) -> Vec<Value> {
         .iter()
         .filter(|r| !json::cmp(r.at("epoch"), &since).is_lt())
         .collect();
-    let zero = Value::Num(0.0);
-    let dash = Value::Str("-".into());
     json::group_by(inside, |r| r.at("session_id").clone())
         .into_iter()
-        .map(|g| {
-            let r = json::sort_by(g, |r| r.at("epoch").clone());
-            let last = r[r.len() - 1];
-            let minutes = bucket_minutes(&r, cap);
-            let m = |k: &str| {
-                minutes
-                    .iter()
-                    .find(|(b, _)| b == k)
-                    .map_or(zero.clone(), |(_, v)| or(v, &zero).clone())
-            };
-            let ticked: f64 = json::group_by(r.clone(), |x| x.at("plan_file").clone())
-                .iter()
-                .map(|g| {
-                    let low = g
-                        .iter()
-                        .map(|x| or(x.at("phases_done"), &zero))
-                        .min_by(|a, b| json::cmp(a, b));
-                    or(g[g.len() - 1].at("phases_done"), &zero).f() - low.map_or(0.0, Value::f)
-                })
-                .sum();
-            let peak = r
-                .iter()
-                .map(|x| or(x.at("context_tokens"), &zero))
-                .max_by(|a, b| json::cmp(a, b))
-                .cloned()
-                .unwrap_or(Value::Null);
-            Value::obj(vec![
-                ("session_id", r[0].at("session_id").clone()),
-                ("target", last.at("target").clone()),
-                ("project", last.at("project").clone()),
-                ("plan", Value::Str(plan_slug(last.at("plan_file")))),
-                (
-                    "phase",
-                    Value::Str(format!(
-                        "{}/{}",
-                        or(last.at("phases_done"), &dash).text(),
-                        or(last.at("phases_total"), &dash).text()
-                    )),
-                ),
-                ("ticked", num(ticked)),
-                ("working_min", m("WORKING")),
-                ("waiting_min", m("NEEDS")),
-                ("stalled_min", m("STALLED")),
-                ("minutes", Value::Obj(minutes.clone())),
-                ("nudges", num(turned_on(&r, "nudged") as f64)),
-                ("escalations", num(turned_on(&r, "escalated") as f64)),
-                ("peak_context", peak),
-                ("first_epoch", r[0].at("epoch").clone()),
-                ("last_epoch", last.at("epoch").clone()),
-            ])
-        })
+        .map(|g| session_window(json::sort_by(g, |r| r.at("epoch").clone()), cap))
         .collect()
+}
+
+/// Phases ticked over a session's samples: per plan, its last phases_done less its least.
+fn ticked(r: &[&Value]) -> f64 {
+    let zero = Value::Num(0.0);
+    json::group_by(r.to_vec(), |x| x.at("plan_file").clone())
+        .iter()
+        .map(|g| {
+            let low = g
+                .iter()
+                .map(|x| or(x.at("phases_done"), &zero))
+                .min_by(|a, b| json::cmp(a, b));
+            or(g[g.len() - 1].at("phases_done"), &zero).f() - low.map_or(0.0, Value::f)
+        })
+        .sum()
+}
+
+/// One session's window object over its samples `r`, oldest first.
+fn session_window(r: Vec<&Value>, cap: f64) -> Value {
+    let (zero, dash) = (Value::Num(0.0), Value::Str("-".into()));
+    let last = r[r.len() - 1];
+    let minutes = bucket_minutes(&r, cap);
+    let m = |k: &str| {
+        minutes
+            .iter()
+            .find(|(b, _)| b == k)
+            .map_or(zero.clone(), |(_, v)| or(v, &zero).clone())
+    };
+    let peak = r
+        .iter()
+        .map(|x| or(x.at("context_tokens"), &zero))
+        .max_by(|a, b| json::cmp(a, b))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let phase = format!(
+        "{}/{}",
+        or(last.at("phases_done"), &dash).text(),
+        or(last.at("phases_total"), &dash).text()
+    );
+    Value::obj(vec![
+        ("session_id", r[0].at("session_id").clone()),
+        ("target", last.at("target").clone()),
+        ("project", last.at("project").clone()),
+        ("plan", Value::Str(plan_slug(last.at("plan_file")))),
+        ("phase", Value::Str(phase)),
+        ("ticked", num(ticked(&r))),
+        ("working_min", m("WORKING")),
+        ("waiting_min", m("NEEDS")),
+        ("stalled_min", m("STALLED")),
+        ("minutes", Value::Obj(minutes.clone())),
+        ("nudges", num(turned_on(&r, "nudged") as f64)),
+        ("escalations", num(turned_on(&r, "escalated") as f64)),
+        ("peak_context", peak),
+        ("first_epoch", r[0].at("epoch").clone()),
+        ("last_epoch", last.at("epoch").clone()),
+    ])
 }
 
 /// When a session's open phase started (the first sample at its current phases_done, as near as

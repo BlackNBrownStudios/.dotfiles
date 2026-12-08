@@ -300,6 +300,30 @@ pub fn bench(b: &Bench) -> Result<String, String> {
     Ok(out)
 }
 
+/// Each open window's row counts by kind, one series a project and kind.
+fn window_rows(open: &[&Value]) -> Vec<Series> {
+    open.iter()
+        .flat_map(|c| {
+            let w = c.at("window");
+            [
+                ("committed", "committed"),
+                ("delivered", "delivered"),
+                ("carried", "open"),
+                ("dropped", "dropped"),
+                ("interrupted", "interrupted"),
+            ]
+            .map(|(kind, k)| {
+                let l = vec![
+                    ("project", c.at("name").clone()),
+                    ("version", w.at("version").clone()),
+                    ("kind", Value::Str(kind.into())),
+                ];
+                (l, w.at(k).clone())
+            })
+        })
+        .collect()
+}
+
 /// projects_prom: the fleet_projects.prom lines from hub's project cards.
 pub fn projects(cards: &[Value]) -> String {
     let mut out = String::new();
@@ -324,27 +348,7 @@ pub fn projects(cards: &[Value]) -> String {
         .iter()
         .filter(|c| *c.at("window") != Value::Null)
         .collect();
-    let rows = open
-        .iter()
-        .flat_map(|c| {
-            let w = c.at("window");
-            [
-                ("committed", "committed"),
-                ("delivered", "delivered"),
-                ("carried", "open"),
-                ("dropped", "dropped"),
-                ("interrupted", "interrupted"),
-            ]
-            .map(|(kind, k)| {
-                let l = vec![
-                    ("project", c.at("name").clone()),
-                    ("version", w.at("version").clone()),
-                    ("kind", Value::Str(kind.into())),
-                ];
-                (l, w.at(k).clone())
-            })
-        })
-        .collect();
+    let rows = window_rows(&open);
     gauge(&mut out, "agent_project_window_rows", "Rows of each project's open release window by kind: committed at open, delivered, carried (committed and still open), dropped, interrupted.", rows);
     let left = open
         .iter()
