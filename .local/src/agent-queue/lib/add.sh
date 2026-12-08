@@ -108,12 +108,20 @@ row_brief() {
   if [ "$(bare_words <<<"$first")" = "$(bare_words <<<"$1")" ]; then printf '%s' "$rest"; else printf '%s' "$body"; fi
 }
 
+# epic_tag <epic> <board code> <lab profile> <project> -> 0 when a row may be tagged #of/<epic>: the epic's code is the
+# board's, or the board's own sheet holds it open (ar-4938 sits on the home-config sheet, so its verify row got no #of/,
+# hc-1842). An epic of another board that this sheet does not hold stays untagged: notes cannot resolve it.
+epic_tag() {
+  [ -n "$1" ] || return 1
+  [ "${1%-*}" = "$2" ] || notes --profile "$3" ptask "$4" epics 2>/dev/null </dev/null | grep -qF "id:$1 "
+}
+
 # file_story <project> <title> <priority> <epic> <want> <body> [<keep>] [<gates>] [<tags>] [<item>] -> "<board><TAB><profile><TAB><id>" of the story row
 # the item closes on merge, or nothing, or `gated` when the board's intake gate or daily cap (the setting intake.daily_cap, QUEUE.md "Admission")
 # refused the row: a plan's phase or a follow-up past the cap files no row, and its caller files no item either. An item not promoted from the board is still a story on its
 # project's agent board, so a task shows under its feature the moment it is added: one `[/]` row
-# through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic of this
-# project (--epic, or its plan's `epic:` line), else the standing epic of its area's system, which
+# through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic (--epic, or
+# its plan's `epic:` line, on this board's sheet, epic_tag), else the standing epic of its area's system, which
 # `notes ptask` links, at the item's priority, on the board aq_project_board names, with no size: the
 # machine load the item runs at was no estimate. The row is started, so dispatch never promotes it a second time. An open
 # row with the same text is linked instead of written twice, and a --repeat add brings its brief,
@@ -202,7 +210,7 @@ file_story() {
       return 0
     fi
   fi
-  [ "${4%-*}" = "$code" ] && of=" #of/$4"
+  epic_tag "$4" "$code" "$lab" "$project" && of=" #of/$4"
   # The row's words: no markers or #tags of the task's own. The board refuses untyped text, so the
   # row is `notes`'s typed form of them, cut to the board's 80.
   text="$(bare_words <<<"$text")"
@@ -929,32 +937,22 @@ cmd_add() {
   overlap_settle
 }
 
-# dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did
-# not happen is told where the ones that did are. Before it, the reason reached only the filer's stderr.
-dispatch_log() {
-  local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write)}" || return 2
-  mkdir -p "$d" && printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$d/log.md"
-}
-
 # start_at_add <file> <slug> <priority> -- start a just-queued item now: a plan session, the human's
 # urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
 # session or with --want (a normal or low one still waits its turn), and each queued phase of the human's urgent or
 # high --plan (a held one waits for a pass: hold_reason). Not a normal or low one (waits_turn), not under the dispatch hold.
-# Every outcome but a start is logged here; fleet-dispatch start logs the start itself.
+# Every outcome but a start is said here; fleet-dispatch start records the start itself (a dispatch `started` event).
 start_at_add() {
   local h w
-  w="$(waits_turn "$2" "$3")" && { echo "$w"; dispatch_log "start now: ${w#agent-queue: }"; return 0; }
+  w="$(waits_turn "$2" "$3")" && { echo "$w"; return 0; }
   # A free desk resource still goes to its best-ranked waiter first (desk_wait).
   h="$(hold_reason "$1")"
-  [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; dispatch_log "start now: $2 waits its turn ($h)"; return 0; }
-  w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; dispatch_log "start now: ${w#agent-queue: }"; return 0; }
+  [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; return 0; }
+  w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; return 0; }
   # The starter writes this item back through this script: free the lock, and keep the fd out of tmux.
   unlock
-  fleet-dispatch start --item "$2" || {
+  fleet-dispatch start --item "$2" ||
     echo "agent-queue: $2 could not start now, so it stays queued for the next dispatch pass" >&2
-    dispatch_log "start now: $2 could not start now, so it stays queued for the next dispatch pass"
-  }
 }
 
 # start <slug> -- start a queued item now through start_at_add, with its guards (a low one, a desk

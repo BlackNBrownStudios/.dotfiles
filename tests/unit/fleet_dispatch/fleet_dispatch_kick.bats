@@ -473,6 +473,8 @@ wake_left_unread() {
 @test "a kick notes the wake it read, and its stop starts the next kick only for a wake it never read (ar-7894)" {
   game_ready
   mkdir -p "$FLEET_DISPATCH_DIR"; echo "1 item-moved first" > "$FLEET_DISPATCH_DIR/.wake"
+  # Under INVOCATION_ID a start's wt new runs through systemd-run (no_inherit): never the host's real one.
+  stub systemd-run 'while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"'
   INVOCATION_ID=run1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial '[wake 1 item-moved first]'

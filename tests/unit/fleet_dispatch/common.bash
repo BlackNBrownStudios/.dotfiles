@@ -124,6 +124,10 @@ setup() {
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/app" "$SANDBOX/sheets"
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
+  stub_notes_log
+  # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
+  export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
+  stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (store_fresh); this one is current
   stub store-sync-age 'exit 0'
@@ -208,7 +212,7 @@ started_item() {
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
-# `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists.
+# `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
@@ -219,7 +223,7 @@ while [ $# -gt 0 ]; do
   case "$1" in --profile) shift 2 ;; --agent) lane=agent; shift ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
 done
 case "${args[0]}" in
-  log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
+  log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
@@ -349,6 +353,42 @@ case "${args[0]}" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes"
+}
+
+# stub_notes_log -- the notes stub's `log` and `ingest record` ($SANDBOX/bin/notes-log, which stub_notes hands both to, with the args it parsed):
+# `log` prints log.jsonl (fails once log.fail exists), filtered on --stage and --action as notes does; `ingest record` appends one event to it.
+stub_notes_log() {
+  cat > "$SANDBOX/bin/notes-log" <<'EOF'
+#!/usr/bin/env bash
+F="$NOTES_FIXTURE"; args=("$@")
+case "${args[0]}" in
+  log)   # --stage and --action filter as notes does; the window and the other filters are the reader's own
+    [ ! -f "$F/log.fail" ] || exit 2
+    # notes takes --from and --to with --steps only (clap refuses them alone), so a reader that passes one fails here too
+    [[ " ${args[*]} " != *" --from "* && " ${args[*]} " != *" --to "* ]] || [[ " ${args[*]} " == *" --steps "* ]] || { echo "error: --steps is required" >&2; exit 2; }
+    [ -f "$F/log.jsonl" ] || exit 0
+    st=''; ac=''; for ((i = 1; i < ${#args[@]}; i++)); do case "${args[i]}" in --stage) st="${args[i+1]}" ;; --action) ac="${args[i+1]}" ;; esac; done
+    jq -c --arg s "$st" --arg a "$ac" 'select(($s == "" or .stage == $s) and ($a == "" or .action == $a))' "$F/log.jsonl" ;;
+  ingest)   # `ingest record --<field> <value>... -- <text>`: one event, stamped now, appended to log.jsonl
+    [ "${args[1]}" = record ] || exit 0
+    set -- "${args[@]:2}"; j=$(jq -nc --arg ts "$(date --iso-8601=seconds)" '{ts: $ts}')
+    while [ $# -gt 1 ]; do j=$(jq -c --arg k "${1#--}" --arg v "$2" '.[$k] = $v' <<<"$j"); shift 2; done
+    jq -c --arg t "${1:--}" '.text = $t' <<<"$j" >> "$F/log.jsonl" ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/notes-log"
+}
+
+# dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
+dispatch_started() {
+  jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg o "${3:-hand}" \
+    '{ts: $ts, stage: "dispatch", action: "started", from: "app", item: $i, to: "agents:s", why: "origin=\($o) opus on agents", by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
+}
+
+# queue_moved <date -d time> <item> <from> <to> -- a fleet-dispatch move of that queue item at that time in the same record.
+queue_moved() {
+  jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg w "$3 -> $4" --arg to "$4" \
+    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
 # project <name> <stage> <repo-dir|-> : a project dir, a registry entry, and a projects line. The
@@ -757,6 +797,26 @@ regate_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+}
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
+# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+steps_gh() {
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in
+api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+*"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
+*) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+}
+lost_rollup() {
+  local head=$1; shift
+  jq -cn --arg h "$head" '[["fast (1/2)", "FAILURE", 11, "10:00:00", "10:10:00"], ["lint", "SUCCESS", 12, "10:00:00", "10:01:00"], ["gate", "FAILURE", 13, "10:10:05", "10:10:09"]]
+    | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+        startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
+  jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
+  jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
 }
 ann() {
   local id=$1; shift

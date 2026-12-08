@@ -23,7 +23,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 
 mod kept;
-pub use kept::save_on_stop;
+pub use kept::{dir as kept_dir, save_on_stop, Keep};
 
 /// A refresh that takes longer than this writes a journal line: the request no longer waits on
 /// it, so reqlog cannot see it, and a source that slows down must still show.
@@ -319,7 +319,8 @@ pub struct EventCache<T, const TTL_SECS: u64, K = ()> {
 /// Whether anything queued says a ledger changed; a missed event might have, so a lag or a
 /// `resync` (the file watcher started late) counts as a change to every ledger. A `ready` is a
 /// cache landing, not a ledger change: no kind list names it, so no cache refreshes on another's
-/// landing, and a read built from several caches joins them per request instead of caching them.
+/// landing: a read built from several caches joins them per request, or keeps its result keyed on
+/// their reads' identity (`Same`), so a source's refresh is a new key, never a stale copy.
 fn written(events: &mut broadcast::Receiver<String>, kinds: &[&str]) -> bool {
     let mut any = false;
     loop {
@@ -389,6 +390,89 @@ where
     pub fn at_most_every(mut self, floor: Duration) -> Self {
         self.last = self.last.at_most_every(floor);
         self
+    }
+}
+
+/// A view drawn over kept reads (a table's body, the cards, Home), kept while each read under it
+/// is the same one: its key names every read by identity (`Same`) beside the view's own query, so
+/// a source's refresh is a new key, drawn once, and every request on the same reads answers the
+/// kept draw. The TTL only bounds how long a key nobody asks for again holds the slot, and how old
+/// a drawn age gets. Its name is no read a page re-reads on: a redraw of a kept key draws the same.
+pub struct ViewCache<T, const TTL_SECS: u64, K>(ReadCache<T, TTL_SECS, K>);
+
+/// A kept table view's TTL (builds, tests, alerts): the key, not the TTL, ends a kept view.
+pub(crate) const KEPT_VIEW_SECS: u64 = 600; // mechanism: bounds an unasked key's slot
+
+impl<T, const TTL_SECS: u64, K> ViewCache<T, TTL_SECS, K> {
+    pub const fn new(name: &'static str) -> Self {
+        Self(ReadCache::new(name))
+    }
+}
+
+impl<T, const TTL_SECS: u64, K> ViewCache<T, TTL_SECS, K>
+where
+    T: Send + Sync + 'static,
+    K: PartialEq + Send + Sync + 'static,
+{
+    /// The view kept for `key`, else `draw` off the async workers; a draw that panicked is its Err.
+    pub async fn get(
+        &self,
+        key: K,
+        draw: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<Arc<T>, String> {
+        self.0.get(key, off(draw)).await
+    }
+
+    /// As `get`, for a draw that awaits reads of its own, settled only when `keep` says so: an
+    /// unsettled view (a read under it failed) is answered and drawn again behind the next request.
+    pub async fn get_if(
+        &self,
+        key: K,
+        draw: impl Future<Output = T> + Send + 'static,
+        keep: impl FnOnce(&T) -> bool + Send + 'static,
+    ) -> Result<Arc<T>, String> {
+        self.0
+            .get_if(key, async move { Ok(draw.await) }, keep)
+            .await
+    }
+}
+
+impl<const TTL_SECS: u64, K> ViewCache<String, TTL_SECS, K>
+where
+    K: PartialEq + Send + Sync + 'static,
+{
+    /// A table's JSON body, kept for `key`: a draw that panicked answers each of `lists` empty
+    /// with the error (`failed`).
+    pub async fn body(
+        &self,
+        key: K,
+        lists: &[&str],
+        draw: impl FnOnce() -> String + Send + 'static,
+    ) -> String {
+        let body = self.get(key, draw).await;
+        body.map_or_else(|e| failed(lists, e), |s| (*s).clone())
+    }
+}
+
+/// A kept read named by identity, the key of a view cached over it: equal while the source still
+/// answers the same `Arc`, unequal once it refreshes. Weak, so the key never keeps an old read alive,
+/// and its allocation is never reused while the key holds it.
+pub struct Same<T>(std::sync::Weak<T>);
+
+impl<T> Same<T> {
+    pub fn of(read: &Arc<T>) -> Self {
+        Same(Arc::downgrade(read))
+    }
+
+    /// A read that may have failed, by identity; a failure by its words, so a new error is a new key.
+    pub fn of_read(read: &Result<Arc<T>, String>) -> Result<Self, String> {
+        read.as_ref().map(Same::of).map_err(Clone::clone)
+    }
+}
+
+impl<T> PartialEq for Same<T> {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -529,6 +613,30 @@ mod tests {
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_view_is_drawn_once_per_read_and_a_refreshed_read_draws_again() {
+        let c: ViewCache<String, 60, Same<u32>> = ViewCache::new("test");
+        let draws = counter();
+        let draw = |n: &Arc<AtomicUsize>| {
+            let n = n.clone();
+            move || n.fetch_add(1, Ordering::SeqCst).to_string()
+        };
+        let read = Arc::new(7);
+        let first = c.body(Same::of(&read), &["rows"], draw(&draws)).await;
+        let again = c.body(Same::of(&read), &["rows"], draw(&draws)).await;
+        assert_eq!((first.as_str(), again.as_str()), ("0", "0"));
+        assert_eq!(draws.load(Ordering::SeqCst), 1, "the same read draws once");
+        // negative control: a refreshed read, equal in value, is a new key.
+        let fresh = Arc::new(7);
+        assert_eq!(c.body(Same::of(&fresh), &["rows"], draw(&draws)).await, "1");
+        // a draw that panicked is the table's failed body, never a hung request.
+        let other = Arc::new(8);
+        let body = c.body(Same::of(&other), &["rows"], || panic!("boom")).await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["rows"], serde_json::json!([]));
+        assert!(v["errors"][0].as_str().is_some());
     }
 
     #[tokio::test]

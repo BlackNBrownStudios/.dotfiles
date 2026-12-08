@@ -35,8 +35,8 @@ test("Log's Day keeps the drawn record over a failed re-read and says so above i
 });
 
 test("Log's Work draws the kept rows at once and reads once", async () => {
-  const work = { rows: [{ state: "done", when: "2026-11-05T09:30", project: "notes", what: { role: "title", text: "kept-work-row" }, kind: "fix", pr: null, cost: null }], errors: [], today: "2026-11-05", table: table(["state", "when", "project", "what", "kind", "pr", "cost"]) };
-  await keptAndOnce({ tab: "log", arg: "work", shows: "log-work", want: "kept-work-row", kept: { "/api/log/work": work }, reads: ["/api/log/work"], fresh: { "/api/log/work": work } });
+  const work = { rows: [{ status: "ok", at: "2026-11-05T09:30", project: "notes", title: { role: "title", text: "kept-work-row" }, type: "fix", pr_label: null, cost: null }], errors: [], today: "2026-11-05", table: table(["type", "title", "project", "pr", "status", "plan", "cost", "finished"]) };
+  await keptAndOnce({ tab: "log", arg: "work", shows: "log-work", want: "kept-work-row", kept: { "/api/tasks/work": work }, reads: ["/api/tasks/work"], fresh: { "/api/tasks/work": work } });
 });
 
 test("Log's Actions draws the kept ledger at once and reads once", async () => {
