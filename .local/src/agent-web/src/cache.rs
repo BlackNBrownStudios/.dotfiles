@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_kept_from_before_a_write_is_stamped_until_the_refresh_after_it_lands() {
+    async fn a_kept_answer_is_stamped_only_once_a_write_outdates_it() {
         let c: ReadCache<u32, 60> = ReadCache::new("test");
         let reads = counter();
         let (v, before) = stamped(c.get((), count(&reads, 1))).await;
@@ -822,9 +822,20 @@ mod tests {
         c.outdate();
         let (v, before) = stamped(c.get((), count(&reads, 2))).await;
         assert_eq!((*v.unwrap(), before), (1, false), "an event is no write");
-        settle().await;
+        c.clear();
+        let (v, before) = stamped(c.get((), count(&reads, 2))).await;
+        assert_eq!((*v.unwrap(), before), (1, true), "kept from before a write");
+        assert!(
+            !stamped(async {}).await.1,
+            "a request no cache answered is not stamped"
+        );
+    }
 
-        // A refresh that started before a write lands stamped too.
+    #[tokio::test]
+    async fn a_refresh_from_before_a_write_is_stamped_until_one_after_it_lands() {
+        let c: ReadCache<u32, 60> = ReadCache::new("test");
+        let reads = counter();
+        c.get((), count(&reads, 1)).await.unwrap();
         let gate = Arc::new(Notify::new());
         let g = gate.clone();
         c.outdate();
@@ -832,12 +843,12 @@ mod tests {
             g.notified().await;
             Ok::<_, String>(40)
         };
-        assert_eq!(*c.get((), slow).await.unwrap(), 2);
+        assert_eq!(*c.get((), slow).await.unwrap(), 1);
         c.clear();
         let (v, before) = stamped(c.get((), count(&reads, 5))).await;
         assert_eq!(
             (*v.unwrap(), before),
-            (2, true),
+            (1, true),
             "the copy from before the write"
         );
         settle().await;
@@ -852,11 +863,13 @@ mod tests {
         settle().await;
         let (v, before) = stamped(c.get((), count(&reads, 7))).await;
         assert_eq!((*v.unwrap(), before), (6, false), "read after the write");
-        assert!(
-            !stamped(async {}).await.1,
-            "a request no cache answered is not stamped"
-        );
-        let c = Arc::new(c);
+    }
+
+    #[tokio::test]
+    async fn a_read_in_its_own_task_stamps_the_request() {
+        let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
+        let reads = counter();
+        c.get((), count(&reads, 6)).await.unwrap();
         c.clear();
         let c2 = c.clone();
         let r = count(&reads, 8);
