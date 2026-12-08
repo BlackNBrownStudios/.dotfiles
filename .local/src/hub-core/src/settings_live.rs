@@ -75,6 +75,11 @@ pub struct HoldRow {
     pub can_release: bool,
     /// `warn` for a hold that has stood past `holds::STANDING_SECS` with no until.
     pub level: &'static str,
+    /// `since` and `until` as epoch seconds, what the table sorts them by.
+    #[serde(skip)]
+    pub since_at: Option<i64>,
+    #[serde(skip)]
+    pub until_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -187,6 +192,8 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
             reason: Shown::note(&h.reason),
             can_release: h.kind != "claim",
             level: if h.standing(now) { "warn" } else { "ok" },
+            since_at: h.since,
+            until_at: h.until,
         })
         .collect();
     Holds {

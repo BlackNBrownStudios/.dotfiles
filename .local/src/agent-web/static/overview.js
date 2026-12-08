@@ -3,9 +3,12 @@
 // headline cards from /api/overview (hub_core::cards::overview), each section under a heading that
 // opens its site. A card links to its tab (`#flow`, `#infra`); route() hands a tab another site owns
 // to that site's host (app.js leaveFor), so a card opens its own subdomain. The vitals
-// (/api/vitals, hub_core::vitals, fleet-bench's agent KPIs) are one line under the Agents heading.
+// (/api/vitals, hub_core::vitals, fleet-bench's agent KPIs) are the Agents root's; under the
+// Agents heading here they are one line linking there.
 // Last, the Directory (/api/directory, hub_core::sites::List::directory): every system the site
 // list names, a table per section, each name opening it in a new tab.
+// The Agents and Ops roots (tabs `agents` and `ops`, ids equal to their sites, hub_core::cards::site)
+// draw their own section of the same read: its cards, red first, and on Agents the vitals.
 
 // Prometheus is read on a minute's cache server-side, and the cards' reads are the ones Home keeps,
 // so a faster poll would only repeat them.
@@ -23,18 +26,26 @@ function siteHref(site) {
 }
 const siteHost = (site) => { const to = SITE && SITE.origins && SITE.origins[site]; return to ? to.replace(/^https?:\/\//, "") : ""; };
 
+// The site roots that draw a section of the Overview's read.
+const SITE_ROOTS = ["agents", "ops"];
+// Repaints whichever page of this file is open.
+function drawOpen() {
+  if (st.tab === "kblab") drawOverview();
+  else if (SITE_ROOTS.includes(st.tab)) drawSite(st.tab);
+}
+
 const refreshVitals = coalesce(async () => {
   try { ovst.data = await api("/api/vitals"); ovst.err = null; } catch (e) { ovst.err = e.message; }
-  if (st.tab === "kblab") drawOverview();
+  drawOpen();
 });
 
 // The last good sections stay up under a failed read, said above them.
 const refreshSections = coalesce(async () => {
   try { ovst.secs = await api("/api/overview"); ovst.secsErr = null; } catch (e) { ovst.secsErr = e.message; }
-  if (st.tab === "kblab") drawOverview();
+  drawOpen();
 });
 
-// The last good Directory stays up under a failed read, said above it.
+// The last good Directory stays up under a failed read, said above it. Only the Overview draws it.
 const refreshDirectory = coalesce(async () => {
   try { ovst.dir = await api("/api/directory"); ovst.dirErr = null; } catch (e) { ovst.dirErr = e.message; }
   if (st.tab === "kblab") drawOverview();
@@ -75,6 +86,19 @@ function vitalsLine() {
   return fold("cfold", sum, rows, { k: "vitals", id: "sec-vitals", open: secOpen(ovst.open, "vitals") }) + (graph ? `<div class="cline">${graph}</div>` : "");
 }
 
+// The vitals as one line linking to the Agents root, where they are drawn whole.
+function vitalsLink() {
+  const d = ovst.data, v = d && d.vitals;
+  const said = !d ? (ovst.err ? esc(ovst.err) : "reading...") : v ? esc(v.head) : NOT_READ;
+  const warn = !v || !v.all_ok;
+  const to = SITE && SITE.origins && SITE.origins.agents;
+  const href = (to && to !== location.origin ? to + "/" : "") + hrefTo("section", "agents/vitals");
+  return `<div class="cline${warn ? " warn" : ""}"><a href="${esc(href)}">vitals: ${said} -&gt;</a></div>`;
+}
+
+// The cards of one section, or why there are none.
+const cardsOf = (s) => s.cards.length ? `<div class="kgrid">${s.cards.map(cardHtml).join("")}</div>` : `<div class="empty">${esc(NO_DATA)}</div>`;
+
 // A section: its heading opens its site, then its cards (red first, from the server). A card not
 // read (no tone, or an error) marks its section amber, never as healthy as a green one.
 function sectionHtml(s) {
@@ -83,17 +107,29 @@ function sectionHtml(s) {
   const host = siteHost(s.site);
   const head = `<a class="seclink" href="${esc(siteHref(s.site))}">` +
     secHead(s.site, s.title, host ? `${host} ->` : null, bad ? "bad" : warn ? "warn" : null) + "</a>";
-  const extra = s.site === "agents" ? vitalsLine() : "";
-  const cards = s.cards.length ? `<div class="kgrid">${s.cards.map(cardHtml).join("")}</div>` : `<div class="empty">${esc(NO_DATA)}</div>`;
-  return head + extra + cards;
+  const extra = s.site === "agents" ? vitalsLink() : "";
+  return head + extra + cardsOf(s);
+}
+
+// A site root: its title, the vitals on Agents, then its section's cards, the last good read kept
+// under a failed one.
+function drawSite(id) {
+  const el = $(id);
+  if (!el) return;
+  const s = ovst.secs && ovst.secs.find((x) => x.site === id);
+  const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
+  const body = s ? cardsOf(s) : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
+  const title = (s && s.title) || id;
+  paint(el, pageHead("", title) + (id === "agents" ? vitalsLine() : "") + err + body, ovst.open);
+  packCards(el);
 }
 
 function drawOverview() {
   const strip = `<div class="cline">${OVERVIEW_SITES.map(([id, t]) => `<a href="${esc(siteHref(id))}">${esc(t)} -&gt;</a>`).join(" &nbsp; ")}</div>`;
   const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
   const body = ovst.secs ? ovst.secs.map(sectionHtml).join("") : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
-  // With no Agents section to sit under (sections unread), the vitals still show, under the strip.
-  const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLine();
+  // With no Agents section to sit under (sections unread), the vitals link still shows, under the strip.
+  const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLink();
   const el = $("kblab");
   paint(el, pageHead("", "Overview") + strip + vitals + err + body + directoryHtml(), ovst.open);
   packCards(el);
@@ -105,3 +141,14 @@ TABS.kblab = {
   show() { drawOverview(); pollOverview(); },
   onEvent(ev) { if (ev.kind === "resync" && st.tab === "kblab") refreshAll(); },
 };
+// A root reads only what it draws: the sections, and on Agents the vitals.
+function siteTab(id) {
+  const refresh = () => Promise.all([refreshSections(), id === "agents" ? refreshVitals() : null]);
+  const pollRoot = poll(id, refresh, OVERVIEW_REFRESH_MS);
+  return {
+    show() { drawSite(id); pollRoot(); },
+    onEvent(ev) { if (ev.kind === "resync" && st.tab === id) refresh(); },
+  };
+}
+TABS.agents = siteTab("agents");
+TABS.ops = siteTab("ops");

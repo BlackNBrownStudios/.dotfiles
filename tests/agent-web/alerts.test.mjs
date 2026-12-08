@@ -17,8 +17,13 @@ const on = {};
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [], addEventListener: (ev, f) => { (on[ev] ||= []).push(f); } });
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 const doc = { getElementById: (id) => (id === "alerts" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+// A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
@@ -28,7 +33,7 @@ const ctx = vm.createContext({
   history: { replaceState() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "" }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const alst = run("alst");
 
@@ -286,8 +291,10 @@ test("a search in Watches or History asks the server with that table's own keys,
   run("st.views.alerts = 's=error'");
   const box = (tbl, v) => ({ type: "input", target: { value: v, dataset: { tsearch: "" }, closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl } } : null) } });
   fire("input", box("w", "dotfiles"));
+  typed();
   await new Promise((r) => setTimeout(r, 0));
   fire("input", box("h", "tripped"));
+  typed();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(asked, ["/api/alerts?s=error&wq=dotfiles", "/api/alerts?s=error&wq=dotfiles&hq=tripped"]);
   assert.equal(run("st.views.alerts"), "s=error&wq=dotfiles&hq=tripped", "a filtered view is a link");
