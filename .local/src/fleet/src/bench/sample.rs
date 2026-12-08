@@ -209,6 +209,32 @@ fn estimate_row(
     Ok(x)
 }
 
+/// The rows of the sample at `t` due an estimate: live, unfinished, with a phase count and no
+/// estimate yet at that count.
+fn due<'a>(t: i64, p: &'a [Value], e: &[Value]) -> Vec<&'a Value> {
+    let have: HashSet<String> = e
+        .iter()
+        .map(|x| {
+            join_key(&[
+                x.at("session_id"),
+                x.at("phases_done"),
+                x.at("phases_total"),
+            ])
+        })
+        .collect();
+    let now = Value::Num(t as f64);
+    p.iter()
+        .filter(|r| *r.at("epoch") == now)
+        .filter(|r| {
+            let (done, total) = (r.at("phases_done"), r.at("phases_total"));
+            !r.at("finished").truthy()
+                && *done != Value::Null
+                && *total != Value::Null
+                && !have.contains(&join_key(&[r.at("session_id"), done, total]))
+        })
+        .collect()
+}
+
 /// new_estimates: an estimate for every live, unfinished session of the sample at `t` with a
 /// phase count and no estimate yet at that count. The raw ETA is what gets scored; the factor
 /// is the median raw ratio of that basis kind's past scores, kept in its own fields.
@@ -220,29 +246,8 @@ pub fn estimates(
     e: &[Value],
     s: &[Value],
 ) -> Result<Vec<Value>, String> {
-    let have: HashSet<String> = e
-        .iter()
-        .map(|x| {
-            join_key(&[
-                x.at("session_id"),
-                x.at("phases_done"),
-                x.at("phases_total"),
-            ])
-        })
-        .collect();
     let acc = accuracy(s, cal)?;
-    let now = Value::Num(t as f64);
-    let due: Vec<&Value> = p
-        .iter()
-        .filter(|r| *r.at("epoch") == now)
-        .filter(|r| {
-            let (done, total) = (r.at("phases_done"), r.at("phases_total"));
-            !r.at("finished").truthy()
-                && *done != Value::Null
-                && *total != Value::Null
-                && !have.contains(&join_key(&[r.at("session_id"), done, total]))
-        })
-        .collect();
+    let due = due(t, p, e);
     if due.is_empty() {
         return Ok(Vec::new());
     }
@@ -290,11 +295,8 @@ fn ratio2(done: f64, made: &Value, eta: &Value) -> Value {
     }
 }
 
-/// new_scores: a score for every estimate whose session has since finished. The finish is the
-/// first sample that read finished; when that was the session's first sample at all, the real
-/// finish was earlier and done_bound says "upper".
-pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
-    // per session: its first sample's epoch and its first finished sample's (null when none)
+/// Per session: its first sample's epoch and its first finished sample's (null when none).
+fn finishes(p: &[Value]) -> HashMap<String, (Value, Value)> {
     let mut fin: HashMap<String, (Value, Value)> = HashMap::new();
     let less = |a: &Value, b: &Value| json::cmp(a, b).is_lt();
     for r in p {
@@ -309,6 +311,14 @@ pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
             *done = ep.clone();
         }
     }
+    fin
+}
+
+/// new_scores: a score for every estimate whose session has since finished. The finish is the
+/// first sample that read finished; when that was the session's first sample at all, the real
+/// finish was earlier and done_bound says "upper".
+pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
+    let fin = finishes(p);
     let have: HashSet<String> = s
         .iter()
         .map(|x| join_key(&[x.at("session_id"), x.at("made_epoch")]))
@@ -497,6 +507,18 @@ fn phase_start(r: &Value, hist: &[&Value]) -> (Value, Value) {
     (since, base)
 }
 
+/// Each session's newest estimate, the later one on a tie as jq's max_by takes it.
+fn newest_estimates(e: &[Value]) -> HashMap<String, &Value> {
+    let mut eta: HashMap<String, &Value> = HashMap::new();
+    for x in e {
+        let held = eta.entry(x.at("session_id").text()).or_insert(x);
+        if !json::cmp(x.at("made_epoch"), held.at("made_epoch")).is_lt() {
+            *held = x;
+        }
+    }
+    eta
+}
+
 /// latest_live (`phases`) and live_now: the newest sample's rows, each with its session's newest
 /// estimate as `eta` (none once finished) and `late_min` when the ETA it shows is already behind
 /// that sample; with `phases`, also when its open phase started (phase_start). Estimates are not
@@ -510,14 +532,7 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Vec<Value> {
     else {
         return Vec::new();
     };
-    // each session's newest estimate, the later one on a tie as max_by takes it
-    let mut eta: HashMap<String, &Value> = HashMap::new();
-    for x in e {
-        let held = eta.entry(x.at("session_id").text()).or_insert(x);
-        if !json::cmp(x.at("made_epoch"), held.at("made_epoch")).is_lt() {
-            *held = x;
-        }
-    }
+    let eta = newest_estimates(e);
     let now: Vec<&Value> = p.iter().filter(|r| *r.at("epoch") == last).collect();
     let mut hist: HashMap<String, Vec<&Value>> = HashMap::new();
     if phases {
