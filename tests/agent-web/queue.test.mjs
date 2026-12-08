@@ -289,7 +289,7 @@ const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, stage: STAGE[s
 const data = answer(items);
 // `load(d)` seats a read and the rail, with the URL on the read's state, so the table is the pick.
 const load = (d = data, over = {}, view = `s=${encodeURIComponent(CHIP[d.stage])}`) => {
-  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', busy: null, dropping: null })`);
+  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', dropping: null })`);
   run(`qfl.data = ${JSON.stringify({ line: rail(), grafana: null })}; qfl.err = null; qfl.node = null`);
   Object.assign(run("qst"), { table: d.table, items: d.rows.map(run("qOf")), state: CHIP[d.stage], all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, need: {}, ...over });
 };
@@ -666,7 +666,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     for (const c of ["order", "project", "id", "title", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
-    assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}">Later</button> <select data-cprio="${K2RE}" title="priority">`), "the backlog's verbs, in its registry order, name the row by its address");
+    assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}" data-pending="cand:start:home:agent:trader:[^"]*">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}" data-pending="[^"]*">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}" data-pending="[^"]*">Later</button> <select data-cprio="${K2RE}" title="priority" data-pending="[^"]*">`), "the backlog's verbs, in its registry order, name the row by its address");
     assert.match(h, /<span class="cchip bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
     assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: ["x"] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
@@ -769,7 +769,7 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", k: K2 }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}">Drop</button>`));
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}" data-pending="cand:drop:[^"]*">Drop</button>`));
     const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: K2 }, closest: () => null } });
     go();
     await settle();
@@ -1021,7 +1021,7 @@ test("the repo hold asks in Flow's words and posts the PR's repo for 4 hours", a
 
 // Bug bash 2026-12-07, findings 3 to 6: the bar sends only complete forms and keeps its state.
 const plainOf = (v) => JSON.parse(JSON.stringify(v));
-const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {}");
+const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}");
 
 test("a required input left blank keeps Yes disabled and posts nothing; typing it enables Yes in place", async () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
@@ -1030,7 +1030,11 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
     run(`abPress("item:r1", { abn: "item-return" })`);
     let h = run(`abInner("item:r1")`);
     assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
-    assert.match(h, /<button class="btn sm" data-abgo disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    // While its write runs, a redraw draws Yes busy and Cancel off (the layer's pending, not the bar's own).
+    run(`MUTATE_PENDING.add("ab:item:r1")`);
+    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1" disabled aria-busy="true">.*data-abno disabled>/);
+    run(`MUTATE_PENDING.delete("ab:item:r1")`);
     posted = [];
     run(`abPress("item:r1", { abgo: "" })`);
     await settle(); await settle();

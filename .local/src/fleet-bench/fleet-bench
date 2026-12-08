@@ -57,6 +57,7 @@
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
+#                                close_to_start_p90_s from BENCH_ROOM_LOG and the queue,
 #                                the churn_* rows from the notes ingest record and the dotfiles merge log),
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
 #                                one parity_bad_gap_<harness>_<model> per non-claude pair (non-landing share less claude's, from models),
@@ -471,6 +472,8 @@ BENCH_DOCTOR_LAST="${BENCH_DOCTOR_LAST:-$(store_dir bench)/doctor.last}" || exit
 : "${BENCH_STOPPED_CMD:=fleet-dispatch stopped --json}"   # why nothing is leaving the queue, when dispatch has stopped
 BENCH_HEADROOM="${BENCH_HEADROOM:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/headroom.json}" || exit 2   # the last dispatch pass's gate and its standing hold
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor} (fleet-dispatch pass_record)
+: "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # one JSON line per dispatch room read: {ts, runnable, room, live, target, wake} (fleet-dispatch room_record), which close_to_start_p90_s reads
+: "${BENCH_CLOSE_LOOK_S:=1800}"   # how long after a close close_to_start_p90_s looks for a room line that owes a start: two timed passes # mechanism: the reach of the join, not an operator choice
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
 : "${BENCH_INTAKE_DIR:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/inbox-triage}"   # the intake runner's agent-proof state: its hold and activity.log (intake_passes)
@@ -539,6 +542,7 @@ VITALS_JQ='def vitals($v): [$v | splits("\\s+") | select(test("^[^=]+=[^=]+$")) 
 JQ_LIB="$JQ_EPOCH"'
 def median: sort | length as $n | if $n == 0 then null
   elif $n % 2 == 1 then .[($n - 1) / 2] else (.[$n / 2 - 1] + .[$n / 2]) / 2 end;
+def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank
 def iso: strflocaltime("%Y-%m-%dT%H:%M:%S%z");
 def hm: if . == null then "-" else strflocaltime("%a %H:%M") end;
 def round1: . * 10 | round / 10;
@@ -1049,6 +1053,7 @@ KPI_ASKS="human_answered_per_day ask_wait_p90_min"
 KPI_STARTUP="startup_ready_ms_p50"
 KPI_SANDBOX="sandboxed_lane_pct"
 KPI_POOL="pool_busy_share"
+KPI_CLOSE="close_to_start_p90_s"
 KPI_OWNERS="owner_debt unowned"
 KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr churn_admitted_per_day churn_refused_per_day"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the

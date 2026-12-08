@@ -23,7 +23,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 
 mod kept;
-pub use kept::save_on_stop;
+pub use kept::{dir as kept_dir, save_on_stop, Keep};
 
 /// A refresh that takes longer than this writes a journal line: the request no longer waits on
 /// it, so reqlog cannot see it, and a source that slows down must still show.
@@ -319,7 +319,8 @@ pub struct EventCache<T, const TTL_SECS: u64, K = ()> {
 /// Whether anything queued says a ledger changed; a missed event might have, so a lag or a
 /// `resync` (the file watcher started late) counts as a change to every ledger. A `ready` is a
 /// cache landing, not a ledger change: no kind list names it, so no cache refreshes on another's
-/// landing, and a read built from several caches joins them per request instead of caching them.
+/// landing: a read built from several caches joins them per request, or keeps its result keyed on
+/// their reads' identity (`Same`), so a source's refresh is a new key, never a stale copy.
 fn written(events: &mut broadcast::Receiver<String>, kinds: &[&str]) -> bool {
     let mut any = false;
     loop {
@@ -389,6 +390,23 @@ where
     pub fn at_most_every(mut self, floor: Duration) -> Self {
         self.last = self.last.at_most_every(floor);
         self
+    }
+}
+
+/// A kept read named by identity, the key of a view cached over it: equal while the source still
+/// answers the same `Arc`, unequal once it refreshes. Weak, so the key never keeps an old read alive,
+/// and its allocation is never reused while the key holds it.
+pub struct Same<T>(std::sync::Weak<T>);
+
+impl<T> Same<T> {
+    pub fn of(read: &Arc<T>) -> Self {
+        Same(Arc::downgrade(read))
+    }
+}
+
+impl<T> PartialEq for Same<T> {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0)
     }
 }
 

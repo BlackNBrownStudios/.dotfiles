@@ -144,6 +144,11 @@ impl Shown {
 
     /// `text` cut to the role's caps; `whole` is what it was cut from.
     fn fit(role: Role, text: &str, whole: &str) -> Shown {
+        // No words is one value under every role, the default: a field a record leaves out reads
+        // as that, so it writes and reads back the same (agent-web's kept reads).
+        if text.is_empty() && whole.is_empty() {
+            return Shown::default();
+        }
         let caps = role.caps();
         let mut out = text.to_string();
         let words: Vec<&str> = out.split_whitespace().collect();
@@ -605,6 +610,26 @@ mod tests {
         assert_eq!(plain.t, cut);
         // Neither shape: an error, not an empty title.
         assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
+    }
+
+    #[test]
+    fn no_words_is_the_default_under_every_role_so_an_absent_field_reads_back() {
+        for empty in [
+            Shown::title(""),
+            Shown::name(" "),
+            Shown::next(""),
+            Shown::chip(""),
+        ] {
+            assert_eq!(empty, Shown::default());
+        }
+        // The default a record that leaves the field out holds reads back as itself.
+        let wrote = json!({ "t": serde_json::to_value(Shown::default()).unwrap() });
+        assert_eq!(
+            serde_json::from_value::<Titled>(wrote).unwrap().t,
+            Shown::default()
+        );
+        // negative control: words keep their role
+        assert_eq!(Shown::next("prod").role(), Role::Next);
     }
 
     #[test]
