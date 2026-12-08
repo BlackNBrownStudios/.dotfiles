@@ -110,11 +110,10 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
-  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "none", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
-  assert.match(html, /<span class="rsub">paused<\/span>/);
+  assert.match(html, /<button class="rsw" data-switch="dispatch"[^>]*aria-label="dispatch is paused: hold it">paused<\/button>/, "a gate pause keeps the hold switch");
   assert.match(html, /<h3 class="sec warn">dispatch/);
-  assert.doesNotMatch(html, /data-switch="dispatch"/, "a gate pause has no switch");
   assert.match(html, /<div class="rstop">Paused: load 26\.5 is over its cap of 19\.8<\/div>/);
   // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
   const on = drawStrip(rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } }));
