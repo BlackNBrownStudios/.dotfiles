@@ -30,6 +30,8 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         s.jobs.keep(),
         &builds::READ,
         s.stack.keep(),
+        s.fleet.keep(),
+        s.briefing.keep(),
     ]
 }
 
@@ -152,12 +154,14 @@ mod tests {
                 "alerts",
                 "board",
                 "board-stats",
+                "briefing",
                 "builds",
                 "costs",
                 "epics",
                 "home",
                 "inbox",
                 "jobs",
+                "judge-eval",
                 "projects",
                 "queue",
                 "queue-candidates",

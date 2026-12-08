@@ -96,7 +96,7 @@ const ON_OPEN: [(&str, &str); 25] = [
         ("outcome-card", "one per session, keyed by the Ranked row opened"),
         (
             "project-page",
-            "one per project, keyed by the page opened; a cold open answers `reading` past `PAGE_WAIT` and draws on its ready",
+            "one per project, keyed by the page opened; a cold open answers `reading` past `PAGE_WAIT` and draws on its ready; each of the page's lists answers from it",
         ),
         ("changelog", "one per project and tag, keyed by the changelog opened; 55 ms on razer"),
         ("session-snapshot", "Sessions' header, read with the table; 28 ms on razer"),
