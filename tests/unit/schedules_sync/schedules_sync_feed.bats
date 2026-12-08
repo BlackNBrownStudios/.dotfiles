@@ -461,6 +461,22 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
 }
 
+@test "jobs: a moved repo's records filed under its old slug are its own, by the run ids the ledger lists under the new one" {
+  mkdir -p "$(dirname "$JOBS")"
+  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":%s,"created_at":"2025-11-06T10:0%s:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
+  { rec github Old/Game 30 1 1; rec github Old/Game 31 1 2; rec github New/Game 31 1 2; rec github New/Game 32 1 3
+    rec github Other/Repo 40 1 4; rec forgejo Old/Game 30 1 5; } > "$JOBS"
+  # a sync pass re-lists the runs from before the move under the new slug; GitHub run ids are unique across repos
+  for id in 30 31; do printf '{"forge":"github","repo":"New/Game","id":%s,"attempt":1}\n' $id; done > "$LEDGER"
+  run "$SUBJECT" jobs new/game
+  assert_success
+  run jq -c 'map([.forge, .repo, .run_id])' <<<"$output"
+  assert_output '[["github","Old/Game",30],["github","New/Game",31],["github","New/Game",32]]'
+  run "$SUBJECT" jobs New/Game --run 30
+  run jq -c 'map(.run_id)' <<<"$output"
+  assert_output '[30]'
+}
+
 @test "quarantine: a lane per repo with quarantine.py and quarantine.txt on its base: its report, and the last nightly's KNOWN and now-passing counts" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"
