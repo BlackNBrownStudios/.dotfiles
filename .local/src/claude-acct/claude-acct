@@ -142,7 +142,7 @@ usage() { sed -n '3,/^$/s/^# \{0,1\}//p' "$0"; }
 # account a pid runs under (config-dir, gateway), the live claudes (live), an account's email and a dir as
 # accounts() spells it (norm-dir). The front serves it natively and never checks skew; its failure is the
 # caller's (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
-acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --main "$MAIN_DIR" --home "$HOME" "${@:2}"; }
+acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" "${@:2}"; }
 MESSAGES_URL="https://api.anthropic.com/v1/messages"
 
 # --- source readers -------------------------------------------------------------------

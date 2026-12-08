@@ -3,9 +3,8 @@
 //! function it replaced did when it found nothing; the one nonzero exit is EX_USAGE, a call the op
 //! does not know.
 //!
-//! The entry's `acct_store` passes `--proc` (the proc dir), `--main` (the main account's dir) and
-//! `--home` to every op, whichever it reads of them; the main account's dir is `--home`'s `.claude`,
-//! so `--main` is taken and not read:
+//! The entry's `acct_store` passes `--proc` (the proc dir) and `--home` to every op, whichever it
+//! reads of them; the main account's dir is `--home`'s `.claude`:
 //! - `live`: a `pid TAB config-dir` line per claude that spends an account.
 //! - `config-dir PID`, `gateway PID`: one process's value, empty for none.
 //! - `norm-dir DIR`: DIR as `accounts` spells it.
@@ -19,7 +18,7 @@ use std::path::Path;
 pub use crate::call::EX_USAGE;
 
 /// The flags every call carries, whatever the op reads of them.
-const COMMON: [&str; 3] = ["--proc", "--main", "--home"];
+const COMMON: [&str; 2] = ["--proc", "--home"];
 
 impl Call {
     /// The value of a flag this op reads; a flag outside `COMMON` is a refused call.

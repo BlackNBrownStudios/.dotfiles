@@ -151,7 +151,23 @@ pub fn set_ci_cancelled(file: &Path, ids: &str) -> std::io::Result<()> {
         .map(|l| format!("{l}\n"))
         .collect();
     out.push_str(&format!("ci_cancelled={ids}\n"));
-    fs::write(file, out)
+    // Beside the ledger and renamed over it, so a reader never sees it half written.
+    let tmp = file.with_file_name(format!(
+        ".{}.ci-{}",
+        file.file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+        std::process::id()
+    ));
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?
+        .write_all(out.as_bytes())?;
+    fs::rename(&tmp, file).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
 }
 
 /// Delete a ledger; one already gone is fine.

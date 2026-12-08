@@ -46,7 +46,8 @@ impl Env {
             local: c.local.clone(),
             poll: Duration::from_secs_f64(
                 env_set("CLAUDE_ACCT_POLL")
-                    .and_then(|v| v.parse().ok())
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or(POLL_DEFAULT),
             ),
             timeout: env_set("CLAUDE_ACCT_MOVE_TIMEOUT")

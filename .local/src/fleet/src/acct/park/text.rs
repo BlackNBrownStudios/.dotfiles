@@ -165,7 +165,9 @@ fn gh_loop(cmd: &str) -> bool {
             let body = &cmd[i + kw.len() + after.map_or(0, char::len_utf8)..];
             body.match_indices("gh").any(|(g, _)| {
                 let tail = &body[g + 2..];
-                tail.chars().next().is_some_and(char::is_whitespace) && do_sleep(&tail[1..])
+                tail.chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace() && do_sleep(&tail[c.len_utf8()..]))
             })
         })
     })
@@ -606,6 +608,7 @@ mod tests {
             "gh run watch 123 --exit-status",
             "gh pr checks 9 --watch --interval 60",
             "until gh pr checks 9 | grep -q pass; do sleep 60; done",
+            "until gh\u{3000}pr checks 9; do sleep 5; done",
             "while ! gh run view 1 --json status | grep -q completed; do sleep 30; done",
         ] {
             assert_eq!(shell_kind(c), Kind::Remote, "{c}");
@@ -631,6 +634,7 @@ mod tests {
             "vi gh-run-waiter",
             "gh  runwatch",
             "until gh pr checks 9; sleep 5",
+            "until gh\u{a0}pr checks 9; do sleep 5",
         ] {
             assert_eq!(shell_kind(c), Kind::Other, "{c}");
         }
