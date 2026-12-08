@@ -443,7 +443,7 @@ cmd_handoff() {
 # aside (an ask-resume run's item shares the row); its cancel stamps come off.
 cmd_reopen() {
   local usage="usage: agent-queue reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]"
-  local slug="${1:?$usage}" to=running why="" unland="" f dest status note row prof flag=() refs=() oids=() kr=() ko=() i cp
+  local slug="${1:?$usage}" to=running why="" unland="" f dest status note row prof flag=()
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -457,41 +457,17 @@ cmd_reopen() {
   case "$why" in *$'\n'*) die "--why is one line" ;; esac
   [ -z "$unland" ] || [[ "$unland" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--unland takes <owner>/<repo>#<N>, not $unland"
   # The row is read before the lock: notes may call agent-queue (cmd_move lets the lock go for it too).
-  local returned='' own
+  local returned=''
   f="$(latest_done "$slug")"
   if [ -z "$unland" ] && [ -n "$f" ] && is_returned "$f"; then returned_open "$f"; returned=1; fi
   lock
   [ -z "$(find_item "$slug")" ] || die "$slug is still active: nothing to reopen"
   f="$(latest_done "$slug")"; [ -n "$f" ] || die "no finished item: $slug"
-  if [ -n "$returned" ]; then
-    is_returned "$f" || die "$slug closed again while its row was read: run the reopen again"
-    row="$(item_row "$f")"
-    if [ -n "$row" ]; then
-      own="$(live_owner row "$row" "${AGENT_QUEUE_ITEM:-}")" || die "could not check the queue for an item on row ${row#*:}"
-      own="${own%%$'\t'*}"
-      [ -z "$own" ] || die "$slug was returned to its row ${row#*:}, and $own works that row now: land under it (agent-land <N> --item $own)"
-    fi
-  fi
+  [ -z "$returned" ] || returned_free "$slug" "$f"
   set_owners "$slug" "$f" "tags=$(fm_get "$f" tags)" "plan=$(fm_get "$f" plan)" "phases=$(fm_get "$f" phases)"
   status="$(fm_get "$f" status)" note="$(fm_get "$f" note)"
   if [ -n "$unland" ]; then
-    # A false ok close (agent-land took a side PR from another repo, 2026-11-07): that PR comes
-    # off the item, its merge commit with it, so the item's own PR lands on it as its first.
-    [ "$status" = ok ] || die "--unland undoes an ok close, and $slug closed ${status:-with no status}"
-    read -ra refs <<<"$(fm_get "$f" pr)"
-    read -ra oids <<<"$(fm_get "$f" merged)"
-    # The lists are kept in step (set clears merged: with pr:); one out of step names no commit by index.
-    [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -eq "${#refs[@]}" ] ||
-      die "$slug records ${#refs[@]} pr: and ${#oids[@]} merged: entries, not in step: agent-queue set $slug pr=<refs> merged=<shas> first"
-    for i in "${!refs[@]}"; do
-      # A bare ref is the PR by its number, as once_done reads it.
-      [ "${refs[i],,}" = "${unland,,}" ] || [ "${refs[i]}" = "${unland##*#}" ] || kr+=("${refs[i]}") ko+=("${oids[i]:-}")
-    done
-    [ "${#kr[@]}" -lt "${#refs[@]}" ] || die "$slug records pr:${refs[*]:-nothing}, not $unland"
-    fm_set "$f" pr "${kr[*]}"
-    fm_set "$f" merged "${ko[*]}"
-    cp="$(fm_get "$f" closing_pr)"
-    [ "${cp,,}" != "${unland,,}" ] || header_del "$f" closing_pr
+    unland_pr "$slug" "$f" "$unland" "$status"
   else
     [ "$status" = failed ] || [ -n "$returned" ] || die "$slug closed $status, not failed: that is new work under the slug (agent-queue add${status:+ --repeat})${status:+, or --unland <owner>/<repo>#<N> when it closed on a PR that was not its work}"
   fi
@@ -518,6 +494,40 @@ cmd_reopen() {
     die "$slug is $to, but its board row ${row#*:} on ${row%%:*} could not be started again: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} start ${row#*:}"
   mark_row "$dest" run
   echo "$slug: board row ${row#*:} started again"
+}
+
+# unland_pr <slug> <done file> <owner>/<repo>#<N> <status> -- a false ok close (agent-land took a side PR
+# from another repo, 2026-11-07): that PR comes off the item, its merge commit with it, so the item's own
+# PR lands on it as its first.
+unland_pr() {
+  local slug="$1" f="$2" unland="$3" status="$4" refs=() oids=() kr=() ko=() i cp
+  [ "$status" = ok ] || die "--unland undoes an ok close, and $slug closed ${status:-with no status}"
+  read -ra refs <<<"$(fm_get "$f" pr)"
+  read -ra oids <<<"$(fm_get "$f" merged)"
+  # The lists are kept in step (set clears merged: with pr:); one out of step names no commit by index.
+  [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -eq "${#refs[@]}" ] ||
+    die "$slug records ${#refs[@]} pr: and ${#oids[@]} merged: entries, not in step: agent-queue set $slug pr=<refs> merged=<shas> first"
+  for i in "${!refs[@]}"; do
+    # A bare ref is the PR by its number, as once_done reads it.
+    [ "${refs[i],,}" = "${unland,,}" ] || [ "${refs[i]}" = "${unland##*#}" ] || kr+=("${refs[i]}") ko+=("${oids[i]:-}")
+  done
+  [ "${#kr[@]}" -lt "${#refs[@]}" ] || die "$slug records pr:${refs[*]:-nothing}, not $unland"
+  fm_set "$f" pr "${kr[*]}"
+  fm_set "$f" merged "${ko[*]}"
+  cp="$(fm_get "$f" closing_pr)"
+  [ "${cp,,}" != "${unland,,}" ] || header_del "$f" closing_pr
+}
+
+# returned_free <slug> <done file> -- under the lock: dies unless the item is still closed returned and no
+# other live item works its row, the caller's own $AGENT_QUEUE_ITEM aside (an ask-resume run's item shares it).
+returned_free() {
+  local row own
+  is_returned "$2" || die "$1 closed again while its row was read: run the reopen again"
+  row="$(item_row "$2")"
+  [ -n "$row" ] || return 0
+  own="$(live_owner row "$row" "${AGENT_QUEUE_ITEM:-}")" || die "could not check the queue for an item on row ${row#*:}"
+  own="${own%%$'\t'*}"
+  [ -z "$own" ] || die "$1 was returned to its row ${row#*:}, and $own works that row now: land under it (agent-land <N> --item $own)"
 }
 
 # is_returned <done file> -> rc 0 when the item closed returned to its board row (cmd_return), not cancelled for good.
