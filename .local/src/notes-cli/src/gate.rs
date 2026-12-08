@@ -10,11 +10,11 @@
 //! - a plan's phases and a story row (`Writer::capped`).
 //!
 //! The evidence gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
-//! config, agent-runtime by default) a session's row enters the board only as an evidenced fault,
-//! source-of-truth work, a plan phase or the person's ask. The write carries the person's want
+//! config, every board by default) a session's row enters the board only as critical work (an
+//! evidenced fault), a plan phase or the person's ask. The write carries the person's want
 //! (`--want` on a human channel; `ask` and `outbox` are the fleet's own and are no ask), or the row
 //! a `#why/<slug>` whose reason is urgent or high in `priority-reasons.tsv` (a red, an outage, a
-//! runtime fault that happens now or recurs) or is `sot`, or the row is health work as
+//! runtime fault that happens now or recurs), or the row is health work as
 //! `notes improve --check` judges it (`improve::health_of`, which `notes improve` itself refuses).
 //! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick. A plan's
 //! phases come through `agent-queue add --plan` and wait in the outbox carrying `#origin/plan`
@@ -62,16 +62,11 @@ const ASKED: &str = "requested";
 /// ar-6307). It is no red or outage: a new row carrying it is refused, and it passes no cap.
 const RANKED: &str = "quick-fault";
 
-/// The reasons that admit a row at any level: the human's scope for the runtime board, source-of-truth
-/// and efficiency work (delightful-leaf P4, ar-5605).
-const SCOPE: [&str; 1] = ["sot"];
-
 /// Why `row` may not enter `project`'s board, or None when it may. `project` is the canonical
 /// name (the project's directory); `want` is the `--want` channel on this write, the only form the
 /// person's ask takes, since a `#requested` a session typed into its own row is no ask.
 pub(crate) fn refusal(project: &str, row: &str, want: Option<&str>) -> Result<Option<String>> {
-    let gated = crate::config::intake_gated();
-    if !gated.iter().any(|g| g == project) {
+    if !crate::config::gated_in(&crate::config::intake_gated(), project) {
         return Ok(None);
     }
     Ok(refusal_in(
@@ -104,10 +99,10 @@ fn refusal_in(
     {
         return None;
     }
-    let evidence = |r: &&Reason| {
-        (ADMITS.contains(&r.priority.as_str()) && r.slug != ASKED && r.slug != RANKED)
-            || SCOPE.contains(&r.slug.as_str())
-    };
+    // Only critical work: a reason at urgent or high. The human, 2026-12-08: everything below goes
+    // to improvements, source-of-truth work too (it was admitted at any level, delightful-leaf P4).
+    let evidence =
+        |r: &&Reason| ADMITS.contains(&r.priority.as_str()) && r.slug != ASKED && r.slug != RANKED;
     let admitting: Vec<&str> = all
         .iter()
         .filter(|r| t.on(admission::GATE_WHY) && evidence(r))
@@ -115,11 +110,11 @@ fn refusal_in(
         .collect();
     let why = match reasons::slug_of(row) {
         Some(s) if admitting.contains(&s.as_str()) => return None,
-        Some(s) => format!("its reason #why/{s} is no evidenced fault or source-of-truth work"),
+        Some(s) => format!("its reason #why/{s} is not critical (urgent or high)"),
         None => "it names no reason".into(),
     };
     Some(format!(
-        "{project} takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
+        "{project} takes a session's row only as critical work (an evidenced fault), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
         admitting.join("|")
     ))
 }
@@ -534,6 +529,7 @@ pub struct DayCap {
 /// quiet day), and any other whose board took or was refused a row in `events`.
 fn capped_projects<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<String> {
     let mut out = crate::config::intake_gated();
+    out.retain(|g| g != crate::config::GATED_ALL);
     for e in events {
         let board = board_of(e);
         let capped = e.action == CAPPED && e.lane == "agent";
@@ -607,8 +603,6 @@ mod tests {
             "- [ ] fix(dispatch): a reaped item restarts #high #why/runtime-fault",
             "- [ ] fix(ci): main is red #high #why/red-main",
             "- [ ] fix(views): the board is down #urgent #why/outage",
-            // the human's scope: source-of-truth work at its own level (ar-5605)
-            "- [ ] refactor(views): one reader for the budget, delete the copy #normal #why/sot",
             "- [ ] epic(views): every tab reads hub-core",
             // health work by `notes improve --check`, whatever its reason
             "- [ ] test(probe): add a regression test for the probe #normal #why/upkeep",
@@ -616,9 +610,16 @@ mod tests {
         ] {
             assert_eq!(r(pass), None, "{pass}");
         }
-        // the sot row passes on its reason, not as health work
-        let sot = "- [ ] refactor(views): one reader for the budget, delete the copy #normal";
-        assert!(crate::improve::health_of(sot).is_none() && r(sot).is_some());
+        // source-of-truth work below high is no critical work: an improvement (the human, 2026-12-08)
+        for sot in [
+            "- [ ] refactor(views): one reader for the budget, delete the copy #normal",
+            "- [ ] refactor(views): one reader for the budget, delete the copy #normal #why/sot",
+        ] {
+            assert!(
+                crate::improve::health_of(sot).is_none() && r(sot).is_some(),
+                "{sot}"
+            );
+        }
         assert_eq!(
             refusal_in(
                 &t,
@@ -648,7 +649,7 @@ mod tests {
             assert!(
                 e.contains("evidenced fault")
                     && e.contains("runtime-fault")
-                    && e.contains("|sot")
+                    && !e.contains("|sot")
                     && e.contains("notes improve agent-runtime"),
                 "{e}"
             );
@@ -719,8 +720,16 @@ mod tests {
     fn a_project_off_the_list_is_never_gated() {
         let row = "- [ ] chore(ui): tidy #low #why/upkeep";
         assert!(refusal_in(&Table::fixture(), &list(), "agent-runtime", row, None).is_some());
-        // refusal reads the configured list; with no config it is the default, agent-runtime only.
-        assert_eq!(refusal("unity-core-playground", row, None).unwrap(), None);
+        // refusal reads the configured list; with no config it is the default, every board.
+        assert!(refusal("unity-core-playground", row, None)
+            .unwrap()
+            .is_some());
+        let named = ["agent-runtime".to_string()];
+        assert!(!crate::config::gated_in(&named, "unity-core-playground"));
+        assert!(crate::config::gated_in(
+            &[crate::config::GATED_ALL.to_string()],
+            "anything"
+        ));
     }
 
     #[test]
@@ -841,17 +850,12 @@ mod tests {
             ev("dup", "dup-only", "", row),
             story,
         ];
-        // with no config the gated list is agent-runtime alone
+        // with no config every board is gated ("*"), which names no board of its own
         assert_eq!(
             capped_projects(&events),
-            [
-                "agent-runtime",
-                "demo",
-                "held-board",
-                "unity-core-playground"
-            ]
+            ["demo", "held-board", "unity-core-playground"]
         );
-        assert_eq!(capped_projects(&[]), ["agent-runtime"]);
+        assert!(capped_projects(&[]).is_empty());
     }
 
     #[test]
@@ -909,8 +913,10 @@ mod tests {
         assert!(g(&off(admission::GATE_EPIC), epic, None).is_some());
         assert_eq!(g(&on, health, None), None);
         assert!(g(&off(admission::GATE_HEALTH), health, None).is_some());
-        assert_eq!(g(&on, sot, None), None);
-        assert!(g(&off(admission::GATE_WHY), sot, None).is_some());
+        assert!(g(&on, sot, None).is_some());
+        let red = "- [ ] fix(ci): main is red #high #why/red-main";
+        assert_eq!(g(&on, red, None), None);
+        assert!(g(&off(admission::GATE_WHY), red, None).is_some());
         assert_eq!(g(&on, row, Some("human")), None);
         assert!(g(&off(admission::GATE_WANT), row, Some("human")).is_some());
         // an empty table (an unreadable file) exempts nothing
