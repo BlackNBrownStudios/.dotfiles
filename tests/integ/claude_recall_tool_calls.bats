@@ -228,9 +228,9 @@ $(A f1 100 01 "$(B toolu_f1 'echo hi')")
 $(R toolu_f1 'PreToolUse:Bash hook error: checkout-guard: not here' true)
 $(A f2 200 02 '')
 EOF
-  run jq -c '[.guards["kind:hand"][] | [.key,.denials,.sessions,.ctx]]' <<<"$(out)"
-  assert_output '[["block-poll",3,2,700],["an unnamed guard",1,1,300],["checkout-guard",1,1,400]]'
-  run jq -c '[.guards["kind:dispatched"][] | [.key,.denials,.sessions]]' <<<"$(out)"
+  run jq -c '[.guards["kind:hand"] | .denials, .sessions, [.rows[] | [.key,.denials,.sessions,.ctx]]]' <<<"$(out)"
+  assert_output '[5,2,[["block-poll",3,2,700],["an unnamed guard",1,1,300],["checkout-guard",1,1,400]]]'
+  run jq -c '[.guards["kind:dispatched"].rows[] | [.key,.denials,.sessions]]' <<<"$(out)"
   assert_output '[["checkout-guard",1,1]]'
   run "$RECALL" tool-calls --since 2026-10-01
   assert_output --partial 'hook denials in hand sessions: 5 in 2 sessions, by guard'
