@@ -248,7 +248,54 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
                 && x.at("automation") != &Value::Bool(false)
         })
         .collect();
-    let owned: Option<HashSet<usize>> = match &r.owned {
+    let owned = owned_set(&r.owned);
+    let stale = |set: &[(usize, &Value)]| {
+        owned.as_ref().map(|o| {
+            set.iter()
+                .filter(|(i, x)| x.at("state").as_str() == Some("doing") && !o.contains(i))
+                .count()
+        })
+    };
+    let mut groups: BTreeMap<String, Vec<(usize, &Value)>> = BTreeMap::new();
+    for &(i, x) in &rows {
+        groups.entry(board_of(x)).or_default().push((i, x));
+    }
+    let mut boards = Vec::new();
+    for (b, set) in biggest_first(groups) {
+        let mut kv = vec![("board".to_string(), Value::Str(b.clone()))];
+        kv.extend(counts(&set, stale(&set), today)?);
+        let doctor = match &r.doctor {
+            Value::Null => Value::Null,
+            d => Some(d.at(&b))
+                .filter(|v| v.truthy())
+                .cloned()
+                .unwrap_or(Value::Num(0.0)),
+        };
+        kv.push(("doctor".into(), doctor));
+        kv.push(("oldest".into(), oldest_rows(&set, today, oldest)?));
+        boards.push(Value::Obj(kv));
+    }
+    let queue_active = match &r.items {
+        Value::Null => Value::Null,
+        v => Value::Num(v.len()),
+    };
+    Ok(Value::Obj(vec![
+        ("date".into(), Value::Str(date)),
+        ("room".into(), r.room.clone()),
+        ("chain".into(), r.chain.clone()),
+        ("queue_active".into(), queue_active),
+        ("doctor".into(), doctor_total(&r.doctor)),
+        (
+            "total".into(),
+            Value::Obj(counts(&rows, stale(&rows), today)?),
+        ),
+        ("boards".into(), Value::Arr(boards)),
+    ]))
+}
+
+/// The feed indices of the doing rows an item owns (board.owned); none when the queue was unread.
+fn owned_set(owned: &Value) -> Option<HashSet<usize>> {
+    match owned {
         Value::Null => None,
         v => Some(
             v.items()
@@ -259,68 +306,53 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
                 })
                 .collect(),
         ),
-    };
-    let stale = |set: &[(usize, &Value)]| {
-        owned.as_ref().map(|o| {
-            set.iter()
-                .filter(|(i, x)| x.at("state").as_str() == Some("doing") && !o.contains(i))
-                .count()
-        })
-    };
-    let doc = &r.doctor;
-    let mut groups: BTreeMap<String, Vec<(usize, &Value)>> = BTreeMap::new();
-    for &(i, x) in &rows {
-        groups.entry(board_of(x)).or_default().push((i, x));
     }
-    let mut boards = Vec::new();
-    for (b, set) in &groups {
-        let mut kv = vec![("board".to_string(), Value::Str(b.clone()))];
-        kv.extend(counts(set, stale(set), today)?);
-        let doctor = match doc {
-            Value::Null => Value::Null,
-            d => Some(d.at(b))
-                .filter(|v| v.truthy())
-                .cloned()
-                .unwrap_or(Value::Num(0.0)),
-        };
-        kv.push(("doctor".into(), doctor));
-        let mut dated = Vec::new();
-        for &(_, x) in set {
-            if let Some(a) = age(x, today)? {
-                dated.push((x, a));
-            }
-        }
-        dated.sort_by(|(a, _), (b, _)| {
-            json::cmp(a.at("since"), b.at("since")).then_with(|| json::cmp(a.at("id"), b.at("id")))
-        });
-        let old = dated
-            .into_iter()
-            .take(oldest)
-            .map(|(x, a)| {
-                Value::Obj(vec![
-                    ("id".into(), x.at("id").clone()),
-                    ("age_d".into(), Value::Num(a as f64)),
-                    (
-                        "text".into(),
-                        Value::Str(cut(&untag(str_at(x, "text")), 90)),
-                    ),
-                ])
-            })
-            .collect();
-        kv.push(("oldest".into(), Value::Arr(old)));
-        boards.push((set.len(), b.clone(), Value::Obj(kv)));
-    }
-    boards.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1.as_bytes().cmp(b.1.as_bytes()))
+}
+
+/// Groups by board name, the most rows first, then by name.
+fn biggest_first<T>(groups: BTreeMap<String, Vec<T>>) -> Vec<(String, Vec<T>)> {
+    let mut g: Vec<(String, Vec<T>)> = groups.into_iter().collect();
+    g.sort_by(|a, b| {
+        b.1.len()
+            .cmp(&a.1.len())
+            .then_with(|| a.0.as_bytes().cmp(b.0.as_bytes()))
     });
-    let queue_active = match &r.items {
+    g
+}
+
+/// A board's `oldest` dated rows, oldest since first: `{id, age_d, text}`.
+fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Value, String> {
+    let mut dated = Vec::new();
+    for &(_, x) in set {
+        if let Some(a) = age(x, today)? {
+            dated.push((x, a));
+        }
+    }
+    dated.sort_by(|(a, _), (b, _)| {
+        json::cmp(a.at("since"), b.at("since")).then_with(|| json::cmp(a.at("id"), b.at("id")))
+    });
+    let old = dated
+        .into_iter()
+        .take(oldest)
+        .map(|(x, a)| {
+            Value::Obj(vec![
+                ("id".into(), x.at("id").clone()),
+                ("age_d".into(), Value::Num(a as f64)),
+                (
+                    "text".into(),
+                    Value::Str(cut(&untag(str_at(x, "text")), 90)),
+                ),
+            ])
+        })
+        .collect();
+    Ok(Value::Arr(old))
+}
+
+/// The doctor's finding lines over every board; unknown when the doctor failed.
+fn doctor_total(doc: &Value) -> Value {
+    match doc {
         Value::Null => Value::Null,
-        v => Value::Num(v.len()),
-    };
-    let doctor = match doc {
-        Value::Null => Value::Null,
-        Value::Obj(kv) if !kv.is_empty() => Value::Num(
+        Value::Obj(kv) => Value::Num(
             kv.iter()
                 .map(|(_, v)| match v {
                     Value::Num(x) => *x,
@@ -329,52 +361,40 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
                 .sum(),
         ),
         _ => Value::Num(0.0),
-    };
-    Ok(Value::Obj(vec![
-        ("date".into(), Value::Str(date)),
-        ("room".into(), r.room.clone()),
-        ("chain".into(), r.chain.clone()),
-        ("queue_active".into(), queue_active),
-        ("doctor".into(), doctor),
-        (
-            "total".into(),
-            Value::Obj(counts(&rows, stale(&rows), today)?),
-        ),
-        (
-            "boards".into(),
-            Value::Arr(boards.into_iter().map(|(_, _, v)| v).collect()),
-        ),
-    ]))
+    }
 }
+
+/// A counts object's keys in table order.
+const COUNT_KEYS: [&str; 14] = [
+    "rows",
+    "doing",
+    "doing_stale",
+    "urgent",
+    "high",
+    "normal",
+    "low",
+    "untriaged",
+    "no_detail",
+    "no_brief",
+    "no_points",
+    "no_epic",
+    "over_14d",
+    "over_30d",
+];
 
 /// The cells of a counts object in table order.
 fn cells(c: &Value) -> String {
-    [
-        "rows",
-        "doing",
-        "doing_stale",
-        "urgent",
-        "high",
-        "normal",
-        "low",
-        "untriaged",
-        "no_detail",
-        "no_brief",
-        "no_points",
-        "no_epic",
-        "over_14d",
-        "over_30d",
-    ]
-    .iter()
-    .map(|k| {
-        if *k == "doing_stale" {
-            d(c.at(k))
-        } else {
-            show(c.at(k))
-        }
-    })
-    .collect::<Vec<_>>()
-    .join(" | ")
+    COUNT_KEYS
+        .iter()
+        .map(|k| {
+            if *k == "doing_stale" {
+                d(c.at(k))
+            } else {
+                show(c.at(k))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 /// board_table: the report as text: the fleet lines, one table row per board and the total, then
@@ -443,35 +463,6 @@ pub fn table(r: &Value, oldest: usize) -> String {
 /// board_vs: `| metric | before | after |` over the fleet lines and the totals, then the rows per
 /// board; a board on one side only reads 0 on the other.
 pub fn vs(before: &Value, after: &Value) -> String {
-    const KEYS: [&str; 19] = [
-        "board_open",
-        "board_days",
-        "urgent_per_board",
-        "stale_urgent_d",
-        "doctor",
-        "rows",
-        "doing",
-        "doing_stale",
-        "urgent",
-        "high",
-        "normal",
-        "low",
-        "untriaged",
-        "no_detail",
-        "no_brief",
-        "no_points",
-        "no_epic",
-        "over_14d",
-        "over_30d",
-    ];
-    let pick = |r: &Value, k: &str| -> Value {
-        match k {
-            "board_open" | "board_days" => r.at("room").at(k).clone(),
-            "urgent_per_board" | "stale_urgent_d" => r.at("chain").at(k).at("value").clone(),
-            "doctor" => r.at("doctor").clone(),
-            _ => r.at("total").at(k).clone(),
-        }
-    };
     let mut o = String::new();
     let _ = writeln!(
         o,
@@ -480,12 +471,19 @@ pub fn vs(before: &Value, after: &Value) -> String {
         show(after.at("date"))
     );
     o.push_str("| metric | before | after |\n|---|---|---|\n");
-    for k in KEYS {
+    let fleet = [
+        "board_open",
+        "board_days",
+        "urgent_per_board",
+        "stale_urgent_d",
+        "doctor",
+    ];
+    for k in fleet.iter().chain(&COUNT_KEYS) {
         let _ = writeln!(
             o,
             "| {k} | {} | {} |",
-            d(&pick(before, k)),
-            d(&pick(after, k))
+            d(&metric(before, k)),
+            d(&metric(after, k))
         );
     }
     o.push_str("\n| board | rows before | rows after |\n|---|---|---|\n");
@@ -498,25 +496,37 @@ pub fn vs(before: &Value, after: &Value) -> String {
         .collect();
     names.sort_by(|a, b| json::cmp(a, b));
     names.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
-    let rows = |r: &Value, x: &Value| {
-        r.at("boards")
-            .items()
-            .iter()
-            .find(|b| b.at("board") == x)
-            .map(|b| b.at("rows"))
-            .filter(|v| v.truthy())
-            .map_or("0".to_string(), show)
-    };
     for x in names {
         let _ = writeln!(
             o,
             "| {} | {} | {} |",
             show(x),
-            rows(before, x),
-            rows(after, x)
+            board_rows(before, x),
+            board_rows(after, x)
         );
     }
     o
+}
+
+/// One `--vs` metric of a report: a room or chain fleet line, the doctor, else a total count.
+fn metric(r: &Value, k: &str) -> Value {
+    match k {
+        "board_open" | "board_days" => r.at("room").at(k).clone(),
+        "urgent_per_board" | "stale_urgent_d" => r.at("chain").at(k).at("value").clone(),
+        "doctor" => r.at("doctor").clone(),
+        _ => r.at("total").at(k).clone(),
+    }
+}
+
+/// A board's rows in a report, 0 when the board is not in it.
+fn board_rows(r: &Value, board: &Value) -> String {
+    r.at("boards")
+        .items()
+        .iter()
+        .find(|b| b.at("board") == board)
+        .map(|b| b.at("rows"))
+        .filter(|v| v.truthy())
+        .map_or("0".to_string(), show)
 }
 
 /// A row's place in its list: priority, then its id's prefix, then the id's trailing number.
@@ -572,7 +582,42 @@ struct Tree<'a> {
     item: HashMap<String, Value>,
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
+    /// Each open parent's open children in order, and the live item that works each row.
+    fn new(rows: &[&'a Value], items: &Value, has_parent: &dyn Fn(&Value) -> bool) -> Tree<'a> {
+        let mut kids: HashMap<String, Vec<&Value>> = HashMap::new();
+        for &x in rows.iter().filter(|x| has_parent(x)) {
+            kids.entry(show(x.at("parent"))).or_default().push(x);
+        }
+        for v in kids.values_mut() {
+            v.sort_by(by_order);
+        }
+        let mut item = HashMap::new();
+        for i in items.items() {
+            if let Some(k) = rowkey(i) {
+                item.insert(k, i.at("slug").clone());
+            }
+        }
+        Tree { kids, item }
+    }
+
+    /// One board's roots: its epics with their rows, then the rows with no open epic.
+    fn board(&self, set: &[&Value], b: &str, out: &mut Vec<String>) {
+        let is_epic = |x: &&Value| x.at("type").as_str() == Some("epic");
+        let mut epics: Vec<&Value> = set.iter().copied().filter(is_epic).collect();
+        epics.sort_by(by_order);
+        for e in epics {
+            self.walk(e, 0, b, out);
+        }
+        let mut loose: Vec<&Value> = set.iter().copied().filter(|x| !is_epic(x)).collect();
+        loose.sort_by(by_order);
+        if !loose.is_empty() {
+            out.push("| - | (no open epic) | | | | |".into());
+            for x in loose {
+                self.walk(x, 1, b, out);
+            }
+        }
+    }
     fn kids(&self, row: &Value) -> &[&Value] {
         self.kids
             .get(&show(row.at("id")))
@@ -706,89 +751,43 @@ pub fn tree(feed: &Value, items: &Value, t: i64) -> String {
     let ids: HashSet<String> = rows.iter().map(|x| show(x.at("id"))).collect();
     let has_parent =
         |x: &Value| x.at("parent") != &Value::Null && ids.contains(&show(x.at("parent")));
-    let mut kids: HashMap<String, Vec<&Value>> = HashMap::new();
-    for &x in rows.iter().filter(|x| has_parent(x)) {
-        kids.entry(show(x.at("parent"))).or_default().push(x);
-    }
-    for v in kids.values_mut() {
-        v.sort_by(by_order);
-    }
-    let mut item = HashMap::new();
-    for i in items.items() {
-        if let Some(k) = rowkey(i) {
-            item.insert(k, i.at("slug").clone());
-        }
-    }
-    let tr = Tree { kids, item };
+    let tr = Tree::new(&rows, items, &has_parent);
     let roots: Vec<&Value> = rows.iter().copied().filter(|x| !has_parent(x)).collect();
     let mut reached = HashSet::new();
     for r in &roots {
         tr.reach(r, 0, &mut reached);
     }
-    let lost: Vec<&Value> = rows
-        .iter()
-        .copied()
-        .filter(|x| !reached.contains(&show(x.at("id"))))
-        .collect();
-    let lane = |l: &str| {
+    let count = |k: &str, want: &str| {
         rows.iter()
-            .filter(|x| x.at("lane").as_str() == Some(l))
+            .filter(|x| x.at(k).as_str() == Some(want))
             .count()
     };
     let mut out = vec![format!(
         "board tree {}: {} open rows, {} agent and {} yours, {} of them epics",
         clock::local_day(t),
         rows.len(),
-        lane("agent"),
-        lane("human"),
-        rows.iter()
-            .filter(|x| x.at("type").as_str() == Some("epic"))
-            .count()
+        count("lane", "agent"),
+        count("lane", "human"),
+        count("type", "epic")
     )];
     let mut groups: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for &r in &roots {
         groups.entry(board_of(r)).or_default().push(r);
     }
-    let mut groups: Vec<(String, Vec<&Value>)> = groups.into_iter().collect();
-    groups.sort_by(|a, b| {
-        b.1.len()
-            .cmp(&a.1.len())
-            .then_with(|| a.0.as_bytes().cmp(b.0.as_bytes()))
-    });
-    const HEAD: &str = "| id | title | state | priority | who | why |";
-    const RULE: &str = "|---|---|---|---|---|---|";
-    let is_epic = |x: &&Value| x.at("type").as_str() == Some("epic");
-    for (b, set) in &groups {
-        out.extend([
-            String::new(),
-            format!("### {b}"),
-            String::new(),
-            HEAD.into(),
-            RULE.into(),
-        ]);
-        let mut epics: Vec<&Value> = set.iter().copied().filter(is_epic).collect();
-        epics.sort_by(by_order);
-        for e in epics {
-            tr.walk(e, 0, b, &mut out);
-        }
-        let mut loose: Vec<&Value> = set.iter().copied().filter(|x| !is_epic(x)).collect();
-        loose.sort_by(by_order);
-        if !loose.is_empty() {
-            out.push("| - | (no open epic) | | | | |".into());
-            for x in loose {
-                tr.walk(x, 1, b, &mut out);
-            }
-        }
+    for (b, set) in biggest_first(groups) {
+        section(&mut out, &format!("### {b}"));
+        tr.board(&set, &b, &mut out);
     }
+    let mut lost: Vec<&Value> = rows
+        .iter()
+        .copied()
+        .filter(|x| !reached.contains(&show(x.at("id"))))
+        .collect();
     if !lost.is_empty() {
-        out.extend([
-            String::new(),
-            "### not under an open root (a parent loop, or deeper than 8)".into(),
-            String::new(),
-            HEAD.into(),
-            RULE.into(),
-        ]);
-        let mut lost = lost;
+        section(
+            &mut out,
+            "### not under an open root (a parent loop, or deeper than 8)",
+        );
         lost.sort_by(by_order);
         for x in lost {
             out.push(tr.line(x, 0, ""));
@@ -797,6 +796,17 @@ pub fn tree(feed: &Value, items: &Value, t: i64) -> String {
     let mut s = out.join("\n");
     s.push('\n');
     s
+}
+
+/// A tree section's heading and its table head.
+fn section(out: &mut Vec<String>, heading: &str) {
+    out.extend([
+        String::new(),
+        heading.into(),
+        String::new(),
+        "| id | title | state | priority | who | why |".into(),
+        "|---|---|---|---|---|---|".into(),
+    ]);
 }
 
 #[cfg(test)]
