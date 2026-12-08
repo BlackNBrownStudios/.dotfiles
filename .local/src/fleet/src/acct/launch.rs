@@ -218,10 +218,9 @@ fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
 }
 
-/// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
-fn unit_part(s: &str) -> String {
-    Command::new("systemd-escape")
-        .args(["--", s])
+/// The command's stdout less its trailing newlines; empty when it cannot run.
+fn stdout_of(cmd: &mut Command) -> String {
+    cmd.stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .map(|o| {
@@ -230,6 +229,11 @@ fn unit_part(s: &str) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
+fn unit_part(s: &str) -> String {
+    stdout_of(Command::new("systemd-escape").args(["--", s]))
 }
 
 /// The project the working dir belongs to, by the shared hooks' own resolver; empty when none.
@@ -243,18 +247,11 @@ fn project_name() -> String {
     let pwd = std::env::current_dir()
         .map(|p| p.into_os_string())
         .unwrap_or_default();
-    Command::new("bash")
-        .args(["-c", ". \"$1\" && resolve_project_name \"$2\"", "_", &lib])
-        .arg(pwd)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .unwrap_or_default()
+    stdout_of(
+        Command::new("bash")
+            .args(["-c", ". \"$1\" && resolve_project_name \"$2\"", "_", &lib])
+            .arg(pwd),
+    )
 }
 
 /// The user manager's private socket, which `busctl --user` talks to.
@@ -288,22 +285,11 @@ fn scope(args: &[String]) -> i32 {
     }
     let pid = std::process::id();
     let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
-    // The pane's pid is the ancestor the tmux server started.
-    let (mut pane, mut child_of_server, mut spid) = (pid, false, String::new());
-    if let Some(s) = env_set("TMUX").and_then(|t| tmux_server(&t)) {
-        while let Some(pp) = ppid(pane) {
-            if pp.to_string() == s {
-                child_of_server = true;
-                break;
-            }
-            if pp <= 1 {
-                break;
-            }
-            pane = pp;
-        }
-        spid = s;
-    }
-    if item.is_empty() && !child_of_server {
+    let spid = env_set("TMUX")
+        .and_then(|t| tmux_server(&t))
+        .unwrap_or_default();
+    let pane = pane_of(pid, &spid);
+    if item.is_empty() && pane.is_none() {
         return exec_or_die("scope", &mut cmd);
     }
     if !user_manager() {
@@ -314,19 +300,52 @@ fn scope(args: &[String]) -> i32 {
     }
     let p = project_name();
     let unit = format!("agent-{}-{}-{pid}.scope", unit_part(&p), unit_part(&item));
+    if !start_scope(&unit, pid, &description(&p, &item, pane, &spid)) {
+        eprintln!(
+            "claude-acct scope: the user manager did not start {unit}, so this session runs in no agent scope"
+        );
+    }
+    exec_or_die("scope", &mut cmd)
+}
+
+/// The pane's pid, the ancestor of `pid` the tmux server `spid` started; `None` outside a pane.
+fn pane_of(pid: u32, spid: &str) -> Option<u32> {
+    if spid.is_empty() {
+        return None;
+    }
+    let mut pane = pid;
+    while let Some(pp) = ppid(pane) {
+        if pp.to_string() == spid {
+            return Some(pane);
+        }
+        if pp <= 1 {
+            return None;
+        }
+        pane = pp;
+    }
+    None
+}
+
+/// The scope's description; in a pane, tmux's own shape (`wt orphans` reads it by word position).
+fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
     let mut d = format!(
         "agent session for {}",
-        if p.is_empty() { "no project" } else { &p }
+        if p.is_empty() { "no project" } else { p }
     );
     if !item.is_empty() {
         d.push_str(&format!(" item {item}"));
     }
-    if child_of_server {
-        d = format!("tmux child pane {pane} runs {d} launched by process {spid}");
+    match pane {
+        Some(pane) => format!("tmux child pane {pane} runs {d} launched by process {spid}"),
+        None => d,
     }
-    // systemd-run --scope would exec the command itself, and a scope it fails to start (a name a
-    // leftover scope still holds, a manager that refuses it) would then start no session at all.
-    let started = Command::new("busctl")
+}
+
+/// Ask the user manager for the scope holding `pid`. systemd-run --scope would exec the command
+/// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
+/// refuses it) would then start no session at all.
+fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
+    Command::new("busctl")
         .args([
             "--user",
             "call",
@@ -335,7 +354,7 @@ fn scope(args: &[String]) -> i32 {
             "org.freedesktop.systemd1.Manager",
             "StartTransientUnit",
             "ssa(sv)a(sa(sv))",
-            &unit,
+            unit,
             "fail",
             "3",
             "PIDs",
@@ -344,7 +363,7 @@ fn scope(args: &[String]) -> i32 {
             &pid.to_string(),
             "Description",
             "s",
-            &d,
+            d,
             "CollectMode",
             "s",
             "inactive-or-failed",
@@ -352,13 +371,7 @@ fn scope(args: &[String]) -> i32 {
         ])
         .stdout(Stdio::null())
         .status()
-        .is_ok_and(|s| s.success());
-    if !started {
-        eprintln!(
-            "claude-acct scope: the user manager did not start {unit}, so this session runs in no agent scope"
-        );
-    }
-    exec_or_die("scope", &mut cmd)
+        .is_ok_and(|s| s.success())
 }
 
 #[cfg(test)]

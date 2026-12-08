@@ -179,45 +179,52 @@ pub fn push(c: &Ctx, hosts: &[String]) -> i32 {
             fail = 1;
             continue;
         }
-        let here = is_here(host);
-        let mut ok = Vec::new();
-        for n in &have {
-            let t = rbw_get(&format!("{TOKEN_ENTRY}{n}")).unwrap_or_default();
-            let cmd = push_cmd(n, &cksum(&t));
-            let mut run = if here {
-                let mut b = Command::new("bash");
-                b.args(["-c", &cmd]);
-                b
-            } else {
-                let mut s = Command::new("ssh");
-                s.args([
-                    "-T",
-                    "-o",
-                    "BatchMode=yes",
-                    "-o",
-                    "ConnectTimeout=10",
-                    host,
-                    &cmd,
-                ]);
-                s
-            };
-            if run_with_stdin(&mut run, t.as_bytes(), Stdio::inherit()).is_some_and(|(ok, _)| ok) {
-                ok.push(n.as_str());
-            } else {
-                eprintln!(
-                    "claude-acct token push: {host}: {n} failed (ssh, a short write, or its claude-acct does not read the copy: pull its dotfiles)"
-                );
-                fail = 1;
-            }
+        if !push_host(host, &have) {
+            fail = 1;
         }
-        let read = if ok.is_empty() {
-            "none".to_string()
-        } else {
-            ok.join(" ")
-        };
-        println!("{host}: {read} read back");
     }
     fail
+}
+
+/// Every account in `have` to one host; the `<host>: <names> read back` line. False when any failed.
+fn push_host(host: &str, have: &[String]) -> bool {
+    let here = is_here(host);
+    let mut ok = Vec::new();
+    for n in have {
+        let t = rbw_get(&format!("{TOKEN_ENTRY}{n}")).unwrap_or_default();
+        let cmd = push_cmd(n, &cksum(&t));
+        let mut run = if here {
+            let mut b = Command::new("bash");
+            b.args(["-c", &cmd]);
+            b
+        } else {
+            let mut s = Command::new("ssh");
+            s.args([
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                host,
+                &cmd,
+            ]);
+            s
+        };
+        if run_with_stdin(&mut run, t.as_bytes(), Stdio::inherit()).is_some_and(|(ok, _)| ok) {
+            ok.push(n.as_str());
+        } else {
+            eprintln!(
+                "claude-acct token push: {host}: {n} failed (ssh, a short write, or its claude-acct does not read the copy: pull its dotfiles)"
+            );
+        }
+    }
+    let read = if ok.is_empty() {
+        "none".to_string()
+    } else {
+        ok.join(" ")
+    };
+    println!("{host}: {read} read back");
+    ok.len() == have.len()
 }
 
 /// `check tokens`: exit 1 when a token is expired, near expiry or missing, 2 when rbw cannot be

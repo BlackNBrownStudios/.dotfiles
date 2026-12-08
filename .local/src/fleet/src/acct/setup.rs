@@ -325,43 +325,49 @@ fn setup_one(c: &Ctx, name: &str, dir: &str, renew: bool) -> bool {
         eprintln!("   {name}: no token (it starts {TOKEN_HEAD}); nothing stored");
         return false;
     }
+    match keep(&tmp, name, &email, &tok) {
+        Ok(exp) => {
+            drop(tmp);
+            println!("   stored: rbw {TOKEN_ENTRY}{name}, expires {exp}");
+            true
+        }
+        Err(e) => {
+            eprintln!("   {name}: {e}");
+            false
+        }
+    }
+}
+
+/// Verify a minted token with one call and store it in rbw with its notes; its expiry day, or why
+/// nothing was stored.
+fn keep(tmp: &Tmp, name: &str, email: &str, tok: &str) -> Result<String, String> {
     if ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
         .iter()
         .any(|v| super::accounts::env_set(v).is_some())
     {
-        eprintln!(
-            "   {name}: ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, so the call would not bill the subscription; unset it and re-run"
-        );
-        return false;
+        return Err("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, so the call would not bill the subscription; unset it and re-run".into());
     }
-    if !probe(&tmp, &tok) {
-        eprintln!("   {name}: the token did not run a call; nothing stored");
-        return false;
+    if !probe(tmp, tok) {
+        return Err("the token did not run a call; nothing stored".into());
     }
     println!("   verified: one haiku call ran on the token");
-    let note = usage_note(&tok);
+    let note = usage_note(tok);
     tmp.checkpoint();
     println!("   usage endpoint: {note}");
     let now = clock::now();
     let exp = clock::local_day(now + TOKEN_DAYS * 86_400);
     let entry = format!(
         "{tok}\n\nemail: {}\nminted: {}\nexpires: {exp}\nusage_endpoint: {note}\n",
-        if email.is_empty() { "unknown" } else { &email },
+        if email.is_empty() { "unknown" } else { email },
         clock::local_day(now)
     );
-    if let Err(e) = store(&tmp, name, &entry) {
-        eprintln!("   {name}: {e}");
-        return false;
+    store(tmp, name, &entry)?;
+    if rbw_get(&format!("{TOKEN_ENTRY}{name}")).as_deref() != Some(tok) {
+        return Err(format!(
+            "rbw does not hold the token it was given; check the vault entry {TOKEN_ENTRY}{name}"
+        ));
     }
-    if rbw_get(&format!("{TOKEN_ENTRY}{name}")).as_deref() != Some(tok.as_str()) {
-        eprintln!(
-            "   {name}: rbw does not hold the token it was given; check the vault entry {TOKEN_ENTRY}{name}"
-        );
-        return false;
-    }
-    drop(tmp);
-    println!("   stored: rbw {TOKEN_ENTRY}{name}, expires {exp}");
-    true
+    Ok(exp)
 }
 
 /// `setup-token [--renew] [name]`.

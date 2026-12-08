@@ -140,67 +140,72 @@ pub fn plans_store(c: &Ctx, init: bool) -> i32 {
     let live = root.join("_live");
     let main = c.main_dir.join("plans");
     if fs::read_link(&main).ok().as_deref() != Some(live.as_path()) {
-        if !live.is_dir() {
-            if !init {
-                return 0;
-            }
-            let made = if main.is_dir() && !is_link(&main) {
-                fs::create_dir_all(&root).and_then(|_| fs::rename(&main, &live))
-            } else {
-                fs::create_dir_all(&live)
-            };
-            if let Err(e) = made {
-                eprintln!("claude-acct: {}: {e}", live.display());
-                return 1;
-            }
+        if !live.is_dir() && !init {
+            return 0;
         }
-        // Still here: a peer's own plans dir, or the old link to the store's top level
-        // (setup_ai_memory made it), whose top-level plans were the store. Each joins _live: a name
-        // _live lacks, or a newer copy.
-        for e in merge_entries(&main) {
-            let n = live.join(e.file_name().unwrap_or_default());
-            if (!present(&n) || newer(&e, &n)) && copy_tree(&e, &n).is_err() {
-                eprintln!(
-                    "claude-acct: cannot copy {} into {}",
-                    e.display(),
-                    live.display()
-                );
-                return 1;
-            }
-        }
-        if main.is_dir() && !is_link(&main) {
-            let mut parked = PathBuf::from(format!(
-                "{}.pre-live-{}",
-                main.display(),
-                clock::local_day(clock::now())
-            ));
-            if parked.exists() {
-                parked = PathBuf::from(format!("{}.{}", parked.display(), std::process::id()));
-            }
-            if let Err(e) = fs::rename(&main, &parked) {
-                eprintln!("claude-acct: {}: {e}", main.display());
-                return 1;
-            }
-            eprintln!(
-                "claude-acct: merged {} into {}, the old dir is {}",
-                main.display(),
-                live.display(),
-                parked.display()
-            );
-        }
-        if main.exists() && !is_link(&main) {
-            eprintln!("claude-acct: {} is not a dir, left as is", main.display());
-            return 1;
-        }
-        let linked = fs::create_dir_all(main.parent().unwrap_or(Path::new("/")))
-            .and_then(|_| link_over(&live, &main));
-        if let Err(e) = linked {
-            eprintln!("claude-acct: {}: {e}", main.display());
+        if let Err(msg) = link_live(&root, &live, &main) {
+            eprintln!("claude-acct: {msg}");
             return 1;
         }
     }
     project_twins(&root, &live);
     0
+}
+
+/// Make `_live` when it is missing (from main's own dir when it has one), merge what main held into
+/// it, park main's old dir, and link main to it.
+fn link_live(root: &Path, live: &Path, main: &Path) -> Result<(), String> {
+    if !live.is_dir() {
+        let made = if main.is_dir() && !is_link(main) {
+            fs::create_dir_all(root).and_then(|_| fs::rename(main, live))
+        } else {
+            fs::create_dir_all(live)
+        };
+        made.map_err(|e| format!("{}: {e}", live.display()))?;
+    }
+    // Still here: a peer's own plans dir, or the old link to the store's top level
+    // (setup_ai_memory made it), whose top-level plans were the store. Each joins _live: a name
+    // _live lacks, or a newer copy.
+    for e in merge_entries(main) {
+        let n = live.join(e.file_name().unwrap_or_default());
+        if (!present(&n) || newer(&e, &n)) && copy_tree(&e, &n).is_err() {
+            return Err(format!(
+                "cannot copy {} into {}",
+                e.display(),
+                live.display()
+            ));
+        }
+    }
+    park_plans(main, live)?;
+    if main.exists() && !is_link(main) {
+        return Err(format!("{} is not a dir, left as is", main.display()));
+    }
+    fs::create_dir_all(main.parent().unwrap_or(Path::new("/")))
+        .and_then(|_| link_over(live, main))
+        .map_err(|e| format!("{}: {e}", main.display()))
+}
+
+/// Main's own plans dir, merged into `_live` already, moves aside to `<dir>.pre-live-<day>`.
+fn park_plans(main: &Path, live: &Path) -> Result<(), String> {
+    if !main.is_dir() || is_link(main) {
+        return Ok(());
+    }
+    let mut parked = PathBuf::from(format!(
+        "{}.pre-live-{}",
+        main.display(),
+        clock::local_day(clock::now())
+    ));
+    if parked.exists() {
+        parked = PathBuf::from(format!("{}.{}", parked.display(), std::process::id()));
+    }
+    fs::rename(main, &parked).map_err(|e| format!("{}: {e}", main.display()))?;
+    eprintln!(
+        "claude-acct: merged {} into {}, the old dir is {}",
+        main.display(),
+        live.display(),
+        parked.display()
+    );
+    Ok(())
 }
 
 /// What joins `_live` from `main`: a linked dir's top-level `*.md`, or every entry of a real dir,
@@ -320,57 +325,67 @@ pub fn link(c: &Ctx) {
             continue;
         }
         for e in SHARED {
-            let from = c.main_dir.join(e);
-            if !from.exists() {
-                continue;
-            }
-            // One hop to the real file: Claude Code follows a single symlink and renames a temp
-            // file over its target, so linking to a stow link would replace that link.
-            let Some(src) = readlink_f(&from) else {
-                continue;
-            };
-            let dst = Path::new(&dir).join(e);
-            if is_link(&dst) && readlink_f(&dst).as_deref() == Some(src.as_path()) {
-                // Already shares main's entry; repoint a two-hop link at the real file.
-                if fs::read_link(&dst).ok().as_deref() != Some(src.as_path()) {
-                    let _ = link_over(&src, &dst);
-                }
-                continue;
-            }
-            if MERGE.contains(&e) && dst.is_dir() && !is_link(&dst) {
-                for k in fs::read_dir(&dst).into_iter().flatten().flatten() {
-                    let to = src.join(k.file_name());
-                    if !present(&to) {
-                        let _ = fs::rename(k.path(), to);
-                    }
-                }
-                let _ = fs::remove_dir(&dst); // anything left (a name clash) is parked below
-            }
-            if present(&dst) {
-                // Never delete what an account already had: park it for a manual merge.
-                let mut bk = Path::new(&dir).join(format!(".pre-share-{day}"));
-                let _ = fs::create_dir_all(&bk);
-                if bk.join(e).exists() {
-                    bk = bk.join(std::process::id().to_string());
-                    let _ = fs::create_dir_all(&bk);
-                }
-                if let Err(err) = fs::rename(&dst, bk.join(e)) {
-                    eprintln!(
-                        "claude-acct: {name}: cannot move {e} to {}/: {err}",
-                        bk.display()
-                    );
-                    continue;
-                }
-                eprintln!(
-                    "claude-acct: {name}: moved existing {e} to {}/",
-                    bk.display()
-                );
-            }
-            if let Err(err) = symlink(&src, &dst) {
-                eprintln!("claude-acct: {name}: cannot link {}: {err}", dst.display());
-            }
+            share(c, &name, Path::new(&dir), e, &day);
         }
     }
+}
+
+/// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
+/// main's first, and whatever the account already had parked.
+fn share(c: &Ctx, name: &str, dir: &Path, e: &str, day: &str) {
+    let from = c.main_dir.join(e);
+    if !from.exists() {
+        return;
+    }
+    // One hop to the real file: Claude Code follows a single symlink and renames a temp file over
+    // its target, so linking to a stow link would replace that link.
+    let Some(src) = readlink_f(&from) else { return };
+    let dst = dir.join(e);
+    if is_link(&dst) && readlink_f(&dst).as_deref() == Some(src.as_path()) {
+        // Already shares main's entry; repoint a two-hop link at the real file.
+        if fs::read_link(&dst).ok().as_deref() != Some(src.as_path()) {
+            let _ = link_over(&src, &dst);
+        }
+        return;
+    }
+    if MERGE.contains(&e) && dst.is_dir() && !is_link(&dst) {
+        for k in fs::read_dir(&dst).into_iter().flatten().flatten() {
+            let to = src.join(k.file_name());
+            if !present(&to) {
+                let _ = fs::rename(k.path(), to);
+            }
+        }
+        let _ = fs::remove_dir(&dst); // anything left (a name clash) is parked below
+    }
+    if present(&dst) && !park(name, dir, e, day) {
+        return;
+    }
+    if let Err(err) = symlink(&src, &dst) {
+        eprintln!("claude-acct: {name}: cannot link {}: {err}", dst.display());
+    }
+}
+
+/// Never delete what an account already had: move its `e` to `.pre-share-<day>/` for a manual
+/// merge. False when it could not.
+fn park(name: &str, dir: &Path, e: &str, day: &str) -> bool {
+    let mut bk = dir.join(format!(".pre-share-{day}"));
+    let _ = fs::create_dir_all(&bk);
+    if bk.join(e).exists() {
+        bk = bk.join(std::process::id().to_string());
+        let _ = fs::create_dir_all(&bk);
+    }
+    if let Err(err) = fs::rename(dir.join(e), bk.join(e)) {
+        eprintln!(
+            "claude-acct: {name}: cannot move {e} to {}/: {err}",
+            bk.display()
+        );
+        return false;
+    }
+    eprintln!(
+        "claude-acct: {name}: moved existing {e} to {}/",
+        bk.display()
+    );
+    true
 }
 
 #[cfg(test)]
@@ -466,6 +481,8 @@ mod tests {
         write(&alt.join("CLAUDE.md"), "its own");
         write(&c.main_dir.join("CLAUDE.md"), "main's");
         link(&c);
+        let read = |p: PathBuf| fs::read_to_string(p).unwrap();
+        let mtime = |p: PathBuf| fs::symlink_metadata(p).unwrap().modified().unwrap();
         assert_eq!(
             fs::read_link(alt.join("settings.json")).unwrap(),
             s.0.join("real-settings.json"),
@@ -475,37 +492,19 @@ mod tests {
             fs::read_link(alt.join("sessions")).unwrap(),
             c.main_dir.join("sessions")
         );
-        assert_eq!(
-            fs::read_to_string(c.main_dir.join("sessions/2.json")).unwrap(),
-            "alt"
-        );
-        assert_eq!(
-            fs::read_to_string(c.main_dir.join("sessions/1.json")).unwrap(),
-            "main"
-        );
+        assert_eq!(read(c.main_dir.join("sessions/2.json")), "alt");
+        assert_eq!(read(c.main_dir.join("sessions/1.json")), "main");
         let bk = alt.join(format!(".pre-share-{}", clock::local_day(clock::now())));
-        assert_eq!(fs::read_to_string(bk.join("CLAUDE.md")).unwrap(), "its own");
-        assert_eq!(
-            fs::read_to_string(bk.join("sessions/1.json")).unwrap(),
-            "clash"
-        );
+        assert_eq!(read(bk.join("CLAUDE.md")), "its own");
+        assert_eq!(read(bk.join("sessions/1.json")), "clash");
         assert!(
             !alt.join("hooks").exists(),
             "main has none, so nothing links"
         );
         // a rerun changes nothing
-        let stamp = fs::symlink_metadata(alt.join("CLAUDE.md"))
-            .unwrap()
-            .modified()
-            .unwrap();
+        let stamp = mtime(alt.join("CLAUDE.md"));
         link(&c);
-        assert_eq!(
-            fs::symlink_metadata(alt.join("CLAUDE.md"))
-                .unwrap()
-                .modified()
-                .unwrap(),
-            stamp
-        );
+        assert_eq!(mtime(alt.join("CLAUDE.md")), stamp);
     }
 
     #[test]
