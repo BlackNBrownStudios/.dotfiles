@@ -810,6 +810,32 @@ EOS
   assert_equal "$(jq -r .room.why <<<"$output")" 'its 3 live sessions are all it takes (40 rpm over 13 a run)'
 }
 
+# ar-4935: a dispatch round picks its starts before it launches any, so the room each pick reads has to count the
+# round's earlier picks; claude-acct counts them, as it owns the room rule.
+@test "room counts the starts a dispatch round picked and has not launched (CLAUDE_ACCT_PENDING) live on their account or source (ar-4935)" {
+  src_setup
+  echo sk-nim > "$SRC/nim.key"
+  printf 'nim litellm-key %s/nim.key max_live=2\n' "$SRC" >> "$SANDBOX/sources"
+  budget sk-nim key 0 100
+  echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"}}}' > "$CLAUDE_ACCT_HARNESSES"
+  queue_items "$(item n1 nim running)"
+  week main 30 84
+  week alt 30 84
+  # Negative control: one live of two, so nim has room, and no account has a session.
+  run --separate-stderr "$ACCT" room --source nim --json
+  assert_success
+  run --separate-stderr "$ACCT" status --json
+  assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[0,0] [0,0]'
+  # One nim start pending takes nim's last slot.
+  CLAUDE_ACCT_PENDING=$'nim\t\n' run --separate-stderr "$ACCT" room --source nim --json
+  assert_failure 1
+  assert_equal "$(jq -c '[.live, .room.reason]' <<<"$output")" '[2,"max_live"]'
+  # Claude starts pending are live and working on the account each picked (main's dir is empty).
+  CLAUDE_ACCT_PENDING="claude"$'\t\n'"claude"$'\t'"$ALT"$'\n'"claude"$'\t'"$ALT"$'\n' run --separate-stderr "$ACCT" status --json
+  assert_success
+  assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[1,1] [2,2]'
+}
+
 # 2026-11-19: the go canary lane started 8 runs into one $2.85 window, each refused at its first message (ar-3902).
 @test "sources: room --source --model paces a priced route at its budget over run_usd, counting the runs started on it in its window, canaries too" {
   src_setup
