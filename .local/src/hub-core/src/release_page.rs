@@ -909,11 +909,9 @@ mod tests {
         }
     }
 
-    /// GitHub sets a run's `created_at` and `run_started_at` equal, so the runner wait is each
-    /// job's `created_at` to `started_at`, summed. Run 44713074964 (v0.5.3-dodginballs5 Release
-    /// builds) as the job archive holds it: Pool linux queued 2h04m42s, never 0s.
-    #[test]
-    fn the_runner_wait_is_each_jobs_created_to_started_never_the_runs() {
+    /// Run 44713074964 (v0.5.3-dodginballs5 Release builds) as the job archive holds it, its run
+    /// `created_at` and `run_started_at` equal as GitHub sets them, and its complete record.
+    fn dodginballs5() -> (Run, Record) {
         let mut r = run(
             44713074964,
             "Release builds",
@@ -943,8 +941,16 @@ mod tests {
             jobs: jobs.to_vec(),
             ..Default::default()
         };
-        let records = HashMap::from([(r.key(), rec.clone())]);
-        let p = build(&app(), &[r.clone()], &records, "0.5.3").unwrap();
+        (r, rec)
+    }
+
+    /// GitHub sets a run's `created_at` and `run_started_at` equal, so the runner wait is each
+    /// job's `created_at` to `started_at`, summed: Pool linux queued 2h04m42s, never 0s.
+    #[test]
+    fn the_runner_wait_is_each_jobs_created_to_started_never_the_runs() {
+        let (r, rec) = dodginballs5();
+        let records = HashMap::from([(r.key(), rec)]);
+        let p = build(&app(), &[r], &records, "0.5.3").unwrap();
         let c = &p.cuts[0];
         assert_eq!(c.times[0].wait, Some(18533));
         assert_eq!(
@@ -958,10 +964,13 @@ mod tests {
         );
         let text = lines(&p).join("\n");
         assert!(text.contains("Pool linux 2h04"), "{text}");
+    }
 
-        // A re-run gives every job its own created_at; one carried over keeps its old start,
-        // before that, and has no wait in this attempt.
-        let mut again = r.clone();
+    /// A re-run gives every job its own `created_at`; one carried over keeps its old start, before
+    /// that, and has no wait in this attempt.
+    #[test]
+    fn a_job_carried_over_into_a_re_run_has_no_wait_in_it() {
+        let (mut again, _) = dodginballs5();
         again.attempt = 2;
         let rerun = Record {
             complete: true,
@@ -978,8 +987,12 @@ mod tests {
             p.stages[0].actions[0].wait_text,
             "jobs queued 10m: Pool linux 10m"
         );
+    }
 
-        // Only some jobs read, or none archived: the wait is unknown, never a short sum or 0s.
+    /// Only some jobs read, or none archived: the wait is unknown, never a short sum or 0s.
+    #[test]
+    fn a_partial_record_or_an_unarchived_run_leaves_the_wait_unknown() {
+        let (r, rec) = dodginballs5();
         let partial = Record {
             complete: false,
             ..rec
