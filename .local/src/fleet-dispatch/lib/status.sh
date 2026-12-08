@@ -114,7 +114,7 @@ cmd_starved() {
   if stage_held dispatch >/dev/null; then
     [ -n "$human" ] || { echo "dispatch is held (agent-hold), so nothing is starved"; return 0; }
     # gate stops at the hold and names it in the words the Stopped line uses.
-    echo "dispatch is $(gate); the human's urgent items wait on it (agent-hold release dispatch clears it):"
+    starve_mark hold item; echo "dispatch is $(gate); the human's urgent items wait on it (agent-hold release dispatch clears it):"
     sed 's/^/  /' <<<"$human"
     return 1
   fi
@@ -175,22 +175,68 @@ cmd_starved() {
       human=$(jq -r 'select((.plan // "") == "") | '"$fmt" <<<"$mine")
     fi
     [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; starved_side "$dead" "$kpi"; return; }
-    echo "held by load ($why), and the human's urgent items wait on it ($note):"
+    starve_mark item; echo "held by load ($why), and the human's urgent items wait on it ($note):"
     sed 's/^/  /' <<<"$human"
   fi
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/activity.log" 2>/dev/null)
   starved_side "$dead" "$kpi" || :
-  [ -z "$stopped" ] || echo "$stopped"
+  [ -z "$stopped" ] || { starve_mark hold; echo "$stopped"; }
   if [ -n "$items" ]; then
-    echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
+    starve_mark item; echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
     sed 's/^/  /' <<<"$items"
   fi
-  [ -z "$board" ] || echo "$board"
-  [ -z "$low" ] || echo "$low"
+  [ -z "$board" ] || { starve_mark unjudged; echo "$board"; }
+  [ -z "$low" ] || { starve_mark low; echo "$low"; }
   echo "last run start: $(if [ -n "$started" ]; then date -d "@$started" '+%Y-%m-%d %H:%M'; else echo none in the record; fi); last pass: ${last:-none recorded}"
   return 1
+}
+
+# starved_run -- `fleet-dispatch starved`: cmd_starved's output and rc, led on a trip by a `reason:` line naming the
+# branches it tripped on (starve_reason), which Sentinel puts in the page; every run rewrites STARVED_REC from those
+# branches (starve_record), which stats publishes for the hub's starve line.
+starved_run() {
+  local rc=0 out starve_marks
+  out=$(mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
+  starve_marks=$(mktemp) || { rm -f "$out"; echo "unreadable: no temp file for the probe's marks"; return 2; }
+  cmd_starved >"$out" || rc=$?
+  # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
+  [ "$rc" = 1 ] || : >"$starve_marks"
+  [ "$rc" -gt 1 ] || starve_record "$starve_marks"
+  [ "$rc" != 1 ] || starve_reason "$starve_marks"
+  cat "$out"; rm -f "$out" "$starve_marks"
+  return "$rc"
+}
+
+# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, or row:<key>
+# for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
+starve_mark() {
+  [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
+}
+
+# starve_record <marks file> -- STARVED_REC rewritten from those marks: starve_<branch> 0 or 1, starve_rows how many
+# rows, each counted once, and ts; through a temp file of its own, so two runs at once never mix their lines.
+starve_record() {
+  local tmp
+  mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
+  jq -cRn '[inputs] as $m | {ts: (now | floor)}
+    + ([("hold", "item", "unjudged", "low") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
+    + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
+    mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
+}
+
+# starve_reason <marks file> -> the `reason:` line of a trip, its branches in the probe's words, or nothing when none
+# is marked (an unreadable queue).
+starve_reason() {
+  local why=() rows
+  rows=$(grep '^row:' "$1" | sort -u | grep -c .)
+  ! grep -qx hold "$1" || why+=("dispatch stopped over $DISPATCH_STARVED_MIN min")
+  ! grep -qx item "$1" || why+=("urgent or high items sat ready over $DISPATCH_STARVED_MIN min with no start")
+  [ "$rows" = 0 ] || why+=("$rows board row(s) stuck: unowned with no route move, or on a gate that never clears")
+  ! grep -qx unjudged "$1" || why+=("board rows unjudged, none judged in $DISPATCH_STARVED_MIN min")
+  ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
+  [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
 }
 
 # starved_items <cut epoch> <runnable queue> <last run start> -- sets the caller's `items` to the lines of the
@@ -213,15 +259,31 @@ starved_items() {
 }
 
 # starved_side <stuck_rows lines> [<unowned_streak lines>] -> those rows under their header, then the KPI lines, and rc 1
-# when there is either: what trips cmd_starved on a return nothing else trips.
+# when there is either: what trips cmd_starved on a return nothing else trips. Marks each of those rows `row:<key>`
+# in the starved_run's marks file (starve_mark).
 starved_side() {
   [ -n "$1${2:-}" ] || return 0
+  [ -z "${starve_marks:-}" ] || { [ -z "$1" ] || awk '{print $1}' <<<"$1"; [ -z "${2:-}" ] || unowned_both; } | sed 's/^/row:/' >>"$starve_marks"
   if [ -n "$1" ]; then
     echo "board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
     sed 's/^/  /' <<<"$1"
   fi
   [ -z "${2:-}" ] || echo "$2"
   return 1
+}
+
+# The streak unowned_streak reads, as `$both`, the keys unowned with no move on both of the last two records.
+UNOWNED_BOTH_JQ='
+    select(length == 2 and all(.[]; .over == true) and .[0].routed == true and ((.[1].ts | fromdateiso8601?) // 0) >= $cut)
+    | (.[0].nomove // []) as $a | [(.[1].nomove // [])[] | select(. as $k | $a | index($k))] as $both
+    | select($both | length > 0)'
+
+# unowned_both -> the keys of the rows unowned_streak names, every one of them, one a line.
+unowned_both() {
+  [ -f "$UNOWNED_LOG" ] || return 0
+  # bounded: an epoch
+  tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" "$UNOWNED_BOTH_JQ"' | $both[]' 2>/dev/null
+  return 0
 }
 
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
@@ -234,10 +296,8 @@ starved_side() {
 # from it (watch_red_lines) signs the same whichever rows they are.
 unowned_streak() {
   [ -f "$UNOWNED_LOG" ] || return 0
-  tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" '
-    select(length == 2 and all(.[]; .over == true) and .[0].routed == true and ((.[1].ts | fromdateiso8601?) // 0) >= $cut)
-    | (.[0].nomove // []) as $a | [(.[1].nomove // [])[] | select(. as $k | $a | index($k))] as $both
-    | select($both | length > 0)
+  # bounded: an epoch
+  tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" "$UNOWNED_BOTH_JQ"'
     | "rows unowned with no move on two passes in a row: \($both | .[:20] | join(", "))\(if ($both | length) > 20 then ", ..." else "" end)",
       "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
   return 0
@@ -922,6 +982,12 @@ hour_events() {
         else empty end' 2>/dev/null || :
 }
 
+# starve_fresh -- the starved.json record as one JSON object without its ts, nothing when it is missing, unreadable or
+# older than twice DISPATCH_STARVED_MIN (a record from another host or an old trip must not name the branch).
+starve_fresh() {
+  jq -c --arg min "$DISPATCH_STARVED_MIN" 'select(.ts >= now - ($min | tonumber) * 120) | del(.ts)' "$STARVED_REC" 2>/dev/null
+}
+
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
@@ -940,7 +1006,10 @@ hour_events() {
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
-# recomputing it here made stats take 18s of the publisher's lock (ar-2310).
+# recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_unjudged and starve_low as 0/1
+# and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
+# missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
 # the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
@@ -952,8 +1021,7 @@ dispatch_stats() {
     --kick) shift; kick_lag "$@"; return ;;
     *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac
-  now=$(date +%s)
-  hr=$(headroom_last)
+  now=$(date +%s); hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
   flow=$(notes log --steps --json 2>/dev/null | jq -c -L "$HERE/../src/fleet-dispatch" 'include "flow"; flow_hours' 2>/dev/null) && [ -n "$flow" ] || flow='{}'
@@ -978,6 +1046,7 @@ dispatch_stats() {
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
+      --slurpfile starve <(starve_fresh) \
       --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
@@ -994,7 +1063,7 @@ dispatch_stats() {
          could_start: ($hr.could_start // null),
          low_water: $low, under_low_water: (if ($q | length) < $low then 1 else 0 end),
          held_s: (if $held == null then 0 else $now - $held end), focus_projects: $focus_n}
-      + ($board // {})
+      + ($board // {}) + ($starve[0] // {})
       # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
       + (if $aq == null then {} else
           {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), waiting: ($aq.active.waiting // 0), review: ($aq.active.review // 0)} end) + $flow

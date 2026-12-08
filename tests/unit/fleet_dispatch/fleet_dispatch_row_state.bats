@@ -767,6 +767,15 @@ gz-1 skipped none -"
   # The KPI line is last, so the red triage files from it signs the same whichever rows are unowned.
   assert_line --index -1 --partial 'board_unowned_rows read 12 then 12, above its kpi-thresholds bar'
   refute_line --partial 'board rows gated on what can never clear'
+  # The trip counts its rows for the record stats publishes, so the hub draws it on promote with that count
+  # (queue_verdict.rs), never as an urgent item on dispatch; the page's reason line says the same.
+  unowned_both | grep -qx go-8
+  local starve_marks="$SANDBOX/marks" n
+  : >"$starve_marks"; starved_side '' "$kpi" >/dev/null || :
+  n=$(unowned_both | grep -c .)
+  assert_equal "$(grep -c '^row:' "$starve_marks")" "$n"
+  run starve_reason "$starve_marks"
+  assert_output "reason: $n board row(s) stuck: unowned with no route move, or on a gate that never clears"
   # A pair whose latest record is older than DISPATCH_STARVED_MIN is no streak: dispatch stopped, which others page.
   cp "$FLEET_DISPATCH_DIR/unowned.jsonl" "$SANDBOX/u"
   jq -c '.ts = "2026-01-01T00:00:00Z"' "$SANDBOX/u" > "$FLEET_DISPATCH_DIR/unowned.jsonl"
