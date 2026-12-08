@@ -17,6 +17,9 @@ function tblParams(query, pre = "") {
   for (const k of TBL_KEYS.map((k) => pre + k)) if (p.get(k)) out.set(k, p.get(k));
   return out;
 }
+// Every one of `pres`' view keys in `query`, for one read that serves several tables (a record
+// page's lists, each under its own prefix).
+const tblViews = (query, pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(query, pre)])).toString();
 
 // The URL query with the patch (tblPatch's plain keys) applied to one table's keys; a blank value
 // drops its key, so the plain view is bare. Any change but a page pick opens page 1, whoever sets it.
@@ -32,13 +35,15 @@ function tblSet(query, patch, pre = "") {
 const tblOf = (e) => e.target?.closest?.("[data-tbl]")?.dataset.tbl || "";
 
 // The headers are hidden on a phone, so this dropdown sorts there instead (app.css shows it only
-// at phone width). Each option is `key|dir`; the sorted column also offers its opposite.
+// at phone width). Each option is `key|dir`, worded by the column's served label where it has one
+// (Space's class slots); the sorted column also offers its opposite.
 function tblSort(t) {
   if (!t.columns?.length) return "";
   const opt = (v, label, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
   const flip = (d) => (d === "asc" ? "desc" : "asc");
+  const name = (c) => c.label || c.key;
   return `<select class="tsort" data-tsv title="sort">${opt("|", "default sort", !t.sort)}` + t.columns.map((c) =>
-    opt(`${c.key}|${c.sort || c.next_dir}`, `sort: ${c.key}`, !!c.sort) + (c.sort ? opt(`${c.key}|${flip(c.sort)}`, `sort: ${c.key} reversed`, false) : "")).join("") + `</select>`;
+    opt(`${c.key}|${c.sort || c.next_dir}`, `sort: ${name(c)}`, !!c.sort) + (c.sort ? opt(`${c.key}|${flip(c.sort)}`, `sort: ${name(c)} reversed`, false) : "")).join("") + `</select>`;
 }
 
 // One facet's dropdown: a pill naming the column and what is ticked, opening a checklist of its
@@ -152,7 +157,7 @@ function tblHead(t, labels, fixed = false) {
 // One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
 // list with no view to change; "" for a key/value table with no header) and its rows, one string or
 // a list of row strings. `cls` adds the
-// table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
+// table's own class (`rrep`), `id` names it. A table outside a panel (in a fold, a cell, a
 // card) is this alone; every data table a page draws comes from here or tblPanel, and
 // tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.
 function tblTable(head, rows, cls = "", id = "") {
@@ -166,6 +171,19 @@ function tblTable(head, rows, cls = "", id = "") {
 function tblPanel(head, rows, cls = "", o = {}) {
   const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
   return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+}
+
+// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
+// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
+// read (Space's classes); `attrs(r, i)` is what a row's <tr> carries past its tag (a row that opens
+// something).
+function tableRows(d, labelsOf, cells, empty, attrs = () => "") {
+  const t = d.table, rows = d.rows;
+  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
+  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
+  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
+    `<tr${attrs(r, i)}>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
@@ -188,6 +206,8 @@ const tblLinks = (t, i) => t?.links?.[i] || {};
 // `tl` styles it as its text until hover or focus (app.css).
 const tblLink = (href, text, cls = "") => href ? `<a class="tl${cls ? " " + cls : ""}" href="${esc(href)}"${/^https?:/.test(href) ? ' target="_blank" rel="noopener"' : ""}>${esc(text)}</a>` : text ? (cls ? `<span class="${cls}">${esc(text)}</span>` : esc(text)) : "-";
 
+// The pause in typing a search waits for before it reads: a UI debounce, not a poll.
+const TBL_SEARCH_MS = 250;
 // The view patch an event on the bar or a header asks for, or null when it is not one of theirs.
 function tblPatch(e) {
   const t = e.target;
@@ -226,8 +246,8 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   el     the id of the element it draws into (id), and `on` the one its listener sits on (el);
 //          scroller: the scrolling parent whose scrollTop a whole draw keeps
 //   pre    the view keys' prefix (tblParams), for a tab's second table; its block carries data-tbl
-//   api    the path read with the view keys, plus what params(p, t) adds; with no api the tab reads
-//          itself and `refresh` is that read
+//   api    the path read through query.js with the view keys, plus what params(p, t) adds; with no
+//          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
 //          tiles after the state tiles; days(t): what tblDays draws in the bar
@@ -258,16 +278,34 @@ function tblTab(o) {
     if ($(id + "-stale")) paint($(id + "-stale"), stalePanel(t.err));
     if (o.tail) paint($(id + "-tail"), o.tail(t), open());
   };
-  t.refresh = o.refresh || coalesce(async () => {
-    const p = tblParams(st.views[o.tab], pre);
-    if (o.params) o.params(p, t);
-    const q = t.q = p.toString();
-    try { t.data = await api(o.api + (q ? "?" + q : "")); t.err = null; if (o.got) o.got(t); } catch (e) { t.err = e.message; }
+  const qs = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString(); };
+  // The path the URL's view reads (o.api), null with none, and an answer taken from query.js
+  // (queryPeek's shape): a failed re-read keeps the last rows and says why above them. `q` is the
+  // view the rows were read under.
+  t.path = () => { if (!o.api) return null; const q = qs(); return o.api + (q ? "?" + q : ""); };
+  t.take = (p) => {
+    if (!p) return;
+    if (p.data !== undefined) { t.data = p.data; t.q = p.path.slice(o.api.length + 1); }
+    t.err = p.err;
+    if (p.data !== undefined && !p.err && o.got) o.got(t);
+  };
+  t.tab = o.tab;
+  t.api = o.api;
+  t.shown = shown;
+  t.after = () => { if (o.after) o.after(t); };
+  // Read again whatever its age (a view change, a write), then draw what it holds when it was read
+  // at this path. A read already out began before the mark, so it lands stale and is read once
+  // more (the write's answer); once, so two readers of the key never loop.
+  t.refresh = o.refresh || (async () => {
+    const path = t.path();
+    await queryFresh(path).catch(() => null);
+    const p = queryPeek(path);
+    if (p && (p.path === path || p.errPath === path)) t.take(p);
     t.render();
-    if (o.after) o.after(t);
+    t.after();
   });
   // Whether the URL's view is not the one last read: a link changed it while the table sat unread.
-  t.moved = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString() !== t.q; };
+  t.moved = () => qs() !== t.q;
   // A refresh must not take the search box or an open dropdown from under the human: with focus
   // in the bar only what is around the control repaints. False when focus is elsewhere.
   t.repaint = () => {
@@ -323,14 +361,47 @@ function tblTab(o) {
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked
   // sort or day dropdown lets go of focus, so the answer redraws it; a facet's menu is reopened.
+  // A search reads once typing pauses (TBL_SEARCH_MS), so a keystroke never starts a read alone.
+  // A pick made while a search waits takes the search with it.
+  let typing = null, typed = null;
   for (const ev of ["input", "change", "click"]) $(o.on || elId).addEventListener(ev, (e) => {
     if (tblOf(e) !== pre || !shown()) return;
-    const v = tblPatch(e);
+    let v = tblPatch(e);
     if (!v) return;
     if (e.type === "change" && tblDropdown(e.target)) e.target.blur?.();
+    if (typing !== null) { clearTimeout(typing); typing = null; v = { ...typed, ...v }; }
+    if (e.type === "input" && "q" in v) {
+      typed = v;
+      typing = setTimeout(() => { typing = null; if (shown()) t.view(typed); }, TBL_SEARCH_MS);
+      return;
+    }
     t.view(v);
   });
   return t;
+}
+
+// A tab, or a part of one, whose reads include shared tables: queryTab (query.js) over them. Each
+// table in `tables` takes its key's answer when it was read at the path the table asks for now
+// (another view's, kept from an earlier search or read by another tab's table on the same key, is
+// not its); o.got hears every other key. o is queryTab's: reads defaults to the tables' paths and
+// draw to each table's render then its after; tab and shown are the first table's unless o names
+// them. Returns queryTab's handle.
+function tblReads(tables, o = {}) {
+  const ts = [].concat(tables), first = ts[0];
+  const own = ts.filter((t) => t.api), mine = (key) => own.find((t) => queryKey(t.api) === key);
+  return queryTab(o.tab || first.tab, {
+    ...o,
+    shown: o.shown || first.shown,
+    reads: o.reads || (() => own.map((t) => t.path())),
+    keys: [...new Set([...own.map((t) => queryKey(t.api)), ...(o.keys || [])])],
+    got(p, path) {
+      const t = mine(p.key);
+      if (!t) { if (o.got) o.got(p, path); return; }
+      const want = t.path();
+      if (p.path === want || p.errPath === want) t.take(p);
+    },
+    draw: o.draw || (() => { for (const t of ts) { t.render(); t.after(); } }),
+  });
 }
 
 // A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each

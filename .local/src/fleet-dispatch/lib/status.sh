@@ -322,7 +322,7 @@ cmd_sprint_stalled() {
   stall_reads linked board || return 2
   # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
   jq -e 'has("sprints")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
-  cands=$(VERDICTS=/dev/null SUGGEST=1 SPRINT_ONLY=1 cmd_candidates | jq -c 'select(.lane == "agent"
+  cands=$(VERDICTS=/dev/null SUGGEST=1 SPRINT_ONLY=1 cmd_candidates | jq -c 'select((.owner // .lane) == "agent"
     and (.gate_wait // "") == "" and (.off // "") == "")')
   now=$(date +%s)
   while IFS=$'\t' read -r project key; do
@@ -405,7 +405,7 @@ cmd_requested_stalled() {
   now=$(date +%s)
   # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
   stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
-      .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
+      .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and (.owner // "agent") == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
         and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
       | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
@@ -601,7 +601,7 @@ def chain:
       | if ($new | length) == 0 then $ok else (reduce $new[] as $n ($ok; .[$n] = true) | grow) end;
   ({} | grow) as $ok
   | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
-[.rows[] | select(.lane == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) "))) | row_state]
+[.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) "))) | row_state]
 | chain | map(del(.after))
 | {board_unowned_rows: (map(select(.live | not)) | length),
    counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
@@ -634,7 +634,7 @@ cmd_row_state() {
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
   # Each project with an agent row, and why dispatch is off it (offp) or does not list it (unl), as {project: why}.
-  jq -r '[.rows[] | select(.lane == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
+  jq -r '[.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
   while read -r p; do
     r=$(off_project "$p"); [ -z "$r" ] || printf '%s\t%s\n' "$p" "$r"
   done < "$facts/projects.txt" | tsv_object > "$facts/offp.json"
@@ -644,7 +644,7 @@ cmd_row_state() {
   tsv_object < "$facts/unl.tsv" > "$facts/unl.json"
   # The decision sheets the human answered among the bare #ask/<id> gates of those rows (human_decision prints only
   # the human's answer, its question first): a cleared one is the human's start (ROW_STATE_JQ unlisted).
-  jq -r --slurpfile unl "$facts/unl.json" '[.rows[] | select(.lane == "agent" and .state == "open" and $unl[0][.project] != null)
+  jq -r --slurpfile unl "$facts/unl.json" '[.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and .state == "open" and $unl[0][.project] != null)
     | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+$")) | .[4:]] | unique[]' <<<"$board" |
     while read -r a; do
       if human_decision "$a" | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
@@ -793,7 +793,7 @@ cmd_idle_cap() {
 # the load cap. The human reads it before raising DISPATCH_PER_PASS or a pace target; nothing
 # here raises a limit.
 cmd_headroom() {
-  local runs live hand slots load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend
+  local runs live hand units_max slots load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend
   # One room read for the away target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
@@ -803,7 +803,7 @@ cmd_headroom() {
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
-  slots=$(( TARGET - live ))
+  units_max=$(holder_units) slots=$(( units_max - live ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
   [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
   cores=$(pace_cores)
@@ -814,10 +814,10 @@ cmd_headroom() {
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
   if [ -z "$why" ]; then could=$(( slots < runnable ? slots : runnable )); [ "$could" -gt 0 ] || could=0; fi
-  local focus_runnable=0; load_focus
-  share_state
+  local focus_runnable=0; load_focus; share_state
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
-  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" \
+  # bounded: every --argjson here is one count, flag or number
+  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" \
     --arg target_when "$TARGET_WHEN" --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" --argjson target_present "$DISPATCH_TARGET_PRESENT" --argjson target_away "$DISPATCH_TARGET_AWAY" \
     --argjson per_pass "$PER_PASS" --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" \
@@ -826,7 +826,7 @@ cmd_headroom() {
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
     {could_start: $could, per_pass: $per_pass, level: $level, per_pass_limited: ($per_pass > 0 and $could > $per_pass),
-     runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, slots_free: ($max_live - $live),
+     runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: ($units_max - $live),
      target: $max_live, target_when: $target_when, target_present: $target_present, target_away: $target_away, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
@@ -840,7 +840,7 @@ cmd_headroom() {
      held: (if $held != "" then $held
             elif $total_live == "" then "live sessions unreadable: the fleet state document is missing or stale"
             elif ($total_live | tonumber) >= $max_live then "pace target: \($total_live) live sessions, the \($target_when) target is \($max_live)"
-            elif $live >= $max_live then "run units: every one of the \($max_live) is used"
+            elif $live >= $units_max then "run units: every one of the \($units_max) is used"
             elif $runnable == 0 then "nothing runnable" else null end)}
     # The held reason as one word, so the feed (numbers only) can carry it as a 0/1 per kind.
     | .held_kind = (.held // "" | if . == "" or . == "nothing runnable" then null
@@ -854,7 +854,7 @@ cmd_headroom() {
       jq -r '"could start now: \(.could_start) of \(.runnable) runnable (a pass starts \(if .per_pass > 0 then "up to \(.per_pass)" else "what the gates allow" end), level \(.level))" +
         (if .held then ", held: \(.held)" else "" end),
         "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the \(.target_when) target (the live ones plus the Opus sessions the Claude spend has spare at pace, at most present \(.target_present), away \(.target_away)); hand starts count toward it and are never refused",
-        "  run units: \(.live_runs)/\(.max_live) used, \(.slots_free) free (heavy 2, light 1), \(.live_hand) more started by hand",
+        "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s holder cap, DISPATCH_HOLDER_MAX_LIVE)" else "" end), \(.slots_free) free (heavy 2, light 1), \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), \(.cpu_busy) cores busy; the pace reads the lower)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
         "  run floor: \(.floor_live) of \(.run_floor) run sessions live; under it the weekly pace of an account refused for its pace alone does not hold a start (committed burn, the reserve and the 5h window still do)",
         "  red floor: \(.red_live) of \(if .red_floor > 0 then .red_floor + .red_watch else 0 end) red sessions live (\(.red_floor), plus \(.red_watch) for tripped watches); under it the pace target, weekly pace, load and fleet-assess do not hold a red",

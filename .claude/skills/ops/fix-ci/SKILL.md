@@ -1,7 +1,7 @@
 ---
 name: fix-ci
 description: >-
-  Fix a red CI run at its root cause: one PR's checks, or a suite on main (the nightly). Two attempts, then file it and stop. Use for "fix CI on this PR", "the checks are red", "fix the nightly", "main is red", `/fix-ci <pr>`. Reds across runs: ci-cleanup.
+  Fix a red CI run at its root cause: one PR's checks or a suite on main (the nightly); two attempts, then file it. Use for "fix CI on this PR", "the checks are red", "fix the nightly", "main is red", `/fix-ci <pr>`. Reds across runs: ci-cleanup.
 argument-hint: "[pr | owner/repo#N]"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, Task]
 metadata:

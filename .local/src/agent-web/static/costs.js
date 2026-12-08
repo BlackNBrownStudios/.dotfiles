@@ -98,22 +98,22 @@ function costsSwitch(name, all, on, key, label = (x) => x) {
 // never reads as all of it. The pool and its keys are Burn rows.
 function directTile(dr) {
   const unpriced = dr.unpriced ? `<span class="warn">+${dr.unpriced} unpriced</span>, ` : "";
-  return tile("lazer direct", usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
+  return tile(TILE_WORD.lazer_direct, usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
 }
 
 // The Spend tile row on the shared tile(): the whole fleet's 24h (hub_core::fleet_cost, the TUI's
 // `fleet_head`), then the 7d and 30d nightly days and direct Lazer use, each sub saying what it counts.
 function costsTiles(d) {
   return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: "nothing read" }) + (d.totals || []).map((t) =>
-    tile(`spend ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
+    tile(`${TILE_WORD.spend} ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
       t.days ? `${t.days} nightly days to ${esc(t.through.slice(5))}, ${t.sessions} sessions` : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
     directTile(d.direct || {}) + `</div>` + (d.totals_note ? `<div class="muted fold">${esc(d.totals_note)}</div>` : "");
 }
 
 function fleetTile(f) {
-  if (f.why) return tile("fleet 24h", "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
+  if (f.why) return tile(TILE_WORD.fleet_24h, "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
   const age = f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : `as of ${when(f.as_of)}`;
-  return tile("fleet 24h", "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
+  return tile(TILE_WORD.fleet_24h, "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
 }
 
 // The Budget inner tab (hub_core::budget, the TUI's coststab.rs `budget`): this month's cash, what
@@ -519,9 +519,6 @@ $("costs").addEventListener("click", (e) => {
   if (sess) { const v = new URLSearchParams(st.views.costs || ""); costsView({ sid: v.get("sid") === sess.dataset.sid ? "" : sess.dataset.sid }); }
 });
 
-const pollCosts = poll("costs", cost.refresh, COSTS_REFRESH_MS);
-TABS.costs = {
-  show() { cost.render(); pollCosts(); },
-  // A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the allowance line), each sent once the server's kept read is dropped.
-  onEvent(ev) { if (st.tab === "costs" && ["costs", "settings", "resync"].includes(ev.kind)) cost.refresh(); },
-};
+// A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the
+// allowance line), each sent once the server's kept read is dropped, reads it again.
+TABS.costs = tblReads(cost, { ms: COSTS_REFRESH_MS, kinds: ["costs", "settings"] });

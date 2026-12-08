@@ -353,6 +353,40 @@ pub struct Pending {
     pub title: Shown,
 }
 
+/// The spooled pages on the shared table, oldest first: a page carries its priority, a clear `-`.
+impl Row for Pending {
+    const COLUMNS: &'static [&'static str] = &["at", "priority", "title"];
+    const STATES: &'static [&'static str] = &["all", "page", "clear"];
+    const FACETS: &'static [&'static str] = &["priority"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "title";
+    const GLANCE: &'static [&'static str] = &["at", "priority"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "at" => crate::fleet::ts(&self.at).map_or(Val::None, |t| Val::Num(t as f64)),
+            "priority" if self.clear() => Val::None,
+            "priority" => Val::Text(self.priority.clone()),
+            "title" => Val::Text(self.title.full().to_string()),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "page" => !self.clear(),
+            "clear" => self.clear(),
+            _ => true,
+        }
+    }
+}
+
+impl Pending {
+    fn clear(&self) -> bool {
+        self.priority == "-"
+    }
+}
+
 /// `agent-notify pending`'s lines, `<at>\t<priority>\t<title>`; a line of another shape is skipped.
 pub fn parse_pending(out: &str) -> Vec<Pending> {
     out.lines()
@@ -1020,6 +1054,17 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
 pub fn project_badge_here(project: &str) -> Option<crate::releases::Badge> {
     let (dir, state) = watch_dirs();
     project_badge(&runner::watches(&dir, &state).ok()?, project)
+}
+
+/// The word the tab's head pill says for its level: FIRING when red, NONE FIRING when ok, else
+/// the level's own word (`Level::word`). agent-web mirrors it in lower case (alerts.js
+/// `ALERT_WORD`, keyed by tone), so the TUI's head and the web's say the same.
+pub fn head_word(level: Level) -> String {
+    match level {
+        Level::Red => "FIRING".into(),
+        Level::Ok => "NONE FIRING".into(),
+        l => l.word(),
+    }
 }
 
 /// Sentinel's watch and state directories as this process's environment says.

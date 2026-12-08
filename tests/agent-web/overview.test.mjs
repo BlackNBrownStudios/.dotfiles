@@ -1,7 +1,8 @@
 // Unit tests for the Overview tab (.local/src/agent-web/static/overview.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. The read itself is hub_core::vitals, tested in Rust;
-// this checks how /api/vitals', /api/overview's and /api/directory's answers are drawn and that the tab reads only while it shows.
+// this checks how /api/vitals', /api/overview's and /api/directory's answers are drawn and that the tab reads only while it shows,
+// on the Overview and on the Agents and Ops roots, which draw their own section of the same read.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,11 +15,12 @@ const el = () => new Proxy({}, {
   set: (t, k, v) => { t[k] = v; return true; },
 });
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
-const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
+const ROOTS = new Set(["kblab", "agents", "ops"]);
+const doc = { getElementById: (id) => (ROOTS.has(id) ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
-let dirNow = { sections: [], skipped: [], unlisted: [] };
+let dirNow = null;
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -28,10 +30,10 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path === "/api/directory" ? dirNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path.startsWith("/api/directory") ? dirNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "overview.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "overview.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx);
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
@@ -47,24 +49,42 @@ const sections = () => [
   { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },
   { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
 ];
-const directory = () => ({ sections: [
-  { id: "media", title: { role: "title", text: "Media" }, hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
-  { id: "ops", title: { role: "title", text: "Ops" }, hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
-], skipped: [], unlisted: [] });
-const draw = async (d, secs = sections(), dir = { sections: [], skipped: [], unlisted: [] }) => {
+// /api/directory as hub_core::sites::DirHost rows under hub_core::table's summary (one `all` chip,
+// the section facet, each system's link).
+const dirAnswer = (rows, o = {}) => {
+  const counts = [...new Set(rows.map((r) => r.section))].map((v) => ({ value: v, n: rows.filter((r) => r.section === v).length, pct: 0, on: false, q: `section:${v}` }));
+  const col = (key, role = "") => ({ key, sort: null, next_sort: key, next_dir: "desc", role });
+  return { rows, skipped: [], unlisted: [], table: { q: "", state: "", sort: "", dir: "desc", total: rows.length, shown: rows.length,
+    states: [{ name: "all", n: rows.length }], columns: [col("system", "lead"), col("section", "glance"), col("host")],
+    facets: [{ key: "section", on: [], clear: "", values: counts }], links: rows.map((r) => ({ system: r.url })) }, ...o };
+};
+const directory = () => dirAnswer([
+  { name: "Jellyfin", section: "Media", host: "jf.example", url: "https://jf.example" },
+  { name: "Photos", section: "Media", host: "ph.example", url: "https://ph.example" },
+  { name: "Grafana", section: "Ops", host: "g.example", url: "https://g.example" },
+]);
+const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
-  run("st.tab = 'kblab'");
+  run("st.tab = 'kblab'; queryStale(() => true)");
   run("TABS.kblab").show();
   await settled(); await settled();
   return box.innerHTML;
 };
+// A site root, as draw() opens the Overview.
+const drawRoot = async (id, d, secs = sections()) => {
+  vitalsNow = d; secsNow = secs; reads.length = 0;
+  run(`st.tab = '${id}'; queryStale(() => true)`);
+  run(`TABS.${id}`).show();
+  await settled(); await settled();
+  return box.innerHTML;
+};
 
-test("the Overview is a strip to each site, then Work, Agents and Ops, each card linking to its tab", async () => {
+test("the Overview is Work, Agents and Ops, each heading opening its site root and each card its tab", async () => {
   const h = await draw(answer(vitals()));
   assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
-  assert.match(h, /<a href="#home">Work -&gt;<\/a>.*<a href="#flow">Agents -&gt;<\/a>.*<a href="#alerts">Ops -&gt;<\/a>/);
-  assert.match(h, /<a class="seclink" href="#flow"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/);
-  assert.match(h, /<a class="seclink" href="#alerts"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
+  assert.doesNotMatch(h, /Work -&gt;<\/a>/, "no strip: the switcher and the headings open each site");
+  assert.match(h, /<a class="seclink" href="#agents"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/);
+  assert.match(h, /<a class="seclink" href="#ops"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
   assert.match(h, /<a class="kt" href="#infra"/);
   assert.match(h, /<a class="seclink" href="#home"><h2 class="sec warn" id="sec-work">Work<\/h2><\/a>/);
@@ -73,9 +93,20 @@ test("the Overview is a strip to each site, then Work, Agents and Ops, each card
   assert.doesNotMatch(h, /Money|money/);
 });
 
-test("the vitals are one line under the Agents heading, the off rows open under it", async () => {
+test("the Overview's vitals are one line under the Agents heading, linking to the Agents root", async () => {
   const h = await draw(answer(vitals()));
-  assert.ok(h.indexOf("sec-agents") < h.indexOf("sec-vitals") && h.indexOf("sec-vitals") < h.indexOf("sec-ops"));
+  assert.match(h, /id="sec-agents">.*<div class="cline warn"><a href="#agents\/vitals">vitals: 1 of 2 off target -&gt;<\/a><\/div>.*id="sec-ops"/);
+  assert.doesNotMatch(h, /sec-vitals|cline vital/, "the rows are the root's");
+  assert.match(await draw(answer(vitals({ head: "2 of 2 on target", all_ok: true }))), /<div class="cline"><a href="#agents\/vitals">vitals: 2 of 2 on target -&gt;/, "on target is not amber");
+});
+
+test("the Agents root draws the vitals whole, the off rows open, then only its own cards", async () => {
+  const h = await drawRoot("agents", answer(vitals()));
+  assert.deepEqual([...reads].sort(), ["/api/overview", "/api/vitals"], "a root reads only what it draws");
+  assert.match(h, />Agents</);
+  assert.ok(h.indexOf("sec-vitals") < h.indexOf('data-card="sessions"'), "the vitals lead");
+  assert.match(h, /<a class="kt" href="#sessions"/);
+  assert.doesNotMatch(h, /href="#infra"|href="#projects"|sec-work|sec-ops/, "another site's cards stay on the Overview");
   assert.match(h, /<details class="cfold" data-k="vitals" id="sec-vitals" open><summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
   assert.match(h, /<div class="cline vital"><b>Cost<\/b> \$12.54 per merged item<\/div>/);
   assert.match(h, /<div class="cline vital warn"><b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
@@ -83,18 +114,18 @@ test("the vitals are one line under the Agents heading, the off rows open under 
 
 test("an unread vital is dim, so it never looks like a healthy row", async () => {
   const rows = [{ question: "Cost", tone: "neutral", parts: ["? per merged item"] }];
-  assert.match(await draw(answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
+  assert.match(await drawRoot("agents", answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
 });
 
 test("vitals all on target are one green line, and the trend is one click away", async () => {
-  const h = await draw(answer(vitals({ head: "2 of 2 on target", all_ok: true })));
+  const h = await drawRoot("agents", answer(vitals({ head: "2 of 2 on target", all_ok: true })));
   assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
   assert.doesNotMatch(h, /cline vital/, "green is one line (dashboards rule 4)");
-  assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
+  assert.match(await drawRoot("agents", answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
 });
 
 test("no vitals read is said, never drawn as green", async () => {
-  assert.match(await draw(answer(null)), /<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
+  assert.match(await drawRoot("agents", answer(null)), /<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
 });
 
 test("a section with no card says no data, never an empty grid", async () => {
@@ -118,28 +149,52 @@ test("a card not read marks its section amber, never as healthy as a green one",
 test("a failed vitals read says so under Agents, and the vitals show with the sections unread", async () => {
   await draw(answer(vitals()));
   run("ovst.data = null; ovst.err = 'prometheus: timeout'; drawOverview()");
-  assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
+  assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn"><a href="#agents\/vitals">vitals: prometheus: timeout -&gt;/);
   run("ovst.err = null; drawOverview()");
-  assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
+  assert.match(box.innerHTML, /<div class="cline warn"><a href="#agents\/vitals">vitals: reading\.\.\. -&gt;/);
   run(`ovst.data = ${JSON.stringify(answer(vitals()))}; ovst.secs = null; ovst.secsErr = 'boom'; drawOverview()`);
-  assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
+  assert.match(box.innerHTML, /href="#agents\/vitals".*boom/, "the vitals stay up when the sections fail");
+  run("ovst.data = null; ovst.err = 'prometheus: timeout'; st.tab = 'agents'; drawSite('agents')");
+  assert.match(box.innerHTML, /<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/, "and on the root");
 });
 
-test("the Directory comes last: every system under its section, each opening in a new tab", async () => {
+test("the Ops root draws only its cards, no vitals, keeping the last read under a failed one", async () => {
+  const h = await drawRoot("ops", answer(vitals()));
+  assert.deepEqual(reads, ["/api/overview"], "Ops has no vitals to read");
+  assert.match(h, />Ops</);
+  assert.match(h, /<a class="kt" href="#infra".*<a class="kt" href="#alerts"/);
+  assert.doesNotMatch(h, /vitals|href="#sessions"/);
+  run("ovst.secsErr = 'boom'; drawSite('ops')");
+  assert.match(box.innerHTML, /boom, showing the last read.*href="#infra"/);
+  run("ovst.secs = null; ovst.secsErr = null; drawSite('ops')");
+  assert.match(box.innerHTML, /Reading\.\.\./);
+  assert.match(await drawRoot("ops", answer(vitals()), [{ site: "ops", title: "Ops", cards: [] }]), /<div class="empty">no data<\/div>/);
+});
+
+test("the Directory comes last: one table of every system, its section a facet, each opening in a new tab", async () => {
   const h = await draw(answer(vitals()), sections(), directory());
   assert.ok(reads.includes("/api/directory"), reads.join(" "));
   assert.ok(h.indexOf("sec-ops") < h.indexOf("sec-directory"), "after the cards");
   assert.match(h, /<h2 class="sec" id="sec-directory">Directory <span class="n">3<\/span><\/h2>/);
-  assert.match(h, /<h3 class="sec">Media <span class="n">2<\/span><\/h3>.*Jellyfin.*Photos.*<h3 class="sec">Ops <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">jf.example<\/td>/);
-  assert.match(h, /<th data-role="lead">system<\/th>/, "a phone keeps the name as each row's lead");
+  assert.equal(h.match(/<table class="tbl/g).length, 1, "one table, not one per section");
+  assert.doesNotMatch(h, /<h3 class="sec">/, "no heading per section");
+  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">Media<\/td><td class="muted">jf.example<\/td>/);
+  assert.match(h, /<th data-role="lead" data-label="system">/, "a phone keeps the name as each row's lead");
+  assert.match(h, /data-fkey="section"/, "the section facet");
+  assert.match(h, /<input id="dir-q" data-tsearch/, "the search box");
+});
+
+test("the Directory reads under the URL's view, so a section pick is a link", async () => {
+  run("st.views.kblab = 'q=section%3AMedia'");
+  try { await draw(answer(vitals()), sections(), directory()); } finally { run("st.views.kblab = ''"); }
+  assert.ok(reads.includes("/api/directory?q=section%3AMedia"), reads.join(" "));
 });
 
 test("a host left out of the Directory is named, and an empty list says no data", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: ["Status"] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
   assert.match(h, /Left out, no URL to open: Status/);
-  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><div class="empty">no data<\/div>/);
+  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><\/div>.*<div class="empty">no data<\/div>/);
 });
 
 test("a hub-core site with no host in the list is named as not read", async () => {
@@ -150,9 +205,9 @@ test("a hub-core site with no host in the list is named as not read", async () =
 
 test("a failed Directory read says why and keeps the last list", async () => {
   await draw(answer(vitals()), sections(), directory());
-  run("ovst.dirErr = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
+  run("dirT.err = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
   assert.match(box.innerHTML, /no site list set, so there is no Directory\., showing the last read/);
   assert.match(box.innerHTML, /Jellyfin/);
-  run("ovst.dir = null; drawOverview()");
+  run("dirT.data = null; drawOverview()");
   assert.doesNotMatch(box.innerHTML, /Jellyfin|showing the last read/);
 });

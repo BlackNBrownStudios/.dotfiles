@@ -8,7 +8,7 @@
 #               else the shepherd store
 #   PARKED_DIR  claude-acct park's files, one per parked session: $CLAUDE_ACCT_PARKED_DIR, else
 #               the parked store
-#   TAKEOVERS   the shepherd's takeover ledger in LEDGER (takeover_sample writes it): close\t<branch>\t<epoch>\t<sid>
+#   TAKEOVERS   the shepherd's takeover ledger in LEDGER (takeover_sample writes it): close\t<branch, or a canary's item slug>\t<epoch>\t<sid>
 #               for each window closed for takeover, page\t<sid>\t<fact> for each failed takeover, paged once.
 #               fleet-sessions reads the page lines into each row's takeover_paged (json_rows).
 #   shepherd_has_label <sid> <label>   whether the ledger's labels file for session <sid> carries <label>

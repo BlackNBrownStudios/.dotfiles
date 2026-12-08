@@ -74,7 +74,7 @@ async function railWrite(key, name, body, ask, toast, paint) {
   if (ask && !confirm(ask)) return;
   rsw.busy = key; rsw.msg = ""; railToast(null, paint);
   paint();
-  try { await actRun(name, body, true); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }
+  try { await mutate({ action: name, params: body, ask: true, throws: true }); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }
   rsw.busy = "";
   paint();
   refreshFlow();
@@ -114,24 +114,35 @@ const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" da
   ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>${esc(rsw.toast.again || "Undo")}</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
   : "");
 
+// One problem as a row of the panel's Problems: its time, what happened and why, then what it
+// was about, each one line (the whole sentence is the hover title). One with an item opens it.
 function railProblem(t) {
-  return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}">${esc(t.text)}</a>`
-    : `<span class="rprob">${esc(t.text)}</span>`;
+  const cells = `<span class="rpt">${esc(t.time)}</span><span class="rpw"><b>${esc(t.kind)}${t.n > 1 ? ` ${t.n}x` : ""}</b> ${esc(t.why)}</span>` +
+    `<span class="rps">${esc(t.subject)}</span>`;
+  return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}" title="${esc(t.text)}">${cells}</a>`
+    : `<div class="rprob" title="${esc(t.text)}">${cells}</div>`;
 }
 
-// An entry's problems are a count and one-line rows, the newest few; the hub TUI shows the same
-// cut (`flowline.rs` SHOWN_PROBLEMS).
+// An entry's problems are a count and one-line rows, the newest few, in a fold the reader may
+// shut (dashboards rule 4); the hub TUI shows the same cut (`flowline.rs` SHOWN_PROBLEMS).
 const RAIL_PROBLEMS = 5;
-function railProblems(e, view) {
+function railProblems(e, open) {
+  if (!e.problems_n) return "";
   const rows = e.problems.slice(0, RAIL_PROBLEMS), more = e.problems_n - rows.length;
-  return e.problems_n ? `<div class="rphead">Problems, 24h: ${e.problems_n}${view}</div>${rows.map(railProblem).join("")}` +
-    (more > 0 ? `<div class="muted">and ${more} more</div>` : "") : view && `<div>${view}</div>`;
+  const sum = `Problems, 24h <span class="n">${esc(e.problems_n)}</span>`;
+  return cfold(`rprob:${e.key}`, sum, `<div class="rprobs">${rows.map(railProblem).join("")}</div>` +
+    (more > 0 ? `<div class="muted fnote">and ${more} more</div>` : ""), open, true);
 }
 
-// A loop or exit that leaves the state: its words, 24h count (`-` unread), path, and the stage
-// switch that governs it (flow.json `governed_by`), held while that stage's hold stands.
-const railMove = (m) => `<div>${esc(m.kind)} ${esc(m.label)} <b>${esc(m.count ?? "-")}</b>: ${esc(m.path)}` +
-  (m.switch ? `, <span class="muted">${esc(m.switch)} switch${m.held ? " (held)" : ""}</span>` : "") + `</div>`;
+// The loops and exits that leave a state, one aligned row each: its words, 24h count (`-`
+// unread), path, and the stage switch that governs it (flow.json `governed_by`).
+function railMoves(moves) {
+  if (!moves.length) return "";
+  const row = (m) => `<span>${esc(m.kind)} ${esc(m.label)}</span><span class="rmn">${esc(m.count ?? "-")}</span>` +
+    `<span class="muted">${esc(m.path)}</span><span class="muted">${m.switch ? esc(m.switch) + (m.held ? " (held)" : "") : ""}</span>`;
+  return `<div class="kb-scroll"><div class="rmoves"><span class="rmh">Leaves by</span><span class="rmh rmn">24h</span>` +
+    `<span class="rmh">Path</span><span class="rmh">Switch</span>${moves.map(row).join("")}</div></div>`;
+}
 
 // A held link's stop is hub-core's whole sentence (`held by human since ... until ...: why`).
 const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -141,21 +152,33 @@ function railStop(e, isLink) {
   return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
 }
 
-// The picked entry's panel lines: why it stopped, a link's path and owner (what its hold stops)
-// with what gets through while it is held (`passes`) and its hold until released, its facts, the
-// views its subs open elsewhere, its moves (a state's loops and exits) and its problems. A view on
-// the Flow tab itself is the table under the panel, so only another page's gets an `open` link.
-function railPanel(e, isLink) {
+// The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
+// stopped or past bound, else ok; in the rail's tone.
+function railPill(e, isLink) {
+  const tone = railTone(e);
+  const word = isLink ? (e.state === "on" && e.hot ? "past bound" : e.state) : e.stopped ? "stopped" : e.hot ? "past bound" : "ok";
+  return statePill(word, tone || "ok");
+}
+
+// The picked entry's panel, a card: its head (title and count, state pill, the stage's question
+// from flow.json, then one row of its controls: a link's Hold until released, the views its subs
+// open, the page that lists it, and `acts`, the caller's own buttons), then why it stopped, its
+// facts as a name/value grid (a link's path, owner and what passes while held first), its moves
+// and its problems. A view on the Flow tab itself is the table under the panel, so only another
+// page's gets an `open` link.
+function railPanel(e, isLink, open, acts = "") {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
-  const view = off ? ` <a class="glink" href="${esc(flowHref(e.table))}">open</a>` : "";
-  const stop = railStop(e, isLink);
   const until = isLink && e.switch === "hold"
-    ? `<div><button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${rsw.busy ? " disabled" : ""}>Hold until released</button></div>` : "";
-  const where = isLink ? `<div class="muted">${esc(e.path)}${e.owner ? `, owner: ${esc(e.owner)}` : ""}</div>` +
-    (e.passes ? `<div class="muted">While held, gets through: ${esc(e.passes)}</div>` : "") + until : "";
-  const subs = isLink ? "" : e.subs.filter((s) => s.to).map((s) => `<div><a class="glink" href="${esc(flowHref(s.to))}">${esc(s.text)}</a></div>`).join("");
-  return `<div class="rdetail">${stop}${where}` + e.facts.map((f) => `<div>${esc(f)}</div>`).join("") + subs +
-    (isLink ? "" : e.moves.map(railMove).join("")) + railProblems(e, view) + `</div>`;
+    ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${rsw.busy ? " disabled" : ""}>Hold until released</button>` : "";
+  const subs = isLink ? [] : e.subs.filter((s) => s.to).map((s) => `<a class="glink" href="${esc(flowHref(s.to))}">${esc(s.text)}</a>`);
+  const bar = [until, acts, ...subs, off ? `<a class="glink" href="${esc(flowHref(e.table))}">open</a>` : ""].filter(Boolean);
+  const head = `<div class="fhead rhead"><div class="ftitle">${secHead("", e.label, e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
+    (e.question ? `<div class="muted fq">${esc(e.question)}</div>` : "") +
+    (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div>`;
+  const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", e.passes]] : [];
+  const grid = facts([...where, ...e.facts.map((f) => [f.label, f.value])]);
+  return `<div id="sec-state" class="spanel kb-card">${head}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
+    (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
 }
 
 // The entry `key` names, with whether it is a link; null when the rail has none.
@@ -173,13 +196,29 @@ function railWalk(r) {
 // The flow verdict's lines (hub-core `queue_verdict`), each under the rail in its tone's hue and
 // named by the entry it is about, with the page that shows its cause. A line whose Do is a runner's
 // pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
-// verdict could not be read) come first.
+// verdict could not be read) come first. The line the rail's head already says (`Rail::head`
+// built from it) is said once, as the head, with its links: `railHeadLine`.
+const saidRow = (who, l, text) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(text ?? l.line)}` +
+  `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+  `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
+// The verdict line the head was built from (hub-core `said_ranks`: `Bottleneck: <label>, <line>`).
+function railHeadSaid(r, walk) {
+  const h = r?.head;
+  if (h?.said == null) return null;
+  const e = walk.map(([x]) => x).find((x) => x.key === h.key);
+  return e?.said?.[h.said] || null;
+}
+// The rail's one worst thing, in its tone, with the links of the line it came from.
+function railHeadLine(r) {
+  const h = r?.head;
+  if (!h) return "";
+  const l = railHeadSaid(r, railWalk(r));
+  return l ? saidRow("", { ...l, tone: h.tone }, h.text) : `<div class="cline ${toneClass(h.tone)}">${esc(h.text)}</div>`;
+}
 function railSaid(r, walk) {
-  const row = (who, l) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(l.line)}` +
-    `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
-    `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
-  return (r.unplaced || []).map((l) => row("", l)).join("") +
-    walk.flatMap(([e]) => (e.said || []).map((l) => row(e.label, l))).join("");
+  const dup = railHeadSaid(r, walk);
+  return (r.unplaced || []).map((l) => saidRow("", l)).join("") +
+    walk.flatMap(([e]) => (e.said || []).filter((l) => l !== dup).map((l) => saidRow(e.label, l))).join("");
 }
 
 // `picked` is the entry whose panel is open under the rail, "" for none.
