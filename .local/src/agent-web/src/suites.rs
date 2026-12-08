@@ -451,7 +451,8 @@ type ShownKey = (
 /// is written on each collector pass, a new read with a new `at` and mostly the same runs, and
 /// keyed on the read's identity the tab redrew on every `builds` event (agent-web P7d: 479 ms
 /// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`). Derived once per
-/// ledger read (`FROM`): `junit::pickable` walks the whole ledger.
+/// ledger read (`FROM`): `junit::pickable` walks the whole ledger. A run's `store` (a clone on disk)
+/// is read then too, so a clone made or removed shows on the next ledger read, not the next request.
 #[derive(PartialEq)]
 struct FromBuilds {
     runs: Vec<PickRun>,
@@ -1451,17 +1452,47 @@ mod tests {
 
     #[tokio::test]
     async fn a_ledger_read_is_walked_once_however_many_requests_read_it() {
+        const TESTS: &str = ".github/workflows/tests.yml";
+        let registry = Arc::new(
+            project_map::Registry::parse(
+                r#"{"trackers": {"app": {"github": "Org/app", "testWorkflows": [".github/workflows/tests.yml"]}}}"#,
+            )
+            .unwrap(),
+        );
+        let run = |id: u64| hub_core::builds::Run {
+            forge: "github".into(),
+            repo: "Org/app".into(),
+            id,
+            attempt: 1,
+            path: TESTS.into(),
+            state: "green".into(),
+            ..Default::default()
+        };
+        let read = |at: i64, ids: &[u64]| {
+            Arc::new(Builds {
+                at,
+                rows: ids.iter().map(|&id| run(id)).collect(),
+                ..Default::default()
+            })
+        };
         let cache: ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey> = ViewCache::new("test");
-        let b = Arc::new(pass(1));
-        let first = from_builds(&cache, &b, None).await.unwrap();
-        let again = from_builds(&cache, &b, None).await.unwrap();
+        let b = read(1, &[2, 1]);
+        let first = from_builds(&cache, &b, Some(registry.clone()))
+            .await
+            .unwrap();
+        let again = from_builds(&cache, &b, Some(registry.clone()))
+            .await
+            .unwrap();
         assert!(
             Arc::ptr_eq(&first, &again),
             "the same read answers the kept runs"
         );
-        // negative control: the collector's next pass is a new read, walked again, and the view
-        // key still finds it equal when nothing it reads changed
-        let next = from_builds(&cache, &Arc::new(pass(2)), None).await.unwrap();
+        assert_eq!(first.runs.len(), 2, "the fixture's runs are pickable");
+        // the collector's next pass is a new read, walked again, and the view key still finds it
+        // equal when nothing it reads changed
+        let next = from_builds(&cache, &read(2, &[2, 1]), Some(registry.clone()))
+            .await
+            .unwrap();
         assert!(
             !Arc::ptr_eq(&first, &next),
             "a new ledger read is walked again"
@@ -1470,6 +1501,11 @@ mod tests {
             first == next,
             "the same runs and quarantine are the same view key"
         );
+        // negative control: a run that finished since is a new view key
+        let landed = from_builds(&cache, &read(3, &[3, 2, 1]), Some(registry))
+            .await
+            .unwrap();
+        assert!(first != landed, "a new finished run is a new view key");
     }
 
     #[test]

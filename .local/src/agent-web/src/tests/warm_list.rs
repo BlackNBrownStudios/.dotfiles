@@ -119,7 +119,7 @@ const ON_OPEN: [(&str, &str); 27] = [
         ),
         (
             "tests-runs",
-            "Infra Tests' pickable runs, derived from the kept `builds` read once per read, by its identity",
+            "Infra Tests' pickable runs, derived once per `builds` read by its identity, by the tab or `keep_newest`; with the tab's first draw 0.6 to 1.2 s on razer",
         ),
 ];
 /// Like `machine-page`: a page per name.
