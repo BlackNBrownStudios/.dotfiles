@@ -395,6 +395,7 @@ fn router(state: Shared) -> Router {
         .route("/api/outcomes", get(outcomes::ranked))
         .route("/api/outcomes/card", get(outcomes::card))
         .route("/api/alerts", get(alerts_board))
+        .route("/api/alerts/row", get(alerts::row))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
         .merge(log_routes())
@@ -951,7 +952,7 @@ async fn home_board(
     let home = home_read(&s)
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(home_shown(home, &q)))
+    Ok(Json(home_shown((*home).clone(), &q)))
 }
 
 /// How many rows Needs you lists and where they are answered (`Home::waiting`): the one count the
@@ -1010,31 +1011,36 @@ async fn directory(
     }
 }
 
-/// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too.
-async fn home_read(s: &Shared) -> Result<Home, String> {
-    let (home, _, _) = home_inputs(s.clone()).await?;
-    Ok(home)
-}
-
-/// Home over the cached state, queue and infra reads, with the state and queue it was built from,
-/// for a reader that joins more onto them (the briefing), so none of them reads twice.
-async fn home_inputs(
-    s: Shared,
-) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
+/// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
+/// build is kept while each read under it is the same one (`cards::home`).
+async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
     let (infra, queue, parts, feed) = tokio::join!(
-        s.infra.infra(),
-        s.queue.queue(),
+        s.infra.answer(),
+        s.queue.reads(),
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let p = parts?;
-    let feed = feed?;
-    // The build walks every row of the state, board and queue: off the async workers.
-    cache::off(move || {
-        let home = cards::build_home(&p, &queue, &feed, &infra);
-        (home, p.state.clone(), queue)
-    })
-    .await
+    let reads = cards::HomeReads {
+        parts: parts?,
+        feed: feed?,
+        queue,
+        infra,
+    };
+    cards::home(reads).await
+}
+
+/// Home with the state and queue it was built from, for a reader that joins more onto them (the
+/// briefing), so none of them reads twice.
+async fn home_inputs(
+    s: Shared,
+) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
+    let (home, queue, parts) = tokio::join!(
+        home_read(&s),
+        s.queue.reads(),
+        s.home.get((), HomeParts::read)
+    );
+    let (home, parts) = (home?, parts?);
+    cache::off(move || ((*home).clone(), parts.state.clone(), queue.queue())).await
 }
 
 /// Home's reads that no other tab keeps: the fleet state with its live asks and the open

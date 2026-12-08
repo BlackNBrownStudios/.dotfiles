@@ -6,7 +6,7 @@
 // label counted by the reader (`strip`). Firing, Fixes, Watches, History and the spooled pages are
 // each the shared table (table.js), so the server filters, sorts and pages them; a firing row
 // opens what the watch checks, where, what to do and its last probe output, and a rule firing in
-// many places opens its alerts. A source that could not
+// many places opens its alerts, read for that row alone (`alertFull`). A source that could not
 // be read is an error line, never an empty section.
 // Sentinel's and the pager's controls are rows of hub_core::action_table, posted to /api/action:
 // Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
@@ -100,20 +100,35 @@ function alertRow(a) {
 
 // An Alertmanager rule beside its name: its one alert's summary, or how many alerts it has.
 function alertCount(a) {
-  const pages = a.pages || [];
-  if (pages.length > 1) return ` <span class="muted">(${pages.length} alerts)</span>`;
-  const one = pages.length ? shownFull(pages[0].what) : "";
+  if (a.alerts > 1) return ` <span class="muted">(${a.alerts} alerts)</span>`;
+  const one = shownFull(a.page);
   return one && one !== shownFull(a.what) ? ` <span class="muted">${esc(one)}</span>` : "";
 }
 
+// An opened row's words and a rule's alerts are their own read, /api/alerts/row (the list sends
+// what the tables draw), made once per row and list read: { row } once it lands (row null when it
+// stopped firing), { err } when it failed, else null while it reads.
+function alertFull(a) {
+  const path = `/api/alerts/row?key=${encodeURIComponent(alertKey(a))}`, ask = `${path}@${alst.data?.at}`;
+  if (alst.asked !== ask) {
+    alst.asked = ask;
+    query(path, { stale: 0 }).then(() => alst.render(), () => alst.render());
+  }
+  const got = queryPeek(path);
+  if (got?.err && got.errPath === path && !got.fetching) return { err: got.err };
+  return got?.data && got.path === path && !got.fetching ? { row: got.data.row } : null;
+}
+
 function alertDetail(a) {
-  if ((a.pages || []).length) return alertPages(a);
+  const got = alertFull(a), full = got?.row;
+  const said = !got ? `<div class="muted">Reading...</div>` : got.err ? errPanel(got.err) : full ? "" : `<div class="muted">No longer firing.</div>`;
+  if (a.alerts) return alertPages(full || a, said);
   const pr = a.pr_url ? `<div class="cline"><a href="${esc(a.pr_url)}" target="_blank" rel="noopener">Open the fix PR</a></div>` : "";
   const acts = a.source === "sentinel" ? alWatchActs(shownFull(a.what), prRef(a.pr_url)) : "";
-  const ev = a.evidence ? `<pre class="joblog">${esc(a.evidence)}</pre>` : "";
-  const none = a.about || a.place || a.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("Where", esc(a.place)) +
-    kvLine("What to do", esc(a.action)) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
+  const f = full || {}, ev = f.evidence ? `<pre class="joblog">${esc(f.evidence)}</pre>` : "";
+  const none = !full || f.about || f.place || f.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(f.about)) + kvLine("Where", esc(a.place)) +
+    kvLine("What to do", esc(f.action)) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
 }
 
 // A standing hold's one control (hub_core::action_table `hold-release`): its row's text names it.
@@ -153,13 +168,14 @@ function alertsBody(d) {
 }
 
 // An opened rule: what its alerts all say (hub_core::alerts::am_rows), then each place it fires,
-// worst first, with the description and what to do that are that alert's own.
-function alertPages(a) {
+// worst first, with the description and what to do that are that alert's own. `said` is the
+// row read's state while its alerts are not in yet.
+function alertPages(a, said) {
   const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
-  const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
+  const rows = (a.pages || []).map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
-    tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) + `</div></td></tr>`;
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
+    (rows ? tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) : "") + `</div></td></tr>`;
 }
 
 // Fixes: each red the triage queued as a fix in the window, open worst first; the table opens on
