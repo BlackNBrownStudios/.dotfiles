@@ -175,6 +175,21 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   export BUNDLE HEAD_OID
 }
 
+@test "archive keeps a tree whose bundle is over the archive's size cap" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive" WT_ARCHIVE_MAX_BYTES=10
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b big origin/main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  run cmd_archive "$wt"
+  assert_failure 1
+  assert_output --partial "over the archive's"
+  [ -d "$wt" ]
+  [ -z "$(ls "$SANDBOX"/archive/repo/ 2>/dev/null)" ]
+}
+
 @test "gc ends an orphan daemon and reaps the tree it pinned" {
   orphan_tree
   run cmd_gc
