@@ -115,6 +115,71 @@ STUB
   assert_output "$(printf 'host\tmac-studio\tleft the inventory')"
 }
 
+# gate_queue: an agent-queue whose board's intake gate refuses a runner's row that carries no admitting --why (QUEUE.md "Admission"),
+# and sends one that carries it to the outbox; ADD_ARGS records the add's arguments.
+gate_queue() {
+  cat > "$BIN/agent-queue" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = add ] || { echo "{}"; exit 0; }
+printf '%s\n' "$*" >> "$ADD_ARGS"
+case " $* " in
+  *" --why sot "*) echo "inboxed docs-cleanup-pass-knowledge -> inbox"; exit 5 ;;
+esac
+echo "agent-queue: dotfiles takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask" >&2
+exit 6
+STUB
+  chmod +x "$BIN/agent-queue"
+  export ADD_ARGS="$BATS_TEST_TMPDIR/add.args"
+}
+
+@test "a knowledge pass carries #why/sot, so the intake gate files it instead of keeping it as an improvement (ar-7919)" {
+  gate_queue
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'inboxed docs-cleanup-pass-knowledge -> inbox'
+  refute_output --partial 'refused by the board'
+  run cat "$ADD_ARGS"
+  assert_output --partial '--slug docs-cleanup-pass-knowledge --repeat --priority high --tags cleanup --why sot '
+}
+
+@test "negative control: an area with no reason still meets the gate and says so" {
+  gate_queue
+  skill_stub='#!/usr/bin/env bash
+case "$1" in --json) echo "{\"findings\":[{\"type\":\"DEADPATH\"}]}" ;; --docs) echo "{\"drift\":0}" ;; --dups) echo "{\"pairs\":0,\"max\":0,\"over\":0}" ;; esac'
+  printf '%s\n' "$skill_stub" > "$BIN/skill-drift"
+  run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial 'docs-cleanup-pass-skills refused by the board'"'"'s intake gate, not filed'
+  run cat "$ADD_ARGS"
+  refute_output --partial '--why'
+}
+
+@test "each night's counts are published to the bench store, and --history reads the last nights of every host" {
+  gate_queue
+  KNOWLEDGE_JSON='{"total":5}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  run jq -r '[.night, .host, .knowledge] | @tsv' "$HOME/.agent/bench/docs-cleanup.jsonl"
+  assert_output "$(date +%F)	$(uname -n)	5"
+  printf '%s\n' '{"night":"2026-12-05","host":"razer-laptop","knowledge":7,"summary":"s5"}' \
+    '{"night":"2026-12-06","host":"razer-laptop","knowledge":9,"summary":"old"}' \
+    '{"night":"2026-12-06","host":"razer-laptop","knowledge":8,"summary":"s6"}' >> "$HOME/.agent/bench/docs-cleanup.jsonl"
+  run "$BIN/agentctl-docs-cleanup" --history 2
+  assert_success
+  assert_line --index 0 --partial '2026-12-06'
+  assert_line --index 0 --partial 'knowledge 8'
+  refute_output --partial 'knowledge 9'
+  refute_output --partial '2026-12-05'
+}
+
+@test "a dry run publishes no count, and --history says so when none exist" {
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  [ ! -e "$HOME/.agent/bench/docs-cleanup.jsonl" ]
+  run "$BIN/agentctl-docs-cleanup" --history
+  assert_failure 1
+  assert_output --partial 'no nightly counts'
+}
+
 @test "negative control: zero knowledge drift is no drift" {
   DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
