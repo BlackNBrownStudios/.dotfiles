@@ -68,6 +68,14 @@ artifacts() {
   assert_output $'P.B.One\nP.B.Two\nP.F.One'
 }
 
+@test "cases: a class run alone stops at batch:, so neither the marker nor its batch-only cases are read" {
+  mkdir -p "$SANDBOX/a/playmode-shard-1"
+  printf 'FAIL  BPlayTests  ==> 1/3 passed\tcases:\tP.B.One\tbatch:\tP.B.Two\tP.B.Three\n' > "$SANDBOX/a/playmode-shard-1/summary.txt"
+  run "$SUBJECT" cases "$SANDBOX/a"
+  assert_success
+  assert_output 'P.B.One'
+}
+
 @test "sync: each red run's failed cases land once, keyed by branch and its worktree here" {
   local now t1 t2
   now="$(date +%s)" t1=$((now - 1200)) t2=$((now - 600))
