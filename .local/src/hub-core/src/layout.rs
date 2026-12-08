@@ -81,7 +81,7 @@ pub const TABS: [Tab; 17] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
     // heading that opens its site's root. Then the Directory, every system the site list names
-    // by its section (`sites::List::directory`).
+    // in one table, its section a facet (`sites::List::directory`).
     Tab {
         id: "kblab",
         site: "kblab",
