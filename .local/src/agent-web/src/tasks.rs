@@ -659,6 +659,7 @@ mod tests {
             Row {
                 stage: "backlog".into(),
                 lane: "agent".into(),
+                state: "open".into(),
                 ..Row::default()
             },
         ];
