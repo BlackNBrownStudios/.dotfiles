@@ -72,7 +72,10 @@ impl Table {
                 .map(|r| Row {
                     id: field(r, "id"),
                     active: r.get("active") == Some(&Value::Bool(true)),
-                    shown_on: !matches!(r.get("active"), None | Some(Value::Null) | Some(Value::Bool(false))),
+                    shown_on: !matches!(
+                        r.get("active"),
+                        None | Some(Value::Null) | Some(Value::Bool(false))
+                    ),
                     fields: ["layer", "skips", "who", "trigger"].map(|k| field(r, k)),
                 })
                 .collect(),
@@ -143,7 +146,10 @@ mod tests {
         assert!(t.exempt(PULL_RUNNING));
         assert!(!t.exempt(PULL_PLAN), "an inactive row");
         assert!(!t.exempt(PULL_LAND), "an unlisted row");
-        assert!(!t.exempt("notes-cap-urgent"), "active is the boolean true, not a truthy word");
+        assert!(
+            !t.exempt("notes-cap-urgent"),
+            "active is the boolean true, not a truthy word"
+        );
     }
 
     #[test]
@@ -152,9 +158,17 @@ mod tests {
         assert_eq!(t.pull_ok(&["running"]), Some(true));
         assert_eq!(t.pull_ok(&["plan", "human"]), Some(true));
         assert_eq!(t.pull_ok(&["plan"]), Some(false), "its row is off");
-        assert_eq!(t.pull_ok(&["dispatch", "land", "land-step"]), Some(false), "no such rows");
+        assert_eq!(
+            t.pull_ok(&["dispatch", "land", "land-step"]),
+            Some(false),
+            "no such rows"
+        );
         assert_eq!(t.pull_ok(&[]), Some(false), "no signal is no pull");
-        assert_eq!(t.pull_ok(&["running", "root"]), None, "a word that is no signal");
+        assert_eq!(
+            t.pull_ok(&["running", "root"]),
+            None,
+            "a word that is no signal"
+        );
     }
 
     #[test]
@@ -162,7 +176,12 @@ mod tests {
         for text in ["", "not json", "{}", r#"{"exemptions":{"a":1}}"#, "[]"] {
             assert!(Table::parse(text).is_none(), "{text:?}");
         }
-        assert!(Table::parse(r#"{"exemptions":[]}"#).unwrap().pull_ok(&["running"]) == Some(false));
+        assert!(
+            Table::parse(r#"{"exemptions":[]}"#)
+                .unwrap()
+                .pull_ok(&["running"])
+                == Some(false)
+        );
     }
 
     #[test]

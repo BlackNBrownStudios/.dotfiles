@@ -9,7 +9,9 @@ pub fn matches(pat: &str, text: &str) -> bool {
             None => t.is_empty(),
             Some('*') => (0..=t.len()).any(|i| go(&p[1..], &t[i..])),
             Some('?') => !t.is_empty() && go(&p[1..], &t[1..]),
-            Some('[') if p.len() >= 5 && p[1] == '0' && p[2] == '-' && p[3] == '9' && p[4] == ']' => {
+            Some('[')
+                if p.len() >= 5 && p[1] == '0' && p[2] == '-' && p[3] == '9' && p[4] == ']' =>
+            {
                 t.first().is_some_and(char::is_ascii_digit) && go(&p[5..], &t[1..])
             }
             Some(c) => t.first() == Some(c) && go(&p[1..], &t[1..]),

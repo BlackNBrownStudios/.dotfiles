@@ -44,7 +44,11 @@ fn line_after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
 /// ask has no such line or no file.
 pub fn options(text: &str) -> Vec<String> {
     match line_after(text, "options:") {
-        Some(v) => v.trim_start_matches(' ').split('|').map(String::from).collect(),
+        Some(v) => v
+            .trim_start_matches(' ')
+            .split('|')
+            .map(String::from)
+            .collect(),
         None => Vec::new(),
     }
 }
@@ -67,21 +71,25 @@ pub fn read(root: &Path, id: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&fs::read(p).ok()?).into_owned())
 }
 
+/// agent-ask's answer-names could not be read.
+#[derive(Debug)]
+pub struct Unreadable;
+
 /// What `agent-ask answer-names <id>` says (its stdout, trailing newlines gone); `Err` when it
 /// cannot be read, so a failed read is no answer naming another option.
-pub type Names<'a> = &'a dyn Fn(&str) -> Result<String, ()>;
+pub type Names<'a> = &'a dyn Fn(&str) -> Result<String, Unreadable>;
 
 /// Run `<ask_bin> answer-names <id>` with the asks root in `AGENT_ASK_ROOT`.
-pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, ()> {
+pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unreadable> {
     let out = Command::new(ask_bin)
         .args(["answer-names", id])
         .env("AGENT_ASK_ROOT", root)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|_| ())?;
+        .map_err(|_| Unreadable)?;
     if !out.status.success() {
-        return Err(());
+        return Err(Unreadable);
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
@@ -114,12 +122,19 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
     if want.is_empty() {
         return String::new();
     }
-    let ans = line_after(&text, "answer: ").unwrap_or("");
+    named_want(&text, id, want, names)
+}
+
+/// Why an answered ask still holds an item that waits on option(s) `want`: empty when the answer
+/// picks one of them, by its first word, by the option agent-ask says it names, or as free text
+/// for a want the ask offers.
+fn named_want(text: &str, id: &str, want: &str, names: Names) -> String {
+    let ans = line_after(text, "answer: ").unwrap_or("");
     let ans = bare(ans.split(' ').next().unwrap_or("")).to_string();
     let said = || if ans.is_empty() { "nothing" } else { &ans };
     let want_l = want.to_lowercase();
     let wrapped = format!("+{want_l}+");
-    let opts = options(&text);
+    let opts = options(text);
     // A decision sheet's line or project gate is no option, so no answer picks it: answered, it
     // reads dead and fleet-dispatch settles it. Only on an ask whose options leave the word out.
     if want_l == "line" || want_l == "project" {
@@ -186,7 +201,7 @@ mod tests {
         s
     }
 
-    fn no_names(_: &str) -> Result<String, ()> {
+    fn no_names(_: &str) -> Result<String, Unreadable> {
         Ok(String::new())
     }
 
@@ -212,13 +227,19 @@ mod tests {
 
     #[test]
     fn any_answer_releases_an_ask_that_names_no_option() {
-        let s = root_with("ask-any", &ask("answered", Some("stop it"), Some("go|stop")));
+        let s = root_with(
+            "ask-any",
+            &ask("answered", Some("stop it"), Some("go|stop")),
+        );
         assert_eq!(why(&s, "X1"), "");
     }
 
     #[test]
     fn a_named_option_releases_only_on_its_answer() {
-        let s = root_with("ask-opt", &ask("answered", Some("go. later"), Some("go|stop")));
+        let s = root_with(
+            "ask-opt",
+            &ask("answered", Some("go. later"), Some("go|stop")),
+        );
         assert_eq!(why(&s, "X1=go"), "");
         assert_eq!(why(&s, "X1=GO+stop"), "");
         // agent-ask names the option an answer picks: "go", so "stop" is not it.
@@ -236,7 +257,10 @@ mod tests {
 
     #[test]
     fn free_text_releases_a_want_the_ask_offers_through_its_option_words() {
-        let s = root_with("ask-free", &ask("answered", Some("hmm"), Some("go now|stop")));
+        let s = root_with(
+            "ask-free",
+            &ask("answered", Some("hmm"), Some("go now|stop")),
+        );
         assert_eq!(why(&s, "X1=go"), "");
         assert_eq!(why(&s, "X1=wait"), "answered hmm, not wait");
     }
@@ -247,8 +271,11 @@ mod tests {
         let one = |_: &str| Ok("stop".to_string());
         assert_eq!(pending(Some(&s.0), "X1=stop", &one), "");
         let many = |_: &str| Ok("go\nstop".to_string());
-        assert_eq!(pending(Some(&s.0), "X1=stop", &many), "answered sure, not stop");
-        let fail = |_: &str| Err(());
+        assert_eq!(
+            pending(Some(&s.0), "X1=stop", &many),
+            "answered sure, not stop"
+        );
+        let fail = |_: &str| Err(Unreadable);
         assert_eq!(
             pending(Some(&s.0), "X1=stop", &fail),
             "answered sure, its option unreadable"

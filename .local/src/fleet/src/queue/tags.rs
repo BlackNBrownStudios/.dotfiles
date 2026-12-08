@@ -29,7 +29,10 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
     if glob("at/[0-9][0-9][0-9][0-9]", t) {
         return Some(format!("at:{}:{}", &t[3..5], &t[5..7]));
     }
-    if glob("at/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]", t) {
+    if glob(
+        "at/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]",
+        t,
+    ) {
         return Some(format!("at:{}T{}:{}", &t[3..13], &t[14..16], &t[16..18]));
     }
     if glob("rbw/?*/?*", t) || glob("rbw//?*", t) {
@@ -76,7 +79,10 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
 pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
     let gb = if glob("at:[0-9][0-9]:[0-9][0-9]", t) {
         format!("at/{}{}", &t[3..5], &t[6..8])
-    } else if glob("at:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]", t) {
+    } else if glob(
+        "at:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]",
+        t,
+    ) {
         format!("at/{}/{}{}", &t[3..13], &t[14..16], &t[17..19])
     } else if glob("rbw:?*", t) {
         format!("rbw/{}", after(t, "rbw:"))
@@ -121,7 +127,9 @@ fn digits(b: &[u8]) -> bool {
 }
 
 fn num_in(b: &[u8], lo: u32, hi: u32) -> bool {
-    b.len() == 2 && digits(b) && (lo..=hi).contains(&std::str::from_utf8(b).unwrap().parse().unwrap())
+    b.len() == 2
+        && digits(b)
+        && (lo..=hi).contains(&std::str::from_utf8(b).unwrap().parse().unwrap())
 }
 
 /// `HH:MM`, 00:00 to 23:59.
@@ -196,74 +204,90 @@ fn join_lines(opts: &[String]) -> String {
 /// The refusal of the first tag of `tags` the queue could not read, as the message `agent-queue`
 /// dies with; Ok when every tag is readable or no hold tag.
 pub fn check(tags: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
-    for tag in tags.split_whitespace() {
-        if tag.starts_with("at:") {
-            if !time_tag(tag) {
-                return Err(format!(
-                    "a time tag is at:HH:MM or at:YYYY-MM-DDTHH:MM, not {tag}"
-                ));
-            }
-        } else if tag.starts_with("pr:") {
-            if !pr_tag(tag) {
-                return Err(format!("a PR tag is pr:<owner>/<repo>#<N>, not {tag}"));
-            }
-            let pr = after(tag, "pr:").to_lowercase();
-            if let Some(slug) = &ctx.slug {
-                if ctx.own_prs.iter().any(|r| r.to_lowercase() == pr) {
-                    return Err(format!(
-                        "{tag} is the PR {slug} opened itself: a gate on it waits for the item's own merge and never releases; set tags= without it"
-                    ));
-                }
-            }
-        } else if tag.starts_with("nightly:") {
-            if !name(after(tag, "nightly:"), b"_.-") {
-                return Err(format!(
-                    "a nightly tag is nightly:<repo>, the repo's name, not {tag}"
-                ));
-            }
-        } else if tag.starts_with("ask:") {
-            check_ask(tag, ctx, asks)?;
-        } else if tag.starts_with("hold:") {
-            if !resource(after(tag, "hold:")) {
-                return Err(format!(
-                    "a hold tag is hold:<resource>, an agent-hold name (letters, digits, . _ -), not {tag}"
-                ));
-            }
-        } else if tag.starts_with("desk:") {
-            let class = after(tag, "desk:");
-            if !ctx.desk_classes.iter().any(|c| c == class) {
-                return Err(format!(
-                    "a desk tag is desk:<class>, one of: {}, not {tag}",
-                    ctx.desk_classes.join(" ")
-                ));
-            }
-        } else if tag.starts_with("needs:") {
-            if tag != "needs:cluster" {
-                return Err(format!(
-                    "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not {tag}"
-                ));
-            }
-        } else if tag.starts_with("rbw:") {
-            if !rbw_tag(tag) {
-                return Err(format!(
-                    "an rbw tag is rbw:<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw:/<name>), then the entry name after the first /, no spaces in either, not {tag}"
-                ));
-            }
-        } else if ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"]
-            .iter()
-            .any(|p| tag.starts_with(p))
-        {
-            // The board form of a gate is the row's, and nothing reads it on an item.
-            return Err(match queue_tag(tag, asks.options) {
-                Some(q) => format!(
-                    "{tag} is a board row's gate, and an item's hold is read in the queue form: use {}",
-                    q.replace(' ', ",")
-                ),
-                None => format!("{tag} is a board row's gate form, which an item does not read"),
-            });
+    tags.split_whitespace()
+        .try_for_each(|t| check_one(t, ctx, asks))
+}
+
+/// One tag's refusal, if the queue could not read it.
+fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
+    let refuse = |ok: bool, msg: &str| {
+        if ok {
+            Ok(())
+        } else {
+            Err(msg.replace("{tag}", tag))
         }
+    };
+    if tag.starts_with("at:") {
+        refuse(
+            time_tag(tag),
+            "a time tag is at:HH:MM or at:YYYY-MM-DDTHH:MM, not {tag}",
+        )
+    } else if tag.starts_with("pr:") {
+        check_pr(tag, ctx)
+    } else if tag.starts_with("nightly:") {
+        refuse(
+            name(after(tag, "nightly:"), b"_.-"),
+            "a nightly tag is nightly:<repo>, the repo's name, not {tag}",
+        )
+    } else if tag.starts_with("ask:") {
+        check_ask(tag, ctx, asks)
+    } else if tag.starts_with("hold:") {
+        refuse(
+            resource(after(tag, "hold:")),
+            "a hold tag is hold:<resource>, an agent-hold name (letters, digits, . _ -), not {tag}",
+        )
+    } else if tag.starts_with("desk:") {
+        check_desk(tag, ctx)
+    } else if tag.starts_with("needs:") {
+        refuse(
+            tag == "needs:cluster",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not {tag}",
+        )
+    } else if tag.starts_with("rbw:") {
+        refuse(
+            rbw_tag(tag),
+            "an rbw tag is rbw:<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw:/<name>), then the entry name after the first /, no spaces in either, not {tag}",
+        )
+    } else if BOARD_FORMS.iter().any(|p| tag.starts_with(p)) {
+        // The board form of a gate is the row's, and nothing reads it on an item.
+        Err(match queue_tag(tag, asks.options) {
+            Some(q) => format!(
+                "{tag} is a board row's gate, and an item's hold is read in the queue form: use {}",
+                q.replace(' ', ",")
+            ),
+            None => format!("{tag} is a board row's gate form, which an item does not read"),
+        })
+    } else {
+        Ok(())
     }
-    Ok(())
+}
+
+/// The prefixes of a board row's gate tags, which an item's tags never carry.
+const BOARD_FORMS: [&str; 7] = ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"];
+
+/// A pr: tag's shape, and that it is not the item's own PR (a gate on it never releases).
+fn check_pr(tag: &str, ctx: &Ctx) -> Result<(), String> {
+    if !pr_tag(tag) {
+        return Err(format!("a PR tag is pr:<owner>/<repo>#<N>, not {tag}"));
+    }
+    let pr = after(tag, "pr:").to_lowercase();
+    match &ctx.slug {
+        Some(slug) if ctx.own_prs.iter().any(|r| r.to_lowercase() == pr) => Err(format!(
+            "{tag} is the PR {slug} opened itself: a gate on it waits for the item's own merge and never releases; set tags= without it"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A desk: tag names one of the agent-hold classes.
+fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
+    if ctx.desk_classes.iter().any(|c| c == after(tag, "desk:")) {
+        return Ok(());
+    }
+    Err(format!(
+        "a desk tag is desk:<class>, one of: {}, not {tag}",
+        ctx.desk_classes.join(" ")
+    ))
 }
 
 /// The ask tag's own checks, apart so `check` reads as one arm a tag.
@@ -278,7 +302,11 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     let why = (asks.pending)(spec);
     match why.as_str() {
         "" | "pending" => {}
-        "no such ask" => return Err(format!("{tag}: no agent-ask has that id; post the ask first")),
+        "no such ask" => {
+            return Err(format!(
+                "{tag}: no agent-ask has that id; post the ask first"
+            ))
+        }
         w if w == "asks unreadable" || w.ends_with("option unreadable") => {
             return Err(format!(
                 "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
@@ -398,14 +426,30 @@ mod tests {
             board_tag("nightly:ci", Some("2026-12-05")).as_deref(),
             Some("nightly/ci/2026-12-05")
         );
-        for t in ["rbw:dev/key name", "hold:a/", "hold:a.", "hold:a-", "after:x", "at:9:00", "desk:auth"] {
+        for t in [
+            "rbw:dev/key name",
+            "hold:a/",
+            "hold:a.",
+            "hold:a-",
+            "after:x",
+            "at:9:00",
+            "desk:auth",
+        ] {
             assert_eq!(board_tag(t, None), None, "{t}");
         }
     }
 
     #[test]
     fn a_gate_that_has_a_queue_form_round_trips_to_itself() {
-        for board in ["at/0900", "at/2026-12-05/0930", "rbw/dev/key", "pr/o/r/12", "hold/mac", "ask/Zz", "ask/A1/go/stop"] {
+        for board in [
+            "at/0900",
+            "at/2026-12-05/0930",
+            "rbw/dev/key",
+            "pr/o/r/12",
+            "hold/mac",
+            "ask/Zz",
+            "ask/A1/go/stop",
+        ] {
             let queue = q(board).unwrap();
             assert_eq!(board_tag(&queue, None).as_deref(), Some(board), "{board}");
         }
@@ -426,7 +470,14 @@ mod tests {
 
     fn check_with(tags: &str, ctx: &Ctx) -> Result<(), String> {
         let (p, o) = ask_world();
-        check(tags, ctx, &Asks { pending: &p, options: &o })
+        check(
+            tags,
+            ctx,
+            &Asks {
+                pending: &p,
+                options: &o,
+            },
+        )
     }
 
     fn refuse(tags: &str) -> String {
@@ -490,7 +541,10 @@ mod tests {
             ..Ctx::default()
         };
         let e = check_with("pr:o/r#5", &ctx).unwrap_err();
-        assert!(e.starts_with("pr:o/r#5 is the PR it-1 opened itself"), "{e}");
+        assert!(
+            e.starts_with("pr:o/r#5 is the PR it-1 opened itself"),
+            "{e}"
+        );
         check_with("pr:o/r#6", &ctx).unwrap();
         // no slug, no own PR to compare with: the add's tags
         check_with("pr:o/r#5", &Ctx::default()).unwrap();
@@ -513,7 +567,10 @@ mod tests {
     fn an_ask_tag_refuses_an_ask_that_can_never_release_it() {
         assert!(refuse("ask:a!b").starts_with("an ask tag is ask:<id>"));
         assert!(refuse("ask:Zz=").starts_with("an ask tag is ask:<id>"));
-        assert_eq!(refuse("ask:Gone"), "ask:Gone: no agent-ask has that id; post the ask first");
+        assert_eq!(
+            refuse("ask:Gone"),
+            "ask:Gone: no agent-ask has that id; post the ask first"
+        );
         assert_eq!(
             refuse("ask:Off"),
             "ask:Off: its ask could not be read here (asks unreadable); try again once the asks are readable"
@@ -557,7 +614,10 @@ mod tests {
     #[test]
     fn a_board_form_tag_on_an_item_names_the_queue_form_to_use() {
         let (p, _) = ask_world();
-        let a = Asks { pending: &p, options: &none };
+        let a = Asks {
+            pending: &p,
+            options: &none,
+        };
         let ctx = Ctx::default();
         assert_eq!(
             check("at/0900", &ctx, &a).unwrap_err(),
