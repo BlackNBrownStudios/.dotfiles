@@ -465,11 +465,12 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
             }
         }
         Value::String(s) => {
-            if let Some(role) = role.filter(|_| !s.trim().is_empty() && !is_heading(s)) {
+            let words = heading_words(s).unwrap_or(s);
+            if let Some(role) = role.filter(|_| !words.trim().is_empty()) {
                 out.push(Text {
                     path: path.to_string(),
                     role,
-                    text: s.clone(),
+                    text: words.to_string(),
                 });
             }
         }
@@ -477,11 +478,10 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
     }
 }
 
-/// A markdown heading line (`### Infra`) that a briefing's details lay their groups out with:
-/// the words under it are the texts, so the heading alone is no text a person reads.
-fn is_heading(s: &str) -> bool {
-    let t = s.trim_start_matches('#');
-    t.len() < s.len() && s.len() - t.len() <= 6 && t.starts_with(' ')
+/// The words of a `### Infra` heading line, the layout a briefing's details group by: the marker
+/// is no text a person reads, the words after it are, so they are graded without it.
+fn heading_words(s: &str) -> Option<&str> {
+    s.trim_start().strip_prefix("### ").map(str::trim)
 }
 
 /// The records `hub ui-text --json` prints, one JSON object per text, stamped `ts` for
@@ -694,14 +694,22 @@ mod tests {
     }
 
     #[test]
-    fn walk_skips_a_heading_line_and_keeps_the_words_under_it() {
-        let page =
-            json!({"details": ["### Infra", "", "- chain-lag tripped at 14:01", "#1 is a tag"]});
+    fn walk_reads_a_heading_without_its_marker() {
+        let page = json!({"details": ["### Infra", "", "  ### Also", "###", "- chain-lag tripped at 14:01", "#1 is a tag"]});
         let got: Vec<String> = walk("briefing", &page)
             .into_iter()
             .map(|t| t.text)
             .collect();
-        assert_eq!(got, ["- chain-lag tripped at 14:01", "#1 is a tag"]);
+        assert_eq!(
+            got,
+            [
+                "Infra",
+                "Also",
+                "###",
+                "- chain-lag tripped at 14:01",
+                "#1 is a tag"
+            ]
+        );
     }
 
     /// Fakes of the pages agent-web and the TUI draw, built the way the builders build them.

@@ -1077,7 +1077,7 @@ fn the_summary_line_is_cut_at_the_sub_cap() {
         version: Some("v0.0.1".into()),
         last_window: Some(LastWindow {
             version: "v0.0.0".into(),
-            line: "delivered 3 of 4 rows and the rest moved to the next window by hand".into(),
+            line: "delivered 3 of 4 rows and the rest moved to the next window by hand after the review of the cut".into(),
         }),
         progress: prog(276, 314, 239),
         ..Card::default()
@@ -1085,7 +1085,12 @@ fn the_summary_line_is_cut_at_the_sub_cap() {
     let cap = crate::display::Role::Sub.caps().chars;
     let s = summary(&c);
     assert!(s.chars().count() <= cap, "{} chars: {s}", s.chars().count());
-    assert!(s.ends_with("..."), "{s}");
+    assert!(s.contains("(last v0.0.0: delivered 3 of 4 rows"), "{s}");
+    assert!(s.contains("..."), "{s}");
+    assert!(
+        s.ends_with("; no target"),
+        "the verdict survives the cut: {s}"
+    );
     assert_eq!(
         to_json(&Projects {
             cards: vec![c],
