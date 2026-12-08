@@ -629,8 +629,8 @@ reconcile_plans() {
   used=$(plans_filed_today "$day")
   [ "$left" -eq 0 ] && return 0
   [ "$used" -ne "$start" ] || [ "$(cat "$PLANS_LEFT_SAID" 2>/dev/null)" != "$day" ] || return 0
-  mkdir -p "${PLANS_LEFT_SAID%/*}" && echo "$day" > "$PLANS_LEFT_SAID"
   logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
+  [ "${DRY:-0}" = 1 ] || { mkdir -p "${PLANS_LEFT_SAID%/*}" && echo "$day" > "$PLANS_LEFT_SAID"; }   # mechanism: DRY is a dry run's own mark
 }
 
 # plan_held_write [<lines>] -- PLANS_HELD rewritten to the plans this pass left (none when it left none, or filed nothing
