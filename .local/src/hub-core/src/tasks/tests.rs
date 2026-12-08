@@ -714,10 +714,10 @@ fn an_epic_counts_closed_rows_from_closed_of_not_the_done_window() {
     );
 }
 
-#[test]
-fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
-    use crate::table::{Row as _, View};
-    let fake = Fake {
+/// A board with an epic, its sub-epic, open and closed children, and a namesake in another
+/// project.
+fn epic_board() -> Fake {
+    Fake {
         out: Ok(r#"{"today":"2026-11-12","rows":[
                 {"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode","priority":"high"},
                 {"project":"ucp","lane":"human","id":"ucp-5","type":"epic","section":"epics","text":"epic(ui): empty one"},
@@ -729,7 +729,13 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
                 "done":[
                 {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1","tags":["of/ucp-1"]}]}"#),
         calls: RefCell::default(),
-    };
+    }
+}
+
+#[test]
+fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
+    use crate::table::{Row as _, View};
+    let fake = epic_board();
     let f = feed(&fake).unwrap();
     let kids = |i: usize| f.rows[i].children;
     assert_eq!(
@@ -805,7 +811,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
-        (chips[0].name, chips[0].n),
+        (&*chips[0].name, chips[0].n),
         ("mine", 1),
         "the default chip counts what it lists"
     );
@@ -827,6 +833,14 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
         found("id:=ucp-2", "epics").is_empty(),
         "a chip past the first still lists only its own rows"
     );
+}
+
+/// agent-web keeps the feed across a restart: titles, children and tree places read back.
+#[test]
+fn the_board_feed_reads_back_with_its_tree() {
+    let f = feed(&epic_board()).unwrap();
+    assert!(f.rows.iter().any(|r| r.depth > 0 && !r.tree.is_empty()));
+    crate::assert_reads_back(&f);
 }
 
 fn add(text: &str, priority: &str, to: Option<&str>) -> Verb {

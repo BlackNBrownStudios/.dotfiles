@@ -114,7 +114,7 @@ pub struct Conf {
 }
 
 /// The inputs, read once with the rest of the tab.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Read {
     pub snapshot: Option<Snapshot>,
     pub confs: Vec<Conf>,
@@ -920,6 +920,7 @@ mod tests {
             confs: vec![ke],
             errors: vec![],
         };
+        crate::assert_reads_back(&r);
         let c = build(&r, &Burn::default(), NOW, Keys::default());
         assert_eq!(
             row(&c, "comms-triage").status,

@@ -122,11 +122,15 @@ fn project(
         profile: "personal".into(),
         name: name.into(),
         stage: "beta".into(),
-        intake,
-        inbox,
-        dispatch,
+        intake: intake.into(),
+        inbox: inbox.into(),
+        dispatch: dispatch.into(),
         share,
-        prio: if name == "game" { "focus" } else { "normal" },
+        prio: if name == "game" {
+            "focus".into()
+        } else {
+            "normal".into()
+        },
         ..ProjectRow::default()
     }
 }

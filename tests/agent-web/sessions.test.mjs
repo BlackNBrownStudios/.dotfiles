@@ -69,7 +69,7 @@ const ROWS_ACT = [
 function setup() {
   mq.matches = false;
   run("QUERY.clear()"); // each test reads afresh, as on a new page
-  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {};
+  run(`st.tab = "sessions"; st.sel = null; st.view = "page"; st.views = {}; st.arg = ""; api = __api; AB.rows = __d.act; AB.armed = {}; AB.msg = {}; AB.vals = {};
     st.agents = __d.agents; wst.data = __d.watch; shst.data = __d.shep; sst.data = __d.table; sst.cap = __d.cap; sst.snap = null; sst.snapErr = null;`, {
     act: ROWS_ACT,
     table: { rows: ROWS, errors: [], table: TABLE },
@@ -99,7 +99,7 @@ test("the header is hub-core's parts: a stopped timer is amber with a Reload, an
     run(`abPress("cap:2", { abn: "runners-reload" })`);
     run("sst.render()");
     html = boxes["ov-sessions"].innerHTML;
-    assert.match(html, /Reload the runners\? <button class="btn sm" data-abgo >Yes, reload<\/button>/, "the part's own confirm words");
+    assert.match(html, /Reload the runners\? <button class="btn sm" data-abgo data-pending="ab:[^"]*">Yes, reload<\/button>/, "the part's own confirm words");
     assert.doesNotMatch(html, /data-abn=/);
     assert.deepEqual(sent.filter(([p]) => p.startsWith("/api/action")), [], "arming runs nothing");
     await run(`abPress("cap:2", { abgo: "" })`);
