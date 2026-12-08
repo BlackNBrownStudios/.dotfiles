@@ -241,6 +241,39 @@ fn land(
 }
 
 /// Sort one list body into buckets. Shared by both layouts.
+/// The bucket an open task lands in and the row as it lands. A parked Focus task sits in Parked
+/// whatever its priority, which it keeps; a tagged one goes to its tag's lane (the tag is the
+/// source of truth). An untagged one inherits `lane`, the one it was dropped under or the
+/// default, and leaves TAGGED in Focus (`### Parked` gives `#parked`): an open task with no
+/// stated priority used to sort above `### Urgent`. A sheet row with no lane over it
+/// (`under_lane` false) stays untagged: it is untriaged, and a default `#high` would hide that
+/// (human, 2026-11-09: every row gets a real priority from triage). An epic is never tagged: it
+/// ranks as its most urgent open row.
+fn task_lane(
+    l: &str,
+    layout: Layout,
+    lane: usize,
+    under_lane: bool,
+    retag: bool,
+) -> (usize, String) {
+    if layout == Layout::Focus && md::is_parked(l) {
+        return (PARKED, l.to_string());
+    }
+    if md::task_priority(l).is_some() {
+        return (lane_of(l), l.to_string());
+    }
+    let tag = retag && (layout == Layout::Focus || under_lane) && !crate::epics::is_epic(l);
+    if !tag {
+        return (lane, l.to_string());
+    }
+    let word = if lane == PARKED {
+        md::PARKED.0
+    } else {
+        md::PRIORITIES[lane].1
+    };
+    (lane, md::add_tag(l, word))
+}
+
 fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
     let default = match layout {
         Layout::Focus => md::FOCUS_DEFAULT_PRIORITY,
@@ -318,35 +351,13 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
         } else if md::is_empty_unchecked(l) {
             last = None;
         } else if md::is_task(l) {
-            // A parked Focus task sits in Parked whatever its priority, which it keeps.
-            let parked = layout == Layout::Focus && md::is_parked(l);
-            let (i, row) = match md::task_priority(l) {
-                _ if parked => (PARKED, l.to_string()),
-                Some(_) => (lane_of(l), l.to_string()), // the tag is the source of truth
-                None => {
-                    // Untagged: inherit the lane it was dropped under (`### Parked` gives
-                    // `#parked`), else take the default. A Focus task leaves here TAGGED - an open task with no stated
-                    // priority used to sort above `### Urgent`. A sheet row with no lane over
-                    // it stays untagged: it is untriaged, and a default `#high` would hide that
-                    // (human, 2026-11-09: every row gets a real priority from triage).
-                    let i = cur_lane.unwrap_or(default);
-                    // Never an epic: it ranks as its most urgent open row, not by a tag.
-                    let tag = retag
-                        && (layout == Layout::Focus || cur_lane.is_some())
-                        && !crate::epics::is_epic(l);
-                    let row = if tag {
-                        let tag = if i == PARKED {
-                            md::PARKED.0
-                        } else {
-                            md::PRIORITIES[i].1
-                        };
-                        md::add_tag(l, tag)
-                    } else {
-                        l.to_string()
-                    };
-                    (i, row)
-                }
-            };
+            let (i, row) = task_lane(
+                l,
+                layout,
+                cur_lane.unwrap_or(default),
+                cur_lane.is_some(),
+                retag,
+            );
             last_open = Some(land(&mut open, &mut pending, i, row));
             last = Some(Bucket::Open(i));
         } else if !t.is_empty() {
