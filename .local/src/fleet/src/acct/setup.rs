@@ -408,7 +408,13 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
         }
     };
     let mut fail = 0;
+    // An interrupt outside a child (rbw's read-back, between accounts) ends the run here, once
+    // setup_one has removed its scratch dir, before the next account opens a browser.
+    let stop = || INTERRUPTED.load(Ordering::SeqCst);
     for (n, dir) in c.accounts() {
+        if stop() {
+            break;
+        }
         if name.as_ref().is_some_and(|w| *w != n) {
             continue;
         }
@@ -416,7 +422,11 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
             fail = 1;
         }
     }
-    fail
+    if stop() {
+        130
+    } else {
+        fail
+    }
 }
 
 #[cfg(test)]

@@ -232,16 +232,25 @@ fn project_name() -> String {
             env_set("HOME").unwrap_or_default()
         )
     });
-    let pwd = std::env::current_dir()
-        .map(|p| p.into_os_string())
-        .unwrap_or_default();
     stdout_of(
         Command::new("bash")
             .args(["-c", ". \"$1\" && resolve_project_name \"$2\"", "_", &lib])
-            .arg(pwd)
+            .arg(logical_cwd())
             .stderr(Stdio::null()),
     )
     .unwrap_or_default()
+}
+
+/// The working dir as bash's `$PWD` spells it: the inherited `PWD` when it is absolute and names
+/// this dir (a path through a symlink stays as typed), else the physical one.
+fn logical_cwd() -> std::ffi::OsString {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    std::env::var_os("PWD")
+        .filter(|p| p.as_encoded_bytes().first() == Some(&b'/'))
+        .filter(|p| id(p.as_ref()).is_some_and(|i| id(".".as_ref()) == Some(i)))
+        .or_else(|| std::env::current_dir().ok().map(|p| p.into_os_string()))
+        .unwrap_or_default()
 }
 
 /// The user manager's private socket, which `busctl --user` talks to.

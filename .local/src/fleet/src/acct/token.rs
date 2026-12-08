@@ -145,7 +145,7 @@ fn is_here(host: &str) -> bool {
 
 /// `token push <host...>`: copy every account's token from this machine's unlocked rbw to each
 /// host's token dir (0600), over ssh stdin: never an argument, never a pane. Exit 1 when any host
-/// failed, 2 when rbw cannot be read here.
+/// failed, 2 when rbw or cksum cannot be run here.
 pub fn push(c: &Ctx, hosts: &[String]) -> i32 {
     if hosts.is_empty() {
         eprintln!("usage: claude-acct token push <host...>");
@@ -161,6 +161,10 @@ pub fn push(c: &Ctx, hosts: &[String]) -> i32 {
         match rbw_get(&format!("{TOKEN_ENTRY}{n}")) {
             Some(t) if t.starts_with(TOKEN_HEAD) => {
                 let sum = cksum(&t);
+                if sum.is_empty() {
+                    eprintln!("claude-acct token push: cksum did not run here, so no host's copy can be checked");
+                    return 2;
+                }
                 have.push((n, t, sum));
             }
             _ => {

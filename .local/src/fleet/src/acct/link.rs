@@ -82,10 +82,7 @@ fn newer(a: &Path, b: &Path) -> bool {
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
-        if present(dst) && !dst.is_dir() {
-            fs::remove_file(dst)?;
-        }
-        return symlink(fs::read_link(src)?, dst);
+        return link_over(&fs::read_link(src)?, dst);
     }
     if meta.is_dir() {
         fs::create_dir_all(dst)?;
@@ -103,12 +100,16 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::File::open(dst)?.set_times(t)
 }
 
-/// The plans store's dir, from the store registry's own reader (`store_dir plans`, agent-store.sh).
+/// The plans store's dir, from the store registry's own reader (`store_dir plans`, agent-store.sh),
+/// whose reason for a missing store reaches the caller's stderr. Read mode: the bash writer check
+/// names its caller by the sourcing file, which a Rust caller has none of; agent-core's
+/// `store_write_dir!` is that check here once the crate depends on it (P13).
 fn plans_root(c: &Ctx) -> Option<PathBuf> {
     let root = stdout_of(
         std::process::Command::new("bash")
             .args(["-c", ". \"$1\" && store_dir plans", "_"])
-            .arg(c.local.join("lib/agent-store.sh")),
+            .arg(c.local.join("lib/agent-store.sh"))
+            .stderr(std::process::Stdio::inherit()),
     )?;
     (!root.is_empty()).then(|| PathBuf::from(root))
 }
@@ -152,7 +153,7 @@ fn link_live(root: &Path, live: &Path, main: &Path) -> Result<(), String> {
     // _live lacks, or a newer copy.
     for e in merge_entries(main) {
         let n = live.join(e.file_name().unwrap_or_default());
-        if (!present(&n) || newer(&e, &n)) && copy_tree(&e, &n).is_err() {
+        if (!n.exists() || newer(&e, &n)) && copy_tree(&e, &n).is_err() {
             return Err(format!(
                 "cannot copy {} into {}",
                 e.display(),
