@@ -240,6 +240,49 @@ fn a_queued_sprint_reads_its_start_and_queued() {
     );
 }
 
+/// The windows table splits open from queued by its chips, narrows by project, and finds a
+/// window by its version.
+#[test]
+fn the_windows_table_splits_open_from_queued_and_narrows_by_project() {
+    use crate::table::View;
+    let mut open = sprint(Some("2026-11-20T21:59"), 2, 4.0);
+    open.version = "v0.3.0".into();
+    let mut queued = open.clone();
+    queued.version = "v0.3.1".into();
+    queued.queued = true;
+    let mut other = open.clone();
+    other.project = "garden".into();
+    other.version = "v1.2.0".into();
+    let f = Feed {
+        sprints: vec![open, queued, other],
+        ..Default::default()
+    };
+    let rows = f.sprint_rows(None, at("2026-11-19T15:10"));
+    let versions = |v: View| -> Vec<String> {
+        v.summary(&rows)
+            .0
+            .iter()
+            .map(|r| r.version.clone())
+            .collect()
+    };
+    assert_eq!(
+        versions(View::new::<SprintRow>("", "queued", "", "")),
+        ["v0.3.1"]
+    );
+    assert_eq!(
+        versions(View::new::<SprintRow>("", "open", "", "")),
+        ["v0.3.0", "v1.2.0"]
+    );
+    assert_eq!(
+        versions(View::new::<SprintRow>("project:garden", "", "", "")),
+        ["v1.2.0"]
+    );
+    assert_eq!(
+        versions(View::new::<SprintRow>("v0.3.1", "", "", "")),
+        ["v0.3.1"]
+    );
+}
+
 #[test]
 fn a_sprint_reads_its_time_left_and_projected_finish() {
     let now = at("2026-11-19T15:10");
