@@ -204,6 +204,8 @@ pub struct Day {
     pub failed_main: u32,
     pub failed_branch: u32,
     pub cancelled: u32,
+    /// `cancelled` of `runs`, shown beside `pass`, which leaves a cancel out: None with no run.
+    pub cancelled_share: Option<f64>,
     pub local: u32,
     pub local_pass: Option<f64>,
     /// Whether either hourly series answered; false reads "No hourly data yet".
@@ -248,6 +250,8 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
         failed_main: bad_of(Some("main")),
         failed_branch: bad_of(Some("branch")),
         cancelled,
+        cancelled_share: (ok + bad + cancelled > 0)
+            .then(|| f64::from(cancelled) / f64::from(ok + bad + cancelled)),
         local: lok + lbad,
         local_pass: share(lok, lbad),
         read: !infra.get("hourly").is_empty() || !infra.get("local_hourly").is_empty(),

@@ -660,20 +660,31 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     let all = pass_by_repo(&rows, NOW - 86400, NOW, None);
     let app = &all["github:Org/app"];
     assert_eq!(
-        (app.all.runs, app.all.green, app.all.pass),
+        (app.all.pass.runs, app.all.pass.green, app.all.pass.pass),
         (7, 3, Some(0.4286))
     );
+    // The one cancelled run is left out of the rate and shown beside it: 1 of the 8 that finished.
+    assert_eq!((app.all.cancelled, app.all.cancelled_share), (1, Some(0.125)));
     assert_eq!(
-        (app.workflows["Tests"].runs, app.workflows["Tests"].green),
+        (app.workflows["Tests"].cancelled, app.workflows["Tests"].cancelled_share),
+        (1, Some(0.1429))
+    );
+    assert_eq!(app.workflows["Lint"].cancelled_share, Some(0.0), "the control: no cancel there");
+    assert_eq!(
+        (app.workflows["Tests"].pass.runs, app.workflows["Tests"].pass.green),
         (6, 2)
     );
     let main = pass_by_repo(&rows, NOW - 86400, NOW, Some("main"));
     assert_eq!(
         main["github:Org/app"].all,
-        Pass {
-            runs: 1,
-            green: 1,
-            pass: Some(1.0)
+        Finished {
+            pass: Pass {
+                runs: 1,
+                green: 1,
+                pass: Some(1.0)
+            },
+            cancelled: 0,
+            cancelled_share: Some(0.0)
         }
     );
     // Run times read the same verdict: 2 of 7 finished Tests runs in the 30 days, 28%.

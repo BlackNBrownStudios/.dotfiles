@@ -124,6 +124,11 @@ fn the_day_counts_runs_since_midnight_by_outcome_and_a_cancel_or_skip_is_no_pass
         Some(6.0 / 9.0),
         "passed of passed and failed; a cancel is neither"
     );
+    assert_eq!(
+        d.cancelled_share,
+        Some(3.0 / 12.0),
+        "cancelled of all 12 finished runs, beside the pass rate"
+    );
     assert_eq!((d.local, d.local_pass, d.read), (2, Some(0.5), true));
     assert_eq!(
         day(&Infra::default(), 1000),

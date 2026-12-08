@@ -242,7 +242,7 @@ function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
   const tiles = `<div class="kb-tiles roomy">${
-    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
+    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass, ${pct(t.cancelled_share)} cancelled`)}${
     tile(TILE_WORD.failed_main, t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile(TILE_WORD.failed_branch, t.failed_branch, "var(--b-stalled)")}${
     tile(TILE_WORD.cancelled, t.cancelled, "var(--c-other)")}${
