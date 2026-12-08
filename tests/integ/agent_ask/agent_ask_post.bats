@@ -565,6 +565,7 @@ load 'common'
   assert_output 1
   # negative control: a plain routed ask carried no resume or blocker, so it stays cancelled
   grep -qx 'status: cancelled' "$plain"
+}
 
 @test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {
   local chk='[ "$(settings get kinds.release.enabled)" = nope ]'
