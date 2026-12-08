@@ -199,6 +199,14 @@ EOS
   assert_line "after-merge: after-merge-$sha-41-r is still queued and carries #42 too: $step"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
+  # hc-1875: one queued again after a start (an apply waiting on an ask) resumes that run, so it carries no later merge
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" running >/dev/null
+  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" queued >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "is still queued"
+  assert_line "after-merge: added $s: $step"
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.

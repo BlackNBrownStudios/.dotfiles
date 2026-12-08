@@ -355,7 +355,9 @@ deploy_steps() {
 # a # line a comment. Each step whose paths the merged PR changed is added as an item on the repo's
 # project. A step with an item still queued is not added again: that item reads the base when it
 # starts, so it carries this merge too; one already started may have read an older base, so a new one
-# is added. Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
+# is added, and so is one beside a queued item that has started before (first_started): it was requeued
+# after an apply, often to wait on an ask, and resumes that run rather than reading the new base (hc-1875,
+# #1944 reached a host only because after-merge-...-1929 read master mid-run). Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
 # host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
 # them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (kind land), as
 # deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
@@ -372,10 +374,11 @@ after_merge_steps() {
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
-  # this project's queued items only: another repo's item for the same step text does not carry this merge.
+  # this project's queued items only: another repo's item for the same step text does not carry this merge,
+  # nor one that has started before (first_started), which may resume a run that read an older base.
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
   queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
-    'select(.project == $p and (.slug // "") != "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
+    'select(.project == $p and (.slug // "") != "" and (.first_started // .started // "") == "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
     || echo "after-merge: could not read the queue, so a step still queued may be added again" >&2
   while IFS= read -r line; do
     line=${line%$'\r'}
