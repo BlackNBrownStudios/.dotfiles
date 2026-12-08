@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-ask lib/deliver.sh: Getting an answer back to its session: deliver, delivery-seen, wait-delivered, target, reopen, reopen-on-answer and mark-resumed, plus requeueing waiting items and filing board rows.
+# agent-ask lib/deliver.sh: Getting an answer back to its session: deliver, wait-delivered, target, reopen and reopen-on-answer, plus requeueing waiting items and filing board rows.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # answer_said <ask file> <answer> <by>: the answer as the asking session is told it; a judge's
@@ -113,7 +113,7 @@ start_held() {
   dispatch_wake "agent-ask answer released held items"
 }
 
-delivery_changed() { : > "$ASKS_ROOT/.deliver" 2>/dev/null || true; }
+delivery_changed() { ask_store delivery-changed; }
 
 # delivery_due: the ask files with a delivery to run, queued or a claim gone stale.
 delivery_due() {
@@ -143,19 +143,10 @@ cmd_deliver() {
 # board row when no resume or queue item takes it, then its resume and the held items' start.
 # Fails, doing nothing, when there is no delivery to claim.
 deliver_one() {
-  local f="$1" stamp lock id answer by beside="" row said held="" requeued="" note=""
-  lock="$(dirname "$f")/.lock"; stamp="$(now_iso)"
-  (
-    command -v flock >/dev/null 2>&1 && flock 9
-    case "$(field "$f" delivery)" in
-      queued) ;;
-      delivering)
-        local at; at="$(date -d "$(field "$f" delivery_at)" +%s 2>/dev/null)" || at=0
-        [ $(( $(date +%s) - at )) -ge "${AGENT_ASK_DELIVERY_STALE:-600}" ] || exit 1 ;;
-      *) exit 1 ;;
-    esac
-    FM_LOCKED=1 fm_set "$f" delivery delivering delivery_at "$stamp"
-  ) 9>"$lock" || return 1
+  local f="$1" stamp id answer by beside="" row said held="" requeued="" note=""
+  # A queued delivery, or a claim older than AGENT_ASK_DELIVERY_STALE (a dead run's), is claimed by
+  # the stamp it is given (store op delivery-claim, ask/state.rs).
+  stamp="$(ask_store delivery-claim -- "$f")" || return 1
 
   id="$(field "$f" id)"
   answer="$(field "$f" delivery_answer)"
@@ -223,30 +214,16 @@ deliver_one() {
   [ -z "$held$requeued" ] || start_held
 
   # Ends the claim it made only: an answer given meanwhile queued a new delivery, and that one stays.
-  (
-    command -v flock >/dev/null 2>&1 && flock 9
-    [ "$(field "$f" delivery)" = delivering ] && [ "$(field "$f" delivery_at)" = "$stamp" ] || exit 0
-    # A beside answer's text is spent once it went: a later delivery reads the answer of its own.
-    local spent=()
-    [ -z "$beside" ] || spent=(delivery_answer "")
-    if [ -n "$note" ]; then
+  # A beside answer's text is spent once it went (--spent): a later delivery reads the answer of its own.
+  if [ -n "$note" ]; then
+    note="$(oneline "$note")"
+    if ask_store delivery-finish ${beside:+--spent} -- "$f" "$stamp" failed "$note"; then
       echo "agent-ask: $id not delivered: $note" >&2
-      FM_LOCKED=1 fm_set "$f" delivery failed delivery_at "$(now_iso)" delivery_note "$(oneline "$note")" "${spent[@]}"
-    else
-      FM_LOCKED=1 fm_set "$f" delivery done delivery_at "$(now_iso)" delivery_note "$(IFS=';'; printf '%s' "${went[*]}" | sed 's/;/; /g')" "${spent[@]}"
     fi
-  ) 9>"$lock"
-  queue_changed
+  else
+    ask_store delivery-finish ${beside:+--spent} -- "$f" "$stamp" done "$(IFS=';'; printf '%s' "${went[*]}" | sed 's/;/; /g')" || true
+  fi
   return 0
-}
-
-# cmd_delivery_seen <id>: the human read a failed delivery's note on a board; it leaves the boards.
-cmd_delivery_seen() {
-  local f; f="$(ask_file "${1:-}")"
-  [ -n "$f" ] || { echo "usage: agent-ask delivery-seen <id>" >&2; return 2; }
-  [ "$(field "$f" delivery)" = failed ] || return 0
-  fm_set "$f" delivery seen
-  queue_changed
 }
 
 # cmd_wait_delivered <id>: wait until the ask's delivery is no longer queued or delivering, then
@@ -500,22 +477,4 @@ file_board_row() {
   case "$rc" in 0|3|4) return 0 ;; esac
   echo "the ${board:-$project} board refused its row (notes exit $rc)"
   return 1
-}
-
-# --- the producer half of the loop -----------------------------------------
-
-# Claim an answered ask: stamp `resumed_at` so it leaves the `resumable` queue.
-#
-# Callers MUST mark before they run, not after. A resume command that crashes half way
-# would otherwise stay in the queue and be re-run on every single fire - and these
-# commands create tickets and cut branches, so a re-run is not idempotent. Marking first
-# trades "a failed resume needs a human" for "a failed resume floods the tracker", which
-# is the correct trade; the board and the run log are where the failure is visible.
-cmd_mark_resumed() {
-  local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask mark-resumed <id>" >&2; return 2; }
-  local f; f="$(ask_file "$id")"
-  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
-  [ -z "$(field "$f" resumed_at)" ] || { echo "agent-ask: $id already resumed" >&2; return 0; }
-  fm_set "$f" resumed_at "$(now_iso)"
-  echo "resumed $id" >&2
 }

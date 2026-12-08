@@ -2,18 +2,9 @@
 # agent-ask lib/answer.sh: Taking an answer in: answer, said, return, cancel and settle-session, with the relay proof, the audit and the judge review of an answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# close_ask <status> <id> [reason...]: cancel, from the CLI or the questions panel's drop.
-close_ask() {
-  local to="$1" id="${2:-}"; shift 2 2>/dev/null || shift $#
-  [ -n "$id" ] || { echo "usage: agent-ask cancel <id> [reason...]" >&2; return 2; }
-  local f; f="$(ask_file "$id")"
-  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
-  fm_set "$f" status "$to"
-  fm_set "$f" closed_at "$(now_iso)"
-  [ $# -gt 0 ] && fm_set "$f" closed_reason "$(oneline "$*")"
-  queue_changed
-  echo "$to $id" >&2
-}
+# close_ask <status> <id> [reason...]: cancel, from the CLI or the questions panel's drop, as one
+# locked rewrite that tells the boards (store op close-ask, ask/state.rs).
+close_ask() { ask_store close-ask -- "$@"; }
 
 # human_words <quote> <since>: the human's own entries in this session's transcript newer than <since>
 # whose words contain <quote>, one JSON line each (`agent-panel human`: a typed prompt or a dialog
@@ -310,20 +301,10 @@ cmd_return() {
 # record_answer <file> <by> <answer> [<key> <value>...]: the ask's answer fields, and any others
 # given (cmd_answer's delivery claim), in one locked rewrite, so no reader sees `status: answered`
 # ahead of its answer, and the boards told. The judge answers a pending ask only: it fails,
-# writing nothing, when the human or a cancel got there during its model call; so does a hold's.
-record_answer() {
-  local f="$1" by="$2" answer="$3"; shift 3
-  (
-    command -v flock >/dev/null 2>&1 && flock 9
-    case "$by" in
-      judge|agent) [ "$(field "$f" status)" = pending ] || exit 1 ;;
-      # A hold answers only the routed ask it stands for, once (cmd_released).
-      hold) is_routed "$f" || exit 1 ;;
-    esac
-    FM_LOCKED=1 fm_set "$f" status answered answer "$answer" answered_at "$(now_iso)" answered_by "$by" "$@"
-  ) 9>"$(dirname "$f")/.lock" || return 1
-  queue_changed
-}
+# writing nothing, when the human or a cancel got there during its model call; so does a hold's,
+# which answers only the routed ask it stands for, once (cmd_released). Store op record-answer
+# (ask/state.rs).
+record_answer() { ask_store record-answer -- "$@"; }
 
 # cmd_released <id> <hold>: the human did the action a routed ask stood for (route_physical) and
 # released its hold, which carried the ask (agent-hold set --ask): the ask is answered `done` by

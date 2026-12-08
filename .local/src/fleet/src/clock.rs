@@ -76,6 +76,52 @@ pub fn local_day(t: i64) -> String {
     format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
 }
 
+/// `date +%Y-%m-%dT%H:%M:%S%z` for `t`, in the local zone: `2026-12-08T18:38:57-0800`, the stamp
+/// fmt.sh `now_iso` writes into an ask.
+pub fn local_iso(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let off = tm.gmtoff;
+    let (sign, off) = if off < 0 { ('-', -off) } else { ('+', off) };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}{:02}",
+        tm.year + 1900,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec,
+        off / 3600,
+        off % 3600 / 60
+    )
+}
+
+/// Epoch seconds of a stamp `YYYY-MM-DDTHH:MM:SS`, an optional fraction, then `Z`, `+HHMM` or
+/// `+HH:MM` (`local_iso`, `utc_iso` and `date -Is` all write one). Anything else is None.
+pub fn stamp_epoch(s: &str) -> Option<i64> {
+    let (civil, rest) = (s.get(..19)?, s.get(19..)?);
+    let rest = match rest.strip_prefix('.') {
+        Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()),
+        None => rest,
+    };
+    let off = match rest {
+        "Z" => 0,
+        _ => {
+            let sign = match rest.as_bytes().first()? {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            let hm = rest[1..].replacen(':', "", 1);
+            if hm.len() != 4 || !hm.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            sign * (hm[..2].parse::<i64>().ok()? * 3600 + hm[2..].parse::<i64>().ok()? * 60)
+        }
+    };
+    let utc = agent_core::transcript::iso_epoch(&format!("{civil}Z"))?;
+    Some(utc as i64 - off)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +142,38 @@ mod tests {
         let d = local_day(now());
         assert_eq!(d.len(), 10, "{d}");
         assert_eq!(&d[4..5], "-");
+    }
+
+    #[test]
+    fn local_iso_reads_back_as_the_same_second() {
+        for t in [0, 1_733_605_205, now()] {
+            let s = local_iso(t);
+            assert_eq!(s.len(), 24, "{s}");
+            assert_eq!(stamp_epoch(&s), Some(t), "{s}");
+        }
+    }
+
+    #[test]
+    fn stamp_epoch_takes_each_zone_form_and_nothing_else() {
+        let t = 1_733_605_205;
+        for s in [
+            "2024-12-07T21:00:05Z",
+            "2024-12-07T21:00:05+00:00",
+            "2024-12-07T13:00:05-0800",
+            "2024-12-07T13:00:05-08:00",
+            "2024-12-08T02:30:05+0530",
+            "2024-12-07T21:00:05.360Z",
+        ] {
+            assert_eq!(stamp_epoch(s), Some(t), "{s}");
+        }
+        for s in [
+            "",
+            "2024-12-07T21:00:05",
+            "2024-12-07 21:00:05Z",
+            "2024-12-07T21:00:05+8",
+            "soon",
+        ] {
+            assert_eq!(stamp_epoch(s), None, "{s}");
+        }
     }
 }

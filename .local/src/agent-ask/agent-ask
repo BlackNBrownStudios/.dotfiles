@@ -342,9 +342,10 @@ AGENT_ASK_LESSONS_DIR="${AGENT_ASK_LESSONS_DIR:-$(store_dir lessons)}" || exit 2
 declare -gA ASK=()
 
 FM_FLAT=1   # an ask is flat: no line of it is a body
-# Writing an ask's fields is fm_set (frontmatter.sh), which takes the per-project lock (`.lock` beside the
-# ask) itself: the judge writes an ask in the background while the human may be answering it, and two
-# unlocked rewrites lose whichever finished first. A caller already inside that lock (a `flock 9` block
+# Writing an ask's fields is fm_set (frontmatter.sh), or a store op whose Rust writer keeps its rules
+# (fleet src/ask/set.rs); each takes the per-project lock (`.lock` beside the ask) itself: the judge
+# writes an ask in the background while the human may be answering it, and two unlocked rewrites
+# lose whichever finished first. A caller already inside that lock (a `flock 9` block
 # on the same file, post's own write) says so with FM_LOCKED=1, since a second flock on it would wait on
 # the caller itself.
 
@@ -485,7 +486,6 @@ case "$sub" in
   recommend)    cmd_recommend "$@" ;;
   line)         cmd_line "$@" ;;
   check)        cmd_check "$@" ;;
-  mark-resumed) cmd_mark_resumed "$@" ;;
   released) cmd_released "$@" ;;
   settle-session) cmd_settle_session "$@" ;;
   judge)        cmd_judge "$@" ;;
@@ -496,7 +496,7 @@ case "$sub" in
   assume-due)   cmd_assume_due ;;
   expire)       cmd_expire "$@" ;;
   deliver)      cmd_deliver "$@" ;;
-  delivery-seen) cmd_delivery_seen "$@" ;;
+  delivery-seen|mark-resumed) ask_store "$sub" -- "$@" ;;   # ask/state.rs
   wait-delivered) cmd_wait_delivered "$@" ;;
   trace)        cmd_trace "$@" ;;
   -h|--help|help) usage ;;

@@ -1,0 +1,200 @@
+//! The ask's field writer: `fm_set`'s rules (frontmatter.sh) for a flat file, in one locked rewrite.
+//! A key's first line is replaced in place and its later repeats dropped, a key the file lacks is
+//! appended at the end, every other line is kept, and the file is replaced by a temp file renamed
+//! over it (drop.rs `rewrite`), so a reader sees the old ask or the new one. An ask is flat
+//! (`FM_FLAT=1`): a `---` line ends nothing.
+
+use super::drop::{locked, rewrite};
+use std::io;
+use std::path::Path;
+
+/// A key and the value to write for it.
+pub type Pair = (String, String);
+
+/// `pairs` from `key value` words; None for an odd count.
+pub fn pairs(words: &[String]) -> Option<Vec<Pair>> {
+    if !words.len().is_multiple_of(2) {
+        return None;
+    }
+    Some(
+        words
+            .chunks(2)
+            .map(|kv| (kv[0].clone(), kv[1].clone()))
+            .collect(),
+    )
+}
+
+/// Why `pairs` cannot be written, as fm_set refused: a key that is not one word (empty, or holding a
+/// space or a colon), or a value that spans lines.
+pub fn refused(pairs: &[Pair]) -> Option<String> {
+    pairs.iter().find_map(|(k, v)| {
+        if k.is_empty() || k.chars().any(|c| c.is_whitespace() || c == ':') {
+            Some(format!("not a header key: {k}"))
+        } else if v.contains('\n') {
+            Some(format!("a value cannot span lines: {k}"))
+        } else {
+            None
+        }
+    })
+}
+
+/// `text` with `pairs` written by fm_set's rules. A key given twice writes its last value, where
+/// its first would go. A line is a key's when it starts with `<key>:` (a space after it or not).
+pub fn with_fields(text: &[u8], pairs: &[Pair]) -> Vec<u8> {
+    let value = |k: &str| {
+        pairs
+            .iter()
+            .rev()
+            .find(|(p, _)| p == k)
+            .map_or("", |(_, v)| v.as_str())
+    };
+    let mut done: Vec<&str> = Vec::new();
+    let mut out = Vec::with_capacity(text.len() + 64);
+    let put = |out: &mut Vec<u8>, k: &str| {
+        out.extend_from_slice(format!("{k}: {}\n", value(k)).as_bytes());
+    };
+    let mut lines: Vec<&[u8]> = text.split(|&b| b == b'\n').collect();
+    if lines.last() == Some(&&b""[..]) {
+        lines.pop();
+    }
+    for line in lines {
+        let key = pairs
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .find(|k| line.starts_with(k.as_bytes()) && line.get(k.len()) == Some(&b':'));
+        match key {
+            Some(k) => {
+                if !done.contains(&k) {
+                    put(&mut out, k);
+                    done.push(k);
+                }
+            }
+            None => {
+                out.extend_from_slice(line);
+                out.push(b'\n');
+            }
+        }
+    }
+    for (k, _) in pairs {
+        if !done.contains(&k.as_str()) {
+            put(&mut out, k);
+            done.push(k);
+        }
+    }
+    out
+}
+
+/// Write `pairs` into `file` with the lock already held. A refused pair writes nothing
+/// (`InvalidInput`); so does a file that is gone (`NotFound`: a closed ask is never brought back).
+pub fn write(file: &Path, pairs: &[Pair]) -> io::Result<()> {
+    if let Some(why) = refused(pairs) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    rewrite(file, |text| with_fields(text, pairs))
+}
+
+/// [`write`] under the project's lock; `held`: the caller holds it already.
+pub fn set_fields(file: &Path, pairs: &[Pair], held: bool) -> io::Result<()> {
+    locked(file, held, || write(file, pairs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::Scratch;
+    use std::fs;
+
+    fn p(kv: &[(&str, &str)]) -> Vec<Pair> {
+        kv.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn set(text: &str, kv: &[(&str, &str)]) -> String {
+        String::from_utf8(with_fields(text.as_bytes(), &p(kv))).unwrap()
+    }
+
+    #[test]
+    fn the_first_line_is_replaced_repeats_dropped_and_a_new_key_appended() {
+        let text = "id: A1\nstatus: pending\nnote: a\nstatus: stale\nstatus:no-space\nbody line\n";
+        assert_eq!(
+            set(text, &[("status", "answered"), ("answer", "go")]),
+            "id: A1\nstatus: answered\nnote: a\nbody line\nanswer: go\n"
+        );
+    }
+
+    #[test]
+    fn a_key_matches_only_itself_and_flat_means_a_rule_line_is_kept() {
+        let text = "delivery_at: x\n---\ndelivery: queued\n";
+        assert_eq!(
+            set(text, &[("delivery", "done")]),
+            "delivery_at: x\n---\ndelivery: done\n",
+            "delivery does not take delivery_at's line, and --- ends nothing"
+        );
+    }
+
+    #[test]
+    fn edge_texts_and_a_key_given_twice() {
+        assert_eq!(set("", &[("a", "1")]), "a: 1\n");
+        assert_eq!(set("a: 0", &[("a", "1")]), "a: 1\n", "no last newline");
+        assert_eq!(
+            set("x: 1\n", &[("a", "1"), ("b", ""), ("a", "2")]),
+            "x: 1\na: 2\nb: \n"
+        );
+        assert_eq!(
+            set("v: 1\n", &[("v", "a\\b c")]),
+            "v: a\\b c\n",
+            "a backslash is kept"
+        );
+        let raw = b"k: \xff\xfe\nb: 1\n";
+        assert_eq!(
+            with_fields(raw, &p(&[("b", "2")])),
+            b"k: \xff\xfe\nb: 2\n".to_vec(),
+            "bytes that are not UTF-8 pass through"
+        );
+    }
+
+    #[test]
+    fn refused_names_a_bad_key_or_a_value_of_several_lines() {
+        assert_eq!(refused(&p(&[("a", "1")])), None);
+        assert!(refused(&p(&[("", "1")])).is_some());
+        assert!(refused(&p(&[("a b", "1")])).is_some());
+        assert!(refused(&p(&[("a:", "1")])).is_some());
+        assert!(refused(&p(&[("a", "1\n2")]))
+            .unwrap()
+            .contains("span lines"));
+        assert_eq!(pairs(&["a".into()]), None);
+        assert_eq!(pairs(&["a".into(), "1".into()]), Some(p(&[("a", "1")])));
+    }
+
+    #[test]
+    fn set_fields_rewrites_in_place_and_writes_nothing_when_refused_or_gone() {
+        let s = Scratch::new("ask-set");
+        let f = s.0.join("A1.md");
+        fs::write(&f, "id: A1\nstatus: pending\n").unwrap();
+        set_fields(&f, &p(&[("status", "answered")]), false).unwrap();
+        assert_eq!(
+            fs::read_to_string(&f).unwrap(),
+            "id: A1\nstatus: answered\n"
+        );
+        let e = set_fields(&f, &p(&[("status", "a\nb")]), false).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            fs::read_to_string(&f).unwrap(),
+            "id: A1\nstatus: answered\n"
+        );
+        let gone = s.0.join("gone.md");
+        let e = set_fields(&gone, &p(&[("a", "1")]), true).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        let mut names: Vec<_> = fs::read_dir(&s.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [".lock", "A1.md"],
+            "no temp file, no ask brought back"
+        );
+    }
+}

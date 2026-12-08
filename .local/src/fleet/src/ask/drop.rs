@@ -1,6 +1,7 @@
 //! `agent-ask store drop`: remove some keys' lines from an ask file in one locked rewrite, so a
-//! stale value cannot outlive its verdict. The temp file sits beside the ask (the readers take
-//! `*.md` only), so the rename is on one filesystem and a killed process leaves no cut-short ask.
+//! stale value cannot outlive its verdict. Also the lock and the rewrite every native writer of an
+//! ask uses (set.rs, state.rs): the temp file sits beside the ask (the readers take `*.md` only), so
+//! the rename is on one filesystem and a killed process leaves no cut-short ask.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -27,6 +28,36 @@ fn lock_dir(dir: &Path) -> io::Result<File> {
     Ok(f)
 }
 
+/// Run `f` holding the lock of `file`'s project (`.lock` beside it), so a check and the write it
+/// decides are one step. `held`: the caller already holds it (a second flock would wait on itself).
+pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let dir = file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let _lock = if held { None } else { Some(lock_dir(dir)?) };
+    f()
+}
+
+/// Replace `file` with `edit` of its bytes: a temp file beside it, its mode kept, renamed over it.
+/// The caller holds the lock. A missing file is an error and leaves nothing behind.
+pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
+    let text = fs::read(file)?;
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = Path::new(&tmp);
+    let written = (|| {
+        let mut f = File::create(tmp)?;
+        f.write_all(&edit(&text))?;
+        f.set_permissions(fs::metadata(file)?.permissions())?;
+        fs::rename(tmp, file)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    written
+}
+
 /// `text` without the lines `key: ...` for each of `keys` (the key is what precedes the first
 /// `": "`); every other line is kept, a body line and a key written without its space too, and the
 /// last line ends in a newline.
@@ -50,26 +81,11 @@ pub fn without_keys(text: &str, keys: &[String]) -> String {
 
 /// Rewrite `file` without `keys`' lines. `held`: the caller already holds the directory's lock.
 pub fn drop_keys(file: &Path, keys: &[String], held: bool) -> io::Result<()> {
-    let dir = file
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let _lock = if held { None } else { Some(lock_dir(dir)?) };
-    let text = fs::read(file)?;
-    let text = String::from_utf8_lossy(&text);
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(format!(".{}.drop", std::process::id()));
-    let tmp = Path::new(&tmp);
-    let written = (|| {
-        let mut f = File::create(tmp)?;
-        f.write_all(without_keys(&text, keys).as_bytes())?;
-        f.set_permissions(fs::metadata(file)?.permissions())?;
-        fs::rename(tmp, file)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    written
+    locked(file, held, || {
+        rewrite(file, |text| {
+            without_keys(&String::from_utf8_lossy(text), keys).into_bytes()
+        })
+    })
 }
 
 #[cfg(test)]
