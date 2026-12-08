@@ -338,6 +338,11 @@ load 'common'
   printf '#!/usr/bin/env bash\n[ "$1" = unlocked ]\n' > "$BATS_TEST_TMPDIR/rbw-nolist"; chmod +x "$BATS_TEST_TMPDIR/rbw-nolist"
   id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
   AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md" AGENT_ASK_RBW_CMD="$BATS_TEST_TMPDIR/rbw-nolist" stays "$id"
+  # positive control: with both checks able to look and neither holding it, the credential is routed
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
+  AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md" run "$AGENT_ASK" sweep demo
+  assert_line --regexp "^demo	$id	routed	"
+  rm -rf "$HOME/.agent/asks/demo"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   # a live asking session may be waiting on the ask, so the sweep leaves it
   printf '#!/usr/bin/env bash\necho "{\\"session_id\\":\\"sid-live\\"}"\n' > "$SANDBOX/bin/agent-panel"

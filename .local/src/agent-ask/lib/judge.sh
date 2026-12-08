@@ -215,7 +215,7 @@ held_credential() {
   if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
     unseen=0
   else
-    echo "agent-ask post: $AGENT_ASK_CREDENTIALS_DOC unreadable; no service we run is checked (HOME_CONFIG)" >&2
+    echo "agent-ask post: $AGENT_ASK_CREDENTIALS_DOC unreadable; no service we run is checked, and a credential ask is not routed to a row (HOME_CONFIG)" >&2
   fi
   if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
     while IFS=$'\t' read -r svc admin; do
@@ -269,7 +269,7 @@ post_settle() {
 # route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
 # 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
 # for every other post) for a credential we hold, an action ask that names no human-only capability
-# key, or an action (a physical one, or a credential no check holds: a sheet row, route_physical),
+# key, or an action (a physical one, or a credential both checks looked at and found unheld: a sheet row, route_physical),
 # 1 when the ask is not routed. <extra> is non-empty for
 # a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
 # answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
@@ -309,8 +309,8 @@ route_knowledge() {
 # reroute_action <file>: the same route for a pending action ask that post left with the human (the
 # hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
 # and rejudge call it. A plain question only, as at post, and one no queue item waits on (its answer
-# releases that work, so the ask stays) and one no live session asked (it may be waiting on the ask). It refuses nothing: an unkeyed action, a held credential
-# or an unreadable queue leave the ask as it is, since no asker is at the other end of a refusal.
+# releases that work, so the ask stays) and one no live session asked (it may be waiting on the ask). It refuses nothing: an unkeyed action, a held credential,
+# an unreadable queue, or a credential no check could see (held_credential rc 2) leave the ask as it is, since no asker is at the other end of a refusal.
 # Succeeds when the ask was routed.
 reroute_action() {
   local f="$1" keys
