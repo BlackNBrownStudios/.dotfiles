@@ -6,9 +6,11 @@ pub mod acct;
 pub mod bench;
 pub mod call;
 pub mod clock;
+pub mod ere;
 pub mod hash;
 pub mod json;
 pub mod queue;
+pub mod sha256;
 
 pub mod front {
     use std::path::{Path, PathBuf};
