@@ -307,7 +307,7 @@ async function relBuildQueue() {
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
   b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/queue", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
