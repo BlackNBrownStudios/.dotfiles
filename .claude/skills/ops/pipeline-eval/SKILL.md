@@ -1,7 +1,7 @@
 ---
 name: pipeline-eval
 description: >-
-  A pipeline and output pass: time per stage, slot holders, merge line, waits, rework; then root fixes and a report. Use for "output is down", "find the bottleneck", "where does a task's time go", "pipeline eval pass N". Tokens: usage-cleanup; CI: ci-cleanup.
+  An output pass: time per stage, slot holders, merge line, waits, rework, then root fixes and a report. Use for "output is down", "find the bottleneck", "where does a task's time go", "pipeline eval pass N". Tokens: usage-cleanup; CI: ci-cleanup.
 metadata:
   category: ops
   tags: [pipeline, fleet, queue, dispatch, shepherd, sessions, flow, throughput, bottleneck]

@@ -4,6 +4,7 @@
   "stores": {
     "DREAMS.md": {"writers": [], "holds": "the old dream diary, dropped 2026-11-21"},
     "_archive": {"writers": [], "holds": "old stores moved aside by hand, and tarballs"},
+    "agent-web": {"writer": ".local/src/agent-web/src/push.rs", "holds": "the phones registered for widget push, shared so whichever machine holds the fleet lease pushes to them, made on use", "lazy": true},
     "agy": {"writers": [".local/bin/agent-agy", ".local/src/agent-run/harnesses/agy.sh", ".local/src/fleet-dispatch/lib/hosts.sh"], "holds": "agy run logs and sandbox settings"},
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
     "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
@@ -14,6 +15,7 @@
     "backups": {"writers": [], "holds": "one skills-migration backup made by hand"},
     "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet-bench/lib/canary.sh", ".local/src/fleet-bench/lib/canary-harvest.sh", ".local/src/fleet-bench/lib/findings.sh", ".local/src/fleet-bench/lib/forecast.sh", ".local/src/fleet-bench/lib/chain.sh", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index"], "holds": "fleet-bench samples, scores, canary rows and doctor record"},
     "boots": {"writer": ".local/bin/boot-cause", "holds": "each host's boot-cause records"},
+    "budget": {"writer": ".local/lib/agent-usage-budget.py", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
     "checkpoint.json": {"writers": [], "holds": "a legacy last_swept stamp"},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},

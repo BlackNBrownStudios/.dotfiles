@@ -62,8 +62,8 @@
     <details class="sec-d" id="sec-changes" open><summary><h2 class="sec">Changes</h2></summary><div id="log-changes"></div></details>
     <details class="sec-d" id="sec-intake" open><summary><h2 class="sec">Intake trace</h2></summary><div id="log-intake" data-tbl="i"></div></details>
     <details class="sec-d" id="sec-rundowns" open><summary><h2 class="sec">Rundowns</h2></summary><div id="log-rundowns"></div></details>
-    <details class="sec-d" id="sec-verdicts" open><summary><h2 class="sec">Judges' verdicts</h2></summary><div id="log-verdicts"></div></details>
-    <details class="sec-d" id="sec-ranked" open><summary><h2 class="sec">Ranked sessions</h2></summary><div id="log-ranked"></div></details>
+    <details class="sec-d" id="sec-verdicts" open><summary><h2 class="sec">Judges' verdicts</h2></summary><div id="log-dispatch"></div><div id="log-verdicts"></div></details>
+    <details class="sec-d" id="sec-ranked" open><summary><h2 class="sec">Ranked sessions</h2></summary><div id="log-ranked" data-tbl="k"></div></details>
   </section>
   <section id="alerts" class="board" hidden></section>
   <section id="infra" class="board" hidden><div id="infra-main"></div><div id="ci-runs"></div><div id="ci-pipelines"></div><div id="ci-tests"></div><div id="jobs"></div></section>
@@ -112,6 +112,7 @@
 <script src="/static/settings-live.js?v={{v}}"></script>
 <script src="/static/settings.js?v={{v}}"></script>
 <script src="/static/flow-intake.js?v={{v}}"></script>
+<script src="/static/flow-dispatch.js?v={{v}}"></script>
 <script src="/static/releases.js?v={{v}}"></script>
 <script src="/static/reports.js?v={{v}}"></script>
 <script src="/static/focus.js?v={{v}}"></script>

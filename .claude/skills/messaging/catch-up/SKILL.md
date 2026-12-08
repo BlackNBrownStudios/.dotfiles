@@ -1,7 +1,7 @@
 ---
 name: catch-up
 description: >-
-  Brief a human who lost the thread of this session: goal, state, how it got here, the open question in plain words, each option's cost, a pick. Use for "catch me up", "what's going on here", "I have no idea what this is". This session only; all sessions: fleet-lead. Explain-first mode: discuss.
+  Brief a human who lost this session's thread: goal, state, the open question in plain words, each option's cost, a pick. Use for "catch me up", "what's going on here", "I have no idea what this is". All sessions: fleet-lead; explain-first: discuss.
 metadata:
   category: messaging
   tags: [conversation, summary, explanation, asks]
