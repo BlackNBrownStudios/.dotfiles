@@ -253,6 +253,11 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   # At 50 s it wants 8, but no run holds more pool shards than a full pick (5), so 4 it stays.
   SHARD_POOL_MAX=6 SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(runners "$output")" "pool pool pool pool pool"
+  # A full pick holds every pool seat already: it gets no more, and says what it held back.
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=1
+  assert_equal "$(runners "$output")" "hosted pool pool hosted"
+  [[ $stderr == *"unit: 2 pool shards, where 38 would keep each at most 10s of 400s predicted, 1 hosted at 2x"* ]] || fail "stderr: $stderr"
   # With no N (every shard pool) at 10 s it would take 40; three times the max (9) is the ceiling.
   SHARD_POOL_MAX= SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
   assert_equal "$(whole "$output" | tr '\n' ' ')" "integ 1 unit 9 "

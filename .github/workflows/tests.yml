@@ -83,7 +83,8 @@ defaults:
 # a pool shard's predicted bats seconds at most: pool shards ran 1.4-2.0 times their predicted
 # seconds under load (run 46798454531) after up to 100 s of setup, so 250 s ends near 600 s at
 # worst. --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879), never
-# past the pool shards a full pick holds, so CI_POOL_SHARDS stays the ceiling on a run's pool pods (ar-6373).
+# past the pool shards a full pick holds, so with CI_POOL_SHARDS set it stays the ceiling on a run's
+# pool pods (ar-6373).
 env:
   SHARD_HOSTED_SPEED: 3
   SHARD_POOL_SECONDS: 250

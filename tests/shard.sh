@@ -323,7 +323,6 @@ matrix() {
       need=$want cap=$((3 * maxes[t] - (ns[t] - ks[t])))
       ((need <= cap)) || need=$cap
       ((left < 0 || need <= ks[t] + left)) || need=$((ks[t] + left))
-      ((need > ks[t])) || continue
       ((left < 0)) || left=$((left - (need - ks[t])))
       run=$((run + need - ks[t])) ns[t]=$((ns[t] + need - ks[t])) ks[t]=$need
       if ((need == want)); then
