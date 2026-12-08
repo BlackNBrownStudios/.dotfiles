@@ -90,7 +90,7 @@ const data = (o = {}) => ({
   fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
   watches_table: watchesTable, history_table: historyTable, ...o,
 });
-const show = (d, inner = "") => { served = d.rows; d = { ...d, rows: d.rows.map(slim) }; run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`); Object.assign(alst, { data: d, err: null, sel: null }); for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k]; run("alst.render()"); return box.innerHTML; };
+const show = (d, inner = "") => { served = d.rows; d = { ...d, rows: d.rows.map(slim) }; run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`); Object.assign(alst, { data: d, err: null, sel: null }); ctx.__shown = d; run("querySet(alst.path(), __shown)"); for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k]; run("alst.render()"); return box.innerHTML; };
 
 test("the sections come in the layout's order, each open: the strip, then one inner tab each, health with firing", () => {
   const h = show(data());
