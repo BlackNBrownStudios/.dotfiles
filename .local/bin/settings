@@ -17,7 +17,7 @@
 #   settings end KEY [FROM]                       end the key's window that starts at FROM (in force: it
 #                                                 ends now; ahead: it is removed); no FROM ends the
 #                                                 standing one
-#   settings history KEY [--json]                 every set and end of KEY, oldest first
+#   settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key
 #   settings stale                                the standing overrides older than stale_days (14): exit 1
 #                                                 when there is one, 0 when none, 2 when it cannot be read
 #   settings promote KEY [--dry-run]              fold KEY's standing override into its default, in each
@@ -314,26 +314,32 @@ cmd_end() {
 }
 
 cmd_history() {
-    [[ $# -ge 1 && $# -le 2 ]] || usage
-    local key=$1 json=0
-    [[ $# -eq 1 ]] || { [[ "$2" == --json ]] || usage; json=1; }
-    known "$key"
+    local key="" json=0
+    while (($#)); do
+        case "$1" in
+            --json) json=1 ;;
+            -*) usage ;;
+            *) [[ -z "$key" ]] || usage; key=$1 ;;
+        esac
+        shift
+    done
+    [[ -z "$key" ]] || known "$key"
     if [[ ! -r "$SETTINGS_HISTORY" ]]; then
-        ((json)) && echo '[]' || echo "$key: no set or end recorded in $SETTINGS_HISTORY"
+        ((json)) && echo '[]' || echo "${key:-settings}: no set or end recorded in $SETTINGS_HISTORY"
         return 0
     fi
     if ((json)); then
-        jq -sc --arg k "$key" '[.[] | select(.key == $k)] | sort_by(.at)' "$SETTINGS_HISTORY"
+        jq -sc --arg k "$key" '[.[] | select($k == "" or .key == $k)] | sort_by(.at)' "$SETTINGS_HISTORY"
     else
         # US separates the fields, as in cmd_list: read collapses runs of a tab IFS, so an empty
-        # field would shift the columns
-        jq -r --arg k "$key" 'select(.key == $k) | [.at, .op, .value, .from, .until, .by] | map(. // "" | tostring) | join("\u001f")' "$SETTINGS_HISTORY" \
-            | sort -sn | while IFS=$'\x1f' read -r t op v f u by; do
+        # field would shift the columns. With no KEY each line names its key.
+        jq -r --arg k "$key" 'select($k == "" or .key == $k) | [.at, (if $k == "" then .key + " " else "" end), .op, .value, .from, .until, .by] | map(. // "" | tostring) | join("\u001f")' "$SETTINGS_HISTORY" \
+            | sort -sn | while IFS=$'\x1f' read -r t k op v f u by; do
                 case "$op" in
-                    set) if [[ -n "$u" ]]; then printf '%s  set %s from %s until %s, by %s\n' "$(at "$t")" "$v" "$(at "$f")" "$(at "$u")" "$by"
-                         else printf '%s  set %s standing, by %s\n' "$(at "$t")" "$v" "$by"; fi ;;
-                    end) printf '%s  end%s, by %s\n' "$(at "$t")" "${f:+ of the window from $(at "$f")}" "$by" ;;
-                    refused) printf '%s  refused %s, by %s\n' "$(at "$t")" "$( [[ -n "$v" ]] && echo "set $v" || echo end)" "$by" ;;
+                    set) if [[ -n "$u" ]]; then printf '%s  %sset %s from %s until %s, by %s\n' "$(at "$t")" "$k" "$v" "$(at "$f")" "$(at "$u")" "$by"
+                         else printf '%s  %sset %s standing, by %s\n' "$(at "$t")" "$k" "$v" "$by"; fi ;;
+                    end) printf '%s  %send%s, by %s\n' "$(at "$t")" "$k" "${f:+ of the window from $(at "$f")}" "$by" ;;
+                    refused) printf '%s  %srefused %s, by %s\n' "$(at "$t")" "$k" "$( [[ -n "$v" ]] && echo "set $v" || echo end)" "$by" ;;
                 esac
             done
     fi

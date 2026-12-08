@@ -391,7 +391,7 @@ chain_phase() {
   assert_not_called 'claude-acct park lab/game-agent-l1'
   [ -n "$(qitem running now-one)" ] || fail "the urgent item did not start after the park"
   assert_equal "$(outcome)" WORKED
-  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
   [ -f "$FLEET_DISPATCH_DIR/preempted/l2" ] || fail "no preempt marker for l2: the rest window reads it (ar-3470)"
 }
 
@@ -492,7 +492,7 @@ chain_phase() {
   assert_called 'claude-acct park lab/game-agent-l2 --why preempt --for new-ask'
   [ -n "$(qitem running new-ask)" ] || fail "the fresh ask did not start after the park"
   [ -n "$(qitem queued old-ask)" ] || fail "the old ask started on the units the park freed"
-  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
 }
 
 @test "preempt: a session running a fresh ask is never a victim, nor one preempted under DISPATCH_PREEMPT_REST ago" {

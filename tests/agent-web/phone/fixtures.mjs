@@ -86,7 +86,7 @@ export const pageRows = (section) => {
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
 // hub_core::tasks::Row's COLUMNS, in its order: every /api/tasks table's (the Tasks tab and each of
 // Flow's stage tables).
-const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer"];
+const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 // The Flow tab's one table: the picked state's rows (/api/tasks/<stage>, up next's preset
 // `stage:queued`), every column, the page size of `flow/state`, no chips (the rail picks the
 // stage). Up next is the pick a page opens on; finished work is Log's.
@@ -307,14 +307,15 @@ const actions = {
   counts: { actor: { shepherd: 3, dispatch: 2, sentinel: 2 }, verb: { page: 3, nudge: 2, start: 2 } }, errors: [],
 };
 
-// Log's Work table: hub_core::worklog, a live-sized table of which the server sends the first
-// page of WORK_SHOWN rows (hub_core::layout::page_rows("work")) and its pager.
+// Log's Work table: /api/tasks/work, the done list of hub_core::tasks::all, a live-sized table of
+// which the server sends the first page of WORK_SHOWN rows (hub_core::layout::page_rows("work"))
+// and its pager. A row is a tasks::Row with `at`, the minute it finished.
 const WORK_SHOWN = pageRows("work");
 const WORK_TOTAL = 3235;
 const logWork = {
-  table: table(WORK_TOTAL, ["state", "when", "project", "what", "plan", "kind", "ci", "pr", "cost"], ["all", "done", "active", "waiting", "queued", "failed", "cancelled"], { project: PROJECTS.slice(0, 5), kind: ["fix", "feat", "chore"] }),
-  rows: rows(WORK_SHOWN, (i) => ({ state: pick(["failed", "waiting", "active", "done", "done", "queued"], i), when: iso(ago(30 + i * 90)).slice(0, 16), project: pick(PROJECTS, i), what: shown("name", TEXT[i % TEXT.length]), kind: pick(["fix", "feat", "chore"], i), pr: `.dotfiles#${1580 + i}`, url: "https://github.com/Kblack0610/.dotfiles/pull/1", cost: 1.25 * i, slug: SLUGS[i % SLUGS.length], unproven: false, plan: i % 3 ? null : `${SLUGS[i % SLUGS.length]}: ${TEXT[(i + 2) % TEXT.length].slice(0, 30)} P${1 + (i % 9)}`, ci: i % 7 ? null : pick(["CI pending", "draft"], i) })),
-  errors: [], today: iso(NOW).slice(0, 10), items_from: "2026-11-04", prs_from: "2026-10-14",
+  table: table(WORK_TOTAL, TASK_COLS, [], { project: PROJECTS.slice(0, 5), type: ["fix", "feat", "chore"] }),
+  rows: rows(WORK_SHOWN, (i) => { const at = iso(ago(30 + i * 90)).slice(0, 16); return { stage: "done", state: "done", status: pick(["failed", "cancelled", "ok", "ok", "ok"], i), at, finished: at, project: pick(PROJECTS, i), title: shown("title", TEXT[i % TEXT.length]), type: pick(["fix", "feat", "chore"], i), pr: `.dotfiles#${1580 + i}`, pr_label: `.dotfiles#${1580 + i}`, pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1", cost: 1.25 * i, id: SLUGS[i % SLUGS.length], unproven: false, plan: i % 3 ? null : `${SLUGS[i % SLUGS.length]}: ${TEXT[(i + 2) % TEXT.length].slice(0, 30)} P${1 + (i % 9)}` }; }),
+  errors: [], today: iso(NOW).slice(0, 10),
 };
 logWork.table.pager = { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN };
 
@@ -428,13 +429,12 @@ export const RUNNER_PAGES = {
   "ask-judge": runnerPage("ask-judge", { runs: 0, older: 0, calls: 20, conf: 23, rules: 6, extras: askJudge, instructed: true }),
 };
 
-// Alerts: hub_core::alerts, the firing rows a hub_core::table view of Alert.
+// Alerts: hub_core::alerts, the firing rows a hub_core::table view of Alert, as the list sends
+// them: a row's words and a rule's alerts are the opened row's own read (alerts::FiringRow).
 const alertRows = rows(6, (i) => ({ sev: pick(["high", "normal", "low"], i), what: shown("note", SLUGS[i]), source: pick(["sentinel", "red_now", "infra"], i), since: ago(20 + i * 45),
-  project: pick(PROJECTS, i), owner: i % 2 ? "-" : `${SLUGS[i]} fixing`, state: pick(["fixing", "no owner", "error"], i), slug: i % 2 ? undefined : SLUGS[i], about: TEXT[i], place: TEXT[i + 1], action: TEXT[i + 2] || "", evidence: "" }));
-// An Alertmanager rule firing in three places is one row with its alerts under it, each with its
-// own description, so the row has none (alerts::am_rows).
-const amPage = (i) => ({ sev: "normal", what: shown("note", `CVEs in ${SLUGS[i]}`), project: "", source: "alertmanager", since: ago(90 + i), owner: "-", state: "firing", about: TEXT[i], place: `image=${SLUGS[i]}`, action: "routed to ntfy", evidence: "" });
-alertRows.push({ ...amPage(0), what: shown("note", "HomelabCriticalVulnerability"), about: "", place: "", pages: [0, 1, 2].map(amPage) });
+  project: pick(PROJECTS, i), owner: i % 2 ? "-" : `${SLUGS[i]} fixing`, state: pick(["fixing", "no owner", "error"], i), slug: i % 2 ? undefined : SLUGS[i], place: TEXT[i + 1] }));
+// An Alertmanager rule firing in three places is one row with its count (alerts::am_rows).
+alertRows.push({ sev: "normal", what: shown("note", "HomelabCriticalVulnerability"), project: "", source: "alertmanager", since: ago(90), owner: "-", state: "firing", place: "", alerts: 3 });
 const alerts = {
   at: NOW, tone: "bad", health: [{ name: "k3s", tone: "bad" }, { name: "ci", tone: "ok" }], components: [{ domain: "k3s", name: "nodes", level: "red" }],
   rows: alertRows,
@@ -443,7 +443,7 @@ const alerts = {
   fix_rows: [{ slug: SLUGS[0], red: TEXT[0], outcome: "fixing", level: "warn", queued: iso(ago(30)), pr: "", pr_url: "", project: PROJECTS[0], row: null, links: [] }],
   fixes_table: table(1, ["outcome", "row", "red", "project", "queued"], ["open", "settled", "all"], { outcome: ["fixing"], project: PROJECTS.slice(0, 1) }),
   history: rows(3, (i) => ({ at: ago(30 + i * 60), actor: "sentinel", verb: "tripped", text: `Sentinel: ${TEXT[i]}`, source: "agent-notify" })),
-  watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), lasttrip: null, place: TEXT[i], what: "", action: "", evidence: "" })),
+  watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), place: TEXT[i] })),
   counts: { firing: 7, tripped: 4, errors: 2, no_owner: 2, fixes_open: 1, fixes_settled: 0, history: 3, history_older: 0, watches: 4, watches_tripped: 1, watches_error: 1, watches_ok: 1, watches_new: 1, alertmanager: 1, alertmanager_alerts: 3 },
   strip: { firing: 7, fixes: 1, watches: 3 },
   watches_table: table(4, ["name", "state", "severity", "project", "system", "since", "lastrun", "place"], ["all", "trip", "error", "new", "ok"], { severity: ["high"], project: PROJECTS.slice(0, 2) }),
@@ -795,7 +795,7 @@ export const FIXTURES = {
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": { rows: [], table: table(0, ["friction", "session", "project", "wall", "cost", "prs", "why"]) },
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
-  "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
+  "/api/log": log, "/api/tasks/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
   ...STACK_FLOWS,

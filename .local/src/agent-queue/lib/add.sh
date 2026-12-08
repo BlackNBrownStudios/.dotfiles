@@ -938,32 +938,22 @@ cmd_add() {
   overlap_settle
 }
 
-# dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did
-# not happen is told where the ones that did are. Before it, the reason reached only the filer's stderr.
-dispatch_log() {
-  local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write)}" || return 2
-  mkdir -p "$d" && printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$d/log.md"
-}
-
 # start_at_add <file> <slug> <priority> -- start a just-queued item now: a plan session, the human's
 # urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
 # session or with --want (a normal or low one still waits its turn), and each queued phase of the human's urgent or
 # high --plan (a held one waits for a pass: hold_reason). Not a normal or low one (waits_turn), not under the dispatch hold.
-# Every outcome but a start is logged here; fleet-dispatch start logs the start itself.
+# Every outcome but a start is said here; fleet-dispatch start records the start itself (a dispatch `started` event).
 start_at_add() {
   local h w
-  w="$(waits_turn "$2" "$3")" && { echo "$w"; dispatch_log "start now: ${w#agent-queue: }"; return 0; }
+  w="$(waits_turn "$2" "$3")" && { echo "$w"; return 0; }
   # A free desk resource still goes to its best-ranked waiter first (desk_wait).
   h="$(hold_reason "$1")"
-  [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; dispatch_log "start now: $2 waits its turn ($h)"; return 0; }
-  w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; dispatch_log "start now: ${w#agent-queue: }"; return 0; }
+  [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; return 0; }
+  w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; return 0; }
   # The starter writes this item back through this script: free the lock, and keep the fd out of tmux.
   unlock
-  fleet-dispatch start --item "$2" || {
+  fleet-dispatch start --item "$2" ||
     echo "agent-queue: $2 could not start now, so it stays queued for the next dispatch pass" >&2
-    dispatch_log "start now: $2 could not start now, so it stays queued for the next dispatch pass"
-  }
 }
 
 # start <slug> -- start a queued item now through start_at_add, with its guards (a low one, a desk

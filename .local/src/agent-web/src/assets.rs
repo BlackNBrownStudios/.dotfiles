@@ -85,6 +85,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("../static/settings-live.js"),
     ),
+    ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     (
         "flow-intake.js",
@@ -434,10 +435,17 @@ mod tests {
             col_keys(actions, "const ACTION_COLS = {"),
             hub_core::actions::Action::COLUMNS
         );
-        assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::worklog::Work::COLUMNS
-        );
+        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
+        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
+        let at: Vec<usize> = (work.iter())
+            .map(|k| {
+                hub_core::tasks::Row::COLUMNS
+                    .iter()
+                    .position(|c| c == k)
+                    .unwrap()
+            })
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS

@@ -3,16 +3,18 @@
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
-const WARMED: [&str; 29] = [
+const WARMED: [&str; 31] = [
     "actions",
     "agents",
     "alerts",
     "board",
     "briefing",
     "builds",
+    "cards-view",
     "costs",
     "epics",
     "home",
+    "home-view",
     "inbox",
     "infra",
     "intake",
@@ -20,6 +22,7 @@ const WARMED: [&str; 29] = [
     "projects",
     "providers",
     "queue",
+    "queue-ever",
     "queue-stats",
     "queue-verdict",
     "ranked",
@@ -32,12 +35,11 @@ const WARMED: [&str; 29] = [
     "stack",
     "suites-newest",
     "watch",
-    "worklog",
 ];
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 25] = [
+const ON_OPEN: [(&str, &str); 26] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -103,6 +105,10 @@ const ON_OPEN: [(&str, &str); 25] = [
         (
             "builds-view",
             "Infra CI runs drawn from the kept `builds` read, one view kept by that read's identity",
+        ),
+        (
+            "alerts-view",
+            "Alerts' list drawn from the kept `alerts` read and pending pages, one view kept by their identity",
         ),
         (
             "tests-view",

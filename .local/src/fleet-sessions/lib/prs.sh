@@ -189,6 +189,22 @@ board_feed() {
   cat "$CACHE/board.json"
 }
 
+# gated_row_owner <project:id> <owner/repo, lowercased> <pr> -> row:<id> when that board row is open, waits on a gate
+# (BOARD_GATED_JQ) and names the PR in its text or details, as <owner/repo>#<pr>, <repo>#<pr> or its .../<owner/repo>/pull/<pr>
+# URL; else nothing. handed_item asks it only for the row a session's item was returned to: agent-queue return --gate
+# un-starts the row behind its gate, and a row that names the PR owns it until a run of it lands the PR. A row gated
+# pr/<owner>/<repo>/<pr> waits on that PR, so it owns nothing. One board read a pass (board_feed). Why: agent-20 handed
+# unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever (ar-8167).
+gated_row_owner() {
+  [[ "${1:-}" == *:* && "${2:-}" == */* && "${3:-}" =~ ^[0-9]+$ ]] || return 0
+  board_feed | jq -r --arg p "${1%%:*}" --arg id "${1#*:}" --arg r "$2" --arg n "$3" "${BOARD_GATED_JQ:?plan-phases.sh is not sourced}"'
+    ($r | gsub("\\."; "\\.")) as $e | ($e | sub("^[^/]*/"; "")) as $b
+    | "(^|[^a-z0-9_./-])(\($e)|\($b))#\($n)([^0-9]|$)|/\($e)/pulls?/\($n)([^0-9]|$)" as $re
+    | first(.rows[]? | select(.project == $p and .id == $id and .state == "open" and gated and (any(.tags[]?; . == "pr/\($r)/\($n)") | not))
+      | select([.text // "", ((.details // []) | if type == "array" then join("\n") else tostring end)] | join("\n")
+        | ascii_downcase | test($re)) | "row:" + .id) // empty' 2>/dev/null
+}
+
 # after_high_rows -> "<gating row id> TAB <id> TAB <priority>" of each open #high or #urgent board row gated #after/<row id>.
 after_high_rows() {
   board_feed | jq -r '.rows[]? | select(.state == "open" and (.priority == "high" or .priority == "urgent"))

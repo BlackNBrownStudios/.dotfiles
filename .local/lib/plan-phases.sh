@@ -141,14 +141,19 @@ CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(
   and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
     or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));'
 
-# plan_gated_rows -> each open board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/), one
+# A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
+# hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
+# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
+BOARD_GATED_JQ='def gated: any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly|outbox)/"));'
+
+# plan_gated_rows -> each open board row that waits on a gate (BOARD_GATED_JQ), one
 # queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan
 # files a phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
 # a queued item did. Nothing when the board cannot be read. Why: a phase that waits on a row id is a row, not an item (ar-3121).
 # [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
 plan_gated_rows() {
-  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
-    | select(any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly|outbox)/")))
+  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$BOARD_GATED_JQ"'.rows[]? | select(.state == "open")
+    | select(gated)
     | {slug: .id, task: ((.details // []) | if type == "array" then join("\n") else tostring end)}' 2>/dev/null || true
 }
 

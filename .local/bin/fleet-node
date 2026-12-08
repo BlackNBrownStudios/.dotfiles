@@ -81,6 +81,8 @@ HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$here/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/crate-links.sh
+. "$here/../lib/crate-links.sh"
 dotfiles=$(cd "$here/../.." && pwd)
 # The sibling in this checkout, so a run over ssh finds it (tests point it at a stub).
 LEASE="${FLEET_NODE_LEASE:-$here/fleet-lease}"
@@ -285,8 +287,9 @@ web_needs() {
 # The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
-# tool_needs -> one line per tool build_local_rust_tools links that is not in ~/.local/bin here. The names
-# are what the installer's own local_rust_tools prints. agent-web is web_needs' (it names more).
+# tool_needs -> one line per tool build_local_rust_tools links that is not in ~/.local/bin here, and per
+# tracked link into a crate's build that is unbuilt or refuses --version. The names are what the
+# installer's own local_rust_tools prints. agent-web is web_needs' (it names more).
 tool_needs() {
   local f="$dotfiles/.local/src/installation_scripts/base_functions.sh" name
   [ -r "$f" ] || { echo "cannot read the installer's tool list at $f"; return 0; }
@@ -298,6 +301,16 @@ tool_needs() {
     [ -x "$HOME/.local/bin/$name" ] ||
       echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"
   done
+  # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
+  # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
+  local out
+  while IFS=$'\t' read -r name _; do
+    if [ ! -x "$HOME/.local/bin/$name" ]; then
+      echo "$name is not built here, so ~/.local/bin/$name dangles: dotfiles-autopull builds it (cargo build --release)"
+    elif ! out=$("$HOME/.local/bin/$name" --version 2>&1 </dev/null); then
+      echo "$name --version refused: ${out//$'\n'/; }"
+    fi
+  done < <(crate_links "$dotfiles")
   return 0
 }
 

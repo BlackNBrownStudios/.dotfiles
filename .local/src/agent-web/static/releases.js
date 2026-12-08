@@ -226,7 +226,7 @@ function releasesHead(d) {
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false, key: null };
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", key: null };
 const REL_DLG = "rel-new";
 
 // The words the runner starts with, or why the form is not ready. Players ticked none means every player.
@@ -302,12 +302,12 @@ const relSay = (msg) => { relBuild.msg = msg; dialogSay(REL_DLG, msg); };
 // Queue from the dialog: a refusal stays in it, a success closes it and says so under the head.
 async function relBuildQueue() {
   const b = relBuild, r = relBuildRun(b);
-  if (b.busy) return;
+  if (mutating(REL_DLG)) return;
   if (!r.run) { relSay(r.err); return; }
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
-  b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
+  b.done = ""; relSay("");
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
@@ -316,7 +316,6 @@ async function relBuildQueue() {
   } catch (e) {
     relSay(e.message);
   }
-  b.busy = false;
   relst.render();
 }
 // The Flow inner tab: one project's CI lanes (its runs tied to no release, one lane a workflow)
@@ -369,14 +368,15 @@ function relFlowBlock() {
 // compliance asks to be confirmed first. PMP's own in-app flags are a link. Forgejo and the cluster
 // are slow, so the read runs only while the Flags inner tab shows.
 const REL_FLAGS_REFRESH_MS = 300e3;
-const flst = { data: null, err: null, msg: {}, busy: "" };
+// One flip commits at a time: every flip locks on `flip` while one is pending, and the clicked one spins.
+const flst = { data: null, err: null, msg: {} };
 const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
 const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
 
 function flagsFlag(a, f) {
-  const key = `${a.app}/${f.name}`, busy = flst.busy === key;
+  const key = `${a.app}/${f.name}`;
   const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
-    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || flst.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
+    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${pendingAttrs(`flip:${key}`, { lock: "flip" })}>${f.on ? "Turn off" : "Turn on"}</button>`;
   return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
     (flst.msg[key] ? `<tr><td colspan="4">${errPanel(flst.msg[key])}</td></tr>` : "");
 }
@@ -410,13 +410,12 @@ async function flagsFlip(key, to) {
   const [app, name] = key.split("/");
   const find = (d) => d?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
   const it = find(relPage() ? afst.data : flst.data);
-  if (!it) return;
+  if (!it || mutating("flip")) return;
   if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
-  flst.busy = key; flst.msg[key] = "";
+  flst.msg[key] = "";
   relst.render();
-  try { await mutate({ route: "/api/settings/apps/set", params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
+  try { await mutate({ route: "/api/settings/apps/set", pending: `flip:${key}`, params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
-  flst.busy = "";
   if (relPage()) refreshAppFlags(); else flagsRefresh();
 }
 
@@ -447,14 +446,14 @@ const apst = { page: "", data: null, err: null };
 // a pipeline (the tag, the runs it started, the runs those started, the channels), then every cut
 // of the version with each workflow's result. A version may be one cut's tag, which draws that cut.
 const rlst = { page: "", data: null, err: null };
-// One run of a stage: its workflow (to its run page), state and time, then each job not green.
+// One run of a stage: its workflow (to its run page), state and time, its jobs' runner waits, then each job not green.
 function relAction(a) {
   const jobs = a.jobs.filter((j) => j.state !== "green");
   const green = a.jobs.length - jobs.length;
   const job = (j) => `<div class="${j.state === "red" ? "bad" : "muted"}">${esc(j.name)} ${esc(j.state)}${j.failing ? ` at ${esc(j.failing)}` : ""}</div>`;
   return `<div class="rjob ${esc(a.state)}"><a href="${esc(a.href)}"><b>${esc(a.workflow)}</b></a> <span class="${a.state === "red" ? "bad" : "muted"}">${esc(a.state)}</span>` +
     `<div class="muted">${esc(a.started_text)}, took ${esc(a.took_text)}${/^https:/.test(a.url || "") ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">forge</a>` : ""}</div>` +
-    jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
+    (a.wait_text ? `<div class="muted">${esc(a.wait_text)}</div>` : "") + jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
     (a.jobs_note ? `<div class="muted">${esc(a.jobs_note)}</div>` : "") + `</div>`;
 }
 // One release_page::Page's pipeline (the cut on show: its cut run, tag, runs by what started them, channels)
