@@ -4,10 +4,18 @@
 //! replaced printed, byte for byte.
 
 use super::kpi::{median, put, Obj};
-use super::live::starts;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
+
+/// The SessionStart rows of a process start with a ready time.
+pub(super) fn starts(rows: &[Value]) -> Vec<&Value> {
+    (rows.iter())
+        .filter(|r| {
+            r.at("source").as_str() == Some("startup") && r.at("ready_ms").as_f64().is_some()
+        })
+        .collect()
+}
 
 /// `p50(f)`: the median of the numbers, rounded; null with none.
 fn p50<'a>(v: impl Iterator<Item = &'a Value>) -> Value {
@@ -64,14 +72,15 @@ pub fn report(rows: &[Value], lim: &Value, t: i64) -> Option<Value> {
     let max = lim.at("startup_ready_ms_p50_max").clone();
     let all = starts(rows);
     let k = n.as_f64()? as i64;
-    let w: Vec<&Value> = if k <= 0 {
-        all
+    let skip = if k <= 0 {
+        0
     } else {
-        all[all.len().saturating_sub(k as usize)..].to_vec()
+        all.len().saturating_sub(k as usize)
     };
+    let w = &all[skip..];
     let ready = p50(w.iter().map(|r| r.at("ready_ms")));
     let newest = rows.last().map_or(Value::Null, |r| r.at("epoch").clone());
-    let ph = phases(&w);
+    let ph = phases(w);
     let mcp: Vec<(&Value, &Value)> = (w.iter())
         .flat_map(|r| hooks(r.at("mcp")))
         .map(|m| (m.at("name"), m.at("spawn_ms")))

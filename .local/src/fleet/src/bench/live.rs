@@ -3,7 +3,9 @@
 //! readers print. Each prints what the jq it replaced printed, byte for byte.
 
 use super::churn::{self, Churn};
-use super::kpi::{in_win, median, put, Obj};
+use super::kpi::{in_win, median, put, round_to, Obj};
+use super::outcomes;
+use super::startup::starts;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -50,22 +52,17 @@ fn offset(r: &[char]) -> i64 {
 /// The JSON values of `f` before its first text that is not one (`jq -c 'objects' f || true`
 /// keeps the objects among them); none when it cannot be read.
 pub(super) fn prefix(f: &Path) -> Vec<Value> {
-    let Ok(bytes) = std::fs::read(f) else {
+    let Ok(text) = outcomes::read(f) else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&bytes);
     json::stream(&text)
         .map_while(Result::ok)
         .map(|(v, _)| v)
         .collect()
 }
 
-fn round1(x: f64) -> Value {
-    Value::Num((x * 10.0).round() / 10.0)
-}
-
 /// `{k: {"7d": w(7), "28d": w(28)}}` for each key `w` returns, in its order.
-fn windows(w: impl Fn(i64) -> Obj) -> Obj {
+pub(super) fn windows(w: impl Fn(i64) -> Obj) -> Obj {
     let (a, b) = (w(7), w(28));
     a.into_iter()
         .zip(b)
@@ -134,20 +131,11 @@ fn asks(text: &str, t: i64) -> Obj {
         vec![
             (
                 "human_answered_per_day".into(),
-                round1(touch as f64 / d as f64),
+                round_to(touch as f64 / d as f64, 1),
             ),
             ("ask_wait_p90_min".into(), p90),
         ]
     })
-}
-
-/// STARTUP_JQ's `starts`: the SessionStart rows of a process start with a ready time.
-pub(super) fn starts(rows: &[Value]) -> Vec<&Value> {
-    (rows.iter())
-        .filter(|r| {
-            r.at("source").as_str() == Some("startup") && r.at("ready_ms").as_f64().is_some()
-        })
-        .collect()
 }
 
 /// startup_kpi: the median ms from a process start to the turn-1 context over the starts in the
@@ -166,14 +154,13 @@ fn startup(rows: &[Value], t: i64) -> Obj {
 /// sandbox_kpi: of the named lanes that ran claude or codex in the window (calls.jsonl), the
 /// percent whose newest call ran under a lane sandbox profile; none when the calls cannot be read.
 fn sandbox(calls: &[Value], t: i64) -> Obj {
-    let none = Value::Str(String::new());
     let c: Vec<(&Value, bool, i64)> = (calls.iter())
-        .filter(|r| matches!(r, Value::Obj(_)) && *r.or("agent", &none) != none)
+        .filter(|r| matches!(r, Value::Obj(_)) && churn::set(r.at("agent")))
         .filter(|r| matches!(r.at("harness").as_str(), Some("claude" | "codex")))
         .filter_map(|r| {
             Some((
                 r.at("agent"),
-                *r.or("sandbox", &none) != none,
+                churn::set(r.at("sandbox")),
                 epoch(r.at("at").as_str()?)?,
             ))
         })
@@ -198,7 +185,7 @@ fn sandbox(calls: &[Value], t: i64) -> Obj {
         let on = newest.iter().filter(|n| n.2).count();
         let pct = match newest.len() {
             0 => Value::Null,
-            n => round1(on as f64 * 100.0 / n as f64),
+            n => round_to(on as f64 * 100.0 / n as f64, 1),
         };
         vec![("sandboxed_lane_pct".into(), pct)]
     })
@@ -215,7 +202,7 @@ fn pool(reads: &[Value]) -> Obj {
         return Vec::new();
     }
     let v = |i: usize| match reads.get(i).and_then(|r| r.at("-").as_f64()) {
-        Some(x) if x.is_finite() => Value::Num((x * 1000.0).round() / 1000.0),
+        Some(x) if x.is_finite() => round_to(x, 3),
         _ => Value::Null,
     };
     vec![(
