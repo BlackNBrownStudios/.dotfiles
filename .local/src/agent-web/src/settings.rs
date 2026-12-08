@@ -10,7 +10,8 @@
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
@@ -285,14 +286,14 @@ async fn releases() -> ApiResult<hub_core::releases::Releases> {
 /// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
 /// did not read. The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
 /// page's `rf` keys ask for, so each app keeps its rollout and commit and no `items`.
-pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Json<Value>> {
+pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Response> {
     let app = q.get("app").map_or("", String::as_str);
     if app.is_empty() {
-        return Ok(Json(with_flags(&*flags().await?, &q)));
+        return Ok(with_flags(&*flags().await?, &q));
     }
     let (p, rel) = tokio::try_join!(flags(), releases())?;
     match app_flags::of_app(&p, &rel, app) {
-        Ok(Some(page)) => Ok(Json(with_flags(&page, &q))),
+        Ok(Some(page)) => Ok(with_flags(&page, &q)),
         Ok(None) => Err(bad(
             StatusCode::NOT_FOUND,
             format!("Releases has no app {app}"),
@@ -302,10 +303,9 @@ pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Json<Value>> {
 }
 
 /// A flags read with its flags as the `flags` table in place of each app's `items`.
-fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Value {
+fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Response {
     let table = crate::releases::table_of(&release_lists::flags(p), q, "flags");
-    let mut v = serde_json::to_value(p).unwrap_or_else(|e| json!({ "error": e.to_string() }));
-    if let Some(o) = v.as_object_mut() {
+    let json = crate::infra::with_tables(p, [("flags", table)], |o| {
         for a in o
             .get_mut("apps")
             .and_then(Value::as_array_mut)
@@ -316,9 +316,8 @@ fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Value {
                 a.remove("items");
             }
         }
-        o.insert("tables".into(), json!({ "flags": table }));
-    }
-    v
+    });
+    ([(header::CONTENT_TYPE, "application/json")], json).into_response()
 }
 
 #[derive(Deserialize)]

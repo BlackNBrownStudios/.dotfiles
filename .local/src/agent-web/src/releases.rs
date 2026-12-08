@@ -15,7 +15,7 @@ use hub_core::app_status::AppStatus;
 use hub_core::queue::Item;
 use hub_core::releases::{self, App, Releases};
 use hub_core::session_actions::{Runner, System};
-use hub_core::table::{Keys, Row, Summary, View};
+use hub_core::table::{Row, Summary, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -82,11 +82,12 @@ pub fn table_of<R: Row + Serialize>(rows: &[R], q: &ViewQuery, name: &str) -> Va
         .find(|(n, _)| *n == name)
         .map(|(_, p)| *p)
         .expect("a releases table is one of TABLES");
-    let keys = Keys::of(q, pre);
-    let (mut kept, mut table) = keys.view::<R>().summary(rows);
-    let per = hub_core::layout::page_rows(&format!("releases/{name}"));
-    hub_core::table::page(&mut kept, &mut table, keys.page(), per);
-    json!({ "rows": kept, "table": table })
+    crate::infra::paged(
+        rows,
+        q,
+        pre,
+        hub_core::layout::page_rows(&format!("releases/{name}")),
+    )
 }
 
 /// A query key, blank when absent.
@@ -362,37 +363,26 @@ fn version_json(page: &hub_core::version_page::Page, errors: &[String], q: &View
 /// An app's status page (`hub_core::app_status`) with its incidents as the `incidents` table under
 /// the view the page's `ri` keys ask for, sent once.
 pub fn app_page(p: &AppStatus, q: &ViewQuery) -> String {
-    let mut v = serde_json::to_value(p).unwrap_or_else(|e| json!({ "errors": [e.to_string()] }));
-    if let Some(o) = v.as_object_mut() {
-        o.remove("incidents");
-        o.insert(
-            "tables".into(),
-            json!({ "incidents": table_of(&p.incidents, q, "incidents") }),
-        );
-    }
-    v.to_string()
+    crate::infra::with_tables(
+        p,
+        [("incidents", table_of(&p.incidents, q, "incidents"))],
+        |_| {},
+    )
 }
 
-/// `#releases/apps/<app>`'s read (`hub_core::app_status`): release-state and eight
-/// VictoriaMetrics queries, so the app last asked for is kept `infra::CACHE_SECS`, like a machine's
-/// page, and each request draws its own view of it.
-pub struct AppPages(ReadCache<AppStatus, { crate::infra::CACHE_SECS }, String>);
-
-impl AppPages {
-    pub const fn new(name: &'static str) -> Self {
-        Self(ReadCache::new(name))
-    }
-
-    pub async fn app(&self, app: String) -> Result<Arc<AppStatus>, (StatusCode, String)> {
+impl crate::infra::Pages<AppStatus> {
+    /// `#releases/apps/<app>`'s read (`hub_core::app_status`): release-state and eight
+    /// VictoriaMetrics queries, so it is kept `CACHE_SECS` like a machine's page, and each request
+    /// draws its own view of it (`app_page`).
+    pub async fn app(&self, app: String, q: ViewQuery) -> Result<String, (StatusCode, String)> {
         let a = app.clone();
-        let read = async move {
-            let now = hub_core::jobs::now();
-            crate::cache::off(move || hub_core::app_status::read(&System, &a, now))
-                .await
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-                .map_err(|e| (StatusCode::NOT_FOUND, e))
-        };
-        self.0.get(app, read).await
+        let page = self
+            .get(app, async move {
+                let now = hub_core::jobs::now();
+                move || hub_core::app_status::read(&System, &a, now)
+            })
+            .await?;
+        crate::infra::as_json(page, q, app_page).await
     }
 }
 

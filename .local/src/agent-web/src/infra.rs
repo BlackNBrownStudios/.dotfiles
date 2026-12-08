@@ -21,7 +21,7 @@ use crate::cache::{off, within, ReadCache};
 /// Prometheus evaluates the rules every minute; a second tab or a reload inside this window is
 /// served the last answer instead of asking again. Alertmanager is asked in the same gather, so
 /// this is its cadence too.
-pub(crate) const CACHE_SECS: u64 = 30;
+const CACHE_SECS: u64 = 30;
 
 /// The tables on the tab and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`,
 /// `mdir` for Machines); infra.js `INFRA_TABLES` is written from it (assets.rs `generated`). Jobs keeps the plain keys.
@@ -235,7 +235,7 @@ impl Cache {
     }
 }
 
-/// One record page cache (a machine's, a pool's; an app's is releases::AppPages), kept for the name last asked for: each page's
+/// One record page cache (a machine's, a pool's, an app's), kept for the name last asked for: each page's
 /// history is three week-long range queries (a machine's recent jobs also a pass over the jobs
 /// archive), so a reload or the page's own refresh inside `CACHE_SECS` is served the last read.
 /// The app keeps one per kind of page, so opening a pool does not drop the machine read. A page
@@ -346,7 +346,7 @@ impl<T: Send + Sync + 'static> Pages<T> {
 }
 
 /// A kept page as JSON under the request's view, made off the async threads.
-async fn as_json<T: Send + Sync + 'static>(
+pub(crate) async fn as_json<T: Send + Sync + 'static>(
     page: Arc<T>,
     q: ViewQuery,
     json: fn(&T, &ViewQuery) -> String,

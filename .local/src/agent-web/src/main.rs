@@ -126,7 +126,7 @@ struct AppState {
     machines: infra::Pages<hub_core::machine_page::MachinePage>,
     pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
-    apps: releases::AppPages,
+    apps: infra::Pages<hub_core::app_status::AppStatus>,
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
@@ -227,7 +227,7 @@ fn new_state(
         infra: infra::Cache::default(),
         machines: infra::Pages::new("machine-page"),
         pools: infra::Pages::new("pool-page"),
-        apps: releases::AppPages::new("app-page"),
+        apps: infra::Pages::new("app-page"),
         jobs: jobs::Cache::default(),
         schedules: schedules::Cache::default(),
         stack: stack::Cache::default(),
@@ -1115,7 +1115,7 @@ async fn releases_app(
     if app.is_empty() {
         return Err(bad(StatusCode::BAD_REQUEST, "an app is required"));
     }
-    let json = releases::app_page(&*s.apps.app(app).await?, &q);
+    let json = s.apps.app(app, q).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
