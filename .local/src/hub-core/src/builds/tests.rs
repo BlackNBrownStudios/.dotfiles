@@ -664,14 +664,27 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
         (7, 3, Some(0.4286))
     );
     // The one cancelled run is left out of the rate and shown beside it: 1 of the 8 that finished.
-    assert_eq!((app.all.cancelled, app.all.cancelled_share), (1, Some(0.125)));
     assert_eq!(
-        (app.workflows["Tests"].cancelled, app.workflows["Tests"].cancelled_share),
+        (app.all.cancelled, app.all.cancelled_share),
+        (1, Some(0.125))
+    );
+    assert_eq!(
+        (
+            app.workflows["Tests"].cancelled,
+            app.workflows["Tests"].cancelled_share
+        ),
         (1, Some(0.1429))
     );
-    assert_eq!(app.workflows["Lint"].cancelled_share, Some(0.0), "the control: no cancel there");
     assert_eq!(
-        (app.workflows["Tests"].pass.runs, app.workflows["Tests"].pass.green),
+        app.workflows["Lint"].cancelled_share,
+        Some(0.0),
+        "the control: no cancel there"
+    );
+    assert_eq!(
+        (
+            app.workflows["Tests"].pass.runs,
+            app.workflows["Tests"].pass.green
+        ),
         (6, 2)
     );
     let main = pass_by_repo(&rows, NOW - 86400, NOW, Some("main"));
