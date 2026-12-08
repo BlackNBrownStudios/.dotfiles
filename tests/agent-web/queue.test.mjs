@@ -1253,3 +1253,38 @@ test("the rail's head says its verdict line once, with that line's links; a stag
   assert.match(held, /<b>dispatch<\/b> An urgent item/);
   assert.doesNotMatch(drawStrip(rail(), null, "dispatch"), /class="muted fq"/, "no question, no empty line");
 });
+
+// agent-web-shot waits on #main's data-drawn. A page opened on `#flow/inbox` learns the inbox is the
+// picked panel only when /api/flow lands, so its waiting-lines read starts after the rail's: the mark
+// holds off until that read answers too (ar-8227), else the shot shows "Reading the waiting lines...".
+test("a page opened on #flow/inbox is marked drawn only after the waiting lines answer", async () => {
+  const main = Object.assign(el(), { dataset: {} }), frames = [], waits = new Map(), urls = [], ready = [];
+  const d = { ...doc, getElementById: (id) => (id === "main" ? main : doc.getElementById(id)), addEventListener: (ev, f) => { if (ev === "DOMContentLoaded") ready.push(f); } };
+  const reply = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" });
+  const c = vm.createContext({
+    console, document: d, window: { addEventListener() {} }, URLSearchParams,
+    setInterval: () => 0, clearInterval() {}, setTimeout: () => 0,
+    performance: { now: () => 1 },
+    requestAnimationFrame: (f) => frames.push(f),
+    EventSource: function () { return { addEventListener() {}, close() {} }; },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    MutationObserver: function () { return { observe() {}, disconnect() {} }; },
+    location: { pathname: "/", hash: "#flow/inbox" },
+    history: { url: "", replaceState(a, b, u) { this.url = u; } },
+    // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url.split("?")[0], () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+  });
+  const page = readFileSync(new URL("../src/index.html", dir), "utf8");
+  for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });
+  ready.forEach((f) => f());
+  vm.runInContext("conn.open = true; drawnCheck()", c);
+  const flush = async () => { await settle(); await settle(); for (const f of frames.splice(0)) f(); await settle(); };
+  const answerAll = async (skip) => { for (const [u, f] of [...waits]) if (u !== skip) { waits.delete(u); f(); } await flush(); };
+  await answerAll("/api/tasks/inbox");
+  await answerAll("/api/tasks/inbox");
+  assert.ok(urls.some((u) => u.startsWith("/api/tasks/inbox")), `the inbox's lines are read: ${urls.join(" ")}`);
+  assert.equal(main.dataset.drawn, undefined, "the waiting lines are still out");
+  for (let i = 0; i < 4 && waits.size; i++) await answerAll();
+  await flush();
+  assert.equal(main.dataset.drawn, "flow", `reads: ${urls.join(" ")}; tab ${vm.runInContext("st.tab", c)}`);
+});
