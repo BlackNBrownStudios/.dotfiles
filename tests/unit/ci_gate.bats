@@ -791,25 +791,35 @@ needs = [needs] if isinstance(needs, str) else needs
 sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'" in str(job.get("if", "")) else 1)' "$1"
 }
 
-@test "the weights job reads the table main saved to the cache, and with none weighs by @test count" {
-  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=shard-weights-77-1 run run_weights "$WF" table pull_request
+@test "the weights job reads the table main saved as an artifact, and with none weighs by @test count" {
+  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial 'Shard weights: 2 files from the table main saved as shard-weights-77-1'
+  assert_output --partial 'Shard weights: 2 files from the table run 77 saved'
   run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
   assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
   run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
   assert_output 1
-  # A cold cache: a warning, an empty table and no weights file, so the shards weigh by @test count.
+  # No artifact ever saved: a warning, an empty table and no weights file, so the shards weigh by @test count.
   run run_weights "$WF" table pull_request
   assert_success
-  assert_output --partial '::warning::no shard weights table in the Actions cache'
+  assert_output --partial '::warning::no shard-weights artifact'
   [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
-  # The table comes from a cache restore, never a fixed key (the weights job saves none).
+  # The table comes from the artifact API, which every runner kind reads; the Actions cache is not
+  # used for it (its version hashes the compression, so a hosted runner missed a pool pod's entry,
+  # run 46734186680), and a failed lookup or download fails the job (no continue-on-error).
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
-r = [s for s in steps if s.get("id") == "restore"][0]
-print(r["uses"], r["with"]["path"], r["with"]["restore-keys"])' "$WF"
-  assert_output 'actions/cache/restore@v4 .shard-weights.tsv shard-weights-'
+uses = [s.get("uses", "") for s in steps]
+find = [s for s in steps if s.get("id") == "restore"][0]
+dl = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")][0]
+print(any(u.startswith("actions/cache") for u in uses), "tests/weights-run.sh" in find["run"], dl["with"]["name"], dl.get("continue-on-error", False), find.get("continue-on-error", False))' "$WF"
+  assert_output 'False True shard-weights False False'
+  # Negative control: a workflow that restores the table from the cache again is caught.
+  sed 's#uses: actions/download-artifact@v4#uses: actions/cache/restore@v4#' "$WF" >"$BATS_TEST_TMPDIR/cache.yml"
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+print(any(s.get("uses", "").startswith("actions/cache") for s in steps))' "$BATS_TEST_TMPDIR/cache.yml"
+  assert_output 'True'
 }
 
 # run_gate_table <wf> <full>: the gate job's table step in a scratch dir, with the real shard.sh,
@@ -845,7 +855,7 @@ print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh
   assert_success
   run grep -v '^#' "$g/.shard-weights.tsv"
   assert_output "$(printf '9.0\tunit/b.bats\n3.0\tunit/n.bats')"
-  # A cold cache: this run's times alone.
+  # No saved table: this run's times alone.
   STUB_TABLE='' STUB_RUN='n.bats:3' run run_gate_table "$WF" false
   assert_success
   run grep -v '^#' "$g/.shard-weights.tsv"
@@ -857,12 +867,12 @@ print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh
   run grep -c 'unit/a.bats' "$g/.shard-weights.tsv"
   assert_output 1
   # The table step runs before the one that renames the suites by tier (shard.sh --junit would
-  # read unit/unit/<file>), and the save keys a rerun apart from its first attempt.
+  # read unit/unit/<file>), and the save names the artifact the weights job reads (a rerun overwrites its own).
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
 ids = [s.get("id") for s in steps]
-print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["with"]["key"])' "$WF"
-  assert_output 'True shard-weights-${{ github.run_id }}-${{ github.run_attempt }}'
+print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["uses"].split("@")[0], steps[ids.index("save")]["with"]["name"])' "$WF"
+  assert_output 'True actions/upload-artifact shard-weights'
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
   # files, so it merges. A fast tier with a shard past its timeout reads cancelled and
   # still saves the other shards' times: a run that saved nothing then never seeded a cold cache.
@@ -957,4 +967,35 @@ needs_editors() {
   printf '@test "x" {\n  nvim --headless -c q\n}\n' >"$BATS_TEST_TMPDIR/t/unit/sneaky.bats"
   run needs_editors "$BATS_TEST_TMPDIR/t"
   assert_output 'unit/sneaky.bats'
+}
+
+# weights_run <json>: tests/weights-run.sh with a stub curl that answers the artifact list with <json>
+# (STUB_CURL_RC, when set, is curl's exit code and prints nothing).
+weights_run() {
+  local d=$BATS_TEST_TMPDIR/wr
+  rm -rf "$d" && mkdir -p "$d/bin"
+  printf '%s\n' '#!/bin/bash' 'echo "curl $*" >>"$W/calls.log"' '[ -z "${STUB_CURL_RC:-}" ] || exit "$STUB_CURL_RC"' 'printf "%s\n" "$STUB_JSON"' >"$d/bin/curl"
+  chmod +x "$d/bin/curl"
+  PATH="$d/bin:$PATH" W=$d STUB_JSON=$1 GH_TOKEN=t GITHUB_REPOSITORY=o/r "$BATS_TEST_DIRNAME/../weights-run.sh"
+}
+
+@test "weights-run.sh names the run of the newest live shard-weights artifact, nothing when none exists, and fails when the API cannot be read" {
+  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11}},{"created_at":"2026-12-03T01:00:00Z","expired":false,"workflow_run":{"id":33}},{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55}},{"created_at":"2026-12-02T01:00:00Z","expired":false,"workflow_run":{"id":22}}]}'
+  assert_success
+  assert_output 33
+  run grep -c 'name=shard-weights' "$BATS_TEST_TMPDIR/wr/calls.log"
+  assert_output 1
+  # Nothing saved yet, or every artifact expired: no output and success, the weights job warns.
+  run weights_run '{"artifacts":[]}'
+  assert_success
+  assert_output ''
+  run weights_run '{"artifacts":[{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55}}]}'
+  assert_success
+  assert_output ''
+  # A failed call or an answer that is not the list is a failure, never "no table".
+  STUB_CURL_RC=22 run weights_run '{}'
+  assert_failure
+  assert_output --partial 'could not list the shard-weights artifacts'
+  run weights_run '<html>502</html>'
+  assert_failure
 }

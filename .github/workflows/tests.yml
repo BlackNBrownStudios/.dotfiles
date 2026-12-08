@@ -111,7 +111,7 @@ jobs:
   # so no one cut reaches 5, and a run beside 4 or more others on the pool reads p90 9.0 against 7.5.
   # Each job's timeout-minutes is its hang guard, above that job's own p99, never a lever. tests/pick.sh lists the files, and
   # tests/shard.sh splits them across runners, balanced by the seconds in the table main's gate job saves
-  # to the Actions cache from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
+  # as the shard-weights artifact from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
   # eight shards a run picking the family still read p90 6.4 min over 54 runs, its slowest shard
   # one file of 450-750 s (run_floors, run_harness, reap: about 300 s of wall each), so those
@@ -151,15 +151,15 @@ jobs:
   #
   # The table and the pick are computed once, here, because two shards splitting by two tables
   # or two picks can each leave a file out. The table is the newest one a main run saved to the
-  # Actions cache (the gate job's table steps): each main run whose fast shards ran lays its JUnit
+  # artifact `shard-weights` (the gate job's table steps): each main run whose fast shards ran lays its JUnit
   # times over the one before (shard.sh --merge), and a green full run (the schedule, a manual run)
-  # starts it over, so a deleted file leaves it; a red one may lack a shard's files, so it merges. A pull request reads main's caches, so the table
-  # is one restore and always the newest main run with JUnit. Why: listing main's runs and
+  # starts it over, so a deleted file leaves it; a red one may lack a shard's files, so it merges. Any run
+  # reads the artifact by the API (tests/weights-run.sh), so the table is one download and always the newest main run with JUnit. Why: listing main's runs and
   # downloading their JUnit here took 9-22 s on the critical path, where the image job ends first,
   # and the newest full run it read was 7 days old on 2026-11-30, the day's schedule run cancelled
   # (plan ar-7120 P5); a file added since a table's run weighs the tier median, and the 6-day-old
   # table of PR #3972's first run left 37 files of one shard at it, which ran into its timeout.
-  # No table (a cold cache: run the workflow on main by hand to fill it) means every shard weighs
+  # No table (never saved: run the workflow on main by hand to fill it) means every shard weighs
   # its files by @test count, said on the Summary page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
   # with no table), so a small pick no longer holds 16 runners (ar-3036, tests/shard.sh --matrix).
@@ -214,27 +214,36 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
-      # The key is never saved by a weights job, so the restore takes the newest table by prefix.
-      - name: Restore main's shard weights table
+      # The table is the `shard-weights` artifact the newest main gate job uploaded, read through the
+      # API from any runner kind. It was an Actions cache entry, whose version hashes the compression
+      # method: a pool pod (gzip) and a hosted runner (zstd) never saw each other's entry, and a hosted
+      # weights job split by @test count (run 46734186680, ar-8047). A failed lookup or download
+      # fails this job; only a repo that never saved a table, or past its retention, has none.
+      - name: Find the run that saved main's shard weights table
         id: restore
-        uses: actions/cache/restore@v4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"
+      - name: Download main's shard weights table
+        if: ${{ steps.restore.outputs.run != '' }}
+        uses: actions/download-artifact@v4
         with:
-          path: .shard-weights.tsv
-          key: shard-weights-${{ github.run_id }}
-          restore-keys: shard-weights-
+          name: shard-weights
+          run-id: ${{ steps.restore.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Shard weights
         id: table
         env:
-          SAVED: ${{ steps.restore.outputs.cache-matched-key }}
+          SAVED: ${{ steps.restore.outputs.run }}
         run: |
           mb=$(du -sm .git/objects | cut -f1)
           [ "$mb" -le 20 ] || echo "::warning::the text-only checkout fetched $mb MB of objects (budget 20): a binary type is missing from its sparse list"
           table=
           if [ -s .shard-weights.tsv ]; then
             table=$(<.shard-weights.tsv)
-            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table main saved as $SAVED" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Shard weights: $(grep -vc '^#' <<<"$table") files from the table run $SAVED saved" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::no shard weights table in the Actions cache; every shard weighs its files by @test count"
+            echo "::warning::no shard-weights artifact (run the workflow on main by hand to save one); every shard weighs its files by @test count"
             echo "Shard weights: none, so every shard weighs its files by @test count" >>"$GITHUB_STEP_SUMMARY"
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
@@ -624,6 +633,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     # Each draw step has its own 1-minute guard, so a hung API call fails that step, which
     # continue-on-error absorbs, and the check still runs inside the job's guard. The draw steps
     # run only when a tier ran.
@@ -645,22 +655,30 @@ jobs:
         with:
           pattern: junit-*
           path: junit
-      - uses: actions/cache/restore@v4
+      - name: Find the run that saved the shard weights table
         id: saved
-        if: ${{ env.TABLE == 'true' && env.FULL != 'true' }}
+        if: ${{ env.TABLE == 'true' && env.FULL != 'true' && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        id: previous
+        if: ${{ steps.saved.outputs.run != '' }}
         timeout-minutes: 1
         continue-on-error: true
         with:
-          path: .shard-weights.tsv
-          key: shard-weights-${{ github.run_id }}
-          restore-keys: shard-weights-
+          name: shard-weights
+          run-id: ${{ steps.saved.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Lay this run's shard times over main's table
         id: table
         if: ${{ env.TABLE == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         env:
-          SAVED: ${{ steps.saved.outputs.cache-matched-key }}
+          SAVED: ${{ steps.saved.outputs.run }}
         run: |
           for t in unit integ editors; do
             ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*
@@ -672,14 +690,19 @@ jobs:
           mv "$RUNNER_TEMP/table.tsv" .shard-weights.tsv
           cut=$(awk -F'\t' '$3 == "cut"' "$RUNNER_TEMP/run.tsv" | wc -l)
           echo "Shard weights saved: $(grep -vc '^#' .shard-weights.tsv) files, $(grep -vc '^#' "$RUNNER_TEMP/run.tsv") timed in this run${old:+, laid over $SAVED}$( ((cut == 0)) || echo ", $cut of them cut at a shard deadline and taken as a floor")" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/save@v4
+      # A rerun of this run replaces its own artifact; the weights job reads the newest by date.
+      - uses: actions/upload-artifact@v4
         id: save
         if: ${{ steps.table.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         with:
+          name: shard-weights
           path: .shard-weights.tsv
-          key: shard-weights-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
       - name: Say when the table was not saved
         if: ${{ env.TABLE == 'true' && (steps.checkout.outcome != 'success' || steps.junit.outcome != 'success' || steps.table.outcome != 'success' || steps.save.outcome != 'success') }}
         run: |
