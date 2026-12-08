@@ -308,7 +308,7 @@ collect_plan_items() {
     # canonical plan's phase N on, and the items name the canonical file (2026-11-14).
     # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and
     # a whole plan filed as one row holds all its phases (plan_whole_rows, ar-5445), read once a run.
-    [ -f "$CACHE/plan_gated" ] || { local bf; bf="$(board_feed)"; { plan_gated_rows "$bf"; plan_whole_rows "$bf"; } > "$CACHE/plan_gated.$BASHPID" && mv -f "$CACHE/plan_gated.$BASHPID" "$CACHE/plan_gated"; }
+    pass_fill "$CACHE/plan_gated" plan_gated_fill
     local canon ptgt pbase=1 pn
     canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
     IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
@@ -454,21 +454,19 @@ collect_emit() {
     "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}"
 }
 
+# plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), under pass_fill.
+plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_whole_rows "$bf"; }
+
 # collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS
 # shards at once, and print them in line order. Each shard takes the next line under a lock as it frees up, so
 # a slow row holds one shard, and writes each row to its own file, read back in order once all are done.
-# Why: a row costs about half a second of git, gh and jq, one after another, and at 88 to 137 rows (2026-12-07)
-# the serial loop ran a tick past fleet-state.service's 120 s timeout, twice running, so the state document
-# aged past FLEET_STATE_STALE_SECS and the shepherd read FAILED (ar-646). The pass caches the rows share fill
-# once under pass_fill, or by mv.
+# Why: FLEET_ROW_SHARDS. The pass caches the rows share fill once under pass_fill.
 collect_shards() {
   local k n=$(( FLEET_ROW_SHARDS > 0 ? FLEET_ROW_SHARDS : 1 )) rows="$CACHE/rows.d"
   mkdir -p "$rows"
   # The shards read the pipe on fd 7 and /dev/null on fd 0, so no command of a row can take a line from it.
-  exec 7<&0
-  for (( k = 1; k <= n; k++ )); do collect_shard ".$k" "$rows" < /dev/null & done
+  for (( k = 1; k <= n; k++ )); do collect_shard ".$k" "$rows" 7<&0 < /dev/null & done
   wait
-  exec 7<&-
   cat "$rows"/* 2>/dev/null   # zero-padded names: the glob's order is the line order
 }
 
@@ -476,7 +474,7 @@ collect_shards() {
 collect_shard() {
   local ROW_SHARD="$1" num line
   while { flock 8; IFS=$'\t' read -r -u 7 num line; } 8>"$CACHE/.rows.lock"; do
-    collect_row > "$2/$(printf '%08d' "$num")"
+    collect_row > "$2/$num"
   done
 }
 
@@ -529,7 +527,7 @@ collect_row() {
 }
 
 collect() {
-  local now heavy line
+  local now heavy
   # The one `project` every row carries is the name the hooks give its directory; a pass that cannot
   # load it fails here, not as a row with no project.
   # shellcheck source=/dev/null
@@ -542,7 +540,7 @@ collect() {
   prof sources collect_sources
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
   { [ -n "$panel" ] && printf '%s\n' "$panel"; prof parked parked_lines "$panel"; prof remote remote_panel_lines; } \
-    | awk 'length($0) { print NR "\t" $0; fflush() }' | collect_shards
+    | awk 'length($0) { printf "%08d\t%s\n", NR, $0; fflush() }' | collect_shards
   [ -z "${CLOSE_SELF:-}" ] || return 0
   prof main_rows main_rows
   prof checkout_rows checkout_rows "$off"

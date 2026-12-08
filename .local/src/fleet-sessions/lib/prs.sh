@@ -32,7 +32,7 @@ store_refresh() {
 # ($CACHE, case-blind), which prs_for, pr_states and item_open_prs all take their columns from. It asks the store to
 # catch up first (store_refresh, a no-op outside close --self). rc as pr_store: 1 unreadable, 3 not listed.
 repo_prs() {
-  local key="${1//\//_}" f rc=0
+  local key="${1//\//_}" f rc
   f="$CACHE/prsraw_${key,,}"
   store_refresh "$1"
   pass_fill "$f.rc" repo_prs_fill "$1" "$f"
@@ -41,11 +41,11 @@ repo_prs() {
   return "$rc"
 }
 
-# repo_prs_fill <store key> <file>: repo_prs's read, under pass_fill: <file>, then its rc in <file>.rc.
+# repo_prs_fill <store key> <file>: repo_prs's read into <file>, under pass_fill of <file>.rc, which gets its rc.
 repo_prs_fill() {
   local rc=0
   pr_store "$1" --checks > "$2" 2>/dev/null || rc=$?
-  printf '%s\n' "$rc" > "$2.rc.$BASHPID" && mv -f "$2.rc.$BASHPID" "$2.rc"
+  echo "$rc"
 }
 
 # prs_prefetch: the pass's PR reads in one: `prs all --checks --by-repo` reads the run ledger and the job archive once for
@@ -88,13 +88,14 @@ prs_for() {
   cat "$key"
 }
 
-# prs_for_fill <dir> <key>: prs_for's read, under pass_fill: the trains, queue, slot and failed files, then <key> by mv.
+# prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot and failed files beside <key>.
 prs_for_fill() {
-  local dir="$1" key="$2" tmp="$2.$BASHPID" repo out rc=0
+  local dir="$1" key="$2" repo out rows rc=0
   repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
   out="$(repo_prs "$repo")" || rc=$?
-  if [ "$rc" = 0 ] && jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
-       <<<"$out" > "$tmp" 2>/dev/null; then
+  if [ "$rc" = 0 ] && rows="$(jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
+       <<<"$out" 2>/dev/null)"; then
+    [ -z "$rows" ] || printf '%s\n' "$rows"
     # The open trains (train_of), "number \t head \t member numbers": the title is the store's, the body is not.
     [ -z "$FLEET_TRAIN_BRANCH" ] || jq -r --arg p "$FLEET_TRAIN_BRANCH" '.[] | select(.state == "OPEN" and ((.branch // "") | startswith($p)))
         | [.number, .head_sha // "-", ([(.title // "") | scan("#([0-9]+)")[0]] | join(" "))] | @tsv' \
@@ -107,9 +108,8 @@ prs_for_fill() {
         <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
     [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
         <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
-  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then : > "$tmp"
-  else : > "$tmp"; : > "$key.failed"; unreadable "PR store ($repo)"; fi
-  mv -f "$tmp" "$key"
+  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
+  else : > "$key.failed"; unreadable "PR store ($repo)"; fi
 }
 
 # train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
@@ -182,9 +182,14 @@ queue_place() {
 
 # board_feed -> `notes board --json`, read once a pass ($CACHE/board.json); empty when the board cannot be read.
 board_feed() {
-  local t="$CACHE/board.json.$BASHPID"   # expanded here: an external command's redirection expands in its own process
-  [ -f "$CACHE/board.json" ] || { notes board --json > "$t" 2>/dev/null || : > "$t"; mv -f "$t" "$CACHE/board.json"; }
+  pass_fill "$CACHE/board.json" notes board --json 2>/dev/null
   cat "$CACHE/board.json"
+}
+
+# after_high_rows -> "<gating row id> TAB <id> TAB <priority>" of each open #high or #urgent board row gated #after/<row id>.
+after_high_rows() {
+  board_feed | jq -r '.rows[]? | select(.state == "open" and (.priority == "high" or .priority == "urgent"))
+    | .id as $id | .priority as $p | .tags[]? | select(startswith("after/")) | [ltrimstr("after/"), $id, $p] | @tsv' 2>/dev/null
 }
 
 # critical_rows <row id> -> the open #high and #urgent board rows gated #after/<row id>, as "<id> #<priority>"
@@ -192,12 +197,7 @@ board_feed() {
 # reads as their critical path (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h).
 # One board read a pass (board_feed); a board it cannot read names no rows, as plan_gated_rows does.
 critical_rows() {
-  local t="$CACHE/after_high.$BASHPID"   # expanded here: a pipeline's redirection expands in its own process
-  [ -f "$CACHE/after_high" ] || {
-    board_feed | jq -r '.rows[]? | select(.state == "open" and (.priority == "high" or .priority == "urgent"))
-      | .id as $id | .priority as $p | .tags[]? | select(startswith("after/")) | [ltrimstr("after/"), $id, $p] | @tsv' \
-      > "$t" 2>/dev/null || : > "$t"
-    mv -f "$t" "$CACHE/after_high"; }
+  pass_fill "$CACHE/after_high" after_high_rows
   awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
 }
 
@@ -240,43 +240,38 @@ branch_runs() {
   all="$CACHE/runs_${slug}_$(canonical_remote "$d")"
   one="${all}_${b//\//%2F}" # %2F: feat/x and feat_x are two branches
   pass_fill "$all" branch_runs_all "$d" "$all"
-  pass_fill "$one" branch_runs_one "$d" "$b" "$all" "$one"
+  pass_fill "$one" branch_runs_one "$d" "$b" "$all"
   [ -s "$one" ] || { blind_row; [ -e "$all.down" ] && return 4; return 1; }
   cat "$one"
 }
 
-# branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill: its .down mark, then <file> by mv.
+# branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill, with its .down mark beside <file>.
 branch_runs_all() {
-  local d="$1" all="$2" tmp="$2.$BASHPID" repo rc=0
-  if repo="$(ledger_repo "$d")"; then main_runs "$repo" > "$tmp" 2> "$tmp.why" || rc=$?; else rc=1; fi
+  local d="$1" why="$2.$BASHPID.why" repo out rc=0
+  if repo="$(ledger_repo "$d")"; then out="$(main_runs "$repo" 2> "$why")" || rc=$?; else rc=1; fi
   case $rc in
-    0) ;;
-    3) echo '[]' > "$tmp" ;;
-    4) : > "$tmp"; : > "$all.down"
-       pass_fill "$CACHE/ledger_down" ledger_down_named "$tmp.why" ;;
-    *) : > "$tmp"; unreadable "run ledger ($(basename "$d"))" ;;
+    0) [ -z "$out" ] || printf '%s\n' "$out" ;;
+    3) echo '[]' ;;
+    4) : > "$2.down"
+       pass_fill "$CACHE/ledger_down" ledger_down_named "$why" ;;
+    *) unreadable "run ledger ($(basename "$d"))" ;;
   esac
-  rm -f "$tmp.why"
-  mv -f "$tmp" "$all"
+  rm -f "$why"
 }
 
-# ledger_down_named <why file>: the first ledger outage of the pass, kept in $CACHE/ledger_down and named unreadable once.
+# ledger_down_named <why file>: the first ledger outage of the pass, for $CACHE/ledger_down, named unreadable once.
 ledger_down_named() {
-  local tmp="$CACHE/ledger_down.$BASHPID"
-  head -n1 "$1" > "$tmp"
-  [ -s "$tmp" ] || echo "ledger down: no cause given" > "$tmp"
-  unreadable "run ledger: $(sed 's/^ledger down: //' "$tmp")"
-  mv -f "$tmp" "$CACHE/ledger_down"
+  local l
+  l="$(head -n1 "$1")"
+  l="${l:-ledger down: no cause given}"
+  unreadable "run ledger: ${l#ledger down: }"
+  printf '%s\n' "$l"
 }
 
-# branch_runs_one <dir> <branch> <repo file> <file>: one branch's runs of the repo's read, under pass_fill.
+# branch_runs_one <dir> <branch> <repo file>: one branch's runs of the repo's read, under pass_fill.
 branch_runs_one() {
-  local tmp="$4.$BASHPID"
-  if [ -s "$3" ]; then
-    jq -c --arg b "$2" 'map(select(.headBranch == $b))' "$3" > "$tmp" 2>/dev/null \
-      || { : > "$tmp"; unreadable "run ledger ($(basename "$1"))"; }
-  else : > "$tmp"; fi
-  mv -f "$tmp" "$4"
+  [ -s "$3" ] || return 0
+  jq -c --arg b "$2" 'map(select(.headBranch == $b))' "$3" 2>/dev/null || { unreadable "run ledger ($(basename "$1"))"; return 1; }
 }
 
 # gate_ci <dir> <PR head branch> <head_oid> <ci> [<red job ids>] [<shell job>] -> <ci> with the branch's dispatched gate runs folded in.
@@ -509,11 +504,12 @@ inflight_done_items() {
 # inflight_done: inflight_done_items, read once a run into $CACHE/inflight_done; a failed read is named
 # unreadable and its row blind, so the phase reads as next, never as queued.
 inflight_done() {
-  local t="$CACHE/inflight_done.$BASHPID"
-  [ -f "$CACHE/inflight_done" ] || { inflight_done_items > "$t" 2>/dev/null || { unreadable "done items' open PRs"; blind_row; }
-    mv -f "$t" "$CACHE/inflight_done"; }
+  pass_fill "$CACHE/inflight_done" inflight_done_fill
   cat "$CACHE/inflight_done"
 }
+
+# inflight_done_fill: inflight_done_items, what it read kept when it fails part way, under pass_fill.
+inflight_done_fill() { inflight_done_items 2>/dev/null || { unreadable "done items' open PRs"; blind_row; }; }
 
 # merged_prs <session_prs json> -> "#7,#9" for the PRs that merged, "-" for none (work_blockers' 23rd argument).
 merged_prs() {

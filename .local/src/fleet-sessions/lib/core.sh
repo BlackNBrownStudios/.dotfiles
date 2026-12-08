@@ -21,15 +21,16 @@ unreadable() { echo "$1" >> "$CACHE/unreadable"; }
 # Its mark is the row's shard's (collect_shard sets ROW_SHARD), as each shard builds its own row.
 blind_row() { : > "$CACHE/blind_row${ROW_SHARD:-}"; }
 
-# pass_fill <file> <command...>: run <command> to fill a pass cache unless <file> exists, under a lock (.<file>.lock: no glob of the cache reads it) and
-# checked again under it, so of the row shards that miss it at once (collect_shards) one fills it and the rest
-# wait and read it. <command> makes <file> last (by mv when it holds data), so a reader that sees it sees the
-# whole fill; one that does not make it has it made empty. fd 9 is closed for <command>, so a process it leaves
+# pass_fill <file> <command...>: fill a pass cache with <command>'s stdout, or nothing when it fails, unless <file> exists,
+# under a lock (.<file>.lock: no glob of the cache reads it) and checked again under it, so of the row shards that miss
+# it at once (collect_shards) one fills it and the rest wait and read it. The output lands by mv, so a reader that sees
+# <file> sees the whole fill and any side file <command> wrote. fd 9 is closed for <command>, so a process it leaves
 # running (an ssh ControlPersist master) does not hold the lock. Nested fills of other files stack.
 pass_fill() {
-  local f=$1; shift
+  local f=$1 t; shift
   [ -e "$f" ] && return 0
-  { flock 9; [ -e "$f" ] || { "$@" 9>&- || :; [ -e "$f" ] || : > "$f"; }; } 9>"${f%/*}/.${f##*/}.lock"
+  t="$f.$BASHPID"   # expanded here: an external command's redirection expands in its own process
+  { flock 9; [ -e "$f" ] || { "$@" > "$t" 9>&- || : > "$t"; mv -f "$t" "$f"; }; } 9>"${f%/*}/.${f##*/}.lock"
 }
 
 # canonical_remote <dir> -> the git remote a checkout's default branch lives on: the Forgejo remote of a
@@ -53,23 +54,27 @@ forge_of() {
 # The canonical remote's own default (merge_proof_branch: its HEAD symref, which a later `git remote add` never
 # sets, else its develop, main or master) is the offline fallback, and a name this clone has no remote ref for is unused.
 default_base() {
-  local d="$1" key pass b slug rem confirmed=
+  local d="$1" key pass slug rem
   slug="$(repo_slug "$d")" || { echo origin/main; return; }
   rem="$(canonical_remote "$d")"
   key="$MAIN_CACHE/base_${slug}_$rem" pass="$CACHE/base_${slug}_$rem"
   if [ -s "$key" ] && [ $(( $(date +%s) - $(date -r "$key" +%s) )) -lt "$FLEET_BASE_TTL" ]; then cat "$key"; return; fi
-  if [ ! -s "$pass" ]; then
-    b="$(cd "$d" && gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)"
-    if [ -n "$b" ] && git -C "$d" rev-parse -q --verify "refs/remotes/$rem/$b" >/dev/null 2>&1; then
-      confirmed=1
-    else
-      b="$(MERGE_PROOF_REMOTE="$rem" merge_proof_branch "$d")"
-    fi
-    # Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call must not pin it.
-    if [ -n "$confirmed" ]; then mkdir -p "$MAIN_CACHE"; echo "$rem/$b" > "$key.$BASHPID" && mv "$key.$BASHPID" "$key"; fi
-    echo "$rem/${b:-main}" > "$pass.$BASHPID" && mv -f "$pass.$BASHPID" "$pass"
-  fi
+  pass_fill "$pass" default_base_fill "$d" "$rem" "$key"
   cat "$pass"
+}
+
+# default_base_fill <dir> <remote> <key>: default_base's one read a pass, under pass_fill.
+default_base_fill() {
+  local d="$1" rem="$2" key="$3" b confirmed=
+  b="$(cd "$d" && gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)"
+  if [ -n "$b" ] && git -C "$d" rev-parse -q --verify "refs/remotes/$rem/$b" >/dev/null 2>&1; then
+    confirmed=1
+  else
+    b="$(MERGE_PROOF_REMOTE="$rem" merge_proof_branch "$d")"
+  fi
+  # Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call must not pin it.
+  if [ -n "$confirmed" ]; then mkdir -p "$MAIN_CACHE"; echo "$rem/$b" > "$key.$BASHPID" && mv "$key.$BASHPID" "$key"; fi
+  echo "$rem/${b:-main}"
 }
 
 # fetch_once <dir>: with FLEET_FETCH=1 (tick sets it), fetch the canonical remote once per repo per pass,

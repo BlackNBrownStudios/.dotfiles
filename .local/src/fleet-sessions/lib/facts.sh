@@ -148,57 +148,51 @@ main_state() {
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
 main_health() {
-  local dir="$1" url key
+  local dir="$1" url key h
   url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
   key="$CACHE/main_$(repo_slug "$dir")"
-  pass_fill "$key" main_health_fill "$dir" "$url" "$key" "$CACHE/blame_$(repo_slug "$dir")"
-  [ "$(cut -f1 "$key")" != UNKNOWN ] || blind_row   # this row read a failed ledger, or a row of the repo before it did
-  cut -f1-3 "$key"
+  pass_fill "$key" main_health_fill "$dir" "$url" "$CACHE/blame_$(repo_slug "$dir")"
+  h="$(cut -f1-3 "$key")"
+  [ "${h%%$'\t'*}" != UNKNOWN ] || blind_row   # this row read a failed ledger, or a row of the repo before it did
+  printf '%s\n' "$h"
 }
 
-# main_health_fill <dir> <origin url> <key> <blame>: main_health's one read a pass, under pass_fill: <blame> first, then
-# <key> by mv, so a row that sees <key> sees both.
+# main_health_fill <dir> <origin url> <blame>: main_health's line, under pass_fill, its suspects in <blame>.
 main_health_fill() {
-  local dir="$1" url="$2" key="$3" blame="$4" base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
-  local tmp="$key.$BASHPID"
+  local dir="$1" url="$2" blame="$3" base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
   : > "$blame"
   base="$(default_base "$dir")"
   b="${base#*/}"
   # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
   # cannot read, as healthy.
   runs="$(branch_runs "$dir" "$b")" || rc=$?
-  if [ "$rc" -eq 4 ]; then
-    printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)" > "$tmp"
-  elif [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then
-    printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$tmp"
-  else
-    while IFS=$'\t' read -r wf red green open; do
-      [ -n "$wf" ] || continue
-      [ -n "$sha" ] || sha="$red"
-      if [ "$open" = - ] || [ "$settle" = - ]; then settle=-
-      elif (( open + FLEET_NIGHTLY_SETTLE_MIN * 60 > settle )); then settle=$(( open + FLEET_NIGHTLY_SETTLE_MIN * 60 )); fi
-      named=""
-      if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
-      elif [ "$green" = - ]; then range="no green in window"
-      elif ! git -C "$dir" cat-file -e "$red^{commit}" 2>/dev/null \
-           || ! git -C "$dir" cat-file -e "$green^{commit}" 2>/dev/null; then range="range not in clone"
-      else
-        range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
-        range="${range% }"
-        if [ -z "$range" ]; then range="no PR in range"
-        elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
-        else range="$(wc -w <<<"$range") PRs since green"; fi
-      fi
-      # No green: the oldest red in view slides as runs age out, so that fact names no sha.
-      if [ "$green" = - ]; then one="$wf ($range)"; else one="$wf @${red:0:8} ($range)"; fi
-      wfs="${wfs:+$wfs, }$one"
-      for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
-    done <<<"$st"
-    # Every field non-empty: read with a tab IFS folds an empty field into the next.
-    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle" > "$tmp"
-    else echo OK > "$tmp"; fi
-  fi
-  mv -f "$tmp" "$key"
+  if [ "$rc" -eq 4 ]; then printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)"; return 0; fi
+  if [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)"; return 0; fi
+  while IFS=$'\t' read -r wf red green open; do
+    [ -n "$wf" ] || continue
+    [ -n "$sha" ] || sha="$red"
+    if [ "$open" = - ] || [ "$settle" = - ]; then settle=-
+    elif (( open + FLEET_NIGHTLY_SETTLE_MIN * 60 > settle )); then settle=$(( open + FLEET_NIGHTLY_SETTLE_MIN * 60 )); fi
+    named=""
+    if [ -n "$FLEET_DEPLOY_PROBES" ] && [[ $wf =~ $FLEET_DEPLOY_PROBES ]]; then range="probes a deployment"
+    elif [ "$green" = - ]; then range="no green in window"
+    elif ! git -C "$dir" cat-file -e "$red^{commit}" 2>/dev/null \
+         || ! git -C "$dir" cat-file -e "$green^{commit}" 2>/dev/null; then range="range not in clone"
+    else
+      range="$(git -C "$dir" log --format=%s "$green..$red" | grep -oE '\(#[0-9]+\)$' | tr -dc '0-9\n' | sort -un | tr '\n' ' ')"
+      range="${range% }"
+      if [ -z "$range" ]; then range="no PR in range"
+      elif [ "$(wc -w <<<"$range")" -le "$FLEET_SUSPECTS_MAX" ]; then named="$range"; range="#${range// / #}"
+      else range="$(wc -w <<<"$range") PRs since green"; fi
+    fi
+    # No green: the oldest red in view slides as runs age out, so that fact names no sha.
+    if [ "$green" = - ]; then one="$wf ($range)"; else one="$wf @${red:0:8} ($range)"; fi
+    wfs="${wfs:+$wfs, }$one"
+    for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
+  done <<<"$st"
+  # Every field non-empty: read with a tab IFS folds an empty field into the next.
+  if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle"
+  else echo OK; fi
 }
 
 # main_blame <dir> <PR> -> the red workflows of <dir>'s main whose suspects name <PR>, comma-joined;

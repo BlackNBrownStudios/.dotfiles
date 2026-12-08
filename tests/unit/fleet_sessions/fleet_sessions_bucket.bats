@@ -1035,8 +1035,7 @@ exec %q "$@"
   rm -rf "$CACHE"
 }
 
-# ar-646: one row at a time, a pass of 88 to 137 rows ran fleet-state.service past its 120 s timeout, the state document
-# went stale and the shepherd read FAILED. Rows sid-1 and sid-2 meet on a fifo as their row starts: each open blocks until
+# ar-646 (why: FLEET_ROW_SHARDS). Rows sid-1 and sid-2 meet on a fifo as their row starts: each open blocks until
 # the other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
 @test "a pass builds its rows in FLEET_ROW_SHARDS shards at once, in the panel's order, each blind row its own (ar-646)" {
   local since=$(( $(date +%s) - 3600 )) i
@@ -1072,14 +1071,15 @@ exec %q "$@"
 
 @test "pass_fill fills a pass cache once while shards miss it at once, and its file is whole when seen (ar-646)" {
   CACHE="$(mktemp -d)"
-  fill() { echo x >> "$CACHE/fills"; printf 'a\nb\n' > "$CACHE/f.tmp"; mv -f "$CACHE/f.tmp" "$CACHE/f"; }
+  fill() { echo x >> "$CACHE/fills"; printf 'a\n'; printf 'b\n'; }
   local i
   for i in 1 2 3 4 5 6 7 8; do { pass_fill "$CACHE/f" fill; cat "$CACHE/f" > "$CACHE/read.$i"; } & done
   wait
   assert_equal "$(wc -l < "$CACHE/fills")" 1
   for i in 1 2 3 4 5 6 7 8; do assert_equal "$(paste -sd, "$CACHE/read.$i")" a,b; done
-  # A command that makes no file still marks the fill done, so a failed read is not retried by every row.
-  pass_fill "$CACHE/g" false
+  # A command that fails part way leaves the file empty, and still marks the fill done, so a failed read is not
+  # retried by every row.
+  pass_fill "$CACHE/g" sh -c 'echo partial; exit 1'
   [ -e "$CACHE/g" ]
   [ ! -s "$CACHE/g" ]
   rm -rf "$CACHE"
