@@ -802,3 +802,26 @@ fn the_streak_reads_as_its_colour_and_count() {
     assert_eq!(row(CI, "x", 9, "").streak_text(), "green 9");
     assert_eq!(row(CI, "x", 0, "").streak_text(), "");
 }
+
+#[test]
+fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
+    let list = [listed("day-log", None), listed("bare", Some(7_000_000))];
+    let mut rows = timer_rows(
+        &list,
+        &parse_show(SHOW_TIMERS),
+        &parse_show(SHOW_UNITS),
+        &[done("day-log", false, 40)],
+        "/h",
+    );
+    let mut off = row(TIMER, "off", 4, "");
+    (off.off, off.grace, off.words) = (true, 600, vec!["off".into()]);
+    rows.push(off);
+    assert!(rows.iter().any(|r| !r.unit.is_empty()));
+    let s = Schedules {
+        at: AT,
+        summary: Shown::sub(&summary(&rows, Some(AT - 600), AT)),
+        rows,
+        errors: vec!["k8s: kubectl not found".into()],
+    };
+    crate::assert_reads_back(&s);
+}

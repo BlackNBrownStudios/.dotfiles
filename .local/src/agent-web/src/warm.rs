@@ -2,12 +2,17 @@
 
 use super::*;
 
-/// The caches a restart loads from disk (`cache/kept.rs`): the ones whose value writes back the
-/// same. Home, the queue list, alerts, builds and schedules skip fields when read back and
-/// projects holds `&'static str`, so each needs a snapshot shape first (an outbox row).
+/// The caches a restart loads from disk (`cache/kept.rs`), so the first visitor after a
+/// landing is answered from memory: the hot ones, whose value writes back the same. Costs keeps
+/// its call log off the wire (too big to send whole) and builds derive fields on read, so neither
+/// reads back the same yet (an outbox row).
 pub fn keep_across_restarts(s: &AppState) {
+    s.home.keep_across_restarts();
     s.queue.keep_across_restarts();
+    s.alerts.keep_across_restarts();
+    s.schedules.keep_across_restarts();
     s.session_table.keep_across_restarts();
+    projects::GATHERED.keep_across_restarts();
 }
 
 /// How long start waits for the sidebar's first read before it binds anyway, so a hung `tmux` or

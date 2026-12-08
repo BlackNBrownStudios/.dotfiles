@@ -11,8 +11,8 @@ name: gate guard
 # from the base branch and main: a PR cannot loosen the check that judges it. This repo is public,
 # and GitHub blocks pull_request_target on a public repo by default from 2026-12-02 (every run here
 # ended startup_failure with 0 jobs), so here it runs on pull_request: the checker still comes from
-# main, the token stays read-only, and a PR that edits this file is the human's to merge (agent-land
-# WORKFLOW_HUMAN; ar-7916). No step runs the PR's code; the checkout of its head is read with git
+# main, the token stays read-only, and a PR that edits this file merges only past a second agent's
+# review (agent-land workflow_gate; ar-7916). No step runs the PR's code; the checkout of its head is read with git
 # alone. overlay: true (the private repo) adds the two checks that need both dotfiles trees at
 # once: fact-owners over the private bin, and the rules register's enforcer and prose-count check.
 # Plan everything-should-wondrous-snail P3.
