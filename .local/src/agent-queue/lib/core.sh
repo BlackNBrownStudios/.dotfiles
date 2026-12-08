@@ -84,7 +84,7 @@ find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
 
 # latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
 # path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one
-# finished last (row_last_done too).
+# finished last.
 latest_done() { aq_store latest-done "$1" || store_rc $? || return 0; }
 newest_done() { aq_store newest-done || store_rc $? || return 0; }
 
@@ -404,4 +404,14 @@ pr_list() {
 store_hook() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
+}
+
+# fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
+# decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
+# Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
+# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point) and a show
+# that finds no item (cmd_show).
+fresh_item() {
+  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
+    AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
 }

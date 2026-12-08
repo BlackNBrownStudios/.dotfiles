@@ -105,6 +105,8 @@ plan_phase_key() {
 # `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
 # replays a landed phase's task word for word and owns no phase, so its task never names the plan
 # (a canary is filed with no `plan:` field, so that branch needs no guard).
+# names_plan and holds_plan have a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, holds_phase) until
+# P7 and P47 of plesa-wlak-me-through-expressive-hamster port these readers: change both together.
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def names_plan($p): ($p | split("/") | last) as $b

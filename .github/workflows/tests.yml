@@ -157,8 +157,8 @@ jobs:
   # is one restore and always the newest main run with JUnit. Why: listing main's runs and
   # downloading their JUnit here took 9-22 s on the critical path, where the image job ends first,
   # and the newest full run it read was 7 days old on 2026-11-30, the day's schedule run cancelled
-  # (plan ar-7120 P5); a file added since a table's run weighs the tier median, and the 6-day-old
-  # table of PR #3972's first run left 37 files of one shard at it, which ran into its timeout.
+  # (plan ar-7120 P5); a file added since a table's run weighs the tier p90 (ar-8051); at the median, the 6-day-old
+  # table of PR #3972's first run left 37 files of one shard underweighed, and it ran into its timeout.
   # No table (a cold cache: run the workflow on main by hand to fill it) means every shard weighs
   # its files by @test count, said on the Summary page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
@@ -511,8 +511,8 @@ jobs:
           tests/docker.sh test-files FILES="$(tr '\n' ' ' <<<"$files")" || rc=$?
           actual=$(tests/shard.sh --junit ${{ matrix.tier }} tests/artifacts/junit |
             awk '!/^#/ && NF == 2 { s += $1 } END { printf "%.0f", s }') || actual='?'
-          median=$(grep -c 'weighs the median' "$RUNNER_TEMP/split" || true) note=
-          [ "$median" = 0 ] || note=" ($median files not in the table, weighed at the median)"
+          unlisted=$(grep -c 'weighs the p90' "$RUNNER_TEMP/split" || true) note=
+          [ "$unlisted" = 0 ] || note=" ($unlisted files not in the table, weighed at the p90)"
           cut=$(tests/shard.sh --junit ${{ matrix.tier }} tests/artifacts/junit | awk -F'\t' '$3 == "cut"' | wc -l) || cut=0
           [ "$cut" = 0 ] || note+="; stopped at the deadline with $cut files unfinished"
           echo "- $(sed -n 's/^shard.sh: //p' "$RUNNER_TEMP/split" | tail -1); image ${{ matrix.kind }}; actual ${actual}s of test time in $((SECONDS - start))s wall$note" >>"$GITHUB_STEP_SUMMARY"

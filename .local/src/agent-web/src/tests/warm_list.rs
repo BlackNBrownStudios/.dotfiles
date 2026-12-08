@@ -3,11 +3,13 @@
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
-const WARMED: [&str; 32] = [
+const WARMED: [&str; 35] = [
     "actions",
     "agents",
     "alerts",
     "board",
+    "board-stats",
+    "board-view",
     "briefing",
     "builds",
     "cards-view",
@@ -32,6 +34,7 @@ const WARMED: [&str; 32] = [
     "session-table",
     "settings",
     "settings-live",
+    "settings-projects",
     "shepherd-stats",
     "stack",
     "suites-newest",
@@ -84,10 +87,6 @@ const ON_OPEN: [(&str, &str); 27] = [
             "one per project, keyed by the Sprint tab opened; its open window draws without it",
         ),
         (
-            "sprints-feed",
-            "the Sprints tab's windows, one sheet feed read, kept 15 s so a keystroke narrows it",
-        ),
-        (
             "sprints-past",
             "one per project, keyed by the Sprint tab opened; a scored history",
         ),
@@ -118,6 +117,10 @@ const ON_OPEN: [(&str, &str); 27] = [
         (
             "tests-view",
             "Infra Tests drawn from the kept `builds` read and lanes, one view kept by their identity",
+        ),
+        (
+            "tests-runs",
+            "Infra Tests' pickable runs, derived once per `builds` read by its identity, by the tab or `keep_newest`; with the tab's first draw 0.6 to 1.2 s on razer",
         ),
 ];
 /// Like `machine-page`: a page per name.

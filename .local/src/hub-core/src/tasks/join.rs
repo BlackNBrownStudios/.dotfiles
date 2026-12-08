@@ -286,7 +286,9 @@ pub const PRESET_STAGES: [&str; 7] = [
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
-        "backlog" => "stage:backlog lane:agent".to_string(),
+        // The open agent rows nothing has picked up: notes' `totals.backlog`, never a held or parked
+        // row, nor one a `run:` marker says is doing with no live item behind it.
+        "backlog" => "stage:backlog lane:agent state:open".to_string(),
         "done" => format!("stage:done closed:{today}"),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
         _ => return None,
