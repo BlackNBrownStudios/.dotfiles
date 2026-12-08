@@ -12,7 +12,7 @@ use super::*;
 use std::process::Command;
 
 /// The command that posts the ask; a test runs a stub script through `sh` instead.
-pub(super) const ASK_RUNNER: &[&str] = &["agent-ask"];
+pub(crate) const ASK_RUNNER: &[&str] = &["agent-ask"];
 
 /// `agent-ask`'s `AGENT_ASK_QUESTION_MAX`: a longer question is refused there, so here first.
 const QUESTION_MAX: usize = 150;
@@ -109,26 +109,11 @@ pub(super) fn post_decision(
     Ok(0)
 }
 
-/// The `ptask add` of a decision: Some(exit) once it is posted as an ask, None for any other row
-/// (which files as before). `--to` and `--want` aim a row, and an ask has neither, so they refuse.
+/// The `ptask add` of a decision, posted through `runner`: Some(exit) once it is an ask, None for
+/// any other row (which files as before). `--to` and `--want` aim a row, and an ask has neither, so
+/// they refuse.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_if_decision(
-    log: &Logger,
-    name: &str,
-    typed: &str,
-    details: &[String],
-    to: Option<&str>,
-    want: Option<&str>,
-    lane: Lane,
-    writer: &Writer,
-) -> Result<Option<i32>> {
-    ask_via(
-        ASK_RUNNER, log, name, typed, details, to, want, lane, writer,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ask_via(
     runner: &[&str],
     log: &Logger,
     name: &str,
@@ -296,7 +281,7 @@ mod tests {
         let runner = ["sh", script.as_str()];
         let agent = Writer::outbox_line(None, None);
         let ask = |text: &str, to: Option<&str>, lane: Lane, w: &Writer| {
-            ask_via(&runner, &v.log, "scratch", text, &[], to, None, lane, w)
+            ask_if_decision(&runner, &v.log, "scratch", text, &[], to, None, lane, w)
         };
         assert_eq!(
             ask("decide(ui): rename it? #size/s", None, Lane::Human, &agent).unwrap(),
