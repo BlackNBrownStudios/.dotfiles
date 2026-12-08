@@ -16,7 +16,7 @@
 #   mkt scorecard [--project P] [--json]          per channel and kind: sent, hand vs adapter, review time
 #   mkt metrics <id> <json>      how a sent item did: {metrics: {name: n}, window: {from, to, final}}
 #                                (the same numbers again write nothing)
-#   mkt costs <costs.csv> [--max-age-days N]      the rows older than N days (183) or not verified; exit 1 when any
+#   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified (--age-only: by date only); exit 1 when any
 set -uo pipefail
 
 SELF_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -404,13 +404,15 @@ cmd_scorecard() {
 
 # costs <file>: the benchmark rows due a re-check, one per line, then a count. A row is due when
 # its last_checked is older than --max-age-days or not a date, or its notes do not open with
-# "verified". Exit 1 when any is due. An unreadable file prints `unreadable:` and exits 2, which
-# Sentinel reads as UNKNOWN rather than as a breach.
+# "verified". --age-only leaves the notes out: a row is due only by its date or shape, for the
+# watch while unverified rows wait on a planned refresh. Exit 1 when any is due. An unreadable file
+# prints `unreadable:` and exits 2, which Sentinel reads as UNKNOWN rather than as a breach.
 cmd_costs() {
-  local file="" age="$COSTS_MAX_AGE_DAYS"
+  local file="" age="$COSTS_MAX_AGE_DAYS" age_only=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --max-age-days) age="$2"; shift 2 ;;
+      --age-only) age_only=1; shift ;;
       -*) die "costs: unknown flag $1" ;;
       *) file="$1"; shift ;;
     esac
@@ -418,7 +420,7 @@ cmd_costs() {
   [ -n "$file" ] || usage
   [[ "$age" =~ ^[0-9]+$ ]] || die "costs: --max-age-days takes a whole number of days"
   [ -r "$file" ] || { echo "unreadable: costs file $file"; exit 2; }
-  awk -F, -v cutoff="$(date -u -d "-$age days" +%F)" -v age="$age" -v file="$file" '
+  awk -F, -v cutoff="$(date -u -d "-$age days" +%F)" -v age="$age" -v file="$file" -v age_only="$age_only" '
     NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; n = NF
       if (!col["id"] || !col["item"] || !col["last_checked"] || col["notes"] != NF) {
         print "unreadable: " file " has no id, item, last_checked and last notes columns"; bad = 1; exit 2 }
@@ -430,11 +432,11 @@ cmd_costs() {
         d = $col["last_checked"]
         if (d !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) why = "last_checked is not a date"
         else if (d < cutoff) why = "checked " d ", over " age " days ago"
-        if ($col["notes"] !~ /^verified/) why = why (why ? "; " : "") "notes: " substr($col["notes"], 1, 40)
+        if (!age_only && $col["notes"] !~ /^verified/) why = why (why ? "; " : "") "notes: " substr($col["notes"], 1, 40)
       }
       if (why) { due++; printf "%s\t%s\t%s\n", $col["id"], $col["item"], why } }
     END { if (bad) exit 2
-      printf "%d of %d rows in %s are due a re-check (older than %d days, or not verified)\n", due, rows, file, age
+      printf "%d of %d rows in %s are due a re-check (older than %d days%s)\n", due, rows, file, age, age_only ? "" : ", or not verified"
       exit (due > 0) }' "$file"
 }
 

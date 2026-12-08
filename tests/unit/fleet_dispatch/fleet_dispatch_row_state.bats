@@ -568,6 +568,25 @@ lab_states() {
   # NEGATIVE CONTROL: the row behind it waits on it and is not moved.
   run grep -E 'ptask .* gm-2$' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # ar-8042: the item is tagged shaping and records how its row read, so the return its brief names passes
+  # agent-queue's ar-7205 guard with no gate once the row was rewritten, and the row goes back open for the next pass.
+  grep -qE '^tags: (.* )?shaping( |$)' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
+  grep -qE '^shape_sig: [0-9a-f]{12}$' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
+  grep -q 'agent-queue return gr-4 --why "shaped in place"' "$(qitem queued gr-4)"
+  # NEGATIVE CONTROL: a row left as it read would be shaped again on the next pass, so its gateless return is refused.
+  AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
+  assert_failure
+  assert_output --partial "reads as it did when shaping began"
+  jq -c 'if .id == "gr-4" then .text = "feat(game): the store front page #size/m" | .details = ["goal: the store front page lists the items", "check: it renders"] else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
+  assert_success
+  grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  # NEGATIVE CONTROL: an item with no shaping tag still names a gate to return itself (ar-7205).
+  agent-queue add --project game --slug gm-1 --from board:game:gm-1 "plain work" >/dev/null
+  AGENT_QUEUE_ITEM=gm-1 run agent-queue return gm-1 --why "blocked"
+  assert_failure
+  assert_output --partial "from its own session with no --gate"
 }
 
 @test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run's other moves, never a link, and the next takes the rest (ar-7563, ar-6518)" {

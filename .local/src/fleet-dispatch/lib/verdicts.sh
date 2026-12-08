@@ -338,9 +338,9 @@ exits_pass() {
 # route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
 # each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
-# (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
+# (promote, its slug the row id, tagged `shaping`: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
-# gate reads, ar-1380), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended as row_state's
+# gate reads, ar-1380; the tag's return rule is agent-queue cmd_return's, ar-8042), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended as row_state's
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
@@ -369,7 +369,7 @@ route_rows() {
     case "$mv" in
       shape)
         promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
-          "" "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
+          shaping "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
           { say "route: could not start $p $id as a shaping item"; continue; } ;;
       sheet)
         sheet_join "$prof" "$p" "$id" "$rec" "$why; $raw" "$board" ||

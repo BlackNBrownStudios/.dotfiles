@@ -25,6 +25,7 @@ agent-queue	bare_words	.local/src/agent-queue/lib/core.sh
 agent-queue	mark_row	.local/src/agent-queue/lib/core.sh
 agent-queue	word_list	.local/src/agent-queue/lib/core.sh
 agent-queue	store_hook	.local/src/agent-queue/lib/core.sh
+agent-queue	fresh_item	.local/src/agent-queue/lib/core.sh
 agent-queue	lock	.local/src/agent-queue/lib/core.sh
 agent-queue	lock_read	.local/src/agent-queue/lib/core.sh
 agent-queue	unlock	.local/src/agent-queue/lib/core.sh
@@ -95,6 +96,7 @@ agent-queue	return_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	pending_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	add_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	check_after	.local/src/agent-queue/lib/gates.sh
+agent-queue	own_prs	.local/src/agent-queue/lib/gates.sh
 agent-queue	own_pr	.local/src/agent-queue/lib/gates.sh
 agent-queue	check_tags	.local/src/agent-queue/lib/gates.sh
 agent-queue	waits_on	.local/src/agent-queue/lib/gates.sh

@@ -572,7 +572,7 @@ const OFF_TABLE_ALLOW = {
   "outbox.js": { n: 1, why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
   "releases.js": { n: 9, why: P(5) },
   "settings.js": { n: 1, why: `${P(8)}: Recent changes` },
-  "setrow.js": { n: 1, why: "plan wher-is-my-human-tidy-charm: a group's setting rows, a fixed list with no view to change; moved from settings.js's fold per key" },
+  "setrow.js": { n: 1, why: "plan wher-is-my-human-tidy-charm: setPanel, a group's setting rows or Switches' mode and lease, a fixed list with no view to change" },
   "watch.js": { n: 2, why: `${P(8)}: one session's PRs and blockers, detail of its card on Sessions` },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;

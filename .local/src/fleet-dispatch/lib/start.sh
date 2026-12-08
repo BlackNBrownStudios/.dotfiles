@@ -390,6 +390,12 @@ start_fresh() {
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
   [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"; start_mark link; }
+  # A pane on another host reads that host's store clone, and an item missing there is read from origin
+  # (agent-queue show): push it to origin before the pane opens, or the session's first show finds it nowhere
+  # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
+  # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A full sync,
+  # never `--now`, for worker_store_pull's reason (fleet-dispatch, WORKER_PULL_SECS).
+  [ -z "$host" ] || { timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
   start_mark wt

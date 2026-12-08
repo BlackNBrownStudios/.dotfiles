@@ -318,13 +318,15 @@ host_lost() {
   [ "${REAP_HOST[$h]}" = 1 ]
 }
 
-# restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
+# holds that Claude session, or, for an item that records none, a conversation in that tmux
 # session: restore has not reopened it yet. A record that will not read holds every session of its
 # server, since cannot-tell is live. REAP_LOST caches one read per pass.
 # Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
 # record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
-# record pinned 31 such items in running for a day (2026-12-06, ar-7853).
+# record pinned 31 such items in running for a day (2026-12-06, ar-7853). Only the item's newest Claude
+# counts (reap_once passes it alone): an item dispatch restarted after the death owns a later Claude, so
+# its earlier one on the record is not its session; any-of pinned 4 such items on razer for 15h (2026-12-08).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -1339,7 +1341,7 @@ reap_once() {
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
-    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
+    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In

@@ -57,7 +57,7 @@
 # (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. Every main run's
 # gate job lays its JUnit times over the table the last one saved (--junit, then --merge; a full run starts it over) and saves it to
 # the Actions cache, and the weights job restores the newest (.github/workflows/tests.yml), so it never goes
-# stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
+# stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's p90,
 # and with no table each file weighs its @test count; both are said on stderr, so a skewed
 # split shows why. Every file is in exactly one shard whatever the weights are, as long as
 # every shard reads the same table. Why: on 2026-11-07 the unit tier took 8m45 of its 10-minute
@@ -116,7 +116,7 @@ junit() {
 # A cut line (--junit of a run stopped at its deadline) holds an estimate of the time a file ran
 # before the stop, so it only raises the file's seconds: the run that finishes the file measures it.
 # A 0 s cut line (a file still queued at the stop) adds nothing: listed at 0, the file would weigh
-# nothing and pull the tier median down (review, ar-7879).
+# nothing and pull the tier p90 down (review, ar-7879).
 merge() {
   [ $# -ge 1 ] || die "--merge needs at least one table"
   echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
@@ -179,31 +179,33 @@ unfinished() {
 
 # weigh <tier> <files>: each file with its weight, "<weight><TAB><file>": the table's seconds, else
 # the seconds the file declares in its first lines (`# shard-seconds: N`, for a file main's JUnit
-# has not measured yet, such as one just split off another), else the tier's median (1s when it
+# has not measured yet, such as one just split off another), else the tier's p90 (1s when it
 # lists none of the tier), or its @test count when there is no table. Why a declaration: a half
 # split off a 430 s file weighed the 2 s median in the run that adds it, so one shard took it on
 # top of a full load and ran past its guard (ar-5740). The table wins once it lists the file, and
-# the run says to delete the line.
+# the run says to delete the line. Why the p90, not the median: fleet_dispatch_reap_partial.bats
+# weighed the 8.6 s median while its five tests ran about 19 s each, and its shard was cancelled at
+# its 600 s timeout (run 46795942717, ar-8051); weighing an unmeasured file high costs balance, never a cancel.
 weigh() {
-  local tier=$1 files=$2 med decl p
+  local tier=$1 files=$2 p90 decl p
   p=$(pfx "$tier")
   if [ -n "$WEIGHTS" ]; then
     [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
-    med=$(awk -F'\t' -v tier="$p" '
+    p90=$(awk -F'\t' -v tier="$p" '
       !/^#/ && substr($2, 1, length(tier)) == tier { k[$2] = $1 } END { for (f in k) print k[f] }' "$WEIGHTS" | sort -g |
-      awk '{ v[NR] = $1 } END { print NR ? (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2) : 1 }')
+      awk '{ v[NR] = $1 } END { print NR ? v[int((NR * 9 + 9) / 10)] : 1 }')
     decl=$(cd "$DIR" && while read -r f; do
       d=$(awk 'NR > 15 { exit } match($0, /^# shard-seconds: [0-9.]+/) { sub(/^# shard-seconds: /, ""); print $1; exit }' "$f" 2>/dev/null)
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
-    awk -F'\t' -v tier="$p" -v med="$med" '
+    awk -F'\t' -v tier="$p" -v p90="$p90" '
       # The table is keyed <tier>/<basename>, as --junit writes it; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
       function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
       FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
       (key($0) in w) { printf "%s\t%s\n", w[key($0)], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
       ($0 in d) { printf "%s\t%s\n", d[$0], $0; print "shard.sh: " $0 " is not in the table; it weighs its declared " d[$0] "s" > "/dev/stderr"; next }
-      { printf "%s\t%s\n", med, $0; print "shard.sh: " $0 " is not in the table; it weighs the median, " med "s" > "/dev/stderr" }
+      { printf "%s\t%s\n", p90, $0; print "shard.sh: " $0 " is not in the table; it weighs the p90, " p90 "s" > "/dev/stderr" }
     ' "$WEIGHTS" <(printf '%s\n' "$decl") <(printf '%s\n' "$files")
   else
     echo "shard.sh: no weights table (SHARD_WEIGHTS); each file weighs its @test count" >&2
@@ -272,7 +274,7 @@ matrix() {
     [ "$tier" != editors ] || kind=editors
     total=0 n=1 heavy=0
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
-    # its 1 s median would size a full pick to a shard or two that run into the job's cap.
+    # its 1 s default would size a full pick to a shard or two that run into the job's cap.
     if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$(pfx "$tier")" '!/^#/ && substr($2, 1, length(tier)) == tier { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
       n=$max
     elif [ -n "$files" ]; then
