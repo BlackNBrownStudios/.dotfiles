@@ -33,8 +33,16 @@ fn every_pending_ask_is_in_exactly_one_needs_you_part() {
         v.sort();
         v
     };
-    assert_eq!(ids(&h.needs), ["q1", "q2", "q3"], "an unlevelled approval stays Question");
-    assert_eq!(ids(&h.decisions), ["d1", "d2", "d3"], "a levelled approval is a decision");
+    assert_eq!(
+        ids(&h.needs),
+        ["q1", "q2", "q3"],
+        "an unlevelled approval stays Question"
+    );
+    assert_eq!(
+        ids(&h.decisions),
+        ["d1", "d2", "d3"],
+        "a levelled approval is a decision"
+    );
     assert_eq!(
         h.parked.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
         ["p1", "p2"],

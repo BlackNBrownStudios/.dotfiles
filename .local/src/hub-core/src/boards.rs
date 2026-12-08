@@ -285,8 +285,7 @@ impl Ask {
     /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
     /// and the needs pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.audit_of.is_empty()
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
