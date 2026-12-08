@@ -1,11 +1,12 @@
 # shellcheck shell=bash
 # agent-land lib/overlay.sh: overlay_gate, a public dotfiles PR waits for the private row it needs (hc-1859).
-# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code") after
+# lib/dotfiles-repos.sh, whose $PUB and $PRIV the defaults below read.
 
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
 OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610/.dotfiles}"
-OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}}"
+OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.
 OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a guard on a hung run
@@ -74,7 +75,7 @@ overlay_setup() {
   trap 'rm -rf "$ov_dir"' EXIT
   out=$(git clone -q --shared --no-checkout "$(git rev-parse --path-format=absolute --git-common-dir)" "$ov_dir/pub" 2>&1 &&
     git clone -q --shared --no-checkout "$OVERLAY_PRIVATE" "$ov_dir/priv" 2>&1) || fail overlay "cloning the two trees: $(lastline "$out")"
-  for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "${DOTFILES:-$HOME/.dotfiles}/tests/vendor"; do
+  for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "$PUB/tests/vendor"; do
     [ -n "$v" ] && [ -x "$v/bats-core/bin/bats" ] && [ -d "$v/bats-support" ] && [ -d "$v/bats-assert" ] || continue
     ov_vendor=$v
     return 0
@@ -91,12 +92,13 @@ overlay_done() {
 
 # overlay_new BASE BASE_PRIV HEAD HEAD_PRIV: ov_new, the cases red with HEAD against HEAD_PRIV and green with
 # BASE against BASE_PRIV. Run in this shell, never in $(...), so the memo keeps each run and a fail exits.
+# The grep's no-match (status 1) is the usual case, never a failure under agent-land's pipefail; its status 2 still is.
 overlay_new() {
   overlay_reds "$1" "$2"
   overlay_reds "$3" "$4"
   # A suite that skips, did not run or is missing at the head is never the base's: it ran nothing, so it counts.
   ov_new=$({ comm -13 <(printf '%s\n' "${ov_memo[$1 $2]}") <(printf '%s\n' "${ov_memo[$3 $4]}")
-    grep -E ' \(skipped\)$|: did not run |: missing$' <<<"${ov_memo[$3 $4]}"; } | sed '/^$/d' | sort -u)
+    grep -E ' \(skipped\)$|: did not run |: missing$' <<<"${ov_memo[$3 $4]}" || [ $? -eq 1 ]; } | sed '/^$/d' | sort -u)
 }
 
 # overlay_reds PUB PRIV: ov_memo["PUB PRIV"], "<suite>: <case>" for each case that fails or skips with the public
