@@ -137,18 +137,42 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   show(data({ firing: [alertRow], rows: [alertRow], counts: { ...counts, firing: 1 } }));
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? { dataset: { key: "alertmanager|CVEs in nginx|image=nginx" } } : null), dataset: {} } });
   assert.ok(!box.innerHTML.includes("data-hrel"), "only a hold has one");
+  // The hold open again, then Release clicked through the tab's own listener.
+  show(data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } }));
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  assert.match(box.innerHTML, /data-hrel="dispatch"/);
   const asked = [], was = { fetch: ctx.fetch, confirm: ctx.confirm, refresh: alst.refresh };
-  let refreshed = 0;
+  let refreshed = 0, answer = null;
   alst.refresh = async () => { refreshed++; };
-  ctx.fetch = async (url, init) => { asked.push([url, init?.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "hold-release", output: "" }), text: async () => "" }; };
-  const click = () => run(`releaseHold({ dataset: { hrel: "dispatch" } }, "hold|hold dispatch|~/.agent/holds/dispatch (by human)")`);
+  ctx.fetch = (url, init) => { asked.push([url, init?.body]); return new Promise((done) => { answer = done; }); };
+  const reply = (status, body) => answer({ ok: status === 200, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => (typeof body === "string" ? body : "") });
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  const attrs = {};
+  const btn = { dataset: { hrel: "dispatch" }, tagName: "BUTTON", disabled: false, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, insertAdjacentHTML() {}, querySelector: () => null };
+  const click = () => fire("click", { target: { closest: (sel) => (sel === "[data-hrel]" ? btn : null), dataset: {} } });
   ctx.confirm = () => false;
-  await click();
+  click();
+  await settle();
   assert.deepEqual(asked, [], "declined: nothing is posted");
   ctx.confirm = () => true;
-  await click();
+  click();
+  assert.equal(attrs["aria-busy"], "true", "pending in the click");
+  assert.ok(btn.disabled, "the button is disabled while the write runs");
+  assert.ok(!box.innerHTML.includes("data-hrel"), "the hold's row leaves the table before the action answers");
   assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
-  assert.equal(refreshed, 1, "the list is read again");
+  reply(200, { action: "hold-release", output: "" });
+  await settle();
+  assert.equal(refreshed, 1, "the list is read again, behind");
+  assert.ok(!btn.disabled && !attrs["aria-busy"], "the button is free once it answers");
+  // A refusal puts the row back and says why under it.
+  show(data({ firing: [hold], rows: [hold], counts: { ...counts, firing: 1 } }));
+  fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  click();
+  assert.ok(!box.innerHTML.includes("data-hrel"), "gone in the click again");
+  reply(409, "hold dispatch is not held");
+  await settle();
+  assert.match(box.innerHTML, /data-hrel="dispatch"/, "the row is back");
+  assert.match(box.innerHTML, /hold dispatch is not held/, "and the refusal says why");
   Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm }); alst.refresh = was.refresh;
 });
 

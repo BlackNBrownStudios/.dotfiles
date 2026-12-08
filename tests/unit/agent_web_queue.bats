@@ -178,8 +178,8 @@ setup() {
   assert_success
 }
 
-@test "agent-web cards.js, Home's grid spanned before it packs and before the drawn mark: node unit tests pass" {
-  run node --test "$BATS_TEST_DIRNAME/../agent-web/pack.test.mjs"
+@test "agent-web mutate, the write layer: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/mutate.test.mjs"
   assert_success
 }
 

@@ -202,7 +202,7 @@ function propSection(h) {
 async function propDecide(verb, id) {
   hst.prop.busy = id; hst.prop.err = null;
   renderHome();
-  try { await post("/api/proposals/" + verb, { id }); } catch (e) { hst.prop.err = e.message; }
+  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, throws: true }); } catch (e) { hst.prop.err = e.message; }
   hst.prop.busy = null;
   refreshHome();
 }
@@ -247,7 +247,7 @@ async function runNeedAction(key, kind, target) {
   a.busy = true; a.err = "";
   renderHome();
   try {
-    await actRun(d.name, d.usd ? { target, usd: (a.usd || "").trim() } : { target }, true);
+    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, throws: true });
     hst.act[key] = null;
     refreshHome();
   // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
@@ -294,7 +294,7 @@ async function closeSheetRow(id, project) {
     const got = await api(`/api/board?q=${encodeURIComponent(`id:=${id}`)}`);
     const r = (got.rows || []).find((x) => x.id === id && (x.project || "") === project && x.state !== "done");
     if (!r) throw new Error(`${id} is not open on the ${project || "its"} sheet any more. Refresh, or close it on Projects' Board.`);
-    await post("/api/board", { verb, [how]: v, ...rowTarget(r) });
+    await mutate({ route: "/api/board", params: { verb, [how]: v, ...rowTarget(r) }, invalidates: ["/api/board", "/api/projects"], throws: true });
     delete hst.close[id];
     hst.open.delete(`sheet:${id}`);
     refreshHome();
@@ -360,7 +360,7 @@ async function queueFix(name) {
   hst.fix[name] = "busy";
   renderHome();
   try {
-    const out = await post("/api/queue", { project: r.fix.project, task: r.fix.task });
+    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, invalidates: ["/api/queue", "/api/flow"], throws: true });
     hst.fix[name] = { ok: true, text: `queued ${out.out || ""}`.trim() };
   } catch (e) { hst.fix[name] = { ok: false, text: e.message }; }
   renderHome();
@@ -383,7 +383,6 @@ function drawHome() {
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
   paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
-  packCards(el);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.

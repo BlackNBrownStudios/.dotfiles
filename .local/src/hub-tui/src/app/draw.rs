@@ -667,6 +667,7 @@ impl App {
                     (
                         &rail,
                         self.infra.as_ref().is_some_and(|i| i.grafana.is_some()),
+                        self.boards.as_ref().and_then(|b| b.today.as_ref()),
                     ),
                     self.p,
                     now,
