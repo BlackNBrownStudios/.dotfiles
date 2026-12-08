@@ -249,10 +249,11 @@ enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
         ids: Vec<String>,
-        /// Read `git grep` lines of agent sheets on stdin (`[<rev>:]<path>/agent/README.md:<line>`)
-        /// and print one JSON object per task row with an id: project, id, state (open, done,
-        /// dropped) and weight by the rule every rollup uses. READ-ONLY: day-log weighs the board
-        /// at a past notes commit through this, so the points rule has one home
+        /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
+        /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
+        /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
+        /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
+        /// points rule has one home
         #[arg(long, conflicts_with_all = ["json", "agent", "version", "done_days"])]
         weigh: bool,
     },

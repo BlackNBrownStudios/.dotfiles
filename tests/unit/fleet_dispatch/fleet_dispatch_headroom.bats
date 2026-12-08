@@ -215,10 +215,7 @@ load 'main'
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
   two_items
   export DISPATCH_START_LOAD=1
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  { printf -- '- %s started s1 on agents (hand) for app: queue item a\n' "$(date -d '-1 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s2 on agents (hand) for app: queue item b\n' "$(date -d '-2 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s3 on agents (hand) for app: queue item c\n' "$(date -d '-30 min' '+%Y-%m-%d %H:%M')"; } > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-1 min' a; dispatch_started '-2 min' b; dispatch_started '-30 min' c
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r '[.starting, .load_pending, .load_room] | @tsv' <<<"$output")" "$(printf '2\t2.0\t%s' "$(awk -v c="$(nproc)" 'BEGIN { printf "%g", c * 0.7 - 0.1 - 2 }')")"
@@ -249,7 +246,8 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial "plus $(nproc).0 for 1 started in the last 5 min"
   # the start ages out of the window: the load average has had its minutes
-  sed -i "s/^- [0-9-]* [0-9:]* started /- $(date -d '-6 min' '+%Y-%m-%d %H:%M') started /" "$FLEET_DISPATCH_DIR/log.md"
+  jq -c --arg ts "$(date -d '-6 min' --iso-8601=seconds)" 'if .stage == "dispatch" and .action == "started" then .ts = $ts else . end' \
+    "$NOTES_FIXTURE/log.jsonl" > "$SANDBOX/log.new" && mv "$SANDBOX/log.new" "$NOTES_FIXTURE/log.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'1\t0'
 }
