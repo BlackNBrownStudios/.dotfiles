@@ -84,11 +84,15 @@ struct In<K, T> {
 }
 
 fn encode<T: Serialize, K: Serialize>(k: &Kept<T, K>) -> Option<Vec<u8>> {
+    encode_parts(&k.key, &*k.value)
+}
+
+fn encode_parts<T: Serialize, K: Serialize>(key: &K, value: &T) -> Option<Vec<u8>> {
     let out = Out {
         build: build(),
         saved: now_secs(),
-        key: &k.key,
-        value: &*k.value,
+        key,
+        value,
     };
     serde_json::to_vec(&out).ok()
 }
@@ -189,10 +193,17 @@ where
                 return;
             }
             *last = Some(Instant::now());
-            if let Some(bytes) = encode(k) {
-                let p = p.clone();
-                tokio::task::spawn_blocking(move || write(&p, &bytes));
-            }
+            // A kept read can run to megabytes (Costs, Worklog), so the value is written to JSON
+            // off the async workers too, not only the file; the key is small.
+            let Ok(key) = serde_json::to_value(&k.key) else {
+                return;
+            };
+            let (value, p) = (Arc::clone(&k.value), p.clone());
+            tokio::task::spawn_blocking(move || {
+                if let Some(bytes) = encode_parts(&key, &*value) {
+                    write(&p, &bytes);
+                }
+            });
         }));
         let weak = Arc::downgrade(&inner);
         let on_stop = move || {
