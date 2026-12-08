@@ -185,26 +185,7 @@ pub fn unpark_ledger(
     if let Some(msg) = live_claude(env, &p, &what, file) {
         return refuse(verb, &what, &msg);
     }
-    let why = if p.why.is_empty() {
-        "park"
-    } else {
-        p.why.as_str()
-    };
-    let prompt = resume_prompt(why, &c.name_of(&p.from), &d.name, &p.status, &p.pr, event);
-    let launch = if p.direct {
-        sys::launch_env(env, &p.cwd, &p.item)
-    } else {
-        String::new()
-    };
-    let cmd = resume_cmd(&Resume {
-        direct: p.direct,
-        cwd: &p.cwd,
-        to: &d.dir,
-        base: &p.resume,
-        prompt: &prompt,
-        token: &token::token_prefix_text(c, &d.dir),
-        launch_env: &launch,
-    });
+    let cmd = resume_line(c, env, &p, &d, event);
     link::link(c);
     if let Err(code) = type_resume(env, verb, &what, file, &p, &cmd) {
         return code;
@@ -235,6 +216,30 @@ pub fn unpark_ledger(
     }
     say_resumed(c, env, verb, &what, &p, &d);
     0
+}
+
+/// The line typed into the pane: the resume under the account `d`, with its token and launch env.
+fn resume_line(c: &Ctx, env: &Env, p: &Parked, d: &Dest, event: &str) -> String {
+    let why = if p.why.is_empty() {
+        "park"
+    } else {
+        p.why.as_str()
+    };
+    let prompt = resume_prompt(why, &c.name_of(&p.from), &d.name, &p.status, &p.pr, event);
+    let launch = if p.direct {
+        sys::launch_env(env, &p.cwd, &p.item)
+    } else {
+        String::new()
+    };
+    resume_cmd(&Resume {
+        direct: p.direct,
+        cwd: &p.cwd,
+        to: &d.dir,
+        base: &p.resume,
+        prompt: &prompt,
+        token: &token::token_prefix_text(c, &d.dir),
+        launch_env: &launch,
+    })
 }
 
 /// The parked record a ledger file holds, or the refusal's exit code.

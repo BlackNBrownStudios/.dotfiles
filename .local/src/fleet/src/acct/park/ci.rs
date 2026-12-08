@@ -213,22 +213,17 @@ pub fn cancel_ci(sh: &dyn Sh, root: &str, file: &Path) -> i32 {
             }
         }
     }
-    if !done.is_empty() {
-        let list = done.join(",");
-        // An unpark may have resumed it since (its ledger gone): the audit line keeps the record.
-        if file.is_file() {
-            let _ = parked::set_ci_cancelled(file, &list);
+    if done.is_empty() {
+        if failed == 0 {
+            say(&format!("no unstarted run on {slug} {branch}"));
         }
-        sh.audit(
-            &key,
-            &format!("cancelled unstarted runs {list} on {slug} {branch}"),
-        );
+    } else {
+        record_cancelled(sh, file, &key, &format!("{slug} {branch}"), &done);
         say(&format!(
-            "cancelled {} unstarted run(s) on {slug} {branch}: {list}",
-            done.len()
+            "cancelled {} unstarted run(s) on {slug} {branch}: {}",
+            done.len(),
+            done.join(",")
         ));
-    } else if failed == 0 {
-        say(&format!("no unstarted run on {slug} {branch}"));
     }
     if failed != 0 {
         fail(&format!(
@@ -237,6 +232,16 @@ pub fn cancel_ci(sh: &dyn Sh, root: &str, file: &Path) -> i32 {
         return 1;
     }
     0
+}
+
+/// Put the cancelled run ids on the ledger's `ci_cancelled` line and the audit log.
+fn record_cancelled(sh: &dyn Sh, file: &Path, key: &str, on: &str, done: &[String]) {
+    let list = done.join(",");
+    // An unpark may have resumed it since (its ledger gone): the audit line keeps the record.
+    if file.is_file() {
+        let _ = parked::set_ci_cancelled(file, &list);
+    }
+    sh.audit(key, &format!("cancelled unstarted runs {list} on {on}"));
 }
 
 /// Why a cancel stops before it reads any run: `Keep` is a told, clean stop (exit 0), `Fail` an error.
