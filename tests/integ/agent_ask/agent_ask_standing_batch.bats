@@ -212,6 +212,18 @@ batch_ask() {
   [ -n "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p')" ]
 }
 
+@test "batch: a park that fails drops the stamp, so the next batch still has its one park" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=x high=x normal=x low=x"\n' > "$AGENT_ASK_PARK_CONF"
+  local id; id="$(batch_ask demo repo 'fails?' yes)"
+  printf '2000-01-01\t%s\tdemo\tyes\tfails?\n' "$id" > "$AGENT_ASK_BATCH"
+  run bash -c '"$AGENT_ASK" batch 2>&1 >/dev/null'
+  assert_success
+  assert_output --partial "could not park $id"
+  assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^batch_parked: //p')" ''
+  assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
+}
+
 @test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"

@@ -174,6 +174,7 @@ resume: /bug-bash resume
 parked_until:             # set by `park`: UTC, the ask is off the boards until then
 parked_at:
 parked_by:                # idle when `expire` parked it; its next idle return cancels it
+batch_parked:             # set by `agent-ask batch` when it parks the ask, kept for the ask's life: the batch parks an ask once
 blocker:                  # set by post --blocker: <owner/repo>:<cause>, shared by every session it stops
 claude_session:           # one line per session waiting on it, the asker first (a shared blocker adds the rest)
 reopen:                   # one line per session reopen-on-answer restarts with the answer
