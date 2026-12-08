@@ -7,7 +7,8 @@
 #   ask_target   an item's plan, then what filed it, else null: the other phases of its plan (any item with its plan's
 #                path) by their rows; then its `from`: human is requested, board:<row> that row's target (else the target
 #                of the item that works it or filed it), item:<slug> that item's target, session is session, its own
-#                filing with no ask recorded; any other filer (auto:*, a runner) names none. $d bounds the climb.
+#                filing with no ask recorded; any other filer (auto:*, a runner) names none. $d bounds the climb. An inherited
+#                target reads tags and kpi claims on a row id only, never red: red is read on the item itself.
 LANDED_JQ='
 def tagset: [scan("#(why/[a-z-]+|kpi/[a-z0-9_]+|requested)\\b") | .[0]];
 # in the order the row took them, the newest last, so the last #why/ is the one it carries now
@@ -24,13 +25,13 @@ def row_target($rk; $by; $claims):
 def ask_target($it; $d; $items; $by; $claims):
   def of_row: (rowkey // "") | select(. != "") | row_target(.; $by; $claims);
   ($it | of_row)
-  // (if ($it.plan // "") != "" then first($items[] | select(.plan == $it.plan) | of_row) else null end)
+  // (if ($it.plan // "") != "" then first($items[] | select(.plan == $it.plan) | of_row | select(. != null)) else null end)
   // ($it.from // "" | if . == "human" then "requested"
       elif startswith("board:") then ltrimstr("board:") as $k
         | ([$by[$k][]? | select(.action == "added" or .action == "filed") | .by] | first) as $filer
         | row_target($k; $by; $claims)
-          // (if $d > 0 then first($items[] | select(rowkey == $k or .slug == $filer) | ask_target(.; $d - 1; $items; $by; $claims)) else null end)
-      elif startswith("item:") and $d > 0 then first($items[] | select(.slug == ($it.from | ltrimstr("item:"))) | ask_target(.; $d - 1; $items; $by; $claims))
+          // (if $d > 0 then first($items[] | select(.slug != $it.slug and (rowkey == $k or .slug == $filer)) | ask_target(.; $d - 1; $items; $by; $claims) | select(. != null)) else null end)
+      elif startswith("item:") and $d > 0 then first($items[] | select(.slug == ($it.from | ltrimstr("item:"))) | ask_target(.; $d - 1; $items; $by; $claims) | select(. != null))
       elif . == "session" then "session"
       else null end);
 '
