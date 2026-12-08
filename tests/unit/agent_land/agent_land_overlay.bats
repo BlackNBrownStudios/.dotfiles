@@ -90,6 +90,16 @@ private_pr() {
   assert_equal "$(cat "$T/owner")" kblack0610
 }
 
+@test "a private checkout whose origin names no owner refuses the search, never the public PR's org" {
+  private_pr
+  git -C "$T/priv" remote set-url origin origin-without-owner
+  git -C "$T/priv" config url."$T/priv.git".insteadOf origin-without-owner
+  export AGENT_LAND_OVERLAY_REPO=kblack0610-lab/.dotfiles
+  run land kblack0610-lab/.dotfiles#42
+  assert_failure
+  assert_output --partial 'names no owner'
+}
+
 @test "a head still red with the private PR applied is refused, naming both" {
   private_pr 9
   git -C "$T/priv" checkout -qb wrong && echo c >>"$T/priv/rows"
