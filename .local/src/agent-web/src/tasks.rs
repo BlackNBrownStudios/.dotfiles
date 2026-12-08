@@ -47,7 +47,7 @@ struct Read<'a> {
 /// The first chip of a table is the view it opens on. Here that keeps every task, not the Board's
 /// human rows (`Row::in_default`, which a row with a stage widens), so it says so; the chip is
 /// told apart by position, never by its name, so the page's reads do not change.
-const FIRST_CHIP: &str = "every task";
+use tasks::count::EVERY_TASK as FIRST_CHIP;
 
 fn shown(r: &Read, q: &TasksQuery) -> Value {
     let rows = tasks::all(&Sources {
@@ -108,7 +108,11 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
             &[]
         }
     };
-    let actions = match hub_core::stage_switch::registry() {
+    // The registry is read from disk on each call, so off the runtime's threads.
+    let registry = tokio::task::spawn_blocking(hub_core::stage_switch::registry)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    let actions = match registry {
         Ok(reg) => reg
             .states
             .into_iter()

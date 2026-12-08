@@ -121,7 +121,7 @@ impl Tab {
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
-        // The Tasks list is agent-web's; here it is Projects' Board (`go` opens it there).
+        // The Tasks list is agent-web's; a request for it opens Projects' Board (`tabreq::parse`).
         Tab::Tasks,
         Tab::Agents,
         Tab::Flow,

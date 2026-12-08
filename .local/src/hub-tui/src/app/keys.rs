@@ -3,18 +3,7 @@
 use super::*;
 
 impl App {
-    /// The page a tab opens: the Tasks list is agent-web's, so the TUI's all-tasks list, Projects'
-    /// Board, stands in for it.
-    fn landing(&mut self, t: Tab) -> Tab {
-        if t != Tab::Tasks {
-            return t;
-        }
-        self.pv.show_board(&mut self.tv);
-        Tab::Projects
-    }
-
     pub(super) fn go(&mut self, t: Tab) {
-        let t = self.landing(t);
         self.tab = t;
         self.scroll = 0;
         self.infra_open = None;

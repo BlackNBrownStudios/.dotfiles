@@ -63,12 +63,10 @@ pub fn parse(s: &str) -> Option<Req> {
     {
         return Some((Tab::parse(to)?, Some(arg)));
     }
-    // The Tasks list is agent-web's; the TUI's all-tasks list is Projects' Board, searched.
+    // The Tasks list is agent-web's, and its stage and source terms mean nothing on the TUI's
+    // Board, so a request for it opens Projects' Board with no search.
     if tab == Tab::Tasks {
-        return Some((
-            Tab::Projects,
-            Some(format!("board {asked}").trim().to_string()),
-        ));
+        return Some((Tab::Projects, Some("board".into())));
     }
     Some((tab, q))
 }
@@ -151,7 +149,8 @@ mod tests {
     #[test]
     fn with_no_hub_running_a_request_waits_in_the_file_and_is_taken_once() {
         let d = Scratch::new("file");
-        for t in Tab::ALL {
+        // Tasks is asked for as Projects' Board (`parse`).
+        for t in Tab::ALL.into_iter().filter(|t| *t != Tab::Tasks) {
             request(&d.0, t, None).unwrap();
             assert_eq!(take(&d.0), Some((t, None)));
             assert_eq!(take(&d.0), None, "a request is acted on once");
@@ -269,7 +268,7 @@ mod tests {
         );
         assert_eq!(
             parse("tasks stage:running"),
-            Some((Tab::Projects, Some("board stage:running".into()))),
+            Some((Tab::Projects, Some("board".into()))),
             "the web's Tasks tab is Projects' Board here"
         );
         assert_eq!(parse("tasks"), Some((Tab::Projects, Some("board".into()))));

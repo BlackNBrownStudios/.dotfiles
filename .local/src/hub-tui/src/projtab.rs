@@ -231,11 +231,6 @@ impl ProjView {
         }
     }
 
-    /// Show the Board, every project's rows (`hub tab tasks` lands here).
-    pub fn show_board(&mut self, tv: &mut TaskView) {
-        self.set_top(tv, ALL);
-    }
-
     /// Show the tab's inner tab `id`: Board opens every project's rows, searched afresh.
     pub fn set_top(&mut self, tv: &mut TaskView, id: &str) {
         self.sfocus = id == SPRINTS;
