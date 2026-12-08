@@ -506,8 +506,7 @@ cmd_run() {
     want=$(( want + $(awk '{ n += $1 } END { print n + 0 }' <<<"$pgaps") ))
   fi
   # Committed rows go too, ahead of the floors' and the low water's picks (fill_day).
-  fill_day "$want" "$only" committed || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
-  backfill_fill "$want" "$only" "$why" || { settle FAILED "$(judge_failed)"; return 1; }
+  { fill_day "$want" "$only" committed && backfill_fill "$want" "$only" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
   local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
