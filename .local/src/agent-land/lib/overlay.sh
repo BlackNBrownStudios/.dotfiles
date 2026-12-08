@@ -76,7 +76,7 @@ overlay_setup() {
   trap 'rm -rf "$ov_dir"' EXIT
   out=$(git clone -q --shared --no-checkout "$(git rev-parse --path-format=absolute --git-common-dir)" "$ov_dir/pub" 2>&1 &&
     git clone -q --shared --no-checkout "$OVERLAY_PRIVATE" "$ov_dir/priv" 2>&1) || fail overlay "cloning the two trees: $(lastline "$out")"
-  for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "$PUB/tests/vendor"; do
+  for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "${PUB:-}/tests/vendor"; do
     [ -n "$v" ] && [ -x "$v/bats-core/bin/bats" ] && [ -d "$v/bats-support" ] && [ -d "$v/bats-assert" ] || continue
     ov_vendor=$v
     return 0
@@ -97,9 +97,9 @@ overlay_new() {
   overlay_reds "$1" "$2"
   overlay_reds "$3" "$4"
   # A suite that skips, did not run or is missing at the head is never the base's: it ran nothing, so it counts.
-  # grep finds none on a clean head, and its 1 under the entry's pipefail would end agent-land with nothing said.
+  # grep finds none on a clean head: its 1 under the entry's pipefail ended agent-land with nothing said; a 2 still fails.
   ov_new=$({ comm -13 <(printf '%s\n' "${ov_memo[$1 $2]}") <(printf '%s\n' "${ov_memo[$3 $4]}")
-    grep -E ' \(skipped\)$|: did not run |: missing$' <<<"${ov_memo[$3 $4]}" || true; } | sed '/^$/d' | sort -u)
+    grep -E ' \(skipped\)$|: did not run |: missing$' <<<"${ov_memo[$3 $4]}" || [ $? -eq 1 ]; } | sed '/^$/d' | sort -u)
 }
 
 # overlay_reds PUB PRIV: ov_memo["PUB PRIV"], "<suite>: <case>" for each case that fails or skips with the public

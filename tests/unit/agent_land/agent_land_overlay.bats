@@ -93,21 +93,13 @@ private_pr() {
 @test "once the private row is on private main the head lands, and the clones are gone" {
   printf 'a\nb\n' >"$T/priv/rows"
   git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
-  run land
-  assert_success
-  assert_output --partial 'the queue doc suites pass with #42 against private main'
-  [ -z "$(ls -A "$T/cache/agent-land")" ]
-}
-
-@test "under the entry's set -euo pipefail, a head with no new red lands and says so" {
-  printf 'a\nb\n' >"$T/priv/rows"
-  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  # Under the entry's set -euo pipefail, with the repo defaults it sources: without -e a clean head's empty grep went unseen.
   export T REPO_ROOT && export -f land
-  # The entry sources lib/dotfiles-repos.sh (PUB, PRIV) before it lands, so this does too.
   run bash -c 'set -euo pipefail; . "$REPO_ROOT/.local/lib/dotfiles-repos.sh"; land; echo landed'
   assert_success
   assert_output --partial 'the queue doc suites pass with #42 against private main'
   assert_line landed
+  [ -z "$(ls -A "$T/cache/agent-land")" ]
 }
 
 @test "a case already red at the base is not the head's: it does not hold the landing" {
