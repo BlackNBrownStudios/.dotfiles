@@ -129,6 +129,12 @@ pub(crate) fn row_lane(line: &str, sheet: Lane, one: bool) -> Lane {
     }
 }
 
+/// [`row_lane`] for a row of `project`'s sheet `sheet`, for a caller that has not read
+/// [`one_sheet`] already.
+pub(crate) fn lane_at(line: &str, sheet: Lane, project: &Path) -> Lane {
+    row_lane(line, sheet, one_sheet(project))
+}
+
 /// The head line that puts a project in one-sheet mode (plan ar-7683-p4): its own sheet holds
 /// every row, each carrying its `#owner/`, and it has no `agent/README.md`. Written by
 /// `notes ptask <p> one-sheet --apply`.
@@ -142,24 +148,14 @@ pub(crate) fn is_marked(content: &str) -> bool {
         .any(|l| l.trim() == ONE_SHEET)
 }
 
-/// Is `project` on one sheet: its own sheet's head carries [`ONE_SHEET`] and it has no agent
-/// sheet. Both, so an agent sheet written after the move is read, never lost. The stat comes
-/// first: every project still on two sheets answers without reading its sheet.
+/// Is `project` on one sheet: its task sheet (the file every verb writes) carries [`ONE_SHEET`]
+/// and it has no agent sheet. Both, so an agent sheet written after the move is read, never
+/// lost. The stat comes first: every project still on two sheets answers without a read.
 pub(crate) fn one_sheet(project: &Path) -> bool {
-    use std::io::BufRead;
-    if sheet_path(project).exists() {
-        return false;
-    }
-    ["README.md", "tasks.md"].iter().any(|n| {
-        let Ok(f) = fs::File::open(project.join(n)) else {
-            return false;
-        };
-        std::io::BufReader::new(f)
-            .lines()
-            .map_while(Result::ok)
-            .take_while(|l| !l.starts_with("## "))
-            .any(|l| l.trim() == ONE_SHEET)
-    })
+    !sheet_path(project).exists()
+        && crate::project_tasks::task_sheet(project)
+            .and_then(|s| fs::read_to_string(s).ok())
+            .is_some_and(|c| is_marked(&c))
 }
 
 /// `block` with each open row owned by `lane` when the add lands on a [`one_sheet`] project's

@@ -821,7 +821,8 @@ pub fn reopen(
             println!("reopened {}", row.trim());
         };
         if let Some((row, brief)) = row_with_brief(&content, id).filter(|(r, _)| closed(r)) {
-            door(p, name, lane, &row, &brief, "reopened")?;
+            let owner = crate::agent_sheet::lane_at(&row, lane, sheet.parent().unwrap_or(&sheet));
+            door(p, name, owner, &row, &brief, "reopened")?;
         }
         if let Some((new, _)) =
             md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))

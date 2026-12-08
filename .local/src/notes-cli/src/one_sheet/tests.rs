@@ -15,6 +15,7 @@ Agents: [[lab/projects/demo/agent/README|agent board]] - [[lab/projects/agent-bo
 - [ ] epic(ci): ci to standard <!-- id:dm-1 -->
 - [ ] fix(api): human row #high <!-- id:dm-2 -->
   goal: it works
+- [~] fix(api): human row in progress <!-- id:dm-3 -->
 - [ ] 
 
 ---
@@ -26,6 +27,10 @@ Human sheet: [[lab/projects/demo/README|demo]]
 
 ## Inbox
 - look at the logs
+  repro: run it
+
+  see PR
+- second ask
 
 ## Tasks
 ### Board
@@ -81,9 +86,12 @@ fn merge_stamps_owners_places_each_row_under_its_parent_and_marks_the_head() {
     );
     assert_eq!(
         (r.human_stamped, r.agent_stamped, r.done, r.inbox),
-        (1, 4, 1, 1)
+        (2, 4, 1, 2)
     );
-    assert!(out.contains("- look at the logs #agent\n"));
+    // NEGATIVE CONTROL: a detail line keeps its words and its paragraph break, untagged.
+    assert!(out
+        .contains("- look at the logs #agent\n  repro: run it\n\n  see PR\n- second ask #agent\n"));
+    assert!(out.contains("- [~] fix(api): human row in progress #owner/human <!-- id:dm-3 -->"));
     assert!(out.contains("- call the bank\n"));
     assert!(out.starts_with("# demo\nVersion: v0.4.0\nSheet: one\n\n## Inbox"));
     assert!(!out.contains("Agents: "));
@@ -97,6 +105,7 @@ fn merge_again_moves_nothing_twice() {
     let (twice, r) = merge(&once, AGENT);
     assert_eq!(twice.matches("id:dm-5 ").count(), 1);
     assert_eq!(twice.matches("look at the logs").count(), 1);
+    assert_eq!(twice.matches("see PR").count(), 1);
     assert_eq!(twice.matches("Sheet: one").count(), 1);
     assert_eq!(r.already.len(), 5);
     assert!(r.moves.is_empty() && r.inbox == 0);

@@ -1189,7 +1189,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str, &str) -> String) ->
                     .split_whitespace()
                     .filter(|w| !tags.contains(&w.to_lowercase()))
                     .collect();
-                let board = if lane == Lane::Agent {
+                let board = if crate::agent_sheet::lane_at(l, lane, d) == Lane::Agent {
                     " (agent board)"
                 } else {
                     ""

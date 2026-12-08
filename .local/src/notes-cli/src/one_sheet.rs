@@ -75,20 +75,43 @@ pub(crate) fn merge(human: &str, agent: &str) -> (String, Report) {
         out.splice(end..end, done.into_iter().flatten());
     }
 
-    // A line already there (a re-run after a write whose board removal failed) stays once.
-    let moved: Vec<String> = lines[inbox]
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| md::add_tag(l, "#agent"))
-        .filter(|l| !out.contains(l))
-        .collect();
-    r.inbox = moved.len();
+    let (moved, items) = inbox_blocks(&lines[inbox], &out);
+    r.inbox = items;
     let mut content = mark(&out).join("\n");
     content.push('\n');
     if !moved.is_empty() {
         content = md::insert_under_heading(&content, sheet::INBOX, &moved);
     }
     (content, r)
+}
+
+/// The agent inbox `lines` as blocks for the human inbox, and how many items: each top-level
+/// line tagged `#agent` (a comment as it is), with its indented lines and the blanks between them
+/// as written. An item whose tagged line `held` has already (a re-run) stays once.
+fn inbox_blocks(lines: &[&str], held: &[String]) -> (Vec<String>, usize) {
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    for l in lines {
+        let top = !l.trim().is_empty() && !l.starts_with([' ', '\t']);
+        match blocks.last_mut() {
+            Some(b) if !top => b.push(l.to_string()),
+            _ if l.trim().is_empty() => {}
+            _ if l.trim_start().starts_with("<!--") => blocks.push(vec![l.to_string()]),
+            _ => blocks.push(vec![md::add_tag(l, "#agent")]),
+        }
+    }
+    let mut out = Vec::new();
+    let mut items = 0;
+    for mut b in blocks {
+        if held.contains(&b[0]) {
+            continue;
+        }
+        while b.last().is_some_and(|l| l.trim().is_empty()) {
+            b.pop();
+        }
+        items += usize::from(!b[0].trim_start().starts_with("<!--"));
+        out.extend(b);
+    }
+    (out, items)
 }
 
 fn as_strs(lines: &[String]) -> Vec<&str> {
@@ -132,8 +155,7 @@ fn stamp_human(out: &mut [String]) -> usize {
     let span = section(&as_strs(out), sheet::TASKS);
     let mut n = 0;
     for l in &mut out[span] {
-        let top = l.starts_with("- [ ] ");
-        if top
+        if l.starts_with("- [")
             && md::is_open_task(l)
             && !epics::is_epic(l)
             && agent_sheet::owner_words(l).is_empty()
@@ -266,9 +288,20 @@ pub fn run(p: &Profile, log: &Logger, name: &str, apply: bool) -> Result<i32> {
         );
         return Ok(0);
     }
-    project_tasks::write_sheet(&sheet, &merged)?;
+    // The board goes aside first, so no reader sees its rows on both sheets, and comes back if
+    // the write fails, so a row is never on neither.
+    let aside = board.with_extension("md.moving");
     if board.exists() {
-        fs::remove_file(&board)?;
+        fs::rename(&board, &aside)?;
+    }
+    if let Err(e) = project_tasks::write_sheet(&sheet, &merged) {
+        if aside.exists() {
+            fs::rename(&aside, &board)?;
+        }
+        return Err(e);
+    }
+    if aside.exists() {
+        fs::remove_file(&aside)?;
     }
     log.info(
         "ptask",

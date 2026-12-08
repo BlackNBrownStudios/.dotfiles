@@ -351,7 +351,11 @@ impl Pick {
                 lane.owner_tag()
             ),
             [] => Ok(self),
-            [row] => Ok(Pick::Exact(row.trim_end().to_string())),
+            [row] => {
+                let exact = Pick::Exact(row.trim_end().to_string());
+                exact.sole_in(sheet)?;
+                Ok(exact)
+            }
             _ => self.sole_among(&owned, sheet),
         }
     }
