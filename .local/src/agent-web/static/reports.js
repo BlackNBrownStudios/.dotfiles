@@ -13,9 +13,9 @@ const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // What an empty section says; a folded one with nothing in it is not drawn.
 const REPORTS_EMPTY = { needs: "Nothing needs you.", stream: "No reports." };
 // data: the view; open: each fold's state; sel: the open report's id; body: the open report's body
-// html (or its read error) by id; marked: the ids a read was sent for; marks: bumped by each
-// mark-read, so a re-read sent before it never lands over the answer it gave.
-const rps = { data: null, err: null, open: {}, sel: null, body: {}, marked: new Set(), marks: 0 };
+// html (or its read error) by id; marked: the ids a read was sent for. A mark-read's answer is the
+// view (querySet), so a re-read sent before it lands on nothing.
+const rps = { data: null, err: null, open: {}, sel: null, body: {}, marked: new Set() };
 
 // The arg when it names a record (a report id or a day) rather than an inner tab.
 const reportArg = () => (INNER_TABS.reports.tabs.some((t) => t[0] === st.arg) ? "" : st.arg || "");
@@ -24,7 +24,7 @@ const allReports = (d) => [...d.sections.flatMap((s) => s.rows), ...d.archive.fl
 
 function reportBody(r) {
   const b = rps.body[r.id];
-  const inner = !b ? `<div class="empty">reading</div>` : b.err ? readPanel(b.err) : `<div class="md">${b.html}</div>`;
+  const inner = !b ? `<div class="empty">reading</div>` : b.err ? errPanel(`Report ${NOT_READ}: ${b.err}`, { card: true }) : `<div class="md">${b.html}</div>`;
   return `<tr class="wdet"><td colspan="4">${inner}</td></tr>`;
 }
 
@@ -55,7 +55,7 @@ function reportSection(s) {
 // Today: the tiles and the moved line over Needs you, then each section in Today's group.
 function reportsToday(d) {
   const hue = (t) => (t.level === "warn" && t.n ? "var(--b-needs)" : "var(--c-other)");
-  const tiles = `<div class="kb-tiles">${d.tiles.map((t) => tile(esc(t.label.toUpperCase()), t.n, hue(t))).join("")}</div>`;
+  const tiles = `<div class="kb-tiles">${d.tiles.map((t) => tile(esc(t.label), t.n, hue(t))).join("")}</div>`;
   const moved = d.moved ? `<div class="muted">${esc(d.moved)}</div>` : "";
   const sec = (id) => { const s = d.sections.find((x) => x.id === id); return s ? reportSection(s) : ""; };
   return innerWrap("reports", "needs", tiles + moved + sec("needs")) + innerWrap("reports", "stream", sec("stream")) +
@@ -87,19 +87,12 @@ function reportsBadge() {
   $("reports-badge").innerHTML = n ? `<span class="kb-badge">${n}</span>` : "";
 }
 
-// The URL is acted on when the tab is shown and when the first view arrives, never on a re-read,
-// so a refresh never pulls the reader back to the report it names.
-const refreshReports = coalesce(async () => {
-  const first = !rps.data, marks = rps.marks;
-  try { const d = await api("/api/reports"); if (marks === rps.marks) rps.data = d; rps.err = null; } catch (e) { rps.err = e.message; }
-  reportsBadge();
-  if (st.tab === "reports") { if (first) openArg(); renderReports(); }
-});
-
 // A report's body, read once per open: the note's sections as the Daily tab's reader splits them.
+// Its own entry (`#report`), so it never takes Daily's: its kept note or its read out. A failed read
+// is kept only to say why; the next open reads it again.
 async function readBody(r) {
   try {
-    const v = await api("/api/focus?t=" + encodeURIComponent(r.target));
+    const v = await query("/api/focus?t=" + encodeURIComponent(r.target) + "#report");
     rps.body = {}; rps.body[r.id] = { html: v.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("") };
   } catch (e) { rps.body = { [r.id]: { err: e.message } }; }
   if (st.tab === "reports" && rps.sel === r.id) renderReports();
@@ -109,8 +102,7 @@ async function readBody(r) {
 async function markRead(r) {
   if (!r.unread || rps.marked.has(r.id)) return;
   rps.marked.add(r.id);
-  rps.marks++;
-  try { rps.data = await post("/api/reports/read", { id: r.id }); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
+  try { rps.data = querySet("/api/reports", await mutate({ route: "/api/reports/read", params: { id: r.id }, throws: true })); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
   if (st.tab === "reports") renderReports();
 }
 
@@ -133,7 +125,7 @@ function openArg() {
   st.section = "r-" + r.id;
   const day = d.archive.find((x) => x.rows.some((y) => y.id === r.id));
   if (day) { rps.open["day:" + day.date] = true; innerGo("reports", "archive"); }
-  if (!rps.body[r.id]) readBody(r);
+  if (!rps.body[r.id] || rps.body[r.id].err) readBody(r);
   markRead(r);
 }
 
@@ -147,10 +139,25 @@ $("reports").addEventListener("click", (e) => {
   location.hash = tr.dataset.href;
 });
 
-const pollReports = poll("reports", refreshReports, REPORTS_REFRESH_MS);
+// The URL is acted on when the tab is shown and when the first view arrives, never on a re-read,
+// so a refresh never pulls the reader back to the report it names. The badge takes every answer.
+const rpsQ = queryTab("reports", {
+  reads: () => ["/api/reports"],
+  got(p) {
+    const first = !rps.data;
+    if (p.data !== undefined) rps.data = p.data;
+    rps.err = p.err;
+    reportsBadge();
+    if (first && rps.data && st.tab === "reports") openArg();
+  },
+  draw: renderReports,
+  ms: REPORTS_REFRESH_MS,
+});
 TABS.reports = {
-  show() { openArg(); renderReports(); pollReports(); },
-  onEvent(ev) { if (ev.kind === "resync" && st.tab === "reports") refreshReports(); },
+  show() { openArg(); return rpsQ.show(); },
+  onEvent: rpsQ.onEvent,
 };
-// The nav's badge counts unread reports from the first load, before the tab is opened.
-refreshReports();
+// The nav's badge counts unread reports from the first load, before the tab is opened: the copy
+// this browser kept at once, then this read, which the tab's own show shares.
+{ const k = queryPeek("/api/reports"); if (k && k.data !== undefined) { rps.data = k.data; reportsBadge(); } }
+query("/api/reports", { keep: true }).catch(() => null);

@@ -1,7 +1,7 @@
 ---
 name: fleet-bench
 description: >-
-  Benchmark the agent fleet from counted facts: ETAs and their accuracy, scorecard, KPIs, blocking asks. Use for "when will agent-N be done", "show me the scorecard", "what is waiting on me", "what rows are left on the boards". Load: fleet-pace.
+  Benchmark the fleet from counted facts: ETAs and accuracy, scorecard, KPIs, blocking asks. Use for "when will agent-N be done", "show me the scorecard", "what is waiting on me", "what rows are left on the boards". Load: fleet-pace.
 metadata:
   category: monitoring
   tags: [agents, fleet, benchmark, estimates, observability]
@@ -127,6 +127,7 @@ Windows count human sessions by `updated_epoch` in session-outcomes; a line with
 | `first_pass_share` | the same rows whose gate never went red / those that ran one; only a repo with `sections` has gate fields, so this is that repo's rate, and a repo with none cannot lift it |
 | `human_answered_per_day` | the human's touches on asks that reach them one at a time, from `agent-ask list --all`: answered by the human (`answered_by` human) or in the asking session (`answer_note` "in session: ", `closed_reason` "replied in session", or no `answered_by`), dated by `answered_at`, else `closed_at`, in the window / its days. One at a time is what `agent-ask batch` leaves out of the daily Decisions batch: `judge_level` critical or unscored (an ask from before the column counts too), an approval, or an audit (`audit_of`). Its bar is 2 (plan lively-penguin P5); the `human-decisions` watch makes a breach a red for fix-red at low, no buzz |
 | `ask_wait_p90_min` | p90 minutes from `created` to answered or closed, still-open asks counted to now; cancelled asks left out. Replaced `asks_stale`, which stays a ledger count |
+| `close_to_start_p90_s` | p90 seconds from a close that left a start owed to the next start (epic ar-4935). A close is a done item, not a job, whose run passed 2 min; it owes a start when a dispatch room line (`room.jsonl` beside `passes.jsonl`, fleet-dispatch `room_record`) within `BENCH_CLOSE_LOOK_S` shows a runnable item and room to start it (free units under the pace target), a line owing at most min(runnable, room) closes. The gap runs from when the room opened (the latest of the close, the room line before, the wake that line's kick served) to the next start a close has not taken, or to the first later line with no room or no work, or to now. The log is the lease holder's, so the KPI covers its tenure; null with no log or an unreadable queue |
 | `runners_bad` (now) | switched-on runner confs whose `last-outcome` is FAILED or STALLED (also in `ledger`) |
 | `failed_unexplained` (now) | FAILED, STALLED or BLOCKED lines of the last 24h in any runner's `activity.log` that end `why: unrecorded`: a failure path with no `proof_why` (also in `ledger`) |
 | `board_open` (now) | the ledger's `board_open`: open and started agent-lane rows in `notes board --json` for the active profile (`notes config`, or `BENCH_PROFILE`), a project with automation off left out; `?` when the feed or the profile cannot be read. A count with no threshold: the board's limit is `board_days` |
@@ -172,7 +173,7 @@ Windows count human sessions by `updated_epoch` in session-outcomes; a line with
 | `chain_handoff_p90_max` (now) | the bound in minutes on an urgent or high chain's handoff p90 over 24h (`pipeline --check chain-lag`) |
 | `queue_net_24h` (now) | `pipeline`'s queued step, `in_24h` minus `out_24h`: above 0 the queue is growing |
 
-Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresholds`, private overlay), one `<kpi>_max=` or `<kpi>_min=` line each. A KPI with no line has status `-`; a missing file leaves every status `-` and `improve` names no KPI. Each line is also the setting `kpi.<name>` (`settings set` or the Settings tab moves a bar without a PR, except a locked ratchet bar); every reader takes the lines through `settings kpi FILE`, which lays the live overrides over them (`settings.md`, "KPI bars, sessions and landing").
+Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresholds`, private overlay), one `<kpi>_max=` or `<kpi>_min=` line each. A KPI with no line has status `-`; a missing file leaves every status `-` and `improve` names no KPI. Each line is also the setting `kpi.<name>` (`settings set` or the Settings tab moves a bar without a PR, except a locked ratchet bar); every reader takes the lines through `settings kpi FILE`, which lays the live overrides over them (`settings.md`, "KPI bars, sessions and landing"). A new bar also needs a registry row: `settings.md`, "The registry".
 
 Under the table the scorecard prints two lines from `agent-usage wakes --since <window>h --json` (seam `BENCH_WAKES_CMD`): calls per passing wake (the median calls of a background-task wake whose run passed, `past` above `WAKE_CALLS_TARGET`, default 2) and calls per wake over every trigger (median, p90). Each API call re-reads the whole context, so calls per wake is the cost; a source that cannot be read prints `?`.
 

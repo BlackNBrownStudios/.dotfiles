@@ -98,6 +98,9 @@ settings_has() { [[ -n "${1:-}" ]] && _settings_ready 2>/dev/null && [[ -n "${_S
 # its reason and file, which no one sets; it changes only by a PR to that file
 settings_locked() { settings_has "$1" && [[ "${_ST_TYPE[$1]}" == locked ]]; }
 
+# settings_who_human KEY -> exit 0 when KEY's row is who: human (settings_refusal's rule)
+settings_who_human() { settings_has "$1" && [[ "${_ST_WHO[$1]}" == human ]]; }
+
 # settings_locked_words KEY -> why KEY cannot be set, for a message
 settings_locked_words() {
     echo "$1 is locked: ${_ST_REASON[$1]:-its row gives no reason} It changes only by a PR to ${_ST_FILE[$1]:-its file} (rule ${_ST_RULE[$1]:-none})"
@@ -133,12 +136,13 @@ settings_refusal() {
     return 1
 }
 
-# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME.
+# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME; one match over the joined keys, as
+# a caller runs it per surface
 settings_has_row() {
-    _settings_ready || return 1
-    local k
-    for k in "${_ST_KEYS[@]}"; do [[ "$k" == "$1" || "$k" == "$1".* ]] && return 0; done
-    return 1
+    _settings_ready && [[ -n "${1:-}" ]] || return 1
+    local IFS=$'\n'
+    local all=$'\n'"${_ST_KEYS[*]}"$'\n'
+    [[ "$all" == *$'\n'"$1"$'\n'* || "$all" == *$'\n'"$1".* ]]
 }
 
 # settings_covers NAME -> exit 0 when the registry speaks for NAME, the key a surface would have (a
@@ -147,12 +151,11 @@ settings_has_row() {
 # shrinks
 settings_covers() {
     settings_has_row "$1" && return 0
-    local k
-    for k in "${_ST_PENDING[@]}"; do
-        # shellcheck disable=SC2053 # a pending entry is a glob
-        [[ "$1" == $k ]] && return 0
-    done
-    return 1
+    (( ${#_ST_PENDING[@]} )) || return 1
+    # every pending glob in one @(a|b) match; settings_registry.bats keeps each entry a key with * globs
+    local IFS='|'
+    # shellcheck disable=SC2053 # the pending entries are globs
+    [[ "$1" == @(${_ST_PENDING[*]}) ]]
 }
 
 # settings_window_max_days -> the longest window `settings set` takes, from the registry

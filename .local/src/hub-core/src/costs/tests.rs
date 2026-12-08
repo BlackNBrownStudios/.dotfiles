@@ -30,6 +30,7 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
     assert_eq!((t.date.as_str(), t.week.context), ("2027-01-14", 1000));
     assert_eq!(c.snapshots.len(), 1, "one parse, kept for the tool cut");
     assert_eq!(c.errors, ["tokens: 2027-01-15.json does not parse"]);
+    crate::assert_reads_back(&c);
     let b = board(
         &c,
         DEFAULT_CUT,
@@ -41,6 +42,56 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
         &Default::default(),
     );
     assert!(b.tokens.is_some() && b.errors.len() == 1);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
+    use std::cell::RefCell;
+    struct Spy(RefCell<Vec<String>>);
+    impl Runner for Spy {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.borrow_mut().push(argv.join(" "));
+            Err("not here".into())
+        }
+    }
+    let d = std::env::temp_dir().join(format!("hub-costs-card-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let paths = Paths {
+        calls: d.join("calls.jsonl"),
+        tokens: d.clone(),
+        dispatch_log: d.join("log.md"),
+        headroom: d.join("headroom.json"),
+        fleet_cost: d.join("fleet-cost.json"),
+        budget: d.join("budget.json"),
+        gateway: d.join("gateway.json"),
+    };
+    let spy = Spy(RefCell::default());
+    let c = read_card(&spy, &paths, NOW);
+    let ran = spy.0.borrow().clone();
+    assert!(ran.iter().all(|a| !a.starts_with("fleet-bench")), "{ran:?}");
+    assert!(
+        c.errors.iter().all(|e| !e.starts_with("fleet-bench")),
+        "{:?}",
+        c.errors
+    );
+    // Every error the card read raised is a card error, and the files only the tab draws are not
+    // read: calls.jsonl is missing here and names nothing.
+    assert_eq!(c.errors, c.card_errors);
+    assert!(c.errors.iter().all(|e| !e.contains("calls.jsonl")));
+    // Negative control: the full read names the missing calls ledger, and fleet-bench's failure,
+    // under `errors` only.
+    let full = read(&spy, &paths, NOW);
+    assert!(full
+        .errors
+        .iter()
+        .any(|e| e.starts_with("fleet-bench models")));
+    assert!(full.errors.iter().any(|e| e.contains("calls.jsonl")));
+    assert!(full
+        .card_errors
+        .iter()
+        .all(|e| !e.starts_with("fleet-bench")));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -61,11 +112,11 @@ fn the_amber_sections_are_the_ones_that_need_a_look() {
     };
     let mut c = Costs::default();
     assert!(amber_of(&c).is_empty(), "nothing read is not amber");
-    c.burn.level = "ok";
+    c.burn.level = "ok".into();
     assert!(amber_of(&c).is_empty());
-    c.burn.level = "warn";
+    c.burn.level = "warn".into();
     assert_eq!(amber_of(&c), ["burn"]);
-    c.burn.level = "bad";
+    c.burn.level = "bad".into();
     assert_eq!(amber_of(&c), ["burn"]);
     // A Consumers input that could not be read needs a look on its own.
     c.consumers
@@ -304,6 +355,18 @@ fn costs() -> Costs {
         }],
         ..Costs::default()
     }
+}
+
+/// agent-web keeps the read across a restart (`cache/kept.rs`): every field reads back, the
+/// card's errors and the spend days included, which a skipped field once dropped.
+#[test]
+fn a_whole_read_reads_back_for_a_restart() {
+    let mut c = costs();
+    c.tokens = crate::tokens::from_snapshots(&c.snapshots, NOW);
+    c.errors = vec!["prometheus: down".into()];
+    c.card_errors = c.errors.clone();
+    assert!(c.tokens.is_some() && c.live.is_some() && !c.spend_days.is_empty());
+    crate::assert_reads_back(&c);
 }
 
 fn names(b: &Board, col: &str) -> Vec<String> {
@@ -592,7 +655,7 @@ fn a_sort_goes_both_ways_and_the_default_is_the_costliest_first() {
         .table
         .columns
         .iter()
-        .all(|c| columns("project").contains(&c.key)));
+        .all(|c| columns("project").contains(&&*c.key)));
 }
 
 #[test]

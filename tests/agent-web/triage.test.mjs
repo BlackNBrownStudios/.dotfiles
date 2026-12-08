@@ -2,9 +2,10 @@
 // `node --test` from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm
 // context; the DOM, fetch, prompt and confirm are stubs. What the review holds is
 // hub_core::intake_review and what each button runs is action_table's intake rows, both tested in
-// Rust; this checks the page draws the server's lines with their source, age and why held, gates
-// each action on its line, that every button posts its action-table row with the params that row
-// takes, and that a project's inbox switch posts Settings' writer.
+// Rust; this checks the page draws the server's page of lines on the shared table (its view keys
+// under `i` in the read, the summary's headers and bar), gates each action on its line, that every
+// button posts its action-table row with the params that row takes, and that a project's inbox
+// switch posts Settings' writer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -23,6 +24,22 @@ const flow = Object.assign(el(), { addEventListener: (ev, f) => { (on[ev] ??= []
 const doc = { getElementById: (id) => (id === "q-inbox" ? panel : id === "flow" ? flow : el()), addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
 const NOW = Math.floor(Date.now() / 1000);
 
+const LINES = [
+  { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
+  { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
+  { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: "skip", off: false },
+  { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
+  { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
+];
+// hub_core::table's summary as agent-web sends it beside the page of rows: the columns are
+// hub_core::tasks::Row's, in its order (the ones this table labels, and lane for its facet).
+const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "title" ? "lead" : "" });
+const TABLE = {
+  q: "", state: "", sort: "", dir: "", total: 5, shown: 5,
+  states: [{ name: "all", n: 5 }, { name: "waiting", n: 1 }, { name: "proposed", n: 1 }, { name: "held", n: 1, tone: "warn" }, { name: "off", n: 2 }],
+  columns: ["title", "project", "lane", "since", "source", "hold", "answer"].map(col),
+  facets: [{ key: "lane", on: [], clear: "", values: [{ value: "human", n: 2, pct: 67, on: false, q: "lane:human" }] }],
+};
 const REVIEW = {
   runner_on: true,
   projects: ["agent-runtime", "dotfiles", "game"],
@@ -31,16 +48,14 @@ const REVIEW = {
     { profile: "home", project: "agent-runtime", lines: 1, off: false },
     { profile: "home", project: "game", lines: 1, off: true },
   ],
-  lines: [
-    { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
-    { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
-    { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: "skip", off: false },
-    { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
-    { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
-  ],
+  // /api/tasks/inbox: a tasks row per line, the line itself its `detail`.
+  stage: "inbox",
+  rows: LINES.map((l, i) => ({ key: `l${i}`, stage: "inbox", title: { role: "title", text: l.text }, project: l.lane == null ? null : l.from, lane: l.lane ?? null, source: l.source, detail: l })),
+  table: TABLE,
+  live: ["0123456789", "abcdefabcd"],
 };
 
-let posts = [], prompts = [], asks = [];
+let posts = [], prompts = [], asks = [], reads = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
   setTimeout: () => 0, clearTimeout() {}, URLSearchParams,
@@ -48,17 +63,19 @@ const ctx = vm.createContext({
   confirm: (q) => { asks.push(q); return true; },
   fetch: async (path, opts) => {
     if (opts && opts.method === "POST") posts.push([path, JSON.parse(opts.body)]);
-    const body = path === "/api/outbox/review" ? REVIEW : { action: "x", output: "answer changed" };
+    else reads.push(path);
+    const body = path.startsWith("/api/tasks/inbox") ? REVIEW : { action: "x", output: "answer changed" };
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "app.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
+run("st.tab = 'flow'");
 
 async function shown() {
   run("tri.approved.clear(); tri.said = null;");
   await run("TRIAGE.show(), triRead()");
-  posts = []; prompts = []; asks = [];
+  posts = []; prompts = []; asks = []; reads = [];
   return panel.innerHTML;
 }
 // A click on the control drawn as data-t=t (data-i=i), as the panel's one listener gets it.
@@ -69,50 +86,91 @@ const click = async (t, i, extra = {}) => {
 };
 const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
-test("each waiting line is a row with its project, source, age, why held and kept answer, and the head says the runner", async () => {
+test("the inbox is the shared table: its bar, sortable headers, state tiles, and each line's project, source, age, why held and kept answer", async () => {
   const h = await shown();
   assert.doesNotMatch(h, /<h2/, "the rail's panel head names it; the panel draws no head of its own");
-  assert.match(h, /<tr><th><\/th><th>line \/ kept answer<\/th><th>project<\/th><th>source<\/th><th>age<\/th><th>why held<\/th><th><\/th><\/tr>/);
+  assert.match(h, /<div data-tbl="i">/, "its view keys are the i-prefixed ones");
+  assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
+  assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");
+  for (const label of ["line", "project", "age", "source", "why held", "kept answer"]) assert.match(h, new RegExp(`title="sort by ${label}">${label}<`));
+  assert.match(h, /data-fkey="lane"/, "the undrawn lane column's facet is in the bar");
+  assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
   assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on/);
-  assert.match(h, /data-t="apply" disabled>Apply 0 approved</);
-  assert.match(row(h, "fix waybar chip"), /file on dotfiles: fix\(waybar\): x<\/div><\/td><td><span class="muted">outbox<\/span><\/td><td>human<\/td><td>3h00m<\/td><td><\/td>/);
-  assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a><\/td><td>follow-up<\/td><td>10m<\/td><td><span class="warn">left: needs a human call<\/span><\/td>/);
-  assert.match(row(h, "new idea"), /no kept answer yet: Propose keeps one.*<td>capture<\/td><td>-<\/td>/, "a line outside the log's window has no age");
-  assert.match(row(h, "jump"), /<td>red<\/td><td>-<\/td><td><span class="warn">inbox off<\/span><\/td>/);
+  assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
+  // The cells follow the server's column order, as the headers do.
+  assert.match(row(h, "fix waybar chip"), /fix waybar chip<\/td><td><span class="muted">outbox<\/span><\/td><td>3h00m<\/td><td>human<\/td><td><\/td><td><div class="muted">file on dotfiles: fix\(waybar\): x<\/div>/);
+  assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a><\/td><td>10m<\/td><td>follow-up<\/td><td><span class="warn">left: needs a human call<\/span><\/td>/);
+  assert.match(row(h, "new idea"), /<td>-<\/td><td>capture<\/td>.*no kept answer yet: Propose keeps one/, "a line outside the log's window has no age");
+  assert.match(row(h, "jump"), /<td>-<\/td><td>red<\/td><td><span class="warn">inbox off<\/span><\/td>/);
+});
+
+test("a search, a tile or a sort reads the server's view under the i keys, and the URL keeps it", async () => {
+  await shown();
+  // A view change starts its read; the read after it is the one in force once it settles.
+  run("tri.view({ q: 'project:dotfiles source:red' })");
+  await run("triRead()");
+  assert.equal(reads.at(-1), "/api/tasks/inbox?iq=project%3Adotfiles+source%3Ared");
+  assert.match(run("st.views.flow"), /iq=project%3Adotfiles\+source%3Ared/);
+  run("tri.view({ s: 'held' })");
+  await run("triRead()");
+  assert.equal(reads.at(-1), "/api/tasks/inbox?iq=project%3Adotfiles+source%3Ared&is=held");
+  run("st.views.flow = ''");
+});
+
+test("an approval outlives a view change while its line still waits, and goes once it does not", async () => {
+  await shown();
+  await click("approve", 0, { checked: true });
+  assert.match(panel.innerHTML, /Apply 1 approved/);
+  REVIEW.live = ["abcdefabcd"];
+  try {
+    await run("triRead()");
+    assert.match(panel.innerHTML, /Apply 0 approved/, "pruned by live, not by the rows on screen");
+  } finally { REVIEW.live = ["0123456789", "abcdefabcd"]; }
 });
 
 test("each listed project's #inbox/off switch posts Settings' writer and reads again", async () => {
   const h = await shown();
   assert.match(h, /data-t="inbox" data-p="home\/agent-runtime" data-v="off"[^>]*>agent-runtime on<\/button>/);
   assert.match(h, /data-t="inbox" data-p="home\/game" data-v="on"[^>]*>game <span class="warn">off<\/span><\/button>/);
-  assert.match(h, /every project in <a class="wl" href="#settings\/intake">Settings<\/a>/);
+  assert.match(h, /every project in <a class="wl" href="#flow\/gates">Flow, intake<\/a>/);
   await click("inbox", 0, { dataset: { t: "inbox", p: "home/game", v: "on" } });
   assert.deepEqual(posts, [["/api/settings/project", { profile: "home", name: "game", field: "inbox", value: "on" }]]);
   assert.match(panel.innerHTML, /game inbox on\./);
+});
+
+test("an inbox switch marks the review and Settings' registry stale (it shows the inbox too)", async () => {
+  await shown();
+  run(`querySet("/api/settings", { groups: [] })`);
+  assert.equal(run(`queryPeek(TRI_API).stale`), false, "the inbox was just read");
+  const b = { dataset: { t: "inbox", p: "home/game", v: "on" }, disabled: false, tagName: "BUTTON" };
+  for (const f of on.click) await f({ target: { closest: () => b } });
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(run(`queryPeek("/api/settings").stale`), true, "Settings reads again on its next show");
+  assert.equal(run(`queryPeek(TRI_API).stale`), true, "the inbox is due a read: the panel's queryTab reads it");
 });
 
 test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line only drops", async () => {
   const h = await shown();
   const kept = row(h, "fix waybar chip"), bare = row(h, "new idea"), inbox = row(h, "P6 review"), off = row(h, "jump");
   assert.doesNotMatch(kept, /disabled/);
-  assert.match(bare, /data-t="file" data-i="1" disabled/);
-  assert.match(bare, /data-t="move" data-i="1" aria-label="move to"><option value="">Move to...<\/option><option value="agent-runtime">/);
+  assert.match(bare, /data-t="file" data-i="1"[^>]* disabled/);
+  assert.match(bare, /data-t="move" data-i="1" aria-label="move to"[^>]*><option value="">Move to...<\/option><option value="agent-runtime">/);
   assert.doesNotMatch(inbox, /data-t="move"/, "notes outbox move takes outbox lines only");
-  assert.match(inbox, /data-t="drop" data-i="2">Drop</, "a project line drops through its sheet");
+  assert.match(inbox, /data-t="drop" data-i="2"[^>]*>Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
-  assert.match(off, /data-t="approve" data-i="3" aria-label="approve" disabled/);
-  assert.match(off, /data-t="drop" data-i="3">Drop</, "a drop needs no sweep");
+  assert.match(off, /data-t="approve" data-i="3" aria-label="approve"[^>]* disabled/);
+  assert.match(off, /data-t="drop" data-i="3"[^>]*>Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
-  assert.match(agent, /data-t="sheet" data-i="4" disabled/);
-  assert.match(agent, /data-t="drop" data-i="4">Drop</);
+  assert.match(agent, /data-t="sheet" data-i="4"[^>]* disabled/);
+  assert.match(agent, /data-t="drop" data-i="4"[^>]*>Drop</);
 });
 
 test("approved lines apply together through intake-apply, after its one ask", async () => {
   await shown();
   await click("approve", 0, { checked: true });
   await click("approve", 2, { checked: true });
-  assert.match(panel.innerHTML, /data-t="apply">Apply 2 approved</);
+  assert.match(panel.innerHTML, /data-t="apply" data-pending="tri:apply" data-lock="tri">Apply 2 approved</);
   await click("apply");
   assert.deepEqual(posts, [["/api/action/intake-apply", { only: "0123456789,abcdefabcd", confirm: true }]]);
   assert.equal(asks.length, 1);
@@ -171,6 +229,6 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await shown();
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
-  run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); triRender();`);
-  assert.match(panel.innerHTML, /<div class="err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); tri.render();`);
+  assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
 });

@@ -1,16 +1,16 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
 //! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
-//! (`hub_core::settings_live`), under the same six inner tabs as agent-web's Settings
+//! (`hub_core::settings_live`), under the same three inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
-//! the registry groups. Intake: today's counts, the daily intake cap, the admission window and each project's intake
-//! and inbox. Projects: each project's dispatch, share and focus. Apps: a pointer, agent-web only.
+//! the registry groups but intake's and dispatch's, which the Flow tab's link panels draw
+//! (`flowgates`, with each project's switches).
 //! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
 use hub_core::layout::{self, Tab};
 use hub_core::settings_live::Live;
-use hub_core::settings_page::{Group, Item, Page, ProjectRow, ProjectsGroup};
+use hub_core::settings_page::{Group, Item, Page};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{cell, clip_line, wrap, Table};
@@ -45,8 +45,6 @@ pub fn print(section: Option<&str>, p: Palette, w: usize, out: &mut impl std::io
 fn failed_read(r: &Read, on: &str) -> bool {
     let l = &r.live;
     match on {
-        "intake" => r.page.error.is_some(),
-        "projects" => r.page.projects.error.is_some(),
         "switches" => l.mode.error.is_some() || l.holds.error.is_some(),
         "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
@@ -85,7 +83,7 @@ fn tally(page: &Page, p: Palette, w: usize) -> Line<'static> {
 }
 
 fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
-    let level = match i.level {
+    let level = match &*i.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => ratatui::style::Style::new(),
@@ -104,122 +102,6 @@ fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
     ]
 }
 
-/// The Projects inner tab: one row per project with dispatch off, a share or a focus, so a quiet
-/// fleet is a short table; the count says how many projects there are.
-fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if let Some(why) = &g.error {
-        return vec![failed(&format!("Projects: {why}"), p, w)];
-    }
-    let set = |r: &&ProjectRow| r.dispatch == "off" || r.share.is_some() || r.prio == "focus";
-    let rows: Vec<_> = g.rows.iter().filter(set).collect();
-    let mut out = vec![heading(
-        format!(
-            "PROJECTS  {} projects, {} with a switch set",
-            g.rows.len(),
-            rows.len()
-        ),
-        p,
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["PROJECT", "DISPATCH", "SHARE", "FOCUS"],
-            rows: rows
-                .iter()
-                .map(|r| {
-                    vec![
-                        cell(r.label(), p.head()),
-                        r.dispatch.to_string().into(),
-                        r.share.map_or("-".into(), |n| format!("{n}%")).into(),
-                        if r.prio == "focus" {
-                            format!("until {}", r.focus_until).into()
-                        } else {
-                            "-".into()
-                        },
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 1, 2, 3],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    out.push(Line::raw(""));
-    out.extend(hint(
-        "Set these in agent-web's Settings, or with `notes projects`.",
-        p,
-        w,
-    ));
-    out
-}
-
-/// The Intake inner tab: the daily intake cap and the admission window, then the projects. Today's
-/// cap counts are on Flow's intake link.
-fn intake(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    match &page.error {
-        Some(why) => {
-            out.push(failed(why, p, w));
-            out.push(Line::raw(""));
-        }
-        None => match groups(page, true, p, w) {
-            g if g.is_empty() => {
-                out.push(failed(
-                    "No intake or queue group in the settings registry.",
-                    p,
-                    w,
-                ));
-                out.push(Line::raw(""));
-            }
-            g => out.extend(g),
-        },
-    }
-    out.extend(intake_projects(page, p, w));
-    out
-}
-
-/// One row per project with its intake paused or its inbox off.
-fn intake_projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if let Some(why) = &page.projects.error {
-        return vec![failed(&format!("Projects: {why}"), p, w)];
-    }
-    let all = &page.projects.rows;
-    let rows: Vec<_> = all
-        .iter()
-        .filter(|r| r.intake == "paused" || r.inbox == "off")
-        .collect();
-    let mut out = vec![heading(
-        format!(
-            "PROJECTS  {} projects, {} paused or off",
-            all.len(),
-            rows.len()
-        ),
-        p,
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["PROJECT", "INTAKE", "INBOX"],
-            rows: rows
-                .iter()
-                .map(|r| {
-                    vec![
-                        cell(r.label(), p.head()),
-                        r.intake.to_string().into(),
-                        r.inbox.to_string().into(),
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 1, 2],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    out.push(Line::raw(""));
-    out.extend(hint("Open or close intake and set a project's intake and inbox in agent-web's Settings, or with `settings` and `notes projects`. Today's admitted and refused rows are on Flow's intake link.", p, w));
-    out
-}
-
 /// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet).
 pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let on = shown(on);
@@ -229,8 +111,6 @@ pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
         return out;
     };
     out.extend(match on {
-        "intake" => intake(&read.page, p, w),
-        "projects" => projects(&read.page.projects, p, w),
         "switches" => switches(&read.live, p, w),
         "watches" => watches(&read.live, p, w),
         _ => registry(&read.page, p, w),
@@ -244,7 +124,7 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         return vec![failed(why, p, w)];
     }
     let mut out = vec![tally(page, p, w), Line::raw("")];
-    out.extend(groups(page, false, p, w));
+    out.extend(groups(page, "fleet", p, w));
     out.extend(hint(
         "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`.",
         p,
@@ -253,16 +133,12 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The registry groups Intake (`intake`) or Fleet (every other) draws, by `Group::inner`, as
-/// agent-web splits them: each one's heading, table and the notes of the settings that carry one
-/// (a stale override, an unreadable value).
-fn groups(page: &Page, intake: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The registry groups the `inner` panel draws (`fleet`, or Flow's `intake` or `dispatch`), by
+/// `Group::inner` (`settings_page::inner_of`), as agent-web splits them: each one's heading, table
+/// and the notes of the settings that carry one (a stale override, an unreadable value).
+pub(crate) fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    for g in page
-        .groups
-        .iter()
-        .filter(|g| (g.inner == "intake") == intake)
-    {
+    for g in page.groups.iter().filter(|g| g.inner == inner) {
         out.extend(group(g, p, w));
     }
     out
@@ -299,7 +175,7 @@ fn group(g: &Group, p: Palette, w: usize) -> Vec<Line<'static>> {
 }
 
 /// Where a part is changed or drawn instead: dim, wrapped to `w` so a narrow terminal keeps it all.
-fn hint(text: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+pub(crate) fn hint(text: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let words: Vec<&str> = text.split_whitespace().collect();
     wrap(&words, " ", w.max(20))
         .into_iter()
@@ -307,7 +183,7 @@ fn hint(text: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-fn heading(text: String, p: Palette, w: usize) -> Line<'static> {
+pub(crate) fn heading(text: String, p: Palette, w: usize) -> Line<'static> {
     clip_line(Line::styled(text, p.dim()), w)
 }
 
@@ -319,7 +195,7 @@ fn hue(level: &str, p: Palette) -> ratatui::style::Style {
     }
 }
 
-fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
+pub(crate) fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
     clip_line(Line::styled(why.to_string(), p.bad()), w)
 }
 
@@ -489,7 +365,7 @@ fn watches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
 mod tests {
     use super::*;
     use hub_core::display::Shown;
-    use hub_core::settings_page::Tally;
+    use hub_core::settings_page::{ProjectRow, ProjectsGroup, Tally};
 
     fn item(key: &str, value: &str, overridden: bool, note: &str, level: &'static str) -> Item {
         Item {
@@ -500,7 +376,7 @@ mod tests {
             range: "0 to 1000".into(),
             overridden,
             note: Shown::note(note),
-            level,
+            level: level.into(),
             ..Item::default()
         }
     }
@@ -518,6 +394,7 @@ mod tests {
             groups: vec![Group {
                 id: "pace".into(),
                 title: Shown::name("Pace"),
+                inner: "fleet".into(),
                 items: vec![
                     item(
                         "pace.BURN_OVER_PCT",
@@ -528,7 +405,11 @@ mod tests {
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
                 ],
-                ..Group::default()
+            }, Group {
+                id: "dispatch".into(),
+                title: Shown::name("Dispatch"),
+                inner: "dispatch".into(),
+                items: vec![item("dispatch.FILL_MAX", "4", false, "", "ok")],
             }],
             projects: ProjectsGroup {
                 error: None,
@@ -536,46 +417,26 @@ mod tests {
                     ProjectRow {
                         profile: "bnb".into(),
                         name: "shape-city".into(),
-                        intake: "paused",
-                        inbox: "on",
-                        dispatch: "off",
+                        intake: "paused".into(),
+                        inbox: "on".into(),
+                        dispatch: "off".into(),
                         share: Some(30),
-                        prio: "focus",
+                        prio: "focus".into(),
                         focus_until: "12-01 14:30".into(),
                         ..ProjectRow::default()
                     },
                     ProjectRow {
                         profile: "bnb".into(),
                         name: "demo".into(),
-                        intake: "open",
-                        inbox: "on",
-                        dispatch: "on",
+                        intake: "open".into(),
+                        inbox: "on".into(),
+                        dispatch: "on".into(),
                         ..ProjectRow::default()
                     },
                 ],
                 ..ProjectsGroup::default()
             },
         }
-    }
-
-    /// [`page`] with the admission window and a project with nothing set.
-    fn intake_page() -> Page {
-        let mut pg = page();
-        pg.groups.push(Group {
-            id: "queue".into(),
-            title: Shown::name("Queue"),
-            inner: "intake",
-            items: vec![item("queue.AQ_HELD_DAYS", "7", false, "", "ok")],
-        });
-        pg.projects.rows.push(ProjectRow {
-            profile: "home".into(),
-            name: "quiet".into(),
-            intake: "open",
-            inbox: "on",
-            dispatch: "on",
-            ..ProjectRow::default()
-        });
-        pg
     }
 
     fn read_of(page: Page) -> Read {
@@ -594,12 +455,7 @@ mod tests {
 
     #[test]
     fn fleet_shows_its_groups_the_tally_and_a_stale_override_note_and_nothing_else() {
-        let s = text(&lines(
-            Some(&read_of(intake_page())),
-            "",
-            Palette::default(),
-            100,
-        ));
+        let s = text(&lines(Some(&read_of(page())), "", Palette::default(), 100));
         assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
         assert!(
             s.lines().next().unwrap().contains("[Fleet]"),
@@ -619,60 +475,9 @@ mod tests {
         assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
         // the other inner tabs' parts are not drawn
         assert!(!s.contains("QUEUE") && !s.contains("bnb/shape-city"), "{s}");
+        // Flow's dispatch panel draws the dispatch group, not Fleet
+        assert!(!s.contains("dispatch.FILL_MAX"), "{s}");
         assert!(!s.contains("MACHINE MODE") && !s.contains("WATCHES"), "{s}");
-    }
-
-    #[test]
-    fn intake_shows_the_caps_and_each_paused_project_and_points_at_flow_for_the_counts() {
-        let s = text(&lines(
-            Some(&read_of(intake_page())),
-            "intake",
-            Palette::default(),
-            120,
-        ));
-        assert!(s.lines().next().unwrap().contains("[Intake]"), "{s}");
-        assert!(!s.contains("admitted,"), "the counts are Flow's: {s}");
-        assert!(s.contains("on Flow's intake link"), "{s}");
-        assert!(
-            s.contains("QUEUE  1 settings") && s.contains("queue.AQ_HELD_DAYS"),
-            "{s}"
-        );
-        assert!(!s.contains("PACE"), "Fleet's group is not Intake's: {s}");
-        assert!(s.contains("3 projects, 1 paused or off"), "{s}");
-        assert!(s.contains("bnb/shape-city"), "{s}");
-        // the control: a project with nothing set is no row
-        assert!(!s.contains("home/quiet") && !s.contains("bnb/demo"), "{s}");
-        assert!(!s.contains("No intake or queue group"), "{s}");
-        // A registry with no cap group says so on Intake instead of drawing none.
-        let s = text(&lines(
-            Some(&read_of(page())),
-            "intake",
-            Palette::default(),
-            120,
-        ));
-        assert!(
-            s.contains("No intake or queue group in the settings registry"),
-            "{s}"
-        );
-    }
-
-    #[test]
-    fn projects_shows_dispatch_share_and_focus_of_each_project_with_one_set() {
-        let s = text(&lines(
-            Some(&read_of(page())),
-            "set-projects",
-            Palette::default(),
-            100,
-        ));
-        assert!(
-            s.lines().next().unwrap().contains("[Projects]"),
-            "a section opens its tab: {s}"
-        );
-        assert!(s.contains("2 projects, 1 with a switch set"), "{s}");
-        assert!(s.contains("bnb/shape-city") && s.contains("30%"), "{s}");
-        assert!(s.contains("until 12-01 14:30"), "{s}");
-        assert!(!s.contains("bnb/demo") && !s.contains("INTAKE"), "{s}");
-        assert!(!s.contains("PACE"), "{s}");
     }
 
     #[test]
@@ -701,6 +506,7 @@ mod tests {
                 reason: Shown::note("deploy window"),
                 can_release: true,
                 level: "ok",
+                ..HoldRow::default()
             }],
             on_flow: vec!["promote".into()],
             ..Holds::default()
@@ -774,24 +580,17 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_that_cannot_be_read_does_not_hide_the_switches_or_the_projects() {
+    fn a_registry_that_cannot_be_read_does_not_hide_the_switches() {
         let r = Read {
             page: Page {
                 error: Some("settings: boom".into()),
-                ..intake_page()
+                ..page()
             },
             live: live(),
         };
         let s = text(&lines(Some(&r), "switches", Palette::default(), 120));
         assert!(s.contains("MACHINE MODE") && !s.contains("boom"), "{s}");
         assert!(failed_read(&r, "fleet") && !failed_read(&r, "switches"));
-        let s = text(&lines(Some(&r), "projects", Palette::default(), 120));
-        assert!(s.contains("bnb/shape-city"), "{s}");
-        let s = text(&lines(Some(&r), "intake", Palette::default(), 120));
-        assert!(
-            s.contains("settings: boom") && s.contains("bnb/shape-city"),
-            "{s}"
-        );
     }
 
     #[test]
@@ -799,6 +598,12 @@ mod tests {
         assert_eq!(shown("watches"), "watches");
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");
+        assert_eq!(
+            shown("set-projects"),
+            "fleet",
+            "Projects is Flow's dispatch panel now"
+        );
+        assert_eq!(shown("projects"), "fleet");
         assert_eq!(shown(""), "fleet");
         assert_eq!(shown("nope"), "fleet");
     }

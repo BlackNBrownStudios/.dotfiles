@@ -10,8 +10,6 @@
 // are Infra's Runs with the release facet: the Apps footer counts them and links there.
 // CI runs and Tests are Infra's.
 
-// Only the "2m ago" changes between snapshots, so this redraws without reading.
-const RELEASES_AGE_MS = 60e3;
 // Which folds on the tab are open (an app's other envs), so a repaint keeps them as they were.
 const REL_OPEN = {};
 // What the URL has open after `apps/`: an app, or an app and a version (`dodginballs/0.5.3`, a
@@ -33,7 +31,7 @@ const relst = tblTab({
   // The open page's app is read whatever the view hides; its changelog is read each time its
   // page opens (a read with no app closes it), so a reopened app shows its newest tags.
   params: (p) => { if (relApp()) p.set("app", relApp()); },
-  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; loadChangelog(a.project); } },
+  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; relClOpen(a.project); } },
   draw: (html) => paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
@@ -92,10 +90,10 @@ const chTable = (rows) => `<div class="kb-scroll">${tblTable(CH_HEAD, rows.map(c
 function appPage(d) {
   const name = relApp(), view = st.views.releases;
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
-  const errs = [relst.err, ...(d?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
-  // A read asked for another app (or none) is still the old page's: wait for this one's.
-  if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">reading...</div>`;
+  // A read asked for another app (or none) is still the old page's: wait for this one's, or say why
+  // it failed. Only this app's own read is "the last read" a failure keeps.
+  if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>` + (relst.err ? errPanels([relst.err]) : `<div class="empty">reading...</div>`);
+  const down = stalePanel(relst.err) + errPanels(d.errors);
   const a = d.app;
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
@@ -154,34 +152,30 @@ function releaseWatch(w) {
   return `<div>${esc(w.watch)} <span class="${levelClass(w.level)}">${esc(w.state)}</span>${w.since ? ` <span class="muted">since ${when(w.since)}</span>` : ""}</div>`;
 }
 
-// The opened app's changelog: one read at a time, and the newest answer wins, so a slow read for
-// an app closed since cannot overwrite the one now open.
-const relcl = { project: null, data: null, err: null, loading: false, seq: 0 };
-
-async function loadChangelog(project, tag = "") {
-  const mine = ++relcl.seq;
-  if (relcl.project !== project) relcl.data = null;
-  Object.assign(relcl, { project, err: null, loading: true });
-  relst.render();
-  try {
-    const d = await api(`/api/releases/changelog?project=${encodeURIComponent(project)}${tag ? "&tag=" + encodeURIComponent(tag) : ""}`);
-    if (mine === relcl.seq) relcl.data = d;
-  } catch (e) {
-    if (mine === relcl.seq) relcl.err = e.message;
-  }
-  if (mine !== relcl.seq) return;
-  relcl.loading = false;
+// The opened app's changelog at its picked tag ("" is its newest), read while its page shows: an
+// answer read for another app or tag is not this one's (REL_READS).
+const relcl = { project: null, tag: "", data: null, err: null };
+const relClPath = () => (relcl.project && relPage() && !relVer() && relcl.project === relApp()
+  ? `/api/releases/changelog?project=${encodeURIComponent(relcl.project)}${relcl.tag ? "&tag=" + encodeURIComponent(relcl.tag) : ""}` : null);
+function relClOpen(project, tag = "") {
+  if (relcl.project !== project) Object.assign(relcl, { data: null, err: null });
+  Object.assign(relcl, { project, tag });
+}
+// A picked tag (or a history row): its changelog is read now, the last one up until it lands.
+function loadChangelog(project, tag = "") {
+  relClOpen(project, tag);
+  relTab.read();
   relst.render();
 }
 
 // What the tag shipped, with every tag of the project to pick from, newest first.
 function releaseChangelog(r) {
-  const c = relcl, d = c.data;
+  const c = relcl, d = c.data, path = relClPath(), loading = !!(path && queryPeek(path)?.fetching);
   if (c.project !== r.project) return "";
   const warn = c.err ? `<span class="warn">${esc(c.err)}</span>` : "";
   if (!d) return warn || `<span class="muted">reading...</span>`;
   const opts = d.tags.map((t) => `<option${t === d.tag ? " selected" : ""}>${esc(t)}</option>`).join("");
-  const says = warn || `<span class="muted">${esc(d.range)}, from ${esc(d.source)}${c.loading ? ", reading..." : ""}</span>`;
+  const says = warn || `<span class="muted">${esc(d.range)}, from ${esc(d.source)}${loading ? ", reading..." : ""}</span>`;
   const text = c.err ? "" : d.text ? `<div class="md rel-cl">${md(d.text)}</div>` : `<div class="muted">No merged PRs in ${esc(d.range)}.</div>`;
   return `<select class="rel-tag" aria-label="Changelog tag" data-project="${esc(r.project)}">${opts}</select> ${says}${text}`;
 }
@@ -221,9 +215,7 @@ function releasesHead(d) {
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
   if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
-  if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 // Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
@@ -234,7 +226,7 @@ function releasesHead(d) {
 const REL_BUILD_PROJECT = "unity-core-playground";
 const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
 const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", busy: false, key: null };
+const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", key: null };
 const REL_DLG = "rel-new";
 
 // The words the runner starts with, or why the form is not ready. Players ticked none means every player.
@@ -310,12 +302,12 @@ const relSay = (msg) => { relBuild.msg = msg; dialogSay(REL_DLG, msg); };
 // Queue from the dialog: a refusal stays in it, a success closes it and says so under the head.
 async function relBuildQueue() {
   const b = relBuild, r = relBuildRun(b);
-  if (b.busy) return;
+  if (mutating(REL_DLG)) return;
   if (!r.run) { relSay(r.err); return; }
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
-  b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
+  b.done = ""; relSay("");
   try {
-    const out = await post("/api/queue", { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run });
+    const out = await mutate({ route: "/api/queue", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
@@ -324,7 +316,6 @@ async function relBuildQueue() {
   } catch (e) {
     relSay(e.message);
   }
-  b.busy = false;
   relst.render();
 }
 // The Flow inner tab: one project's CI lanes (its runs tied to no release, one lane a workflow)
@@ -332,26 +323,26 @@ async function relBuildQueue() {
 // or a from-to day pair (`2026-11-10..2026-11-15`, clipped to the runs ledger's 30 days, the read
 // says when it is),
 // from /api/releases/lanes (hub_core::lanes). A segment opens its run's record or its app's page.
-// The project and window are this page's; the read is its own, made only while Flow shows.
+// The project and window are the ones picked ("" is the server's default), and from and to the
+// days of the window the answer drew; the read is its own, made only while Flow shows.
 const relFlow = { project: "", window: "", from: "", to: "", data: null, err: null };
 const REL_FLOW_COLOR = { green: "var(--idle)", red: "var(--wait)", running: "var(--accent)", queued: "var(--busy)", tag: "var(--c5)", reached: "var(--c6)" };
 const relFlowColor = (k) => REL_FLOW_COLOR[k] || OTHER;
 const relFlowAsked = () => new URLSearchParams({ project: relFlow.project, window: relFlow.window }).toString();
 const relFlowOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flow";
-// A read for a project or window picked since it started is dropped; a failed one keeps the last up.
 // An answer missing a list relFlowBlock draws is a failed read, never drawn: drawing it throws.
 const REL_FLOW_LISTS = ["projects", "windows", "keys", "ci", "release", "errors"];
-const relFlowRefresh = coalesce(async () => {
-  const asked = relFlowAsked();
-  let data = null, err = null;
-  try { data = await api("/api/releases/lanes?" + asked); } catch (e) { err = e.message; }
-  if (asked !== relFlowAsked()) return;
-  const missing = data ? REL_FLOW_LISTS.filter((k) => !Array.isArray(data[k])) : [];
-  if (missing.length) { data = null; err = `${NOT_READ}: the Flow lanes, the answer has no ${missing.join(", ")}. Retry, or check the agent-web log.`; }
-  if (data) { relFlow.data = data; relFlow.project = data.project; relFlow.window = data.window; [relFlow.from, relFlow.to] = relFlowDays(data.window); }
-  relFlow.err = err;
-  relst.render();
-});
+const relFlowBad = (d) => {
+  const missing = REL_FLOW_LISTS.filter((k) => !Array.isArray(d?.[k]));
+  return missing.length ? `${NOT_READ}: the Flow lanes, the answer has no ${missing.join(", ")}. Retry, or check the agent-web log.` : "";
+};
+// A project or window picked: its lanes are read now, on the other axis the answer showed, so a
+// window picked stays on the project drawn.
+function relFlowPick(o) {
+  const d = relFlow.data;
+  Object.assign(relFlow, { project: relFlow.project || d?.project || "", window: relFlow.window || d?.window || "" }, o);
+  relTab.read();
+}
 const relFlowLanes = (d, lanes) => swimlanes(lanes.map((l) => ({ ...l, segs: l.segs.map((s) => ({ ...s, title: shownFull(s.title), a: s.a * 1e3, b: s.b * 1e3 })) })), d.t0 * 1e3, d.t1 * 1e3, relFlowColor);
 // The day pair a window names (`2026-11-10..2026-11-12`, or one day), else two empty days.
 const relFlowDays = (w) => (/^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/.test(w) ? [w.slice(0, 10), w.slice(-10)] : ["", ""]);
@@ -367,8 +358,7 @@ function relFlowBlock() {
   const days = `<span class="muted">or</span> <input type="date" class="tdate" data-flow-from value="${esc(from)}"${lim} title="from day" aria-label="from day"> <span class="muted">to</span> <input type="date" class="tdate" data-flow-to value="${esc(to)}"${lim} title="to day" aria-label="to day">`;
   const wins = `<div class="seg fseg"><span class="muted">window</span>` + d.windows.map((w) => `<button class="${w === d.window ? "on" : ""}" data-flow-win="${esc(w)}">${esc(w)}</button>`).join("") + days + `</div>`;
   let h = `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
-  const errs = [d.clipped, relFlow.err && `refresh failed, showing the last read: ${relFlow.err}`, ...d.errors].filter(Boolean);
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += stalePanel(relFlow.err) + errPanels([d.clipped, ...d.errors]);
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(empty)}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
 }
@@ -378,14 +368,15 @@ function relFlowBlock() {
 // compliance asks to be confirmed first. PMP's own in-app flags are a link. Forgejo and the cluster
 // are slow, so the read runs only while the Flags inner tab shows.
 const REL_FLAGS_REFRESH_MS = 300e3;
-const flst = { data: null, err: null, msg: {}, busy: "" };
+// One flip commits at a time: every flip locks on `flip` while one is pending, and the clicked one spins.
+const flst = { data: null, err: null, msg: {} };
 const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
 const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
 
 function flagsFlag(a, f) {
-  const key = `${a.app}/${f.name}`, busy = flst.busy === key;
+  const key = `${a.app}/${f.name}`;
   const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
-    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || flst.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
+    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${pendingAttrs(`flip:${key}`, { lock: "flip" })}>${f.on ? "Turn off" : "Turn on"}</button>`;
   return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
     (flst.msg[key] ? `<tr><td colspan="4">${errPanel(flst.msg[key])}</td></tr>` : "");
 }
@@ -404,60 +395,43 @@ function flagsBody(d) {
   return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
     `${d.apps.map(flagsApp).join("")}${links}</div>`;
 }
-const flagsStale = (err) => (err ? errPanel(`The last read failed, these are from an earlier one: ${err}`, { card: true }) : "");
-
 function relFlagsBlock() {
   const d = flst.data;
   if (!d) return readPanel(flst.err, "Reading the app flags...");
   if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
-  return secHead("flags", "Flags", d.apps.length) + flagsStale(flst.err) + flagsBody(d);
+  return secHead("flags", "Flags", d.apps.length) + stalePanel(flst.err) + flagsBody(d);
 }
 
-const flagsRefresh = coalesce(async () => {
-  try { flst.data = await api("/api/settings/apps"); flst.err = null; } catch (e) { flst.err = e.message; }
-  relst.render();
-});
+// After a flip, the flags (every app's, or the open app's: one key) are read again.
+const flagsRefresh = () => queryStale("/api/settings/apps");
 
 // A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
 async function flagsFlip(key, to) {
   const [app, name] = key.split("/");
   const find = (d) => d?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
   const it = find(relPage() ? afst.data : flst.data);
-  if (!it) return;
+  if (!it || mutating("flip")) return;
   if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
-  flst.busy = key; flst.msg[key] = "";
+  flst.msg[key] = "";
   relst.render();
-  try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
+  try { await mutate({ route: "/api/settings/apps/set", pending: `flip:${key}`, params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
-  flst.busy = "";
   if (relPage()) refreshAppFlags(); else flagsRefresh();
 }
-const pollFlags = poll("releases", flagsRefresh, REL_FLAGS_REFRESH_MS, relFlagsOn);
 
 // An app's page lists its own flags (/api/settings/apps?app=, hub_core::app_flags::of_app): the
 // flag files its channels are pinned beside, flipped as on Releases > Flags. Read when the page
-// opens and at the Flags tab's cadence while it shows; a read that lands after another page
-// opened is dropped.
+// opens and at the Flags tab's cadence while it shows.
 const afst = { page: "", data: null, err: null };
 const appFlagsOn = () => st.tab === "releases" && !!relPage() && !relVer();
-const refreshAppFlags = coalesce(async () => {
-  const app = relApp(), page = st.page;
-  if (!appFlagsOn() || afst.page !== page) return;
-  let data = null, err = null;
-  try { data = await api("/api/settings/apps?app=" + encodeURIComponent(app)); } catch (e) { err = e.message; }
-  if (afst.page !== page) return;
-  if (data) afst.data = data;
-  afst.err = err;
-  if (st.page === page) relst.render();
-});
-const pollAppFlags = poll("releases", refreshAppFlags, REL_FLAGS_REFRESH_MS, appFlagsOn);
+const refreshAppFlags = flagsRefresh;
 
 function appFlags() {
   const d = afst.data, all = `<a href="${esc(hrefTo("section", "releases/flags"))}">Releases &gt; Flags</a>`;
   if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
   if (d.error) return secHead("", "Flags", 0) + errPanel(d.error, { card: true });
   if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
-  return secHead("", "Flags", d.apps.length) + flagsStale(afst.err) + flagsBody(d);
+  return secHead("", "Flags", d.apps.length) + stalePanel(afst.err) + flagsBody(d);
 }
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
@@ -467,54 +441,34 @@ const APP_PAGE_REFRESH_MS = 60e3;
 const APP_DAY_COLOR = { none: "var(--c-other)", up: "var(--idle)", dip: "var(--busy)", down: "var(--wait)" };
 // The open page, by its hash (`apps/<app>`), and its last status read.
 const apst = { page: "", data: null, err: null };
-// A read that lands after another page opened is dropped; a failed one keeps the last read up.
-const refreshAppPage = coalesce(async () => {
-  const app = relApp(), page = st.page;
-  if (!app || apst.page !== page) return;
-  let data = null, err = null;
-  try { data = await api("/api/releases/app?app=" + encodeURIComponent(app)); } catch (e) { err = e.message; }
-  if (apst.page !== page) return;
-  if (data) apst.data = data;
-  apst.err = err;
-  if (st.page === page) relst.render();
-});
-// The open app's page, or the table's CHECKS column, re-read each minute while it shows.
-const pollAppPage = poll("releases", () => (relVersion() ? refreshVersion() : relVer() ? refreshRelease() : relPage() ? refreshAppPage() : relst.refresh()), APP_PAGE_REFRESH_MS);
 
 // A release's page, `#releases/apps/<app>/<version>` (hub_core::release_page): the cut on show as
 // a pipeline (the tag, the runs it started, the runs those started, the channels), then every cut
 // of the version with each workflow's result. A version may be one cut's tag, which draws that cut.
 const rlst = { page: "", data: null, err: null };
-const refreshRelease = coalesce(async () => {
-  const page = st.page;
-  if (!relVer() || rlst.page !== page) return;
-  let data = null, err = null;
-  try { data = await api(`/api/releases/release?app=${encodeURIComponent(relApp())}&version=${encodeURIComponent(relVer())}`); } catch (e) { err = e.message; }
-  if (rlst.page !== page) return;
-  if (data) rlst.data = data;
-  rlst.err = err;
-  if (st.page === page) relst.render();
-});
-// One run of a stage: its workflow (to its run page), state and time, then each job not green.
+// One run of a stage: its workflow (to its run page), state and time, its jobs' runner waits, then each job not green.
 function relAction(a) {
   const jobs = a.jobs.filter((j) => j.state !== "green");
   const green = a.jobs.length - jobs.length;
   const job = (j) => `<div class="${j.state === "red" ? "bad" : "muted"}">${esc(j.name)} ${esc(j.state)}${j.failing ? ` at ${esc(j.failing)}` : ""}</div>`;
   return `<div class="rjob ${esc(a.state)}"><a href="${esc(a.href)}"><b>${esc(a.workflow)}</b></a> <span class="${a.state === "red" ? "bad" : "muted"}">${esc(a.state)}</span>` +
     `<div class="muted">${esc(a.started_text)}, took ${esc(a.took_text)}${/^https:/.test(a.url || "") ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">forge</a>` : ""}</div>` +
-    jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
+    (a.wait_text ? `<div class="muted">${esc(a.wait_text)}</div>` : "") + jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
     (a.jobs_note ? `<div class="muted">${esc(a.jobs_note)}</div>` : "") + `</div>`;
 }
-// One release_page::Page's pipeline (the cut on show: tag, runs by what started them, channels)
+// One release_page::Page's pipeline (the cut on show: its cut run, tag, runs by what started them, channels)
 // and its cuts table, under headings at `tag` (h2 on a release's page, h3 inside a version's).
 function relPipeline(p, tag = "h2") {
   const box = `<div class="rcol"><div class="muted">Tag</div><div class="rjob"><b>${esc(p.tag)}</b><div class="muted">tagged ${esc(p.at_text)}</div>` +
     `${p.sha ? `<div class="muted">${esc(p.sha.slice(0, 9))}</div>` : ""}</div></div>`;
-  const stages = p.stages.map((s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`).join("") ||
+  const col = (s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`;
+  // The cut run that made the tag is drawn before it.
+  const cut = p.cut ? col(p.cut) : "";
+  const stages = p.stages.map(col).join("") ||
     `<div class="rcol"><div class="muted">Runs</div><div class="rjob muted">no run of this cut in the ledger</div></div>`;
   const chans = `<div class="rcol"><div class="muted">Channels</div>` + (p.channels_note ? `<div class="rjob muted">${esc(p.channels_note)}</div>` : "") +
     p.channels.map((c) => `<div class="rjob${c.reached ? " green" : ""}"><b>${esc(c.id)}</b><div class="${c.reached ? "" : "muted"}">${esc(c.text)}</div></div>`).join("") + `</div>`;
-  const pipe = secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${box}${stages}${chans}</div>` +
+  const pipe = secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${cut}${box}${stages}${chans}</div>` +
     `<div class="cline"><b>PRs</b> ${esc(p.prs_text)} <b>Rows</b> ${esc(p.rows_text)}</div></div>`;
   const wf = p.workflows.map((w) => `<th>${esc(w)}</th>`).join("");
   const res = (r) => `<td class="${r === "red" ? "bad" : r === "green" ? "" : "muted"}">${esc(r)}</td>`;
@@ -522,12 +476,12 @@ function relPipeline(p, tag = "h2") {
     `<td class="${levelClass(c.level)}">${esc(c.state)}</td>${c.results.map(res).join("")}<td class="wrap muted">${esc(c.reached_text)}</td><td class="wrap muted">${esc(c.prs_text)}</td></tr>`).join("");
   const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
     `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>`, rows, "", { tail: ((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note)) });
-  // Each cut timed against the next older one: the wall, the runner wait, then each workflow's time and its change.
+  // Each cut timed against the next older one (the first against the previous version's cuts): the wall, the runner wait, then each workflow's time and its change.
   const vs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
   const cell = (t) => `<td class="n">${esc(t.took_text || "-")}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
   const trows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td>` +
     `<td class="n">${esc(c.wall_text || "-")}${vs(c.wall_vs_text || "-")}</td><td class="n">${esc(c.wait_text || "-")}</td>${(c.times || []).map(cell).join("")}</tr>`).join("");
-  const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th>` +
+  const timings = secHead("", "Timings against the older cut" + (p.before_version ? `, the first against ${p.before_version}` : ""), p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th>` +
     `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>`, trows);
   return pipe + cuts + timings;
 }
@@ -535,10 +489,10 @@ function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
   const back = p?.app_href ? `<a class="btn sm" href="${esc(p.app_href)}">${esc(app)}</a>` : "";
   const head = (inner) => `<div class="bhead"><span>Releases / ${esc(app)} / ${inner}</span>${back}</div>`;
-  const errs = [rlst.err, ...(d?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
-  // The server echoes the version it was asked for, so an answer for another page is never drawn.
-  if (!p || d.asked !== ver) return head(esc(ver)) + down + (rlst.err ? "" : `<div class="empty">reading...</div>`);
+  // The server echoes the version it was asked for, so an answer for another page is never drawn,
+  // nor kept as this page's last read.
+  if (!p || d.asked !== ver) return head(esc(ver)) + (rlst.err ? errPanels([rlst.err]) : `<div class="empty">reading...</div>`);
+  const down = stalePanel(rlst.err) + errPanels(d.errors);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
   const up = p.version_href ? `<div class="cline"><a href="${esc(p.version_href)}">every app's cut of ${esc(p.version)}, and its rows</a></div>` : "";
   return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p);
@@ -548,22 +502,11 @@ function releasePage() {
 // (status, newest cut, window days), a bar of its rows by state, every row aimed at it with who
 // works it and its PRs, then each app's cut of it, linked to that app's release page.
 const vrst = { page: "", data: null, err: null };
-const refreshVersion = coalesce(async () => {
-  const page = st.page, [project, version] = relVersionOf();
-  if (!version || vrst.page !== page) return;
-  let data = null, err = null;
-  try { data = await api(`/api/releases/version?project=${encodeURIComponent(project)}&version=${encodeURIComponent(version)}`); } catch (e) { err = e.message; }
-  if (vrst.page !== page) return;
-  if (data) vrst.data = data;
-  vrst.err = err;
-  if (st.page === page) relst.render();
-});
 const VER_BAR = [["done", "ok"], ["doing", "doing"], ["open", ""], ["dropped", "dropped"]];
 function versionPage() {
   const [project, version] = relVersionOf(), d = vrst.data, p = d?.page;
   const head = (inner) => `<div class="bhead"><span>Releases / ${p?.project_href ? `<a href="${esc(p.project_href)}">${esc(project)}</a>` : esc(project)} / ${inner}</span></div>`;
-  const errs = [vrst.err, ...(d?.errors || []), ...(p?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+  const down = (p ? stalePanel(vrst.err) : errPanels([vrst.err])) + errPanels([...(d?.errors || []), ...(p?.errors || [])]);
   if (!p) return head(esc(version)) + down + (vrst.err ? "" : `<div class="empty">reading...</div>`);
   const b = p.bar, total = b.done + b.doing + b.open + b.dropped;
   const bar = total ? `<div class="kbar">${VER_BAR.map(([k, c]) => (b[k] ? `<i class="${c}" style="flex:${b[k]}" title="${b[k]} ${k}"></i>` : "")).join("")}</div>` : "";
@@ -632,8 +575,7 @@ function appStatus() {
     `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(d.banner)}</span> <span class="muted">${esc(checked)}</span>` +
     (d.monitor ? ` <a href="${esc(d.monitor)}" target="_blank" rel="noopener">Gatus</a>` : "") + `</div>` +
     d.context.map(pagePart).join("") + pageRow("Read", clock(d.at * 1e3)) + `</div>`;
-  const errs = apst.err ? [`refresh failed, showing the last read: ${apst.err}`, ...d.errors] : d.errors;
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += stalePanel(apst.err) + errPanels(d.errors);
   h += secHead("", "Checks", d.checks.length || null);
   if (d.checks.length && d.unchecked.length) h += `<div class="cline muted">No Gatus check yet: ${esc(d.unchecked.join(", "))}</div>`;
   h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;
@@ -645,7 +587,7 @@ $("releases").addEventListener("click", (e) => {
   const flip = t.closest("[data-flip]");
   if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to); return; }
   const win = t.closest("[data-flow-win]");
-  if (win) { relFlow.window = win.dataset.flowWin; relFlow.from = relFlow.to = ""; relFlowRefresh(); return; }
+  if (win) { relFlowPick({ window: win.dataset.flowWin, from: "", to: "" }); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select") || t.closest("tr.rcd")) return;
   const rh = t.closest("tr.rh");
   if (rh) { loadChangelog(rh.dataset.project, rh.dataset.tag); return; }
@@ -663,37 +605,62 @@ $("releases").addEventListener("change", (e) => {
   const pick = e.target.closest("select.rel-tag");
   if (pick) loadChangelog(pick.dataset.project, pick.value);
   const flow = e.target.closest("select.rel-flow");
-  if (flow) { relFlow.project = flow.value; relFlowRefresh(); }
+  if (flow) relFlowPick({ project: flow.value });
   // Either day picked draws from that day to the other, or that one day; both cleared is the default.
   const from = e.target.closest("[data-flow-from]"), to = e.target.closest("[data-flow-to]");
   if (from || to) {
     if (from) relFlow.from = from.value;
     if (to) relFlow.to = to.value;
     const [a, b] = [relFlow.from, relFlow.to];
-    relFlow.window = a || b ? `${a || b}..${b || a}` : "";
-    relFlowRefresh();
+    relFlowPick({ window: a || b ? `${a || b}..${b || a}` : "" });
   }
 });
 
-// A ledger write also refreshes the apps: their Builds and the RELEASED cell's `building`.
-const relFeed = pushed("releases", ["releases", "builds"], relst.refresh);
-// Flow re-reads on a ledger write or a new snapshot only while it shows; one that came while it
-// did not is read the next time it opens.
-const relFlowFeed = pushed("releases", ["releases", "builds"], relFlowRefresh, relFlowOn);
-const ageReleases = poll("releases", () => relst.render(), RELEASES_AGE_MS);
+// The reads beside the apps table, each by its key: the path it reads now (null while what it
+// draws does not show) and the state its answer fills. An answer read at another path (another
+// app, tag, window or page) is not this page's: its state waits, and a failed read keeps the last
+// good one up with the error beside it. `bad` turns an answer it cannot draw into a failed read.
+const REL_READS = {
+  "/api/releases/lanes": { path: () => (relFlowOn() ? "/api/releases/lanes?" + relFlowAsked() : null), into: () => relFlow, bad: relFlowBad,
+    took: (d) => { [relFlow.from, relFlow.to] = relFlowDays(d.window); } },
+  "/api/settings/apps": { path: () => (relFlagsOn() ? "/api/settings/apps" : appFlagsOn() ? "/api/settings/apps?app=" + encodeURIComponent(relApp()) : null), into: () => (relPage() ? afst : flst) },
+  "/api/releases/app": { path: () => (relPage() && !relVer() ? "/api/releases/app?app=" + encodeURIComponent(relApp()) : null), into: () => apst },
+  "/api/releases/release": { path: () => (relVer() ? `/api/releases/release?app=${encodeURIComponent(relApp())}&version=${encodeURIComponent(relVer())}` : null), into: () => rlst },
+  "/api/releases/version": {
+    path: () => { const [project, version] = relVersionOf(); return version ? `/api/releases/version?project=${encodeURIComponent(project)}&version=${encodeURIComponent(version)}` : null; },
+    into: () => vrst,
+  },
+  "/api/releases/changelog": { path: relClPath, into: () => relcl },
+};
+function relGot(p, path) {
+  const r = REL_READS[p.key];
+  if (!r || !path) return;
+  const s = r.into(), mine = p.path === path && p.data !== undefined, bad = mine && r.bad ? r.bad(p.data) : "";
+  if (mine && !bad) { s.data = p.data; if (r.took) r.took(p.data); }
+  s.err = bad || (p.err && p.errPath === path ? p.err : null);
+}
+// The apps, the open page, its status and release are re-read each minute while they show (Gatus
+// reaches the board through Prometheus, which pushes nothing), the flags at their own cadence.
+const REL_MINUTE = ["/api/releases", "/api/releases/app", "/api/releases/release", "/api/releases/version"];
+// A ledger write or a new snapshot reads the apps (their Builds and the RELEASED cell's `building`)
+// and Flow's lanes again.
+const REL_PUSHED = ["/api/releases", "/api/releases/lanes"];
+const relTab = tblReads(relst, {
+  reads: () => [relst.path(), ...Object.values(REL_READS).map((r) => r.path())],
+  keys: Object.keys(REL_READS), got: relGot,
+  kinds: { releases: REL_PUSHED, builds: REL_PUSHED },
+  ms: APP_PAGE_REFRESH_MS,
+  every: (k, e) => (k === "/api/settings/apps" ? Date.now() - e.at >= REL_FLAGS_REFRESH_MS : REL_MINUTE.includes(k)),
+});
 TABS.releases = {
-  // Always read: a link from a Projects card arrives here with a new view in the URL.
+  ...relTab,
+  // A page opened since starts empty until its own read; a link from a Projects card arrives
+  // with a new view in the URL, which is a new path, so it is read.
   show() {
     const page = relDetail() ? st.page : "";
-    if (page !== apst.page) Object.assign(apst, { page, data: null, err: null });
-    if (page !== afst.page) Object.assign(afst, { page, data: null, err: null });
-    if (page !== rlst.page) { Object.assign(rlst, { page, data: null, err: null }); if (relVer()) refreshRelease(); }
-    if (page !== vrst.page) { Object.assign(vrst, { page, data: null, err: null }); if (relVersion()) refreshVersion(); }
-    relFeed.show(true); ageReleases(); pollAppPage();
-    if (relFlowOn()) relFlowFeed.show(!relFlow.data);
-    if (relFlagsOn()) pollFlags();
-    if (appFlagsOn()) pollAppFlags();
+    for (const s of [apst, afst, rlst, vrst]) if (page !== s.page) Object.assign(s, { page, data: null, err: null });
+    return relTab.show();
   },
-  inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); if (id === "flags") pollFlags(); },
-  onEvent(ev) { relFeed.onEvent(ev); relFlowFeed.onEvent(ev); },
+  // Flow and Flags read only while they show: the one now shown reads what it lacks.
+  inner() { relTab.read(); },
 };

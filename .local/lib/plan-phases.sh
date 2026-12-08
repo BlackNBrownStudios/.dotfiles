@@ -148,7 +148,7 @@ CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(
 # [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
 plan_gated_rows() {
   { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
-    | select(any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly)/")))
+    | select(any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly|outbox)/")))
     | {slug: .id, task: ((.details // []) | if type == "array" then join("\n") else tostring end)}' 2>/dev/null || true
 }
 
@@ -326,6 +326,31 @@ plan_epic_settle() {
   local rc=$?
   rm -f "$tmp"
   return "$rc"
+}
+
+# plan_epic_propose <plan file> <project> <title>: files the plan's `epic: new` line through notes' one
+# intake path (plan-approved.sh at an approval, plan-epic-answer when the human approves an ask) and prints
+# one sentence on what happened: filed (the plan's line now reads `epic: <id>`), or sent to the outbox
+# (agent-queue add --plan holds the phases until inbox-triage's verdict), both status 0; or why it was not
+# filed, status 1, so a caller never queues a plan whose epic is not there. The caller
+# sourced project-name.sh (project_board) and holds the session id notes' intake reads.
+plan_epic_propose() {
+  local plan="$1" project="$2" title="$3" board tag text out rc id=''
+  board=$(project_board "$project")
+  [ -n "$board" ] || { echo "epic: new $title was not proposed: this project has no board. Name an epic by id on the epic: line."; return 1; }
+  tag=$(plan_epic_tag "$plan")
+  text="$title $tag"
+  out=$(notes ptask "$board" add -- "$text" 2>&1)
+  rc=$?
+  [[ "$out" =~ '<!-- id:'([a-z][a-z0-9]*-[0-9]+)' -->' ]] && id=${BASH_REMATCH[1]}
+  case "$rc" in
+    0) if [ -z "$id" ]; then echo "epic: new was filed on $board but its id was not in the output, so the plan still says epic: new. Find it with notes log --trace '$tag' and write epic: <id>. Output: $out"; return 1
+       elif plan_epic_settle "$plan" "$id"; then echo "epic: new filed as $id on $board, and the plan's line now reads epic: $id."
+       else echo "epic: new filed as $id on $board, but the plan could not be rewritten: write epic: $id on its epic: line."; return 1
+       fi ;;
+    4) echo "epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '$tag' shows." ;;
+    *) echo "epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line), then run: notes ptask $board add -- \"$text\", and write its id on the epic: line. Output: $out"; return 1 ;;
+  esac
 }
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan

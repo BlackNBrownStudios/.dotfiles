@@ -213,6 +213,43 @@ SH
   [ "$want" != WORKING ]
 }
 
+@test "end to end: a STALLED row the shepherd paged after a failed takeover reads takeover_paged until its fact moves on (ar-8000)" {
+  clean_fixture
+  queue_item running lab:s1
+  S="$REPO_ROOT/.local/bin/fleet-sessions"
+  run "$S" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  fact="$(jq -r .fact <<<"$output")"
+  mkdir -p "$FLEET_SHEPHERD_DIR"
+  # negative controls first: another session's page, a page of another fact, and a close line for the branch mark nothing
+  printf 'page\tsid-other\t%s\npage\tsid-9\tSTALLED PR #1 CI red @feat/y\nclose\tfeat/x\t1\tsid-9\n' "$fact" > "$FLEET_SHEPHERD_DIR/.takeover"
+  run "$S" --json
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  # takeover_sample's page line for this session and its current fact marks the row
+  printf 'page\tsid-9\t%s\n' "$fact" >> "$FLEET_SHEPHERD_DIR/.takeover"
+  run "$S" --json
+  [ "$(jq -r .takeover_paged <<<"$output")" = true ]
+  [ "$(jq -r .fact <<<"$output")" = "$fact" ]
+  # the state document carries the mark, so its live count (WAITS_JQ) leaves the session out
+  . "$REPO_ROOT/.local/lib/fleet-live.sh"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
+  assert_success
+  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
+  [ "$(fleet_live_count "$SANDBOX/state.json")" = 0 ]
+  # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
+  # paged: the mark drops, and the session counts live again
+  echo draft > "$SANDBOX/wt/f"
+  panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
+  run "$S" --json
+  [ "$(jq -r .fact <<<"$output")" != "$fact" ]
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
+  assert_success
+  [ "$(fleet_live_count "$SANDBOX/state.json")" = 1 ]
+}
+
 @test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
   clean_fixture
   S="$REPO_ROOT/.local/bin/fleet-sessions"
@@ -561,6 +598,9 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
+  # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -893,6 +933,12 @@ exec %q "$@"
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-y is running here"
   refute_line --partial "hc-x"
+  # A red item's watch-wait wording (watch_wait_text, ar-7901) is dropped the same way once its item reads done.
+  jq -c '.sessions[0].blockers[1] = "its item hc-x waits until watch w reads OK, every phase done or queued"' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
   rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
   # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
   git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
@@ -986,6 +1032,56 @@ exec %q "$@"
   CLOSE_SELF=sid-2 run collect
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
+  rm -rf "$CACHE"
+}
+
+# ar-646 (why: FLEET_ROW_SHARDS). Rows sid-1 and sid-2 meet on a fifo as their row starts: each open blocks until
+# the other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
+@test "a pass builds its rows in FLEET_ROW_SHARDS shards at once, in the panel's order, each blind row its own (ar-646)" {
+  local since=$(( $(date +%s) - 3600 )) i
+  row() { printf '{"target":"lab/s%s:1","pane":"lab/%%%s","status":"idle","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":""}' "$1" "$1" "$1" "$SANDBOX" "$since"; }
+  for i in 1 2 3 4 5 6; do row "$i"; echo; done > "$SANDBOX/panel.jsonl"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/panel.jsonl" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  gh_script 'echo "[]"'
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
+  eval "orig_$(declare -f collect_fields)"
+  collect_fields() {
+    orig_collect_fields
+    case "$sid" in
+      sid-1) timeout "$MEET_SECS" bash -c 'read -r _ < "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      sid-2) timeout "$MEET_SECS" bash -c 'echo go > "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      sid-5) blind_row ;;
+    esac
+  }
+  CACHE="$(mktemp -d)"
+  MEET_SECS=20 FLEET_ROW_SHARDS=3 run collect
+  assert_success
+  assert_equal "$(cut -f3 <<<"$output" | paste -sd' ')" "sid-1 sid-2 sid-3 sid-4 sid-5 sid-6"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
+  assert_equal "$(grep '^sid-' "$CACHE/blind" | paste -sd' ')" sid-5
+  # The negative control: one shard builds sid-1 alone, so it never meets sid-2.
+  rm -rf "$CACHE"; : > "$SANDBOX/met"; CACHE="$(mktemp -d)"
+  MEET_SECS=2 FLEET_ROW_SHARDS=1 run collect
+  assert_success
+  assert_equal "$(cut -f3 <<<"$output" | paste -sd' ')" "sid-1 sid-2 sid-3 sid-4 sid-5 sid-6"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
+  rm -rf "$CACHE"
+}
+
+@test "pass_fill fills a pass cache once while shards miss it at once, and its file is whole when seen (ar-646)" {
+  CACHE="$(mktemp -d)"
+  fill() { echo x >> "$CACHE/fills"; printf 'a\n'; printf 'b\n'; }
+  local i
+  for i in 1 2 3 4 5 6 7 8; do { pass_fill "$CACHE/f" fill; cat "$CACHE/f" > "$CACHE/read.$i"; } & done
+  wait
+  assert_equal "$(wc -l < "$CACHE/fills")" 1
+  for i in 1 2 3 4 5 6 7 8; do assert_equal "$(paste -sd, "$CACHE/read.$i")" a,b; done
+  # A command that fails part way leaves the file empty, and still marks the fill done, so a failed read is not
+  # retried by every row.
+  pass_fill "$CACHE/g" sh -c 'echo partial; exit 1'
+  [ -e "$CACHE/g" ]
+  [ ! -s "$CACHE/g" ]
   rm -rf "$CACHE"
 }
 
@@ -1190,4 +1286,32 @@ exec %q "$@"
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+}
+
+@test "watch_wait_text: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
+  export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
+  watch_route_owned() { return 1; }; watch_quarantine() { return 1; }
+  q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
+    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
+  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
+  run watch_wait_text own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; $(held plain); $(held nopr)"
+  run watch_wait_text own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
+  assert_output "STALLED PR #1 merged, its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # Not its own item: nothing to read.
+  run watch_wait_text moved:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  # A probe that errors refuses the close too (watch_probe), so ERROR waits like TRIP.
+  echo ERROR > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
+  watch_route_owned() { echo alert; }
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  watch_route_owned() { return 1; }
+  # Negative control: the watch reads OK, so the item closes as any other.
+  echo OK > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
 }

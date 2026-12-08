@@ -311,8 +311,8 @@ agent-land	review_status	.local/src/agent-land/lib/gates.sh
 agent-land	worked_item	.local/src/agent-land/lib/gates.sh
 agent-land	review_verdict	.local/src/agent-land/lib/gates.sh
 agent-land	covers	.local/src/agent-land/lib/gates.sh
+agent-land	pin_gate	.local/src/agent-land/lib/gates.sh
 agent-land	shape_gate	.local/src/agent-land/lib/gates.sh
-agent-land	json_watch	.local/src/agent-land/lib/gates.sh
 agent-land	watch_gate	.local/src/agent-land/lib/gates.sh
 agent-land	unlisted_repo	.local/src/agent-land/lib/gates.sh
 agent-land	split_gate	.local/src/agent-land/lib/gates.sh
@@ -969,6 +969,7 @@ fleet-dispatch	reap_once	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	waiting_sessions	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_validate	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	infra_rerun	.local/src/fleet-dispatch/lib/adopt.sh
+fleet-dispatch	unstarted_cut	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	regate_wait	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	pr_twin_owner	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	fix_human_escalated	.local/src/fleet-dispatch/lib/adopt.sh
@@ -1001,6 +1002,7 @@ fleet-dispatch	held_short	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_gate	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_record	.local/src/fleet-dispatch/lib/pass.sh
+fleet-dispatch	room_record	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle_board	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	triage_pass	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_mark	.local/src/fleet-dispatch/lib/pass.sh
@@ -1133,6 +1135,8 @@ fleet-dispatch	own_record	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_orphan	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	row_done_items	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	promote_cut	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	orphan_settle	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	unstart_orphans	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	reap_reconcile	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	ask_failed_rows	.local/src/fleet-dispatch/lib/reconcile.sh
@@ -1322,7 +1326,6 @@ fleet-bench	progress_cat	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	progress_append	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	state_file_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	fleet_cost_step	.local/src/fleet-bench/lib/sample.sh
-fleet-bench	budget_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	epics_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	latest_live	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	cmd_eta	.local/src/fleet-bench/lib/sample.sh
@@ -1453,6 +1456,7 @@ fleet-bench	startup_rows	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	startup_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	sandbox_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	pool_kpi	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	close_start_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_canary	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_tokens	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	parity_kpi	.local/src/fleet-bench/lib/kpi.sh
@@ -1748,6 +1752,7 @@ fleet-sessions	prs_key	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	store_key	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	store_refresh	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	repo_prs	.local/src/fleet-sessions/lib/prs.sh
+fleet-sessions	prs_prefetch	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	prs_for	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_of	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	train_landing	.local/src/fleet-sessions/lib/prs.sh

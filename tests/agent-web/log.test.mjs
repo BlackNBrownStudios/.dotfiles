@@ -27,7 +27,7 @@ const ctx = vm.createContext({
 });
 // watch.js loads before log.js in the page; its target helper is all the Sessions table uses.
 vm.runInContext('const shortTarget = (t) => String(t).split("/").pop();', ctx);
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const pr = (repo, project, number, at, o = {}) => ({ repo, project, number, title: `t${number}`, url: `https://x/${number}`, merged_at: at, area: "hub", group: "web", ...o });
 // Six projects merged, so two of them share Other; dotfiles has ten rows, so two fold.
@@ -66,7 +66,7 @@ test("the hour chart stacks each hour by project, top four by colour, the rest a
   const legend = between(html, "Merged by hour");
   assert.deepEqual([...legend.split("</h3>")[0].matchAll(/<\/i>([^<]*)<\/span>/g)].map((m) => m[1]), ["dotfiles", "unity-core-playground", "dotfiles-private", "home-config", "Other"]);
   assert.doesNotMatch(html, /Spend by project|Spend per day/, "spend is on Costs");
-  assert.match(html, /<a class="kb-tile" href="#costs\?by=project&w=24h"/, "and the Log links there");
+  assert.match(html, /<a class="kb-tile" href="#costs\?by=project&amp;w=24h"/, "and the Log links there");
   const h = hourOf("2026-11-05T11:00:00Z");
   const tip = legend.match(new RegExp(`data-key="h${h}" data-tip="([^"]*)"`))[1];
   assert.equal(tip, `${String(h).padStart(2, "0")}:00 3 merged\ndotfiles-private 1\nhome-config 1\nunity-core 1`);
@@ -92,7 +92,7 @@ test("the day shown is Work's wday when that is a date, and the live day for a w
 test("what waits on you is one tile, the server's total, linking to Home, not a second list of it", () => {
   vm.runInContext(`st.waiting = { count: 2, href: "#home" }`, ctx);
   const html = draw(rec({ waiting: { asks: [{ project: "p", question: "Ship it?" }], needs: [{ who: "w", reason: "r", idle_min: 3 }] }, waiting_total: 2 }));
-  assert.match(html, /<a class="kb-tile" href="#home"[^>]*>.*WAITING.*<span class="tv">2<\/span>/s);
+  assert.match(html, /<a class="kb-tile" href="#home"[^>]*>.*waiting.*<span class="tv">2<\/span>/s);
   assert.doesNotMatch(html, /Ship it|badge-line|waiting on you/, "no list and no second line of the same count");
   vm.runInContext(`st.waiting = null`, ctx);
   assert.doesNotMatch(draw(rec({ waiting_total: 2 })), /<a class="kb-tile" href="#home"/, "a count that was not read links nowhere");
@@ -115,25 +115,33 @@ test("a session row leads with what its plan is called, and a phone sees phase, 
   assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-\.\.\.-playground-agent-21:1<\/td>/);
 });
 
-test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", () => {
-  const reads = () => vm.runInContext("reads.join(' ')", ctx);
+test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", async () => {
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); };
+  const reads = () => fetched.filter((u) => u.startsWith("/api/t-")).map((u) => u.slice(7)).join(" ");
+  fetched.length = 0;
   vm.runInContext(`
-    var reads = [];
     showUrl = () => {};
     for (const sec of ["work", "actions", "verdicts"]) {
-      const f = pushed("log", ["x"], () => reads.push(sec), () => logShows(sec));
-      LOG_PARTS.push({ sec, show() { f.show(); }, onEvent: f.onEvent });
+      const q = queryTab("log-t-" + sec, { reads: () => ["/api/t-" + sec], draw() {}, kinds: ["x"], shown: () => logShows(sec) });
+      LOG_PARTS.push({ sec, show: q.show, onEvent: q.onEvent });
     }
     st.tab = "log"; st.arg = "";
     TABS.log.show();`, ctx);
+  await settle();
   assert.equal(reads(), "work", "opening Log reads Work alone");
   vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
+  await settle();
   assert.equal(reads(), "work work", "an event re-reads the inner tab shown, not the hidden ones");
   vm.runInContext(`innerGo("log", "judges")`, ctx);
+  await settle();
   assert.equal(reads(), "work work verdicts", "opening Judges reads the verdicts");
   vm.runInContext(`innerGo("log", "work")`, ctx);
+  await settle();
   assert.equal(reads(), "work work verdicts", "Work was read and nothing changed since");
-  vm.runInContext(`TABS.log.onEvent({ kind: "x" }); innerGo("log", "judges")`, ctx);
+  vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
+  await settle();
+  vm.runInContext(`innerGo("log", "judges")`, ctx);
+  await settle();
   assert.equal(reads(), "work work verdicts work verdicts", "the event while Judges was hidden is read when it opens");
   assert.match(vm.runInContext(`$("log-strip").innerHTML`, ctx), /data-itab="work".*data-itab="judges".*data-itab="ranked"/);
 });
@@ -155,7 +163,7 @@ test("a day step on Day reads the day, not Work, and Work paints only on its own
   assert.match(vm.runInContext("st.views.log", ctx), /wday=2026-11-04/, "the step is Work's wday, so Work opens on that day");
   assert.equal(vm.runInContext("lst.day", ctx), "2026-11-04");
   assert.ok(fetched.some((u) => u.startsWith("/api/log?date=2026-11-04")), fetched.join(" "));
-  assert.ok(!fetched.some((u) => u.startsWith("/api/log/work")), `Work was not read: ${fetched.join(" ")}`);
+  assert.ok(!fetched.some((u) => u.startsWith("/api/tasks/work")), `Work was not read: ${fetched.join(" ")}`);
   vm.runInContext("wrk.render()", ctx);
   assert.equal(vm.runInContext(`$("log-work").innerHTML`, ctx), "kept", "a hidden Work table does not repaint");
 });
@@ -190,7 +198,17 @@ test("History charts CI hours per day from each day's ci, gate under the rest of
 
 test("the tiles draw the server's counts, never the lengths of the arrays beside them", () => {
   const html = draw(rec({ merged: [], open: [], waiting: {}, counts: { merged: 7, repos: 3, open: 2, nightly: 4, asks: 5 } }));
-  assert.match(html, /MERGED<\/span><span class="tv">7<\/span><span class="ts1">3 repo\(s\)/);
-  assert.match(html, /OPEN<\/span><span class="tv">2<\/span>/);
+  assert.match(html, /merged<\/span><span class="tv">7<\/span><span class="ts1">3 repo\(s\)/);
+  assert.match(html, /open<\/span><span class="tv">2<\/span>/);
   assert.match(html, /4 nightly, 5 asks, on Home/);
+});
+
+// The TUI's Today and History are Log's day view (layout::RETIRED), so a bare `#today` opens Day
+// as `#history` does, not Work, the first inner tab.
+test("a bare #today or #history opens Log's Day, and #actions opens Actions", () => {
+  for (const [hash, arg] of [["#today", "day"], ["#history", "day"], ["#actions", "actions"]]) {
+    const r = ctx.route(hash);
+    assert.equal(r.tab, "log", hash);
+    assert.equal(r.arg, arg, hash);
+  }
 });

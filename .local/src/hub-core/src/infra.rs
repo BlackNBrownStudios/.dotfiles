@@ -15,7 +15,6 @@ use crate::jobpods::{self, JobPod};
 use crate::machines::{self, Machine, Pool};
 
 use crate::prom::{self, Series, W};
-use crate::reading::NO_DATA;
 use crate::workload::{self, Space};
 
 /// Keeps a machine's run ledger series only while its textfile is fresh, as `cc:host_local_done_24h`.
@@ -69,9 +68,8 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // What a workflow's job usually takes: the exporter's median and p90 over a day of finished
         // jobs, for the CI runners table's USUAL column.
         ("job_usual", r#"github_job_duration_seconds{forge!="forgejo"}"#.into()),
-        // Done today's hours, and the local Unity gate failures (Runners' Local Unity table). An
-        // absent metric is an empty answer, so the tab says "no data" rather than an error until
-        // the exporters publish them.
+        // Done today's hours, and the local Unity gate failures (Runners' Local Unity table). An absent
+        // metric is an empty answer, so the tab says "no data" until the exporters publish them.
         ("hourly", format!("sum by (hour, conclusion, scope) ({W} (github_runs_by_hour))")),
         ("local_hourly", format!("sum by (hour, result) (fleet_local_gate_by_hour {LOCAL_FRESH})")),
         // What is red right now, one row per item: the home-config `cc:red_now` recording rule,
@@ -80,12 +78,13 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // fleet-bench's window and KPIs, as it judged them, and which of them are the vitals: the
         // phone's agent lines and Home's Vitals.
         ("bench", BENCH_QUERY.into()),
-        // Each node's hostname, keyed by host: a runner can name a machine by
-        // its hostname (`cachyos-x8664-main`) where node_exporter names it `workstation`, so
-        // `aliases` joins the two.
+        // Each node's hostname, keyed by host: a runner can name a machine by its hostname
+        // (`cachyos-x8664-main`) where node_exporter names it `workstation`; `aliases` joins the two.
         ("uname", "group by (host, nodename) (node_uname_info * on (instance) group_left (host) cc:host_instance)".into()),
         // When each node last booted, for the machines table's UP column.
         ("boot", "max by (host) (node_boot_time_seconds * on (instance) group_left (host) cc:host_instance)".into()),
+        // A firing owner runaway by host, class and owner (Space's runaway cell); none is no runaway.
+        ("runaway", r#"ALERTS{alertname="HostOwnerRunaway",alertstate="firing"}"#.into()),
     ];
     // The CI nodes' pods and resources, as the cluster books them (`jobpods::queries`).
     q.extend(crate::jobpods::queries());
@@ -112,6 +111,7 @@ pub const OPTIONAL: &[&str] = &[
     "hosted",
     "uname",
     "boot",
+    "runaway",
 ];
 
 /// One headline tile of the Infra board: the same on the hub's number line and agent-web's tiles.
@@ -329,12 +329,7 @@ impl Infra {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
         let count = |n: &str| one(n).map_or("?".to_string(), |x| format!("{x:.0}"));
-        let word = |l: Level| match l {
-            Level::Ok => "OK".to_string(),
-            Level::Warn => "WARN".to_string(),
-            Level::Red => "RED".to_string(),
-            Level::Nodata => NO_DATA.to_uppercase(),
-        };
+        let word = Level::word;
         let (sessions_value, sessions_detail) =
             crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
@@ -819,7 +814,8 @@ mod tests {
                 "pool_running",
                 "hosted",
                 "uname",
-                "boot"
+                "boot",
+                "runaway"
             ]
         );
     }

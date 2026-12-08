@@ -27,10 +27,10 @@
 // `links` are the nav's places from the last read (View.places: a day's own links, else
 // today's), kept while the outbox is open or a read's places are null; null until a read. `undo` is the note as it was
 // before the last row removed.
-// `acts` are the notes rows of the action table, null until read and empty when the read failed;
+// The action table's notes rows are actbar.js's (AB.rows, abLoad), never a copy here.
 // `menu` is the row whose actions are open ({ n: its line number, line: its text then }), `capTo` the capture bar's choice, `did` the last
 // action's answer ({ text, href }).
-const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, busy: false, undo: null, acts: null, menu: null, capTo: null, did: null };
+const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, undo: null, menu: null, capTo: null, did: null };
 
 const DRAFT = "focus-draft:";
 function loadDraft(path) { try { return JSON.parse(localStorage.getItem(DRAFT + path) || "null"); } catch { return null; } }
@@ -39,19 +39,27 @@ function dropDraft(path) { try { localStorage.removeItem(DRAFT + path); } catch 
 
 const focusTarget = () => st.arg || "daily";
 const focusHref = (t) => hrefTo("note", t);
-const readNote = (t) => api("/api/focus?t=" + encodeURIComponent(t));
+const focusPath = (t) => "/api/focus?t=" + encodeURIComponent(t);
+// The note as it is now, whatever was read before (a write that found its row moved).
+const readNote = (t) => queryFresh(focusPath(t));
 const isDone = (name) => /^done$/i.test(name || "");
 
-const refreshFocus = coalesce(async () => {
-  const t = focusTarget();
-  try {
-    const d = await readNote(t);
-    // A read that finished after the reader moved on is not what the page asks for now.
-    if (t !== focusTarget()) return;
-    fcs.data = d; fcs.err = null;
-  } catch (e) { fcs.err = e.message; }
-  redraw();
+// Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the note reads on every show
+// (stale 0), which a note link or a day button is too, and on Refresh; what this browser kept of
+// the same note draws while it does. A page opened straight on the outbox reads one note, for the
+// nav's places. A read that lands after the reader moved on is not what the page asks for now.
+const focusQ = queryTab("daily", {
+  reads: () => [focusPath(focusTarget())],
+  shown: () => st.tab === "daily" && (!outboxOpen() || !fcs.links),
+  stale: 0,
+  got(p, path) {
+    if (p.data !== undefined && p.path === path) fcs.data = p.data;
+    fcs.err = p.errPath === path ? p.err : null;
+  },
+  draw: () => redraw(),
 });
+// The note read again now; resolves once it landed (an action waits for it before saying how it went).
+const refreshFocus = () => focusQ.refresh();
 // A re-read while editing must not touch what is being typed: only the line under it changes.
 function redraw() {
   if (st.tab !== "daily") return;
@@ -69,18 +77,16 @@ const outboxOpen = () => st.arg === "outbox";
 function takeAll() {
   const t = fcs.take || {};
   const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
-  return `<div class="opts"><button class="btn sm" data-f="take"${t.busy ? " disabled" : ""}>${t.busy ? "Taking..." : "Take all picks"}</button></div>${said}`;
+  return `<div class="opts"><button class="btn sm" data-f="take"${pendingAttrs("focus:take")}>Take all picks</button></div>${said}`;
 }
 
 async function takePicks() {
-  const t = fcs.take = { busy: true };
+  if (mutating("focus:take")) return;
+  const t = fcs.take = {};
   renderFocus();
-  try {
-    const r = await actRun("batch-take", {}, "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.");
-    if (!r) { fcs.take = null; return renderFocus(); }
-    t.out = r.output || "Took each pick.";
-  } catch (e) { t.err = e.message; }
-  t.busy = false;
+  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
+  if (!r && !t.err) { fcs.take = null; return renderFocus(); }
+  if (r) t.out = r.output || "Took each pick.";
   await refreshFocus();
 }
 
@@ -243,7 +249,7 @@ function focusBody(v) {
 // The line under the textarea: what Save will do now.
 function editLine() {
   const e = fcs.edit, now = fcs.data && fcs.data.note;
-  if (e.saving) return "Saving...";
+  if (mutating("focus:edit")) return "Saving...";
   if (!e.stale && now && now.path === e.path && now.hash !== e.base) return "This note changed elsewhere since you opened it; Save will show both.";
   return e.text === e.orig ? "No changes yet." : "Unsaved changes, kept on this device until you save.";
 }
@@ -254,13 +260,13 @@ function editBody() {
   let html = `<div class="opts"><span class="muted">Editing ${esc(e.rel)}</span><button class="btn sm" data-f="cancel">Cancel</button></div>`;
   if (e.stale) {
     seed("edit:now", false);
-    html += `<div class="panel down">This note changed after you opened it. Nothing was written.</div>` +
+    html += errPanel("This note changed after you opened it. Nothing was written.", { card: true }) +
       cfold("edit:now", "<b>The note as it is now</b>", `<pre class="raw">${esc(e.stale.markdown)}</pre>`, fcs.open) +
-      `<div class="opts"><button class="btn sm primary" data-f="over"${e.saving ? " disabled" : ""}>Save mine over it</button>` +
+      `<div class="opts"><button class="btn sm primary" data-f="over"${pendingAttrs("focus:edit")}>Save mine over it</button>` +
       `<button class="btn sm" data-f="copymine">${e.copied ? "Copied" : "Copy mine"}</button><button class="btn sm" data-f="discard">Discard mine</button></div>`;
   }
   html += `<textarea id="f-edit" spellcheck="false" autocapitalize="off">${esc(e.text)}</textarea>`;
-  html += `<div class="opts">${e.stale ? "" : `<button class="btn sm primary" data-f="save"${e.saving ? " disabled" : ""}>Save</button>`}<span id="f-edit-st" class="muted">${esc(editLine())}</span></div>`;
+  html += `<div class="opts">${e.stale ? "" : `<button class="btn sm primary" data-f="save"${pendingAttrs("focus:edit")}>Save</button>`}<span id="f-edit-st" class="muted">${esc(editLine())}</span></div>`;
   if (e.err) html += errPanel(e.err);
   return html;
 }
@@ -269,7 +275,7 @@ function editBody() {
 // note opens straight on the changed view, the draft beside the note as it is now.
 function startEdit() {
   const n = fcs.data.note, d = loadDraft(n.path);
-  fcs.edit = { path: n.path, rel: n.rel, target: focusTarget(), orig: n.markdown, base: d ? d.base : n.hash, text: d ? d.text : n.markdown, stale: d && d.base !== n.hash ? n : null, saving: false, err: null };
+  fcs.edit = { path: n.path, rel: n.rel, target: focusTarget(), orig: n.markdown, base: d ? d.base : n.hash, text: d ? d.text : n.markdown, stale: d && d.base !== n.hash ? n : null, err: null };
   fcs.saved = null;
   renderFocus();
 }
@@ -279,19 +285,24 @@ function endEdit() { if (fcs.edit) dropDraft(fcs.edit.path); fcs.edit = null; re
 function discardEdit() { const e = fcs.edit; if (e && e.text !== e.orig && !confirm("Throw away your edit of " + e.rel + "?")) return; endEdit(); }
 
 // One write of a whole note over the hash it was read at; a 409 answers with it as it is now.
-const putNote = (t, base, text, rel) => putBase("/api/focus", { t, base, text }, rel);
+// `pending` is `focus:edit` from the editor, else `focus:note`: a row write while one is out is refused.
+const putNote = (t, base, text, pending = "focus:note") => mutate({ route: "/api/focus", method: "PUT", params: { t, base, text }, pending, base: true, throws: true });
 
 async function saveEdit(base) {
   const e = fcs.edit;
-  if (!e || e.saving) return;
-  e.saving = true; e.err = null; renderFocus();
+  if (!e || mutating("focus:edit")) return;
+  e.err = null;
+  // Pending before the draw, so the editor draws its Save busy and says it is saving.
+  const put = putNote(e.target, base, e.text, "focus:edit");
+  put.catch(() => {}); // told by the await below, even when the draw between throws
+  renderFocus();
   try {
-    const { doc: v, stale: conflict } = await putNote(e.target, base, e.text, e.rel);
+    const { doc: v, stale: conflict } = await put;
     if (!conflict) {
       dropDraft(e.path); fcs.edit = null; fcs.data = v;
       fcs.saved = { path: v.note.path, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
-    } else { fcs.data = v; e.stale = v.note; e.saving = false; }
-  } catch (err) { e.err = err.message + " Your edit is still here and kept on this device."; e.saving = false; }
+    } else { fcs.data = v; e.stale = v.note; }
+  } catch (err) { e.err = err.message + " Your edit is still here and kept on this device."; }
   renderFocus();
 }
 
@@ -302,7 +313,7 @@ async function saveEdit(base) {
 const TASK = /^(\s*[-*+]\s+\[)([ xX/])(\]\s)/;
 // A write while the last one is saving is refused, and the page says so.
 function refusedBusy() {
-  if (!fcs.busy) return false;
+  if (!mutating("focus:note")) return false;
   fcs.err = "Still saving the last change; do that again in a moment.";
   renderFocus();
   return true;
@@ -315,21 +326,20 @@ async function rowEdit(change, removed, base) {
   const t = v.note.date ? "daily:" + v.note.date : v.note.target;
   const before = v.note.markdown, lines = change(before.split("\n"));
   if (!lines) {
-    try { fcs.data = await readNote(t); } catch { /* the page keeps what it has */ }
-    fcs.err = "That row is not where the page drew it; here is the note as it is now.";
+    try { fcs.data = await readNote(t); fcs.err = "That row is not where the page drew it; here is the note as it is now."; }
+    catch (e) { fcs.err = `That row is not where the page drew it, and the note was not read again: ${e.message}`; }
     renderFocus();
     return false;
   }
   let ok = false;
-  fcs.busy = true; fcs.undo = null; fcs.did = null;
+  fcs.undo = null; fcs.did = null;
   try {
-    const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"), v.note.rel);
+    const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"));
     fcs.data = view;
     fcs.err = conflict ? "The note changed somewhere else, so nothing was written; here it is as it is now." : null;
     if (!conflict && removed) fcs.undo = { path: view.note.path, what: removed, text: before, base: view.note.hash };
     ok = !conflict;
   } catch (err) { fcs.err = err.message; }
-  fcs.busy = false;
   renderFocus();
   return ok;
 }
@@ -379,21 +389,22 @@ function addTask(lane, text) {
   });
 }
 
-// The action table's notes rows, through ui.js `actionTable` (read once a session). A failed read
-// draws no capture bar and no `...`, and is tried again when the tab is next opened.
+// The action table's notes rows, through actbar.js abLoad (read once a page). A failed read says so
+// where the capture bar goes (captureBar), draws no `...`, and is tried again when the tab is next opened.
 async function loadActs() {
-  if (fcs.acts) return;
-  try { fcs.acts = (await actionTable()).filter((a) => a.on === "daily" || a.on === "focus"); } catch { return; }
+  if (AB.rows) return;
+  await abLoad();
   redraw();
 }
 // The focus verbs act on today's note, so only the page read as `daily` offers them.
 const rowActs = () => liveRows() && focusTarget() === "daily";
-const actsOn = (on) => (fcs.acts || []).filter((a) => a.on === on);
+const actsOn = (on) => (AB.rows || []).filter((a) => a.on === on);
 
 // The capture bar: a line and where it goes, each choice a `daily` row.
 function captureBar() {
   const acts = actsOn("daily");
-  if (!liveRows() || !acts.length) return "";
+  if (!liveRows()) return "";
+  if (!acts.length) return abErr();
   const to = acts.some((a) => a.name === fcs.capTo) ? fcs.capTo : acts[0].name;
   const opts = acts.map((a) => `<option value="${esc(a.name)}"${a.name === to ? " selected" : ""}>${esc(a.label)}</option>`).join("");
   return `<form class="capbar" data-id="capture"><input name="t" data-free placeholder="Capture a line" aria-label="Capture a line" autocomplete="off" enterkeyhint="send">` +
@@ -426,17 +437,15 @@ function didLine(out) {
 }
 
 const ROW_GONE = /no open focus item matches/;
-// Runs a notes row of the action table with `params`, asking first when the row says to; then
-// reads the note again and says what it printed or why it refused. True when it ran.
+// Runs a notes row of the action table with `params` through mutate, asking first when the row
+// says to; then reads the note again and says what it printed or why it refused. True when it ran.
 async function runAction(name, params) {
-  const a = (fcs.acts || []).find((x) => x.name === name);
+  const a = [...actsOn("daily"), ...actsOn("focus")].find((x) => x.name === name);
   if (!a || refusedBusy()) return false;
   const q = `${a.label}: ${a.describe}?`;
   const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
-  let res = null, err = null;
-  fcs.busy = true;
-  try { res = await actRun(name, params, ask); } catch (e) { err = e.message; }
-  fcs.busy = false;
+  let err = null;
+  const res = await mutate({ action: name, params, ask, pending: "focus:note", say: (m) => { err = m; } });
   if (!res && !err) return false;
   // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,
   // unless it says the row is gone (notes-cli focus_move.rs): then there is nothing to fix.
@@ -456,9 +465,9 @@ function undoRemove() {
 function renderFocus() {
   const el = $("d-note");
   const v = fcs.data;
-  if (!v) { el.innerHTML = `<div class="empty">${fcs.err ? esc(fcs.err) : "Reading the note..."}</div>`; return; }
+  if (!v) { el.innerHTML = readPanel(fcs.err, "Reading the note..."); return; }
   let html = focusHead(v);
-  if (fcs.err) html += `<div class="panel down">${esc(fcs.err)}</div>`;
+  if (fcs.err) html += errPanel(fcs.err, { card: true });
   if (fcs.undo && fcs.undo.path === v.note.path && !fcs.edit) html += `<div class="opts tundo"><span class="muted">Removed ${esc(fcs.undo.what)}</span><button class="btn sm" data-f="undo">Undo</button></div>`;
   if (fcs.did && !fcs.edit) html += `<div class="opts tundo"><span class="muted">${esc(fcs.did.text)}</span>${fcs.did.href ? `<a class="btn sm" href="${fcs.did.href}">Open</a>` : ""}</div>`;
   if (!fcs.edit) html += captureBar();
@@ -574,27 +583,26 @@ $("d-nav").addEventListener("click", (e) => {
 });
 OUTBOX.changed = () => { if (st.tab === "daily") dayNav(); };
 
-// Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the tab reads on every show,
-// which a note link or a day button is too, and on Refresh.
 // `#daily/outbox` swaps the note for the outbox editor (outbox.js OUTBOX), which keeps its own
-// pushed reads.
+// reads.
 TABS.daily = {
   show() {
     $("d-note").hidden = outboxOpen();
     $("outbox").hidden = !outboxOpen();
     dayNav();
     // A page opened straight on the outbox has read no note yet; one read brings the nav's places.
-    if (outboxOpen()) { OUTBOX.show(); if (!fcs.links) refreshFocus(); return; }
+    if (outboxOpen()) { OUTBOX.show(); return focusQ.show(); }
     // A different note than the one drawn starts from its own top.
     if (fcs.data && fcs.data.note.target !== focusTarget().split(/[|#]/)[0].trim()) { fcs.data = null; fcs.copied = false; $("daily").scrollTop = 0; }
     // Another note than the one being edited closes the editor; the draft stays on the device.
     if (fcs.edit && fcs.edit.target !== focusTarget()) fcs.edit = null;
     if (fcs.edit) fcs.edit.drawn = false;
     fcs.menu = null; fcs.did = null;
-    renderFocus(); refreshFocus(); loadActs();
+    loadActs();
+    return focusQ.show();
   },
   onEvent(ev) {
     OUTBOX.onEvent(ev);
-    if (st.tab === "daily" && !outboxOpen() && ev.kind === "resync") refreshFocus();
+    focusQ.onEvent(ev);
   },
 };

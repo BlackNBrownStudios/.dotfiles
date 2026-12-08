@@ -272,10 +272,21 @@ fn today_head(rec: &Value, p: Palette, now: i64, w: usize) -> Line<'static> {
 fn today_summary(rec: &Value, now: i64) -> Vec<String> {
     let n = hub_core::boards::day_counts(rec);
     let open = rec["open"].as_array();
-    let mut items = vec![format!("merged {} in {} repos", n.merged, n.repos)];
+    // The words Log's tiles say (`vocab::TILES`), inline in lower case.
+    let word = |k| hub_core::vocab::tile(k).to_lowercase();
+    let mut items = vec![format!(
+        "{} {} in {} repos",
+        word("merged"),
+        n.merged,
+        n.repos
+    )];
     if let Some(o) = open {
         let fresh = o.iter().filter(|x| recent(x, now)).count();
-        items.push(format!("open {fresh} (+{} older)", o.len() - fresh));
+        items.push(format!(
+            "{} {fresh} (+{} older)",
+            word("open"),
+            o.len() - fresh
+        ));
     }
     items.push(format!(
         "{} sessions",

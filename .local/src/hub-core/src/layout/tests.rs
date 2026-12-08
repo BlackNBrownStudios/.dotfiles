@@ -14,7 +14,51 @@ fn every_tab_is_on_one_site_and_each_site_is_one_run_of_the_tabs() {
     assert_eq!(seen, SITES.iter().map(|s| s.id).collect::<Vec<_>>());
     assert_eq!(
         site_tabs("ops").map(|t| t.id).collect::<Vec<_>>(),
-        ["alerts", "infra", "releases", "schedules"]
+        ["ops", "alerts", "infra", "releases", "schedules"]
+    );
+}
+
+/// Why `groups` (one site's tab groups, in order) is not one unbroken run per group with the
+/// ungrouped tabs first, or None when it is.
+fn group_runs_fault(groups: &[&str]) -> Option<String> {
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, g) in groups.iter().enumerate() {
+        if seen.last() != Some(g) {
+            if seen.contains(g) {
+                return Some(format!("tab {i} splits group {g:?}"));
+            }
+            if g.is_empty() && !seen.is_empty() {
+                return Some(format!("tab {i} is ungrouped after a heading"));
+            }
+            seen.push(g);
+        }
+    }
+    None
+}
+
+#[test]
+fn each_group_is_one_run_inside_its_site() {
+    // dashboards.md Sidebar: a category heading never splits the order or moves a digit, and a
+    // site's ungrouped tabs (its root) come before its first heading.
+    for s in &SITES {
+        let groups: Vec<&str> = site_tabs(s.id).map(|t| t.group).collect();
+        assert_eq!(group_runs_fault(&groups), None, "{}", s.id);
+    }
+    assert!(group_runs_fault(&["Live", "Record", "Live"]).is_some());
+    assert!(group_runs_fault(&["", "Live", ""]).is_some());
+    assert_eq!(
+        site_tabs("agents")
+            .map(|t| (t.group, t.id))
+            .collect::<Vec<_>>(),
+        [
+            ("", "agents"),
+            ("Live", "flow"),
+            ("Live", "sessions"),
+            ("Record", "log"),
+            ("Record", "costs"),
+            ("Setup", "stack"),
+            ("Setup", "settings"),
+        ]
     );
 }
 
@@ -214,7 +258,9 @@ fn every_old_hash_opens_its_new_home() {
 fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
     let at = |id: &str| TABS.iter().position(|t| t.id == id).unwrap();
     assert_eq!(at("alerts") + 1, at("infra"));
-    assert_eq!(TABS[at("alerts") - 1].site, "agents", "Alerts opens ops");
+    // Alerts follows the ops root and leads ops' grouped tabs.
+    assert_eq!(TABS[at("alerts") - 1].id, "ops");
+    assert_eq!(TABS[at("alerts") - 2].site, "agents");
     let alerts = resolve("alerts").unwrap();
     assert_eq!(
         alerts.sections,
@@ -241,20 +287,18 @@ fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
 fn the_sites_are_overview_work_agents_ops_one_subject_each() {
     // One subject per site (P1 of i-want-to-fully-distributed-anchor.md): the overview of
     // everything, the human's own work, the agents, and ops, Alerts leading it.
-    let sites: Vec<(&str, Vec<&str>)> = SITES
+    let tabs = |site| site_tabs(site).map(|t| t.id).collect::<Vec<_>>().join(" ");
+    let sites: Vec<String> = SITES
         .iter()
-        .map(|s| (s.id, site_tabs(s.id).map(|t| t.id).collect()))
+        .map(|s| format!("{}: {}", s.id, tabs(s.id)))
         .collect();
     assert_eq!(
         sites,
         [
-            ("kblab", vec!["kblab"]),
-            ("work", vec!["home", "daily", "reports", "projects"]),
-            (
-                "agents",
-                vec!["flow", "sessions", "log", "costs", "stack", "settings"]
-            ),
-            ("ops", vec!["alerts", "infra", "releases", "schedules"]),
+            "kblab: kblab",
+            "work: home daily reports projects tasks",
+            "agents: agents flow sessions log costs stack settings",
+            "ops: ops alerts infra releases schedules",
         ]
     );
     // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,
@@ -315,7 +359,12 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     assert_eq!(section("history"), Some("history"));
     assert_eq!(section("actions"), Some("actions"));
     assert_eq!(section("forecast"), Some("forecast"));
-    assert_eq!(section("today"), None, "the day view is Log's top");
+    assert_eq!(
+        section("today"),
+        Some("day"),
+        "the TUI's Today is Log's Day, not its first inner tab"
+    );
+    assert_eq!(moved("log", ""), None, "a bare tab moved nowhere");
     assert_eq!(section("outbox"), Some("outbox"));
     assert_eq!(
         section("board"),
@@ -349,10 +398,20 @@ fn a_section_with_its_own_page_size_names_it_and_every_other_pages_at_fold_rows(
         assert_ne!(*n, FOLD_ROWS, "{s} restates the default page size");
         assert_eq!(page_rows(s), *n);
     }
-    assert_eq!(page_rows("actions"), FOLD_ROWS);
-    // Costs has a `table` and a `sessions` section too; Queue's and Sessions' sizes are theirs.
-    assert_eq!(page_rows("table"), FOLD_ROWS);
-    assert_eq!(page_rows("sessions"), FOLD_ROWS);
+    // A shared table scrolls its rows in its panel, so none pages short to fit the screen.
+    for s in [
+        "actions",
+        "table",
+        "sessions",
+        "work",
+        "intake",
+        "board",
+        "rules",
+        "flow/state",
+    ] {
+        assert_eq!(page_rows(s), FOLD_ROWS, "{s} pages short");
+    }
+    assert_eq!(page_rows("jobs"), 200);
     assert_eq!(
         page_rows("candidates"),
         crate::queue::CANDIDATES_SHOWN,
@@ -674,7 +733,7 @@ fn releases_and_costs_inner_tabs_and_home_has_no_spend() {
 }
 
 #[test]
-fn vitals_are_the_overviews_and_apps_are_releases_flags() {
+fn vitals_are_the_agents_roots_and_apps_are_releases_flags() {
     let rel = resolve("releases").unwrap();
     let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
     assert_eq!(titles, ["Apps", "Flow", "Flags"]);
@@ -682,10 +741,15 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
     // The old words land there.
     assert_eq!(
         resolve("kblab").unwrap().sections,
-        ["work", "agents", "vitals", "ops", "directory"]
+        ["work", "agents", "ops", "directory"]
+    );
+    assert_eq!(
+        moved("kblab", "vitals").map(|(t, s)| (t.id, s)),
+        Some(("agents", "vitals"))
     );
     for (tab, old) in [
         ("home", "vitals"),
+        ("kblab", "vitals"),
         ("settings", "set-apps"),
         ("settings", "apps"),
     ] {
@@ -696,6 +760,53 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
         moved("settings", "settings-apps").map(|(t, s)| (t.id, s)),
         Some(("releases", "flags"))
     );
+}
+
+#[test]
+fn intakes_gates_are_flows_and_settings_has_no_intake() {
+    // The human, 2026-12-07: "dont need anything in settings for this LESS NOISE".
+    let set = resolve("settings").unwrap();
+    let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
+    assert!(!ids.contains(&"intake"), "{ids:?}");
+    assert!(!set.sections.contains(&"set-intake"), "{:?}", set.sections);
+    assert!(resolve("flow").unwrap().sections.contains(&"gates"));
+    for old in ["settings-intake", "set-intake", "intake"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("flow", "gates")),
+            "{old}"
+        );
+    }
+}
+
+#[test]
+fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
+    let set = resolve("settings").unwrap();
+    let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
+    assert_eq!(ids, ["fleet", "switches", "watches"]);
+    assert!(
+        !set.sections.contains(&"set-projects"),
+        "{:?}",
+        set.sections
+    );
+    assert!(resolve("flow").unwrap().sections.contains(&"controls"));
+    for old in [
+        "settings-projects",
+        "set-projects",
+        "projects",
+        "settings-dispatch",
+        "settings-classes",
+        "settings-kinds",
+    ] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("flow", "controls")),
+            "{old}"
+        );
+    }
+    // the control: Fleet's other groups stay on Settings
+    assert_eq!(moved("settings", "settings-pace"), None);
+    assert_eq!(moved("settings", "settings-ci"), None);
 }
 
 #[test]

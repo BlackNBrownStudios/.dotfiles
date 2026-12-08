@@ -28,7 +28,9 @@ by default project `unattributed` and lane the kind; github splits by repo, thro
 The split: each subscription's fee goes to projects and lanes by its account's share of this month's
 list-price work (the snapshots' fleet_cost.by_session: account, project, origin as the lane); a session
 with no project, or an account with no work, goes to `unattributed`. by_project and by_lane each sum to
-total.spent exactly. `check` reads $BUDGET_JSON (the fleet-bench step writes it from --json) and exits 1
+total.spent exactly. `--write` keeps the budget as $BUDGET_JSON, default budget.json in the synced agent store
+`budget`: the fleet-budget runner runs it on the tools lease holder, the one machine with the aws and doctl
+logins, and every machine reads the same file (the watch, the Costs tab on the fleet holder). `check` reads it and exits 1
 (the fleet-budget-pace watch) on a file older than 2h, or on any of these, which --json also writes as `needs` for the Costs tab: a capped metered line or product over pace (spend over cap * elapsed share + $15,
 or over 90% of the cap), a metered line whose month projection (AWS's own forecast on aws) passes its cap, or a line unread for 24h (unread_since is carried over from the previous
 file, the only record of how long a reader has failed). Fixed fees are never a trigger: they are spent whole.
@@ -53,10 +55,10 @@ ENV = os.environ
 LEDGER = ENV.get("BUDGET_LEDGER", f"{HOME}/.config/agentctl/budget")
 ACCOUNTS = ENV.get("CLAUDE_ACCT_CONFIG", f"{ENV.get('XDG_CONFIG_HOME', HOME + '/.config')}/claude-acct/accounts")
 TOKENS_DIR = ENV.get("TOKENS_DIR") or store_dir("token-usage")
-BUDGET_JSON = ENV.get("BUDGET_JSON", f"{HOME}/.local/state/fleet/budget.json")
+BUDGET_JSON = ENV.get("BUDGET_JSON") or os.path.join(store_dir("budget"), "budget.json")
 PROJECT_MAP = ENV.get("PROJECT_MAP", f"{HOME}/.config/shared-hooks/project-map.json")
 CLAUDE_ACCT_STALE_SECS = 3600  # hub-core burn::STALE_AFTER_SECS, the same textfile
-FILE_STALE_SECS = 2 * 3600     # hub-core fleet_cost::STALE_SECS, the fleet-bench step's 30-minute file
+FILE_STALE_SECS = 2 * 3600     # hub-core fleet_cost::STALE_SECS; the fleet-budget runner writes every 30 minutes
 UNREAD_DAYS = 1
 PACE_SLACK_USD = 15            # about one heavy merge day of Actions (set for Actions pace, 2026-09-28)
 CAP_WARN = 0.9
@@ -400,7 +402,7 @@ def check(now):
         return [f"{BUDGET_JSON} is not schema {SCHEMA} (written by an older agent-usage budget?)"]
     age = now.timestamp() - d["as_of_epoch"]
     if age > FILE_STALE_SECS:
-        return [f"{os.path.basename(BUDGET_JSON)} is {age / 3600:.1f}h old (the fleet-bench budget step)"]
+        return [f"{os.path.basename(BUDGET_JSON)} is {age / 3600:.1f}h old (the fleet-budget runner, on the tools lease holder)"]
     return reasons(d, now)
 
 
@@ -461,23 +463,46 @@ def print_budget(d):
     print(f"  list price is what the work would cost on the API; the subscriptions pay {money(t['list_usd'])} of it with their fees")
 
 
+def write(d):
+    """Keep d as $BUDGET_JSON through a temp file renamed over it, so a reader or a store sync never sees half
+    a file; the default path resolves as the store's writer."""
+    path = ENV.get("BUDGET_JSON") or os.path.join(store_dir("budget", write=True), "budget.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def main():
-    ap = argparse.ArgumentParser(prog="agent-usage budget", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="agent-usage budget", description=__doc__.split("\n")[0],
+                                 allow_abbrev=False)  # the shell side keys the runner outcome on the full --write
     ap.add_argument("action", nargs="?", choices=["check"], help="check: exit 1 when $BUDGET_JSON needs a look")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--write", action="store_true", help="keep the budget as $BUDGET_JSON (the fleet-budget runner)")
     a = ap.parse_args()
     now = dt.datetime.fromisoformat(ENV["BUDGET_NOW"]) if ENV.get("BUDGET_NOW") else dt.datetime.now().astimezone()
     if a.action == "check":
         if a.json:
             ap.error("check prints its reasons as text; --json is for the budget itself")
+        if a.write:
+            ap.error("check reads the file; --write is for the budget itself")
         why = check(now)
         print("\n".join(why) if why else "budget on pace")
         sys.exit(1 if why else 0)
     if not os.path.exists(LEDGER):
         sys.exit(f"agent-usage budget: no ledger at {LEDGER} (set BUDGET_LEDGER)")
     d = budget(now)
+    if a.write:
+        write(d)
     if a.json:
         print(json.dumps(d))
+    elif a.write:
+        print(f"wrote {BUDGET_JSON}: {len(d['needs'])} needs")
     else:
         print_budget(d)
 

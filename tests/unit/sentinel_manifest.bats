@@ -706,6 +706,54 @@ kube_watch() {
   assert_output --partial "write it as a command probe with \`lease: tools\`"
 }
 
+# -- --strict: a tools-lease probe reaches no loopback service (agent-web-phone-lease) ----------
+# agent-web-phone curled 127.0.0.1:8790 under lease: tools, on the workstation, while agent-web ran on the
+# fleet holder razer-laptop: ERROR from 2026-12-02 to 12-07.
+
+@test "--strict refuses a loopback address under lease: tools, and allows it without the lease or in plain validate" {
+  local host
+  for host in 127.0.0.1:8790 127.1:8790 0.0.0.0:8790 localhost.:8790 localhost:8790 '[::1]:8790'; do
+    legible; without probe; without target; without expect_status
+    printf 'probe: command\nexpect_cmd: curl -sf http://%s/healthz\nlease: tools\n' "$host" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "under \`lease: tools\`, so it reads the tools holder"
+    run "$SM" validate "$M"
+    assert_success
+    without lease
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
+}
+
+@test "--strict names every loopback host a tools-lease probe reaches, in one line" {
+  legible; without probe; without target; without expect_status
+  printf 'probe: command\nexpect_cmd: curl -sf http://localhost:1/ && curl -sf http://127.0.0.1:2/\nlease: tools\n' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "expect_cmd reaches 127.0.0.1, localhost under"
+}
+
+@test "--strict lets a tools-lease probe name a host that only contains a loopback word" {
+  legible; without probe; without target; without expect_status
+  printf 'probe: command\nexpect_cmd: curl -sf http://notlocalhost.lan:8790/ http://svc-localhost/ http://10.127.0.0.10/ http://localhost.lan/\nlease: tools\n' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict leaves a tools-lease probe alone when it hops to another host first" {
+  local cmd
+  for cmd in 'kubectl --context home-k3s -n x exec deploy/api -- curl -sf http://localhost:8080/healthz' \
+              'ssh razer-laptop curl -sf http://127.0.0.1:8790/healthz' \
+              'docker exec web curl -sf http://localhost/' \
+              'kubectl -n x port-forward svc/api 18080:80 & curl -sf http://127.0.0.1:18080/'; do
+    legible; without probe; without target; without expect_status
+    printf 'probe: command\nexpect_cmd: %s\nlease: tools\n' "$cmd" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
+}
+
 # -- labels: what the Command Center groups a watch by (ar-6154) ----------------
 
 @test "labels prints each manifest's sorted system ids and its bookkeeping flag, paused ones too" {
@@ -868,4 +916,44 @@ EOF2
     run "$SM" validate "$M"
     assert_success
   done
+}
+
+# -- runs-here: the watches this machine cannot run (ar-7433) -------------------------
+
+# watch_cmd <name> <expect_cmd> [<extra line>] -> a command watch in $BATS_TEST_TMPDIR/watches.
+watch_cmd() {
+  mkdir -p "$BATS_TEST_TMPDIR/watches"
+  printf 'name: %s\nprobe: command\nexpect_cmd: %s\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n%s\n' \
+    "$1" "$2" "${3:-}" >"$BATS_TEST_TMPDIR/watches/$1.yaml"
+}
+
+@test "runs-here names a tool of the dotfiles that ~/.local/bin lacks, with each watch that runs it" {
+  mkdir -p "$HOME/.local/bin"
+  watch_cmd a 'true; "$HOME/.local/bin/fleet-node" ready'
+  watch_cmd b 'fleet-node peers'
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/watches"
+  assert_success
+  assert_output "$(printf 'fleet-node\ta,b')"
+  # Control: linked, it names nothing.
+  printf '#!/bin/sh\n' >"$HOME/.local/bin/fleet-node"; chmod +x "$HOME/.local/bin/fleet-node"
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/watches"
+  assert_success
+  assert_output ''
+}
+
+@test "runs-here skips a lease: tools watch, a paused one and a probe that is not a command" {
+  mkdir -p "$HOME/.local/bin"
+  watch_cmd t 'fleet-node ready' 'lease: tools'
+  watch_cmd p 'fleet-node ready'
+  : >"$BATS_TEST_TMPDIR/watches/p.yaml.paused"
+  printf 'name: h\nprobe: http\ntarget: https://example.invalid/fleet-node\nexpect_status: 200\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$BATS_TEST_TMPDIR/watches/h.yaml"
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/watches"
+  assert_success
+  assert_output ''
+}
+
+@test "runs-here exits 3 when the watches directory does not exist" {
+  run "$SM" runs-here "$BATS_TEST_TMPDIR/none"
+  assert_failure 3
+  assert_output --partial 'unreadable'
 }

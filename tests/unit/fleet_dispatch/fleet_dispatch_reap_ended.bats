@@ -89,6 +89,37 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose remote session is gone"
 }
 
+# 2026-12-07: razer-laptop held the lease and settled four live workstation hand sessions, whose items record
+# Claude ids and no tmux session, by reading its own processes (ar-4935 P3).
+@test "reap judges a worker's item with Claude ids and no tmux session by that worker's Claude: live keeps it, no answer leaves it, two misses in a row settle it" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  remote_item fix-crash
+  sed -i 's/^session: .*/sessions: sid-x/' "$(qitem running fix-crash)"
+  # the ssh stub runs the worker's command here, so this registry file is the worker's live Claude
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"sid-x"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  stub agent-ask 'exit 0'
+  export DISPATCH_REAP_CONFIRM=0   # a miss settles on the second reap
+  run cmd_reap
+  assert_success
+  run cmd_reap
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose Claude runs on its worker"
+  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "the worker was not asked for its Claude"
+  # miss, no answer, miss: a read that cannot tell clears the first miss, so only two in a row settle
+  rm "$HOME/.claude/sessions/$$.json"
+  run cmd_reap
+  echo 255 > "$NOTES_FIXTURE/ssh.rc"
+  run cmd_reap
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose worker did not answer"
+  rm "$NOTES_FIXTURE/ssh.rc"
+  run cmd_reap
+  [ -n "$(qitem running fix-crash)" ] || fail "settled on a miss that followed a read that could not tell"
+  run cmd_reap
+  assert_success
+  [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose Claude is gone on its worker"
+}
+
 # ucp-162 merged its unity-core half on 2026-11-08, its session ended, and it sat in review for good.
 @test "reap: a partial merge whose session is gone goes back to the queue for its final landing, keeping its row and after items open" {
   pr_item MERGED

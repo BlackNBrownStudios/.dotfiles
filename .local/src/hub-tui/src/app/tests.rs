@@ -110,6 +110,7 @@ fn boards() -> Boards {
         hist: vec![],
         rundowns: vec![],
         rundowns_total: 0,
+        today: None,
     }
 }
 
@@ -155,7 +156,10 @@ fn loaded_n(extra: usize) -> projtab::Loaded {
     };
     let mut stats = vec![stat("personal", "garden", 1, 1), stat("bnb", "demo", 1, 3)];
     stats.extend((0..extra).map(|i| stat("bnb", &format!("extra-{i:02}"), 1, 2)));
-    projtab::Loaded { stats: Ok(stats) }
+    projtab::Loaded {
+        stats: Ok(stats),
+        flows: Default::default(),
+    }
 }
 
 /// Answer the reads entering the tab started (the fake prints nothing): wait for both.

@@ -3,11 +3,19 @@
 //! reader already counted, so the card and the tab cannot disagree (rule 8), and every number
 //! links to the tab that owns it (rule 2). Both surfaces draw `Card` as it is sent.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
+
+mod cap;
+mod health;
+mod need_card;
+pub use health::health;
+pub use need_card::needs;
 
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
@@ -60,6 +68,10 @@ pub struct Rows {
 /// The heading over a card's one list when it has nothing more particular to say.
 pub const FIRST_HEAD: &str = "Where to look first";
 
+/// The rows a drawn card keeps across all its lists (`Card::drawn`), so every card in a grid is
+/// about the same height and the rest are one click away on its tab.
+pub const ROWS_SHOWN: usize = 3; // mechanism: the card's shape on every surface, not a per-host choice
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
     /// The card's id: the `hub_core::layout` tab it opens, or for a card with no tab of its own
@@ -83,6 +95,8 @@ pub struct Card {
     /// Why the reader could not answer; the card then says NO DATA, never green.
     pub error: Option<String>,
     pub link: Link,
+    /// The rows `drawn` left off, which its tab lists; 0 on a card not drawn.
+    pub more: usize,
 }
 
 impl Card {
@@ -99,15 +113,19 @@ impl Card {
             counted: counted.into(),
             error: None,
             link: Link::tab(opens(tab)),
+            more: 0,
         }
     }
 
-    /// The card as Home's grid draws it: a chip counting none is left out, since a count of zero
-    /// says nothing is there, and only the headline (`big`) stays when it is zero. Every reader
-    /// that looks a part up by its label (the widget, the phone, the waybar chips) takes the
-    /// whole card, so this is applied only where a grid is drawn.
+    /// The card as a grid draws it: a chip counting none is left out, since a count of zero
+    /// says nothing is there, and only the headline (`big`) stays when it is zero; its lists keep
+    /// `ROWS_SHOWN` rows (`cap::cap`) and `more` counts the rest. Every reader that looks a part
+    /// up by its label or wants every row (the widget, the phone, the waybar chips) takes the
+    /// whole card, so this is applied only where a grid is drawn: Home, the Overview and the site
+    /// roots, each card's tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
+        self.more = cap::cap(&mut self.lists, ROWS_SHOWN);
         self
     }
 
@@ -239,12 +257,7 @@ fn with_unread(mut c: Card, silent: &[String]) -> Card {
         return c;
     }
     let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
-    let head = "Missing machines".into();
-    let rows = rows.collect();
-    c.lists.insert(0, Rows { head, rows });
-    if c.level != Level::Red {
-        c.level = Level::Warn;
-    }
+    c = warn_first(c, "Missing machines", rows.collect());
     if c.big == "0" {
         c.big = "-".into();
         c.parts.clear();
@@ -252,8 +265,59 @@ fn with_unread(mut c: Card, silent: &[String]) -> Card {
     c
 }
 
-/// Sessions: the live sessions by fleet-sessions bucket, need-you first.
-pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
+/// `c` with a warning list put first and its level raised to Warn, never lowered from Red: what a
+/// card that could read only part of its inputs shows instead of `error`.
+fn warn_first(mut c: Card, head: &str, rows: Vec<First>) -> Card {
+    let head = head.into();
+    c.lists.insert(0, Rows { head, rows });
+    if c.level != Level::Red {
+        c.level = Level::Warn;
+    }
+    c
+}
+
+/// A Sessions row to look at first: a session Home says needs you (Red, "need you") or a stalled
+/// one (Warn, its bucket), linked to its session page.
+fn session_first(r: &crate::session_table::SessionRow, waiting: bool) -> First {
+    let level = if waiting { Level::Red } else { Level::Warn };
+    let idle = r
+        .idle_min
+        .map(|m| format!(", idle {m}m"))
+        .unwrap_or_default();
+    let id = if r.target.is_empty() {
+        &r.session_id
+    } else {
+        &r.target
+    };
+    row(
+        if r.task.is_empty() {
+            r.key.clone()
+        } else {
+            r.task.clone()
+        },
+        format!(
+            "{} - {}{idle}",
+            r.project,
+            if waiting {
+                "need you".into()
+            } else {
+                r.bucket.to_lowercase()
+            }
+        ),
+        level,
+        Some(Link::to(crate::links::Kind::Session, id.clone())),
+    )
+}
+
+/// Sessions: the live sessions by fleet-sessions bucket, need-you first. Need you is Home's: the
+/// live rows whose target a Needs you row stands for (`Home::waiting_sessions`, `waits`), so it
+/// reads what the Needs you card's Sessions part reads, never the raw NEEDS bucket, which keeps a
+/// session Home has seen answered or parked (ar-8059). A Home that could not be read leaves Need
+/// you unknown: its part reads NOT_READ and the card says why.
+pub fn sessions(
+    rows: &[crate::session_table::SessionRow],
+    waits: Result<&HashSet<&str>, &str>,
+) -> Card {
     use crate::session_table::{live_bucket, Source};
     // The fleet's own sessions (the shepherd) are no one's task: fleet-sessions' `.counts`, which
     // Home's "need you" header reads, leave them out, so this card does too (one number per fact).
@@ -263,24 +327,35 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
         .iter()
         .filter(|r| r.source == Source::Live && !r.machine && live_bucket(&r.bucket))
         .collect();
-    // The parts split the live rows with no overlap, so they always sum to the big number: a
-    // finished row is Ready to close whatever its bucket, every other row is its bucket's part, and
-    // a bucket no part names is Other, never left out of every part. The parts are disjoint, so
-    // Other is what the rest leave of the ok segment.
-    let n = |b: &str| live.iter().filter(|r| !r.done && r.bucket == b).count();
-    let (needs, stalled) = (n("NEEDS"), n("STALLED"));
-    let ready = live.iter().filter(|r| r.done).count();
+    // The parts split the live rows with no overlap, so they always sum to the big number: a row
+    // Home lists is Need you whatever its bucket, a finished row is Ready to close, every other
+    // row is its bucket's part, and a bucket no part names is Other (a NEEDS row Home does not
+    // list included), never left out of every part. The parts are disjoint, so Other is what the
+    // rest leave of the ok segment. With Home unread a NEEDS row is unknown: in no part and no
+    // segment, never green, so the parts are only what is known.
+    let (wait, rest): (Vec<_>, Vec<_>) = (live.iter().copied()).partition(|r| match waits {
+        Ok(w) => w.contains(r.target.as_str()),
+        Err(_) => r.bucket == "NEEDS",
+    });
+    let n = |b: &str| rest.iter().filter(|r| !r.done && r.bucket == b).count();
+    let needs = wait.len();
+    let stalled = n("STALLED");
+    let ready = rest.iter().filter(|r| r.done).count();
     // the ok segment: live rows neither finished nor waiting
-    let ok = live.len() - ready - needs - stalled;
+    let ok = rest.len() - ready - stalled;
+    let need_you = match waits {
+        Ok(_) => (needs.to_string(), lvl(needs, Level::Red), needs),
+        Err(_) => (crate::reading::NOT_READ.to_string(), Level::Nodata, 0),
+    };
     // What got done today is the Done today card's, so this card counts no ended sessions.
     let mut c = Card::new(
         "sessions",
         "Sessions",
         "live tmux sessions by fleet-sessions bucket",
     )
-    .bar(ok, stalled, needs)
+    .bar(ok, stalled, need_you.2)
     .part("Working", n("WORKING"), Level::Ok)
-    .part("Need you", needs, lvl(needs, Level::Red))
+    .part("Need you", need_you.0, need_you.1)
     .part("Stalled", stalled, lvl(stalled, Level::Warn))
     // Ready to close: live rows in a finished bucket (DONE, LANDED), the chip's check count. The
     // chip reads it as `sessions_ready_to_close`, so no surface counts the vocabulary itself.
@@ -290,35 +365,21 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
-    let look = ["NEEDS", "STALLED"]
-        .into_iter()
-        .flat_map(|b| live.iter().filter(move |r| !r.done && r.bucket == b));
-    c.first(look.map(|r| {
-        let level = if r.bucket == "NEEDS" {
-            Level::Red
-        } else {
-            Level::Warn
-        };
-        let idle = r
-            .idle_min
-            .map(|m| format!(", idle {m}m"))
-            .unwrap_or_default();
-        let id = if r.target.is_empty() {
-            &r.session_id
-        } else {
-            &r.target
-        };
-        row(
-            if r.task.is_empty() {
-                r.key.clone()
-            } else {
-                r.task.clone()
-            },
-            format!("{} - {}{idle}", r.project, r.bucket.to_lowercase()),
-            level,
-            Some(Link::to(crate::links::Kind::Session, id.clone())),
-        )
-    }))
+    let look = (wait.iter().filter(|_| waits.is_ok()).map(|r| (r, true))).chain(
+        (rest.iter())
+            .filter(|r| !r.done && r.bucket == "STALLED")
+            .map(|r| (r, false)),
+    );
+    let c = c.first(look.map(|(r, waiting)| session_first(r, waiting)));
+    // Not `error`, which would drop every figure of the card (`widget_doc::figures`) while only
+    // Need you is unknown; its NOT_READ part is no figure already.
+    match waits {
+        Ok(_) => c,
+        Err(e) => {
+            let why = format!("Need you {}: {e}", crate::reading::NOT_READ);
+            warn_first(c, "Need you", vec![row(why, "", Level::Warn, None)])
+        }
+    }
 }
 
 /// Queue: the work, then whether it flows. The big number is what runs now; the lists name the
@@ -726,69 +787,6 @@ fn done_deploys(
     }
 }
 
-/// Health: the machines Prometheus reads, the System domains (`cc:domain_status`,
-/// `Infra::domains`) the waybar health chip and the phone's System line show, and fleet-bench's
-/// vitals. CI is its own card (`ci`). It opens the Infra tab.
-pub fn health(i: &crate::infra::Infra) -> Card {
-    const COUNTED: &str = "machines with a reading and the cc:domain_status domains from \
-         Prometheus, a domain down turning the card red; vitals are fleet-bench's KPIs against their targets";
-    if !i.ok {
-        return Card::failed(
-            "health",
-            "Health",
-            COUNTED,
-            i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
-        );
-    }
-    let up = i.machines.iter().filter(|m| m.state == "up").count();
-    let unread = i.machines.iter().filter(|m| m.state == NO_DATA).count();
-    let (d_down, d_warn, d_up) = i.domains();
-    let mut c = Card::new("health", "Health", COUNTED)
-        .bar(up, i.machines.len() - up - unread, unread)
-        .part("Domains down", d_down, lvl(d_down, Level::Red))
-        .part("Domains warn", d_warn, lvl(d_warn, Level::Warn))
-        .part("Domains up", d_up, Level::Ok);
-    if let Some(v) = crate::vitals::read(i) {
-        let level = if v.rows.is_empty() {
-            Level::Nodata
-        } else if v.all_ok {
-            Level::Ok
-        } else {
-            Level::Warn
-        };
-        c = c.part("Vitals", v.tally(), level);
-        if level == Level::Warn && c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    if d_down > 0 {
-        c.level = Level::Red;
-    }
-    c.big = format!("{up} of {}", i.machines.len());
-    c.unit = "machines up".into();
-    let machines = i.machines.iter().filter(|m| m.state != "up").map(|m| {
-        let level = if m.state == NO_DATA {
-            Level::Red
-        } else {
-            Level::Warn
-        };
-        row(
-            m.host.clone(),
-            m.state.clone(),
-            level,
-            Some(Link::to(crate::links::Kind::Machine, m.host.clone())),
-        )
-    });
-    let domains = i
-        .health()
-        .into_iter()
-        .filter(|d| d.level == Level::Red)
-        .map(|d| row(d.name, "domain down", Level::Red, None));
-    c.first(machines.chain(domains).collect::<Vec<_>>())
-}
-
 /// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
 /// and the phone's CI row read, the runners up of the roster, the queued jobs no runner takes
 /// and what is stuck. Red only on a runner down, a job no runner takes or a stuck run
@@ -868,7 +866,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
 
 /// Costs: the fleet's 24h figure, this month's bill and the burn pace.
 pub fn costs(k: &crate::costs::Costs) -> Card {
-    let burn = match k.burn.level {
+    let burn = match &*k.burn.level {
         "bad" => Level::Red,
         "warn" => Level::Warn,
         "ok" => Level::Ok,
@@ -903,16 +901,19 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .needs
         .iter()
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
-    let head = (!k.burn.head.is_empty())
-        .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
-    let errors: Vec<_> = k.errors.iter().cloned().chain(fc.why.clone()).collect();
-    if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
-    }
+    let head = (!k.burn.head.is_empty()).then(|| {
+        row(
+            k.burn.head.clone(),
+            k.burn.stale.as_deref().unwrap_or(""),
+            burn,
+            None,
+        )
+    });
+    c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
         c.level = Level::Nodata;
-    } else if !k.errors.is_empty() && c.level == Level::Ok {
+    } else if !k.card_errors.is_empty() && c.level == Level::Ok {
         c.level = Level::Warn;
     }
     c.list(
@@ -923,6 +924,18 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
             .chain(top_session(k))
             .collect::<Vec<_>>(),
     )
+}
+
+/// What the Costs card names as unread: its own sources' errors (`card_errors`) and a fleet cost
+/// that could not be read. A `fleet-bench models` parse error belongs to the tab, not here.
+fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Option<String> {
+    let errors: Vec<_> = k
+        .card_errors
+        .iter()
+        .chain(&fc.why)
+        .map(String::as_str)
+        .collect();
+    (!errors.is_empty()).then(|| errors.join("; "))
 }
 
 /// The session that spent the most in the last 24h, from the live fleet-cost session rows: burn
@@ -1130,7 +1143,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.unheld_rows();
+    let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1162,7 +1175,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic or a row held to a later date; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1232,6 +1245,9 @@ pub type Got<'a, T> = Option<Result<&'a T, &'a str>>;
 #[derive(Default)]
 pub struct Reads<'a> {
     pub sessions: Got<'a, [crate::session_table::SessionRow]>,
+    /// The sessions Home's Needs you stands for (`Home::waiting_sessions`), the Sessions card's
+    /// Need you; None or an error leaves that part unknown.
+    pub waits: Got<'a, HashSet<&'a str>>,
     /// The machines `sessions` has no rows of (`session_table::silent`).
     pub silent: &'a [String],
     pub board: Got<'a, crate::tasks::Feed>,
@@ -1247,38 +1263,6 @@ pub struct Reads<'a> {
     pub releases: Got<'a, crate::releases::Releases>,
     pub schedules: Got<'a, crate::schedules::Schedules>,
     pub projects: Got<'a, crate::projects::Projects>,
-}
-
-/// Needs you: a count of Home's Needs you, which stays the one list of asks: the card links
-/// there and lists no copy. The count and the kind split are Home's own (`Home::waiting`,
-/// `Home::split`), the same numbers the phone, the badge and the briefing show.
-pub fn needs(home: &crate::home::Home) -> Card {
-    let count = home.waiting().count;
-    let mut c = Card::new(
-        "needs",
-        "Needs you",
-        "Home's Needs you: what only the human can do; agent work is routed, not listed",
-    );
-    c.big = count.to_string();
-    c.unit = "waiting on you".into();
-    for (label, n) in home.parts() {
-        c = if label == crate::home::ONLY_YOU {
-            // Not a kind, so no list to filter to: a count of the rows already listed.
-            c.part(label, n, Level::Nodata)
-        } else {
-            let to = Link::to(crate::links::Kind::Needs, label);
-            c.part_to(label, n, lvl(n, Level::Warn), Some(to))
-        };
-    }
-    // Nothing waiting is a green zero, never no data: Home answered.
-    c.level = lvl(count, Level::Warn);
-    if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
-        if c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    c
 }
 
 /// Main red: the repos whose nightly on main is red.
@@ -1373,41 +1357,35 @@ pub struct Section {
     pub cards: Vec<Card>,
 }
 
-/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards from
-/// `SECTION`, red first, then amber and no data, then green (dashboards rule 4), `ORDER` within a
-/// level. A card `all` lacks is left out, never drawn empty.
+/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
+/// (`site`), under its title.
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
+    OVERVIEW
+        .iter()
+        .map(|id| Section {
+            site: id,
+            title: crate::layout::site(id).map_or(id, |s| s.title),
+            cards: site(&all, id),
+        })
+        .collect()
+}
+
+/// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
+/// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
+/// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
+/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
+/// left out, never drawn empty.
+pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn | Level::Nodata => 1,
         Level::Ok => 2,
     };
-    OVERVIEW
-        .iter()
-        .map(|site| {
-            let mut cards: Vec<Card> = in_section(site)
-                .filter_map(|id| all.iter().find(|c| c.tab == id).cloned())
-                .collect();
-            cards.sort_by_key(|c| rank(&c.level));
-            Section {
-                site,
-                title: crate::layout::site(site).map_or(site, |s| s.title),
-                cards,
-            }
-        })
-        .collect()
-}
-
-/// The cards Home draws from `all`, in its order: only those in Home's own site's Overview section
-/// (`SECTION`), so the work site's page holds work's headline cards and every other site's cards
-/// stay on the Overview and that site's tabs. Main red is an ops card, so the page leaves it out.
-pub fn home(all: Vec<Card>) -> Vec<Card> {
-    let Some(home) = crate::layout::resolve("home") else {
-        return Vec::new();
-    };
-    all.into_iter()
-        .filter(|c| section(c.tab) == Some(home.site))
-        .collect()
+    let mut cards: Vec<Card> = in_section(id)
+        .filter_map(|c| all.iter().find(|x| x.tab == c).cloned())
+        .collect();
+    cards.sort_by_key(|c| rank(&c.level));
+    cards
 }
 
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
@@ -1467,7 +1445,8 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
-            with_unread(sessions(s), r.silent)
+            let waits = r.waits.unwrap_or(Err("Home not read"));
+            with_unread(sessions(s, waits), r.silent)
         }),
         one(r.infra, "ci", "CI", ci),
         done_today,

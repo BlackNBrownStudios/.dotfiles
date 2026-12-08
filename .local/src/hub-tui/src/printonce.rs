@@ -105,9 +105,15 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
         // which the live app reads in a worker.
         a.boards = Some(app::Boards::read(&a.files, None));
+    } else if tab == Some(Tab::Flow) {
+        // Done's detail on the rail draws today's merges by hour from the day record.
+        a.boards = Some(app::Boards::read(&a.files, None));
     }
-    // Home counts the queue too, so it is read for the default pages as well.
-    if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {
+    // Home and the Agents root count the queue too, so it is read for them as well.
+    if matches!(
+        tab,
+        None | Some(Tab::Home | Tab::Overview | Tab::Agents | Tab::Flow)
+    ) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
@@ -160,6 +166,12 @@ fn once_flow(a: &mut App, section: Option<String>) {
     if a.qv.inbox_open {
         let r = hub_core::intake_review::read(&hub_core::session_actions::System);
         a.qv.read_inbox(r);
+    }
+    // `--tab 'flow gates'` and `'flow controls'` open the intake and dispatch panels, so they print
+    // the read, never `reading`.
+    if let Some(link) = a.qv.gates_open {
+        let sys = hub_core::session_actions::System;
+        a.qv.gates = Some(crate::flowgates::read(&sys, link, hub_core::jobs::now()));
     }
     // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
     a.infra = Some(hub_core::infra::Infra {

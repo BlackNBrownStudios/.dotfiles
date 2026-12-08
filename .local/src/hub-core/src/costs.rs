@@ -91,7 +91,7 @@ struct Evals {
 }
 
 /// One runner call from `calls.jsonl`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub runner: String,
     pub model: String,
@@ -109,16 +109,13 @@ pub struct ToolDay {
     #[serde(alias = "head", alias = "filetype")]
     pub tool: String,
     pub calls: u64,
-    /// Fleet's measure, so the Costs answer does not carry it.
-    #[serde(skip_serializing)]
+    /// Fleet's measure.
     pub chars: u64,
     pub carried_tokens: u64,
     pub allocated_cost_usd: Option<f64>,
     /// Wall time summed over the `timed` results, from each call's and result's transcript
     /// timestamps (a permission prompt's wait included); 0 in a snapshot from before 2026-11-18.
-    #[serde(skip_serializing)]
     pub ms: u64,
-    #[serde(skip_serializing)]
     pub timed: u64,
 }
 
@@ -138,7 +135,7 @@ pub struct SkillDay {
 }
 
 /// A snapshot's whole-day counts.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SnapshotTotals {
     pub responses: u64,
@@ -146,31 +143,25 @@ pub struct SnapshotTotals {
     pub carried_tokens: u64,
 }
 
-/// One day's snapshot: its tools and the cost no tool carried. The skipped fields are summed into
-/// `Costs::tokens` (`crate::tokens`), so the raw days are not sent twice.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+/// One day's snapshot: its tools and the cost no tool carried. Its parts, skills and Langfuse
+/// figures are summed into `Costs::tokens` (`crate::tokens`); every field is kept, so a kept read
+/// reads back whole.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub date: String,
     pub generated_at: Option<i64>,
     pub tools: Vec<ToolDay>,
     pub unallocated_usd: Option<f64>,
     /// Each tool's own rows, the day's top ones: Bash by command (`by_command`), the rest by file
-    /// type (`by_tool_filetype`). Summed into `crate::tokens`, so the raw days are not sent.
-    #[serde(skip)]
+    /// type (`by_tool_filetype`). Summed into `crate::tokens`.
     pub parts: BTreeMap<String, Vec<ToolDay>>,
-    /// Summed into the skill cut's lines, so the raw days are not sent.
-    #[serde(skip)]
+    /// Summed into the skill cut's lines.
     pub skills: Vec<SkillDay>,
-    #[serde(skip)]
     pub skill_unallocated_usd: Option<f64>,
-    #[serde(skip)]
     pub totals: Option<SnapshotTotals>,
-    #[serde(skip)]
     pub errors: usize,
     /// What Langfuse saw that day; None when its reader failed, `langfuse_error` says why.
-    #[serde(skip)]
     pub langfuse: Option<crate::tokens::Langfuse>,
-    #[serde(skip)]
     pub langfuse_error: Option<String>,
 }
 
@@ -224,11 +215,15 @@ pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
 }
 
 /// Everything one read gathered, over the longest window. `board` cuts it for a view.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Costs {
     pub at: i64,
     /// `<part>: <why>` for each source that could not be read; the rest still show.
     pub errors: Vec<String>,
+    /// The part of `errors` the Costs card draws from (Prometheus, claude-acct series, dispatch
+    /// log): the card names and ambers on these only, so a source only the tab shows cannot
+    /// drop it.
+    pub card_errors: Vec<String>,
     pub evals: Vec<Eval>,
     /// fleet-bench's own window for the evaluation columns.
     pub eval_days: Option<u32>,
@@ -242,10 +237,8 @@ pub struct Costs {
     /// The History section: the fleet's dollars per day, month and year from every snapshot.
     pub history: crate::spend_history::History,
     /// Every snapshot day with its session rows, for the day table; too big to send whole.
-    #[serde(skip)]
     pub spend_days: Vec<crate::spend_history::Day>,
     /// The last 24h as a day of its own, from `fleet-cost.json`: the spend table's default day.
-    #[serde(skip)]
     pub live: Option<crate::spend_history::Day>,
     /// The Burn section: claude-acct's pace figures summed, and the dispatch drip.
     pub burn: Burn,
@@ -322,22 +315,51 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         Err(e) => c.errors.push(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
-    let base = crate::prom::base();
-    if let Err(e) = &base {
-        c.errors.push(format!("Prometheus: {e}"));
-    }
-    c.burn = read_burn(base.as_deref().ok(), paths, now, &mut c.errors);
-    // The allowance in force is named on the Burn headline, and the same read is the Limits
-    // sections', so one `settings --json` run feeds both.
+    // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
     // A failed read is the view's own `error`, which the two sections show: it is not a read error
     // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
+    let conf = read_burn_card(&mut c, runner, paths, now);
+    c.pace = crate::settings::view(conf, &c.burn);
+    c.consumers = crate::gateway::read(runner, &paths.gateway);
+    c
+}
+
+/// The Costs card's sources alone: the fleet cost, the month's bills and the Burn headline. The
+/// one-shot card builders (`hub cards`, `hub --once`) read this, not `read`, so they run neither
+/// `fleet-bench` nor the calls and token files the tab alone draws.
+pub fn read_card(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
+    let mut c = Costs {
+        at: now,
+        ..Costs::default()
+    };
+    read_cash(&mut c, paths, now);
+    // The settings read is the Limits sections' too; the card draws none.
+    let _ = read_burn_card(&mut c, runner, paths, now);
+    c
+}
+
+/// The Burn headline's sources and the allowance named on it, shared by `read` and `read_card`.
+/// Their errors join `errors` and `card_errors`. Returns the `settings --json` read for the
+/// Limits sections.
+fn read_burn_card(
+    c: &mut Costs,
+    runner: &dyn Runner,
+    paths: &Paths,
+    now: i64,
+) -> Result<crate::settings::Settings, String> {
+    let mut errs = vec![];
+    let base = crate::prom::base();
+    if let Err(e) = &base {
+        errs.push(format!("Prometheus: {e}"));
+    }
+    c.burn = read_burn(base.as_deref().ok(), paths, now, &mut errs);
+    c.card_errors.extend(errs.iter().cloned());
+    c.errors.extend(errs);
     let conf = crate::settings::read(runner);
     if let Some(a) = conf.as_ref().ok().and_then(|c| c.named()) {
         c.burn.set_allowance(a);
     }
-    c.pace = crate::settings::view(conf, &c.burn);
-    c.consumers = crate::gateway::read(runner, &paths.gateway);
-    c
+    conf
 }
 
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
@@ -352,6 +374,11 @@ fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
+    read_cash(c, paths, now);
+}
+
+/// The fleet's 24h cost and this month's bills, which the card draws as well as the tab.
+fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
     c.fleet_cost = match crate::fleet_cost::load(&paths.fleet_cost) {
         Ok(f) => {
             let block = crate::fleet_cost::build(&f, now);
@@ -1072,7 +1099,7 @@ pub struct Board {
 /// The sections of the tab that need a look (`Board::amber`).
 fn amber(c: &Costs, consumers: &crate::gateway::Consumers) -> Vec<&'static str> {
     let mut out = vec![];
-    if matches!(c.burn.level, "warn" | "bad") {
+    if matches!(&*c.burn.level, "warn" | "bad") {
         out.push("burn");
     }
     if matches!(consumers.level, "warn" | "bad") {
@@ -1203,9 +1230,9 @@ pub fn board(
         columns: ord
             .columns
             .into_iter()
-            .filter(|col| cols.contains(&col.key))
+            .filter(|col| cols.contains(&&*col.key))
             .map(|col| table::Column {
-                role: table::role_of(col.key, cols[0], CUT_GLANCE),
+                role: table::role_of(&col.key, cols[0], CUT_GLANCE).into(),
                 ..col
             })
             .collect(),

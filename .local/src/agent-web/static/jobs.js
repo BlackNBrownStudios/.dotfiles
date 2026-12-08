@@ -3,9 +3,8 @@
 // k8s CronJobs; CI runs are one count line linking to Infra's CI runs), from /api/jobs, and one run's log from /api/jobs/log. The table is the
 // shared one (table.js): the server filters and sorts by the view in Infra's URL query.
 
-// Most sources are files and journald, which push nothing to a browser, so the open tab
-// re-reads on the Infra board's cadence while Infra is open; the server folds reads inside 15s into one.
-const JOBS_REFRESH_MS = 60e3;
+// Most sources are files and journald, which push nothing to a browser, so Infra's read
+// (infra.js) re-reads it on the board's cadence while Jobs is open; the server folds reads inside 15s into one.
 // `#infra/jobs/<name>` (hub_core::links Kind::Job) lists every run of that one job instead of the
 // folded list; `hist` is the name the rows on hand were read for.
 const jobName = () => pageId("infra", "jobs");
@@ -55,9 +54,7 @@ function jobsHead(d) {
   const t = d.table;
   let html = secHead("jobs", "Jobs", tblCount(t));
   if (d.ci) html += `<div class="cline">CI: <a class="${d.ci.level === "ok" ? "" : d.ci.level}" href="${hrefTo("section", "infra/runs")}">${esc(d.ci.says)}</a></div>`;
-  if (jst.err) html += `<div class="panel down">${esc(jst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 const jobsTail = () => (jst.data ? readLine(jst.data.at, `over the last ${Math.round((jst.data.window_secs || 86400) / 3600)}h`) : "") +
@@ -69,7 +66,7 @@ const jobsTail = () => (jst.data ? readLine(jst.data.at, `over the last ${Math.r
 async function jobLogText(j) {
   if (!j.log) return j.url ? `No log here; the job's page: ${j.url}` : "This job keeps no log.";
   try {
-    return await api("/api/jobs/log?ref=" + encodeURIComponent(JSON.stringify(j.log))) || "(empty)";
+    return await query("/api/jobs/log?ref=" + encodeURIComponent(JSON.stringify(j.log)), { stale: 0 }) || "(empty)";
   } catch (e) {
     return NOT_READ + ": the log, " + e.message;
   }
@@ -92,10 +89,7 @@ $("jobs").addEventListener("click", (e) => {
   if (j) openLog(j);
 });
 
-// Shown and refreshed by TABS.infra (infra.js): another job's page drops the rows read for the last.
-const pollJobs = poll("infra", jst.refresh, JOBS_REFRESH_MS);
+// Read and drawn by TABS.infra (infra.js): another job's page drops the rows read for the last.
 function showJobs() {
   if (jobName() !== jst.hist) Object.assign(jst, { hist: jobName(), data: null, sel: null, log: null });
-  jst.render();
-  pollJobs();
 }

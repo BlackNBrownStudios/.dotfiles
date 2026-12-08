@@ -178,6 +178,17 @@ checks_by_conclusion() {
   esac
 }
 
+# land_waited: the seconds this landing has run; fails, saying why, when AGENT_LAND_CLOCK names no file
+# holding a number. That file stands in for the clock in a test: a stub cannot move agent-land's SECONDS,
+# and a stub's sleep meant to outlast a window loses to a loaded runner's slow start.
+land_waited() {
+  local t
+  [ -n "${AGENT_LAND_CLOCK:-}" ] || { echo $((SECONDS - LAND_T0)); return 0; }
+  t="$(cat -- "$AGENT_LAND_CLOCK" 2>/dev/null)"
+  [[ "$t" =~ ^[0-9]+$ ]] || { echo "agent-land: AGENT_LAND_CLOCK $AGENT_LAND_CLOCK holds no seconds" >&2; return 1; }
+  echo "$t"
+}
+
 # wait_handoff: a dispatched session's wait on checks must not outlast the prompt cache TTL (1h), or its
 # next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
 # landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
@@ -189,7 +200,9 @@ checks_by_conclusion() {
 wait_handoff() {
   [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
   [ -z "$outage_open" ] || return 0
-  [ $((SECONDS - LAND_T0)) -ge "$HANDOFF_AFTER" ] || return 0
+  local waited
+  waited="$(land_waited)" || exit 2
+  [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
   local note out
   note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
@@ -200,7 +213,7 @@ wait_handoff() {
     return 0
   }
   echo "$out"
-  echo "agent-land: waited $((SECONDS - LAND_T0))s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
+  echo "agent-land: waited ${waited}s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
 }
 
@@ -776,11 +789,10 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! head_checks_red; then
-    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move
-    # that changes no file the head changes and can affect no test the head's run picks, unless the
-    # head's checks are red (the move may carry the fix); each push is a full run at the back of the
-    # runner pool (ar-6492). The cheap file test goes first, the picker next, the gh read last.
+  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
+    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
+    # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
+    # The cheap file test goes first, the picker next, the gh read last.
     why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&

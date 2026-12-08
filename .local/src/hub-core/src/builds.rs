@@ -103,9 +103,10 @@ pub struct Run {
     pub id: u64,
     pub attempt: u32,
     pub workflow: String,
+    /// The words below are set after the read (`time`, the release graph's join), so a ledger
+    /// row never carries them; a kept read does, and reads back whole.
     /// The workflow it pools under (`timed_as`), set by `time`: the WORKFLOW cell, so a run's
     /// own arguments in its name (`only P.Yard`, a run id) stay on its record, not the table.
-    #[serde(skip_deserializing)]
     pub name: String,
     /// The workflow's file in the repo (`.github/workflows/tests.yml`), when the forge gives one.
     pub path: String,
@@ -129,36 +130,27 @@ pub struct Run {
     /// unknown, never $0.
     pub cost_usd: Option<f64>,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
-    #[serde(skip_deserializing)]
     pub prs: Vec<u64>,
     /// The session working on the branch, else the one whose item landed its PR (several are
     /// joined with a comma); empty for a run no session owns, which is drawn `-`.
-    #[serde(skip_deserializing)]
     pub owner: String,
     /// The release it deployed or ran on its tag for (`release_graph::Graph::release`).
-    #[serde(skip_deserializing)]
     pub release: Option<crate::release_graph::RunRelease>,
     /// `running`, `queued`, `green`, `red` or `other` (cancelled, skipped).
-    #[serde(skip_deserializing)]
     pub state: String,
-    #[serde(skip_deserializing)]
     pub level: Level,
     /// When it started (queued: when it was created), unix seconds.
-    #[serde(skip_deserializing)]
     pub started: i64,
     /// How long it ran; a queued run's wait; a running one's time so far.
-    #[serde(skip_deserializing)]
     pub took: Option<i64>,
     /// What its workflow usually takes (`time`); none below `USUAL_MIN` finished runs.
-    #[serde(skip_deserializing)]
     pub usual: Option<Usual>,
     /// A running run's expected end: its start plus the usual median, unix seconds.
-    #[serde(skip_deserializing)]
     pub eta: Option<i64>,
 }
 
 /// A workflow's median and 90th-percentile run time in seconds, over its finished runs.
-#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Usual {
     pub median: i64,
     pub p90: i64,
@@ -333,7 +325,7 @@ impl Row for Run {
 }
 
 /// How the runs divide: what the section's summary and Infra's line count.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Counts {
     pub total: usize,
     pub running: usize,
@@ -386,7 +378,7 @@ impl Counts {
 }
 
 /// The section's one read. `at` is when the collector last finished a pass (0 when it never has).
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Builds {
     pub at: i64,
     pub counts: Counts,
@@ -537,9 +529,40 @@ impl Run {
 /// The ledger's runs: each run once, as its last line wrote it, none older than `KEEP_DAYS`,
 /// with the words a row draws. The second value counts lines that did not parse.
 pub fn parse(text: &str, now: i64) -> (Vec<Run>, usize) {
+    match parse_lines(
+        text.lines()
+            .map(|l| Ok::<_, std::convert::Infallible>(Some(l))),
+        now,
+    ) {
+        Ok(got) => got,
+        Err(never) => match never {},
+    }
+}
+
+/// `parse` over the ledger file as it streams, so its text (54 MB on 2026-12-07) is never held
+/// whole: agent-web reads it on every Builds refresh (agent-web-bug-bash-1207). A line that is not
+/// UTF-8 is one bad line, so it never hides the runs written after it.
+pub fn read_ledger(p: &Path, now: i64) -> Result<(Vec<Run>, usize), String> {
+    let at = |e: std::io::Error| format!("{}: {e}", p.display());
+    let file = std::fs::File::open(p).map_err(at)?;
+    parse_lines(crate::jsonl::lines(std::io::BufReader::new(file)), now).map_err(at)
+}
+
+fn parse_lines<S: AsRef<str>, E>(
+    lines: impl Iterator<Item = Result<Option<S>, E>>,
+    now: i64,
+) -> Result<(Vec<Run>, usize), E> {
     let mut by_key: HashMap<RunKey, Run> = HashMap::new();
     let mut bad = 0;
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+    for line in lines {
+        let Some(line) = line? else {
+            bad += 1;
+            continue;
+        };
+        let line = line.as_ref();
+        if line.trim().is_empty() {
+            continue;
+        }
         match serde_json::from_str::<Run>(line) {
             Ok(r) => {
                 by_key.insert(r.key(), r);
@@ -567,7 +590,7 @@ pub fn parse(text: &str, now: i64) -> (Vec<Run>, usize) {
             b.id,
         ))
     });
-    (rows, bad)
+    Ok((rows, bad))
 }
 
 /// `generated_at` of `sync.json` as unix seconds, and one line per distinct error the last pass
@@ -618,9 +641,8 @@ pub struct Join<'a> {
 /// run's owner is the live session on its branch only, and it has no release.
 pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     let mut out = Builds::default();
-    match read_text(&paths.ledger) {
-        Ok(text) => {
-            let (rows, bad) = parse(&text, now);
+    match read_ledger(&paths.ledger, now) {
+        Ok((rows, bad)) => {
             if bad > 0 {
                 out.errors
                     .push(format!("runs.jsonl: {bad} unreadable line(s) skipped"));
@@ -697,8 +719,12 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
 /// run id or sha in a name drops with the `of` before it (`Tests (delta of 42614501160)` is
 /// `Tests (delta)`), as does a tag after `of` (`Release builds of v0.5.0-x7`, `of web-v1.1.0`
 /// are `Release builds`), so one workflow's runs pool, and a bracket drops this run's arguments
-/// (`without_args`).
+/// (`without_args`). A cut's name carries its version and commit (`Cut v0.5.8 at <sha>`), so
+/// every cut is `Cut`.
 pub fn timed_as(workflow: &str, path: &str) -> String {
+    if crate::release_graph::cut_version(workflow).is_some() {
+        return "Cut".into();
+    }
     if path.starts_with("dynamic/dependabot/") {
         let eco = workflow.split_whitespace().next().unwrap_or_default();
         return format!("Dependabot ({eco})");
@@ -801,12 +827,41 @@ impl Pass {
     }
 }
 
+/// A `Pass` and the runs it leaves out as cancelled. `cancelled_share` is cancelled of the runs
+/// that finished as passed, failed or cancelled (skipped and neutral are in none), so it is
+/// `cancelled / (runs + cancelled)`: `runs` here is the rate's own count and leaves the cancels
+/// out. None when no run was any of the three. The rate stays `verdict`'s (a cancel is neither).
+#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+pub struct Finished {
+    #[serde(flatten)]
+    pub counted: Pass,
+    pub cancelled: usize,
+    pub cancelled_share: Option<f64>,
+}
+
+impl std::ops::Deref for Finished {
+    type Target = Pass;
+    fn deref(&self) -> &Pass {
+        &self.counted
+    }
+}
+
+impl Finished {
+    fn add(&mut self, conclusion: Option<&str>) {
+        self.counted.add(conclusion);
+        self.cancelled += usize::from(conclusion == Some("cancelled"));
+        let ran = self.counted.runs + self.cancelled;
+        self.cancelled_share =
+            (ran > 0).then(|| (self.cancelled as f64 / ran as f64 * 1e4).round() / 1e4);
+    }
+}
+
 /// One repo's pass rate over a window, whole and per workflow (`timed_as`).
 #[derive(Serialize, Default, Debug, Clone, PartialEq)]
 pub struct RepoPass {
     #[serde(flatten)]
-    pub all: Pass,
-    pub workflows: BTreeMap<String, Pass>,
+    pub all: Finished,
+    pub workflows: BTreeMap<String, Finished>,
 }
 
 /// The pass rate of every repo's runs created in `[since, until)`, keyed `<forge>:<repo>`, on
@@ -1034,7 +1089,7 @@ pub fn cap(rows: Vec<&Run>) -> (Vec<&Run>, usize) {
 
 /// The run `key` names, from the ledger, and whether a later attempt of the same run exists.
 pub fn find(paths: &Paths, key: &RunKey, now: i64) -> Result<(Run, bool), String> {
-    let (rows, _) = parse(&read_text(&paths.ledger)?, now);
+    let (rows, _) = read_ledger(&paths.ledger, now)?;
     let run = rows
         .iter()
         .find(|r| r.key() == *key)

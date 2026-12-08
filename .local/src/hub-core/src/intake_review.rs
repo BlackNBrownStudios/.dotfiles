@@ -10,6 +10,7 @@
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
 //! - the runner: `inbox-triage` in `agentctl list --json`
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,9 @@ struct Board {
 struct Project {
     profile: String,
     project: String,
+    /// A `draft` is no move target: dispatch never starts its rows past `chore(stage)` (stages.md).
+    #[serde(default)]
+    stage: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -75,7 +79,7 @@ struct FeedLine {
 const UNREAD_LANE: &str = "agent";
 
 /// One waiting line.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// `outbox` or the project whose `## Inbox` it waits in.
     pub from: String,
@@ -86,7 +90,7 @@ pub struct Line {
     pub raw: String,
     pub text: String,
     /// Who put it there (`source_of`): `red`, `follow-up`, `capture` or `human`.
-    pub source: &'static str,
+    pub source: Cow<'static, str>,
     /// When it came in, in epoch seconds; none when the chain event log's last [`DAYS_MAX`] days
     /// do not hold it (an older line, or one written into a sheet by hand).
     pub since: Option<i64>,
@@ -103,7 +107,7 @@ pub struct Line {
 }
 
 /// One project inbox the panel shows a switch for: one with lines waiting, or one switched off.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
     /// The notes profile `notes projects --inbox` writes it under.
     pub profile: String,
@@ -114,7 +118,7 @@ pub struct Inbox {
 
 /// The review: every waiting line, and what the panel's head shows. A part that could not be read
 /// is one of `errors`; the rest still show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
     /// The inbox-triage runner's switch, none when `agentctl list` could not be read.
@@ -193,7 +197,7 @@ fn traced(lines: &mut [Line], trace: &[intake_trace::Line]) {
         let t = by
             .get(agent_core::lines::fold_line(&l.text).as_str())
             .copied();
-        l.source = source_of(&l.raw, t);
+        l.source = source_of(&l.raw, t).into();
         l.since = t.and_then(since_of);
         if l.held.is_none() {
             l.held = t.and_then(|t| t.stopped.clone());
@@ -227,7 +231,7 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
                 lane: l.lane,
                 raw: l.raw,
                 text: l.text,
-                source: "human",
+                source: "human".into(),
                 since: None,
                 hash: None,
                 says: None,
@@ -247,6 +251,9 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
         })
         .filter(|i| i.lines > 0 || i.off)
         .collect();
+    // A draft is no move target; filtered before the dedup, so a twin past draft under another
+    // profile keeps the name.
+    b.projects.retain(|p| p.stage.as_deref() != Some("draft"));
     b.projects.dedup_by(|a, b| a.project == b.project);
     r.projects = b.projects.into_iter().map(|p| p.project).collect();
     Ok(())
@@ -335,7 +342,8 @@ mod tests {
         {"profile":"work","project":"game","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":1},
         {"profile":"home","project":"quiet","inbox":0},
-        {"profile":"home","project":"game","inbox":1}],"rows":[],"done":[],
+        {"profile":"home","project":"game","inbox":1},
+        {"profile":"home","project":"sketch","stage":"draft","inbox":0}],"rows":[],"done":[],
         "inbox":{"total":4,"outbox":3,"sheets":2,"projects":[],"lines":[
         {"source":"outbox","profile":"home","text":"fix waybar chip","raw":"- [ ] fix waybar chip"},
         {"source":"outbox","profile":"home","text":"same twice #from/ar-12","raw":"- [ ] same twice #from/ar-12"},
@@ -379,16 +387,22 @@ mod tests {
     #[test]
     fn every_waiting_line_is_a_row_with_its_source_age_why_and_kept_answer() {
         let r = read(&fake(&all_readers(Ok(KEPT))));
+        // agent-web keeps the review across a restart, so it reads back whole.
+        crate::assert_reads_back(&r);
         assert_eq!(r.errors, Vec::<String>::new());
         assert_eq!(r.runner_on, Some(false));
-        assert_eq!(r.projects, ["agent-runtime", "game", "quiet"]);
+        assert_eq!(
+            r.projects,
+            ["agent-runtime", "game", "quiet"],
+            "a draft (sketch) is no move target"
+        );
         let rows: Vec<(&str, &str, &str, Option<&str>, bool)> = r
             .lines
             .iter()
             .map(|l| {
                 (
                     l.from.as_str(),
-                    l.source,
+                    &*l.source,
                     l.text.as_str(),
                     l.hash.as_deref(),
                     l.off,

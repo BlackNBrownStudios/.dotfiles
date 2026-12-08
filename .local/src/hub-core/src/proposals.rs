@@ -98,6 +98,32 @@ pub struct StreamRow {
     pub oldest: Option<i64>,
 }
 
+/// Home's streams are a table on the shared table (docs/dashboards.md rule 7): one row a stream,
+/// searched, filtered by project and sorted by count or age. `newest` and `oldest` are epoch
+/// seconds, so the sort is the age.
+impl Row for StreamRow {
+    const COLUMNS: &'static [&'static str] = &["stream", "project", "newest", "oldest", "count"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &["project"];
+    const LEAD: &'static str = "stream";
+    const GLANCE: &'static [&'static str] = &["project", "count"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "stream" => Val::word(&self.stream),
+            "project" => Val::word(&self.project),
+            "newest" => self.newest.map(|t| t as f64).into(),
+            "oldest" => self.oldest.map(|t| t as f64).into(),
+            "count" => Val::Num(self.count as f64),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, _state: &str) -> bool {
+        true
+    }
+}
+
 /// The open proposals one row per stream, the stream with the newest proposal first.
 pub fn by_stream(rows: &[Proposal]) -> Vec<StreamRow> {
     let mut out: Vec<(StreamRow, Vec<&str>)> = vec![];
@@ -262,6 +288,43 @@ mod tests {
         assert_eq!(ids(view("", "queue", "", "")), ["bb"]);
         assert_eq!(ids(view("project:dot", "", "", "")), ["aa"]);
         assert_eq!(ids(view("", "", "created", "asc")), ["aa", "bb"]);
+    }
+
+    #[test]
+    fn the_streams_table_filters_by_project_searches_the_name_and_sorts_by_count() {
+        let row = |stream: &str, project: &str, count: usize| StreamRow {
+            stream: stream.into(),
+            project: project.into(),
+            count,
+            newest: Some(10),
+            oldest: Some(5),
+        };
+        let rows = [
+            row("dream", "dotfiles", 2),
+            row("ci-failures", "unity", 7),
+            row("docs-cleanup", "dotfiles", 4),
+        ];
+        let names = |q: &str, sort: &str, dir: &str| -> Vec<String> {
+            View::new::<StreamRow>(q, "", sort, dir)
+                .apply(&rows)
+                .iter()
+                .map(|r| r.stream.clone())
+                .collect()
+        };
+        assert_eq!(names("project:unity", "", ""), ["ci-failures"]);
+        assert_eq!(
+            names("fail", "", ""),
+            ["ci-failures"],
+            "a bare word finds a stream"
+        );
+        assert_eq!(
+            names("", "count", "desc"),
+            ["ci-failures", "docs-cleanup", "dream"]
+        );
+        assert_eq!(
+            names("project:dotfiles", "count", "asc"),
+            ["dream", "docs-cleanup"]
+        );
     }
 
     #[test]

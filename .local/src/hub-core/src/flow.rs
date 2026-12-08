@@ -11,7 +11,9 @@
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
-//! its stage. A number its source did not give reads `-`, never 0.
+//! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
+//! own counts instead (`Rail::build_counted`): each state's is its table's total, the stage's preset
+//! over the task list (`tasks::stage_counts`).
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -24,6 +26,7 @@ use std::collections::BTreeMap;
 
 use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, State, Stats};
+use crate::reading::NOT_READ;
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::vocab::Level;
@@ -108,7 +111,17 @@ const STALE_SECS: i64 = 30 * 60;
 /// One thing that went wrong at a step, worded once for both surfaces.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Trouble {
-    /// `01:16  ucp-412  failed  session ended before it closed the item`.
+    /// `HH:MM` of the record, `-` when it has none.
+    pub time: String,
+    /// The item, line or PR it is about.
+    pub subject: String,
+    /// `failed`, `refused`, `land failed`.
+    pub kind: String,
+    /// How many times it happened.
+    pub n: usize,
+    /// The cause, `no cause recorded` when the record holds none.
+    pub why: String,
+    /// The whole line: `01:16  ucp-412  failed  session ended before it closed the item`.
     pub text: String,
     /// The Queue item it opens; None for an inbox line, which has no item.
     pub item: Option<String>,
@@ -128,12 +141,38 @@ impl From<&Problem> for Trouble {
             &p.why
         };
         Trouble {
+            time: time.to_string(),
+            subject: p.subject.clone(),
+            kind: p.kind.clone(),
+            n: p.n,
+            why: why.to_string(),
             text: format!("{time}  {}  {}{times}  {why}", p.subject, p.kind),
             // A land failure before its item was known names the PR, which no Queue row can open.
             item: (matches!(p.kind.as_str(), "failed" | "reaped" | "land failed")
                 && !p.subject.contains('#'))
             .then(|| p.subject.clone()),
         }
+    }
+}
+
+/// One panel line as a label and its value: `Age`, `p90 2.8d, oldest 3.8d, limit 12h00m`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fact {
+    pub label: String,
+    pub value: String,
+}
+
+fn fact(label: impl Into<String>, value: impl Into<String>) -> Fact {
+    Fact {
+        label: label.into(),
+        value: value.into(),
+    }
+}
+
+/// `Age: p90 2.8d, oldest 3.8d, limit 12h00m`, for a surface that draws a fact as one line.
+impl std::fmt::Display for Fact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.label, self.value)
     }
 }
 
@@ -189,8 +228,10 @@ pub struct Node {
     pub table: Option<Target>,
     /// Why nothing can leave it.
     pub stop: Option<String>,
+    /// What the state is for, in a sentence (flow.json `states[].question`).
+    pub question: Option<String>,
     /// The panel's lines: the ages against the limit, then what is particular to the state.
-    pub facts: Vec<String>,
+    pub facts: Vec<Fact>,
     pub problems_n: usize,
     /// The newest problems, newest first.
     pub problems: Vec<Trouble>,
@@ -229,7 +270,9 @@ pub struct Link {
     pub held: Option<HoldRow>,
     /// Past its bound: amber.
     pub hot: bool,
-    pub facts: Vec<String>,
+    /// What the stage is for, in a sentence (flow.json `arrows[].question`).
+    pub question: Option<String>,
+    pub facts: Vec<Fact>,
     pub problems_n: usize,
     pub problems: Vec<Trouble>,
     pub said: Vec<Said>,
@@ -290,6 +333,9 @@ pub struct Head {
     pub tone: Level,
     /// The state or link it names, which starts open.
     pub key: String,
+    /// The index in that entry's `said` of the verdict line it repeats, when it came from one:
+    /// a surface draws that line's links on the head and skips the line below it.
+    pub said: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -385,13 +431,14 @@ fn why_head(key: &str) -> &'static str {
     match key {
         "backlog" => "Not picked",
         "dispatch" => "Passes, last hour",
-        "intake" => "Passes, 24h",
+        // A pass is one run of the inbox runners, not a line: what came in is the hours table.
+        "intake" => "Inbox runner runs, 24h",
         _ => "Why",
     }
 }
 
-/// The step's reasons as one line, `Passes, last hour: 14 held by slots, 4 started on a floor`.
-fn why_line(key: &str, s: &Step) -> Option<String> {
+/// The step's reasons, `Passes, last hour` / `14 held by slots, 4 started on a floor`.
+fn why_line(key: &str, s: &Step) -> Option<Fact> {
     let parts: Vec<String> = s
         .why
         .iter()
@@ -400,22 +447,22 @@ fn why_line(key: &str, s: &Step) -> Option<String> {
             n => format!("{n} {}", r.reason),
         })
         .collect();
-    (!parts.is_empty()).then(|| format!("{}: {}", why_head(key), parts.join(", ")))
+    (!parts.is_empty()).then(|| fact(why_head(key), parts.join(", ")))
 }
 
-/// `p90 2.8d, oldest 3.8d, limit 12h00m`: the state's ages against its limit.
-fn ages(s: &Step) -> Option<String> {
+/// `Age` / `p90 2.8d, oldest 3.8d, limit 12h00m`: the state's ages against its limit.
+fn ages(s: &Step) -> Option<Fact> {
     let dur = agent_core::fmt::age_min;
     let mut line = vec![];
     line.extend(s.age_p90_min.map(|m| format!("p90 {}", dur(m))));
     line.extend(s.oldest_min.map(|m| format!("oldest {}", dur(m))));
     line.extend(s.bound.map(|b| format!("limit {}", dur(b))));
-    (!line.is_empty()).then(|| line.join(", "))
+    (!line.is_empty()).then(|| fact("Age", line.join(", ")))
 }
 
 /// Up next's holds in words, the runnable ones left out (they are its `N ready`):
-/// `Held: 20 after another item, 12 on an ask`.
-fn held_line(s: &Step) -> Option<String> {
+/// `Held` / `20 after another item, 12 on an ask`.
+fn held_line(s: &Step) -> Option<Fact> {
     let parts: Vec<String> = s
         .why
         .iter()
@@ -426,12 +473,12 @@ fn held_line(s: &Step) -> Option<String> {
             other => format!("{} {other}", r.n),
         })
         .collect();
-    (!parts.is_empty()).then(|| format!("Held: {}", parts.join(", ")))
+    (!parts.is_empty()).then(|| fact("Held", parts.join(", ")))
 }
 
-/// Land's failures, from the review step's reasons (`land failed, checks: gate`), as one line:
-/// `Failed, 24h: 80 (checks: gate 31, queue doc 25, fast tier 24)`.
-fn failed_line(s: &Step) -> Option<String> {
+/// Land's failures, from the review step's reasons (`land failed, checks: gate`):
+/// `Failed, 24h` / `80 (checks: gate 31, queue doc 25, fast tier 24)`.
+fn failed_line(s: &Step) -> Option<Fact> {
     let parts: Vec<(String, u64)> = s
         .why
         .iter()
@@ -443,11 +490,11 @@ fn failed_line(s: &Step) -> Option<String> {
         .collect();
     let total: u64 = parts.iter().map(|(_, n)| n).sum();
     let each: Vec<String> = parts.iter().map(|(w, n)| format!("{w} {n}")).collect();
-    (total > 0).then(|| format!("Failed, 24h: {total} ({})", each.join(", ")))
+    (total > 0).then(|| fact("Failed, 24h", format!("{total} ({})", each.join(", "))))
 }
 
-/// Why the items in `state` sit there, most common first. None when none does.
-fn why(queue: &Queue, state: State, head: &str) -> Option<String> {
+/// Why the items in `state` sit there, most common first, under `head`. None when none does.
+fn why(queue: &Queue, state: State, head: &str) -> Option<Fact> {
     let mut by = BTreeMap::new();
     for i in queue.in_state(state) {
         if let Some(w) = i.waits_on() {
@@ -457,7 +504,7 @@ fn why(queue: &Queue, state: State, head: &str) -> Option<String> {
     let mut by: Vec<_> = by.into_iter().collect();
     by.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     let parts: Vec<String> = by.iter().map(|(why, n)| format!("{n} {why}")).collect();
-    (!parts.is_empty()).then(|| format!("{head}: {}", parts.join(", ")))
+    (!parts.is_empty()).then(|| fact(head, parts.join(", ")))
 }
 
 /// A state id as the registry's word for it; a point (`want`) stays as it is.
@@ -559,7 +606,7 @@ fn state_facts(
     q: Option<&Queue>,
     loops_in: &[(String, Option<u64>)],
     now: i64,
-) -> Vec<String> {
+) -> Vec<Fact> {
     let mut facts = vec![];
     facts.extend(s.and_then(ages));
     if let (true, Some(arrived)) = (first, s.and_then(|s| s.in_24h)) {
@@ -571,14 +618,14 @@ fn state_facts(
         let back: u64 = looped.iter().map(|(_, n)| n).sum();
         let mut parts: Vec<String> = looped.iter().map(|(l, n)| format!("{l} {n}")).collect();
         parts.push(format!("captures {}", arrived.saturating_sub(back)));
-        facts.push(format!("Arrived, 24h: {}", parts.join(", ")));
+        facts.push(fact("Arrived, 24h", parts.join(", ")));
     }
     // The window's medians, each on the state it measures: the wait on up next, the time to a
     // PR on running (agent-queue stats).
     let median = |label: &str, m: fn(&Stats) -> Option<i64>| {
         q.and_then(|q| q.stats.as_ref())
             .and_then(m)
-            .map(|m| format!("{label} median {}", agent_core::fmt::dur_min(Some(m))))
+            .map(|m| fact(format!("{label} median"), agent_core::fmt::dur_min(Some(m))))
     };
     match id {
         "queued" => {
@@ -591,31 +638,36 @@ fn state_facts(
             let checks = q.and_then(|q| q.done_today(now)).map_or(0, |d| d.checks);
             if checks > 0 {
                 let noun = if checks == 1 { "check" } else { "checks" };
-                facts.push(format!("{checks} {noun} closed with no merge"));
+                facts.push(fact("Closed with no merge", format!("{checks} {noun}")));
             }
         }
         // Running's ended reasons and the inbox's exits are its moves; the rest say their reasons.
         "inbox" => {}
         _ => facts.extend(s.and_then(|s| why_line(id, s))),
     }
-    facts.extend(s.and_then(|s| s.clears.clone()));
+    facts.extend(s.and_then(clears));
     facts
+}
+
+/// What clears a stop, `Clears` / `when a session ends`, from the snapshot's sentence.
+fn clears(s: &Step) -> Option<Fact> {
+    let c = s.clears.as_deref()?;
+    Some(fact("Clears", c.strip_prefix("Clears ").unwrap_or(c)))
 }
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<String> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> Vec<Fact> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
         match (key, s.measure.filter(|m| *m > 0.0), s.measure_bound) {
-            ("dispatch", Some(m), Some(b)) => facts.push(format!(
-                "main lane held {}, starved after {}",
-                dur(m),
-                dur(b)
+            ("dispatch", Some(m), Some(b)) => facts.push(fact(
+                "Main lane",
+                format!("held {}, starved after {}", dur(m), dur(b)),
             )),
             ("intake", Some(m), Some(b)) => {
-                facts.push(format!("stopped {}, limit {}", dur(m), dur(b)))
+                facts.push(fact("Stopped", format!("{}, limit {}", dur(m), dur(b))))
             }
             _ => {}
         }
@@ -623,6 +675,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
         match key {
             "dispatch" => facts.extend(gate_lines(s)),
             "intake" => facts.extend(cap_lines(s, &local_day(now))),
+            "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
     }
@@ -630,19 +683,22 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, now: i64) -> V
     if key == "land" {
         facts.extend(review.and_then(failed_line));
     }
-    facts.extend(s.and_then(|s| s.clears.clone()));
+    facts.extend(s.and_then(clears));
     facts
 }
 
 /// The dispatch gates in words, from the snapshot's `gates`: what each holds now and how long the
-/// waits that ended took. `Held at gates now: judge 12 (oldest 3h00m), load 4 (oldest 20m)` and
-/// `Gate waits, 24h: load 30 (p50 12m, p90 1h05m)`; a list with nothing held or ended says nothing,
-/// and an unread one says so, never a quiet gate.
-fn gate_lines(s: &Step) -> Vec<String> {
+/// waits that ended took. `Held at gates now` / `judge 12 (oldest 3h00m), load 4 (oldest 20m)` and
+/// `Gate waits, 24h` / `load 30 (p50 12m, p90 1h05m)`; a list with nothing held or ended says
+/// nothing, and an unread one says so, never a quiet gate.
+fn gate_lines(s: &Step) -> Vec<Fact> {
     let dur = agent_core::fmt::age_min;
     let opt = |m: Option<f64>| m.map_or("-".to_string(), dur);
     let Some(gates) = s.gates.as_deref() else {
-        return vec!["Gate waits: not read (the chain event log)".into()];
+        return vec![fact(
+            "Gate waits",
+            format!("{NOT_READ} (the chain event log)"),
+        )];
     };
     let held: Vec<String> = gates
         .iter()
@@ -662,20 +718,20 @@ fn gate_lines(s: &Step) -> Vec<String> {
         .collect();
     let mut out = vec![];
     if !held.is_empty() {
-        out.push(format!("Held at gates now: {}", held.join(", ")));
+        out.push(fact("Held at gates now", held.join(", ")));
     }
     if !ended.is_empty() {
-        out.push(format!("Gate waits, 24h: {}", ended.join(", ")));
+        out.push(fact("Gate waits, 24h", ended.join(", ")));
     }
     out
 }
 
-/// The intake cap today, from the snapshot's `cap_today`: `Cap today: 14 admitted, 84 refused`, then
-/// each board it touched as admitted/refused, the most refused first. A day with no row says nothing,
-/// an unread count says so, and a snapshot from before `today` (local) names its day.
-fn cap_lines(s: &Step, today: &str) -> Vec<String> {
+/// The intake cap today, from the snapshot's `cap_today`: `Cap today` / `14 admitted, 84 refused`,
+/// then each board it touched as admitted/refused, the most refused first. A day with no row says
+/// nothing, an unread count says so, and a snapshot from before `today` (local) names its day.
+fn cap_lines(s: &Step, today: &str) -> Vec<Fact> {
     let Some(c) = s.cap_today.as_ref() else {
-        return vec!["Cap today: not read (notes ingest cap)".into()];
+        return vec![fact("Cap today", format!("{NOT_READ} (notes ingest cap)"))];
     };
     if c.rows.is_empty() {
         return vec![];
@@ -691,9 +747,72 @@ fn cap_lines(s: &Step, today: &str) -> Vec<String> {
         .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
         .collect();
     vec![
-        format!("Cap {day}: {} admitted, {} refused", c.admitted, c.refused),
-        format!("By board, admitted/refused: {}", boards.join(", ")),
+        fact(
+            format!("Cap {day}"),
+            format!("{} admitted, {} refused", c.admitted, c.refused),
+        ),
+        fact("By board, admitted/refused", boards.join(", ")),
     ]
+}
+
+/// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
+/// and refused, when it last promoted, the lease holder that runs it, the boards it took from, the
+/// queue against the low water that drives the top-up, and the top reasons it held or refused rows.
+/// A missing block says so, never a blank box.
+fn promote_lines(s: &Step) -> Vec<Fact> {
+    let Some(p) = s.promote_24h.as_ref() else {
+        return vec![fact(
+            "Promote counts",
+            format!("{NOT_READ} (fleet-bench promote_24h)"),
+        )];
+    };
+    let mut facts = vec![fact(
+        "Promoted 24h",
+        if p.promoted + p.held + p.refused == 0 {
+            "none".to_string()
+        } else {
+            format!(
+                "{}, rows held {}, refused {}",
+                p.promoted, p.held, p.refused
+            )
+        },
+    )];
+    if let Some(m) = p.last_min {
+        facts.push(fact(
+            "Last promoted",
+            format!("{} ago", agent_core::fmt::age_min(m)),
+        ));
+    }
+    if let Some(h) = &p.holder {
+        facts.push(fact("Runs on the lease holder", h.as_str()));
+    }
+    if !p.by_board.is_empty() {
+        let boards: Vec<String> = p
+            .by_board
+            .iter()
+            .map(|b| format!("{} {}", b.project, b.n))
+            .collect();
+        facts.push(fact("By board", boards.join(", ")));
+    }
+    if let Some(q) = p.queued {
+        facts.push(fact("Queued", q.to_string()));
+    }
+    facts.push(fact(
+        "Low water",
+        match p.low_water {
+            None => format!("{NOT_READ} (settings dispatch.LOW_WATER)"),
+            Some(0) => "0: a pass fills only an empty queue".into(),
+            Some(lw) => format!("{lw}: each pass tops the runnable queue up to it"),
+        },
+    ));
+    facts.extend(p.why_top.iter().map(|w| {
+        let mut a = w.action.clone();
+        if let Some(c) = a.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        fact(format!("{a} {}", w.n), w.why.as_str())
+    }));
+    facts
 }
 
 /// The local day of `now`, `YYYY-MM-DD`, as `notes ingest cap` dates its lines.
@@ -730,6 +849,7 @@ fn head(text: String, tone: Level, key: &str) -> Head {
         text,
         tone,
         key: key.to_string(),
+        said: None,
     }
 }
 
@@ -818,14 +938,18 @@ fn said_ranks<'a>(
     label: &'a str,
     said: &'a [Said],
 ) -> impl Iterator<Item = Ranked> + 'a {
-    said.iter().filter_map(move |l| {
+    said.iter().enumerate().filter_map(move |(i, l)| {
         let (rank, order) = match l.tone {
             Level::Bad => (2, 3.0),
             Level::Warn => (1, -1.0),
             _ => return None,
         };
         let text = format!("Bottleneck: {label}, {}", l.line);
-        Some((rank, order, head(text, l.tone, key)))
+        let h = Head {
+            said: Some(i),
+            ..head(text, l.tone, key)
+        };
+        Some((rank, order, h))
     })
 }
 
@@ -880,9 +1004,22 @@ struct Ctx<'a> {
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
     now: i64,
+    /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
+    /// queue's and the snapshot's: the rail then says what the list it opens holds.
+    counts: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
+    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them.
+    fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
+        let (count, to, table) = sourced(id, self.queue, self.p, self.now);
+        let count = match self.counts {
+            Some(c) => c.get(id).map(u64::to_string),
+            None => count,
+        };
+        (count, to, table)
+    }
+
     fn step(&self, k: &str) -> Option<&Step> {
         self.p.and_then(|p| p.step(k))
     }
@@ -901,7 +1038,7 @@ impl Ctx<'_> {
 
     fn node(&self, st: &StateDef, is_first: bool) -> Node {
         let s = self.step(&st.id);
-        let (count, to, table) = sourced(&st.id, self.queue, self.p, self.now);
+        let (count, to, table) = self.sourced(&st.id);
         // The loops that bring work back into this state, for its arrivals.
         let feeds = |m: &&MoveDef| {
             m.to.as_ref()
@@ -922,6 +1059,7 @@ impl Ctx<'_> {
             to,
             table,
             stop,
+            question: st.question.clone(),
             facts: state_facts(&st.id, is_first, s, self.listed(), &loops_in, self.now),
             problems_n,
             problems,
@@ -976,7 +1114,7 @@ impl Ctx<'_> {
                 continue;
             };
             let s = self.step(&st.id);
-            let (count, to, _) = sourced(&st.id, self.queue, self.p, self.now);
+            let (count, to, _) = self.sourced(&st.id);
             let hot = s.is_some_and(past_bound);
             if let Some(c) = count.filter(|c| c != "0") {
                 let text = format!("{c} {}", st.label);
@@ -1074,6 +1212,7 @@ impl Ctx<'_> {
             stop: hold.or(paused),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
+            question: r.question.clone(),
             facts: link_facts(&r.stage, s, self.step("review"), self.now),
             problems_n,
             problems,
@@ -1147,6 +1286,18 @@ impl Rail {
         stages: &Stages,
         now: i64,
     ) -> Rail {
+        Rail::build_counted(queue, read, stages, now, None)
+    }
+
+    /// [`Rail::build`] with each state's count taken from `counts` (agent-web passes
+    /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
+    pub fn build_counted(
+        queue: Option<&Queue>,
+        read: Option<&Result<Option<Pipeline>, String>>,
+        stages: &Stages,
+        now: i64,
+        counts: Option<&BTreeMap<String, u64>>,
+    ) -> Rail {
         let p = read.and_then(|r| r.as_ref().ok()).and_then(|o| o.as_ref());
         let cx = Ctx {
             queue,
@@ -1154,6 +1305,7 @@ impl Rail {
             stages,
             mains: mains(stages),
             now,
+            counts,
         };
         let mut nodes: Vec<Node> = (cx.mains.iter().enumerate())
             .map(|(i, st)| cx.node(st, i == 0))

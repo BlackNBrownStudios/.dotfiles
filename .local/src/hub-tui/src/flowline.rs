@@ -3,17 +3,19 @@
 //! sublines that need action, then a links line (each stage between two states with its 24h moves,
 //! and `held` or `paused` when it does not run), and the open entry's detail. `[` and `]` walk the
 //! states and links in flow order and the head's entry starts open; `{` and `}` walk the open
-//! entry's problems and Enter opens the queue item the marked one names. An arrow is red into a
+//! entry's problems and Enter opens the queue item the marked one names. Done's detail carries
+//! today's merges per project per hour, the Log tab's grid (`day::hour_grid`). An arrow is red into a
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
-use hub_core::flow::{Link, LinkState, Move, Node, Pick, Rail, Toggle, Trouble};
+use hub_core::boards::HourGrid;
+use hub_core::flow::{Fact, Link, LinkState, Move, Node, Pick, Rail, Toggle, Trouble};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::fit::clip_line;
+use crate::fit::{clip, clip_line, labelled};
 use crate::fmt::Palette;
 
 const ARROW: &str = " -> ";
@@ -23,6 +25,12 @@ const GAP: &str = "    ";
 const SHOWN_PROBLEMS: usize = 4;
 /// The narrow form's label column: `agent backlog`.
 const LABEL_COLS: usize = 13;
+/// A problem's time column: `01:16`.
+// mechanism: a display width, the `HH:MM` stamp, not an operator choice.
+const TIME_COLS: usize = 5;
+/// The room a problem's subject keeps when its cause would take the line.
+// mechanism: a display width, a slug's readable head, not an operator choice.
+const SUBJECT_COLS: usize = 12;
 // mechanism: a display width, the head's column (`links 24h`) of the links line.
 const LINKS_HEAD: usize = 11;
 const LINKS_GAP: &str = "  ";
@@ -60,6 +68,12 @@ impl LineView {
             .and_then(find)
             .or_else(|| find(&r.open))
             .unwrap_or(0)
+    }
+
+    /// Pick the entry with this key, as the human would.
+    pub fn pick(&mut self, key: &str) {
+        self.node = Some(key.to_string());
+        self.problem = None;
     }
 
     /// The entry picked: the human's, else the rail's open one.
@@ -196,28 +210,90 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     out
 }
 
-fn trouble_lines(t: &[Trouble], n: usize, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
+/// The open entry's facts as a grid: each label padded to the panel's widest (muted), then its
+/// value, wrapped under the value column at `w` (0 for no limit).
+fn fact_lines(facts: &[Fact], p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
+    let label_w = facts.iter().map(|f| f.label.width()).max().unwrap_or(0) + 1;
+    let value_w = if w == 0 {
+        0
+    } else {
+        w.saturating_sub(label_w + 3).max(1)
+    };
+    for f in facts {
+        out.extend(labelled(&f.label, &f.value, label_w, value_w, p.dim()));
+    }
+}
+
+/// A problem's cause as the web draws it: its kind, the repeat count past one, then why.
+fn cause(t: &Trouble) -> String {
+    let n = if t.n > 1 {
+        format!(" {}x", t.n)
+    } else {
+        String::new()
+    };
+    format!("{}{n} {}", t.kind, t.why)
+}
+
+/// The problems as columns `time  kind why  subject`, the cause clipped so the subject keeps
+/// `SUBJECT_COLS` at `w` (0 for no limit); the marked one leads with `>`.
+fn trouble_lines(
+    t: &[Trouble],
+    n: usize,
+    v: &LineView,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     if n > 0 {
         out.push(Line::styled(format!("  Problems, 24h: {n}"), p.head()));
     }
-    for (i, t) in t.iter().take(SHOWN_PROBLEMS).enumerate() {
-        out.push(if v.problem == Some(i) {
-            Line::styled(format!("> {}", t.text), p.head())
+    let shown = &t[..t.len().min(SHOWN_PROBLEMS)];
+    let causes: Vec<String> = shown.iter().map(cause).collect();
+    let widest = causes.iter().map(|c| c.width()).max().unwrap_or(0);
+    let why_w = match w {
+        0 => widest,
+        w => widest.min(w.saturating_sub(2 + TIME_COLS + 4 + SUBJECT_COLS).max(1)),
+    };
+    for (i, t) in shown.iter().enumerate() {
+        let marked = v.problem == Some(i);
+        let (lead, time, rest) = if marked {
+            ("> ", p.head(), p.head())
         } else {
-            Line::raw(format!("  {}", t.text))
-        });
+            ("  ", p.dim(), Style::default())
+        };
+        let why = clip(&causes[i], why_w);
+        out.push(Line::from(vec![
+            Span::styled(format!("{lead}{:<TIME_COLS$}  ", t.time), time),
+            Span::styled(format!("{why:<why_w$}  "), rest),
+            Span::styled(t.subject.clone(), rest),
+        ]));
     }
 }
 
 /// Where the open inbox's lines are on this page.
 const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
 
-/// The open state's lines: why nothing leaves it, its facts, the loops and exits that leave it,
-/// its problems.
-fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
+/// The registry's question for the open entry, muted, under its title line.
+fn question(q: Option<&String>, p: Palette, out: &mut Vec<Line<'static>>) {
+    if let Some(q) = q {
+        out.push(Line::styled(format!("  {q}"), p.dim()));
+    }
+}
+
+/// The open state's lines: why nothing leaves it, its question, its facts, the loops and exits
+/// that leave it, its problems.
+fn node_detail(
+    n: &Node,
+    v: &LineView,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     if let Some(s) = &n.stop {
         out.push(Line::styled(format!("STOPPED {}: {s}", n.label), p.bad()));
     }
+    question(n.question.as_ref(), p, out);
     // The inbox's lines and their triage are the Flow tab's Inbox fold (queuetab), as they are
     // agent-web's `#flow/inbox` section.
     if n.table
@@ -225,8 +301,18 @@ fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
     {
         out.push(Line::styled(INBOX_POINTER, p.dim()));
     }
-    for f in &n.facts {
-        out.push(Line::raw(format!("  {f}")));
+    fact_lines(&n.facts, p, w, out);
+    // What landed today, per project per hour: the grid the Log tab draws from the day record.
+    if let Some(g) = grid.filter(|_| n.key == "done") {
+        out.extend(
+            crate::day::hour_grid(g, p, w.saturating_sub(2))
+                .into_iter()
+                .map(|l| {
+                    let mut spans = vec![Span::raw("  ")];
+                    spans.extend(l.spans);
+                    Line::from(spans).style(l.style)
+                }),
+        );
     }
     for m in &n.moves {
         let c = m.count.map_or("-".to_string(), |c| c.to_string());
@@ -235,11 +321,12 @@ fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
             p.dim(),
         ));
     }
-    trouble_lines(&n.problems, n.problems_n, v, p, out);
+    trouble_lines(&n.problems, n.problems_n, v, p, w, out);
 }
 
-/// The open link's lines: why it does not run, its path and owner, its facts, its problems.
-fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
+/// The open link's lines: why it does not run, its question, its path and owner, its facts, its
+/// problems.
+fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(s) = &l.stop {
         let st = link_style(l, p);
         out.push(Line::styled(
@@ -247,6 +334,7 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
             st,
         ));
     }
+    question(l.question.as_ref(), p, out);
     out.push(Line::styled(
         format!("  {}, owner: {}", l.path, l.owner),
         p.dim(),
@@ -267,10 +355,8 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
             p.dim(),
         ));
     }
-    for f in &l.facts {
-        out.push(Line::raw(format!("  {f}")));
-    }
-    trouble_lines(&l.problems, l.problems_n, v, p, out);
+    fact_lines(&l.facts, p, w, out);
+    trouble_lines(&l.problems, l.problems_n, v, p, w, out);
 }
 
 /// The switch that governs a loop or exit, after its path: `, dispatch switch (held)`.
@@ -282,10 +368,17 @@ fn move_switch(m: &Move) -> String {
     }
 }
 
-fn detail(e: &Pick, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
+fn detail(
+    e: &Pick,
+    v: &LineView,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     match e {
-        Pick::Node(n) => node_detail(n, v, p, out),
-        Pick::Link(l) => link_detail(l, v, p, out),
+        Pick::Node(n) => node_detail(n, v, grid, p, w, out),
+        Pick::Link(l) => link_detail(l, v, p, w, out),
     }
 }
 
@@ -384,7 +477,15 @@ fn links(r: &Rail, picked: Option<&str>, p: Palette, w: usize, out: &mut Vec<Lin
 
 /// One entry per line in flow order, for a page too narrow for the arrows: a state with its count
 /// and sublines, a link indented under the arrow; the open entry's detail under it.
-fn narrow(r: &Rail, at: usize, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
+fn narrow(
+    r: &Rail,
+    at: usize,
+    v: &LineView,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+    out: &mut Vec<Line<'static>>,
+) {
     for (i, e) in r.walk().iter().enumerate() {
         match e {
             Pick::Node(n) => {
@@ -407,7 +508,7 @@ fn narrow(r: &Rail, at: usize, v: &LineView, p: Palette, out: &mut Vec<Line<'sta
             }
         }
         if i == at {
-            detail(e, v, p, out);
+            detail(e, v, grid, p, w, out);
         }
     }
 }
@@ -428,7 +529,15 @@ fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
     }
 }
 
-pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// `grid` is today's merges by hour, drawn in done's detail when done is open.
+pub fn lines(
+    r: &Rail,
+    v: &LineView,
+    graph: bool,
+    grid: Option<&HourGrid>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out = header(r, graph, p);
     let walk = r.walk();
     let at = v.at(r);
@@ -443,7 +552,7 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
             };
             wide(r, node, &widths, p, &mut out);
             if let Some(e @ Pick::Node(_)) = open {
-                detail(e, v, p, &mut out);
+                detail(e, v, grid, p, w, &mut out);
             }
             let link = match open {
                 Some(Pick::Link(l)) => Some(l.key.as_str()),
@@ -451,10 +560,10 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
             };
             links(r, link, p, w, &mut out);
             if let Some(e @ Pick::Link(_)) = open {
-                detail(e, v, p, &mut out);
+                detail(e, v, grid, p, w, &mut out);
             }
         } else {
-            narrow(r, at, v, p, &mut out);
+            narrow(r, at, v, grid, p, w, &mut out);
         }
     }
     said(r, p, &mut out);
@@ -489,11 +598,31 @@ mod tests {
             }),
             table: None,
             stop: None,
+            question: None,
             facts: vec![],
             problems_n: 0,
             problems: vec![],
             moves: vec![],
             said: vec![],
+        }
+    }
+
+    fn fact(label: &str, value: &str) -> Fact {
+        Fact {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
+
+    fn trouble(time: &str, subject: &str, kind: &str, why: &str, item: Option<&str>) -> Trouble {
+        Trouble {
+            time: time.into(),
+            subject: subject.into(),
+            kind: kind.into(),
+            n: 1,
+            why: why.into(),
+            text: format!("{time}  {subject}  {kind}  {why}"),
+            item: item.map(Into::into),
         }
     }
 
@@ -521,6 +650,7 @@ mod tests {
             stop: None,
             held: None,
             hot: false,
+            question: None,
             facts: vec![],
             problems_n: 0,
             problems: vec![],
@@ -534,7 +664,7 @@ mod tests {
         let mut q = node("queued", "up next", "272");
         q.hot = true;
         q.subs = vec![sub("past bound", true)];
-        q.facts = vec!["p90 2.8d, oldest 3.8d, limit 12h00m".into()];
+        q.facts = vec![fact("Age", "p90 2.8d, oldest 3.8d, limit 12h00m")];
         let mut run = node("running", "running", "9");
         run.subs = vec![sub("1 waiting", false)];
         run.moves = vec![Move {
@@ -549,18 +679,16 @@ mod tests {
         }];
         run.problems_n = 11;
         run.problems = vec![
-            Trouble {
-                text: "01:16  ucp-412  failed  died".into(),
-                item: Some("ucp-412".into()),
-            },
-            Trouble {
-                text: "00:01  a line  refused  no".into(),
-                item: None,
-            },
+            trouble("01:16", "ucp-412", "failed", "died", Some("ucp-412")),
+            trouble("00:01", "a line", "refused", "no project", None),
         ];
         let mut d = link("dispatch", "queued", "running", Some(1068));
         (d.state, d.stop) = (LinkState::Paused, Some("no account has room".into()));
-        d.facts = vec!["Passes, last hour: 14 held by slots".into()];
+        d.question = Some("What starts an up-next item in a session?".into());
+        d.facts = vec![
+            fact("Passes, last hour", "14 held by slots"),
+            fact("Clears", "when a session ends"),
+        ];
         Rail {
             nodes: vec![
                 node("inbox", "inbox", "1"),
@@ -580,6 +708,7 @@ mod tests {
                 text: "Bottleneck: dispatch paused.".into(),
                 tone: Level::Warn,
                 key: "dispatch".into(),
+                said: None,
             }),
             open: "dispatch".into(),
             as_of: Some("09:41".into()),
@@ -588,7 +717,7 @@ mod tests {
     }
 
     fn text(r: &Rail, v: &LineView, w: usize) -> Vec<String> {
-        lines(r, v, true, P, w)
+        lines(r, v, true, None, P, w)
             .iter()
             .map(|l| plain(l).trim_end().to_string())
             .collect()
@@ -619,14 +748,53 @@ mod tests {
             "links 24h  intake -  promote 12  DISPATCH 1068 paused  land 40"
         );
         assert_eq!(t[6], "PAUSED dispatch: no account has room");
-        assert_eq!(t[7], "  queued -> running, owner: fleet-dispatch");
-        assert_eq!(t[8], "  H holds it");
-        assert_eq!(t[9], "  Passes, last hour: 14 held by slots");
+        assert_eq!(t[7], "  What starts an up-next item in a session?");
+        assert_eq!(t[8], "  queued -> running, owner: fleet-dispatch");
+        assert_eq!(t[9], "  H holds it");
+        assert_eq!(t[10], "  Passes, last hour  14 held by slots");
+        assert_eq!(t[11], "  Clears             when a session ends");
         assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
         assert!(
             t.iter().all(|l| !l.contains('!') && !l.contains('%')),
             "no mark and no percent: {t:?}"
         );
+    }
+
+    #[test]
+    fn open_done_draws_todays_merges_by_hour_under_its_facts() {
+        let rec = serde_json::json!({"merged": [
+            {"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-03T16:07:38Z"},
+            {"repo": "trader", "project": "trader", "merged_at": "2026-11-03T17:04:06Z"}
+        ]});
+        let g = hub_core::boards::merges_by_hour(&rec, &chrono::Utc);
+        let mut r = rail();
+        r.open = "done".into();
+        let t: Vec<String> = lines(&r, &LineView::default(), true, Some(&g), P, 80)
+            .iter()
+            .map(plain)
+            .collect();
+        let head = t
+            .iter()
+            .position(|l| l.starts_with("  hour"))
+            .expect("grid head");
+        assert_eq!(
+            t[head..head + 4],
+            [
+                "  hour     16 17  all",
+                "  dotfiles  1  .    1",
+                "  trader    .  1    1",
+                "  merged    1  1    2",
+            ],
+            "{t:?}"
+        );
+        // NEGATIVE CONTROL: another state open, or done with no grid, draws none.
+        r.open = "running".into();
+        let t = lines(&r, &LineView::default(), true, Some(&g), P, 80);
+        assert!(t.iter().all(|l| !plain(l).contains("merged ")), "{t:?}");
+        r.open = "done".into();
+        assert!(text(&r, &LineView::default(), 80)
+            .iter()
+            .all(|l| !l.contains("merged ")));
     }
 
     #[test]
@@ -665,6 +833,10 @@ mod tests {
             "  loop requeue 64: running -> up next, dispatch switch"
         );
         assert_eq!(t[caret + 2], "  Problems, 24h: 11");
+        assert_eq!(t[caret + 3], "  01:16  failed died         ucp-412");
+        assert_eq!(t[caret + 4], "  00:01  refused no project  a line");
+        // NEGATIVE CONTROL: a state with no question draws none.
+        assert!(t.iter().all(|l| !l.contains("What starts")), "{t:?}");
         assert!(
             t.iter()
                 .any(|l| l.starts_with("links 24h  intake -  promote 12  dispatch")),
@@ -770,7 +942,7 @@ mod tests {
         };
         assert!(
             at("No flow verdict: prometheus is down.")
-                > at("  Passes, last hour: 14 held by slots")
+                > at("  Passes, last hour  14 held by slots")
         );
         assert!(at("dispatch: Dispatch slow 2h00m.") > at("No flow verdict: prometheus is down."));
         assert!(at("running: 2 asks unanswered.") > at("dispatch: Dispatch slow 2h00m."));
@@ -790,6 +962,38 @@ mod tests {
         assert_eq!(t[8], "PAUSED dispatch: no account has room");
         assert!(
             t.iter().any(|l| l == "running           9  1 waiting"),
+            "{t:?}"
+        );
+        assert!(t.iter().all(|l| l.chars().count() <= 44), "{t:?}");
+    }
+
+    #[test]
+    fn at_phone_width_a_long_fact_wraps_under_its_value_and_a_long_cause_leaves_the_subject_room() {
+        let mut r = rail();
+        r.links[2].facts[1].value = "when a session ends and the load falls back".into();
+        r.nodes[3].problems[0].why = "session ended before it closed the item".into();
+        let t = text(&r, &LineView::default(), 44);
+        let at = |s: &str| {
+            t.iter()
+                .position(|l| l == s)
+                .unwrap_or_else(|| panic!("{s:?} not in {t:?}"))
+        };
+        let clears = at("  Clears             when a session ends and");
+        assert_eq!(
+            t[clears + 1],
+            format!("{}the load falls back", " ".repeat(21))
+        );
+        let mut v = LineView::default();
+        v.key(KeyCode::Char(']'), &r);
+        let t = text(&r, &v, 44);
+        assert!(
+            t.iter()
+                .any(|l| l == "  01:16  failed session ended~  ucp-412"),
+            "{t:?}"
+        );
+        assert!(
+            t.iter()
+                .any(|l| l == "  00:01  refused no project     a line"),
             "{t:?}"
         );
         assert!(t.iter().all(|l| l.chars().count() <= 44), "{t:?}");

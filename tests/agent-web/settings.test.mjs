@@ -1,4 +1,5 @@
-// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js), run by `node --test`
+// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js) and
+// Flow's intake and dispatch panels drawn from the same read (flow-intake.js, flow-dispatch.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context; only the
 // DOM is a stub. What a key's value, source and schedule are is hub_core::settings_page, tested in
 // Rust; this checks the page draws the page it is sent, edits by the key's type, and posts what the
@@ -17,14 +18,19 @@ const el = () => new Proxy({}, {
 const on = {};
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= []).push(f); } });
+const gates = part();
+const controls = part();
+const flowBox = Object.assign(part(), { addEventListener: (ev, f) => { (onFlow[ev] ||= []).push(f); } });
+const onFlow = {};
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
-const doc = { getElementById: (id) => (id === "settings" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+const doc = { getElementById: (id) => (id === "settings" ? box : id === "q-gates" ? gates : id === "q-controls" ? controls : id === "flow" ? flowBox : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [];
 const done = { ok: true, status: 204, headers: { get: () => "" } };
 // Every write is followed by a read of the page, which answers with the page as it stands.
 let now = null;
 let nowLive = null;
-const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/live" ? json(nowLive) : write(url, init));
+// A read with view keys answers as one without: what each key cuts is settings.rs's, tested there.
+const reply = (url, init, write = () => done) => { const path = url.split("?")[0]; return path === "/api/settings" ? json(served(now)) : path === "/api/settings/live" ? json(servedLive(nowLive)) : write(url, init); };
 let prompts = [], yes = true;
 let answer = () => done;
 const ctx = vm.createContext({
@@ -41,13 +47,34 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings-live.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "ci.js", "actions.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
 const refuse = (words) => ({ ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => words });
 
 const shown = (text) => ({ role: "note", text });
+// A shared table's summary as settings.rs sends it with no view keys: every row, the chips the rows
+// fill (a chip with none hides, as HoldRow's do), the columns of the hub_core::settings_rows row.
+const summary = (n, cols, chips = {}) => ({
+  q: "", state: "", sort: "", dir: "desc", total: n, shown: n, facets: [],
+  states: [{ name: "all", n }, ...Object.entries(chips).filter(([, c]) => c).map(([name, c]) => ({ name, n: c }))],
+  columns: cols.map((key, i) => ({ key, role: i ? "" : "lead", sort: null, next_sort: key, next_dir: "desc" })),
+});
+const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, chips) });
+// What settings.rs answers for a page or the live switches written here in their old one-list
+// shape: the projects as Flow's two tables, the holds and watches each with its table and the
+// holds' `held`. Data already in the served shape passes through.
+const served = (p) => {
+  if (!p?.projects?.rows) return p;
+  const { rows, ...g } = p.projects;
+  return { ...p, projects: { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "share", "focus"]) } };
+};
+const servedLive = (l) => (!l || l.holds.table ? l : {
+  ...l,
+  holds: { ...l.holds, ...cut(l.holds.rows, ["resource", "kind", "by", "since", "until", "why"], { standing: l.holds.rows.filter((r) => r.level === "warn").length }), held: l.holds.rows.map(({ resource, by, until, level }) => ({ resource, by, until, level })) },
+  watches: { ...l.watches, ...cut(l.watches.rows, ["watch", "state", "severity", "system", "checks", "quarantine"]) },
+});
 const sched = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "In force", start: null, can_end: true, ...o });
 const item = (o) => ({
   key: "pace.PACE_SLACK_PCT", label: "Pace slack", kind: "int", value: 9, value_text: "9", default: 5, default_text: "5", source: "override", source_text: "override since Mon 09:00",
@@ -57,11 +84,18 @@ const item = (o) => ({
 const page = (items, o = {}) => ({
   error: null,
   tally: { total: items.length, overridden: 1, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
-  groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
+  groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-// `arg` is the inner tab shown: only it is drawn.
-const show = (p, arg = "") => { now = p; run(`st.tab = 'settings'; st.arg = '${arg}'`); Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
+// `arg` is the inner tab shown: only it is drawn. The page is query.js's answer, as a read leaves
+// it, so a write's invalidates and an event mark it stale.
+const show = (p, arg = "") => {
+  now = p; ctx.__p = served(p);
+  run(`st.tab = 'settings'; st.arg = '${arg}'; querySet(settingsPath(), __p)`);
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
+  run("settingsRender()");
+  return box.innerHTML;
+};
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -122,8 +156,8 @@ test("a locked row shows its reason, file and rule and no editor; a who: human r
 test("the schedule lists each window with an End by its start, the standing override with none, and the default with no End", () => {
   const w = item({ schedule: [sched({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 }), sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })] });
   const h = show(page([w]));
-  assert.match(h, /<td class="n">400<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000">End<\/button>/);
-  assert.match(h, /<td class="n">9<\/td>.*?<button class="btn" data-end="pace\.PACE_SLACK_PCT">End<\/button>/s);
+  assert.match(h, /<td class="n">400<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/);
+  assert.match(h, /<td class="n">9<\/td>.*?<button class="btn" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/s);
   assert.match(h, /<td>config file<\/td><td class="muted">Default<\/td><td><\/td>/);
 });
 
@@ -241,54 +275,99 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   run("st.arg = ''");
 });
 
-test("each inner tab draws and reads only its own source, and each poll runs only while its tab shows", async () => {
+test("each inner tab draws and reads only its own source, and each read runs only while its tab shows", async () => {
   nowLive = live();
   show(page([item()]));
+  run(`QUERY.delete("/api/settings")`); // never read yet
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
   await tick(); await tick();
   assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
   assert.doesNotMatch(box.innerHTML, /data-in="switches"/, "Fleet draws no other part");
-  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"], ["intake", "/api/settings", "set-intake"], ["projects", "/api/settings", "set-projects"]]) {
+  // Watches shares Switches' read, which is still fresh: it draws from it and reads nothing.
+  for (const [id, want, sec] of [["switches", ["/api/settings/live"], "settings-switches"], ["watches", [], "settings-watches"]]) {
     asked = [];
     run(`innerGo("settings", "${id}")`);
     await tick(); await tick();
-    assert.deepEqual(reads(), [url], `${id} reads ${url} alone`);
+    assert.deepEqual(reads(), want, `${id} reads ${want.join() || "nothing"} alone`);
     assert.match(box.innerHTML, new RegExp(`<div data-in="${id}"><h2 class="sec" id="sec-${sec}"`));
     assert.equal((box.innerHTML.match(/<div data-in=/g) || []).length, 1, `${id} draws only itself`);
   }
+  run(`innerGo("settings", "fleet")`);
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false);
   run(`innerGo("settings", "watches")`);
-  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live poll keeps running on Watches");
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live read keeps running on Watches");
   run("st.tab = 'stack'");
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false, "and stops once the tab is left");
   run("st.tab = 'settings'; st.arg = ''");
 });
 
-test("the Projects tab draws each project's switches: dispatch is one button that reads its state and posts the other", async () => {
+// Flow's dispatch link picked: its panel is drawn from the settings read.
+const showControls = (p) => {
+  now = p;
+  run("st.tab = 'flow'");
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
+  run("settingsRender()");
+  run("st.tab = 'settings'");
+  return controls.innerHTML;
+};
+const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
+
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, backfill, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = show(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }), "projects");
-  assert.match(h, /id="sec-set-projects">Projects <span class="n">2<\/span>/);
+  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
-  assert.match(h, /<button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch on: click for off">on<\/button>/);
-  assert.match(h, /data-pp="personal\/held" data-pf="dispatch" data-pv="on" title="dispatch off: click for on"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
+  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
+  assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
   assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
-  assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on the Intake tab");
+  assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
+  // Both panels bind Flow's handlers through one guard (queue.js renderQueue): a click posts once.
+  run("settingsOnFlow(); settingsOnFlow(); settingsOnFlow()");
+  assert.equal((onFlow.click || []).filter((f) => f === run("settingsOnClick")).length, 1, "one click handler on Flow");
   asked = [];
-  click({ pp: "personal/demo", pf: "dispatch", pv: "off" });
+  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } } : null) } });
   await tick(); await tick();
-  assert.deepEqual(asked.find(([u]) => u === "/api/settings/project"), ["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]);
-  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } };
-  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"]'], "the switch keeps focus through its repaint, whichever way it now points");
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "backfill" })]]);
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "inbox", pv: "off" }, closest: () => null };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="inbox"]'], "a toggle keeps focus through its repaint, whichever way it now points");
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"][data-pv="off"]'], "a seg group's button keeps focus on itself, never the group's first");
   doc.activeElement = null;
   asked = [];
-  fire("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
+  fireFlow("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
   await tick(); await tick();
-  assert.deepEqual(asked.find(([u]) => u === "/api/settings/project"), ["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "share", value: "50" })], "the share stays a pick");
-  const failed = show(page([item()], { projects: { error: "projects: stats failed", rows: [] } }), "projects");
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "share", value: "50" })]], "the share stays a pick");
+  const failed = showControls(page([item()], { projects: { error: "projects: stats failed", rows: [] } }));
   assert.match(failed, /projects: stats failed/);
+});
+
+test("Flow's dispatch panel draws the dispatch, class mix and row kind groups, and Settings' Fleet no longer does", () => {
+  const p = page([item()], {
+    groups: [
+      { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
+      { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.LOW_WATER", label: "Low water", value_text: "2" })] },
+      { id: "kinds", inner: "dispatch", title: { role: "title", text: "Row kinds" }, items: [item({ key: "kinds.fix.enabled", label: "fix", kind: "bool", value_text: "true" })] },
+    ],
+  });
+  const h = showControls(p);
+  assert.match(h, /<h3 class="sec">Dispatch <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /data-k="set:dispatch\.LOW_WATER"/);
+  assert.match(h, /data-k="set:kinds\.fix\.enabled"/);
+  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "Pace stays on Settings' Fleet");
+  const fleet = show(p);
+  assert.match(fleet, /data-k="set:pace\.PACE_SLACK_PCT"/);
+  assert.doesNotMatch(fleet, /dispatch\.LOW_WATER|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
+});
+
+test("every old Settings link to dispatch's controls opens Flow's dispatch panel", () => {
+  for (const old of ["settings-projects", "set-projects", "projects", "settings-dispatch", "settings-classes", "settings-kinds"]) {
+    assert.deepEqual([...run(`MOVED["settings/${old}"]`)], ["flow", "controls"], old);
+  }
 });
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
@@ -302,8 +381,8 @@ const live = (o = {}) => ({
 const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
-  Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} });
-  Object.assign(run("slive"), { data: l, err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
+  Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, hist: {} });
+  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -312,9 +391,9 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the five inner tabs, and Switches and Watches each draw in their own group", () => {
+test("the strip has the three inner tabs, neither Intake nor Projects, and Switches and Watches each draw in their own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "intake", "projects", "switches", "watches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
   assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
@@ -357,8 +436,8 @@ test("Switches' Stages is one line to Flow, where each stage's switch and hold a
   assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
   // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
   assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
-  assert.doesNotMatch(h, /<td data-label="resource" class="n">promote<\/td>/);
-  assert.match(h, /<td data-label="resource" class="n">unity<\/td>/);
+  assert.doesNotMatch(h, /<td class="n">promote<\/td>/);
+  assert.match(h, /<td class="n">unity<\/td>/);
   assert.doesNotMatch(showLive(live()), /Held now/, "no stage held says none");
 });
 
@@ -372,6 +451,17 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
+});
+
+test("a standing hold a Holds search hides still warns the Switches head: it reads every hold, not the cut", () => {
+  const stuck = holdRow({ resource: "gpu", by: "agent-3", until: "-", level: "warn" });
+  const all = servedLive(live({ holds: { ...live().holds, rows: [stuck] } }));
+  assert.match(showLive(all), /id="sec-settings-switches"[^>]*class="[^"]*warn|class="[^"]*warn[^"]*"[^>]*id="sec-settings-switches"/);
+  // NEGATIVE CONTROL: the search cut the rows and the standing chip to none; `held` keeps the hold.
+  const hidden = { ...all, holds: { ...all.holds, ...cut([], ["resource", "kind", "by", "since", "until", "why"]) } };
+  assert.match(showLive(hidden), /id="sec-settings-switches"[^>]*class="[^"]*warn|class="[^"]*warn[^"]*"[^>]*id="sec-settings-switches"/);
+  const calm = { ...hidden, holds: { ...hidden.holds, held: [] } };
+  assert.doesNotMatch(showLive(calm), /id="sec-settings-switches"[^>]*class="[^"]*warn|class="[^"]*warn[^"]*"[^>]*id="sec-settings-switches"/);
 });
 
 test("a mode, hold or Resume click toasts what it was and what it is, and Undo posts the opposite", async () => {
@@ -432,6 +522,28 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.doesNotMatch(box.innerHTML, /class="toast"/);
 });
 
+// A hold over one already in force replaces it (agent-hold set keeps one file per resource), so the
+// toast says what it was, and offers no Undo: a release would drop the earlier hold as well.
+test("a hold on a resource already held toasts the hold it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity", by: "ucp-3442", until: "Tue 09:00" })] } }));
+  holdOn("unity");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /unity held for 4 hours \(was held by ucp-3442 until Tue 09:00\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
+test("a hold on a stage already held from Flow names it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, on_flow: ["promote"] } }));
+  holdOn("promote");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /promote held for 4 hours \(replaced its hold on the Flow tab\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
 test("the machine mode row links Infra and CI", () => {
   const h = showLive(live());
   assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
@@ -488,13 +600,14 @@ test("a red watch takes a quarantine with a span and a reason, and a quarantined
   assert.equal(run("slive.qopen"), "disk");
 });
 
-test("a project's focus is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
+test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
-  const h = show(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }), "projects");
-  assert.match(h, /data-pp="personal\/demo" data-pf="prio">.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
-  assert.match(h, /data-pp="personal\/calm" data-pf="prio"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
-  const pick = (name, value) => fire("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
+  const h = showControls(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /data-pp="personal\/demo" data-pf="prio"[^>]*>.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
+  assert.match(h, /data-pp="personal\/calm" data-pf="prio" data-pending="p:personal\/calm:prio" data-lock="p:personal\/calm"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
+  run("settingsOnFlow()");
+  const pick = (name, value) => fireFlow("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
   const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/projects/prio"); };
   assert.deepEqual(await sent("calm", "focus:8"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus", hours: 8 })]);
   assert.deepEqual(await sent("calm", "focus"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus" })]);
@@ -516,7 +629,7 @@ test("a refused write shows the server's words under its section, and a section 
 
 const intakePage = (o = {}) => page([item()], {
   groups: [
-    { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
+    { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
     { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],
@@ -524,20 +637,60 @@ const intakePage = (o = {}) => page([item()], {
   ...o,
 });
 
-test("the Intake tab draws the daily cap, the admission window, each project's intake and inbox, names the intake hold as the fleet switch and leaves today's counts to Flow", () => {
-  const h = show(intakePage(), "intake");
-  assert.match(h, /id="sec-set-intake">Intake <span class="n">2<\/span>/);
-  assert.match(h, /Every board at once: the intake hold, the intake switch in <a href="#flow">Flow<\/a> or <code>agent-hold set intake<\/code>/);
+const hoursRead = (hours) => ({ errors: [], hours: hours.map(([at, came_in, admitted, refused, started, done]) => ({ at, came_in, admitted, refused, started, done })) });
+// Flow's intake link picked: its panel is drawn from the settings read and the hours.
+const showGates = (p, hours = hoursRead([])) => {
+  now = p;
+  run("st.tab = 'flow'");
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
+  Object.assign(run("fin"), { hours, err: null });
+  run("settingsRender()");
+  run("st.tab = 'settings'");
+  return gates.innerHTML;
+};
+
+test("Flow's intake panel draws the daily cap, the admission window, and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
+  const h = showGates(intakePage());
+  assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3>/);
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
-  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake is on Fleet");
-  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.AQ_HELD_DAYS"/, "the queue group sits under Intake, not under a Fleet heading of its own");
+  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
+  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.AQ_HELD_DAYS"|data-k="set:intake\.daily_cap"/, "Settings draws no intake group");
   assert.match(h, /data-k="set:queue\.AQ_HELD_DAYS"/);
   assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
-  assert.match(h, /refused today are on <a href="#flow">Flow<\/a>'s intake connector/);
-  assert.doesNotMatch(h, /admitted<\/th>|refused<\/th>|today \d+ admitted/, "the counts live on Flow, not here");
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
 });
+
+test("Flow's intake panel says per hour what came in, what the gate did, and what started and finished, newest first", () => {
+  const h = showGates(intakePage(), hoursRead([[7200, 3, 2, 1, 1, 0], [3600, 0, 0, 0, 0, 2]]));
+  assert.match(h, /<h3 class="sec warn">Last 2 hours <span class="n">3 in, 2 done<\/span><\/h3>/, "a refused line hues the head");
+  const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
+  assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
+  assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
+  assert.match(h, /href="#log\/intake"/, "every line is Log's Intake");
+});
+
+test("a failed hours read says so and still draws the gates", () => {
+  const h = showGates(intakePage(), null);
+  assert.match(h, /Reading the intake record/);
+  run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
+  assert.match(gates.innerHTML, /notes log: boom/);
+  assert.match(gates.innerHTML, /data-k="set:intake\.daily_cap"/);
+  run("fin.err = null");
+});
+
+test("a failed hours re-read keeps the last hours under a stale panel, and the record's own errors are card panels", () => {
+  const read = { ...hoursRead([[3600, 1, 1, 0, 0, 0]]), errors: ["intake.jsonl line 4: bad json"] };
+  showGates(intakePage(), read);
+  run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
+  const h = gates.innerHTML;
+  assert.match(h, /kb-card err">Last read kept, not read again: notes log: boom/);
+  assert.match(h, /Last 1 hours/, "the hours read before stay drawn");
+  assert.match(h, /kb-card err">intake\.jsonl line 4: bad json/);
+  run("fin.err = null");
+});
+
 
 test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
   show(page([item()]));
@@ -557,7 +710,7 @@ test("Promote runs the action table's promote once confirmed and shows what it p
 
 test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
   showLive(live());
-  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew>Renew lease</);
+  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew data-pending="live:renew">Renew lease</);
   prompts = []; yes = true;
   answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
   click({ renew: "" });
@@ -578,4 +731,77 @@ test("a quarantine with no reason typed posts nothing and says so under the watc
   assert.deepEqual(posted(), [], "a blank reason is not sent");
   assert.match(box.innerHTML, /id="live-msg-watch">Say what the red waits on\./);
   assert.equal(run("slive.qopen"), "disk", "the form stays open");
+});
+
+test("a failed re-read of the switches keeps them and says above them that they were not read", () => {
+  showLive(live());
+  run(`slive.err = "Could not read settings (HTTP 502)."; settingsRender()`);
+  const h = box.innerHTML;
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read settings \(HTTP 502\)\.<\/div>/);
+  assert.ok(h.indexOf("Last read kept") < h.indexOf("Machine mode"), "above the switches it kept");
+  run("slive.err = null");
+});
+
+test("a mode write whose re-read fails toasts with no Undo and says why", async () => {
+  showLive(live({ mode: { ...live().mode, undo_at: "1764" } }));
+  const real = ctx.fetch;
+  ctx.fetch = async (url, init) => (url === "/api/settings/live"
+    ? { ok: false, status: 502, statusText: "", headers: { get: () => "text/plain" }, text: async () => "gone" } : real(url, init));
+  try { lclick("mode", "quiet"); await tick(); await tick(); await tick(); } finally { ctx.fetch = real; }
+  assert.match(box.innerHTML, /Machine mode quiet \(was full, set by the clock\)\. No Undo: the mode was not read again: Could not read settings \(HTTP 502\): gone\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
+test("Holds and Watches are shared tables, each reading the live switches with its own view keys and the other's kept", async () => {
+  const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })] } }));
+  assert.match(h, /<div data-tbl="h">/, "the holds' bar and rows are one block with their prefix");
+  assert.match(h, /id="set-holds-q"/, "the holds have a search box");
+  assert.match(h, /data-tsort="resource"/, "the holds' header sorts");
+  run("st.views.settings = ''");
+  asked = [];
+  run(`liveHoldT.view({ q: "kind:claim" })`);
+  await tick(); await tick();
+  assert.ok(asked.some(([u]) => u === "/api/settings/live?hq=kind%3Aclaim"), JSON.stringify(asked));
+  asked = [];
+  run(`liveWatchT.view({ s: "red" })`);
+  await tick(); await tick();
+  assert.ok(asked.some(([u]) => u === "/api/settings/live?hq=kind%3Aclaim&ws=red"), JSON.stringify(asked));
+  run("st.views.settings = ''");
+});
+
+test("a hold's toast names the hold it replaced even when the holds' view hides it", async () => {
+  const l = servedLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity", by: "ucp-3442", until: "Tue 09:00" })] } }));
+  showLive({ ...l, holds: { ...l.holds, rows: [], table: summary(0, ["resource"]) } });
+  run(`slive.draft.holdResource = "unity"`);
+  await run(`settingsLiveAct("hold", "")`);
+  assert.match(run("slive.toast.text"), /was held by ucp-3442 until Tue 09:00/);
+});
+
+test("Flow's two project tables read /api/settings with their own view keys", async () => {
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" };
+  const h = showControls(page([item()], { projects: { error: null, rows: [row], focus_hours: [] } }));
+  assert.match(h, /<div data-tbl="dp">/);
+  run("st.tab = 'flow'; st.views.flow = ''");
+  asked = [];
+  run(`controlsT.view({ q: "dispatch:off" })`);
+  await tick(); await tick();
+  assert.ok(asked.some(([u]) => u === "/api/settings?dpq=dispatch%3Aoff"), JSON.stringify(asked));
+  asked = [];
+  run(`gatesT.view({ s: "paused" })`);
+  await tick(); await tick();
+  assert.ok(asked.some(([u]) => u === "/api/settings?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
+  run("st.views.flow = ''; st.tab = 'settings'");
+});
+
+test("a prio set here marks Projects' list stale too (its cards show the prio); another field marks only the registry", async () => {
+  show(page([item()]));
+  answer = () => done;
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "prio", "focus")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), true, "Projects reads again on its next show");
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "intake", "off")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), false);
 });

@@ -40,6 +40,10 @@ setup() {
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
   assert_output ''
+  # a pending entry is a key with * globs and nothing else: settings_covers joins them into one @(a|b) pattern
+  run jq -r '(.pending // [])[] | select(test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.*-]+$") | not) | "pending \(.): not <group>.<NAME> with * globs"' "$REG"
+  assert_success
+  assert_output ''
   [[ "$(jq '.window_max_days' "$REG")" =~ ^[1-9][0-9]*$ ]] || fail "window_max_days is not a whole number of days"
   local f bad=""
   # a file under ~/.dotfiles-private/ (model-lane's lanes.yaml) is checked in that checkout, when there is one
@@ -62,9 +66,9 @@ setup() {
 }
 
 # The dispatch group: its conf is the stowed fleet-dispatch.conf (private), whose test copy is the fixture the sandbox
-# points DISPATCH_CONF at; the private repo's CI checks the real one. The four space-separated word lists have no
+# points DISPATCH_CONF at; the private repo's CI checks the real one. The five space-separated word lists have no
 # registry type, so they stay conf lines with no row.
-DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
+DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_HOLDER_MAX_LIVE DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
 
 dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' '\n' <<<"$DISPATCH_CONF_ONLY") | sed 's/^DISPATCH_/dispatch./' | sort -u; }
 
@@ -207,15 +211,17 @@ private_surfaces() {
 @test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
-  local s at k n p bad="" uncovered="" rows
+  local s at k n p bad="" uncovered=""
+  local -A rows=()
   # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
-  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key
-  rows=$(while IFS= read -r k; do
+  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
+  # A set, looked up once per surface: under bats each shell command is costly.
+  while IFS= read -r k; do
     n=$(settings_conf_name "$k")
-    if [[ -n "$n" ]]; then echo "$(settings_conf_file "$k"):$n"; fi
-  done < <(settings_keys))
+    if [[ -n "$n" ]]; then rows["$(settings_conf_file "$k"):$n"]=1; fi
+  done < <(settings_keys)
   while read -r s at; do
-    if settings_has "$s" || grep -qxF -- "$at" <<<"$rows"; then continue; fi
+    if settings_has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
     uncovered+="$s"$'\n'
     settings_covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
   done < <(private_surfaces | sort -u)

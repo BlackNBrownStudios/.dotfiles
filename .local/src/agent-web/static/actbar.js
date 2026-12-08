@@ -17,21 +17,36 @@
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
 
-const AB = { rows: null, err: null, loading: false, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
-// The rows, read once. A failed read (a restart, a 401 before sign-in) says so on every bar with a
-// Retry, and is read again by the next bar drawn, so bars come back with the page's next refresh.
-function abLoad() {
-  if (AB.rows || AB.loading) return;
-  AB.loading = true;
-  api("/api/action").then((r) => {
+const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, msg: {} };
+// A bar's pending id: the write its Yes runs (mutate's o.pending), busy until it settles.
+const abPend = (key) => `ab:${key}`;
+// The rows, read once a page through query.js, here and nowhere else: every page that names a row
+// (a bar, Daily's capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can
+// disagree. The browser keeps them, so a page opened again draws its bars at once from the last
+// rows while the page's one read replaces them. A failed read with no rows held (a restart, a 401
+// before sign-in) says so on every bar with a Retry (abErr), and is read again by the next bar
+// drawn, so bars come back with the page's next refresh. The promise never throws: it gives the
+// rows, or null with the reason in AB.err. The bars redraw off a branch of it, so a throw in a
+// redraw is its own error in the console, never this promise's.
+const AB_PATH = "/api/action";
+function abRead() {
+  AB.read = query(AB_PATH, { stale: 0, keep: true }).then((r) => {
     if (!Array.isArray(r)) throw new Error("the answer is not a list of rows");
     AB.rows = r; AB.err = null;
   }).catch((e) => { AB.err = e.message; })
-    .finally(() => { AB.loading = false; abRedrawAll(); });
+    .then(() => { AB.read = null; return AB.rows; });
+  AB.read.then(abRedrawAll);
+  return AB.read;
 }
-abLoad();
+// The read out, else the rows held, else a read.
+const abLoad = () => AB.read || (AB.rows ? Promise.resolve(AB.rows) : abRead());
+{ const k = queryPeek(AB_PATH); if (k && Array.isArray(k.data)) AB.rows = k.data; }
+abRead();
 
 const abRow = (n) => (AB.rows || []).find((r) => r.name === n);
+// The failed read of the rows, for a page that draws them outside a bar: over rows kept from an
+// earlier visit it says they were not read again; nothing once a read lands.
+const abErr = () => (!AB.err ? "" : errPanel(AB.rows ? `Actions kept, not read again: ${AB.err}` : `Actions not read: ${AB.err}`, { cls: "msg" }));
 const abLabel = (b, r) => { const l = b.opts.label; return (l && typeof l === "object" ? l[r.name] : l) || r.label; };
 // The armed row's required params the record does not give and the reader has not typed.
 function abMissing(key) {
@@ -49,10 +64,9 @@ function abInner(key) {
   const b = AB.bars[key];
   if (!b) return "";
   if (!AB.rows) {
-    return AB.err ? errPanel(`Actions not read: ${AB.err}`, { cls: "msg" }) +
-      `<button class="btn sm" data-abretry${AB.loading ? " disabled>Retrying" : ">Retry"}</button>` : "";
+    return AB.err ? abErr() + `<button class="btn sm" data-abretry${AB.read ? " disabled>Retrying" : ">Retry"}</button>` : "";
   }
-  const busy = !!AB.busy[key], a = AB.armed[key], m = AB.msg[key];
+  const busy = mutating(abPend(key)), a = AB.armed[key], m = AB.msg[key];
   const label = (r) => esc(abLabel(b, r));
   let h;
   if (a) {
@@ -66,7 +80,7 @@ function abInner(key) {
     }).join(" ");
     const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
     h = `<span class="capask">${[(a.twice ? "Sure? " : "") + ask, inputs,
-      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo ${busy || abMissing(key).length ? "disabled" : ""}>Yes, ${label(r).toLowerCase()}</button>`,
+      `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo${pendingAttrs(abPend(key), { off: abMissing(key).length > 0 })}>Yes, ${label(r).toLowerCase()}</button>`,
       `<button class="btn sm" data-abno ${busy ? "disabled" : ""}>Cancel</button>`].filter(Boolean).join(" ")}</span>`;
   } else {
     h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
@@ -88,6 +102,23 @@ function abKeep(draw) {
   if (again) { again.focus(); if (typeof again.setSelectionRange === "function") again.setSelectionRange(at.s, at.s); }
 }
 
+// A page switch (app.js setTab) drops the bars no longer on the page, so a page open for days does
+// not keep one entry per due line or item it ever drew. A bar with state (armed, typed, running or
+// saying something) stays, and so does one drawn in the document or in a paint a select in use is
+// holding (ui.js PAINT_HELD): those are the only places a bar's HTML waits, and actBar writes the
+// entry again each time it builds one, so no bar is ever shown without its entry.
+function abPrune() {
+  // Before the rows are read a part its page draws (opts.draw) may hold no bar yet, and the read's
+  // abRedrawAll draws it through its entry, so nothing is dropped until then.
+  if (!AB.rows) return;
+  const drawn = new Set([...document.querySelectorAll("[data-abar]")].map((el) => el.dataset.abar));
+  // A held paint is HTML, so its keys are compared as actBar escaped them.
+  const held = new Set([...PAINT_HELD.values()].flatMap((p) => [...p.html.matchAll(/data-abar="([^"]*)"/g)].map((m) => m[1])));
+  for (const key of Object.keys(AB.bars)) {
+    if (!(AB.armed[key] || AB.vals[key] || mutating(abPend(key)) || AB.msg[key] || drawn.has(key) || held.has(esc(key)))) delete AB.bars[key];
+  }
+}
+
 function abRedraw(key) {
   const draw = AB.bars[key] && AB.bars[key].opts.draw;
   if (draw) { draw(); return; }
@@ -103,7 +134,7 @@ function abRedrawAll() {
 
 async function abRun(key) {
   const b = AB.bars[key], a = AB.armed[key], r = a && abRow(a.name);
-  if (!r || AB.busy[key]) return;
+  if (!r || mutating(abPend(key))) return;
   // The server refuses a row without its required params, so a blank one is said here instead.
   const missing = abMissing(key);
   if (missing.length) { AB.msg[key] = { text: `Type ${missing.join(" and ")} first.`, err: true }; abRedraw(key); return; }
@@ -111,11 +142,11 @@ async function abRun(key) {
   const given = { ...(AB.vals[key] || {}), ...b.fixed }, body = { confirm: true };
   for (const p of r.params) if (String(given[p.name] || "").trim()) body[p.name] = given[p.name];
   const what = `${abLabel(b, r)}${body.target ? ` (${body.target})` : ""}`;
-  AB.busy[key] = true;
+  const run = mutate({ action: r.name, params: body, pending: abPend(key), throws: true });
   AB.msg[key] = { text: `${what}: running.` };
   abRedraw(key);
   try {
-    const out = await post(`/api/action/${encodeURIComponent(r.name)}`, body);
+    const out = await run;
     AB.msg[key] = { text: `${what}: done.${out && out.output ? "\n" + out.output : ""}` };
     delete AB.armed[key];
     delete AB.vals[key];
@@ -125,7 +156,6 @@ async function abRun(key) {
     AB.msg[key] = { text: `${what} failed. ${e.message}`, err: true };
     if (AB.armed[key]) AB.armed[key].twice = false;
   }
-  delete AB.busy[key];
   abRedraw(key);
   if (b.after) b.after();
 }
@@ -134,6 +164,7 @@ async function abRun(key) {
 // abretry reads the rows again after a failed read).
 function abPress(key, d) {
   if (d.abretry !== undefined) { abLoad(); abRedrawAll(); return; }
+  if (!AB.bars[key]) return;
   // Cancel drops what was typed too, so it never lands in the next row armed here.
   if (d.abno !== undefined) { delete AB.armed[key]; delete AB.vals[key]; delete AB.msg[key]; }
   else if (d.abn) {
@@ -165,6 +196,6 @@ function abType(t) {
   const key = bar.dataset.abar;
   (AB.vals[key] ||= {})[t.dataset.abin] = t.value;
   const yes = bar.querySelector("[data-abgo]");
-  if (yes) yes.disabled = !!AB.busy[key] || abMissing(key).length > 0;
+  if (yes) yes.disabled = mutating(abPend(key)) || abMissing(key).length > 0;
 }
 document.addEventListener("input", (e) => abType(e.target));

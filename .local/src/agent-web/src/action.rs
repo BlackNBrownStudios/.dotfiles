@@ -10,11 +10,12 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hub_core::action_table::{self, Args, Ctx, Def, SnapshotStatus};
-use hub_core::session_actions::System;
+use hub_core::action_table::{self, Args, Ctx, Def, Record, SnapshotStatus};
+use hub_core::session_actions::{Fail, System};
 use serde::Deserialize;
 
-use crate::{bad, ApiResult, Shared};
+use crate::cache::{off, ReadCache};
+use crate::{bad, failed, ApiResult, Shared};
 
 /// The params are the row's own, flat beside `confirm`; the table refuses one it does not declare.
 #[derive(Deserialize)]
@@ -40,12 +41,19 @@ async fn rows() -> Json<Vec<Def>> {
 
 /// `session-snapshot status`: whether the fleet is down for a planned reboot, and its words.
 async fn snapshot() -> ApiResult<Json<SnapshotStatus>> {
-    tokio::task::spawn_blocking(|| action_table::snapshot_status(&System))
+    let read = async { off(|| action_table::snapshot_status(&System)).await? };
+    SNAPSHOT
+        .get((), read)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map(Json)
+        .map(|s| Json(SnapshotStatus::clone(&s)))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
+
+/// The snapshot status, kept: the Sessions header reads it on every refresh, and only a
+/// spin-down or up (a `Fleet` row, `written`) changes it.
+static SNAPSHOT: ReadCache<SnapshotStatus, SNAPSHOT_SECS> = ReadCache::new("session-snapshot");
+// mechanism: a backstop for a spin-down run outside this server; this server's own outdate it
+const SNAPSHOT_SECS: u64 = 60;
 
 /// The row named `name` when it is of the kind the method serves, else a 400.
 fn row(name: &str, view: bool) -> ApiResult<action_table::Def> {
@@ -74,7 +82,7 @@ async fn view(
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    .map_err(failed)?;
     Ok(Json(
         serde_json::json!({ "action": out.0, "output": out.1 }),
     ))
@@ -86,19 +94,71 @@ async fn run(
     Json(b): Json<Body>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let def = row(&name, false)?;
+    let on = def.on;
+    let params = b.params.clone();
     let out = tokio::task::spawn_blocking(move || {
         action_table::run(&def, &b.params, b.confirm, &Ctx::new(&System)).map(|o| (def.name, o))
     })
     .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
-    // re-arms a timer the Sessions header reads.
-    s.queue.clear();
-    s.session_table.clear_capacity();
-    Ok(Json(
-        serde_json::json!({ "action": out.0, "output": out.1 }),
-    ))
+    // re-arms a timer the Sessions header reads. A command that failed or ran out of time may
+    // have written part of its change, so only a refusal, which ran nothing, keeps them.
+    if !matches!(&out, Err(f) if f.kind == Fail::Refused) {
+        s.queue.clear();
+        s.session_table.clear_capacity();
+        written(&s, on);
+    }
+    let (action, output) = out.map_err(failed)?;
+    Ok(Json(answer(action, on, &params, output).await))
+}
+
+/// What a `do` row answers, so the page can put the change into what it holds: the row's name,
+/// what it printed, the kind of record it wrote (`on`) and its `target` param. A row on one queue
+/// item adds the item as agent-queue holds it now (`queue::shown`); a row whose command printed
+/// JSON adds that as `record`. Nothing else is read or made up: a row that prints words gives
+/// those words.
+async fn answer(
+    action: &'static str,
+    on: Record,
+    params: &Args,
+    output: String,
+) -> serde_json::Value {
+    let target = params.get("target").cloned();
+    let record = serde_json::from_str::<serde_json::Value>(output.trim())
+        .ok()
+        .filter(|v| v.is_object() || v.is_array());
+    let item = match (&on, &target) {
+        (Record::Item, Some(slug)) => crate::queue::shown(slug.clone()).await,
+        _ => None,
+    };
+    serde_json::json!({
+        "action": action,
+        "output": output,
+        "on": on,
+        "target": target,
+        "record": record,
+        "item": item,
+    })
+}
+
+/// The kept reads a row of this kind writes to and no file event refreshes (`crate::watcher`
+/// covers the queue store, the settings overrides and stages.json). A project's cards are dropped
+/// by `wrote`, and so is Home.
+fn written(s: &Shared, on: Record) {
+    match on {
+        // agent-hold writes its own dir; Settings' live switches show the holds.
+        Record::Hold => crate::settings::live_written(),
+        // A budget raise or a run writes agentctl's state, which Costs and Settings show.
+        Record::Runner | Record::Runners => crate::settings::written(),
+        // A sprint lock, stage, target or version: the Settings page shows the project's stage.
+        Record::Project => crate::settings::written(),
+        // A spin-down or back up: the Sessions header's snapshot status.
+        Record::Fleet => SNAPSHOT.clear(),
+        // A Resend: the pages ntfy took leave the spool.
+        Record::Pager => s.alerts.pending_written(),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

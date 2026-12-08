@@ -5,25 +5,19 @@
 // The charts show this many days; the day picker can step back through the fetched history.
 const LOG_CHART_DAYS = 30;
 const LOG_HISTORY_DAYS = 120;
-const lst = { day: null, rec: null, hist: [], err: null, open: {} };
+// A failed re-read keeps what was drawn: err is the day's, herr the history's.
+const lst = { day: null, rec: null, hist: [], err: null, herr: null, open: {} };
 
-const refreshLog = coalesce(async () => {
-  try {
-    const [rec, hist] = await Promise.all([
-      api("/api/log" + (lst.day ? "?date=" + lst.day : "")),
-      api("/api/log/history?days=" + LOG_HISTORY_DAYS),
-    ]);
-    Object.assign(lst, { rec, hist, err: null });
-  } catch (e) { lst.err = e.message; }
-  if (st.tab === "log") renderLog();
-});
+// The day's record (the URL's day, or today) and the history the charts and the stepper read.
+const logPath = () => "/api/log" + (lst.day ? "?date=" + lst.day : "");
+const LOG_HISTORY = "/api/log/history?days=" + LOG_HISTORY_DAYS;
 
 const shownDay = () => (lst.rec && lst.rec.date) || lst.day;
 // The day a past-day link, the stepper, the keys and the chart bars all write: Work's `wday`. The
 // shown day stays up until the next one arrives, so stepping never flashes or jumps.
 const workDay = () => new URLSearchParams(st.views.log || "").get("wday") || "";
 const urlDay = () => { const d = workDay(); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null; };
-function syncDay() { const d = urlDay(); if (d !== lst.day) { lst.day = d; refreshLog(); } }
+function syncDay() { const d = urlDay(); if (d !== lst.day) { lst.day = d; logQ.read(); } }
 // A day step writes Work's `wday` and syncs Day; Work reads that day when it next shows.
 function goDay(d) { setQuery(tblSet(st.views.log, { day: d || "today" }, "w")); syncDay(); }
 function stepDay(n) {
@@ -130,10 +124,10 @@ function renderLog() {
     <b>${weekday(day)} ${esc(day)}</b> <span class="muted">${rec.live ? "live" : "closed"}, gathered ${rec.gathered_at ? hm(rec.gathered_at) : "?"}</span>
     <button class="btn" data-step="1"${i >= 0 && i < ds.length - 1 ? "" : " disabled"}>Next day</button>
     <button class="btn" data-today${lst.day ? "" : " disabled"}>Today</button></span>
-    <span class="muted">[ ] day, t today${(rec.unreadable || []).length ? `, ${NOT_READ}: ` + esc(rec.unreadable.join(", ")) : ""}</span></div>`;
-  html += `<div class="kb-tiles roomy">${tile("MERGED", n.merged, "var(--c1)", `${n.repos} repo(s)`)}${tile("OPEN", n.open, "var(--b-working)")}${
-    tile("WAITING", nWait, nWait ? "var(--b-needs)" : "var(--b-done)", `${n.nightly} nightly, ${n.asks} asks, on Home`, st.waiting ? esc(st.waiting.href) : "")}${
-    tile("SPEND", "on Costs", "var(--c2)", "by project, last 24h", withQuery(hrefTo("cost_by", "project"), "w=24h"))}${tile("SESSIONS", total.sessions ?? "-", "var(--c3)", "with token use that day")}</div>`;
+    <span class="muted">[ ] day, t today${(rec.unreadable || []).length ? `, ${NOT_READ}: ` + esc(rec.unreadable.join(", ")) : ""}</span></div>${stalePanel(lst.err || lst.herr)}`;
+  html += `<div class="kb-tiles roomy">${tile(TILE_WORD.merged, n.merged, "var(--c1)", `${n.repos} repo(s)`)}${tile(TILE_WORD.open, n.open, "var(--b-working)")}${
+    tile(TILE_WORD.waiting, nWait, nWait ? "var(--b-needs)" : "var(--b-done)", `${n.nightly} nightly, ${n.asks} asks, on Home`, st.waiting ? st.waiting.href : "")}${
+    tile(TILE_WORD.spend, "on Costs", "var(--c2)", "by project, last 24h", withQuery(hrefTo("cost_by", "project"), "w=24h"))}${tile(TILE_WORD.sessions, total.sessions ?? "-", "var(--c3)", "with token use that day")}</div>`;
   if (rec.bench && rec.bench.headline) html += `<div class="headline muted">${esc(rec.bench.headline)}</div>`;
   // Rows before pictures (docs/dashboards.md rule 3): the sessions table, then the charts that sit under it.
   html += benchTable(rec);
@@ -160,13 +154,28 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "t") goDay(null);
 });
 
-// Any record written changes the history charts, so a log event refetches both.
-const logFeed = pushed("log", ["log"], refreshLog, () => logShows("day"));
+// The Day inner tab's reads. The shown day stays up until the next day's record lands; any record
+// written changes the history charts, so a log event reads both again.
+const logQ = queryTab("log-day", {
+  reads: () => [logPath(), LOG_HISTORY],
+  got(p, path) {
+    if (p.key === "/api/log") {
+      if (p.data !== undefined && p.path === path) lst.rec = p.data;
+      lst.err = p.errPath === path ? p.err : null;
+      return;
+    }
+    if (p.data !== undefined) lst.hist = p.data;
+    lst.herr = p.err;
+  },
+  draw: () => renderLog(),
+  kinds: ["log"],
+  shown: () => logShows("day"),
+});
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS), one per record: the
 // strip first, each section in its inner tab's group. An inner tab reads its own sections' data
 // when it shows (dashboards rule 10), so opening Log reads Work alone.
 function logInner(id) {
-  if (id === "day") { syncDay(); renderLog(); logFeed.show(!lst.rec); }
+  if (id === "day") { syncDay(); logQ.show(); }
   for (const p of LOG_PARTS) if (homeOf("log", p.sec)[0] === id) p.show();
 }
 TABS.log = {
@@ -178,5 +187,5 @@ TABS.log = {
     seekSection();
   },
   inner: logInner,
-  onEvent(ev) { logFeed.onEvent(ev); for (const p of LOG_PARTS) p.onEvent(ev); },
+  onEvent(ev) { logQ.onEvent(ev); for (const p of LOG_PARTS) p.onEvent(ev); },
 };

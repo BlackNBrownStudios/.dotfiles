@@ -339,16 +339,14 @@ fn home_draws_what_needs_you_and_green_collapses() {
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // Home draws the work site's cards only; Health is the Overview's (`cards::home`).
+    // Home draws the work site's cards only; Health is the Overview's (`cards::site`).
     assert!(!s.contains("HEALTH"), "{s}");
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
     assert!(at("BOARD") < at("NEEDS YOU"), "the cards lead: {s}");
-    assert!(
-        !s.contains("ci NODATA"),
-        "the health chips are Alerts': {s}"
-    );
+    let chip = format!("ci {}", hub_core::home::Level::Nodata.word());
+    assert!(!s.contains(&chip), "the health chips are Alerts': {s}");
     assert!(!s.contains("MACHINES"), "the machinery is Infra's: {s}");
     assert!(s.lines().last().unwrap().contains("r refresh"));
 }
@@ -467,20 +465,23 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "intake");
-    assert!(strip(&mut a).contains("[Intake]"));
+    assert_eq!(
+        a.on.settings, "switches",
+        "Intake and Projects moved to Flow"
+    );
+    assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
     a.handle(key(KeyCode::Left));
     a.handle(key(KeyCode::Left));
     assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
     // A request names the inner tab; a word naming none leaves it as it is.
-    a.handle(Msg::Tab(Tab::Settings, Some("projects".into())));
-    assert_eq!(a.on.settings, "projects");
+    a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
+    assert_eq!(a.on.settings, "switches");
     a.handle(Msg::Tab(Tab::Settings, Some("nope".into())));
-    assert_eq!(a.on.settings, "projects");
+    assert_eq!(a.on.settings, "switches");
     // negative control: the keys are Settings' only on Settings
     a.handle(Msg::Tab(Tab::Reports, None));
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "projects");
+    assert_eq!(a.on.settings, "switches");
 }
 
 #[test]
@@ -1306,4 +1307,77 @@ fn a_query_that_moves_the_selection_to_another_project_rereads_too() {
         a.rv.cl.read.as_ref().unwrap().as_ref().unwrap().project,
         "beta"
     );
+}
+
+#[test]
+fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
+    let growing = |a: &App| {
+        let cards = a.widget_cards();
+        let card = cards.iter().find(|c| c.tab == "projects").unwrap();
+        card.parts
+            .iter()
+            .find(|p| p.label == "Growing")
+            .map(|p| p.value.clone())
+    };
+    // A day-log record of today where demo filed more points than it closed, read through the
+    // same `projects::board_flow` `projtab::load` calls on the App's `files.daylog`.
+    let dir = std::env::temp_dir().join(format!("hub-tui-growing-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let today = chrono::Local::now().date_naive();
+    std::fs::write(
+        dir.join(format!("{today}.json")),
+        serde_json::json!({"work": {"board": {
+            "opened_pts": 9, "done_pts": 2, "dropped_pts": 0,
+            "by_project": [{"project": "demo", "opened_pts": 9, "done_pts": 2, "dropped_pts": 0}],
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let flows = hub_core::projects::board_flow(&dir);
+    std::fs::remove_dir_all(&dir).ok();
+    let mut a = app(Tab::Home);
+    a.handle(Msg::Projects(Box::new(projtab::Loaded {
+        flows,
+        ..loaded()
+    })));
+    assert_eq!(growing(&a).as_deref(), Some("1"));
+    // NEGATIVE CONTROL: with no day-log reading the part is left out, never a 0.
+    a.handle(Msg::Projects(Box::new(loaded())));
+    assert_eq!(growing(&a), None);
+}
+
+#[test]
+fn flows_merges_by_hour_are_todays_whatever_day_log_shows() {
+    let dir = std::env::temp_dir().join(format!("hub-tui-today-grid-{}", std::process::id()));
+    let daylog = dir.join("daylog");
+    std::fs::create_dir_all(&daylog).unwrap();
+    let now = chrono::Local::now();
+    let today = now.date_naive().to_string();
+    let rec = |date: &str, n: usize| {
+        let merged: Vec<_> = (0..n)
+            .map(|_| serde_json::json!({"repo": ".dotfiles", "project": "dotfiles", "merged_at": now.to_rfc3339()}))
+            .collect();
+        serde_json::json!({"date": date, "merged": merged}).to_string()
+    };
+    std::fs::write(daylog.join(format!("{today}.json")), rec(&today, 2)).unwrap();
+    std::fs::write(daylog.join("2020-01-01.json"), rec("2020-01-01", 5)).unwrap();
+    let f = BoardFiles {
+        daylog,
+        state: dir.join("state"),
+        shepherd: dir.join("shepherd"),
+        ..BoardFiles::from_env()
+    };
+    let total = |b: &Boards| b.today.as_ref().map(|g| g.total.iter().sum::<usize>());
+    assert_eq!(total(&Boards::read(&f, None)), Some(2), "Log on today");
+    let past = Boards::read(&f, Some("2020-01-01"));
+    assert_eq!(
+        total(&past),
+        Some(2),
+        "Log on a past day keeps Flow on today"
+    );
+    // NEGATIVE CONTROL: no record for today (just after midnight) draws no grid.
+    std::fs::remove_file(f.daylog.join(format!("{today}.json"))).unwrap();
+    assert_eq!(total(&Boards::read(&f, None)), None);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

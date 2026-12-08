@@ -64,12 +64,12 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const rps = run("rps");
 const open = async (arg) => {
   run(`st.tab = "reports"; st.arg = ${JSON.stringify(arg)}; TABS.reports.show()`);
-  await run("refreshReports()");
+  await run("rpsQ.refresh()");
   // The body read and the mark-read post each settle after the view.
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -80,7 +80,7 @@ test("Today draws the tiles, Needs you hued, the stream, and Digests folded; Arc
   reset();
   await open("");
   const html = box.innerHTML;
-  assert.match(html, /UNREAD/);
+  assert.match(html, /class="tl">unread</);
   assert.match(html, /<h2 class="sec warn" id="sec-needs">Needs you/);
   assert.match(html, /data-href="#reports\/2026-11-24-ups-switch"/, "a row's link is the server's");
   assert.match(html, /<details class="sec-d" data-k="sec:digests" id="sec-digests">/, "Digests starts shut");
@@ -108,7 +108,7 @@ test("opening an unread report reads its body and marks it read once, and the ba
   assert.equal(badge.innerHTML, `<span class="kb-badge">1</span>`);
   // A re-read never posts again or pulls the reader back.
   asked.length = 0;
-  await run("refreshReports()");
+  await run("rpsQ.refresh()");
   assert.ok(!asked.some(([m]) => m === "POST"));
 });
 
@@ -122,8 +122,8 @@ test("a re-read sent before a mark-read never lands over its answer", async () =
     if (url === "/api/reports") { await held; ctx.fetch = real; }
     return real(url, opts);
   };
-  const stale = run("refreshReports()");
-  // The read is held, so the open goes through show() alone (refreshReports would wait on it).
+  const stale = run("rpsQ.refresh()");
+  // The read is held, so the open goes through show() alone (a refresh would wait on it).
   run(`st.tab = "reports"; st.arg = "2026-11-24-board-cleanup"; TABS.reports.show()`);
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -173,4 +173,15 @@ test("a click opens a row through its link; a click on the open row shuts it", a
   rps.sel = "2026-11-24-ups-switch";
   fire("click", target(tr(["wr", "sel"], "#reports/2026-11-24-ups-switch")));
   assert.equal(rps.sel, null);
+});
+
+test("a report body that failed to read says so, and is read again on the next open", async () => {
+  reset();
+  const real = ctx.fetch;
+  ctx.fetch = async (url, opts = {}) => (url.startsWith("/api/focus")
+    ? { ok: false, status: 502, statusText: "", headers: { get: () => "text/plain" }, text: async () => "notes down" } : real(url, opts));
+  try { await open("2026-11-24-board-cleanup"); } finally { ctx.fetch = real; }
+  assert.match(box.innerHTML, /Report not read: Could not read focus \(HTTP 502\): notes down\./);
+  await open("2026-11-24-board-cleanup");
+  assert.match(box.innerHTML, /Load fell 76%/, "the second open read it again");
 });

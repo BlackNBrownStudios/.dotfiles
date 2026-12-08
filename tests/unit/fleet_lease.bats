@@ -43,8 +43,8 @@ conf() { printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$1" "$BACKUP"
 # peer <name>: a joined store at $SANDBOX/<name>.
 peer() { mkdir -p "$SANDBOX/$1/.sync"; echo joined > "$SANDBOX/$1/.sync/peer"; }
 
-# on <name> <args...>: fleet-lease as that machine.
-on() { local m="$1"; shift; AGENT_STORE_DIR="$SANDBOX/$m" FLEET_HOST="$m" "$BIN" "$@"; }
+# on <name> <args...>: fleet-lease as that machine, with its own store and Sentinel state.
+on() { local m="$1"; shift; AGENT_STORE_DIR="$SANDBOX/$m" FLEET_HOST="$m" SENTINEL_STATE="${SENTINEL_STATE:-$SANDBOX/$m/watch-companion}" "$BIN" "$@"; }
 
 # holder <bare repo> -> the holder its lease branch names.
 holder() { git -C "$1" show lease/fleet:lease | sed -n 's/^holder=//p'; }
@@ -328,6 +328,32 @@ EOS
   assert_line "fleet-lease: removed fleet_bench.prom: b does not hold the fleet lease"
 }
 
+@test "renew removes Sentinel's own state on a machine another holds the fleet lease from; a pushed copy and the holder's stay" {
+  # The workstation kept its own watch-companion state from a tenure it no longer held, and every
+  # reader there showed its 2026-12-05 verdicts as current (ar-7981).
+  systemctl_stub
+  local s="$SANDBOX/state"
+  mkdir -p "$s/a" "$s/b"
+  echo ok > "$s/a/ci.state"
+  echo ok > "$s/b/ci.state"
+  SENTINEL_STATE="$s/a" run on a renew
+  assert_success
+  refute_output --partial Sentinel
+  [ -e "$s/a/ci.state" ]
+  SENTINEL_STATE="$s/b" run on b renew
+  assert_success
+  assert_line "fleet-lease: removed Sentinel's state: b does not hold the fleet lease"
+  [ ! -e "$s/b" ]
+  # The holder's pushed copy carries `.holder` and stays.
+  mkdir -p "$s/b"
+  echo ok > "$s/b/ci.state"
+  echo "a $T0" > "$s/b/.holder"
+  SENTINEL_STATE="$s/b" run on b renew
+  assert_success
+  refute_output --partial Sentinel
+  [ -e "$s/b/ci.state" ]
+}
+
 @test "every textfile a tool here publishes is a singleton's, which renew removes off the holder" {
   # A new writer left out of both would leave a frozen copy behind on each lease handover.
   local singletons f
@@ -351,7 +377,7 @@ EOS
 
 @test "each singleton unit outside agentctl is gated on the lease under its own lane name" {
   local u f
-  for u in fleet-state agent-ask-deliver; do
+  for u in fleet-state agent-ask-deliver agent-ask-due hub-needs-page; do
     grep -qx "ExecCondition=%h/.local/bin/fleet-lease $u" "$REPO_ROOT/.config/systemd/user/$u.service" ||
       fail "$u.service has no fleet-lease ExecCondition"
   done

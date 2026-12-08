@@ -25,7 +25,8 @@ pub fn fixture() -> Projects {
             projects::ON_TRACK
         } else {
             projects::FLOW
-        },
+        }
+        .into(),
         // A window committing what the version holds, due in 7 days; `demo` has none.
         window: (done > 0).then(|| projects::Window {
             due: Some("2026-11-12".into()),
@@ -668,7 +669,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
         s[0].starts_with("PROJECTS  2 projects, 1 in flight"),
         "{s:?}"
     );
-    assert_eq!(s[1], "all 2  in flight 1  waiting 1");
+    assert_eq!(s[1], "projects 2  in flight 1  waiting 1  drafts 0  all 2");
     assert_eq!(s[3].split_whitespace().collect::<Vec<_>>(), HEADER.to_vec());
     assert_eq!(
         s[4].split_whitespace().collect::<Vec<_>>(),
@@ -983,8 +984,8 @@ fn a_long_table_shows_a_window_that_follows_the_selection() {
 fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80_columns() {
     let p = Palette { no_color: true };
     let mut pr = fixture();
-    pr.cards[0].dept_tabs = layout::dept_tabs(Some("game"));
-    pr.cards[1].dept_tabs = layout::dept_tabs(Some("infra"));
+    pr.cards[0].dept_tabs = projects::card_tabs(Some("game"));
+    pr.cards[1].dept_tabs = projects::card_tabs(Some("infra"));
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     pv.open(&mut tv, Some(&pr.cards[0]));
     assert_eq!(pv.tabs.len(), 9);
@@ -1386,4 +1387,42 @@ fn a_sprint_link_opens_that_projects_sprint_page() {
         Some("v0.2.0")
     );
     assert_eq!(tv.project.as_ref().map(|(_, n)| n.as_str()), Some("garden"));
+}
+
+/// A real window's row (a board id, an area) at 80 and 120 columns, its title from 4 to 60
+/// letters: the title always shows whole, so INTERRUPT, the last column kept, gives way before
+/// it squeezes TITLE (`Table::layout` asks the title's text plus `flexmin`), and with a short
+/// title at 120 every column shows.
+#[test]
+fn the_sprint_rows_never_squeeze_the_title_for_interrupt() {
+    let page = |title: &str| {
+        let json = format!(
+            r#"{{"version":"v0.2.0","state":"closed","opened":"2026-01-01","committed":1,
+            "delivered":1,"open":0,"dropped":0,"interrupted":0,
+            "rows":[{{"id":"ar-7921","type":"fix","area":"gameplay","title":"{title}","pts":3,"state":"done","outcome":"delivered","interrupt":false}}]}}"#
+        );
+        let areas = hub_core::areas::Areas::parse("gameplay  Engine\n");
+        sprint_page::build(&json, &areas, "personal", "garden", vec![]).unwrap()
+    };
+    let p = Palette { no_color: true };
+    let table = |title: &str, w: usize| {
+        let so = SprintOpen {
+            version: "v0.2.0".into(),
+            page: Some(Ok(page(title))),
+            ..Default::default()
+        };
+        let t = lines(&sprint_open(&so, p, w).0);
+        let at = t.iter().position(|l| l.contains("TITLE")).unwrap();
+        (t[at].clone(), t[at + 1].clone())
+    };
+    let words = "the dispatch pass serves the wakes its shut window turned";
+    for n in (4..=words.len()).step_by(4) {
+        let title = words[..n].trim_end();
+        for w in [80, 120] {
+            let (head, row) = table(title, w);
+            assert!(row.contains(title), "TITLE whole at {w}:\n{head}\n{row}");
+        }
+    }
+    let (head, _) = table("red main", 120);
+    assert!(head.contains("INTERRUPT") && head.contains("ID"), "{head}");
 }

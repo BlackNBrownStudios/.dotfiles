@@ -64,7 +64,7 @@ pub fn is_unlinked(s: &Value) -> bool {
 }
 
 /// Where a row came from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     /// A row of the state document: a session alive now.
@@ -97,7 +97,7 @@ fn runs_on(host: &str) -> String {
 }
 
 /// One row of the table.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionRow {
     /// What the selection follows: the target of a live row, else the item or session id.
     pub key: String,
@@ -335,38 +335,54 @@ pub fn registry() -> PathBuf {
     agent_core::store::path("sessions")
 }
 
-/// Every row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, oldest first
-/// within a project.
-fn registry_rows(root: &Path) -> impl Iterator<Item = Value> {
-    std::fs::read_dir(root)
+/// Each row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, through `f`,
+/// oldest first within a project; the count of lines skipped as not UTF-8 or not JSON. Each file
+/// streams a row at a time: they total 20 MB, and holding each whole with all its rows parsed
+/// cost agent-web 7 MB a project on every Sessions refresh (agent-web-bug-bash-1207).
+fn each_registry_row(root: &Path, mut f: impl FnMut(Value)) -> usize {
+    let files = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|d| std::fs::read_to_string(d.path().join("sessions.jsonl")).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .collect::<Vec<_>>()
-        })
+        .filter_map(|d| std::fs::File::open(d.path().join("sessions.jsonl")).ok());
+    let mut skipped = 0;
+    for file in files {
+        for line in crate::jsonl::lines(std::io::BufReader::new(file)).map_while(Result::ok) {
+            if line.as_deref().is_some_and(|l| l.trim().is_empty()) {
+                continue;
+            }
+            match line.and_then(|l| serde_json::from_str::<Value>(&l).ok()) {
+                Some(v) => f(v),
+                None => skipped += 1,
+            }
+        }
+    }
+    skipped
 }
 
-/// Each session's cost; a later row for a session replaces an earlier one.
-pub fn costs(root: &Path) -> HashMap<String, f64> {
+/// Each session's cost, a later row for a session replacing an earlier one, and the count of
+/// registry lines skipped.
+pub fn costs(root: &Path) -> (HashMap<String, f64>, usize) {
     let mut out = HashMap::new();
-    for v in registry_rows(root) {
+    let skipped = each_registry_row(root, |v| {
         if let (Some(id), Some(c)) = (v["session_id"].as_str(), v["cost_usd"].as_f64()) {
             out.insert(id.to_string(), c);
         }
-    }
-    out
+    });
+    (out, skipped)
 }
 
 /// The transcript the registry names for a session: once a session has ended no other store does.
 pub fn transcript(root: &Path, session_id: &str) -> Option<PathBuf> {
-    registry_rows(root)
-        .filter(|v| v["session_id"] == session_id)
-        .filter_map(|v| v["transcript"].as_str().map(PathBuf::from))
-        .last()
+    let mut last = None;
+    each_registry_row(root, |v| {
+        if v["session_id"] == session_id {
+            if let Some(t) = v["transcript"].as_str() {
+                last = Some(PathBuf::from(t));
+            }
+        }
+    });
+    last
 }
 
 fn ended_argv() -> Vec<String> {
@@ -422,10 +438,16 @@ pub fn feed_from(
     let ended = ended
         .map_err(|e| errors.push(format!("session outcomes: {e}")))
         .unwrap_or_default();
+    let (cost, skipped) = costs(registry);
+    if skipped > 0 {
+        errors.push(format!(
+            "sessions.jsonl: {skipped} unreadable line(s) skipped"
+        ));
+    }
     Feed {
         items,
         ended,
-        cost: costs(registry),
+        cost,
         errors,
     }
 }
@@ -1034,7 +1056,8 @@ mod tests {
     fn the_chips_split_the_rows() {
         let r = rows(&state(), &vocab(), &feed(), &[]);
         let v = View::new::<SessionRow>("", "", "", "");
-        let n: Vec<(&str, usize)> = v.states(&r).iter().map(|c| (c.name, c.n)).collect();
+        let chips = v.states(&r);
+        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.name, c.n)).collect();
         assert_eq!(
             n,
             [
@@ -1155,12 +1178,16 @@ mod tests {
         std::fs::create_dir_all(dir.join("p")).unwrap();
         std::fs::write(
             dir.join("p/sessions.jsonl"),
-            "{\"session_id\":\"a\",\"cost_usd\":1.0}\nnot json\n{\"session_id\":\"a\",\"cost_usd\":2.5}\n{\"session_id\":\"b\"}\n",
+            b"{\"session_id\":\"a\",\"cost_usd\":1.0}\nnot json\n\xff\n\n{\"session_id\":\"a\",\"cost_usd\":2.5}\n{\"session_id\":\"b\"}\n",
         )
         .unwrap();
         let c = costs(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(c, HashMap::from([("a".to_string(), 2.5)]));
+        assert_eq!(
+            c,
+            (HashMap::from([("a".to_string(), 2.5)]), 2),
+            "a line not JSON or not UTF-8 is skipped and counted, and the rows after it still read"
+        );
     }
 
     #[test]

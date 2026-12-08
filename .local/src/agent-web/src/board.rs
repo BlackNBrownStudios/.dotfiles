@@ -16,13 +16,28 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::layout;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Fail, System, Watched};
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{bad, ApiResult, Shared};
+use crate::cache::{off, ReadCache};
+use crate::{bad, failed, ApiResult, Shared};
+
+/// The board feed Home and the cards draw, kept this long: `notes board` pushes no event, so this
+/// bounds how stale it reads, and a write through this server clears it (`wrote`). Home read it
+/// again on every sessions, asks and watch event, and on the lease holder it took 1.3 s of
+/// Home's 2.9 s average refresh (2553 slow ones in 7 days, agent-web-bug-bash-1207).
+// mechanism: the staleness bound Home already had for the board, no operator choice
+const KEPT_SECS: u64 = 30;
+pub static KEPT: ReadCache<Result<Feed, String>, KEPT_SECS> = ReadCache::new("board");
+
+/// The kept board feed; a failed read is answered and read again on the next request.
+pub async fn kept() -> Result<std::sync::Arc<Result<Feed, String>>, String> {
+    KEPT.get_if((), off(|| tasks::feed(&System)), Result::is_ok)
+        .await
+}
 
 /// Whose rows (`scope=<profile>/<project>`, blank for every project) and the table view over
 /// them (`q`, `s`, `sort`, `dir`, `pg`, as hub_core::table reads them).
@@ -40,8 +55,11 @@ pub struct BoardQuery {
 /// The feed with its rows narrowed to the scope and the view, one page of them (`layout`'s
 /// `board` size), and the controls that drew them. Each row carries the hub's words for it:
 /// `label`, its section cell (`NEXT UP (10)` over a section's first row, and over a page's first
-/// row so a later page still names its section), and `when`, its queue state and forecast or its
-/// close day and PRs. `rows` is the page and nothing else, so a write's row index is into it.
+/// row so a later page still names its section, or every row's own section where a sort or the
+/// tree chip reorders them), `when`, its queue state and forecast or its close day and PRs, and
+/// `owner`, who does it (`Row::who`: its tag, else its sheet); `depth` is its place in the tree
+/// while the tree chip keeps its own order, else 0. `rows` is the page and nothing else, so a
+/// write's row index is into it.
 /// `tiers` is the scope's agent board and epic counts, the words the hub's Board heading shows.
 /// The release windows are Projects' Sprints inner tab's (`crate::sprints`), not the board's.
 fn shown(f: &Feed, q: &BoardQuery) -> Value {
@@ -49,7 +67,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut kept, mut table) = view.summary(&rows);
     let all: Vec<&Row> = kept.iter().map(|r| **r).collect();
-    let mut labels = tasks::section_labels(&all, !q.sort.is_empty());
+    let mut labels = tasks::section_labels(&all, view.sorted::<Row>());
     let page = q.pg.parse().unwrap_or(1);
     table::page(&mut kept, &mut table, page, layout::page_rows("board"));
     if let Some(p) = table.pager {
@@ -65,12 +83,15 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
         }
     }
     let kept: Vec<&Row> = kept.into_iter().copied().collect();
+    let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
         .iter()
         .zip(labels)
         .map(|(r, label)| {
             let mut v = json!(r);
             v["label"] = json!(label);
+            v["owner"] = json!(r.who());
+            v["depth"] = json!(if tree { r.depth } else { 0 });
             v["when"] = json!(r.when());
             v["actions"] = json!(r.actions());
             v
@@ -237,16 +258,33 @@ pub async fn write(
     State(s): State<Shared>,
     Json(b): Json<WriteBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // The row the write names, as the page sent it: `notes ptask` prints words, not the row, so
+    // this is what the answer can say about the record without a re-read.
+    let target = json!({
+        "verb": b.verb,
+        "profile": b.profile,
+        "project": b.project,
+        "lane": b.lane,
+        "raw": b.raw,
+        "id": b.id,
+    });
     let w = to_write(b).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
-    // A malformed write is the page's fault (400); a refused one is the sheet's answer (409).
+    // A malformed write is the page's fault (400); one the CLI refused is the sheet's answer
+    // (409); a CLI that could not run or ran out of time is the server's (`crate::failed`).
     tasks::argv(&w).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
-    let out = tokio::task::spawn_blocking(move || tasks::apply(&System, &w))
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| bad(StatusCode::CONFLICT, e))?;
+    let out = tokio::task::spawn_blocking(move || {
+        let watched = Watched::new(&System);
+        tasks::apply(&watched, &w).map_err(|e| watched.failure(e))
+    })
+    .await
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|f| match f.kind {
+        Fail::Failed => bad(StatusCode::CONFLICT, f.words),
+        _ => failed(f),
+    })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
     s.queue.clear();
-    Ok(Json(serde_json::json!({ "out": out.trim() })))
+    Ok(Json(json!({ "out": out.trim(), "target": target })))
 }
 
 #[cfg(test)]
@@ -326,6 +364,10 @@ mod tests {
             .collect();
         assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)", "DONE 11-05 (1)"]);
         assert_eq!(all["rows"][3]["when"], "11-05  pr 63");
+        assert_eq!(
+            all["rows"][0]["owner"], "agent",
+            "who does it, the sheet with no tag"
+        );
         assert_eq!(all["today"], "2026-11-06");
         assert_eq!(all["table"]["total"], 4);
         assert!(
@@ -353,11 +395,29 @@ mod tests {
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
-        assert_eq!(one["table"]["states"][7]["name"], "urgent");
+        assert_eq!(one["table"]["states"][8]["name"], "urgent");
         assert_eq!(
-            one["table"]["states"][7]["n"], 0,
+            one["table"]["states"][8]["n"], 0,
             "the query narrows the chips"
         );
+    }
+
+    #[test]
+    fn the_tree_chip_sends_each_rows_depth_and_a_picked_sort_sends_none() {
+        let mut f = fixture();
+        f.rows[1].depth = 1;
+        let q = |sort: &str| BoardQuery {
+            s: tasks::TREE.into(),
+            sort: sort.into(),
+            ..Default::default()
+        };
+        let depth = |v: Value| -> Vec<u64> {
+            let rows = v["rows"].as_array().unwrap().clone();
+            rows.iter().map(|r| r["depth"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(depth(shown(&f, &q(""))).iter().sum::<u64>(), 1);
+        // NEGATIVE CONTROL: a sort the human picks reorders the rows, so no title steps in.
+        assert_eq!(depth(shown(&f, &q("text"))), [0, 0, 0]);
     }
 
     #[test]

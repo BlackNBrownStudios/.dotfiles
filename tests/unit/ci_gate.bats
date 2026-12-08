@@ -635,6 +635,22 @@ for s in steps:
         print(f"{name(s)}: gated on a pick step the job no longer has")
     if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in s.get("if", ""):
         print(f"{name(s)}: runs on a binary cache hit")
+# Each test step runs on exactly one matrix part, and each part runs a test step.
+parts = job.get("strategy", {}).get("matrix", {}).get("part", [])
+ran = set()
+for s in steps:
+    if "test-files" not in s.get("run", ""):
+        continue
+    on = re.fullmatch(r"matrix\.part == '([^']*)'", s.get("if", ""))
+    if not on:
+        print(f"{name(s)}: runs on no matrix part (want if: matrix.part == '<part>' alone)")
+    elif on[1] not in parts:
+        print(f"{name(s)}: runs on part {on[1]}, which the matrix lacks")
+    else:
+        ran.add(on[1])
+for p in parts:
+    if p not in ran:
+        print(f"part {p}: runs no test step")
 key = next((s["with"]["key"] for s in steps if s.get("id") == "bin"), "")
 crates, todo = [], [".local/src/notes-cli"]
 while todo:
@@ -665,9 +681,15 @@ PY
   sed 's/idle+=(notes)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noidle.yml"
   assert_output 'weights does not name notes idle when it picks nothing'
-  sed "/^      - name: Credit propose, on the real notes\$/a\\        if: steps.pick.outputs.run == 'true'" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
+  sed "/^      - name: Credit propose, on the real notes\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
   run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml"
-  assert_output 'Credit propose, on the real notes: gated on a pick step the job no longer has'
+  assert_output "$(printf '%s\n' 'Credit propose, on the real notes: gated on a pick step the job no longer has' 'Credit propose, on the real notes: runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)')"
+  sed "s/if: matrix.part == 'plan'\$/if: matrix.part == 'triage'/" "$WF" >"$BATS_TEST_TMPDIR/nopart.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/nopart.yml"
+  assert_output 'part plan: runs no test step'
+  sed "/^      - name: Board to queue join, on the real notes\$/{n;s/'plan'/'plna'/}" "$WF" >"$BATS_TEST_TMPDIR/badpart.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/badpart.yml"
+  assert_output 'Board to queue join, on the real notes: runs on part plna, which the matrix lacks'
   sed "/^      - name: Build notes\$/{n;s/steps.bin.outputs.cache-hit != 'true'/always()/}" "$WF" >"$BATS_TEST_TMPDIR/hit.yml"
   run notes_faults "$BATS_TEST_TMPDIR/hit.yml"
   assert_output 'Build notes: runs on a binary cache hit'
@@ -926,7 +948,7 @@ cancels_by() {
 @test "a new push cancels the branch's older runs: tests and fleet-agent by ref, gate guard by PR number (ar-6899)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows" f
   for f in tests fleet-agent; do cancels_by "$wf/$f.yml" ref; done
-  # gate-guard runs on pull_request_target, where github.ref is the base: its group is the PR number.
+  # gate-guard's callers run it on pull_request_target, where github.ref is the base: its group is the PR number.
   cancels_by "$wf/gate-guard.yml" pr
   # Negative controls: no cancel line, a group on the ref, and a ref workflow with its cancel dropped are each caught.
   grep -v 'cancel-in-progress: true' "$wf/gate-guard.yml" >"$BATS_TEST_TMPDIR/nocancel.yml"
@@ -939,6 +961,26 @@ cancels_by() {
   run cancels_by "$BATS_TEST_TMPDIR/tests-nocancel.yml" ref
   assert_failure
 }
+
+# own_triggers <file>: the event names under the workflow's top-level on:, one per line.
+own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
+
+@test "gate guard runs on pull_request in this public repo: GitHub blocks pull_request_target there, every run a startup_failure (ar-7916)" {
+  local gg="$BATS_TEST_DIRNAME/../../.github/workflows/gate-guard.yml"
+  run own_triggers "$gg"
+  assert_line pull_request
+  assert_line workflow_call
+  refute_line pull_request_target
+  # The docs check re-runs on a body edit only while edited stays in the types.
+  run sed -n '/^  pull_request:$/,/^  [a-z_]*:$/p' "$gg"
+  assert_output --regexp 'types: \[[^]]*edited'
+  # Negative control: the trigger before the fix is caught.
+  sed 's/^  pull_request:$/  pull_request_target:/' "$gg" >"$BATS_TEST_TMPDIR/prt.yml"
+  run own_triggers "$BATS_TEST_TMPDIR/prt.yml"
+  assert_line pull_request_target
+  refute_line pull_request
+}
+
 @test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
   # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.

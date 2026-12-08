@@ -5,7 +5,7 @@
 #   agentctl-inbox-triage --answer <ask id>
 #   agentctl-inbox-triage [--project <name>] --report [--json] | apply [--only <hash>]... | --change <hash> <json>
 #
-# A project whose page carries #inbox/off (Settings > Projects, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it (an outbox line tagged #p:<it> still moves there, and waits).
+# A project whose page carries #inbox/off (Flow's intake panel, `notes projects --inbox`) has its `## Inbox` left waiting: no sweep reads or files it (an outbox line tagged #p:<it> still moves there, and waits).
 # A pass starts by splitting lists (`notes outbox split`, `notes ptask <p> split`): two or more checkboxes under a line become one line per ask.
 # A `#ask` or `#investigate` outbox line is a question (a quick answer, a longer look): one read-only call answers it into today's notes inbox and the
 # line leaves the outbox (`notes outbox answer`), so it is never a row.
@@ -30,7 +30,7 @@
 # #normal or #low, from one Sonnet call per batch (the inbox-priority agent); --retag <word> also re-judges
 # the open rows tagged #<word>. Each answer is a priority and its reason, a slug of
 # .config/inbox-triage/rules/priority-reasons.tsv, written together (`notes ptask tag --why`); --reasons also asks every open row
-# with no #why/, whatever its priority, and a started one too. It only adds the reason: the listing marks each row whose priority it keeps `(keeps #<p>: <that priority's reasons>)`, and an untagged started row `(started, never below #normal)`, so the model answers what can be written; a row answered with another priority's reason is asked once more on its own, and that answer is said, not written (unless --retag names that priority; a human row is still never lowered). A row with no id is asked too and written by its raw line. A started row is otherwise never asked.
+# with no #why/, whatever its priority, and a started one too. It only adds the reason: the listing marks each row whose priority it keeps `(keeps #<p>: <that priority's reasons>)`, and an untagged started row `(started, never below #normal)`, so the model answers what can be written; a row answered with another priority's reason is asked once more on its own, and that answer is said and written at the row's own priority with that priority's closest reason (closest_reason; ask 90S7AX), so the row is not asked again the next night (unless --retag names that priority; a human row is still never lowered). A row with no id is asked too and written by its raw line. A started row is otherwise never asked.
 # --backlog --link puts each open typed row with no #of/ under an epic, one Sonnet
 # call per batch on the same lane: the model names the row's system and, when one fits, an open
 # feature epic or a new #new one; a row with neither goes under its system's standing epic
@@ -93,6 +93,8 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 # shellcheck source=../src/inbox-triage/lib/ask.sh
 . "$TRIAGE_LIB/ask.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/rowref.sh
+. "$TRIAGE_LIB/rowref.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/route.sh
 . "$TRIAGE_LIB/route.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/backlog.sh
@@ -277,7 +279,7 @@ pass() {
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
-
+  leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
   # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).

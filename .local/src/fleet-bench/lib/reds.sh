@@ -409,9 +409,23 @@ hold_reds() {
   return "$unread"
 }
 
-# reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable
+# reds_queue_lines <now> -> the queue lines of the last REDS_DAYS, one item a line
+reds_queue_lines() {
+  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(($1 - REDS_DAYS * 86400))" +%F)" 2>/dev/null
+}
+
+# reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable.
+# fleet-triage reads row holds from every item, so this one keeps them all.
 reds_items() {
-  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(($1 - REDS_DAYS * 86400))" +%F)" 2>/dev/null | jq -cs .
+  reds_queue_lines "$1" | jq -cs .
+}
+
+# red_cleanup_items <now> -> the red and cleanup items of the last REDS_DAYS as one array, the only
+# ones reds_json and its readers look at; rc 1 when unreadable. The rest are kept out as the lines
+# stream: 4k items (9 MB) were slurped and parsed again by five jq passes on every read, 195 of
+# them red, and agent-web re-runs this on each queue write (agent-web-bug-bash-1207).
+red_cleanup_items() {
+  reds_queue_lines "$1" | jq -cn "$JQ_LIB"'[inputs | select(tagged("red") or tagged("cleanup"))]'
 }
 
 # reds_live <hold_reds records> -> the row key of each thing red right now, one a line: every triage
@@ -514,7 +528,7 @@ watch_trips() {
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
   local t="$1" items holds live watches parsed alerted quarantined partial=0
-  items=$(reds_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
+  items=$(red_cleanup_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   parsed=$(red_titles "$items") || return 1
   alerted=$(routed_titles "$items") || return 1
   quarantined=$(quarantined_watches "$t") || return 1

@@ -28,12 +28,14 @@ mod epics;
 mod feed;
 mod fleet;
 mod focus;
+mod heap;
 mod hosts;
 mod infra;
 mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
+mod parked_asks;
 mod phone;
 mod pipelines;
 mod projects;
@@ -55,12 +57,12 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tasks;
 mod widget;
 mod worklog;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,20 +71,19 @@ use agent_core::{agent, parked, session};
 use anyhow::Result;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::home::{Home, Need};
-use hub_core::session_actions as actions;
+use hub_core::session_actions::{self as actions, Fail, Failure, Runner};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
 use hub_core::{boards, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::{Stream, StreamExt};
@@ -122,15 +123,16 @@ struct AppState {
     /// The paths agent-web could not watch, so changes there reach no page until a retry works.
     watch_off: WatchOff,
     infra: infra::Cache,
-    machines: infra::Pages,
-    pools: infra::Pages,
+    machines: infra::Pages<hub_core::machine_page::MachinePage>,
+    pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
     apps: infra::Pages,
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
-    work: worklog::Cache,
     intake: intake::Cache,
+    /// The inbox lines the task list joins (`outbox::ReviewCache`).
+    inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -162,8 +164,11 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The board (`notes board`) pushes no event, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
 const HOME_SECS: u64 = 30;
+/// Home's parts took 2.7 s at the median on razer: four times that (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const HOME_EVERY: Duration = Duration::from_secs(10);
 /// The Watch tab's sources: the fleet state and shepherd log (`classify`), and asks.
 const WATCH_KINDS: [&str; 2] = ["watch", "asks"];
 /// A session's status in the fleet state moves without an event too, so not kept past this.
@@ -172,6 +177,18 @@ type ApiResult<T> = Result<T, (StatusCode, String)>;
 
 fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
     (code, msg.into())
+}
+
+/// A command's failure as the page gets it, mapped here once (`hub_core::session_actions::Fail`):
+/// a refusal is the request's fault (400), a command that failed or could not start is the tool
+/// behind this server's (502), and one still running at `RUN_MAX` is a timeout (504).
+fn failed(f: Failure) -> (StatusCode, String) {
+    let code = match f.kind {
+        Fail::Refused => StatusCode::BAD_REQUEST,
+        Fail::Failed | Fail::NotRun => StatusCode::BAD_GATEWAY,
+        Fail::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+    };
+    (code, f.words)
 }
 
 /// The state every handler shares, over one event channel. Its own function so a test builds the
@@ -193,14 +210,15 @@ fn new_state(
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
-        work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
         shepherd: shepherd::Cache::new(events.subscribe()),
         live: cache::EventCache::new(events.subscribe(), &AGENTS_KINDS, "agents"),
-        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home"),
+        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home")
+            .at_most_every(HOME_EVERY),
         watch: cache::EventCache::new(events.subscribe(), &WATCH_KINDS, "watch"),
         events,
         watch_off,
@@ -217,14 +235,35 @@ fn new_state(
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    heap::runtime()?.block_on(serve())
+}
+
+/// The most heap one command agent-web runs through `System` may take: `AGENT_WEB_CHILD_MEM_MB`
+/// when it is a whole number of at least `MIN_MB`, else `CHILD_MEM_MB`. The default sits above the
+/// largest reader seen (`fleet-bench kpi`, 1.7 GB resident on 2026-12-07) and under the unit's
+/// `MemoryMax`, so one runaway `jq` fails its own read.
+fn child_data_limit() -> u64 {
+    const CHILD_MEM_MB: u64 = 4096; // mechanism: default above the largest reader, see above
+    const MIN_MB: u64 = 256; // mechanism: under this no reader starts, so it is a typo, not a cap
+    let mb = std::env::var("AGENT_WEB_CHILD_MEM_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|mb| *mb >= MIN_MB)
+        .unwrap_or(CHILD_MEM_MB);
+    mb.saturating_mul(1 << 20)
+}
+
+async fn serve() -> Result<()> {
+    // A request is held open while its command runs, so the runner answers at RUN_MAX.
+    actions::answer_within(actions::RUN_MAX);
+    actions::cap_children(child_data_limit());
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
-    let sites = Arc::new(sites::Sites::from_env(oauth.scheme()));
+    let sites = Arc::new(sites::Sites::from_env(oauth.base()));
     sites.read().await;
     tokio::spawn(sites.clone().run());
     // Transcripts alone write about four events a second; a cache read less often than the
@@ -243,6 +282,7 @@ async fn main() -> Result<()> {
         stopping,
         watch_off,
     ));
+    warm::keep_across_restarts(&state);
     tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -275,8 +315,8 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
+        .route("/api/log/intake/hours", get(intake::hours))
 }
 
 /// Every route, behind the layers each one needs.
@@ -290,9 +330,8 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
-        .route("/api/asks", get(asks))
         .route("/api/asks/answer", post(answer))
-        .route("/api/asks/parked", get(parked_asks))
+        .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
@@ -311,7 +350,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(flow_strip))
+        .route("/api/flow", get(tasks::rail))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -415,7 +454,7 @@ async fn serve_until(
         eprintln!("agent-web: stopping; answering the requests in flight first");
         let _ = stop.send(true);
     });
-    tokio::select! {
+    let served = tokio::select! {
         r = serve => r,
         _ = async {
             let _ = stopped.wait_for(|s| *s).await;
@@ -424,7 +463,10 @@ async fn serve_until(
             eprintln!("agent-web: stopped with requests still in flight after {drain:?}");
             Ok(())
         }
-    }
+    };
+    // After the drain, so a refresh that landed during it is the one kept.
+    let _ = tokio::task::spawn_blocking(cache::save_on_stop).await;
+    served
 }
 
 /// `stream` until `stopping` turns true.
@@ -471,18 +513,28 @@ fn guard_writes<S: Clone + Send + Sync + 'static>(app: Router<S>, base: &str) ->
     .layer(DefaultBodyLimit::max(audit::BODY_MAX))
 }
 
+/// A request that writes: every method but a read (a PUT saves the Daily note or the outbox, a
+/// DELETE drops a row), except typing into a pane.
+fn is_write(method: &Method, path: &str) -> bool {
+    ![Method::GET, Method::HEAD, Method::OPTIONS].contains(method) && path != "/api/send"
+}
+
 /// After a write through this server (an answer, a park, a board or session action), the first
-/// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
-/// the write before its file event lands. A module with its own cache clears it in its handler
+/// paint's own caches are outdated before its file event lands: the page's next read answers at
+/// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
-    let write = req.method() == axum::http::Method::POST && req.uri().path() != "/api/send";
+    let write = is_write(req.method(), req.uri().path());
     let res = next.run(req).await;
     if write && res.status().is_success() {
         s.live.clear();
         s.home.clear();
         s.watch.clear();
+        s.inbox.clear();
         projects::GATHERED.clear();
+        projects::written();
+        board::KEPT.clear();
+        sprints::clear();
     }
     res
 }
@@ -661,53 +713,14 @@ async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
     }
 }
 
-/// Run `prog` with plain arguments (never a shell), `stdin` piped in when given: its stdout on
-/// success, its stderr as a 400 the page shows otherwise.
-async fn run_cmd(prog: &str, args: &[&str], stdin: Option<&str>) -> ApiResult<String> {
-    let err = |e: std::io::Error| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("{prog}: {e}"));
-    let mut child = tokio::process::Command::new(prog)
-        .args(args)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(err)?;
-    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(text.as_bytes()).await.map_err(err)?;
-    }
-    let out = child.wait_with_output().await.map_err(err)?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(bad(
-            StatusCode::BAD_REQUEST,
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ))
-    }
-}
-
-/// The asks `set` names, from the one reader (`boards::ask_list`). A failed `agent-ask` is a 502
-/// the page says, never an empty list it would draw as nothing waiting.
-async fn read_asks(set: boards::AskSet) -> ApiResult<Json<Vec<boards::Ask>>> {
-    cache::off(move || boards::ask_list(&actions::System, set))
+/// One `agent-ask` write through the one runner (`System`: answered at `RUN_MAX`, the session
+/// ids dropped); a failure is answered by its kind (`failed`).
+async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
+    tokio::task::spawn_blocking(move || actions::System.attempt(&args, &[]))
         .await
-        .and_then(|r| r)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// What waits on the human now: a parked ask is left out until its date (agent-ask list --pending).
-async fn asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Pending).await
-}
-
-/// The parked asks, for Home's Parked fold.
-async fn parked_asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Parked).await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(|_| StatusCode::NO_CONTENT)
+        .map_err(failed)
 }
 
 #[derive(Deserialize)]
@@ -725,8 +738,7 @@ async fn park(Json(b): Json<ParkBody>) -> ApiResult<StatusCode> {
         return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
     }
     let verb = if b.unpark { "unpark" } else { "park" };
-    run_cmd("agent-ask", &[verb, &b.id], None).await?;
-    Ok(StatusCode::NO_CONTENT)
+    ask_write(actions::argv(&["agent-ask", verb, &b.id])).await
 }
 
 #[derive(Deserialize)]
@@ -794,19 +806,7 @@ async fn answer(Json(b): Json<AnswerBody>) -> ApiResult<StatusCode> {
     if answer.is_empty() {
         return Err(bad(StatusCode::BAD_REQUEST, "empty answer"));
     }
-    let out = tokio::process::Command::new("agent-ask")
-        .args(["answer", &b.id, &answer])
-        .output()
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("agent-ask: {e}")))?;
-    if out.status.success() {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(bad(
-            StatusCode::BAD_REQUEST,
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ))
-    }
+    ask_write(actions::argv(&["agent-ask", "answer", &b.id, &answer])).await
 }
 
 async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> {
@@ -975,10 +975,27 @@ async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Val
 }
 
 /// The kblab Overview's Directory (`hub_core::sites::List::directory`) from the site list in use,
-/// the last good one while a read fails; a 503 saying why when there is none.
-async fn directory(State(s): State<Shared>) -> ApiResult<Json<hub_core::sites::Directory>> {
+/// the last good one while a read fails, as one shared table under the view keys (q, s, sort,
+/// dir); a 503 saying why when there is none.
+async fn directory(
+    State(s): State<Shared>,
+    Query(v): Query<infra::ViewQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
     match s.sites.current() {
-        Some(list) => Ok(Json(list.directory())),
+        Some(list) => {
+            let d = list.directory();
+            let key = |k: &str| v.get(k).map_or("", String::as_str);
+            let view =
+                View::new::<hub_core::sites::DirHost>(key("q"), key("s"), key("sort"), key("dir"));
+            let (rows, mut table) = view.summary(&d.rows);
+            table.links = table::links(&rows);
+            Ok(Json(serde_json::json!({
+                "rows": rows,
+                "skipped": d.skipped,
+                "unlisted": d.unlisted,
+                "table": table,
+            })))
+        }
         None if s.sites.configured() => Err(bad(
             StatusCode::SERVICE_UNAVAILABLE,
             "The site list has not been read yet, so there is no Directory.",
@@ -1001,33 +1018,28 @@ async fn home_read(s: &Shared) -> Result<Home, String> {
 async fn home_inputs(
     s: Shared,
 ) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
-    let (infra, queue, parts) = tokio::join!(
+    let (infra, queue, parts, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
-        s.home.get((), HomeParts::read)
+        s.home.get((), HomeParts::read),
+        board::kept()
     );
     let p = parts?;
+    let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
-        let mut home = hub_core::home::build(
-            Some(&p.state),
-            Some(&queue),
-            Some(&p.board),
-            Some(&infra),
-            hub_core::jobs::now(),
-        );
-        home.set_proposals(&p.open);
+        let home = cards::build_home(&p, &queue, &feed, &infra);
         (home, p.state.clone(), queue)
     })
     .await
 }
 
-/// Home's reads that no other tab keeps: the fleet state with its live asks, the board and the
-/// open proposals. `home_read` joins them with the queue and infra caches on each request, so
+/// Home's reads that no other tab keeps: the fleet state with its live asks and the open
+/// proposals. `home_read` joins them with the queue, infra and board caches on each request, so
 /// Home is as fresh as the freshest of them and never caches another cache.
+#[derive(Serialize, Deserialize)]
 struct HomeParts {
     state: serde_json::Value,
-    board: Result<hub_core::tasks::Feed, String>,
     open: Result<Vec<hub_core::proposals::Proposal>, String>,
 }
 
@@ -1035,7 +1047,6 @@ impl HomeParts {
     fn read() -> Self {
         HomeParts {
             state: boards::state(&boards::fleet_state(), &actions::System),
-            board: hub_core::tasks::feed(&actions::System),
             open: hub_core::proposals::read(&actions::System),
         }
     }
@@ -1077,6 +1088,9 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
+    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One machine's page, read only when `#infra/machines/<host>` opens. An unknown name is a 404.
@@ -1084,7 +1098,7 @@ async fn infra_machine(
     State(s): State<Shared>,
     Query(q): Query<MachineQuery>,
 ) -> ApiResult<Response> {
-    let json = s.machines.machine(s.clone(), q.host).await?;
+    let json = s.machines.machine(s.clone(), q.host, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1102,30 +1116,15 @@ async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> Api
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
+    /// Its tables' view keys (`infra::POOL_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One pool's page, read only when `#infra/pools/<pool>` opens. An unknown name is a 404.
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
-    let json = s.pools.pool(s.clone(), q.name).await?;
+    let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
-}
-
-/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds.
-async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
-    // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
-    queue.verdict = Some(verdict);
-    tokio::task::spawn_blocking(move || {
-        let read = hub_core::pipeline::read();
-        let stages = hub_core::stage_switch::Stages::read();
-        let now = chrono::Utc::now().timestamp();
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
-        serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
-    })
-    .await
-    .map(Json)
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// The reads that head the front pages: the Overview's vitals and sections, then Home's chain strip and card grid.
@@ -1235,14 +1234,21 @@ async fn build_log(Query(key): Query<hub_core::builds::RunKey>) -> ApiResult<Res
     Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
-/// The opened run's header, jobs and steps.
+/// The opened run's header, jobs and steps, its jobs cut to the view keys under `j` (`builds::JOBS_PRE`).
 async fn build_detail(
     State(s): State<Shared>,
     Query(key): Query<hub_core::builds::RunKey>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = builds::detail(key, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, builds::JOBS_PRE);
+    let body = builds::detail(
+        key,
+        keys.view::<hub_core::run_detail::JobRow>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1291,13 +1297,21 @@ async fn pipelines_list(State(s): State<Shared>, Query(q): Query<pipelines::Quer
         .into_response()
 }
 
+/// The pipeline `q` names, its last runs cut to the view keys under `lr` (`pipelines::RUNS_PRE`).
 async fn pipelines_detail(
     State(s): State<Shared>,
     Query(q): Query<pipelines::DetailQuery>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = pipelines::detail(q, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, pipelines::RUNS_PRE);
+    let body = pipelines::detail(
+        q,
+        keys.view::<hub_core::pipelines::DetailRun>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1312,7 +1326,10 @@ async fn tests_cases(
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
-async fn alerts_board(State(s): State<Shared>, Query(q): Query<alerts::Query>) -> Response {
+async fn alerts_board(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         s.alerts.get(&s.infra, q).await,

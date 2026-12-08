@@ -81,6 +81,13 @@ pub struct QueueView {
     pub approved: BTreeSet<String>,
     /// The inbox read's gate: one at a time, and one more if asked during it.
     pub inbox_read: crate::app::Read,
+    /// The rail picked a link with a panel (intake or dispatch, `flowgates::PANELS`): its key, and
+    /// its panel draws under the rail.
+    pub gates_open: Option<&'static str>,
+    /// The open panel's read, None until it has read it.
+    pub gates: Option<crate::flowgates::Gates>,
+    /// The panel read's gate.
+    pub gates_read: crate::app::Read,
     /// The action now running, as "cancel <slug>".
     pub running: Option<String>,
     /// The last action's answer: agent-queue's output, or why it failed.
@@ -110,6 +117,9 @@ impl Default for QueueView {
             inbox: None,
             approved: BTreeSet::new(),
             inbox_read: Default::default(),
+            gates_open: None,
+            gates: None,
+            gates_read: Default::default(),
             running: None,
             said: None,
             history: None,
@@ -120,8 +130,9 @@ impl Default for QueueView {
 impl QueueView {
     /// A request for the tab (`hub --tab "queue running"`): an old section id (`next`, `pr`,
     /// `stuck`) or a state chip (`ready`, `on a PR`) opens the table on that chip, `candidates`
-    /// opens that fold, `flow`, `state`, `table` and `inbox` (agent-web's section, which the rail
-    /// names) are the page as it is, and any other word is
+    /// opens that fold, `gates` and `controls` pick intake and dispatch on the rail and open their
+    /// panel, `flow`, `state`,
+    /// `table` and `inbox` (agent-web's section, which the rail names) are the page as it is, and any other word is
     /// the query, over every row (a slug names a done item as often as a live one). The table
     /// starts from its own view.
     pub fn open(&mut self, query: &str) {
@@ -134,11 +145,19 @@ impl QueueView {
                 .copied()
                 .find(|s| s.eq_ignore_ascii_case(q))
         });
+        let panel = crate::flowgates::link_of(q);
         match chip {
             _ if q.is_empty() => {}
             Some(chip) => self.table.view.state = chip.into(),
             None if q.eq_ignore_ascii_case("candidates") => self.cands_open = true,
             None if q.eq_ignore_ascii_case(hub_core::flow::INBOX_TABLE) => self.inbox_open = true,
+            None if panel.is_some() => {
+                self.line.pick(panel.unwrap_or_default());
+                if self.gates_open != panel {
+                    self.gates = None;
+                }
+                self.gates_open = panel;
+            }
             None if ["flow", "state", "table"]
                 .iter()
                 .any(|s| q.eq_ignore_ascii_case(s)) => {}
@@ -151,8 +170,17 @@ impl QueueView {
 
     /// The rail picked `e`, as a click on the web's rail does: a state the one table lists opens
     /// the table on its chip, the backlog opens the candidates, the inbox opens its fold, any
-    /// other entry leaves them.
+    /// other entry leaves them; intake and dispatch open their panel, and any other entry shuts it.
     pub fn follow(&mut self, e: hub_core::flow::Pick<'_>) {
+        // A shut or changed panel drops its read, so the next pick reads afresh, as the web's does.
+        let open = match e {
+            hub_core::flow::Pick::Link(l) => crate::flowgates::panel(&l.key),
+            _ => None,
+        };
+        if open != self.gates_open {
+            self.gates = None;
+        }
+        self.gates_open = open;
         let hub_core::flow::Pick::Node(n) = e else {
             return;
         };
@@ -255,6 +283,11 @@ impl QueueView {
     /// Whether the open fold wants a read: it is open and holds none.
     pub fn wants_inbox(&self) -> bool {
         self.inbox_open && self.inbox.is_none()
+    }
+
+    /// Whether the open link panel wants a read: one is open and holds none.
+    pub fn wants_gates(&self) -> bool {
+        self.gates_open.is_some() && self.gates.is_none()
     }
 
     /// An inbox read; an approval whose line has gone, or whose answer changed, goes with it.
@@ -643,6 +676,20 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
     .fit(w, p.head())
 }
 
+/// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
+/// merges by hour for done's detail (None when the kept day record is not today's).
+pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
+
+/// The rail, and under it the picked link's panel (intake or dispatch).
+fn rail(flow: Flow, v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = flowline::lines(flow.0, &v.line, flow.1, flow.2, p, w);
+    if let Some(link) = v.gates_open {
+        out.push(Line::raw(""));
+        out.extend(crate::flowgates::lines(link, v.gates.as_ref(), p, w));
+    }
+    out
+}
+
 /// The page, one line per table row. `win` is the app's scroll and the body's height: a row line
 /// outside both that window and a body's height around the selection (where the app scrolls to
 /// keep it in view) is left blank, so a frame formats a screen of rows, not thousands; the line
@@ -653,13 +700,13 @@ pub fn page(
     q: &Queue,
     v: &QueueView,
     cands: Option<&Result<Candidates, String>>,
-    flow: (&Rail, bool),
+    flow: Flow,
     p: Palette,
     now: i64,
     w: usize,
     win: Option<(usize, usize)>,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut out = flowline::lines(flow.0, &v.line, flow.1, p, w);
+    let mut out = rail(flow, v, p, w);
     for e in &q.errors {
         out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
     }

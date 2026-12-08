@@ -69,9 +69,18 @@ struct Endpoints {
     endpoints: Vec<Entry>,
 }
 
-/// The endpoints, written only by agent-web.
-fn endpoints_file() -> PathBuf {
-    agent_core::paths::home_state("agent-web/push-endpoints.json")
+/// The endpoints, written only by this file, in the synced (private) agent store: agent-web runs
+/// on the fleet-lease holder, so a phone registered with one holder is pushed to by the next (a
+/// per-machine file left the phone unregistered after each lease move, 2026-12-07). Reads and the
+/// write resolve it here alone.
+fn endpoints_file() -> std::io::Result<PathBuf> {
+    let dir = agent_core::store_write_dir!("agent-web").map_err(std::io::Error::other)?;
+    Ok(dir.join("push-endpoints.json"))
+}
+
+/// The registered endpoints, as `Endpoints::load` reads them.
+fn registered() -> std::io::Result<Vec<Entry>> {
+    Ok(Endpoints::load(&endpoints_file()?)?.endpoints)
 }
 
 /// The last send's result, for the push watch and for troubleshooting.
@@ -117,11 +126,15 @@ fn named_host(rest: &str) -> bool {
 }
 
 impl Endpoints {
-    fn load(f: &Path) -> Endpoints {
-        std::fs::read_to_string(f)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+    /// None registered when the file is missing; an error when it is there but does not read or
+    /// parse, so `edit` never writes one endpoint over the others a sync was replacing.
+    fn load(f: &Path) -> std::io::Result<Endpoints> {
+        match std::fs::read_to_string(f) {
+            Ok(t) => serde_json::from_str(&t)
+                .map_err(|e| std::io::Error::other(format!("{} does not parse: {e}", f.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Endpoints::default()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Adds or refreshes `e`; past `MAX_ENDPOINTS` the oldest goes.
@@ -143,8 +156,8 @@ impl Endpoints {
 /// Applies `change` to the endpoints file under the lock, written whole through a temp file.
 fn edit(change: impl FnOnce(&mut Endpoints)) -> std::io::Result<()> {
     let _held = ENDPOINTS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let f = endpoints_file();
-    let mut eps = Endpoints::load(&f);
+    let f = endpoints_file()?;
+    let mut eps = Endpoints::load(&f)?;
     change(&mut eps);
     widget::record(&f, &serde_json::to_value(&eps).unwrap_or_default())
 }
@@ -347,7 +360,18 @@ async fn post(endpoint: &str) -> Answer {
 
 /// Sends to each endpoint in turn (a phone holds one per widget) and drops the gone ones.
 async fn send_all() -> Sent {
-    let eps = Endpoints::load(&endpoints_file()).endpoints;
+    let eps = match registered() {
+        Ok(eps) => eps,
+        // Unreadable is a failed send, so push.json and the push watch say why.
+        Err(e) => {
+            return Sent {
+                at: hub_core::jobs::now(),
+                failed: 1,
+                error: Some(format!("endpoints unread: {e}")),
+                ..Sent::default()
+            }
+        }
+    };
     let mut sent = Sent {
         at: hub_core::jobs::now(),
         endpoints: eps.len(),
@@ -400,8 +424,9 @@ pub async fn run(s: Shared) {
             // A rate limit, not a wait for a signal: pokes that come meanwhile fold into this one.
             tokio::time::sleep_until(t).await;
         }
-        // No phone registered: nothing to tell, so no card read either.
-        if Endpoints::load(&endpoints_file()).endpoints.is_empty() {
+        // No phone registered: nothing to tell, so no card read either. An unreadable file goes on
+        // to `send_all`, which records it.
+        if registered().is_ok_and(|eps| eps.is_empty()) {
             continue;
         }
         let cards = crate::cards::read(&s).await;
@@ -575,7 +600,29 @@ mod tests {
 
     #[test]
     fn the_files_are_the_paths_the_readme_names() {
-        assert!(endpoints_file().ends_with(".local/state/agent-web/push-endpoints.json"));
+        let eps = endpoints_file().unwrap();
+        assert_eq!(
+            eps,
+            agent_core::store::path("agent-web").join("push-endpoints.json")
+        );
         assert!(result_file().ends_with(".local/state/agent-web/push.json"));
+    }
+
+    #[test]
+    fn a_missing_file_is_no_phone_but_a_bad_one_is_an_error_never_empty() {
+        let dir = std::env::temp_dir().join(format!("agent-web-push-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("push-endpoints.json");
+        assert_eq!(Endpoints::load(&f).unwrap(), Endpoints::default());
+        // A sync replacing the file mid-read, or a conflict, must not read as no phones, or the
+        // next registration would write one endpoint over the rest.
+        std::fs::write(&f, "{\"endpoints\": [").unwrap();
+        assert!(Endpoints::load(&f)
+            .unwrap_err()
+            .to_string()
+            .contains("does not parse"));
+        std::fs::write(&f, r#"{"endpoints":[{"endpoint":"https://ntfy.example.org/up1","client":"tilecast","at":1}]}"#).unwrap();
+        assert_eq!(Endpoints::load(&f).unwrap().endpoints.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

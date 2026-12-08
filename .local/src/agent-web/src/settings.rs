@@ -14,12 +14,19 @@ use axum::http::StatusCode;
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
+use hub_core::layout;
 use hub_core::projects;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Runner, System};
 use hub_core::settings::{self, End, Set};
-use hub_core::settings_live::{self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq};
-use hub_core::settings_page::{self, Event, Page};
-use serde::Deserialize;
+use hub_core::settings_live::{
+    self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq, WatchRow,
+};
+use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
+use hub_core::settings_rows::{DispatchSwitches, IntakeSwitches};
+use hub_core::table::{self, Keys, Row};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
@@ -30,7 +37,7 @@ use crate::{bad, ApiResult};
 /// read at once, so this only bounds the stale-days clock: a standing override turns stale by time.
 const SETTINGS_SECS: u64 = 120;
 
-static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
+pub(crate) static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
 
 /// The live switches (holds, the machine mode, the watches) are files and a CLI no event
 /// follows, so they are read again after this long, and at once after any write made here. The Settings
@@ -43,7 +50,7 @@ static LIVE: ReadCache<Live, LIVE_SECS> = ReadCache::new("settings-live");
 /// this bounds how long a rollout state shown as pending stays so after Flux applied it.
 const APPS_SECS: u64 = 30;
 
-static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
+pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
 /// The Settings tab's routes: the page, one key's history, the live switches, the Apps group, the project switches and the audited writes.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
@@ -77,11 +84,55 @@ pub async fn read() -> Result<Arc<Page>, String> {
     .await
 }
 
-pub async fn get() -> ApiResult<Json<Page>> {
+/// The view keys' prefixes of the four switch tables, the same in each page's URL and here:
+/// Flow's intake link (flow-intake.js) and dispatch link (flow-dispatch.js), Settings' Holds and
+/// Watches (settings-live.js).
+const INTAKE_PRE: &str = "gb";
+const DISPATCH_PRE: &str = "dp";
+const HOLDS_PRE: &str = "h";
+const WATCHES_PRE: &str = "w";
+
+/// One switch table cut to the view `pre`'s keys ask for and paged at `section`'s size: the rows
+/// it keeps and the controls that drew it.
+fn cut<R: Row + Serialize>(
+    rows: &[R],
+    q: &HashMap<String, String>,
+    pre: &str,
+    section: &str,
+) -> Value {
+    let k = Keys::of(q, pre);
+    let (mut rows, mut t) = k.view::<R>().summary(rows);
+    table::page(&mut rows, &mut t, k.page(), layout::page_rows(section));
+    json!({ "rows": rows, "table": t })
+}
+
+/// The projects group as Flow draws it: its rows twice, once per link panel's table, each with its
+/// own view (`intake` under `gb`, `dispatch` under `dp`), in place of the one list.
+fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
+    let intake: Vec<_> = g.rows.iter().cloned().map(IntakeSwitches).collect();
+    let dispatch: Vec<_> = g.rows.iter().cloned().map(DispatchSwitches).collect();
+    json!({
+        "error": g.error,
+        "focus_hours": g.focus_hours,
+        "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
+        "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
+    })
+}
+
+/// The page, its projects as the two switch tables the query's views ask for.
+fn page_shown(p: &Page, q: &HashMap<String, String>) -> Result<Value, String> {
+    let mut v = serde_json::to_value(p).map_err(|e| e.to_string())?;
+    v["projects"] = projects_shown(&p.projects, q);
+    Ok(v)
+}
+
+pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let p = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json((*p).clone()))
+    page_shown(&p, &q)
+        .map(Json)
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 #[derive(Deserialize)]
@@ -100,7 +151,7 @@ pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>
 
 /// A standing override or a window for a registry key.
 pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
-    let r = act(move || settings::set(&System, &b)).await;
+    let r = act(move |r| settings::set(r, &b)).await;
     if r.is_ok() {
         written();
     }
@@ -109,7 +160,7 @@ pub async fn set(Json(b): Json<Set>) -> ApiResult<StatusCode> {
 
 /// End a window (by its start) or the standing override.
 pub async fn end(Json(b): Json<End>) -> ApiResult<StatusCode> {
-    let r = act(move || settings::end(&System, &b)).await;
+    let r = act(move |r| settings::end(r, &b)).await;
     if r.is_ok() {
         written();
     }
@@ -128,8 +179,7 @@ pub struct ProjectBody {
 
 /// Set one project's switch. The cards read intake, so their read is dropped with the page's.
 pub async fn set_project(Json(b): Json<ProjectBody>) -> ApiResult<StatusCode> {
-    let r =
-        act(move || projects::set_switch(&System, &b.profile, &b.name, &b.field, &b.value)).await;
+    let r = act(move |r| projects::set_switch(r, &b.profile, &b.name, &b.field, &b.value)).await;
     if r.is_ok() {
         crate::projects::GATHERED.clear();
         written();
@@ -143,47 +193,75 @@ pub async fn live_read() -> Result<Arc<Live>, String> {
     LIVE.get((), off(|| settings_live::read(&System))).await
 }
 
-pub async fn live() -> ApiResult<Json<Live>> {
+/// The switches, the holds and the watches each cut to the view the query asks for. `held` names
+/// every hold in force whatever the view shows, so a hold's toast says what it replaced and a
+/// standing hold warns the Switches head even when a search hides it.
+fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
+    let mut v = serde_json::to_value(l).map_err(|e| e.to_string())?;
+    let held: Vec<Value> = l
+        .holds
+        .rows
+        .iter()
+        .map(|r| json!({ "resource": r.resource, "by": r.by, "until": r.until, "level": r.level }))
+        .collect();
+    let holds = cut(&l.holds.rows, q, HOLDS_PRE, "settings/holds");
+    let watches = cut::<WatchRow>(&l.watches.rows, q, WATCHES_PRE, "settings/watches");
+    v["holds"]["rows"] = holds["rows"].clone();
+    v["holds"]["table"] = holds["table"].clone();
+    v["holds"]["held"] = held.into();
+    v["watches"]["rows"] = watches["rows"].clone();
+    v["watches"]["table"] = watches["table"].clone();
+    Ok(v)
+}
+
+pub async fn live(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let l = live_read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json((*l).clone()))
+    live_shown(&l, &q)
+        .map(Json)
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 /// Switch the machine mode, or `auto` to give it back to the clock.
 pub async fn mode(Json(b): Json<ModeReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::mode(&System, &b)).await
+    live_act(move |r| settings_live::mode(r, &b)).await
 }
 
 /// Pause or resume one Sentinel watch.
 pub async fn watch(Json(b): Json<WatchReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::watch(&System, &b)).await
+    live_act(move |r| settings_live::watch(r, &b)).await
 }
 
 /// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
 pub async fn quarantine(Json(b): Json<QuarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::quarantine(&System, &b)).await
+    live_act(move |r| settings_live::quarantine(r, &b)).await
 }
 
 /// End a quarantine early (`watch-companion-loop unquarantine`).
 pub async fn unquarantine(Json(b): Json<UnquarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::unquarantine(&System, &b)).await
+    live_act(move |r| settings_live::unquarantine(r, &b)).await
 }
 
 /// A live write; the switches are read afresh whether it worked or not, since a refusal can come from
 /// what changed under the page.
 async fn live_act(
-    f: impl FnOnce() -> Result<String, String> + Send + 'static,
+    f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
 ) -> ApiResult<StatusCode> {
     let r = act(f).await;
-    LIVE.clear();
+    live_written();
     r
+}
+
+/// The live switches read afresh: a live write, or an `/api/action` row that set or lifted a hold.
+pub(crate) fn live_written() {
+    LIVE.clear();
 }
 
 /// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
 pub(crate) fn written() {
     LAST.clear();
-    crate::costs::outdate();
+    crate::costs::written();
 }
 
 /// The flags read, kept `APPS_SECS`. An unread page is answered and tried again on the next request.
@@ -240,9 +318,99 @@ pub async fn counts(Query(q): Query<CountsQuery>) -> ApiResult<Json<app_flags::C
 /// Flip one flag on master: a commit that Flux rolls out, so the page reads again at once and shows
 /// it pending until the cluster holds it.
 pub async fn flip(Json(b): Json<FlagSet>) -> ApiResult<StatusCode> {
-    let r = act(move || app_flags::set(&System, &b)).await;
+    let r = act(move |r| app_flags::set(r, &b)).await;
     if r.is_ok() {
         APPS.clear();
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hub_core::display::Shown;
+    use hub_core::settings_live::{HoldRow, WatchRow};
+    use hub_core::settings_page::ProjectRow;
+
+    fn q(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn names(v: &Value, key: &str) -> Vec<String> {
+        v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r[key].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn live() -> Live {
+        let hold = |resource: &str, by: &str| HoldRow {
+            resource: resource.into(),
+            kind: "resource".into(),
+            by: by.into(),
+            until: "-".into(),
+            reason: Shown::note("held"),
+            level: "ok",
+            ..HoldRow::default()
+        };
+        let watch = |name: &str, state: &str| WatchRow {
+            name: name.into(),
+            state: state.into(),
+            system: "fleet".into(),
+            ..WatchRow::default()
+        };
+        let mut l = Live::default();
+        l.holds.rows = vec![hold("dispatch", "human"), hold("gpu", "agent-3")];
+        l.watches.rows = vec![
+            watch("disk-pressure", "TRIP"),
+            watch("gateway-latency", "OK"),
+        ];
+        l
+    }
+
+    #[test]
+    fn each_live_table_takes_its_own_view_and_held_keeps_every_hold() {
+        let v = live_shown(&live(), &q(&[("hq", "by:agent-3"), ("ws", "red")])).unwrap();
+        assert_eq!(names(&v["holds"], "resource"), ["gpu"]);
+        assert_eq!(v["holds"]["table"]["total"], 2);
+        assert_eq!(
+            v["holds"]["held"].as_array().unwrap().len(),
+            2,
+            "a search must not hide what a hold replaces"
+        );
+        assert_eq!(names(&v["watches"], "name"), ["disk-pressure"]);
+        assert_eq!(v["watches"]["table"]["state"], "red");
+    }
+
+    #[test]
+    fn flow_gets_the_projects_as_two_tables_with_their_own_views() {
+        let row = |name: &str, intake: &'static str, dispatch: &'static str| ProjectRow {
+            profile: "personal".into(),
+            name: name.into(),
+            intake: intake.into(),
+            inbox: "on".into(),
+            dispatch: dispatch.into(),
+            prio: "normal".into(),
+            ..ProjectRow::default()
+        };
+        let mut p = Page::default();
+        p.projects.rows = vec![
+            row("dotfiles", "open", "off"),
+            row("home-config", "paused", "on"),
+        ];
+        let v = page_shown(&p, &q(&[("gbs", "paused"), ("dpq", "dispatch:off")])).unwrap();
+        let g = &v["projects"];
+        assert!(
+            g.get("rows").is_none(),
+            "the one list is gone, each panel draws its own table"
+        );
+        assert_eq!(names(&g["intake"], "name"), ["home-config"]);
+        assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
+        assert_eq!(g["intake"]["table"]["total"], 2);
+    }
 }

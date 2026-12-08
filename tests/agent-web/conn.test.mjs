@@ -24,11 +24,13 @@ const doc = {
 };
 const streams = [];
 let agentsRead = null;
+const urls = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, URLSearchParams, history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
   // The sessions read waits until the test lets it land; every other read answers at once.
   fetch: (url) => new Promise((done) => {
+    urls.push(url);
     const reply = () => done({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] });
     if (url.startsWith("/api/agents")) agentsRead = reply; else reply();
   }),
@@ -38,7 +40,7 @@ const ctx = vm.createContext({
   // Reads and drawing other scripts own (waiting.js, home.js, sessions.js); this test loads app.js alone.
   refreshAsks: () => Promise.resolve(), refreshHome: () => Promise.resolve(), renderBadge() {}, sst: { render() {} }, renderHome() {},
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "app.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "app.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const settle = () => new Promise((r) => setImmediate(r));
 const land = async () => { await settle(); agentsRead?.(); agentsRead = null; await settle(); await settle(); };
 const pill = parts["live-off"];
@@ -89,6 +91,29 @@ test("a hidden tab that fell behind catches up when it comes back; negative cont
   assert.equal(pill.hidden, true, "nothing missed, nothing said");
 });
 
+test("a frame that is not JSON throws nothing: the line says an update was not read and the page catches up", async () => {
+  const es = streams.at(-1);
+  assert.doesNotThrow(() => es.onmessage({ data: "{not json" }));
+  assert.match(pill.innerHTML, /^update not read \(.+\), catching up$/);
+  assert.equal(pill.hidden, false);
+  await land();
+  assert.equal(pill.hidden, true, "caught up, nothing left to say");
+});
+
+test("a bad frame in a hidden tab only marks it behind, like a good one; it catches up when it comes back", async () => {
+  const es = streams.at(-1);
+  doc.hidden = true;
+  agentsRead = null;
+  es.onmessage({ data: "{not json" });
+  assert.equal(pill.hidden, true, "nothing said to a tab nobody looks at");
+  assert.equal(agentsRead, null, "and nothing read");
+  doc.hidden = false;
+  heard.visibilitychange.forEach((f) => f());
+  assert.equal(pill.innerHTML, "catching up");
+  await land();
+  assert.equal(pill.hidden, true);
+});
+
 test("paths the server cannot watch still say so, below a drop", async () => {
   const es = streams.at(-1);
   es.onmessage({ data: JSON.stringify({ kind: "live", off: ["/a"] }) });
@@ -101,27 +126,6 @@ test("paths the server cannot watch still say so, below a drop", async () => {
   assert.equal(pill.innerHTML, "live updates off, reload to refresh");
 });
 
-test("coalesce: a call while a read runs returns that run, its trailing refetch included", async () => {
-  const lands = [];
-  let n = 0;
-  const read = vm.runInContext("coalesce", ctx)(() => new Promise((r) => lands.push(() => { n++; r(); })));
-  const first = read(), second = read(), third = read();
-  assert.equal(second, first, "one run");
-  assert.equal(third, first);
-  let done = false;
-  second.then(() => { done = true; });
-  lands.shift()();
-  await settle();
-  assert.equal(done, false, "the trailing refetch has not landed");
-  assert.equal(lands.length, 1, "three calls, two reads");
-  lands.shift()();
-  await settle();
-  assert.equal(done, true);
-  assert.equal(n, 2);
-  // NEGATIVE CONTROL: a call after the run ends starts a new one.
-  assert.notEqual(read(), first);
-});
-
 test("setTab takes the last tab's mark off and marks the new one once its reads land, a path heard before included", async () => {
   assert.equal(parts.main.dataset.drawn, "kblab", "the stream is open and every read landed");
   vm.runInContext('TABS.costs = { show() { api("/api/agents"); } }; setTab("costs")', ctx);
@@ -130,14 +134,30 @@ test("setTab takes the last tab's mark off and marks the new one once its reads 
   assert.equal(parts.main.dataset.drawn, "costs");
 });
 
-test("a cache that landed re-reads only the open tab, the sidebar's re-reads the sidebar; negative control: a closed tab reads nothing", async () => {
-  vm.runInContext('globalThis.heardBy = []; TABS.home = { show() {}, onEvent(ev) { heardBy.push(["home", ev.kind]); } }; TABS.flow = { show() {}, onEvent(ev) { heardBy.push(["queue", ev.kind]); } }; st.tab = "home"', ctx);
+test("a cache that landed tells no tab to resync (query.js marks what it fed stale), and the sidebar's re-reads the sidebar", async () => {
+  vm.runInContext('globalThis.heardBy = []; TABS.home = { show() {}, onEvent(ev) { heardBy.push(["home", ev.kind]); } }; st.tab = "home"', ctx);
   const es = streams.at(-1);
   es.onmessage({ data: JSON.stringify({ kind: "ready", of: "queue" }) });
-  assert.equal(vm.runInContext("JSON.stringify(heardBy)", ctx), '[["home","resync"]]', "the open tab reads again, the closed one does not");
+  assert.equal(vm.runInContext("JSON.stringify(heardBy)", ctx), "[]", "a shown tab's stale reads re-read through QUERY_READY (query.test), never a whole resync");
   agentsRead = null;
   es.onmessage({ data: JSON.stringify({ kind: "ready", of: "agents" }) });
   assert.ok(agentsRead, "the sidebar reads again");
-  assert.equal(vm.runInContext("heardBy.length", ctx), 1, "and no tab does");
+  assert.equal(vm.runInContext("heardBy.length", ctx), 0, "and no tab hears it");
   await land();
+});
+
+test("a reopen after a drop reads the action table again (a new server binary's rows); negative control: a stream that never dropped does not", async () => {
+  const actions = () => urls.filter((u) => u === "/api/action").length;
+  heard.DOMContentLoaded.forEach((f) => f());
+  let es = streams.at(-1);
+  es.onopen();
+  await land();
+  const before = actions();
+  es.onopen();
+  await land();
+  assert.equal(actions(), before, "an open with no drop before it reads no rows");
+  es.onerror();
+  es.onopen();
+  await land();
+  assert.equal(actions(), before + 1, "the reopen read /api/action");
 });

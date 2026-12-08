@@ -21,7 +21,7 @@ const ctx = vm.createContext({
   location: { pathname: "/", hash: "" }, history: { replaceState() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "" }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "stack.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "stack.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 
 const flow = (o = {}) => ({
@@ -73,7 +73,7 @@ test("the state pill takes the row's level", () => {
 
 test("a broken flow's reasons are error panels, not bare divs", () => {
   const h = detail(flow({ state: "broken", level: "bad", why: ["~/docs/states.md: no heading #nope", "tests/gone.bats is gone"] }), DOC);
-  assert.equal((h.match(/<div class="err">/g) || []).length, 2, "one panel for each reason");
+  assert.equal((h.match(/<div class="kb-card err">/g) || []).length, 2, "one panel for each reason");
   assert.ok(!/class="bad"/.test(h), "the unstyled div.bad is gone");
   assert.ok(!/class="err"/.test(detail(flow(), DOC)), "an ok flow draws no panel");
 });
@@ -90,7 +90,7 @@ test("before the doc is read the head is there with a reading line, and a failed
   assert.match(reading, /Reading ~\/\.config\/agentctl\/ARCHITECTURE\.md#inbox\.\.\./);
   const failed = detail(flow(), { err: "Inbox: its doc section is gone" });
   assert.match(failed, /class="fhead"/);
-  assert.match(failed, /<div class="panel down">Inbox: its doc section is gone<\/div>/);
+  assert.match(failed, /<div class="kb-card err">Inbox: its doc section is gone<\/div>/);
 });
 
 test("the picture is drawn only when the server says there is one", () => {

@@ -29,7 +29,10 @@
 // shades off and fails unless the check reports it at both widths.
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
-// --control it forces one card per row and the unpacked grid, and fails unless both are reported.
+// --control it forces one card per row and cards that do not fill their row, and fails unless both are reported.
+// The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
+// its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
+// cap off and fails unless the check reports it.
 // The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -52,10 +55,10 @@ const WIDE = { width: 1280, height: 800 };
 const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-nav .kb-group", item: ".kb-nav > [id^=tab-]", cur: "kb-shell .kb-cur", script: "kb-shell.js" };
 const CONTROL_CSS = "body { min-width: 900px !important; }";
 const DESK = { width: 1400, height: 900 };
-// Home holds the work site's three cards (hub_core::cards::home), which run in one row at DESK's
-// four columns; between 600 and 1199px they run two across (app.css .kgrid), the width a card
-// sits under another and the grid packs.
-const PACK = { width: 1000, height: 900 };
+// Home holds the work site's three cards (hub_core::cards::site), which run in one row at DESK's
+// auto-fill columns; at 1000px they run two across (app.css .kgrid), the width a card sits under
+// another, so a row that does not stretch to its tallest card shows as a gap.
+const GRID = { width: 1000, height: 900 };
 const BUDGET_SCREENS = 3; // dashboards.md rule 4: no tab past three screens at 1400x900.
 const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !important; }";
 
@@ -67,6 +70,7 @@ const TABS = [
   { tab: "home", row: `#home tr.jr` },
   { tab: "reports", row: `#reports tr.wr` },
   { tab: "flow", row: `#flow tr.qr` },
+  { tab: "tasks", row: `#tasks tr.jr` },
   { tab: "projects", row: `#p-cards tr.jr` },
   { tab: "projects", name: "projects-all", inner: "all", row: `#p-all tr.jr` },
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
@@ -86,8 +90,6 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
-  { tab: "settings", inner: "intake", name: "settings-intake", row: `#settings [data-in="intake"] ${DATA_ROW}` },
-  { tab: "settings", inner: "projects", name: "settings-projects", row: `#settings [data-in="projects"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
   { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
 ];
@@ -326,6 +328,39 @@ async function heightOf(browser, spec, page0) {
 const ROW_MAX_PX = 58;
 const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
+const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
+async function panelCheck(browser, page0, css) {
+  const errors = [];
+  const { context, page, seen } = await openPage(browser, page0, DESK, false);
+  const box = "#flow .tbl-body > .panel.kb-scroll";
+  try {
+    await page.goto(`${ORIGIN}/#flow/state?s=ready`, { waitUntil: "load" });
+    await page.waitForSelector(`${box} table.tbl tbody tr, ${box} table.tbl tr td`, { state: "attached", timeout: WAIT_MS });
+    if (css) await page.addStyleTag({ content: css });
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+    const v = await page.evaluate((box) => {
+      const p = document.querySelector(box), head = p.querySelector("th[data-role]");
+      p.scrollTop = p.scrollHeight;
+      const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
+      p.scrollTop = 200;
+      const body = p.parentNode;
+      paint(body, body.innerHTML + "<!-- repaint -->");
+      return { ...seen, kept: body.firstElementChild.scrollTop };
+    }, box);
+    if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
+    if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
+    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled, not pinned`);
+    if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
+  } catch (e) {
+    errors.push(e.message.split("\n")[0]);
+  }
+  errors.push(...seen.errors);
+  await context.close();
+  return errors;
+}
+
 async function rowsCheck(browser, page0, css) {
   const errors = [];
   for (const [tab, row] of ROWS_CHECKED) {
@@ -562,13 +597,13 @@ async function oneMenuCheck(browser, page0) {
 
 // Home's cards at phone width: every card shown (none inside a closed fold), two across, the whole
 // grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
-// At phone and desk width each card starts one gap under the card above it in its column (cards.js
-// packCards), never under the tallest card of a grid row. `css` is the --control breakage: one card
-// per row on the phone and the unpacked grid on the desk, each of which must be reported. A count
+// At phone and desk width each card starts one gap under the card above it in its column: a grid row
+// stretches its cards to the tallest (app.css .kgrid). `css` is the --control breakage: one card
+// per row on the phone and cards that keep their own height on the desk, each of which must be reported. A count
 // line cut mid-word ("Domains w") is the old nowrap line in a narrow card, which must be reported too.
 const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; } " +
   "#home .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #home .kp { flex-shrink: 0 !important; }";
-const PACK_CONTROL_CSS = "#home .kgrid.packed { grid-auto-rows: auto !important; row-gap: 10px !important; } #home .kcard { grid-row-end: auto !important; }";
+const GRID_CONTROL_CSS = "#home .kcard { align-self: start !important; }";
 async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
   const errors = [];
   const { context, page, seen } = await openPage(browser, page0, viewport, phone);
@@ -621,7 +656,7 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
   ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
   ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
-const packCheck = (browser, page0, css = null) => homeCards(browser, page0, PACK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
+const gridCheck = (browser, page0, css = null) => homeCards(browser, page0, GRID, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
 // The shared pager (table.js tblPager over hub_core::table::page), on Stack Rules: the server's
 // first page only, every page reachable, next reads page 2 with the page in the URL, and a search
@@ -660,6 +695,8 @@ async function pagerCheck(browser, page0, strip = false) {
     await page.locator(`${block} .tpager`).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, "pager-stack-rules.png") });
     await page.fill("#stk-r-q", "x");
+    // A search applies once the box is quiet (table.js TBL_SEARCH_MS): wait for the URL to take it.
+    await page.waitForFunction(() => location.hash.includes("rq=x"), null, { timeout: WAIT_MS }).catch(() => {});
     v = await look();
     if (v.hash.includes("rpg=")) errors.push(`a search keeps the page: ${v.hash}`);
   } catch (e) {
@@ -758,13 +795,14 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, phoneFlowErrors, deskFlowErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, panelErrors, phoneFlowErrors, deskFlowErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
-    wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => gridCheck(browser, page, control ? GRID_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => pagerCheck(browser, page, control)),
+    wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => flowCheck(browser, page, VIEWPORT, true, "stack-flow-open.png")),
     wide || noKit ? [] : slot(() => flowCheck(browser, page, WIDE, false, "stack-flow-open-wide.png")),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
@@ -779,10 +817,12 @@ async function main() {
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
+  for (const e of panelErrors) console.log(`PANEL ${e}`);
   for (const e of [...phoneFlowErrors, ...deskFlowErrors]) console.log(`FLOW ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
   if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
+  if (control && !panelErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the panel check did not report the uncapped table panel"); process.exit(1); }
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
   const unreported = DLGS.filter((d) => !dialogErrors.some((e) => e.startsWith(`${d.name} phone:`) && e.includes("not the screen's")));
   if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
@@ -791,7 +831,7 @@ async function main() {
   if (control && !menuErrors.some((e) => e.includes("second menu"))) { console.log("FAIL: --control: the one-menu check did not report the injected second menu"); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
   if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
-  if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
+  if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the gaps under cards that keep their own height"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
     console.log("no-kit control ok: the nav check reported the missing menu button");
@@ -808,6 +848,8 @@ async function main() {
   else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
+  if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   const flowErrors = [...phoneFlowErrors, ...deskFlowErrors];
   if (!control && flowErrors.length) fail.push(`opened flow check, ${flowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`flow ok: an opened Stack flow draws its head (name, question, state, facts) inside the screen at ${VIEWPORT.width}px and ${WIDE.width}px, the doc's heading is not repeated, nothing runs sideways`);
