@@ -1,11 +1,14 @@
 //! The Costs tab: `hub_core::costs`, the reader and view the hub TUI draws too. The view (cut,
 //! window, query, sort) is in the request, so a URL such as `#costs?by=model&w=7d&q=harness:codex`
-//! is the whole state.
+//! is the whole state. Each section table keeps its own view keys under its prefix (table.js `pre`):
+//! `s` Sections, `c` Consumers, `b` the bills, `gr` the spend groups, `h` the period rows, `a` Burn,
+//! `t` the tool table and `l` the slowest tools.
 //!
 //! One read shells out twice and parses calls.jsonl and a month of snapshots (about 1s), and
 //! every figure in it moves nightly or per call, so every open tab and view shares one read for
 //! `COSTS_SECS`. The lock is held across the read, so tabs that refresh together wait on one.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,11 +42,6 @@ pub struct CostsQuery {
     pub dir: String,
     /// The spend table's page.
     pub pg: String,
-    /// The Sections block's own view: its query, sort, direction and page (no state but all).
-    pub sq: String,
-    pub ssort: String,
-    pub sdir: String,
-    pub spg: String,
     /// The Spend table: the day shown, the cut (`g`) and the group opened (`gv`), the session
     /// table's own sort, and the session opened.
     pub day: String,
@@ -52,11 +50,6 @@ pub struct CostsQuery {
     pub sid: String,
     pub g: String,
     pub gv: String,
-    /// The Consumers table's own view: its query, state, sort and direction.
-    pub cq: String,
-    pub cs: String,
-    pub csort: String,
-    pub cdir: String,
 }
 
 /// A new token snapshot: the kept read is answered once more and refreshed behind it.
@@ -85,17 +78,21 @@ pub async fn read() -> Result<Arc<Costs>, String> {
     LAST.get_if((), read, kept).await
 }
 
-pub async fn get(Query(q): Query<CostsQuery>) -> ApiResult<Json<Board>> {
+pub async fn get(
+    Query(q): Query<CostsQuery>,
+    Query(all): Query<HashMap<String, String>>,
+) -> ApiResult<Json<Board>> {
     let c = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(board(&c, &q)))
+    Ok(Json(board(&c, &q, &all)))
 }
 
-/// The board under the request's view. The spend table and Sections send one page of their
-/// section's `page_rows`; their `table.shown` still counts every row. Consumers is built again
-/// here under its own view.
-fn board(c: &Costs, q: &CostsQuery) -> Board {
+/// The board under the request's view. The spend table and each section table send one page of
+/// their section's `page_rows`; their `table.shown` still counts every row. Consumers is built
+/// again here under its own view.
+fn board(c: &Costs, q: &CostsQuery, all: &HashMap<String, String>) -> Board {
+    let sec = Keys::of(all, "s");
     let mut b = costs::board(
         c,
         &q.by,
@@ -103,12 +100,7 @@ fn board(c: &Costs, q: &CostsQuery) -> Board {
         &q.q,
         &q.sort,
         &q.dir,
-        Keys {
-            q: &q.sq,
-            sort: &q.ssort,
-            dir: &q.sdir,
-            ..Keys::default()
-        },
+        sec,
         &hub_core::spend_history::Pick {
             day: &q.day,
             sort: &q.dsort,
@@ -128,19 +120,18 @@ fn board(c: &Costs, q: &CostsQuery) -> Board {
     b.rows = rows.into_iter().cloned().collect();
     // Section rows link nothing, so the cut cells need no new `links`.
     if let Some(t) = b.sections.table.as_mut() {
-        let page = q.spg.parse().unwrap_or(1);
-        t.pager = table::page_of(&mut b.sections.rows, page, page_rows("sections"));
+        t.pager = table::page_of(&mut b.sections.rows, sec.page(), page_rows("sections"));
     }
-    b.consumers = costs::consumers(
-        c,
-        Keys {
-            q: &q.cq,
-            s: &q.cs,
-            sort: &q.csort,
-            dir: &q.cdir,
-            ..Keys::default()
-        },
-    );
+    b.consumers = costs::consumers(c, Keys::of(all, "c"));
+    b.budget.view(Keys::of(all, "b"), page_rows("budget"));
+    b.day
+        .view_groups(Keys::of(all, "gr"), page_rows("spend-groups"));
+    b.history
+        .view(Keys::of(all, "h"), page_rows("spend-periods"));
+    b.burn.view(Keys::of(all, "a"), page_rows("burn"));
+    if let Some(t) = b.tokens.as_mut() {
+        t.view(Keys::of(all, "t"), Keys::of(all, "l"), page_rows("tokens"));
+    }
     b
 }
 
@@ -189,10 +180,9 @@ mod tests {
         let q = CostsQuery {
             by: "runner".into(),
             pg: "2".into(),
-            spg: "2".into(),
             ..CostsQuery::default()
         };
-        let b = board(&c, &q);
+        let b = board(&c, &q, &HashMap::from([("spg".into(), "2".into())]));
         assert_eq!(b.rows.len(), 3);
         assert_eq!(b.table.shown, per + 3, "shown counts every page");
         assert_eq!(b.table.pager.map(|p| (p.page, p.pages)), Some((2, 2)));
@@ -205,7 +195,49 @@ mod tests {
                 by: "runner".into(),
                 ..CostsQuery::default()
             },
+            &HashMap::new(),
         );
         assert_eq!(first.rows.len(), per, "no page asked is the first");
+    }
+
+    #[test]
+    fn a_section_table_s_prefixed_query_sends_only_its_matching_rows_and_a_summary() {
+        let acct = |name: &str, kind: &str| hub_core::burn::Account {
+            name: name.into(),
+            kind: kind.into(),
+            ..Default::default()
+        };
+        let bill = |name: &str, group: &str| hub_core::budget::Bill {
+            name: name.into(),
+            group: group.into(),
+            ..Default::default()
+        };
+        let c = Costs {
+            burn: hub_core::burn::Burn {
+                accounts: vec![acct("main", "claude"), acct("codex", "codex")],
+                ..Default::default()
+            },
+            budget: hub_core::budget::Budget {
+                groups: vec![hub_core::budget::Group {
+                    name: "CI".into(),
+                    bills: vec![bill("github", "CI"), bill("aws", "Infra")],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Costs::default()
+        };
+        let all = HashMap::from([
+            ("aq".to_string(), "kind:codex".to_string()),
+            ("bq".to_string(), "group:infra".to_string()),
+        ]);
+        let b = board(&c, &CostsQuery::default(), &all);
+        let names: Vec<&str> = b.burn.accounts.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["codex"]);
+        let t = b.burn.table.as_ref().unwrap();
+        assert_eq!((t.total, t.shown), (2, 1));
+        let bills: Vec<&str> = b.budget.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(bills, ["aws"], "the bills table reads only its own prefix");
+        assert_eq!(b.budget.table.as_ref().map(|t| t.total), Some(2));
     }
 }
