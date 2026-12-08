@@ -83,7 +83,7 @@ fn tally(page: &Page, p: Palette, w: usize) -> Line<'static> {
 }
 
 fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
-    let level = match i.level {
+    let level = match &*i.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => ratatui::style::Style::new(),
@@ -376,7 +376,7 @@ mod tests {
             range: "0 to 1000".into(),
             overridden,
             note: Shown::note(note),
-            level,
+            level: level.into(),
             ..Item::default()
         }
     }
@@ -394,7 +394,7 @@ mod tests {
             groups: vec![Group {
                 id: "pace".into(),
                 title: Shown::name("Pace"),
-                inner: "fleet",
+                inner: "fleet".into(),
                 items: vec![
                     item(
                         "pace.BURN_OVER_PCT",
@@ -408,7 +408,7 @@ mod tests {
             }, Group {
                 id: "dispatch".into(),
                 title: Shown::name("Dispatch"),
-                inner: "dispatch",
+                inner: "dispatch".into(),
                 items: vec![item("dispatch.FILL_MAX", "4", false, "", "ok")],
             }],
             projects: ProjectsGroup {
@@ -417,20 +417,20 @@ mod tests {
                     ProjectRow {
                         profile: "bnb".into(),
                         name: "shape-city".into(),
-                        intake: "paused",
-                        inbox: "on",
-                        dispatch: "off",
+                        intake: "paused".into(),
+                        inbox: "on".into(),
+                        dispatch: "off".into(),
                         share: Some(30),
-                        prio: "focus",
+                        prio: "focus".into(),
                         focus_until: "12-01 14:30".into(),
                         ..ProjectRow::default()
                     },
                     ProjectRow {
                         profile: "bnb".into(),
                         name: "demo".into(),
-                        intake: "open",
-                        inbox: "on",
-                        dispatch: "on",
+                        intake: "open".into(),
+                        inbox: "on".into(),
+                        dispatch: "on".into(),
                         ..ProjectRow::default()
                     },
                 ],
@@ -506,6 +506,7 @@ mod tests {
                 reason: Shown::note("deploy window"),
                 can_release: true,
                 level: "ok",
+                ..HoldRow::default()
             }],
             on_flow: vec!["promote".into()],
             ..Holds::default()

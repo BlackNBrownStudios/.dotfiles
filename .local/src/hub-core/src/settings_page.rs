@@ -6,6 +6,8 @@
 //! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
 //! and the hub TUI.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -39,7 +41,7 @@ pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
 pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes", "kinds"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     pub value: String,
     /// `Mon 14:02`, or `-` for the default.
@@ -49,7 +51,7 @@ pub struct Schedule {
     /// `agent-web`, `hand` or `config file`.
     pub by: String,
     /// `In force`, `Upcoming`, `Shadowed` (a standing value under a window) or `Default`.
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     /// What `end` takes: the window's start. None for a standing value or the default.
     pub start: Option<i64>,
     /// The row can be ended: a window, or a standing override.
@@ -57,7 +59,7 @@ pub struct Schedule {
 }
 
 /// One setting as the page draws and edits it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub key: String,
     /// The registry label, else the key's own name.
@@ -70,7 +72,7 @@ pub struct Item {
     pub default: Value,
     pub default_text: String,
     /// `default`, `override`, `window`, `unreadable` or `locked`.
-    pub source: &'static str,
+    pub source: Cow<'static, str>,
     /// `default`, `override` or `window to Tue 22:00`.
     pub source_text: String,
     /// When the window in force ends.
@@ -95,8 +97,9 @@ pub struct Item {
     pub file: String,
     pub reason: String,
     /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
-    pub level: &'static str,
+    pub level: Cow<'static, str>,
     /// Why the level is not `ok`, with the command that clears it.
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub note: Shown,
     pub overridden: bool,
     /// A standing override older than the CLI's `stale_days`.
@@ -106,18 +109,19 @@ pub struct Item {
 }
 
 /// One heading of the page and its settings.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     pub items: Vec<Item>,
     /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
     /// link's panel, or `fleet`, Settings' Fleet.
-    pub inner: &'static str,
+    pub inner: Cow<'static, str>,
 }
 
 /// The counts above the table.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tally {
     pub total: usize,
     /// Settings whose value in force is an override or a window.
@@ -134,21 +138,22 @@ pub struct Tally {
 }
 
 /// One project's switches, as its page's tags set them (`notes projects --stats --json`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRow {
     pub profile: String,
     pub name: String,
     pub stage: String,
     /// `paused` or `open`.
-    pub intake: &'static str,
+    pub intake: Cow<'static, str>,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
-    pub inbox: &'static str,
-    /// `on` or `off`: dispatch starts none of an off project's rows.
-    pub dispatch: &'static str,
+    pub inbox: Cow<'static, str>,
+    /// `on`, `backfill` or `off`: dispatch starts none of an off project's rows, and a backfill
+    /// project's only once no other board has a row that qualifies.
+    pub dispatch: Cow<'static, str>,
     /// The most of the starts dispatch gives it, in percent; none with no cap.
     pub share: Option<u32>,
     /// `focus` while the page carries a live `#prio/focus`, else `normal`.
-    pub prio: &'static str,
+    pub prio: Cow<'static, str>,
     /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
     pub focus_until: String,
 }
@@ -162,7 +167,7 @@ impl ProjectRow {
 
 /// Flow's dispatch panel's project table (was Settings' Projects inner tab): a per-project switch table. Its own `error`, so a failed stats read leaves
 /// the registry settings drawn.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectsGroup {
     pub error: Option<String>,
     pub rows: Vec<ProjectRow>,
@@ -171,7 +176,7 @@ pub struct ProjectsGroup {
 }
 
 /// What the tab draws; `error` says so when `settings` could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub error: Option<String>,
     pub tally: Tally,
@@ -218,7 +223,8 @@ fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
                 "upcoming" => "Upcoming",
                 "shadowed" => "Shadowed",
                 _ => "In force",
-            },
+            }
+            .into(),
             start: r.until.and(r.from),
             can_end: true,
         })
@@ -229,9 +235,9 @@ fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
         until: "-".into(),
         by: "config file".into(),
         state: if k.source == "default" {
-            "In force"
+            "In force".into()
         } else {
-            "Default"
+            "Default".into()
         },
         start: None,
         can_end: false,
@@ -317,7 +323,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         value_text: text(&k.value),
         default: k.default.clone(),
         default_text: text(&k.default),
-        source: source_of(k, unreadable),
+        source: source_of(k, unreadable).into(),
         source_text: source_text(k),
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
@@ -333,7 +339,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         rule: k.rule.clone().unwrap_or_default(),
         file: k.file.clone().unwrap_or_default(),
         reason: k.reason.clone().unwrap_or_default(),
-        level,
+        level: level.into(),
         note: Shown::note(&note),
         overridden: matches!(k.source.as_str(), "override" | "window"),
         stale,
@@ -369,7 +375,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
                 id: id.to_string(),
                 title: Shown::name(&heading(id)),
                 items: vec![it],
-                inner: inner_of(id),
+                inner: inner_of(id).into(),
             }),
         }
     }
@@ -427,14 +433,27 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                 name: s.name,
                 stage: s.stage,
                 intake: if s.intake == "paused" {
-                    "paused"
+                    "paused".into()
                 } else {
-                    "open"
+                    "open".into()
                 },
-                inbox: if s.inbox == "off" { "off" } else { "on" },
-                dispatch: if s.dispatch == "off" { "off" } else { "on" },
+                inbox: if s.inbox == "off" {
+                    "off".into()
+                } else {
+                    "on".into()
+                },
+                dispatch: match s.dispatch.as_str() {
+                    "off" => "off",
+                    "backfill" => "backfill",
+                    _ => "on",
+                }
+                .into(),
                 share: s.share,
-                prio: if s.prio == "focus" { "focus" } else { "normal" },
+                prio: if s.prio == "focus" {
+                    "focus".into()
+                } else {
+                    "normal".into()
+                },
                 focus_until: if s.prio == "focus" {
                     focus_end(s.focus_until.as_deref())
                 } else {
@@ -565,6 +584,8 @@ mod tests {
     }
 
     fn items(p: &Page) -> Vec<&Item> {
+        // Every page a test reads reads back whole: agent-web keeps it across a restart.
+        crate::assert_reads_back(p);
         p.groups.iter().flat_map(|g| g.items.iter()).collect()
     }
 
@@ -607,7 +628,11 @@ mod tests {
         )
         .unwrap();
         let p = page(Ok(s));
-        let inner: Vec<_> = p.groups.iter().map(|g| (g.id.as_str(), g.inner)).collect();
+        let inner: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), &*g.inner))
+            .collect();
         assert_eq!(
             inner,
             [
@@ -642,7 +667,7 @@ mod tests {
         let lock = it[1];
         assert_eq!(lock.kind, "locked");
         assert_eq!(
-            (lock.source, lock.level, lock.range.as_str()),
+            (&*lock.source, &*lock.level, lock.range.as_str()),
             ("locked", "ok", "PR to .claude/hooks/release-guard.py"),
             "no value is not unreadable on a locked row"
         );
@@ -673,16 +698,16 @@ mod tests {
     fn the_value_in_force_names_who_set_it_and_until_when() {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
         let burn = items(&p)[2];
-        assert_eq!((burn.source, burn.by.as_str()), ("window", "agent-web"));
+        assert_eq!((&*burn.source, burn.by.as_str()), ("window", "agent-web"));
         assert_eq!(burn.source_text, format!("window to {}", at(NOW + 70_000)));
         assert_eq!(burn.until, Some(NOW + 70_000));
-        let states: Vec<_> = burn.schedule.iter().map(|r| r.state).collect();
+        let states: Vec<_> = burn.schedule.iter().map(|r| &*r.state).collect();
         assert_eq!(states, ["In force", "Upcoming", "Default"]);
         assert_eq!(burn.schedule[0].start, Some(NOW - 600));
         assert!(burn.schedule[0].can_end && !burn.schedule[2].can_end);
         let plain = items(&p)[1];
         assert_eq!(
-            (plain.source, plain.by.as_str(), plain.since.as_str()),
+            (&*plain.source, plain.by.as_str(), plain.since.as_str()),
             ("default", "-", "-")
         );
     }
@@ -692,7 +717,7 @@ mod tests {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
         let slack = items(&p)[0];
         assert!(slack.stale && slack.overridden);
-        assert_eq!(slack.level, "warn");
+        assert_eq!(&*slack.level, "warn");
         assert!(
             slack
                 .note
@@ -721,7 +746,7 @@ mod tests {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
         let bad = items(&p)[3];
         assert_eq!(
-            (bad.source, bad.level, bad.value_text.as_str()),
+            (&*bad.source, &*bad.level, bad.value_text.as_str()),
             ("unreadable", "bad", "-")
         );
         assert!(bad.note.full().contains("settings end pace.RESERVE_PCT"));
@@ -816,13 +841,13 @@ mod tests {
         assert_eq!(names, [("acme", "web"), ("bnb", "apo"), ("bnb", "zed")]);
         let apo = &g.rows[1];
         assert_eq!(
-            (apo.intake, apo.inbox, apo.dispatch, apo.share),
+            (&*apo.intake, &*apo.inbox, &*apo.dispatch, apo.share),
             ("paused", "off", "off", Some(30))
         );
         // a notes that sends none of the switches reads every one at its default
         let web = &g.rows[0];
         assert_eq!(
-            (web.intake, web.inbox, web.dispatch, web.share),
+            (&*web.intake, &*web.inbox, &*web.dispatch, web.share),
             ("open", "on", "on", None)
         );
         // A focus is a project's prio and its end; a project off focus reads normal with no end.
@@ -833,11 +858,11 @@ mod tests {
         .unwrap();
         let g = projects_group(Ok(stats));
         assert_eq!(
-            (g.rows[0].prio, g.rows[0].focus_until.as_str()),
+            (&*g.rows[0].prio, g.rows[0].focus_until.as_str()),
             ("normal", "")
         );
         assert_eq!(
-            (g.rows[1].prio, g.rows[1].focus_until.as_str()),
+            (&*g.rows[1].prio, g.rows[1].focus_until.as_str()),
             ("focus", "12-01 14:30")
         );
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);

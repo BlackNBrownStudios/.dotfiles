@@ -35,6 +35,7 @@ mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
+mod parked_asks;
 mod phone;
 mod pipelines;
 mod projects;
@@ -56,6 +57,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tasks;
 mod widget;
 mod worklog;
 
@@ -121,16 +123,15 @@ struct AppState {
     /// The paths agent-web could not watch, so changes there reach no page until a retry works.
     watch_off: WatchOff,
     infra: infra::Cache,
-    machines: infra::Pages,
-    pools: infra::Pages,
+    machines: infra::Pages<hub_core::machine_page::MachinePage>,
+    pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
     apps: infra::Pages,
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
-    work: worklog::Cache,
     intake: intake::Cache,
-    /// Flow's inbox panel's read (`outbox::review`).
+    /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
@@ -163,8 +164,11 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The board (`notes board`) pushes no event, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
 const HOME_SECS: u64 = 30;
+/// Home's parts took 2.7 s at the median on razer: four times that (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const HOME_EVERY: Duration = Duration::from_secs(10);
 /// The Watch tab's sources: the fleet state and shepherd log (`classify`), and asks.
 const WATCH_KINDS: [&str; 2] = ["watch", "asks"];
 /// A session's status in the fleet state moves without an event too, so not kept past this.
@@ -206,7 +210,6 @@ fn new_state(
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
-        work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
@@ -214,7 +217,8 @@ fn new_state(
         fleet: fleet::Cache::new(events.subscribe()),
         shepherd: shepherd::Cache::new(events.subscribe()),
         live: cache::EventCache::new(events.subscribe(), &AGENTS_KINDS, "agents"),
-        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home"),
+        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home")
+            .at_most_every(HOME_EVERY),
         watch: cache::EventCache::new(events.subscribe(), &WATCH_KINDS, "watch"),
         events,
         watch_off,
@@ -278,6 +282,7 @@ async fn serve() -> Result<()> {
         stopping,
         watch_off,
     ));
+    warm::keep_across_restarts(&state);
     tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -310,10 +315,8 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
-        .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
-        .route("/api/outbox/review", get(outbox::review))
 }
 
 /// Every route, behind the layers each one needs.
@@ -328,7 +331,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
         .route("/api/asks/answer", post(answer))
-        .route("/api/asks/parked", get(parked_asks))
+        .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
@@ -347,7 +350,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(flow_strip))
+        .route("/api/flow", get(tasks::rail))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -451,7 +454,7 @@ async fn serve_until(
         eprintln!("agent-web: stopping; answering the requests in flight first");
         let _ = stop.send(true);
     });
-    tokio::select! {
+    let served = tokio::select! {
         r = serve => r,
         _ = async {
             let _ = stopped.wait_for(|s| *s).await;
@@ -460,7 +463,10 @@ async fn serve_until(
             eprintln!("agent-web: stopped with requests still in flight after {drain:?}");
             Ok(())
         }
-    }
+    };
+    // After the drain, so a refresh that landed during it is the one kept.
+    let _ = tokio::task::spawn_blocking(cache::save_on_stop).await;
+    served
 }
 
 /// `stream` until `stopping` turns true.
@@ -514,8 +520,8 @@ fn is_write(method: &Method, path: &str) -> bool {
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first
-/// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
-/// the write before its file event lands. A module with its own cache clears it in its handler
+/// paint's own caches are outdated before its file event lands: the page's next read answers at
+/// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
@@ -526,6 +532,9 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.watch.clear();
         s.inbox.clear();
         projects::GATHERED.clear();
+        projects::written();
+        board::KEPT.clear();
+        sprints::clear();
     }
     res
 }
@@ -712,21 +721,6 @@ async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(failed)
-}
-
-/// The asks `set` names, from the one reader (`boards::ask_list`). A failed `agent-ask` is a 502
-/// the page says, never an empty list it would draw as nothing waiting.
-async fn read_asks(set: boards::AskSet) -> ApiResult<Json<Vec<boards::Ask>>> {
-    cache::off(move || boards::ask_list(&actions::System, set))
-        .await
-        .and_then(|r| r)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// The parked asks, for Home's Parked fold.
-async fn parked_asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Parked).await
 }
 
 #[derive(Deserialize)]
@@ -981,10 +975,27 @@ async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Val
 }
 
 /// The kblab Overview's Directory (`hub_core::sites::List::directory`) from the site list in use,
-/// the last good one while a read fails; a 503 saying why when there is none.
-async fn directory(State(s): State<Shared>) -> ApiResult<Json<hub_core::sites::Directory>> {
+/// the last good one while a read fails, as one shared table under the view keys (q, s, sort,
+/// dir); a 503 saying why when there is none.
+async fn directory(
+    State(s): State<Shared>,
+    Query(v): Query<infra::ViewQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
     match s.sites.current() {
-        Some(list) => Ok(Json(list.directory())),
+        Some(list) => {
+            let d = list.directory();
+            let key = |k: &str| v.get(k).map_or("", String::as_str);
+            let view =
+                View::new::<hub_core::sites::DirHost>(key("q"), key("s"), key("sort"), key("dir"));
+            let (rows, mut table) = view.summary(&d.rows);
+            table.links = table::links(&rows);
+            Ok(Json(serde_json::json!({
+                "rows": rows,
+                "skipped": d.skipped,
+                "unlisted": d.unlisted,
+                "table": table,
+            })))
+        }
         None if s.sites.configured() => Err(bad(
             StatusCode::SERVICE_UNAVAILABLE,
             "The site list has not been read yet, so there is no Directory.",
@@ -1007,33 +1018,28 @@ async fn home_read(s: &Shared) -> Result<Home, String> {
 async fn home_inputs(
     s: Shared,
 ) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
-    let (infra, queue, parts) = tokio::join!(
+    let (infra, queue, parts, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
-        s.home.get((), HomeParts::read)
+        s.home.get((), HomeParts::read),
+        board::kept()
     );
     let p = parts?;
+    let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
-        let mut home = hub_core::home::build(
-            Some(&p.state),
-            Some(&queue),
-            Some(&p.board),
-            Some(&infra),
-            hub_core::jobs::now(),
-        );
-        home.set_proposals(&p.open);
+        let home = cards::build_home(&p, &queue, &feed, &infra);
         (home, p.state.clone(), queue)
     })
     .await
 }
 
-/// Home's reads that no other tab keeps: the fleet state with its live asks, the board and the
-/// open proposals. `home_read` joins them with the queue and infra caches on each request, so
+/// Home's reads that no other tab keeps: the fleet state with its live asks and the open
+/// proposals. `home_read` joins them with the queue, infra and board caches on each request, so
 /// Home is as fresh as the freshest of them and never caches another cache.
+#[derive(Serialize, Deserialize)]
 struct HomeParts {
     state: serde_json::Value,
-    board: Result<hub_core::tasks::Feed, String>,
     open: Result<Vec<hub_core::proposals::Proposal>, String>,
 }
 
@@ -1041,7 +1047,6 @@ impl HomeParts {
     fn read() -> Self {
         HomeParts {
             state: boards::state(&boards::fleet_state(), &actions::System),
-            board: hub_core::tasks::feed(&actions::System),
             open: hub_core::proposals::read(&actions::System),
         }
     }
@@ -1083,6 +1088,9 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
+    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One machine's page, read only when `#infra/machines/<host>` opens. An unknown name is a 404.
@@ -1090,7 +1098,7 @@ async fn infra_machine(
     State(s): State<Shared>,
     Query(q): Query<MachineQuery>,
 ) -> ApiResult<Response> {
-    let json = s.machines.machine(s.clone(), q.host).await?;
+    let json = s.machines.machine(s.clone(), q.host, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1108,30 +1116,15 @@ async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> Api
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
+    /// Its tables' view keys (`infra::POOL_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One pool's page, read only when `#infra/pools/<pool>` opens. An unknown name is a 404.
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
-    let json = s.pools.pool(s.clone(), q.name).await?;
+    let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
-}
-
-/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds.
-async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
-    // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
-    queue.verdict = Some(verdict);
-    tokio::task::spawn_blocking(move || {
-        let read = hub_core::pipeline::read();
-        let stages = hub_core::stage_switch::Stages::read();
-        let now = chrono::Utc::now().timestamp();
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
-        serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
-    })
-    .await
-    .map(Json)
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// The reads that head the front pages: the Overview's vitals and sections, then Home's chain strip and card grid.
@@ -1241,14 +1234,21 @@ async fn build_log(Query(key): Query<hub_core::builds::RunKey>) -> ApiResult<Res
     Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
-/// The opened run's header, jobs and steps.
+/// The opened run's header, jobs and steps, its jobs cut to the view keys under `j` (`builds::JOBS_PRE`).
 async fn build_detail(
     State(s): State<Shared>,
     Query(key): Query<hub_core::builds::RunKey>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = builds::detail(key, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, builds::JOBS_PRE);
+    let body = builds::detail(
+        key,
+        keys.view::<hub_core::run_detail::JobRow>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1297,13 +1297,21 @@ async fn pipelines_list(State(s): State<Shared>, Query(q): Query<pipelines::Quer
         .into_response()
 }
 
+/// The pipeline `q` names, its last runs cut to the view keys under `lr` (`pipelines::RUNS_PRE`).
 async fn pipelines_detail(
     State(s): State<Shared>,
     Query(q): Query<pipelines::DetailQuery>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = pipelines::detail(q, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, pipelines::RUNS_PRE);
+    let body = pipelines::detail(
+        q,
+        keys.view::<hub_core::pipelines::DetailRun>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1318,7 +1326,10 @@ async fn tests_cases(
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
-async fn alerts_board(State(s): State<Shared>, Query(q): Query<alerts::Query>) -> Response {
+async fn alerts_board(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         s.alerts.get(&s.infra, q).await,
