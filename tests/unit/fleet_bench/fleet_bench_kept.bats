@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # fleet-bench's kept reads (kept.sh): kpi, rules and ledger, plain or --json, answer from their last run (ar-7988).
 # A stub fleet-bench sources kept.sh over one cmd_kpi that counts its runs and prints $SANDBOX/kpi.src, so each
-# case says how many times the read ran; setsid is a stub that runs the refresh behind in the foreground, so the
-# test reads its result with no wait. The wiring in fleet-bench's main: consolidation_ledger.bats.
-# shard-seconds: 6 (an estimate: four stub runs, about 1 s a test)
+# case says how many times the read ran; setsid is a stub that logs each start and runs the refresh behind in the
+# foreground, so the test reads its result with no wait. The wiring in fleet-bench's main: consolidation_ledger.bats.
+# shard-seconds: 6 (an estimate: five stub cases, about 1 s a test)
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -22,7 +22,7 @@ say() { printf '%s\n' "\$*" >&2; }
 cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; return 3; }; cat "\$KEPT_SRC"; }
 verb=\$1; shift; kept "\$verb" "\$@"
 EOF
-  printf '#!/usr/bin/env bash\n[ "$1" != -f ] || shift\nexec "$@"\n' > "$SANDBOX/bin/setsid"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"
   chmod +x "$SUBJECT" "$SANDBOX/bin/setsid"
   echo one > "$KEPT_SRC"
 }
@@ -56,6 +56,7 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   assert_output one
   assert_equal "$(runs)" 2
   assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out")" two
+  assert_equal "$(grep -c '' "$SANDBOX/setsid.log")" 1
   echo three > "$KEPT_SRC"
   touch -d '-2 days' "$BENCH_KEPT_DIR/kpi.out"
   run "$SUBJECT" kpi
@@ -91,4 +92,17 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   BENCH_KEPT_MAX_S=0 run "$SUBJECT" kpi
   assert_output two
   assert_equal "$(runs)" 5
+}
+
+@test "past BENCH_KEPT_FRESH_S no refresh starts while one holds the lock; the kept read is still the answer" {
+  "$SUBJECT" kpi >/dev/null
+  echo two > "$KEPT_SRC"
+  touch -d '-11 minutes' "$BENCH_KEPT_DIR/kpi.out"
+  exec 8>"$BENCH_KEPT_DIR/kpi.out.lock"
+  flock 8
+  run "$SUBJECT" kpi
+  exec 8>&-
+  assert_output one
+  assert_equal "$(runs)" 1
+  [ ! -e "$SANDBOX/setsid.log" ] || fail "a refresh started under the lock: $(cat "$SANDBOX/setsid.log")"
 }

@@ -787,7 +787,7 @@ cmd_idle_cap() {
 cmd_headroom() {
   local a json='' now='' hr
   for a in "$@"; do case $a in --json) json=1 ;; --live) now=1 ;; esac; done
-  if [ -n "$now" ] || ! hr=$(kept_read "$HEADROOM"); then hr=$(headroom_now) || return; now=1; fi
+  if [ -n "$now" ] || ! hr=$(kept_read "$HEADROOM" "$DISPATCH_KEPT_MIN"); then hr=$(headroom_now) || return; now=1; fi
   if [ -n "$json" ]; then printf '%s\n' "$hr"; return 0; fi
   headroom_text <<<"$hr"
   [ -n "$now" ] || kept_said "$HEADROOM"
@@ -890,16 +890,16 @@ last_run_start() {
 # (null then).
 headroom_last() {
   local hr
-  [ -n "$(find "$HEADROOM" -mmin -"$PASS_STALE_MIN" 2>/dev/null)" ] && hr=$(jq -c . "$HEADROOM" 2>/dev/null) || hr=null
+  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
   printf '%s\n' "$hr"
 }
 
-# kept_read <snapshot> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is younger than
-# DISPATCH_KEPT_MIN: the answer of a read verb (headroom, hosts) with no --live. Status 1 when it is older, missing,
-# empty or unreadable: the verb reads now.
+# kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN). Status 1
+# when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
 kept_read() {
-  [ "$DISPATCH_KEPT_MIN" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$DISPATCH_KEPT_MIN" 2>/dev/null)" ] || return 1
-  jq -c "${2:-.}" "$1" 2>/dev/null
+  [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
+  jq -c "${3:-.}" "$1" 2>/dev/null
 }
 
 # kept_said <snapshot> [what a read now adds] -> the line a kept read's text form ends on: which pass it is from

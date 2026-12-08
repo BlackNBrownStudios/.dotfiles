@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-dispatch headroom and hosts answer from the last pass's snapshot (kept_read) while it is under
 # DISPATCH_KEPT_MIN old: a read now asks every session and every worker, over a minute on the lease holder at load 30
-# (ar-7988). The sandbox turns kept reads off (DISPATCH_KEPT_MIN=0), so each case here turns them on. The hop off
+# (ar-7988). common.bash turns kept reads off (DISPATCH_KEPT_MIN=0), so each case here turns them on. The hop off
 # the holder: fleet_dispatch_starved_stats.bats.
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 10 (an estimate: two real passes, about 2 s a test measured here, doubled for CI)

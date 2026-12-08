@@ -12,30 +12,29 @@
 # every other option (--check, --at, --trend, --scenarios ...) is a probe or a past time and runs now. --live runs
 # the read now and keeps it. A run that fails keeps nothing, so the next read runs again.
 kept() {
-  local verb=$1 live=0 a f age rc=0
+  local verb=$1 live=0 a f age
   local -a opts=()
   shift
   for a in "$@"; do if [ "$a" = --live ]; then live=1; else opts+=("$a"); fi; done
-  if [ "$BENCH_KEPT_MAX_S" = 0 ] || [ "${#opts[@]}" -gt 1 ] || { [ "${#opts[@]}" = 1 ] && [ "${opts[0]}" != --json ]; }; then
+  f="$BENCH_KEPT_DIR/$verb${opts[0]:+_json}.out"
+  case "${opts[*]}" in '' | --json) ;; *) f='' ;; esac
+  if [ -z "$f" ] || [ "$BENCH_KEPT_MAX_S" = 0 ] || ! mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null; then
     "cmd_$verb" "${opts[@]}"; return
   fi
-  f="$BENCH_KEPT_DIR/$verb${opts[0]:+_json}.out"
-  mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null || { "cmd_$verb" "${opts[@]}"; return; }
   {
     # The refresh behind: one at a time, and none while a read runs now (it keeps the same file).
     if [ -n "${BENCH_KEPT_BEHIND:-}" ]; then unset BENCH_KEPT_BEHIND; flock -n 9 || return 0; kept_run "$f" "$verb" "${opts[@]}" >/dev/null; return; fi
     age=$(kept_age "$f")
     if [ "$live" = 0 ] && [ -n "$age" ] && [ "$age" -lt "$BENCH_KEPT_MAX_S" ]; then
       kept_print "$f" "$age"
-      [ "$age" -lt "$BENCH_KEPT_FRESH_S" ] || kept_behind "$verb" "${opts[@]}"
+      [ "$age" -lt "$BENCH_KEPT_FRESH_S" ] || kept_behind "$f" "$verb" "${opts[@]}"
       return 0
     fi
     # Nothing kept, too old, or --live: run it now, but after a read already running, whose result may serve.
     flock -w "$BENCH_KEPT_WAIT_S" 9 || true
     age=$(kept_age "$f")
     if [ "$live" = 0 ] && [ -n "$age" ] && [ "$age" -lt "$BENCH_KEPT_FRESH_S" ]; then kept_print "$f" "$age"; return 0; fi
-    kept_run "$f" "$verb" "${opts[@]}" || rc=$?
-    return "$rc"
+    kept_run "$f" "$verb" "${opts[@]}"
   } 9>"$f.lock"
 }
 
@@ -50,15 +49,18 @@ kept_print() {
 
 # kept_run <file> <verb> [option] -> the verb run now, its output kept in <file> when it exits 0, printed, and its status
 kept_run() {
-  local f=$1 rc=0
-  shift
-  "cmd_$1" "${@:2}" >"$f.$$" 9>&- || rc=$?
+  local f=$1 verb=$2 rc=0
+  shift 2
+  "cmd_$verb" "$@" >"$f.$$" 9>&- || rc=$?
   if [ "$rc" = 0 ]; then mv -f -- "$f.$$" "$f"; cat -- "$f"; else cat -- "$f.$$"; rm -f -- "$f.$$"; fi
   return "$rc"
 }
 
-# kept_behind <verb> [option] -> one refresh of the kept read, detached so this read returns now (setsid: a caller's
-# timeout or pipe closing does not end it), its output only in the kept file
+# kept_behind <file> <verb> [option] -> one refresh of the kept read, detached so this read returns now (setsid: a
+# caller's timeout or pipe closing does not end it), its output only in the kept file. None starts while one holds
+# the lock: the check here costs one flock, where the started fleet-bench would load every lib to find the same.
 kept_behind() {
+  flock -n "$1.lock" true 2>/dev/null || return 0
+  shift
   BENCH_KEPT_BEHIND=1 setsid -f "$BENCH_BIN/fleet-bench" "$@" </dev/null >/dev/null 2>&1 9>&- || true
 }
