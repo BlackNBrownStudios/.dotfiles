@@ -256,8 +256,9 @@ const B_PATCH = {
   done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
-// The keys a board write moves: the rows, the project cards' counts, and the queue a start feeds.
-const B_WRITES = ["/api/board", "/api/projects", "/api/queue"];
+// The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog
+// and the up next a start feeds.
+const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued"];
 // One board write through mutate: the row shows its new state at once, and a failure (a stale row
 // most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
 // dialog's line for an add). The answer, or null.
