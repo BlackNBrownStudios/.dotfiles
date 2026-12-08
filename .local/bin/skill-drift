@@ -388,7 +388,7 @@ declare -A LINE_COUNT=()
 # A SIGNAL, not a verdict. A release runbook is supposed to look idle between
 # releases; what this is for is finding the ones that are idle because the router
 # never picks them, which is the overlap problem docs-cleanup audits.
-declare -A USED=() BYPASS=() BYPASS_COVERED=() DENIED=() REPLACES=() NAMEONLY=()
+declare -A USED=() BYPASS=() BYPASS_COVERED=() DENIED=() PREROW=() REPLACES=() NAMEONLY=()
 # The window start and the time every transcript root reaches back to, from the last load_usage.
 USAGE_SINCE="" USAGE_COVERED=""
 

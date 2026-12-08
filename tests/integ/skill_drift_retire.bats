@@ -48,6 +48,14 @@ findings() { "$DRIFT" 2>&1 | grep -E '^ *(RETIRE|UNUSED|BYPASSED) +[a-z]' || tru
   refute_line --regexp 'RETIRE.*owner'
 }
 
+@test "a hand form typed before its row existed is work done by hand, so the skill is UNUSED, never RETIRE or BYPASSED" {
+  recall '[{"kind":"prerow","key":"owner","calls":4,"sessions":2}]'
+  run findings
+  assert_line --regexp 'UNUSED.*owner'
+  refute_line --regexp 'RETIRE.*owner'
+  refute_line --partial 'BYPASSED'
+}
+
 @test "sessions that typed the form without the skill are BYPASSED, covered ones are not" {
   recall '[{"kind":"bypass","key":"owner","calls":5,"sessions":3,"covered_sessions":1}]'
   run findings

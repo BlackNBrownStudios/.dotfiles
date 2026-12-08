@@ -107,7 +107,8 @@ def main():
     st.add_argument("--kind", help="comma list of " + ",".join(STATS_KINDS) + " (default "
                     + ",".join(DEFAULT_KINDS) + "; body, read, script and mention are the skill-use "
                     "signals skill-drift adds to skill and slash; bypass counts calls matching a skill's "
-                    "metadata.replaces that ran, denied the ones a hook refused)")
+                    "metadata.replaces that ran from the commit that gave its row that form, denied the ones a hook "
+                    "refused, prerow the ones made before that commit)")
     st.add_argument("--origin", choices=["interactive", "auto", "all"], default="all",
                     help="interactive = a turn in a CLI session (typed, or a dispatched task); "
                          "auto = headless, /loop fires, peer messages")

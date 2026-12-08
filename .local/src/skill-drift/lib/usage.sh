@@ -39,10 +39,11 @@ check_stale() {
 # load_usage [days] [bypass]: every skill with a use in the window (default USAGE_DAYS) into USED,
 # as the number of sessions that used it by any of USE_KINDS. With "bypass" the same scan fills
 # BYPASS (sessions with a call matching the skill's metadata.replaces) and BYPASS_COVERED (those
-# of them that used the skill too), and DENIED (sessions a hook refused such a call in).
+# of them that used the skill too), DENIED (sessions a hook refused such a call in), and PREROW
+# (sessions that typed it before the row that matches it took its current form).
 load_usage() {
   local s n c kinds="$USE_KINDS" json
-  [ "${2:-}" = bypass ] && kinds="$kinds,bypass,denied"
+  [ "${2:-}" = bypass ] && kinds="$kinds,bypass,denied,prerow"
   json="$("$RECALL" stats --days "${1:-$USAGE_DAYS}" --kind "$kinds" --top 0 --json 2>/dev/null)"
   # "|", not a tab: whitespace IFS would collapse an empty since into covered_from's slot.
   # shellcheck disable=SC2034  # read by the modes in the entry file
@@ -56,6 +57,9 @@ load_usage() {
   while IFS=$'\t' read -r s n; do
     [ -n "$s" ] && DENIED[$s]=$n
   done < <(jq -r '.rows[]? | select(.kind == "denied") | "\(.key)\t\(.sessions)"' <<<"$json" 2>/dev/null)
+  while IFS=$'\t' read -r s n; do
+    [ -n "$s" ] && PREROW[$s]=$n
+  done < <(jq -r '.rows[]? | select(.kind == "prerow") | "\(.key)\t\(.sessions)"' <<<"$json" 2>/dev/null)
   return 0
 }
 
@@ -94,8 +98,8 @@ load_replaces() {
 }
 
 # A skill that declares the hand forms it replaces, with no use and no hand-typed form in the
-# window, ran or denied, is RETIRE: nobody does that work at all. That says more than UNUSED, so
-# it replaces it. A denied form is demand the guard redirected, never a reason to retire.
+# window, ran, denied or typed before its row, is RETIRE: nobody does that work at all. That says more
+# than UNUSED, so it replaces it. A denied form is demand the guard redirected, never a reason to retire.
 # UNUSED is the listing cost, so a skill that carries no description in the listing (pinned, or
 # name-only by the toggle) already had its one action and is not reported; RETIRE still is.
 check_unused() {
@@ -104,7 +108,7 @@ check_unused() {
   # not the same as unused: the report says so once (usage_note).
   [ ${#USED[@]} -gt 0 ] && usage_covered || return 0
   [ "${USED[$skill]:-0}" -gt 0 ] && return 0
-  if [ -n "${REPLACES[$skill]:-}" ] && [ "${BYPASS[$skill]:-0}" -eq 0 ] && [ "${DENIED[$skill]:-0}" -eq 0 ]; then
+  if [ -n "${REPLACES[$skill]:-}" ] && [ "${BYPASS[$skill]:-0}" -eq 0 ] && [ "${DENIED[$skill]:-0}" -eq 0 ] && [ "${PREROW[$skill]:-0}" -eq 0 ]; then
     add RETIRE "$skill" "${USAGE_DAYS}d" "no use and no hand-typed form of its work in the last ${USAGE_DAYS}d"
   elif ! pinned "$SKILLS/$skill/SKILL.md" && [ -z "${NAMEONLY[$skill]:-}" ]; then
     add UNUSED "$skill" "${USAGE_DAYS}d" "no use in the last ${USAGE_DAYS}d of transcripts"
