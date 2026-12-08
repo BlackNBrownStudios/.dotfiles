@@ -11,18 +11,18 @@ use agent_core::asks::{named_options, pipe_fields, word_at};
 /// it not bare: "yes i have two ryzen 9s" answered a which-box ask about the other box, and "ok
 /// added the login, please try" took the option they did not. 2026-11-18 about 40 asks with a
 /// recommend were cancelled by replies like these.
-pub const YES_WORDS: &str = "yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation";
+const YES_WORDS: &str = "yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation";
 /// Words a bare yes may hold besides an approval. "continue" and "proceed" alone are nudges, so
 /// they are filler.
-pub const YES_FILLER: &str = "it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship";
+const YES_FILLER: &str = "it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship";
 /// Words that may lead an option in a reply that picks it, besides the yes and filler words ("i'd
 /// pick rows", "option 2", "i think b", "use rows"; [`picked_option`]).
-pub const PICK_WORDS: &str = "option options opt pick choose chose choice want id prefer rather number one use just think guess definitely probably";
+const PICK_WORDS: &str = "option options opt pick choose chose choice want id prefer rather number one use just think guess definitely probably";
 /// A word that keeps a longer reply from agreeing ([`agrees`]), however it ends: a no, a hold, or a
 /// word that makes the yes conditional or later ("do it, keep it", "fix the tests, then do it", "go
 /// ahead unless CI is red"). `don` is "don't" typed with a curly apostrophe, which splits the word.
 /// A whole bare yes is read before the veto, so "ok then" still agrees.
-pub const YES_VETO: &str = "no not dont don nope nah never wait keep hold stop skip cancel later but then first after before until unless instead except only once when if";
+const YES_VETO: &str = "no not dont don nope nah never wait keep hold stop skip cancel later but then first after before until unless instead except only once when if";
 
 /// The openings of a message that asks rather than answers (`.` stands for any one character, so
 /// "what's" with either apostrophe counts).
@@ -65,7 +65,7 @@ pub fn not_an_answer(msg: &str) -> bool {
 
 /// True when a message is a bare approval: no "?", every word an approval or a filler word, and at
 /// least one approval.
-pub fn bare_yes(msg: &str) -> bool {
+fn bare_yes(msg: &str) -> bool {
     !msg.contains('?') && words_only(msg, YES_WORDS, YES_FILLER)
 }
 
@@ -83,7 +83,7 @@ fn words(text: &str) -> Vec<String> {
 /// True when every word of `text` is one of `must` or `may` (space-separated lists), and, when
 /// `must` is not empty, one is of `must` ([`near`] matches a word to a list word). An empty text
 /// with an empty `must` is true.
-pub fn words_only(text: &str, must: &str, may: &str) -> bool {
+fn words_only(text: &str, must: &str, may: &str) -> bool {
     let in_list = |w: &str, list: &str| list.split_whitespace().any(|l| near(w, l));
     let mut hit = must.is_empty();
     for w in words(text) {
@@ -102,10 +102,11 @@ fn near(t: &str, w: &str) -> bool {
     if t == w {
         return true;
     }
-    let (mut a, mut b): (Vec<char>, Vec<char>) = (t.chars().collect(), w.chars().collect());
-    if a.len() < 4 || b.len() < 3 || a[0] != b[0] {
+    let (n, m) = (t.chars().count(), w.chars().count());
+    if n < 4 || m < 3 || n.abs_diff(m) > 1 || t.chars().next() != w.chars().next() {
         return false;
     }
+    let (mut a, mut b): (Vec<char>, Vec<char>) = (t.chars().collect(), w.chars().collect());
     a.sort_unstable();
     b.sort_unstable();
     // `long` is `short`, both sorted, with one letter more.
@@ -244,22 +245,21 @@ pub fn quote_picks(
     quote: &str,
 ) -> Result<(), (i32, String)> {
     let names = named_options(options, quote);
-    if let [one] = names.as_slice() {
-        if one == opt {
-            return Ok(());
-        }
+    if names == [opt] {
+        return Ok(());
     }
     if !names.is_empty() {
+        // The bash joined on "," and then turned every "," into " and ", an option's own included.
         let they = names.join(",").replace(',', " and ");
         return Err((1, format!("they name {they}, not {opt}")));
     }
     let q = oneline(&quote.to_lowercase());
     let notes = pipe_fields(notes);
     let hit = pipe_fields(options).iter().enumerate().any(|(i, o)| {
-        let note = oneline(notes.get(i).copied().unwrap_or("")).to_lowercase();
-        *o == opt
-            && !note.is_empty()
-            && (q.contains(&note) || (q.chars().count() >= 8 && note.contains(&q)))
+        *o == opt && {
+            let note = oneline(notes.get(i).copied().unwrap_or("")).to_lowercase();
+            !note.is_empty() && (q.contains(&note) || (q.chars().count() >= 8 && note.contains(&q)))
+        }
     });
     if hit {
         Ok(())

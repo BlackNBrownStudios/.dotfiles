@@ -312,6 +312,7 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 }
             })
         }
+        // The reply readers have their own table, which also owns the error for an unknown op.
         _ => reply_op(c),
     }
 }

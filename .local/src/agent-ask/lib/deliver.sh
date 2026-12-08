@@ -503,8 +503,6 @@ file_board_row() {
 }
 
 # --- the producer half of the loop -----------------------------------------
-#
-# `resumable` (the answered asks whose `resume` has not run) is native: fleet src/ask/cli.rs.
 
 # Claim an answered ask: stamp `resumed_at` so it leaves the `resumable` queue.
 #
