@@ -25,3 +25,17 @@ first_step() {
   run first_step "$BATS_TEST_TMPDIR/wf.yml"
   refute_line --partial "ci-fresh-workspace"
 }
+
+# A repo var set with fromJSON in mind holds a JSON string ("ubuntu-24.04" with its quotes); a
+# reusable workflow that toJSON()s it again asks for a runner labelled with literal quotes, and the
+# job queues forever (skill lint on every dotfiles PR, 2026-12-08).
+@test "every reusable workflow's runs-on reads a JSON string as JSON, like a JSON list" {
+  local wf=$BATS_TEST_DIRNAME/../../.github/workflows f line n=0
+  for f in "$wf"/*.yml; do
+    while IFS= read -r line; do
+      n=$((n + 1))
+      [[ $line == *"startsWith(inputs.runs-on"*", '\"')"* ]] || fail "$(basename "$f") toJSON()s a JSON string runs-on again: $line"
+    done < <(grep -E '^ +runs-on: .*inputs\.runs-on' "$f")
+  done
+  ((n >= 4)) || fail "found $n runs-on lines that read inputs.runs-on, expected at least 4"
+}

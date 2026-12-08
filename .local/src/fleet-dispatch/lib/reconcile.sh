@@ -732,7 +732,7 @@ INBOX_SHAPE_JQ='.[]? | select(.text | test("(^|\\s)#(size/x?l|plan)(\\s|$)"; "i"
      words: (.text | gsub("(^|\\s)#\\S+"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" "))}'
 
 # inbox_plan_items -- each size L or #plan line in a project's `## Inbox` (INBOX_SHAPE_JQ) gets an `agent-queue add --plan`
-# item in the pass that sees it, the intake hold or not (plan mighty-dawn P17; QUEUE.md "Inbox"): a one-phase plan,
+# item in the pass that sees it, whatever the board's intake (plan mighty-dawn P17; QUEUE.md "Inbox"): a one-phase plan,
 # inbox-shape-<key>.md in the project's directory of the plans store (store_dir plans), whose session plans the line in S or M phases, queues that plan and
 # takes the line off the Inbox. <key> hashes the project and the line's words without its tags, so a tag triage or a
 # person adds keeps the key, and the item is the plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or
