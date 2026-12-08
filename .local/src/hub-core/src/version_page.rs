@@ -279,6 +279,18 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
     }
 }
 
+/// Each app's release of `version`, its page drawn when it has one.
+fn app_releases(
+    apps: &[&App],
+    runs: &[Run],
+    records: &HashMap<RunKey, Record>,
+    version: &str,
+) -> Vec<AppRelease> {
+    apps.iter()
+        .map(|a| app_release(a, runs, records, version))
+        .collect()
+}
+
 fn app_release(
     a: &App,
     runs: &[Run],
@@ -423,11 +435,7 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         .collect();
     rows.sort_by_key(|r| state_rank(&r.state));
     let cuts: Vec<_> = i.apps.iter().flat_map(|a| cuts_of(a, &want).1).collect();
-    let apps: Vec<AppRelease> = i
-        .apps
-        .iter()
-        .map(|a| app_release(a, i.runs, i.records, &want))
-        .collect();
+    let apps = app_releases(i.apps, i.runs, i.records, &want);
     // A failed cut made no tag, but its app draws a page for it.
     let drawn = apps.iter().any(|a| a.page.is_some());
     if cuts.is_empty() && rows.is_empty() && i.mark.is_none() && !drawn {
