@@ -147,6 +147,25 @@ impl Machine {
         self.booked.is_some() || self.slots > 0 || !self.running.is_empty()
     }
 
+    /// UNITS, TAKEN and FREE of a machine outside the pod pool with fixed slots (the mac-mini's
+    /// macOS runners): 1 slot is 1 unit, so 1 job takes 1, `("1", "1 100%", "0 slot")`. They are
+    /// no part of the pool, whose unit is a CI core (`jobpods::Units`). None for a CI node, whose
+    /// cells are its `booked`, and for a machine with no slot.
+    pub fn slot_cells(&self) -> Option<(String, String, String)> {
+        if self.slots == 0 || self.booked.is_some_and(|b| b.on_ci()) {
+            return None;
+        }
+        let taken = self.busy.min(self.slots);
+        Some((
+            self.slots.to_string(),
+            format!(
+                "{taken} {}",
+                crate::jobpods::percent(f64::from(taken) / f64::from(self.slots))
+            ),
+            format!("{} slot", self.slots - taken),
+        ))
+    }
+
     /// Memory used of its total and free disk, short: `33/123G 482G free`, `1.5T free`. A
     /// missing reading is no data, never 0.
     pub fn space(&self) -> String {
@@ -741,6 +760,33 @@ pub(crate) mod tests {
     use super::*;
     use crate::table::View;
     use serde_json::{json, Value};
+
+    /// The mac-mini's macOS slots read as units, 1 job = 1; a CI node keeps its cores, and a
+    /// machine with no slot has none (hc-1843).
+    #[test]
+    fn slot_cells_count_one_unit_per_slot() {
+        let mini = |busy, slots| Machine {
+            host: "mac-mini".into(),
+            busy,
+            slots,
+            ..Default::default()
+        };
+        let cells = |a: &str, b: &str, c: &str| -> Option<(String, String, String)> {
+            Some((a.into(), b.into(), c.into()))
+        };
+        assert_eq!(mini(1, 1).slot_cells(), cells("1", "1 100%", "0 slot"));
+        assert_eq!(mini(0, 2).slot_cells(), cells("2", "0 0%", "2 slot"));
+        assert_eq!(mini(0, 0).slot_cells(), None);
+        let node = Machine {
+            booked: Some(crate::jobpods::Booked {
+                cpu: 1.0,
+                cpu_alloc: 8.0,
+                ..Default::default()
+            }),
+            ..mini(1, 1)
+        };
+        assert_eq!(node.slot_cells(), None);
+    }
 
     /// `super::build` as `Infra::derive` calls it: after the CI board, whose rows say what runs.
     fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {

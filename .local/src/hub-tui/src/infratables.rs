@@ -237,7 +237,8 @@ impl InfraTables {
     }
 }
 
-/// One row per CI machine and nothing under it: its units (allocatable cores), the units every
+/// One row per CI machine and nothing under it: its units (allocatable cores, or the fixed slots
+/// of a machine outside the pod pool, `Machine::slot_cells`), the units every
 /// pod there takes and their share, its real CPU, what is free in the limit that binds, memory
 /// taken, and the jobs running there by kind. The per-pod rows are `runners`, folded until `e`.
 /// Drawn with no view and no keys: the Machines tab's table is the one to sort and open.
@@ -286,9 +287,18 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                 _ => p.warn(),
             };
             let b = m.booked.filter(Booked::on_ci);
-            let full = b.is_some_and(|b| b.share() >= 1.0);
+            // A machine outside the pod pool counts its fixed slots, 1 job = 1 unit.
+            let slots = m.slot_cells();
+            let full =
+                b.is_some_and(|b| b.share() >= 1.0) || (slots.is_some() && m.busy >= m.slots);
             let or_dash =
-                |f: fn(&hub_core::jobpods::Booked) -> String| b.as_ref().map_or("-".into(), f);
+                |f: fn(&hub_core::jobpods::Booked) -> String,
+                 slot: fn(&(String, String, String)) -> String| {
+                    b.as_ref()
+                        .map(f)
+                        .or_else(|| slots.as_ref().map(slot))
+                        .unwrap_or_else(|| "-".into())
+                };
             vec![
                 m.host.clone().into(),
                 cell(
@@ -297,15 +307,14 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                         .map_or(m.state.clone(), |r| format!("{}, {r}", m.state)),
                     state,
                 ),
-                b.map_or("-".into(), |b| format!("{:.0}", b.cpu_alloc))
-                    .into(),
-                or_dash(|b| b.taken_cell()).into(),
+                or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.0.clone()).into(),
+                or_dash(|b| b.taken_cell(), |s| s.1.clone()).into(),
                 pct(m.cpu).into(),
                 match full {
-                    true => cell(or_dash(|b| b.free_cell()), p.warn()),
-                    false => or_dash(|b| b.free_cell()).into(),
+                    true => cell(or_dash(|b| b.free_cell(), |s| s.2.clone()), p.warn()),
+                    false => or_dash(|b| b.free_cell(), |s| s.2.clone()).into(),
                 },
-                or_dash(|b| b.mem_cell()).into(),
+                b.map_or("-".into(), |b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
                 dash(m.running.join(", ")).into(),
             ]
