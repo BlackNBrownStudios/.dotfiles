@@ -5,10 +5,15 @@
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
 //!   values in FILE name.
+//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over the files board_reads wrote
+//!   in DIR, as `jq` prints it.
+//! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
+//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
 
-use super::outcomes;
+use super::{board, outcomes};
 use crate::call::Call;
-use std::io::Write;
+use crate::json;
+use std::io::{Read, Write};
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
@@ -36,6 +41,33 @@ fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
+fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
+}
+
+fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
+}
+
+/// The one JSON value on stdin (a board report).
+fn stdin_value() -> Result<json::Value, Fail> {
+    let mut s = String::new();
+    std::io::stdin()
+        .read_to_string(&mut s)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
+    json::stream(&s)
+        .next()
+        .and_then(Result::ok)
+        .map(|(v, _)| v)
+        .ok_or_else(|| Fail::Read("stdin holds no JSON".into()))
+}
+
+fn print(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
 fn dispatch(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "outcomes-newest" => {
@@ -54,6 +86,30 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
                 let _ = out.write_all(text.as_bytes());
                 let _ = out.write_all(b"\n");
             }
+        }
+        "board-json" => {
+            flags_only(c, &["--cache", "--oldest", "--now"])?;
+            let (oldest, t) = (whole::<usize>(c, "--oldest")?, whole::<i64>(c, "--now")?);
+            let reads = board::Reads::load(Path::new(need(c, "--cache")?)).map_err(Fail::Read)?;
+            let r = board::report(&reads, t, oldest).map_err(Fail::Read)?;
+            print(&(r.to_pretty() + "\n"));
+        }
+        "board-table" => {
+            flags_only(c, &["--oldest"])?;
+            let oldest = whole::<usize>(c, "--oldest")?;
+            print(&board::table(&stdin_value()?, oldest));
+        }
+        "board-vs" => {
+            flags_only(c, &["--before"])?;
+            let before = board::first(Path::new(need(c, "--before")?)).map_err(Fail::Read)?;
+            print(&board::vs(&before, &stdin_value()?));
+        }
+        "board-tree" => {
+            flags_only(c, &["--feed", "--items", "--now"])?;
+            let t = whole::<i64>(c, "--now")?;
+            let feed = board::first(Path::new(need(c, "--feed")?)).map_err(Fail::Read)?;
+            let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
+            print(&board::tree(&feed, &items, t));
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -97,6 +153,21 @@ mod tests {
             EX_USAGE
         );
         assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["board-json", "--cache", "/d", "--now", "1"]),
+            EX_USAGE,
+            "needs --oldest"
+        );
+        assert_eq!(
+            run_args(&["board-json", "--cache", "/d", "--oldest", "x", "--now", "1"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&["board-tree", "--feed", "/f", "--items", "/i"]),
+            EX_USAGE,
+            "needs --now"
+        );
+        assert_eq!(run_args(&["board-vs"]), EX_USAGE);
     }
 
     #[test]

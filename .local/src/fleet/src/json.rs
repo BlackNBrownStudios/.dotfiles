@@ -65,6 +65,121 @@ impl Value {
     }
 }
 
+impl Value {
+    /// jq's truth: everything but `null` and `false`.
+    pub fn truthy(&self) -> bool {
+        !matches!(self, Value::Null | Value::Bool(false))
+    }
+
+    /// `.key` as jq reads it on an object: the last value a repeated key has, `null` for a
+    /// missing key or a non-object.
+    pub fn at(&self, key: &str) -> &Value {
+        match self {
+            Value::Obj(kv) => kv
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map_or(&Value::Null, |(_, v)| v),
+            _ => &Value::Null,
+        }
+    }
+
+    /// `a // b` for a key: its value unless that is `null` or `false`.
+    pub fn or<'a>(&'a self, key: &str, alt: &'a Value) -> &'a Value {
+        Some(self.at(key)).filter(|v| v.truthy()).unwrap_or(alt)
+    }
+
+    /// jq's `length`: of an array or object its entries, of a string its codepoints, of a number
+    /// its absolute value, of null 0 (a boolean has none; read as 0).
+    pub fn len(&self) -> f64 {
+        match self {
+            Value::Arr(a) => a.len() as f64,
+            Value::Obj(kv) => kv.len() as f64,
+            Value::Str(s) => s.chars().count() as f64,
+            Value::Num(n) => n.abs(),
+            Value::Null | Value::Bool(_) => 0.0,
+        }
+    }
+
+    /// What `jq` (no `-c`) prints: two-space indent, `"key": value`, an empty array or object
+    /// on one line.
+    pub fn to_pretty(&self) -> String {
+        let mut out = String::new();
+        self.pretty_into(&mut out, 0);
+        out
+    }
+
+    fn pretty_into(&self, out: &mut String, depth: usize) {
+        let pad = |out: &mut String, d: usize| out.extend(std::iter::repeat_n("  ", d));
+        match self {
+            Value::Arr(a) if !a.is_empty() => {
+                out.push_str("[\n");
+                for (i, v) in a.iter().enumerate() {
+                    pad(out, depth + 1);
+                    v.pretty_into(out, depth + 1);
+                    out.push_str(if i + 1 < a.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push(']');
+            }
+            Value::Obj(kv) if !kv.is_empty() => {
+                out.push_str("{\n");
+                for (i, (k, v)) in kv.iter().enumerate() {
+                    pad(out, depth + 1);
+                    out.push_str(&quote(k));
+                    out.push_str(": ");
+                    v.pretty_into(out, depth + 1);
+                    out.push_str(if i + 1 < kv.len() { ",\n" } else { "\n" });
+                }
+                pad(out, depth);
+                out.push('}');
+            }
+            v => out.push_str(&v.to_json()),
+        }
+    }
+}
+
+/// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
+/// element), objects (by their sorted keys, then those keys' values).
+pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let rank = |v: &Value| match v {
+        Value::Null => 0,
+        Value::Bool(false) => 1,
+        Value::Bool(true) => 2,
+        Value::Num(_) => 3,
+        Value::Str(_) => 4,
+        Value::Arr(_) => 5,
+        Value::Obj(_) => 6,
+    };
+    match (a, b) {
+        (Value::Num(x), Value::Num(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (Value::Str(x), Value::Str(y)) => x.as_bytes().cmp(y.as_bytes()),
+        (Value::Arr(x), Value::Arr(y)) => x
+            .iter()
+            .zip(y)
+            .map(|(p, q)| cmp(p, q))
+            .find(|o| o.is_ne())
+            .unwrap_or(x.len().cmp(&y.len())),
+        (Value::Obj(x), Value::Obj(y)) => {
+            fn keys(kv: &[(String, Value)]) -> Vec<&str> {
+                let mut k: Vec<&str> = kv.iter().map(|(k, _)| k.as_str()).collect();
+                k.sort_unstable();
+                k.dedup();
+                k
+            }
+            let (kx, ky) = (keys(x), keys(y));
+            kx.cmp(&ky).then_with(|| {
+                kx.iter()
+                    .map(|k| cmp(a.at(k), b.at(k)))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            })
+        }
+        _ => rank(a).cmp(&rank(b)),
+    }
+}
+
 /// A number as jq prints it: whole numbers without a fraction.
 pub fn num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e17 {
