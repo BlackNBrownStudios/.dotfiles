@@ -1069,9 +1069,7 @@ fn is_field_tag(t: &str) -> bool {
 /// An open agent-owned row (`#owner/agent`, else one on the agent sheet) that needs a brief. The
 /// backfill writes it through the row's `lane`, the sheet that holds it. A focus row has no owner.
 fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
-    let who = crate::agent_sheet::owner_of(line).map_or(lane, |l| l.name());
-    lane != "focus"
-        && who == "agent"
+    Lane::parse(lane).is_some_and(|sheet| crate::agent_sheet::owner_or(line, sheet) == Lane::Agent)
         && md::is_open_task(line)
         && crate::projects::needs_brief(line, details)
 }
