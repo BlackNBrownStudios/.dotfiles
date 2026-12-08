@@ -531,21 +531,23 @@ EOF
   [ ! -d "$SANDBOX/e/.sync/lost" ] || [ -z "$(ls -A "$SANDBOX/e/.sync/lost")" ]
 }
 
-@test "two ok closes of one item keep the earlier finished: and both sides' other keys, with no lost file, whichever syncs first (ar-3439)" {
+@test "two ok closes of one item keep the earlier close's value for every key set two ways, with no lost file, whichever syncs first (ar-3439)" {
   local s
-  # agent-land on razer-laptop closed hc-1128 ok with landed_by:, the fleet home closed it ok 43 seconds later (2026-11-26)
+  # hc-1128 closed ok on razer-laptop and the fleet home 43 seconds apart (2026-11-26); ucp-4472 closed ok on both
+  # 6 minutes apart, each with its own landed_by:, and the lost copy tripped store-sync-fresh (2026-12-08)
   peer a; run_item a k1; peer b
-  close_run a k1 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run b k1 2026-11-27T01:55:24Z
+  close_run a k1 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run b k1 2026-11-27T01:55:24Z 'landed_by: s2=o#9'
   on a --now; run on b --now
   assert_success
   peer c; run_item c k2; peer d
-  close_run c k2 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run d k2 2026-11-27T01:55:24Z
+  close_run c k2 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run d k2 2026-11-27T01:55:24Z 'landed_by: s2=o#9'
   on d --now; run on c --now
   assert_success
   for s in k1 k2; do
     run show "$ORIGIN" "queue/done/2026-11-26/$s.md"
     assert_line 'status: ok'
     assert_line 'landed_by: s1=o#9'
+    refute_line 'landed_by: s2=o#9'
     assert_line 'finished: 2026-11-27T01:54:41Z'
     refute_line 'finished: 2026-11-27T01:55:24Z'
     refute_output --partial '<<<<<<<'
@@ -553,13 +555,14 @@ EOF
   for s in b c; do
     [ ! -d "$SANDBOX/$s/.sync/lost" ] || [ -z "$(ls -A "$SANDBOX/$s/.sync/lost")" ] || fail "$s wrote a lost file"
   done
-  # negative control: two ok closes that also set another key two ways still keep a lost copy
+  # negative control: two open edits that set one key two ways, no close, still keep a lost copy
   peer e; run_item e k3; peer f
-  close_run e k3 2026-11-27T01:54:41Z 'note: closed on e'; close_run f k3 2026-11-27T01:55:24Z 'note: closed on f'
+  sed -i 's/^---$/note: set on e\n---/' "$SANDBOX/e/queue/running/k3.md"
+  sed -i 's/^---$/note: set on f\n---/' "$SANDBOX/f/queue/running/k3.md"
   on e --now; run on f --now
   assert_success
-  run cat "$SANDBOX/f/.sync/lost/"queue__done__2026-11-26__k3.md.lost-*
-  assert_line 'note: closed on e'
+  run cat "$SANDBOX/f/.sync/lost/"queue__running__k3.md.lost-*
+  assert_line 'note: set on e'
 }
 
 @test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {

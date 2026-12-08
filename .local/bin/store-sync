@@ -279,10 +279,10 @@ apply_merge_drivers() {
 # requeue ends the run the other side's header edit was about (the fleet home set `routed:` on a
 # running ar-3010 while razer-laptop's requeue cleared it, 2026-11-23, ar-3439). With no requeue, a
 # side whose `status:` this merge changed closed the item and wins the same way (ar-4219, ar-3439).
-# When both sides moved `status:` to one value (two closes), a `finished:` set two ways takes the
-# earlier stamp, the item's real finish; now_utc writes it fixed-width UTC, so the strings sort by time.
-# Why: agent-land on razer-laptop closed hc-1128 ok at 01:54:41Z and the fleet home closed it ok 43
-# seconds later; only `finished:` differed, and the lost copy took landed_by: with it (2026-11-26, ar-3439).
+# When both sides moved `status:` to one value (two closes), every key set two ways takes the value of
+# the side with the earlier `finished:`, the item's real close (now_utc writes it fixed-width UTC, so the
+# strings sort by time); the later close re-recorded a landing that had happened. Why: hc-1128 closed ok
+# 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439).
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
@@ -322,11 +322,12 @@ cmd_merge_item() {
                   ro = (2, "status") in v && v[2, "status"] != sb
                   rt = (3, "status") in v && v[3, "status"] != sb }
                 both = (2, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
+                if (both && (2, "finished") in v && (3, "finished") in v) e = v[2, "finished"] <= v[3, "finished"] ? 2 : 3
                 for (j = 1; j <= n; j++) {
                   k = order[j]; b = (1, k) in v ? v[1, k] : SUBSEP
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
                   if (o == t || t == b) r = o; else if (o == b) r = t
-                  else if (both && k == "finished" && o != SUBSEP && t != SUBSEP) r = o < t ? o : t
+                  else if (e) r = e == 2 ? o : t
                   else if (ro && !rt) r = o; else if (rt && !ro) r = t; else exit 1
                   if (r != SUBSEP) print r } }' "$1" "$2" "$3" > "$tmp/out" &&
      git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
@@ -1222,18 +1223,16 @@ paths_to_commit() {
     <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
 }
 
-# 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push
-# failed (rejected because another machine pushed first, or a transient error).
+# 0 the remote holds HEAD, 1 unreachable, or backup refused a push for a reason other than being
+# behind (FETCH_ERR says why), 2 a merge conflict, 3 the push failed (another machine pushed first).
 sync_one() {
   local r="$1" ref files=() err
   PUSH_ERR=""
   # One conflict file per remote: a clean origin merge must not clear a backup conflict.
   local cf="$CONFLICT"; [ "$r" = origin ] || cf="$CONFLICT-$r"
   # master alone: the lease branch (fleet-lease) is not the store, and its history stays off clones.
-  if ! FETCH_ERR=$(net "$r" -C "$STORE" fetch -q "$r" "+refs/heads/$BRANCH:refs/remotes/$r/$BRANCH" 2>&1); then
-    FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200)
-    return 1
-  fi
+  FETCH_ERR=$(net "$r" -C "$STORE" fetch -q "$r" "+refs/heads/$BRANCH:refs/remotes/$r/$BRANCH" 2>&1) ||
+    { FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200); return 1; }
   ref=$(ref_of "$r")
   # The tip being merged, for the board driver: it picks a renumbered id from this and HEAD alone.
   export STORE_SYNC_MERGE_REF="$ref"
@@ -1292,8 +1291,9 @@ sync_one() {
     g update-ref "refs/remotes/$r/$BRANCH" HEAD
     return 0
   fi
-  PUSH_ERR=$(printf '%s' "$PUSH_ERR" | tail -n 1 | cut -c1-200)
-  return 3
+  # Refused for anything but being behind (GitHub takes no file over 100 MB), backup fails alike each round, each try packing the gap under the lock: a 10-minute sync delayed every write to origin (ar-3439).
+  [ "$r" != backup ] || grep -qE '\((fetch first|non-fast-forward)\)' <<<"$PUSH_ERR" || { FETCH_ERR=$(printf '%s' "$PUSH_ERR" | tail -n 1 | cut -c1-200); return 1; }
+  PUSH_ERR=$(printf '%s' "$PUSH_ERR" | tail -n 1 | cut -c1-200); return 3
 }
 
 has_remote() { g remote get-url "$1" >/dev/null 2>&1; }

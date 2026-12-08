@@ -803,6 +803,27 @@ EOF
   assert_equal "$(show "$BACKUP" queue/item.md)" "state: done"
 }
 
+@test "a backup that refuses a push for anything but being behind gets one try a sync, and origin still takes the write (ar-3439)" {
+  # GitHub refused two 160 MB worktree bundles, and each of the 3 rounds re-packed them under the lock (2026-12-08)
+  peer a
+  printf '#!/bin/sh\necho try >> "%s"\necho "remote: error: File big.bundle is 156.07 MB; this exceeds the limit" >&2\nexit 1\n' \
+    "$SANDBOX/backup.tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_output --regexp 'COMPLETE: origin at [0-9a-f]+, backup failed: '
+  assert_equal "$(wc -l < "$SANDBOX/backup.tries")" 1
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
+  # negative control: a backup behind another machine's push is still merged and pushed in the next round
+  rm "$BACKUP/hooks/pre-receive"; peer b
+  echo 'state: b' > "$SANDBOX/b/queue/other.md"; on b --now
+  echo 'state: again' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_output --partial 'backup at'
+}
+
 @test "a conflict with backup skips backup but still lands the write on origin" {
   peer a; peer b
   mv "$ORIGIN" "$R/origin.down"

@@ -69,7 +69,7 @@ wt_unsaved_gitlinks() {
 
 # wt_archive_tree <path> <main> <repo> -- cmd_archive's bundle-verify-remove, under its lock.
 wt_archive_tree() {
-  local path="$1" main="$2" repo="$3" name branch head ref tree idx snap dir file out rc
+  local path="$1" main="$2" repo="$3" name branch head ref tree idx snap dir file out rc mb max
   name=${path##*/}
   branch=$(wt_branch_of "$path")
   head=$(git -C "$path" rev-parse HEAD) || { panel_fail "kept $name: no HEAD"; return 2; }
@@ -111,6 +111,10 @@ wt_archive_tree() {
     panel_fail "kept $name: its bundle did not verify: ${out##*$'\n'}"
     return 2
   fi
+  # The archive is in the ~/.agent store, whose GitHub backup takes no file over 100 MB: two 160 MB bundles failed
+  # every backup push and each failed push held the sync lock for minutes (2026-12-08, ar-3439). The tree stays held.
+  mb=$(($(stat -c %s "$file") / 1048576)) max=${WT_ARCHIVE_MAX_MB:-50} # mechanism: half the 100 MB GitHub takes a file
+  [ "$mb" -le "$max" ] || { rm -f "$file"; panel_fail "kept $name: its bundle is $mb MB, over the $max MB a store file may be; push its work, or remove what it does not need"; return 1; }
 
   # The bundle holds the work, so the removal is forced past the edits it saved; another tool's
   # lock was refused above, and wt's own hold comes off here.
