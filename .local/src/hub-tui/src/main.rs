@@ -65,6 +65,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub bar --json
        hub alerts --reasons --json
        hub providers --json
+       hub booked --json
        hub ci [--pods | --json | --pool-match SECS]
        hub ci pass [--since WHEN] [--until WHEN] [--branch B]
        hub ci hosts [--since WHEN] [--until WHEN] [--last N]
@@ -122,6 +123,10 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   providers the third-party services we depend on as {at, error, level, says, rows}
           (hub_core::providers): provider-status --json, kept 5 minutes on this machine. The
           waybar providers chip reads it
+  booked  what every k3s node owes its pods as {node: {cpu, cpu_alloc, mem, mem_alloc}}: every
+          pod's CPU (cores) and memory (bytes) requests against the node's allocatable, CI node
+          or not (hub_core::jobpods::nodes_booked). fleet-dispatch's worker room reads it. Exits
+          1 when Prometheus or kube-state-metrics did not answer
   briefing the human overview (what needs you, what landed, a line per project, builds and
           releases, overnight, money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
           the file agentctl-briefing writes as briefing.md, and --agents-md FILE writes the agent
@@ -262,6 +267,13 @@ fn main() {
         );
         return;
     }
+    if it.peek().map(|a| a.as_str()) == Some("booked") {
+        it.next();
+        if it.cloned().collect::<Vec<String>>() != ["--json"] {
+            die(USAGE);
+        }
+        std::process::exit(booked());
+    }
     while let Some(a) = it.next() {
         match a.as_str() {
             "--once" => once = true,
@@ -324,6 +336,29 @@ fn actions(args: Vec<String>) -> i32 {
         print!("{}", hub_core::actions::digest(&g));
     }
     i32::from(!g.errors.is_empty())
+}
+
+/// `hub booked --json`: what every k3s node owes its pods, `{node: {cpu, cpu_alloc, mem, mem_alloc}}`
+/// (`hub_core::jobpods::nodes_booked`: CPU in cores, memory in bytes, every pod's request against
+/// allocatable). fleet-dispatch's worker room reads it. Exits 1, saying why, when it is unread.
+fn booked() -> i32 {
+    match hub_core::jobpods::read_nodes() {
+        Ok(by) => {
+            let doc: serde_json::Map<String, serde_json::Value> = by
+                .into_iter()
+                .map(|(n, b)| {
+                    let v = serde_json::json!({"cpu": b.cpu, "cpu_alloc": b.cpu_alloc, "mem": b.mem, "mem_alloc": b.mem_alloc});
+                    (n, v)
+                })
+                .collect();
+            println!("{}", serde_json::Value::Object(doc));
+            0
+        }
+        Err(e) => {
+            eprintln!("hub booked: {e}");
+            1
+        }
+    }
 }
 
 /// `hub providers --json`: `hub_core::providers`' answer, which the waybar providers chip reads.

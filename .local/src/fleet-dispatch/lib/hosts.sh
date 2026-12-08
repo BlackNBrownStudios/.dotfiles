@@ -161,17 +161,44 @@ store_split_why() {
   echo "the dispatcher $FLEET_HOST's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
 }
 
+# read_booked -- HOST_BOOKED, what every k3s node owes its pods as `hub booked --json` prints it ({node: {cpu, cpu_alloc,
+# mem, mem_alloc}}: every pod's requests against allocatable, the CI pool's units, hub-core jobpods.rs `nodes_booked`),
+# and HOST_BOOKED_WHY, why it is unread, empty when read. Asked here, on the machine running the pass, once a probe:
+# a worker's ssh shell has no cluster login. Unread, every worker keeps the whole-machine check and the hosts line says so.
+read_booked() {
+  local out
+  HOST_BOOKED='{}' HOST_BOOKED_WHY=''
+  if out=$(hub booked --json 2>&1) && jq -e 'type == "object"' <<<"$out" >/dev/null 2>&1; then HOST_BOOKED=$out; return 0; fi
+  out=${out##*$'\n'}
+  HOST_BOOKED_WHY="the cluster's pod bookings are unread (${out:-hub booked gave no answer})"
+}
+
+# host_booking <name> -> "<cpu> <mem %>": the cores the pods on node <name> request, and their memory requests as a whole
+# percent of its allocatable memory (HOST_BOOKED). A machine that is no k3s node, or an unread cluster, books "0 0".
+host_booking() {
+  jq -r --arg n "$1" '(.[$n] // {}) as $b | "\($b.cpu // 0) \(if ($b.mem_alloc // 0) > 0 then (($b.mem // 0) * 100 / $b.mem_alloc | round) else 0 end)"' <<<"$HOST_BOOKED" 2>/dev/null || echo '0 0'
+}
+
+# cpuset_count <list> -> how many CPUs a cpuset list ("1-7,9-15") names; nothing for an empty or malformed one.
+cpuset_count() {
+  [[ "$1" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || return 0
+  awk -v s="$1" 'BEGIN { n = split(s, r, ","); for (i = 1; i <= n; i++) c += split(r[i], e, "-") == 2 ? e[2] - e[1] + 1 : 1; print c }'
+}
+
 probe_hosts() {
-  local name place max listed bad repos out h ready why answers mode
+  local name place max listed bad cpus repos out h ready why answers mode
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
   # a worker (kit, harness-ready), and re-read only its load, memory and repos (mode kept): a kick runs up to
   # KICK_ROUNDS probes within a minute or two (ar-7539). A worker no full probe reached gets one again.
   [ "${KICK:-0}" = 1 ] || HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=()   # mechanism: KICK is cmd_kick's own mark, never a setting
-  HOST_PROBE=() HOST_MISSING=() HOST_FREE=() HOST_MAX=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
+  HOST_PROBE=() HOST_MISSING=() HOST_FREE=() HOST_MAX=() HOST_CPUS=() HOST_BOOK=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
   fleet_hosts >/dev/null
-  while IFS='|' read -r name place max listed bad repos; do
+  read_booked
+  while IFS='|' read -r name place max listed bad cpus repos; do
     [ "$place" = true ] || continue
     HOST_MAX[$name]=$max
+    HOST_CPUS[$name]=$(cpuset_count "$cpus")
+    HOST_BOOK[$name]=$(host_booking "$name")
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     mode=_; [ -z "${HOST_KIT[$name]+x}" ] || mode=kept listed=''
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
@@ -193,7 +220,7 @@ probe_hosts() {
       HOST_PROBE[$name]=unreachable
     fi
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
-  done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.agent_cpus // "" | tostring | gsub("[|\n]"; "")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
 }
 
 # host_runs <name> <harness> -- the harness's launcher is in that worker's kit (probe_hosts), and
@@ -207,10 +234,11 @@ host_runs() {
 }
 
 # host_why <name> [units] -> why that worker takes no session of <units> run units (default 1) now, or
-# nothing. Its pace is this runner's (MAX_LOAD) over its own load and cores; its units are its own
+# nothing. Its pace is this runner's (MAX_LOAD) over its own load plus the CPU its k3s pods book (host_booking), on its
+# agent cores (host_cores); its memory floor is over its MemAvailable less the memory its pods book. Its units are its own
 # fleet_max_live, a heavy item holding 2 and a light one 1 (weight_units), as they do here.
 host_why() {
-  local p="${HOST_PROBE[$1]:-}" need="${2:-1}" load cores ready mem conflict notes tctl split
+  local p="${HOST_PROBE[$1]:-}" need="${2:-1}" load cores ready mem conflict notes tctl split bcpu bmem acores
   [ -n "$p" ] || { echo "$1 is not placed (fleet_place false, or not in $FLEET_HOSTS_GROUP)"; return; }
   if [ "$p" = unreachable ]; then
     echo "$1 did not answer over ssh"
@@ -221,22 +249,37 @@ host_why() {
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
   split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
   read -r load cores ready mem conflict notes tctl _ <<<"$p"
+  read -r bcpu bmem <<<"${HOST_BOOK[$1]:-0 0}"
   [ "$ready" = 1 ] || { echo "$1 has no wt, or a store that is not a peer clone (store-sync join), or no agent-store.sh to find it"; return; }
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
   [ "${notes:-1}" = 1 ] || { echo "$1 has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"; return; }
   [ -n "${HOST_KIT[$1]// /}" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
   [[ "$mem" =~ ^[0-9]+$ ]] || { echo "$1 did not report its free memory (/proc/meminfo)"; return; }
-  [ "$mem" -ge "$DISPATCH_HOST_MEM_MIN_PCT" ] || { echo "$1: ${mem}% memory free is under the ${DISPATCH_HOST_MEM_MIN_PCT}% floor"; return; }
+  if [ $(( mem - bmem )) -lt "$DISPATCH_HOST_MEM_MIN_PCT" ]; then
+    [ "$bmem" -gt 0 ] && echo "$1: ${mem}% memory free, less the ${bmem}% its k3s pods book (hub booked), is under the ${DISPATCH_HOST_MEM_MIN_PCT}% floor" \
+      || echo "$1: ${mem}% memory free is under the ${DISPATCH_HOST_MEM_MIN_PCT}% floor"
+    return
+  fi
   # tctl is empty from a probe older than this field and - with no sensor: neither holds. At the critical mark a
   # worker holds at any load: tuf-b550 powered off at 110 C at under 1x cores (2026-11-25, ar-6357).
   if [[ "${tctl:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v t="$tctl" -v c="$FLEET_CRIT_TCTL" 'BEGIN { exit !(t + 0 >= c + 0) }'; then
     echo "$1: CPU at $tctl C is at or over the $FLEET_CRIT_TCTL C critical mark"
     return
   fi
-  over_pace "$load" "${cores:-1}" && echo "$1: load $load on $cores cores is over the $MAX_LOAD pace"
+  acores=$(host_cores "$1" "$cores")
+  over_pace "$load" "$acores" "$bcpu" || return 0
+  if awk -v b="$bcpu" 'BEGIN { exit !(b + 0 > 0) }'; then
+    echo "$1: load $load plus the $bcpu cores its k3s pods book (hub booked), on $acores $([ -z "${HOST_CPUS[$1]:-}" ] || echo 'agent ')cores, is over the $MAX_LOAD pace"
+  else
+    echo "$1: load $load on $acores $([ -z "${HOST_CPUS[$1]:-}" ] || echo 'agent ')cores is over the $MAX_LOAD pace"
+  fi
   return 0
 }
+
+# host_cores <name> <nproc> -> the cores a worker's pace divides by: its inventory agent_cpus count (HOST_CPUS), the set
+# home-config's agent-host-budget pins its sessions to, else the nproc its probe read.
+host_cores() { echo "${HOST_CPUS[$1]:-${2:-1}}"; }
 
 # remote_open -- some fleet worker takes a session now.
 remote_open() {
@@ -342,25 +385,27 @@ host_takers() {
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
 
-# room_share <free units> <max units> <load> <cores> <mem avail %> -> the free share of a
+# room_share <free units> <max units> <load> <cores> <mem avail %> [booked cpu] [booked mem %] -> the free share of a
 # host, a whole percent (rounded, so a float sum such as 24.99 reads 25): the least of its free units over its max, the pace's CPU headroom
-# (MAX_LOAD x cores less load) over that capacity, and its MemAvailable above the DISPATCH_HOST_MEM_MIN_PCT
-# floor over what the floor leaves. A host is as full as its fullest resource (least-loaded scheduling).
-# Memory -1 is a reading this host cannot give, so it does not count. place_host ranks the workers by it.
+# (MAX_LOAD x cores less load and the cores its pods book) over that capacity, and its MemAvailable less the memory its
+# pods book, above the DISPATCH_HOST_MEM_MIN_PCT floor, over what the floor leaves. A host is as full as its fullest
+# resource (least-loaded scheduling). Memory -1 is a reading this host cannot give, so it does not count. place_host
+# ranks the workers by it.
 room_share() {
-  awk -v f="$1" -v x="$2" -v l="$3" -v c="$4" -v m="$5" -v mx="$MAX_LOAD" -v mm="$DISPATCH_HOST_MEM_MIN_PCT" 'BEGIN {
+  awk -v f="$1" -v x="$2" -v l="$3" -v c="$4" -v m="$5" -v bc="${6:-0}" -v bm="${7:-0}" -v mx="$MAX_LOAD" -v mm="$DISPATCH_HOST_MEM_MIN_PCT" 'BEGIN {
     u = x > 0 ? f * 100 / x : 0
-    cap = c * mx; cpu = cap > 0 ? (cap - l) * 100 / cap : 0
+    cap = c * mx; cpu = cap > 0 ? (cap - l - bc) * 100 / cap : 0
     s = u < cpu ? u : cpu
-    if (m >= 0) { mem = (m - mm) * 100 / (100 - mm); if (mem < s) s = mem }
+    if (m >= 0) { mem = (m - bm - mm) * 100 / (100 - mm); if (mem < s) s = mem }
     printf "%.0f\n", s < 0 ? 0 : s }'
 }
 
 # host_share <name> -> that worker's free share (room_share), from the probe probe_hosts made.
 host_share() {
-  local load cores ready mem
+  local load cores ready mem bcpu bmem
   read -r load cores ready mem _ <<<"${HOST_PROBE[$1]:-}"
-  room_share "${HOST_FREE[$1]:-0}" "${HOST_MAX[$1]:-0}" "${load:-0}" "${cores:-1}" "${mem:--1}"
+  read -r bcpu bmem <<<"${HOST_BOOK[$1]:-0 0}"
+  room_share "${HOST_FREE[$1]:-0}" "${HOST_MAX[$1]:-0}" "${load:-0}" "$(host_cores "$1" "${cores:-1}")" "${mem:--1}" "$bcpu" "$bmem"
 }
 
 # place_host <item json> [first|last] -> the worker host_takers names that takes a session of the
@@ -436,7 +481,9 @@ host_rows() {
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
+      --arg bk "${HOST_BOOK[$name]:-}" --arg bw "${HOST_BOOKED_WHY:-}" --arg cp "${HOST_CPUS[$name]:-}" \
       '{name, dest, place, max_live, free: ($f | tonumber? // null), stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
+        agent_cores: ($cp | tonumber? // null), booked: ($bk | split(" ") | if length == 2 then {cpu: (.[0] | tonumber? // 0), mem_pct: (.[1] | tonumber? // 0)} else null end), booked_why: $bw,
         harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
         boot: (($p | split(" ")[7]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
   done < <(fleet_peer_rows)
@@ -537,7 +584,7 @@ cmd_hosts() {
   rows=$(host_rows "$queue")
   [ -n "$rows" ] || { [ "${1:-}" = --json ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
   if [ "${1:-}" = --json ]; then printf '%s\n' "$rows"
-  else printf '%s\n' "$rows" | jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live) free\t\(if .why == "" then "open" else .why end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)"'
+  else printf '%s\n' "$rows" | jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live) free\t\(if .why == "" then "open" else .why end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)\(if (.booked_why // "") != "" then "; \(.booked_why), so its room is the whole-machine check" elif (.booked.cpu // 0) > 0 or (.booked.mem_pct // 0) > 0 then "; its k3s pods book \(.booked.cpu) cores and \(.booked.mem_pct)% of its memory" else "" end)"'
     unplaced <<<"$queue"; fi
 }
 

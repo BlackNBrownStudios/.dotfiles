@@ -773,8 +773,11 @@ FLOOR_SHUT=10
 # runs, space-separated, and HOST_HARN_WHY[<name>] why each other one is not, "; "-joined. Read once a
 # pass, before the gates, so every gate and pick in it reads the same numbers: a gate runs in a
 # subshell and cannot write back.
-HOST_RUNS=''
-declare -gA HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
+# HOST_CPUS[<name>] is the count of its inventory agent_cpus (empty with none: the pace divides by its nproc), and
+# HOST_BOOK[<name>] "<cpu> <mem %>", what its k3s pods book (read_booked, host_booking), which its room keeps out;
+# HOST_BOOKED_WHY says why the cluster was unread, when it was.
+HOST_RUNS='' HOST_BOOKED='{}' HOST_BOOKED_WHY=''
+declare -gA HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=() HOST_CPUS=() HOST_BOOK=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
 
