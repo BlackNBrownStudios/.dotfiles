@@ -236,7 +236,8 @@ pub struct Item {
     )]
     pub work_min: Option<f64>,
     /// `<plan name> P5`: a plan item's plan and phase, the column beside its title (`parse`
-    /// sets it); None for any other item.
+    /// sets it); a `<slug> P5: <words>` title with no plan file under home gives its slug in place
+    /// of the plan name. None for any other item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_label: Option<String>,
     #[serde(flatten)]

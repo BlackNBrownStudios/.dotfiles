@@ -322,15 +322,15 @@ fn a_legacy_phase_title_with_no_plan_file_still_leads_with_its_words() {
             serde_json::json!({"slug": "s", "state": "running", "title": title, "task": "x"});
         parse(&line.to_string()).remove(0)
     };
-    let got = one("agent-web P6: re-measure every tab");
+    let got = one("zz-no-plan-file P6: re-measure every tab");
     assert_eq!(
         (got.title.text(), got.plan_label.as_deref()),
-        ("re-measure every tab", Some("agent-web P6"))
+        ("re-measure every tab", Some("zz-no-plan-file P6"))
     );
-    let labelled = one("feat(recovery): unified-dreaming-karp P5+6: Draft the worksheets");
+    let labelled = one("feat(recovery): zz-no-plan-either P5+6: Draft the worksheets");
     assert_eq!(
         (labelled.title.text(), labelled.plan_label.as_deref()),
-        ("Draft the worksheets", Some("unified-dreaming-karp P5+6"))
+        ("Draft the worksheets", Some("zz-no-plan-either P5+6"))
     );
     let plain = one("Fix the page: now");
     assert_eq!(

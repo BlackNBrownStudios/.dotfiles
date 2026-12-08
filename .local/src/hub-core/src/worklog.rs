@@ -26,7 +26,7 @@ pub struct Work {
     /// The title, [`crate::text::clean`]: what the plan, the CI state and the type were
     /// prefixed with stand in their own columns.
     pub what: crate::display::Shown,
-    /// `<plan name> P5` of a plan item (`queue::Item::plan_label`).
+    /// `<plan name> P5` of a plan item, its slug when the plan file is missing (`queue::Item::plan_label`).
     pub plan: Option<String>,
     pub kind: Option<String>,
     /// The PR's CI state (`gh` `statusCheckRollup`, or draft) while it is open.
