@@ -216,19 +216,23 @@ const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>cl
 
 test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
-  let seen = 0;
-  for (const f of files) for (const [h] of readFileSync(new URL(f, dir), "utf8").matchAll(/<tr><th.*?<\/tr>/g)) {
-    if (KEEPS_COLUMNS(h)) continue;
-    seen++;
-    assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-    const glances = (h.match(/data-role="glance"/g) || []).length;
-    assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
-    // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
-    assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
+  let read = 0, written = 0;
+  for (const f of files) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    written += (src.match(/<tr><th/g) || []).length;
+    for (const [h] of src.matchAll(/<tr><th.*?<\/tr>/g)) {
+      read++;
+      if (KEEPS_COLUMNS(h)) continue;
+      assert.match(h, /data-role="lead"/, `${f}: ${h}`);
+      const glances = (h.match(/data-role="glance"/g) || []).length;
+      assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
+      // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
+      assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
+    }
   }
-  // About fifteen literal headers on 2026-12-07, falling as the plan why-the-fruck-ddi-tidy-star moves
-  // lists onto the shared table: far fewer means the pattern stopped matching, not that they went.
-  assert.ok(seen >= 10, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
+  // The literal headers shrink as lists move to the shared table, so no fixed count holds; the pattern
+  // must still read most of the `<tr><th` written (a header split across string pieces escapes it).
+  assert.ok(read * 2 >= written, `the scan read ${read} of ${written} headers: the pattern no longer matches how tables are written`);
 });
 
 test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
@@ -570,7 +574,6 @@ const OFF_TABLE_ALLOW = {
   "flow-dispatch.js": { n: 1, why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
   "infra.js": { n: 1, why: `${P(6)} done: CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records` },
   "outbox.js": { n: 1, why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
-  "releases.js": { n: 9, why: P(5) },
   "settings.js": { n: 1, why: `${P(8)}: Recent changes` },
   "setrow.js": { n: 1, why: "plan wher-is-my-human-tidy-charm: setPanel, a group's setting rows or Switches' mode and lease, a fixed list with no view to change" },
   "watch.js": { n: 2, why: `${P(8)}: one session's PRs and blockers, detail of its card on Sessions` },
