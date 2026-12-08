@@ -327,7 +327,19 @@ phase_picked() {
   return 1
 }
 
-# add_plan's third step: the phases another item landed, and the plan row put on the plan's rows: line.
+# plan_kept_holder <slug> <holder> <phases>: add_plan_queue keeps a phase on the live item that holds it
+# (add_plan_scan's holder) and says which; a kept item queued by an earlier add counts as added while it is
+# queued (kept_queued). Reads and sets add_plan's added and pend.
+plan_kept_holder() {
+  local s="$1" by="$2" ph="$3"
+  if [ "$by" = "${AGENT_QUEUE_ITEM:-}" ]; then echo "agent-queue: kept $by, this session's own item" >&2
+  elif [ "$by" = "$s" ]; then echo "agent-queue: kept $s, queued by an earlier add of $planf" >&2; ! kept_queued "$s" || added+=("$s")
+  elif [[ "$ph" == *" "* ]]; then echo "agent-queue: kept $by, which holds phases ${ph// / and } of $planf under its own slug" >&2
+  else echo "agent-queue: kept $by, which holds phase $ph of $planf under its own slug" >&2; fi
+  [ ${#pend[@]} = 0 ] || echo "agent-queue: $by is an item, not a row, so it is not gated on ${pend[*]}: set its after: by hand if it must wait" >&2
+}
+
+# add_plan's third step: the plan row put on the plan's rows: line (add_plan_scan read the phases another item landed).
 add_plan_landed() {
   # Promoted from its plan row: the row goes on the plan's `rows:` line before any phase is written, so
   # a chain this add leaves short still closes it with its last phase.
@@ -367,16 +379,7 @@ add_plan_queue() {
     esac
     # A phase a live item holds is kept on it, ahead of a landed check: a phase queued again after a partial
     # landing is still that item's work, and the phases after it wait on it.
-    if [ -n "${holder[$s]:-}" ]; then
-      by="${holder[$s]}"
-      if [ "$by" = "${AGENT_QUEUE_ITEM:-}" ]; then echo "agent-queue: kept $by, this session's own item" >&2
-      elif [ "$by" = "$s" ]; then echo "agent-queue: kept $s, queued by an earlier add of $planf" >&2; ! kept_queued "$s" || added+=("$s")
-      elif [[ "$ph" == *" "* ]]; then echo "agent-queue: kept $by, which holds phases ${ph// / and } of $planf under its own slug" >&2
-      else echo "agent-queue: kept $by, which holds phase $ph of $planf under its own slug" >&2; fi
-      [ ${#pend[@]} = 0 ] || echo "agent-queue: $by is an item, not a row, so it is not gated on ${pend[*]}: set its after: by hand if it must wait" >&2
-      pend=()
-      n=$((n + 1)) prev="$by"; continue
-    fi
+    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; pend=(); n=$((n + 1)) prev="${holder[$s]}"; continue; fi
     why='' by=''
     [ -n "$repeat" ] || why="$(finished_ok "$s")"
     [ -n "$why$repeat" ] || ! by="$(phases_landed_by "$ph")" || { why="phase $ph of $(basename "$planf") already landed on item $by"; landed_as[$s]="$by"; }
