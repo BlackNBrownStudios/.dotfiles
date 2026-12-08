@@ -1,7 +1,7 @@
 //! fleet-bench flow, vs and the forecast scores (lib/forecast.sh): phases in against phases out
 //! over the session samples (progress rows), a frozen forecast against what the fleet did since,
 //! and the score of a frozen forecast once it resolves. Each prints what the jq it replaced
-//! printed, byte for byte.
+//! printed, byte for byte, except a computed -0, which json::num prints as 0.
 //!
 //! A plan is its file name, since every account plan dir links to one tree (no file: the session
 //! alone). Each (session, plan file) makes one step per sample: the first starts it with its open
@@ -12,7 +12,8 @@
 //! it. A session gone from the newest sample whose plan no later session took up ends with an end
 //! step: left, the phases it left open, and began, when its plan first came in.
 //!
-//! A sample row with no number for its epoch is skipped (the sampler writes one on every row).
+//! A sample row with no number for its epoch is skipped, and a phase count that is not a number
+//! counts as none (the sampler writes numbers or null; the jq failed on a string count).
 
 use crate::clock;
 use crate::json::{self, Value};

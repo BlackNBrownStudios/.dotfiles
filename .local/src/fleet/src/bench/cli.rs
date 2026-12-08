@@ -229,10 +229,13 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
+/// A finite number of at least 0, as `--argjson` took it (it refused nan and inf).
 fn number(c: &Call, flag: &str) -> Result<f64, String> {
     need(c, flag)?
         .parse()
-        .map_err(|_| format!("{}: {flag} is a number", c.op))
+        .ok()
+        .filter(|x: &f64| x.is_finite() && *x >= 0.0)
+        .ok_or_else(|| format!("{}: {flag} is a number of at least 0", c.op))
 }
 
 /// Every JSON value of the file a flag names, in order.
@@ -475,6 +478,9 @@ mod tests {
         };
         assert_eq!(scores("0.5"), 0);
         assert_eq!(scores("x"), EX_USAGE);
+        for bad in ["nan", "inf", "-1"] {
+            assert_eq!(scores(bad), EX_USAGE, "a horizon of {bad}");
+        }
     }
 
     #[test]
