@@ -64,7 +64,9 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/accounts.sh
 . "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
-logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
+# logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
+# reader is a chain event (dispatch_event, skip_event), never a logline.
+logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }

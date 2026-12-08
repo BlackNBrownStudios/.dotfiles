@@ -84,7 +84,7 @@ trainee_kind_ok() {
 # a shell or bats file outside any cargo or npm tree; a directory, every file under it. A bare word the repo
 # does not track (a jq .field, a runtime state.json) is no file the row names, so it is skipped, and so is
 # one slash with no dot (and/or, /wind-down, ar-60/#3320); an untracked path with a dot or a second slash
-# (scripts/gone.sh, ~/.agent/dispatch/log.md) is refused (ar-5747).
+# (scripts/gone.sh, ~/.agent/dispatch/verdicts.jsonl) is refused (ar-5747).
 # A row that names no file passes: the lane sandbox (sandbox/gateway.json,
 # agy.json) denies every read outside the worktree, so the work stays in the repo whatever the row
 # says, and cmd_trainee_review checks the files the diff touched (trainee_diff_why). Until 2026-11-23

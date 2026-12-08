@@ -19,19 +19,16 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{failed, off, ReadCache, Same};
+use crate::cache::{failed, off, ReadCache, Same, ViewCache, KEPT_VIEW_SECS};
 
 /// Quick reloads and each keystroke in the search share one read of a 7 MB ledger.
 const CACHE_SECS: u64 = 5;
 pub(crate) static READ: ReadCache<Builds, CACHE_SECS> = ReadCache::new("builds");
 
-/// The view drawn from one read of the ledger, for the view keys that asked for it: filtering,
-/// sorting and serializing 30 days of runs is most of a request. A refreshed read is a new `Arc`,
-/// so a new key; the TTL only bounds how long an unread key holds the slot. Its name is no read the
-/// page re-reads on (a refresh of the same key draws the same body).
-const SHOWN_SECS: u64 = 3600; // mechanism: the key, not the TTL, ends a kept view
-type Shown = ReadCache<String, SHOWN_SECS, (Same<Builds>, Query)>;
-static SHOWN: Shown = ReadCache::new("builds-view");
+/// The view drawn from one read of the ledger, for the view keys that asked for it (`ViewCache`):
+/// filtering, sorting and serializing 30 days of runs is most of a request.
+type Shown = ViewCache<String, KEPT_VIEW_SECS, (Same<Builds>, Query)>;
+static SHOWN: Shown = ViewCache::new("builds-view");
 
 /// The table view, under the section's own key prefix.
 #[derive(Deserialize, Default, Clone, PartialEq)]
@@ -123,8 +120,7 @@ async fn shown(
     draw: impl FnOnce(&Builds, &Query) -> String + Send + 'static,
 ) -> String {
     let key = (Same::of(&b), q.clone());
-    let body = cache.get(key, off(move || draw(&b, &q))).await;
-    body.map_or_else(|e| failed(&["rows"], e), |s| (*s).clone())
+    cache.body(key, &["rows"], move || draw(&b, &q)).await
 }
 
 /// A ledger append: the kept read is answered once more and refreshed behind it.
@@ -382,7 +378,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_request_on_the_same_read_is_not_drawn_again_and_a_new_read_is() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        let cache: Shown = ReadCache::new("test");
+        let cache: Shown = ViewCache::new("test");
         let drawn = Arc::new(AtomicUsize::new(0));
         let (b, q) = (Arc::new(sample()), Query::default());
         let first = shown(&cache, b.clone(), q.clone(), counted(&drawn)).await;
