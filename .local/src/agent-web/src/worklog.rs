@@ -1,7 +1,7 @@
 //! Log's Work table: one superset read (`hub_core::worklog`) kept in the event cache, narrowed
 //! here by the URL's day window and the table's view, so a keystroke re-reads nothing.
 
-use crate::cache::EventCache;
+use crate::cache::{EventCache, Keep};
 use axum::extract::{Query, State};
 use axum::Json;
 use chrono::NaiveDate;
@@ -45,6 +45,11 @@ pub struct Q {
 pub struct Cache(EventCache<Gathered, READ_FOR_SECS>);
 
 impl Cache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     pub fn new(events: broadcast::Receiver<String>) -> Self {
         Cache(EventCache::new(events, &KINDS, "worklog").at_most_every(READ_EVERY))
     }
@@ -100,7 +105,7 @@ mod tests {
 
     fn row(state: &'static str, when: &str, project: &str) -> Work {
         Work {
-            state,
+            state: state.into(),
             when: Some(when.into()),
             project: project.into(),
             what: hub_core::display::Shown::name("w"),

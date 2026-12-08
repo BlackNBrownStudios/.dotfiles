@@ -23,7 +23,7 @@ use crate::cache::{failed, off, ReadCache, Same};
 
 /// Quick reloads and each keystroke in the search share one read of a 7 MB ledger.
 const CACHE_SECS: u64 = 5;
-static READ: ReadCache<Builds, CACHE_SECS> = ReadCache::new("builds");
+pub(crate) static READ: ReadCache<Builds, CACHE_SECS> = ReadCache::new("builds");
 
 /// The view drawn from one read of the ledger, for the view keys that asked for it: filtering,
 /// sorting and serializing 30 days of runs is most of a request. A refreshed read is a new `Arc`,
