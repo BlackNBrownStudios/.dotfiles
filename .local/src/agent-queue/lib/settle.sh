@@ -171,11 +171,24 @@ plan_row_last_done() {
 # after: closed cancelled), and a cleanup that cancelled the dead ones one by one lost about 40 chains on
 # 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
+# shape_row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
+# #size/, and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
+shape_row_sig() {
+  local out
+  out="$(notes board --json --id "$2" 2>/dev/null | jq -er --arg p "$1" --arg k "$2" '
+    first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing")))
+    | [(.text // "" | gsub("(^|\\s)#(?!size/)\\S+"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")),
+       ((.details // [])[] | select(startswith("item: ") | not))] | join("\n")' 2>/dev/null)" || return 1
+  printf '%s' "$out" | sha1sum | cut -c1-12
+}
+
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
 # caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
 # because it waits on something, and a row with no gate is promoted again on the next pass (ar-7205:
-# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate).
+# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate). A
+# shaping item (tag `shaping`) is the exception once its row reads otherwise than when it was added (shape_sig:,
+# add_shape_sig): it hands back a row it rewrote, to be picked; one left as it was would be shaped again (ar-8042).
 cmd_return() {
   local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]"
   local slug="${1:?$usage}" why="" ask="" drop="" f g s t st gw
@@ -216,7 +229,18 @@ cmd_return() {
   if [ -n "$AQ_RETURN_GATES" ] && [ -z "$row" ]; then
     die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; a wait on a resource is agent-queue requeue $slug --hold <resource>, and on the human, post the ask with --task $slug and stop (fleet-dispatch reap parks it in waiting/)"
   fi
-  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
+  # A shaping item (fleet-dispatch route_rows tags it `shaping`) that rewrote its row in place waits on nothing: its
+  # return hands dispatch a new row to judge, so it needs no gate (ar-8042: sessions gated it at/ a few minutes out).
+  # Its row must read otherwise than when it was added, or the next pass shapes it again, as ar-7205 refuses.
+  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ] &&
+    [[ " $(fm_get "$f" tags) " == *" shaping "* ]]; then
+    local was now_sig; was="$(fm_get "$f" shape_sig)"
+    now_sig="$(shape_row_sig "${row%%:*}" "${row#*:}")" ||
+      die "cannot return shaping item $slug with no --gate: its row ${row#*:} on ${row%%:*} was not read; try again once notes answers"
+    [ -n "$was" ] || die "cannot return shaping item $slug with no --gate: how its row read when it was added was not recorded (no shape_sig:), so name what it waits on with --gate"
+    [ "$was" != "$now_sig" ] ||
+      die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done), or name what it waits on with --gate"
+  elif [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
     die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"

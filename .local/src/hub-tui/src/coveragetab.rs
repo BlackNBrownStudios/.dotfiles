@@ -606,7 +606,7 @@ pub(crate) mod tests {
         let cards = [hub_core::projects::Card {
             profile: "bnb".into(),
             name: "demo".into(),
-            dept_tabs: vec!["analytics", "legal"],
+            dept_tabs: vec!["analytics".into(), "legal".into()],
             ..Default::default()
         }];
         assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Char('j')), &cards, &c, 10));

@@ -62,7 +62,7 @@ test("a dialog is a native modal form: escaped title, close, cancel, a submit an
   assert.match(d, /<h2 id="b-new-t">New &lt;row&gt;<\/h2>/);
   assert.match(d, /<div class="kb-dlg-b" id="b-new-body"><input id=f><\/div>/, "fields are drawn as given");
   assert.match(d, /class="err" id="b-new-msg"/);
-  assert.match(d, /<button type="submit" class="btn primary" id="b-new-go">Add row<\/button>/);
+  assert.match(d, /<button type="submit" class="btn primary" id="b-new-go" data-pending="b-new">Add row<\/button>/, "the submit is the dialog's write's pending control (mutate, pending: id)");
   assert.equal((d.match(/data-dlgclose/g) || []).length, 2, "the close glyph and Cancel");
 });
 

@@ -2,7 +2,6 @@
 # fleet-dispatch, reap: the row of an ended item (merge proof, orphans, shared sessions) and the ask and #after gates it settles.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 74 (estimated from the 215 s its source file measured over 87 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -82,7 +81,7 @@ rerun_item() {
   agent-queue set fix-crash "merged=$OID" >/dev/null
   run cmd_reap
   refute_output --partial 'closed game'
-  grep -qF 'no merge proof: no checkout of the repo o/tools#9 names' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  grep -qF 'no merge proof: no checkout of the repo o/tools#9 names' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
 }
 
 @test "reap: a done item's open PR keeps its row started past the orphan grace" {
@@ -367,7 +366,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): joined, no option .*#ask/hold1 <!-- id:gm-10 -->' <<<"$rows"
   # expire's cancel as a duplicate of an answered ask is followed the same way (ar-4703)
   grep -q '^- \[ \] feat(game): duplicate ask .*#ask/hold1/a <!-- id:gm-14 -->' <<<"$rows"
-  grep -q 'moved game row gm-14 from #ask/gone4/a to ask hold1: ask gone4 was cancelled as a duplicate of it' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'moved game row gm-14 from #ask/gone4/a to ask hold1: ask gone4 was cancelled as a duplicate of it' "$FLEET_DISPATCH_JOURNAL"
   # gone3 is itself a re-post: cancelled again, it stays dead for starved (stuck_rows), never posed a third time
   grep -q '^- \[ \] feat(game): joined a missing ask .*#ask/gone3/a <!-- id:gm-11 -->' <<<"$rows"
   # one new ask per cancelled one, however many rows wait on it; a gate's default options keep a meaning
@@ -380,21 +379,69 @@ rerun_item() {
   [[ $output == *'--options recs='* && $output != *'drop='* ]] || fail "sheet options: $output"
   grep -qF -- '--kind gate --project game --profile bnb --options approve=as\ the\ asker\ offered\ it\|hold=as\ the\ asker\ offered\ it' "$NOTES_FIXTURE/calls.log"
   grep -qF 'agent-ask post --kind question --project game --profile bnb --context Re-posed\ by\ fleet-dispatch:\ ask\ gone1\ was\ cancelled\ \(superseded\ by\ later\)' "$NOTES_FIXTURE/calls.log"
-  grep -q 'posed cancelled ask gone1 again as rep1: game row gm-4 waits on it' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'posed cancelled ask gone1 again as rep1: game row gm-4 waits on it' "$FLEET_DISPATCH_JOURNAL"
   # before P15 the judge's skip dropped gm-3 (ar-7844)
-  ! grep -q 'dropped game row gm-3' "$FLEET_DISPATCH_DIR/log.md" || fail "the judge's skip dropped a row"
-  grep -q 'put game row gm-3 on decision sheet sheet1: the judge answered "b: skip it" to ask judge1' "$FLEET_DISPATCH_DIR/log.md"
+  ! grep -q 'dropped game row gm-3' "$FLEET_DISPATCH_JOURNAL" || fail "the judge's skip dropped a row"
+  grep -q 'put game row gm-3 on decision sheet sheet1: the judge answered "b: skip it" to ask judge1' "$FLEET_DISPATCH_JOURNAL"
   # a gate the answer releases and a human-sheet row are left alone
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
   cut -f2 "$NOTES_FIXTURE/rows.game.human" | grep -q '^- \[ \] feat(game): the human'
-  grep -q 'put game row gm-1 on decision sheet sheet1: ' "$FLEET_DISPATCH_DIR/log.md"
-  grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'put game row gm-1 on decision sheet sheet1: ' "$FLEET_DISPATCH_JOURNAL"
+  grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_JOURNAL"
   # settled once: the next reap finds no dead gate to act on
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
   assert_success
   run grep -E 'agent-hold set|agent-ask post|ptask game --agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
   assert_failure
+}
+
+@test "reap: a re-post routed to a hold (or joining one) gates the row on that hold once, and an _unscoped ask is posed in the row's project (ar-5747)" {
+  settle_fixture
+  local d="$HOME/.agent/asks"
+  printf 'id: act1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Can you be at the panel with a keyboard?\nclosed_reason: stale\n' > "$d/game/act1.md"
+  printf 'id: act2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Can you be at the panel with a keyboard?\nclosed_reason: stale\n' > "$d/game/act2.md"
+  mkdir -p "$d/_unscoped"
+  printf 'id: loose1\nstatus: cancelled\nproject: _unscoped\nkind: question\noptions: queue|wait\noption_notes: queue it|wait\nquestion: Queue the measure?\nclosed_reason: moot\n' > "$d/_unscoped/loose1.md"
+  # post as agent-ask's own: _unscoped is no canonical project, and an action is routed to a hold, exit 2, no id
+  mv "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-ask-sheet"
+  stub agent-ask "$(cat <<'STUB'
+if [ "$1" = post ]; then
+  [[ " $* " != *" --project _unscoped "* ]] || { echo "agent-ask post: '_unscoped' is not a canonical project (project-map.json)" >&2; exit 2; }
+  if [[ $* == *"with a keyboard?"* ]]; then
+    # the first post routes it (route_physical); a second of the same act joins that one (joined_reply)
+    if ! grep -q '^agent-ask post routed' "$NOTES_FIXTURE/calls.log" 2>/dev/null; then
+      printf 'agent-ask post %s\n' "routed" >> "$NOTES_FIXTURE/calls.log"
+      echo "agent-ask post: no ask filed: this is an action for the human to do, not a decision. Filed sheet row (in the outbox for the game sheet) and hold human-Rt1x; work that needs it waits on 'agent-hold check human-Rt1x', released when the human has done it." >&2
+    else
+      printf 'agent-ask post %s\n' "joined" >> "$NOTES_FIXTURE/calls.log"
+      echo "agent-ask post: no ask filed: this question is already an action on the human's sheet (ask Rt1x); work that needs it waits on 'agent-hold check human-Rt1x', and its release tells this session." >&2
+    fi
+    exit 2
+  fi
+fi
+exec agent-ask-sheet "$@"
+STUB
+)"
+  row game agent gm-21 "- [ ] feat(game): keyboard test $T #ask/act1 <!-- id:gm-21 -->"
+  row game agent gm-22 "- [ ] feat(game): keyboard test two $T #ask/act1 <!-- id:gm-22 -->"
+  row game agent gm-23 "- [ ] feat(game): adopt the measure $T #ask/loose1/queue <!-- id:gm-23 -->"
+  row game agent gm-24 "- [ ] feat(game): keyboard test three $T #ask/act2 <!-- id:gm-24 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # NEGATIVE CONTROL: before ar-5747 the routed post read as a failure, so both rows kept #ask/act1 and every pass posted again
+  grep -q '^- \[ \] feat(game): keyboard test .*#hold/human-Rt1x <!-- id:gm-21 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] feat(game): keyboard test two .*#hold/human-Rt1x <!-- id:gm-22 -->' <<<"$rows"
+  assert_equal "$(grep -c '^agent-ask post routed' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(cat "$REPOSED/act1")" hold/human-Rt1x
+  # a second ask for the same act joins the routed one, and its row waits on the same hold
+  grep -q '^- \[ \] feat(game): keyboard test three .*#hold/human-Rt1x <!-- id:gm-24 -->' <<<"$rows" || fail "$rows"
+  assert_equal "$(grep -c '^agent-ask post joined' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(cat "$REPOSED/act2")" hold/human-Rt1x
+  # NEGATIVE CONTROL: before ar-5747 loose1 was posted under _unscoped, refused, and gm-23 kept its dead gate
+  grep -q '^- \[ \] feat(game): adopt the measure .*#ask/rep1/queue <!-- id:gm-23 -->' <<<"$rows" || fail "$rows"
+  grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "reap settles an answered decision sheet line by line: start, sheet, leave, a row's own word, and the rest on the next sheet (plan naur P4)" {
@@ -612,7 +659,7 @@ rerun_item() {
   assert_success
   local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   grep -q '^- \[ \] feat(game): play tests .*#after/hm-20 <!-- id:gm-21 -->' <<<"$agent"
-  grep -q 'moved game row gm-21 from #after/gm-20 to #after/hm-20: row gm-20 went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'moved game row gm-21 from #after/gm-20 to #after/hm-20: row gm-20 went there' "$FLEET_DISPATCH_JOURNAL"
   grep -q '^- \[ \] feat(game): waits on shaders .*#after/gm-24 <!-- id:gm-25 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on the old drop .*#after/gm-22 <!-- id:gm-23 -->' <<<"$agent"
 }
@@ -647,7 +694,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): session pull .*#after/gm-31 #after/gm-32 <!-- id:gm-34 -->' <<<"$agent"
   [[ $agent != *'#after/hm-30'* && $agent != *'#after/gm-33'* ]]
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/hm-30 --add after/gm-31 --add after/gm-32 gm-34' "$NOTES_FIXTURE/calls.log"
-  grep -q 'moved game row gm-34 from #after/hm-30 to #after/gm-31 #after/gm-32: row hm-30 went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'moved game row gm-34 from #after/hm-30 to #after/gm-31 #after/gm-32: row hm-30 went there' "$FLEET_DISPATCH_JOURNAL"
   grep -q '^- \[ \] feat(game): pin bump for the clip .*#after/hm-35 <!-- id:gm-36 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on its own move .*#after/hm-37 <!-- id:gm-38 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on closed work .*#after/hm-39 <!-- id:gm-40 -->' <<<"$agent"
@@ -692,11 +739,11 @@ rerun_item() {
   local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   # NEGATIVE CONTROL: before ar-5747 the copy was read from gm-50's own marker, which names none, so this stayed #after/gm-50
   grep -q '^- \[ \] feat(game): store page .*#after/hm-52 <!-- id:gm-53 -->' <<<"$agent"
-  grep -q 'moved game row gm-53 from #after/gm-50 to #after/hm-52: row gm-50 (folded into gm-52) went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'moved game row gm-53 from #after/gm-50 to #after/hm-52: row gm-50 (folded into gm-52) went there' "$FLEET_DISPATCH_JOURNAL"
   grep -q '^- \[ \] feat(game): waits on the loop .*#after/gm-60 <!-- id:gm-62 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on the fold .*#after/gm-70 <!-- id:gm-72 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on tagged builds .*#after/hm-80 <!-- id:gm-81 -->' <<<"$agent"
-  grep -q 'moved game row gm-81 from #after/gm-80 to #after/hm-80: row gm-80 went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'moved game row gm-81 from #after/gm-80 to #after/hm-80: row gm-80 went there' "$FLEET_DISPATCH_JOURNAL"
 }
 
 @test "file_row says the new row's id, in the form follow_moved_gates reads from a drop (ar-4825)" {
@@ -796,6 +843,50 @@ rerun_item() {
   assert_success
   assert_output ''
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started the row a newer item works"
+  assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
+}
+
+# ended_on_row <slug> <finished> <status> [field: value]... -- a second ended item on pr_item's row, written into done/
+# with its end fields: a cancel through agent-queue closes the item's session, whose helper the sandbox lacks.
+ended_on_row() {
+  local slug=$1 fin=$2 st=$3 f; shift 3
+  started_item "$slug" lab:game-agent-2 run '' 'board:game:fix crash' done/2026-11-03
+  f="$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$slug.md"
+  sed -i "s/^lane: human/lane: agent/; /^---$/i status: $st\nfinished: $fin" "$f"
+  local kv; for kv in "$@"; do sed -i "/^---$/i $kv" "$f"; done
+}
+
+@test "reap: an older returned item leaves the row to a newer one cancelled as done, which drops it (ar-7930)" {
+  # 2026-12-07: the returned item settled first and un-started ar-7930, so its rerun's cancel --as done never dropped it.
+  pr_item OPEN
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  agent-queue move fix-crash done --status cancelled >/dev/null
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
+  ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: already fixed by #12' 'cancel_as: done'
+  run settle_row fix-crash
+  assert_success
+  assert_output ''
+  grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "the older item un-started the row"
+  run settle_row fix-crash-2
+  assert_success
+  assert_output --partial 'dropped game: fix crash (queue item fix-crash-2 cancelled: already fixed by #12)'
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  ! grep -qs '"verdict":"failed"' "$VERDICTS" || fail "a returned item or a cancel as done was recorded failed"
+}
+
+@test "reap: an older failed item still un-starts and counts when the newer item on its row only returned (ar-7930 control)" {
+  # NEGATIVE CONTROL: only a newer cancel that drops the row takes it over; a newer return records no failure of its own,
+  # so the older failure would be lost if the older item deferred to it.
+  pr_item OPEN
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  agent-queue move fix-crash done --status failed >/dev/null
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/' "$f"
+  ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
+  run settle_row fix-crash
+  assert_success
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed)'
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 

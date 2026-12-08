@@ -275,7 +275,9 @@ pub(super) struct ProjectStats {
     pub(super) intake: &'static str,
     /// `off` while the head carries `#inbox/off` (inbox-triage leaves the project's inbox), else `on`.
     pub(super) inbox: &'static str,
-    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// while it carries `#dispatch/backfill` (dispatch takes its rows once no other board has one
+    /// that qualifies), else `on`.
     pub(super) dispatch: &'static str,
     /// The percent of `#dispatch/share/<percent>`, null with no cap.
     pub(super) share: Option<u32>,
@@ -334,8 +336,9 @@ pub(super) struct ProjectStats {
 }
 
 /// When a project's open version is due to be cut (`stages.md`, "Versions"): its stage's
-/// cadence after the last cut, and only with closed rows in it. Read by `agentctl-wave-roll`,
-/// which cuts it, and by `fleet-bench chain` (`release_overdue`), which flags one left uncut.
+/// cadence after the last cut, and only with closed rows in it; a project never cut is due, as a
+/// backlog, once it has any. Read by `agentctl-wave-roll`, which cuts it or backfills it, and by
+/// `fleet-bench chain` (`release_overdue`), which flags one left uncut.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct ReleaseDue {
     pub cadence_days: i64,
@@ -345,12 +348,12 @@ pub(crate) struct ReleaseDue {
     /// `last_cut` plus the cadence, or the open version's `Target:` day when that comes first
     /// ([`crate::window::due_on`]); `None` when never cut.
     pub due_on: Option<String>,
-    /// Past `due_on` with at least one closed row in the open version.
+    /// At least one closed row in the open version, and past `due_on` or never cut.
     pub due: bool,
-    /// Due and a whole cadence past the cadence's own day, not `due_on`: a promised early cut is
-    /// one window of work, not a backlog. The open version holds more than one window of
-    /// work, which a cadence cut would fold into one version. `agentctl-wave-roll` leaves it
-    /// to `projects --backfill`, which splits it by week, or a hand `notes-roll`.
+    /// Due and never cut, or a whole cadence past the cadence's own day, not `due_on` (a
+    /// promised early cut is one window of work, not a backlog). The open version holds more
+    /// than one window of work, which a cadence cut would fold into one version, so
+    /// `agentctl-wave-roll` runs `projects --backfill`, which splits it by week.
     pub backlog: bool,
     /// Whether the cut is a `minor` or a `patch` ([`derived_bump`]).
     pub bump: &'static str,
@@ -429,11 +432,15 @@ pub(super) fn release_due(
     } else {
         "patch"
     };
-    let due = closed > 0 && due_on.is_some_and(|d| d <= today);
+    // A project never cut has no due day, but its closed rows are a backlog: the backfill
+    // dates them by week and stamps the cut the cadence then runs from.
+    let never_cut = last.is_none();
+    let due = closed > 0 && (never_cut || due_on.is_some_and(|d| d <= today));
     // A short window (a day in playtest week) is not "a cadence behind" after two quiet days:
     // the backfill splits by week, so a backlog is more than a week of work.
     let span = cadence_days.max(BACKLOG_FLOOR_DAYS);
-    let backlog = due && by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today);
+    let backlog =
+        due && (never_cut || by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today));
     ReleaseDue {
         cadence_days,
         last_cut: last.map(|d| d.to_string()),

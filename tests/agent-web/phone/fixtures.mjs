@@ -84,23 +84,30 @@ export const pageRows = (section) => {
   return m ? Number(m[1]) : FOLD_ROWS;
 };
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
-// The Flow tab's one table: the picked state's rows (hub_core::queue's /api/queue read), every
-// column, the page size of `flow/state`. Up next is the pick a page opens on; finished work is Log's.
-const QUEUE_COLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
-const QUEUE_BAR = table(582, QUEUE_COLS, [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], from: ["human", "board"], kind: ["fix", "feat"], acct: ["main", "bnb"] });
+// hub_core::tasks::Row's COLUMNS, in its order: every /api/tasks table's (the Tasks tab and each of
+// Flow's stage tables).
+const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
+// The Flow tab's one table: the picked state's rows (/api/tasks/<stage>, up next's preset
+// `stage:queued`), every column, the page size of `flow/state`, no chips (the rail picks the
+// stage). Up next is the pick a page opens on; finished work is Log's.
+const QUEUE_BAR = table(582, TASK_COLS, [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], source: ["human", "board"], type: ["fix", "feat"], account: ["main", "bnb"] });
 QUEUE_BAR.states = [];
+QUEUE_BAR.state = "";
 const qTitle = (i) => (i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`);
 const qItem = (i, state, o = {}) => ({ slug: `${pick(SLUGS, i)}-${i}`, title: shown("name", qTitle(i)), project: pick(PROJECTS, i), state, status: "ok", priority: pick(["urgent", "high", "normal"], i), start: null, hold: "", waits_for: "", source: pick(["human", "board"], i), row_id: i % 2 ? `ar-${1100 + i}` : "", mode: "oneshot", plan_label: "", type: pick(["fix", "feat", "chore"], i), size: pick(["s", "m", "l"], i), account: pick(["main", "bnb", "alt"], i), pr: i > 3 ? `#${1590 + i}` : "", pr_label: i > 3 ? `#${1590 + i}` : "", pr_url: i > 3 ? `https://github.com/Kblack0610/.dotfiles/pull/${1590 + i}` : "", pr_merged: false, note: i % 4 ? "" : TEXT[(i + 3) % TEXT.length], unproven: false, timing: { in_state: 14 + i * 9, wait: 3 + i, run: 22 + i * 6 }, ...o });
+// A tasks row for a queue item: the row's own cells, and the item's view as its `detail`.
+const qRow = (it, stage, o = {}) => ({ key: it.slug, stage, title: it.title, project: it.project, priority: it.priority, source: it.source, account: it.account, pr: it.pr, in: it.timing.in_state, run: it.timing.run, detail: it, ...o });
 const queue = (() => {
-  const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qItem(i, "queued", { start: i + 1 })), table: { ...QUEUE_BAR, state: "ready" } }, "flow/state");
-  return { at: NOW, state: "ready", table: p.table, items: p.rows, all: QUEUE_BAR.total, stuck: 0, waiting: null, only: "", needs_you: 6, sel: null };
+  const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qRow(qItem(i, "queued", { start: i + 1 }), "queued", { order: i + 1 })), table: QUEUE_BAR }, "flow/state");
+  return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], table: p.table, rows: p.rows, all: QUEUE_BAR.total, stuck: 0, waiting: null, only: "", needs_you: 6, sel: null };
 })();
-// Candidates: fleet-dispatch's snapshot as /api/queue/candidates sends it (the first page of rows on
-// the shared table), the agent backlog's panel.
-const candRow = (i) => ({ profile: "personal", project: pick(PROJECTS, i), lane: "agent", key: `ar-${1400 + i}`, text: TEXT[i % TEXT.length], title: TEXT[i % TEXT.length], stage: "alpha", priority: pick(["urgent", "high", "normal"], i), why: `${pick(PROJECTS, i)} is behind its pace and this row unblocks ${TEXT[(i + 2) % TEXT.length]}`, auto: i % 3 === 0, verdict: i % 5 ? "start" : "hold", held: i % 5 === 0, area: "ui", prio: i % 7 ? 2 : 0, blocked: i % 4 ? [] : ["no worker covers the project", "size l over the slot"], start_label: pick(["oneshot", "plan"], i) });
-const CAND_TABLE = table(2612, ["rank", "project", "key", "task", "start", "why", "blocked"], ["all", "clear", "blocked"], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
-CAND_TABLE.states = [["all", 2612], ["clear", 2140], ["blocked", 472]].map(([name, n]) => ({ name, n, tone: name === "blocked" ? "warn" : undefined }));
-const candidates = { ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ rank: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
+// The agent backlog's panel: /api/tasks/backlog (preset `stage:backlog lane:agent state:open`), the agent
+// board's open rows with fleet-dispatch's ranking joined on, the first page of rows on the shared table.
+const candRow = (i) => ({ key: `ar-${1400 + i}`, stage: "backlog", profile: "personal", project: pick(PROJECTS, i), lane: "agent", id: `ar-${1400 + i}`, raw: `- [ ] ${TEXT[i % TEXT.length]} #id/ar-${1400 + i}`, text: TEXT[i % TEXT.length], title: shown("name", TEXT[i % TEXT.length]), priority: i % 7 ? pick(["high", "normal"], i) : "urgent", why: `${pick(PROJECTS, i)} is behind its pace and this row unblocks ${TEXT[(i + 2) % TEXT.length]}`, verdict: i % 5 ? "start" : "hold", held: i % 5 === 0, area: "ui", blocked: i % 4 ? [] : ["no worker covers the project", "size l over the slot"], start: pick(["oneshot", "plan"], i) });
+const CAND_TABLE = table(2612, TASK_COLS, [], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
+CAND_TABLE.states = [];
+CAND_TABLE.state = "";
+const candidates = { stage: "backlog", preset: "stage:backlog lane:agent state:open", today: "2026-11-21", errors: [], ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), all: CAND_TABLE.total, stuck: null, waiting: null, only: "", needs_you: 6, sel: null, auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
 // /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
 // entry open and the head naming it: up next past its bound, so the page opens on its table.
 const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent backlog", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
@@ -189,25 +196,48 @@ const bigPage = {
   release_tab: bigReleases,
 };
 
+// The Project page's lists (hub_core::project_lists): each answers its rows and a table summary under its own view prefix.
+const SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
+const VER_COLS = ["version", "status", "line", "rows", "cut"], APP_COLS = ["app", "status", "deployed", "released", "line", "flags"];
+const VER_STATES = ["all", "released", "cut", "unreleased", "legacy"];
+const listOf = (items, columns, states, facets) => ({ rows: items, table: table(items.length, columns, states, facets) });
+const projectLists = {
+  systems: listOf(bigPage.systems, SYS_COLS),
+  versions: listOf(bigReleases.versions, VER_COLS, VER_STATES, { line: ["on the line"] }),
+  "legacy-versions": listOf(bigReleases.legacy_versions, VER_COLS, VER_STATES, { line: ["before the line"] }),
+  apps: listOf(bigReleases.apps, APP_COLS, ["all", "attention"], { status: ["ok"] }),
+  "legacy-apps": listOf(bigReleases.legacy_apps, APP_COLS, ["all", "attention"], { status: ["ok"] }),
+};
+
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows"], ["mine", "agents", "epics", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), lane: ["agent", "human"], priority: ["high", "normal"] }),
-  rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
+  table: table(8, TASK_COLS, ["mine", "agents", "epics", "tree", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
 };
 
-// Projects > Sprints: /api/sprints, hub_core::tasks::SprintRow per open or queued window, then each
-// project's last score (hub_core::project_sprints::LastScore).
+// Tasks: /api/tasks, hub_core::tasks::all as one list, each row with its flow.json stage and that stage's actions.
+const FLOW_STATES = ["inbox", "backlog", "queued", "running", "waiting", "review", "done"];
+const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"], queued: ["dispatch-start", "item-return", "item-cancel"], running: ["interrupt", "park", "stop", "item-cancel"], review: ["item-requeue", "hold-repo", "item-cancel"], waiting: ["item-cancel"], done: ["item-reopen"], inbox: [] };
+const tasks = {
+  today: "2026-11-21", count: "48 tasks: 6 inbox, 12 backlog, 4 queued, 3 running, 2 waiting, 5 review, 16 done", errors: [],
+  table: table(8, TASK_COLS, ["every task", "agents", "epics", "tree", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
+  rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
+};
+
+// Projects > Sprints: /api/sprints, hub_core::tasks::SprintRow per open or queued window (`table`),
+// then each project's last score (hub_core::project_sprints::LastScore, `last_table`).
 const SPRINT_COLS = ["project", "version", "started", "cut", "left", "done", "finish", "build"];
 const sprints = {
   rows: PROJECTS.slice(0, 6).map((project, i) => ({ profile: "personal", project, version: `v0.${i + 1}.0`, queued: i % 3 === 2, started: "11-19 14:25", cut: "11-20 15:59", left: i % 3 === 2 ? "queued" : "6h", done: `${i}/5`, finish: "~15:40", late: false, build: "none" })),
-  table: { columns: SPRINT_COLS.map((key) => ({ key, role: key === "project" ? "lead" : "" })), links: PROJECTS.slice(0, 6).map((project, i) => ({ version: `#projects/personal%2F${project}/sprint/v0.${i + 1}.0` })) },
+  table: { ...table(6, SPRINT_COLS, ["all", "open", "queued", "late"], { project: PROJECTS.slice(0, 5), build: ["none", "held"] }), links: PROJECTS.slice(0, 6).map((project, i) => ({ version: `#projects/personal%2F${project}/sprint/v0.${i + 1}.0` })) },
   heads: Object.fromEntries(SPRINT_COLS.map((k) => [k, k.toUpperCase()])),
   past_heads: { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" },
   last_heads: { project: "PROJECT", version: "VERSION", line: "SCORE" },
   group_head: "AREA",
   last: PROJECTS.slice(0, 4).map((project, i) => ({ profile: "personal", project, version: `v0.${i}.0`, line: "delivered 4 of 5" })),
+  last_table: { ...table(4, ["project", "version", "line"]), links: PROJECTS.slice(0, 4).map((project, i) => ({ project: `#projects/personal%2F${project}`, version: `#projects/personal%2F${project}/sprint/v0.${i}.0` })) },
 };
 
 // Sessions: hub_core::session_table, live-sized: 342 rows on 2026-11-12, of which the server sends
@@ -259,7 +289,7 @@ const jobs = {
   window_secs: 86400, at: NOW, ci: { level: "ok", says: "CI green" }, errors: [],
 };
 // Runners: hub_core::ci's head and its tables, each under its view as infra.rs renders them.
-infra.ci = { hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
+infra.ci = { hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, cancelled_share: 0.05, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
 infra.tables = {
   machines: { rows: [], table: table(0, ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"]) },
   pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
@@ -280,9 +310,15 @@ const log = {
   open: rows(3, (i) => ({ repo: pick(REPOS, i), project: pick(PROJECTS, i), number: 1600 + i, url: "https://github.com/Kblack0610/.dotfiles/pull/2", title: TEXT[i + 2], created_at: iso(ago(90)), draft: false, ci: "green", by: "agent" })),
   projects: [], hours: { hours: [], rows: [] }, usage: [{ project: "TOTAL", sessions: 42 }], waiting: { main: [], needs: [], asks: [] },
   counts: { merged: 6, repos: 4, open: 3, nightly: 0, asks: 0 },
-  bench: { headline: "212 merged this week, 52% first try", sessions: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: TEXT[i].slice(0, 48), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })) },
+  bench: { headline: "212 merged this week, 52% first try" },
   timeline: [], unreadable: [],
 };
+// Log's sessions with a time record: hub_core::log_bench, the rows the day's record lists, served apart from it.
+const logBench = {
+  table: table(3, ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"], ["all", "merged", "stalled", "red"], { phase: ["2/4"] }),
+  rows: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: TEXT[i].slice(0, 48), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })),
+};
+for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
 const logHistory = rows(5, (i) => ({ date: `2026-11-0${5 - i}`, merged: 40 - i * 3, repos: 4, areas: { "agent-web": 9, hub: 7 } }));
 const actions = {
   table: table(7, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["shepherd", "dispatch", "sentinel"], verb: ["page", "nudge", "start"] }),
@@ -290,14 +326,15 @@ const actions = {
   counts: { actor: { shepherd: 3, dispatch: 2, sentinel: 2 }, verb: { page: 3, nudge: 2, start: 2 } }, errors: [],
 };
 
-// Log's Work table: hub_core::worklog, a live-sized table of which the server sends the first
-// page of WORK_SHOWN rows (hub_core::layout::page_rows("work")) and its pager.
+// Log's Work table: /api/tasks/work, the done list of hub_core::tasks::all, a live-sized table of
+// which the server sends the first page of WORK_SHOWN rows (hub_core::layout::page_rows("work"))
+// and its pager. A row is a tasks::Row with `at`, the minute it finished.
 const WORK_SHOWN = pageRows("work");
 const WORK_TOTAL = 3235;
 const logWork = {
-  table: table(WORK_TOTAL, ["state", "when", "project", "what", "plan", "kind", "ci", "pr", "cost"], ["all", "done", "active", "waiting", "queued", "failed", "cancelled"], { project: PROJECTS.slice(0, 5), kind: ["fix", "feat", "chore"] }),
-  rows: rows(WORK_SHOWN, (i) => ({ state: pick(["failed", "waiting", "active", "done", "done", "queued"], i), when: iso(ago(30 + i * 90)).slice(0, 16), project: pick(PROJECTS, i), what: shown("name", TEXT[i % TEXT.length]), kind: pick(["fix", "feat", "chore"], i), pr: `.dotfiles#${1580 + i}`, url: "https://github.com/Kblack0610/.dotfiles/pull/1", cost: 1.25 * i, slug: SLUGS[i % SLUGS.length], unproven: false, plan: i % 3 ? null : `${SLUGS[i % SLUGS.length]}: ${TEXT[(i + 2) % TEXT.length].slice(0, 30)} P${1 + (i % 9)}`, ci: i % 7 ? null : pick(["CI pending", "draft"], i) })),
-  errors: [], today: iso(NOW).slice(0, 10), items_from: "2026-11-04", prs_from: "2026-10-14",
+  table: table(WORK_TOTAL, TASK_COLS, [], { project: PROJECTS.slice(0, 5), type: ["fix", "feat", "chore"] }),
+  rows: rows(WORK_SHOWN, (i) => { const at = iso(ago(30 + i * 90)).slice(0, 16); return { stage: "done", state: "done", status: pick(["failed", "cancelled", "ok", "ok", "ok"], i), at, finished: at, project: pick(PROJECTS, i), title: shown("title", TEXT[i % TEXT.length]), type: pick(["fix", "feat", "chore"], i), pr: `.dotfiles#${1580 + i}`, pr_label: `.dotfiles#${1580 + i}`, pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1", cost: 1.25 * i, id: SLUGS[i % SLUGS.length], unproven: false, plan: i % 3 ? null : `${SLUGS[i % SLUGS.length]}: ${TEXT[(i + 2) % TEXT.length].slice(0, 30)} P${1 + (i % 9)}` }; }),
+  errors: [], today: iso(NOW).slice(0, 10),
 };
 logWork.table.pager = { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN };
 
@@ -358,7 +395,29 @@ const ACTIVITY = ["moved 0 from the outbox, filed 0, left 0, refused 0, answered
 const score = (rule, i) => ({ rule, verdicts: 6 + i, errors: 0, scored: i, precision: i ? 80 + i : null, false_defer_pct: null, live: i % 2 === 0 });
 // A lane's instructions at the live length (`judge-eval prompts ask-judge`, 360 lines on 2026-11-23); the page folds them.
 const instructions = (name) => `=== ${name} ===\nmodel: claude-opus-5-5\n\n--- PROMPT policy.md ---\n` + rows(120, (i) => `## Rule ${i}\n\n${TEXT[i % TEXT.length]}\n`).join("\n");
-const runnerPage = (name, { running, runs, older, calls, conf, rules = 0, extras = { kind: "none" }, instructed = false }) => ({
+// Each list leaves the record for `tables` (agent-web fleet.rs RUNNER_TABLES), its first page of
+// RUNNER_ROWS rows and a summary counting all, as infra.rs `paged` sends it: each Row's columns and
+// state chips (hub_core::jobs::Job for the runs, hub_core::fleet lists for the rest).
+const RUNNER_COLS = {
+  runs: [["state", "source", "name", "runs", "started", "took", "result", "host", "detail"], ["all", "running", "waiting", "done", "failed"]],
+  activity: [["when", "outcome", "text"], ["all", "passed", "failed", "blocked"]],
+  recent_calls: [["when", "took", "model", "cost", "tokens", "ok", "trace"], ["all", "ok", "error"]],
+  rules: [["rule", "calls", "scored", "precision", "false_defer", "live"], ["all", "live", "off"]],
+  cells: [["type", "level", "verdicts", "scored", "precision", "pending", "live", "audited", "raised"], ["all", "live", "off"]],
+};
+const runnerList = (list, [cols, states]) => {
+  const t = table(list.length, cols, states), pages = Math.ceil(list.length / RUNNER_ROWS);
+  return pages < 2 ? { rows: list, table: t } : { rows: list.slice(0, RUNNER_ROWS), table: { ...t, pager: { page: 1, pages, per: RUNNER_ROWS } } };
+};
+function runnerPage(name, o) {
+  const { runs, activity, ...p } = runnerRecord(name, o);
+  const { recent, ...calls } = p.calls;
+  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [] };
+  if (p.registry.eval) { const { rules, ...e } = p.registry.eval; p.registry = { ...p.registry, eval: e }; }
+  if (p.extras.judge) { const { cells, ...j } = p.extras.judge; p.extras = { ...p.extras, judge: j }; }
+  return { ...p, calls, tables: Object.fromEntries(Object.entries(lists).map(([k, l]) => [k, runnerList(l, RUNNER_COLS[k])])) };
+}
+const runnerRecord = (name, { running, runs, older, calls, conf, rules = 0, extras = { kind: "none" }, instructed = false }) => ({
   at: NOW, name, shown: RUNNER_ROWS, errors: [], lane: "agent", description: TEXT[7], enabled: true, state: running ? "running" : "idle", running_since: running ? ago(480) : null, next: null,
   registry: { kind: "persistent", trigger: "always on", role: "distill", role_desc: "reads and returns data", caps: "write no, task no, bash no, mcp none", model: "claude-opus-5-5", effect: "acts", prompt: "", calls: { n_24h: calls, errors_24h: 0, cost_24h: 4.86, tokens_24h: 634602, p95_ms: 12568, prompt_sha: "", recent: [] },
     eval: rules ? { prompt_sha: "3fa1c2d", live: [], total: score("", rules), rules: rows(rules, (i) => score(pick(["proceed_or_hold", "credential_or_account", "scope", "agent_policy"], i) + (i >= 4 ? `_${i}` : ""), i)) } : null },
@@ -389,25 +448,27 @@ export const RUNNER_PAGES = {
   "ask-judge": runnerPage("ask-judge", { runs: 0, older: 0, calls: 20, conf: 23, rules: 6, extras: askJudge, instructed: true }),
 };
 
-// Alerts: hub_core::alerts, the firing rows a hub_core::table view of Alert.
+// Alerts: hub_core::alerts, the firing rows a hub_core::table view of Alert, as the list sends
+// them: a row's words and a rule's alerts are the opened row's own read (alerts::FiringRow).
 const alertRows = rows(6, (i) => ({ sev: pick(["high", "normal", "low"], i), what: shown("note", SLUGS[i]), source: pick(["sentinel", "red_now", "infra"], i), since: ago(20 + i * 45),
-  project: pick(PROJECTS, i), owner: i % 2 ? "-" : `${SLUGS[i]} fixing`, state: pick(["fixing", "no owner", "error"], i), slug: i % 2 ? undefined : SLUGS[i], about: TEXT[i], place: TEXT[i + 1], action: TEXT[i + 2] || "", evidence: "" }));
-// An Alertmanager rule firing in three places is one row with its alerts under it, each with its
-// own description, so the row has none (alerts::am_rows).
-const amPage = (i) => ({ sev: "normal", what: shown("note", `CVEs in ${SLUGS[i]}`), project: "", source: "alertmanager", since: ago(90 + i), owner: "-", state: "firing", about: TEXT[i], place: `image=${SLUGS[i]}`, action: "routed to ntfy", evidence: "" });
-alertRows.push({ ...amPage(0), what: shown("note", "HomelabCriticalVulnerability"), about: "", place: "", pages: [0, 1, 2].map(amPage) });
+  project: pick(PROJECTS, i), owner: i % 2 ? "-" : `${SLUGS[i]} fixing`, state: pick(["fixing", "no owner", "error"], i), slug: i % 2 ? undefined : SLUGS[i], place: TEXT[i + 1] }));
+// An Alertmanager rule firing in three places is one row with its count (alerts::am_rows).
+alertRows.push({ sev: "normal", what: shown("note", "HomelabCriticalVulnerability"), project: "", source: "alertmanager", since: ago(90), owner: "-", state: "firing", place: "", alerts: 3 });
 const alerts = {
   at: NOW, tone: "bad", health: [{ name: "k3s", tone: "bad" }, { name: "ci", tone: "ok" }], components: [{ domain: "k3s", name: "nodes", level: "red" }],
-  firing: alertRows, rows: alertRows,
+  rows: alertRows,
   table: table(7, ["sev", "what", "project", "system", "source", "since", "owner", "state"], ["all", "trip", "error", "no owner"], { sev: ["high", "normal", "low"], source: ["sentinel", "red_now", "infra"], state: ["fixing", "no owner", "error"] }),
-  fixes: { open: [{ slug: SLUGS[0], red: TEXT[0], outcome: "fixing", queued: iso(ago(30)), pr: "", pr_url: "" }], settled: [], summary: "1 open" },
+  fixes: { open: [], settled: [], summary: "1 open" },
+  fix_rows: [{ slug: SLUGS[0], red: TEXT[0], outcome: "fixing", level: "warn", queued: iso(ago(30)), pr: "", pr_url: "", project: PROJECTS[0], row: null, links: [] }],
+  fixes_table: table(1, ["outcome", "row", "red", "project", "queued"], ["open", "settled", "all"], { outcome: ["fixing"], project: PROJECTS.slice(0, 1) }),
   history: rows(3, (i) => ({ at: ago(30 + i * 60), actor: "sentinel", verb: "tripped", text: `Sentinel: ${TEXT[i]}`, source: "agent-notify" })),
-  watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), lasttrip: null, place: TEXT[i], what: "", action: "", evidence: "" })),
+  watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), place: TEXT[i] })),
   counts: { firing: 7, tripped: 4, errors: 2, no_owner: 2, fixes_open: 1, fixes_settled: 0, history: 3, history_older: 0, watches: 4, watches_tripped: 1, watches_error: 1, watches_ok: 1, watches_new: 1, alertmanager: 1, alertmanager_alerts: 3 },
   strip: { firing: 7, fixes: 1, watches: 3 },
   watches_table: table(4, ["name", "state", "severity", "project", "system", "since", "lastrun", "place"], ["all", "trip", "error", "new", "ok"], { severity: ["high"], project: PROJECTS.slice(0, 2) }),
   history_table: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),
   pending: rows(2, (i) => ({ at: iso(ago(5 + i)), priority: pick(["high", "default"], i), title: shown("title", `Sentinel: ${TEXT[i]}`) })),
+  pending_table: table(2, ["at", "priority", "title"], ["all", "page", "clear"], { priority: ["high", "default"] }),
   errors: [],
 };
 // GET /api/action: hub_core::action_table's Sentinel and pager rows, as Def serializes them.
@@ -460,7 +521,7 @@ export const STACK_FLOW = stackAll.flows.rows[0];
 // The rules the fixture holds, so a check can name the row a page starts on.
 export const STACK_RULE_ROWS = stackAll.rules.rows;
 
-// Costs: hub_core::costs, the shape costs.test.mjs pins.
+// Costs: hub_core::costs, the shape costs.test.mjs pins; each section table carries its own summary (costs.rs).
 const LINE_COLS = ["session", "tool", "kind", "project", "harness", "model", "runner", "title", "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const line = (o) => ({ session: null, title: null, tool: null, kind: null, project: null, harness: null, model: null, runner: null, sessions: null, calls: null, tokens: null, cost: 0, share: 0, landed: null, redo: null, reverts: null, per_pr: null, src: null, ...o });
 const account = (name, live, used, gone, burn, sustain) => ({ name, kind: "claude", unpaced: false, reserve: null, parent: null, state: "ok", room: { ok: true, reasons: [], headroom: 4.2, text: "room, 4 points spare" }, live, used, used_text: `${used}%`, gone, burn, sustain, over: burn / sustain, idle_at: NOW + 3600, burn_at: null, run_out: null, resets: NOW + 200000, cost_24h: 80, note: "", note_level: "ok", is_over: burn > sustain, burn_back: { word: "after reset", at: null }, idle_back: { word: null, at: NOW + 3600 } });
@@ -482,6 +543,7 @@ const costs = {
     why: null, head: "Nov $1,579/day vs Oct $1,102/day (+43%); 11-12 $1,312 vs 7d median $1,120 (+17%)", older: 0, missing: 1, stale: false,
     note: "est. is the share priced from tokens",
     rows: [{ kind: "month", period: "2026-11", total: "$14,210", days: 12, per_day: "$1,579", per_session: "$2.50", vs_prev: "+43%", est: "21%" }, { kind: "day", period: "11-12", total: "$1,312", days: 1, per_day: "$1,312", per_session: "$2.50", vs_prev: "+69%", est: "21%" }],
+    table: table(2, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"], ["all", "month", "day"]),
     chart: rows(7, (i) => {
       const key = `2026-11-${String(6 + i).padStart(2, "0")}`, usd = i === 2 ? null : 900 + i * 70;
       return { key, label: key.slice(5), usd, measured: usd && usd * 0.8, estimated: usd && usd * 0.2, tip: usd == null ? `${key}: no figure` : `${key}: $${usd}` };
@@ -494,6 +556,7 @@ const costs = {
     in_group: "", open: null, outside: "+$172 not in a session row (helper calls and the gateway)", more: 0, shown_usd: "$0.00", rows: [], table: null, series: null,
     total: { name: "total", sessions: 6, cost: 1140, share: 87, est: 40, per_session: 190 },
     groups: [{ name: "queue items", sessions: 3, cost: 760, share: 58, est: 50, per_session: 253 }, { name: "shepherd", sessions: 2, cost: 280, share: 21, est: 0, per_session: 140 }, { name: "dream", sessions: 1, cost: 100, share: 8, est: 30, per_session: 100 }],
+    group_table: table(3, ["name", "sessions", "cost", "share", "per_session", "est"]),
   },
   sources: [{ name: "token snapshot", as_of: NOW - 600, stale: false }], errors: [], columns: COST_CUT, source: "fleet-cost session rows: the live file for 24h, the nightly snapshot days for 7d and 30d", eval_days: 7, unpriced: null,
   rows: rows(6, (i) => line({ model: pick(["opus-5-5", "sonnet-4-5", "gpt-5-codex", "haiku-4-5", "lazer/qwen3-coder-next-long-model-name", "lazer/deepseek-v3-2-exp"], i), harness: pick(["claude", "codex", "opencode"], i), sessions: 120 - i * 15, tokens: 9e9 - i * 1e9, cost: 900 - i * 120, share: 0.4 - i * 0.05, landed: 0.8 - i * 0.05, redo: i, reverts: i % 2, per_pr: 5.14 + i, src: pick(["outcomes", "mixed"], i) })),
@@ -503,6 +566,7 @@ const costs = {
   burn: {
     no_data: "no data from claude-acct", at: NOW, level: "bad", head: "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11", drip_line: "15 started in 1h, 349 in 24h", stale: false, keys: null,
     accounts: [account("alt", 9, 55, 25, 1.04, 0.36), account("bnb", 17, 7, 1, 1.97, 0.56), account("main", 13, 33, 12, 1.51, 0.45)],
+    table: table(3, ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"], ["all", "over"], { kind: ["claude"] }),
     fleet: { live: 39, burn: 4.52, sustain: 1.37, over: 3.3, rate: 0.116, carries: 11 }, drip: { hour: 15, day: 349, held: "fleet-assess says HOLD" },
     pace: { on_pace: false, at_burn: [["main", NOW + 600]], idle_all_by: NOW + 3600, idle_rest_after_reset: false },
   },
@@ -561,7 +625,7 @@ const settingsLive = {
   stages: {
     error: null, states: [],
     rows: [
-      { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "intake", held: null },
+      { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "", held: null },
       { stage: "promote", to: "queued", path: "agent backlog -> up next", hold: "promote", held: null },
       { stage: "dispatch", to: "running", path: "up next -> running", hold: "dispatch", held: { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" } },
       { stage: "land", to: "done", path: "on a PR -> done today", hold: "land", held: null },
@@ -691,8 +755,10 @@ const GRID_CARDS = [
   kcard("projects", "Projects", "-", "no data", "neutral", [], [], [], { error: "lab: unreadable" }),
 ];
 
-// hub_core::reports::View as it serializes: Needs you, the stream, a digest and a capture, then a
-// week of archive days, the titles long so a phone row cuts instead of widening the page.
+// hub_core::reports as agent-web serves it: /api/reports is the head, /api/reports/today and
+// /api/reports/archive are each a page of rows and a table summary. Today leads with what needs
+// the human; Archive is a week of days, the titles long so a phone row cuts instead of widening
+// the page.
 const dayOf = (min) => iso(ago(min)).slice(0, 10);
 const REPORT_TODAY = dayOf(0);
 function reportRow(i, date, state, kind = "report") {
@@ -703,22 +769,19 @@ function reportRow(i, date, state, kind = "report") {
     target: `journal/refs/${date}/${slug}`, link: `#reports/${id}`,
   };
 }
-const reportSec = (id, title, folded, rows) => ({ id, title, folded, rows });
+const REPORT_COLS = ["report", "from", "state", "when", "day", "id"].map((key) => ({ ...col(key), role: key === "report" ? "lead" : key === "state" || key === "when" ? "glance" : "" }));
+const reportList = (rows, states) => ({ rows, table: { ...table(rows.length, [], states, { from: PROJECTS.slice(0, 4) }), columns: REPORT_COLS } });
 const reportArchive = Array.from({ length: 7 }, (_, d) => {
-  const date = dayOf(1440 * (d + 1)), rows = [0, 1, 2].map((i) => reportRow(d * 3 + i, date, i ? "read" : "unread"));
-  return { date, count: "3 reports, 1 unread", rows };
-});
-const reports = {
-  today: REPORT_TODAY,
-  tiles: [{ label: "unread", n: 4, level: "" }, { label: "needs you", n: 2, level: "warn" }, { label: "today", n: 5, level: "" }, { label: "digests", n: 1, level: "" }],
-  sections: [
-    reportSec("needs", "Needs you", false, [0, 1].map((i) => reportRow(i, REPORT_TODAY, "needs you"))),
-    reportSec("stream", "Today", false, [2, 3, 4, 5, 6].map((i) => reportRow(i, REPORT_TODAY, i < 4 ? "unread" : "read"))),
-    reportSec("digests", "Digests", true, [reportRow(7, REPORT_TODAY, "digest", "digest")]),
-    reportSec("captures", "Your notes", true, [reportRow(8, REPORT_TODAY, "capture", "capture")]),
-  ],
-  moved: "2 unread moved to archive", archive: reportArchive, older_days: 3, unread: 4,
-};
+  const date = dayOf(1440 * (d + 1));
+  return [0, 1, 2].map((i) => reportRow(d * 3 + i, date, i ? "read" : "unread"));
+}).flat();
+const reports = { today: REPORT_TODAY, moved: "2 unread moved to archive", unread: 4 };
+const reportsToday = reportList([
+  ...[0, 1].map((i) => reportRow(i, REPORT_TODAY, "needs you")),
+  ...[2, 3, 4, 5, 6].map((i) => reportRow(i, REPORT_TODAY, i < 4 ? "unread" : "read")),
+  reportRow(7, REPORT_TODAY, "digest", "digest"), reportRow(8, REPORT_TODAY, "capture", "capture"),
+], ["all", "needs you", "unread", "read", "digest", "capture"]);
+const reportsArchiveList = reportList(reportArchive, ["all", "unread", "read"]);
 
 // /api/home/chain: hub_core::chain::Chain, the six nodes Home's head strip draws (chain.rs ChainNode); Session is the one off.
 const chainNode = (key, chip, label, count, sub, tone, why, rows, to) => ({ key, chip, label, count, sub, tone, why, rows, more: 0, to });
@@ -746,13 +809,13 @@ const homeCards = CARD_ORDER.filter((t) => SECTION.get(t) === "work").map(byTab)
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
   "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
-  "/api/queue": queue, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
-  "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
+  "/api/tasks/queued": queue, "/api/flow": flow, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
+  "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": { rows: [], table: table(0, ["friction", "session", "project", "wall", "cost", "prs", "why"]) },
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
-  "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
+  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
-  "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
+  "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports, "/api/reports/today": reportsToday, "/api/reports/archive": reportsArchiveList,
   ...STACK_FLOWS,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };

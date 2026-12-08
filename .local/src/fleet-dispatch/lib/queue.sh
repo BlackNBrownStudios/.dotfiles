@@ -136,12 +136,16 @@ start_items() {
 }
 
 # start_units <item json> <host> <sign> -- take (-1) or give back (1) the run units an item's start holds:
-# its worker's (HOST_FREE) when placed on one, else this runner's (UNITS_FREE). start_items takes them at the
+# its worker's (HOST_FREE) when placed on one, else this runner's (UNITS_FREE) and the holder cap's (HOLDER_FREE,
+# which a floor's own UNITS_FREE does not reset). start_items takes them at the
 # pick, so the next pick of its round sees them gone, and gives them back for a launch that did not start.
 start_units() {
   local u; u=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   if [ -n "$2" ]; then HOST_FREE[$2]=$(( HOST_FREE[$2] + $3 * u ))
-  else UNITS_FREE=$(( UNITS_FREE + $3 * u )); fi
+  else
+    UNITS_FREE=$(( UNITS_FREE + $3 * u ))
+    [ -z "${HOLDER_FREE:-}" ] || HOLDER_FREE=$(( HOLDER_FREE + $3 * u ))
+  fi
 }
 
 # start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until <cap>
@@ -196,10 +200,14 @@ pick_stop() {
 
 # start_round_run -- launch every item start_round_pick picked at once (start_item_launch, each in its own
 # subshell), then replay each one's output and finish it in pick order (start_round_one). rc 1 when
-# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops.
+# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops. Then each worker a
+# launch started on pulls its store once for all of them (worker_store_pull), the workers at once, after the round's
+# start lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is now
+# the round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close).
 start_round_run() {
-  local d i rc stop=0
+  local d i rc stop=0 h
   local -a pids
+  local -A pull=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
@@ -213,9 +221,22 @@ start_round_run() {
     wait "${pids[i]}"; rc=$?
     cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
     start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
+    [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || pull[${r_host[i]}]+=" ${r_slug[i]}"
   done
   rm -rf "$d"
+  pids=()
+  for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" & pids+=("$!"); done
+  [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
   [ "$stop" = 0 ]
+}
+
+# round_pull <host> <slugs> -- worker_store_pull for a round's starts on <host>, saying its seconds: the start step
+# line of a round's start leaves its pull out.
+round_pull() {
+  local t=$SECONDS
+  # shellcheck disable=SC2086 # the slugs split into words
+  worker_store_pull "$1" $2
+  say "start: store pull on $1 for${2}: $(( SECONDS - t ))s"
 }
 
 # start_round_one <i> <rc> <cause> -- finish round item <i> of start_items, whose launch exited <rc> saying <cause>
@@ -342,6 +363,18 @@ pick_holds() {
   [ -z "$why" ] || { why+=", and no fleet worker that runs it takes it now"; cause='harness login elsewhere' kind=harness; }
 }
 
+# units_why <item json> <units> <free> -> why run units hold the item, when they do: it needs more than <free>,
+# or more than the holder cap leaves for an item a worker could run (holder_takes). Fails when they do not hold it.
+units_why() {
+  if [ "$2" -gt "$3" ]; then
+    printf '%s needs %s run units, %s free' "$([ "$2" -gt 1 ] && echo heavy || echo light)" "$2" "$3"
+    ! cluster_login_item "$1" || printf ', and %s' "$(cluster_login_why "$1" -)"
+  elif ! holder_takes "$1" "$2"; then
+    printf "this machine's holder cap has %s run units left of %s (DISPATCH_HOLDER_MAX_LIVE, sessions waiting on the human counted), and no fleet worker takes it" \
+      "$(( HOLDER_FREE > 0 ? HOLDER_FREE : 0 ))" "$(holder_cap)"
+  else return 1; fi
+}
+
 # pick_item <item json lines> -- PICKED is the first item that has a place and nothing
 # holds, except that the first urgent item or fresh ask (runs_now) waiting only on run units (PICK_RESERVED, which
 # preempt_pick may make room for) keeps the free ones: a later item that would use them waits too. Rc 1 with the reason in PICK_WHY when every one is held.
@@ -357,7 +390,8 @@ pick_holds() {
 # - With another peer holding the lease, it is that peer's worker, named only by `place_host last`: after the other
 #   workers and the holder's own room, or ahead of the holder for an item the holder cannot run (here_runs: no
 #   checkout or cluster login there). ar-7609.
-# A start here needs the item to fit in UNITS_FREE and, when there are fleet workers to go to, this machine's own
+# A start here needs the item to fit in UNITS_FREE and the holder cap's HOLDER_FREE (holder_takes, which a floor's
+# own UNITS_FREE does not lift; only an item no worker may run starts past it) and, when there are fleet workers to go to, this machine's own
 # pace open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first
 # names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
@@ -380,11 +414,10 @@ pick_item() {
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
     # so a trainee start reads it here either way.
     if host=$(place_ahead "$it"); then :
-    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
+    elif [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
     elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
-    elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
-      ! cluster_login_item "$it" || why+=", and $(cluster_login_why "$it" -)"
+    elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: the holder cap, which no unit kept or reserved for it frees
     elif cwhy=$(cluster_login_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     fi
@@ -510,7 +543,7 @@ preempt_pick() {
   # open worker) it would interrupt a session for a start that cannot run here.
   [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
   PREEMPT_PARKED=1
-  UNITS_FREE=$(( $(holder_units) - $(live_units) ))
+  own_room "$(live_units)"
   pick_item "$PICK_RESERVED"
 }
 
@@ -545,7 +578,7 @@ parked_by() {
 # its units back ahead of any new start; a dispatch hold holds it too.
 unpark_preempted() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
-  local ledgers f free key sess server w units out items urgent keep=0 held first
+  local ledgers f free key sess server w units out items urgent keep=0 held first UNITS_FREE HOLDER_FREE
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
   ! stage_held dispatch >/dev/null || return 0
@@ -560,10 +593,10 @@ unpark_preempted() {
     if [ -z "$held" ]; then keep=$(weight_units "$(jq -r '.weight // "light"' <<<"$first")")
     else
       held="unpark keeps no run units for $(runs_now_label "$first") $(jq -r .slug <<<"$first"): $held"
-      say "$held"; [ "$DRY" = 1 ] || logline "$held"
+      say "$held"
     fi
   fi
-  free=$(( $(holder_units) - $(live_units) - keep ))
+  own_room "$(live_units)"; free=$(( UNITS_FREE - keep ))
   items=$(item_sessions)
   while IFS=$'\t' read -r _ f; do
     key=${f##*/}
@@ -575,9 +608,9 @@ unpark_preempted() {
     # A bulk wake: each takes one from the shared budget (wake-pace.sh), the rest wait for a later pass.
     wake_take preempt "$key" || { say "unpark $key waits for the wake budget"; break; }
     if out=$(claude-acct unpark "$key" 2>&1); then
-      say "unparked $key"; logline "unparked $key"
+      say "unparked $key"
     else
-      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; logline "unpark $key failed: $out"; continue
+      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; continue
     fi
     free=$(( free - units ))
   done <<<"$ledgers"
@@ -613,7 +646,7 @@ start_item_prep() {
   local project; project=$(jq -r '.project // ""' <<<"$it")
   [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
   if [ -n "$project" ] && ! project_visible "$project"; then
-    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; return 5
+    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1
@@ -682,8 +715,10 @@ prep_floor() {
 # start_item_launch <i> <dir> -- launch round item <i> (start_items' r_* arrays) through start_run, run in a
 # background subshell beside the round's other launches: its stdout, stderr and START_CAUSE go to <dir>/<i>.out,
 # .err and .cause for start_items to replay in pick order; its exit is start_run's. A dry run launches nothing.
+# START_PULL leaves the worker's store pull to start_round_run, once a worker for the round.
 start_item_launch() {
-  local i=$1 d=$2 rc=0
+  # shellcheck disable=SC2034 # start_fresh reads it
+  local i=$1 d=$2 rc=0 START_PULL=round
   {
     if [ "$DRY" = 1 ]; then :
     elif [ "${r_harness[i]}" = claude ]; then

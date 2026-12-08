@@ -315,6 +315,25 @@ paced_restore() {
   assert_not_called 'restore\ reopened'
 }
 
+@test "restore prompts a conversation only for the item whose newest Claude it is, and keeps a restarted item's mode" {
+  restore_setup
+  G="$SANDBOX/repos/game"
+  lost_pane moved "$G" conv-old
+  lost_pane owed "$G" conv-owed
+  CLAUDE_CODE_SESSION_ID=conv-old agent-queue add --project game --running --slug hub-moved "hub moved" >/dev/null
+  CLAUDE_CODE_SESSION_ID=conv-owed agent-queue add --project game --running --slug hub-owed "hub owed" >/dev/null
+  # Dispatch restarted hub-moved after the death: its newest Claude is conv-new, not the record's conv-old.
+  f=$(qitem running hub-moved)
+  sed -i -e 's/^sessions: .*/sessions: conv-old conv-new/' -e 's/^mode: .*/mode: plan/' "$f"
+  grep -q '^sessions: conv-old conv-new$' "$f" || fail "fixture did not set sessions"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
+  assert_success
+  assert_output --partial "hub:dotfiles:moved: would reopen conv-old in $G (plan)"
+  refute_output --partial 'for queue item hub-moved'
+  # Control: the record's Claude is hub-owed's newest, so it is reopened for its item and prompted.
+  assert_output --partial "hub:dotfiles:owed: would reopen conv-owed in $G (bypassPermissions) for queue item hub-owed, prompted to carry on"
+}
+
 @test "restore keeps the record when a reopen fails, so a rerun finishes it" {
   restore_setup
   lost_pane one "$SANDBOX/repos/game" conv-1

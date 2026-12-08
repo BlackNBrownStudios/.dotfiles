@@ -95,6 +95,7 @@ pub enum Tab {
     Reports,
     Flow,
     Projects,
+    Tasks,
     Sessions,
     Alerts,
     Infra,
@@ -113,13 +114,15 @@ impl Tab {
         matches!(self, Tab::Home | Tab::Overview | Tab::Agents | Tab::Ops)
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 17] = [
+    pub const ALL: [Tab; 18] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
+        // The Tasks list is agent-web's; a request for it opens Projects' Board (`tabreq::parse`).
+        Tab::Tasks,
         Tab::Agents,
         Tab::Flow,
         Tab::Sessions,
@@ -164,6 +167,7 @@ impl Tab {
             Tab::Reports => "Reports",
             Tab::Flow => "Flow",
             Tab::Projects => "Projects",
+            Tab::Tasks => "Tasks",
             Tab::Sessions => "Sessions",
             Tab::Alerts => "Alerts",
             Tab::Infra => "Infra",
@@ -186,9 +190,12 @@ impl Tab {
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
     /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
-    /// off-bar site roots are reached too; Daily, which only agent-web lists, is stepped over.
+    /// off-bar site roots are reached too; Daily and Tasks, which only agent-web lists, are stepped over.
     fn step(self, back: bool) -> Tab {
-        let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
+        let tabs: Vec<Tab> = Tab::ALL
+            .into_iter()
+            .filter(|t| !matches!(t, Tab::Daily | Tab::Tasks))
+            .collect();
         let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
         tabs[(at + if back { tabs.len() - 1 } else { 1 }) % tabs.len()]
     }
@@ -218,6 +225,7 @@ impl Tab {
             | Tab::Ops
             | Tab::Reports
             | Tab::Projects
+            | Tab::Tasks
             | Tab::Sessions
             | Tab::Alerts
             | Tab::Log

@@ -10,12 +10,12 @@
 // state, the queue and the asks push file events and re-read on those.
 const HOME_REFRESH_MS = 60e3;
 // `open` holds the Needs you rows opened under the table, by needKey.
-// `prop`: the proposal row opened and the id whose accept or reject is in flight.
+// `prop`: the proposal row opened and the last accept's or read's error.
 // `night`: Since last night (/api/briefing, hub_core::briefing::night) and its read error;
-// `fix`: per area, "busy", or what Queue a fix answered ({ ok, text }). `kept`: per read, when the
+// `fix`: per area, what Queue a fix answered ({ ok, text }). `kept`: per read, when the
 // answer on screen was read while it is still what this browser kept (query.js), and `reading`
 // while the list's read runs; Home says how old it is until each read lands.
-const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, busy: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null };
+const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
 
 // Since last night's answer: a new window offers every fix again; the last good read stays up
 // under a failed one.
@@ -71,24 +71,30 @@ function takeHome(p, path) {
   hst.reading = !!p.fetching;
   const d = p.data;
   if (!d) return;
-  const keys = new Set((d.needs || []).map(needKey));
+  // An open row may sit in Needs you or in the Decide fold.
+  const keys = new Set([...(d.needs || []), ...(d.decisions ?? [])].map(needKey));
   if (d !== hst.data) {
     if (hst.data && hst.propFrom > p.from) for (const k of PROP_KEYS) d[k] = hst.data[k];
     hst.data = d;
     for (const k of hst.open) if (!keys.has(k)) hst.open.delete(k);
   }
   const want = hst.want;
-  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; } else hst.gone = want; hst.want = null; }
+  if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) { hst.unfold = true; askst.open.decide = true; } } else hst.gone = want; hst.want = null; }
 }
 
-// Home's four reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
-// which reads nine tabs), Since last night (the slowest) and the work chain (/api/home/chain,
-// hub_core::chain). Each draws as it lands, and the last good answer of each stays up under a
-// failed re-read. The browser keeps them, so Home opened again draws at once.
+// Home's five reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
+// which reads nine tabs), Since last night (the slowest), the work chain (/api/home/chain,
+// hub_core::chain) and the Parked fold (waiting.js pkd). Each draws as it lands, and the last good
+// answer of each stays up under a failed re-read. The browser keeps them, so Home opened again
+// draws at once. The parked list is read here and nowhere else: no other tab draws it.
 const HOME_READS = { "/api/home/cards": ["cards", "cardsErr"], "/api/home/chain": ["chain", "chainErr"] };
+// The keys every Home event and tick reads again. The parked list is not one: only an asks event
+// (or a resync) changes it, and each read of it runs agent-ask on the server.
+const HOME_KEYS = ["/api/home", "/api/home/cards", "/api/briefing", "/api/home/chain"];
 const homeQ = queryTab("home", {
-  reads: () => [homePath(), "/api/home/cards", "/api/briefing", "/api/home/chain"],
+  reads: () => [homePath(), "/api/home/cards", "/api/briefing", "/api/home/chain", pkd.path()],
   got(p, path) {
+    if (p.key === PARKED_API) { if (p.path === path || p.errPath === path) pkd.take(p); return; }
     // What this browser kept for another search is not this view's list.
     if (p.kept && p.path !== path) return;
     if (p.kept) hst.kept[p.key] = p.at; else delete hst.kept[p.key];
@@ -101,7 +107,8 @@ const homeQ = queryTab("home", {
   },
   draw: () => renderHome(),
   // sessions and asks too: Needs you reads who is waiting live.
-  kinds: ["watch", "queue", "asks", "proposals", "sessions"],
+  kinds: { watch: HOME_KEYS, queue: HOME_KEYS, proposals: HOME_KEYS, sessions: HOME_KEYS, asks: [...HOME_KEYS, PARKED_API] },
+  every: HOME_KEYS,
   ms: HOME_REFRESH_MS,
 });
 // Every Home read again (after a write).
@@ -147,12 +154,14 @@ async function refreshProposals() {
 const PROP_COLS = { stream: ["stream"], project: ["project"], proposal: ["proposal"], created: ["age", "n"], verb: ["action", "n"] };
 
 // One row, and under it when opened the record: why, the evidence and what accept runs.
+// Accept and Reject are one write's controls (mutate's pending, under `prop:<id>`): the clicked one
+// spins, the other is off until it answers.
 function propRow(p) {
-  const busy = hst.prop.busy === p.id ? " disabled" : "";
+  const pend = (verb) => pendingAttrs(`prop:${p.id}:${verb}`, { lock: `prop:${p.id}` });
   const row = `<tr class="prop" data-prop="${esc(p.id)}"><td>${esc(p.stream)}</td><td>${esc(p.project)}</td>` +
     `<td class="wrap">${esc(shownFull(p.title))}${p.error ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
-    `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${busy}>Accept</button> ` +
-    `<button class="btn sm" data-reject="${esc(p.id)}"${busy}>Reject</button></td></tr>`;
+    `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${pend("accept")}>Accept</button> ` +
+    `<button class="btn sm" data-reject="${esc(p.id)}"${pend("reject")}>Reject</button></td></tr>`;
   if (hst.prop.open !== p.id) return row;
   const link = /^https?:\/\//.test(p.evidence) ? `<a href="${esc(p.evidence)}" target="_blank" rel="noopener">${esc(p.evidence)}</a>` : esc(p.evidence);
   return row + `<tr class="wdet"><td colspan="5">${kvLine("Why", esc(p.why))}${kvLine("Evidence", link)}` +
@@ -200,11 +209,11 @@ function propSection(h) {
 
 // Accept or reject through agent-propose. What it says on failure stays on the page.
 async function propDecide(verb, id) {
-  hst.prop.busy = id; hst.prop.err = null;
+  if (mutating(`prop:${id}`)) return;
+  hst.prop.err = null;
   renderHome();
-  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, throws: true }); } catch (e) { hst.prop.err = e.message; }
-  hst.prop.busy = null;
-  refreshHome();
+  // Pending until Home is read again, so the decided row never offers its buttons twice.
+  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
 }
 
 const needKey = (n) => `${n.kind}:${n.id}`;
@@ -232,32 +241,33 @@ const NEED_ACTS = {
   budget: { name: "budget-raise", label: "Raise today", ask: (t, a) => `Raise ${t}'s budget by $${a.usd} for the rest of today?`, usd: true },
 };
 const needTarget = (n) => n.id.replace(/^[a-z]+:/, "");
+// A card's write, the one its Ask and its Yes run (mutate's pending).
+const needPend = (key) => `need:${key}`;
 function needAction(n) {
-  const d = NEED_ACTS[n.kind], key = needKey(n), a = hst.act[key] || {}, t = needTarget(n);
+  const d = NEED_ACTS[n.kind], key = needKey(n), a = hst.act[key] || {}, t = needTarget(n), pend = pendingAttrs(needPend(key));
   const usd = d.usd ? `<input data-free data-nusd value="${esc(a.usd || "")}" placeholder="dollars" inputmode="decimal" size="6">` : "";
   const go = a.ask
-    ? `<span class="q">${esc(d.ask(t, a))}</span><button class="btn sm primary" data-nyes${a.busy ? " disabled" : ""}>Yes, ${esc(d.label.toLowerCase())}</button><button class="btn sm" data-nno>Cancel</button>`
-    : `<button class="btn sm" data-nask${a.busy ? " disabled" : ""}>${a.busy ? "Working..." : esc(d.label)}</button>`;
+    ? `<span class="q">${esc(d.ask(t, a))}</span><button class="btn sm primary" data-nyes${pend}>Yes, ${esc(d.label.toLowerCase())}</button><button class="btn sm" data-nno>Cancel</button>`
+    : `<button class="btn sm" data-nask${pend}>${esc(d.label)}</button>`;
   return `<div class="opts" data-nact="${esc(key)}" data-nkind="${esc(n.kind)}" data-ntarget="${esc(t)}">${a.ask ? "" : usd}${go}</div>${errPanel(a.err)}`;
 }
 
 async function runNeedAction(key, kind, target) {
   const d = NEED_ACTS[kind], a = hst.act[key] ??= {};
-  if (a.busy) return;
-  a.busy = true; a.err = "";
+  a.err = "";
   renderHome();
   try {
-    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, throws: true });
+    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, pending: needPend(key), after: refreshHome, throws: true });
     hst.act[key] = null;
-    refreshHome();
+    renderHome();
   // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
-  } catch (e) { a.busy = false; a.err = e.message; renderHome(); }
+  } catch (e) { a.err = e.message; renderHome(); }
 }
 
 // Ask first; a budget needs a number the table will take before it asks.
 function needActClick(box, t) {
   const key = box.dataset.nact, kind = box.dataset.nkind, a = hst.act[key] ??= {};
-  if (a.busy) return;
+  if (mutating(needPend(key))) return;
   if (t.closest("[data-nyes]")) { runNeedAction(key, kind, box.dataset.ntarget); return; }
   if (t.closest("[data-nno]")) { a.ask = false; renderHome(); return; }
   if (!t.closest("[data-nask]")) return;
@@ -267,8 +277,8 @@ function needActClick(box, t) {
 }
 
 // A sheet row closes on its card as on the Board form (CLOSE_HOW), through the board's write. Its
-// choice, text, error and in-flight state live in hst.close by row id, so a refresh redraws them
-// (keepTyping keeps the focus). A row with no id (hub_core::home sends its text) is opened on the
+// choice, text and error live in hst.close by row id, so a refresh redraws them (keepTyping keeps
+// the focus); its write, the row's read included, is mutate's pending `close:<id>`. A row with no id (hub_core::home sends its text) is opened on the
 // Projects' Board instead, since only an id finds it there again.
 const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 const SHEET_CLOSE = ["drop", "done"].flatMap((verb) => CLOSE_HOW[verb].map(([how, l]) => [`${verb}:${how}`, `${verb}, ${l}`]));
@@ -278,27 +288,32 @@ function sheetClose(n) {
   const how = c.how || SHEET_CLOSE[0][0];
   return `<div class="opts"><select data-closehow>${SHEET_CLOSE.map(([v, l]) => `<option value="${v}"${v === how ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` +
     `<input data-free data-closewhy value="${esc(c.why || "")}" placeholder="why, or pr:123 / a URL">` +
-    `<button class="btn sm" data-closego${c.busy ? " disabled" : ""}>${c.busy ? "Closing..." : "Close"}</button></div>${errPanel(c.err)}`;
+    `<button class="btn sm" data-closego${pendingAttrs(`close:${n.id}`)}>Close</button></div>${errPanel(c.err)}`;
 }
 
 // Read the row fresh off the board by its id, so a row changed since Home drew it fails the write
-// instead of closing the wrong line, then close it and read Home again.
+// instead of closing the wrong line, then close it and read Home again. The read has its own entry
+// (`#row`), so it never takes the Board's view of /api/board.
 async function closeSheetRow(id, project) {
   const c = hst.close[id] ??= {};
-  if (c.busy) return;
+  if (mutating(`close:${id}`)) return;
   const [verb, how] = (c.how || SHEET_CLOSE[0][0]).split(":");
   const v = (c.why || "").trim();
   if (!v) { c.err = CLOSE_NEED[how]; renderHome(); return; }
-  c.busy = true; c.err = ""; renderHome();
-  try {
-    const got = await api(`/api/board?q=${encodeURIComponent(`id:=${id}`)}`);
+  c.err = "";
+  renderHome();
+  const params = async () => {
+    const got = await query(`/api/board?q=${encodeURIComponent(`id:=${id}`)}#row`, { stale: 0 });
     const r = (got.rows || []).find((x) => x.id === id && (x.project || "") === project && x.state !== "done");
     if (!r) throw new Error(`${id} is not open on the ${project || "its"} sheet any more. Refresh, or close it on Projects' Board.`);
-    await mutate({ route: "/api/board", params: { verb, [how]: v, ...rowTarget(r) }, invalidates: ["/api/board", "/api/projects"], throws: true });
+    return { verb, [how]: v, ...rowTarget(r) };
+  };
+  try {
+    await mutate({ route: "/api/board", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
     delete hst.close[id];
     hst.open.delete(`sheet:${id}`);
-    refreshHome();
-  } catch (e) { c.busy = false; c.err = e.message; renderHome(); }
+    renderHome();
+  } catch (e) { c.err = e.message; renderHome(); }
 }
 
 // One row of Needs you, and under it the record it opens: an ask or a session dialog the page can
@@ -314,7 +329,7 @@ function needRow(n) {
 
 // The rows in the server's order (hub_core::home::needs ranks them; nothing here re-sorts), the
 // rank marked as the sort when none is asked for.
-const needCols = (t) => ({ rank: [t.sort ? "rank" : "rank ^", "n"], kind: ["kind"], project: ["project"], waited: ["waited", "n"], holds: ["holds"], what: ["what"] });
+const needCols = (t, fixed = false) => ({ rank: [t.sort || fixed ? "rank" : "rank ^", "n"], kind: ["kind"], project: ["project"], waited: ["waited", "n"], holds: ["holds"], what: ["what"] });
 
 // The page the server sent: `SHOWN` rows, plus any open row a rerank moved off it, so a refresh
 // never takes an answer being typed off the page.
@@ -322,6 +337,20 @@ function needsBody(h) {
   const t = h.table, rows = h.needs;
   if (!rows.length) return `<div class="empty">${t.total ? "No needs match." : "Nothing waits on you."}</div>`;
   return tblPanel(tblHead(t, needCols(t)), rows.map(needRow));
+}
+
+// Home's Decide fold: the day's decisions (hub_core::home Home::decisions), asks the judge levelled
+// below critical and plans waiting on approval. They wait on you but not now, so they are counted
+// by the Needs you card's Decide part and never in its headline. The same rows as Needs you, whole
+// and in rank order, each opening its answer
+// card in place; shut until opened, and absent with none. An answer cached before the server sent
+// `decisions` has none to draw.
+function decideSection(h) {
+  const rows = h.decisions ?? [];
+  if (!rows.length) return "";
+  // Needs you's own columns, under headers that do not sort: the rows are the server's rank order.
+  const t = h.table;
+  return cfold("decide", `Decide <span class="muted">${rows.length}</span>`, tblPanel(tblHead(t, needCols(t, true), true), rows.map(needRow)), askst.open);
 }
 
 // A refresh that failed while cards are held says so, so the last grid never reads as current.
@@ -336,8 +365,8 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
 function nightRow(r) {
   const f = hst.fix[r.name];
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
-    : f && f !== "busy" ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
-    : `<button class="btn sm" data-fix="${esc(r.name)}"${f === "busy" ? " disabled" : ""}>Queue a fix</button>`;
+    : f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
+    : `<button class="btn sm" data-fix="${esc(r.name)}"${pendingAttrs(`fix:${r.name}`)}>Queue a fix</button>`;
   const det = r.details.length ? `<div class="cline muted">${esc(r.details.join("; "))}</div>` : "";
   return `<div class="cline"><a href="${esc(r.link)}">${esc(r.name)}</a> ${cchip(r.level, r.level)} ${esc(r.line)} ${act}</div>${det}`;
 }
@@ -356,11 +385,9 @@ function nightSection() {
 // Queue a fix: the area's task, worded by hub-core, through the Flow tab's own POST.
 async function queueFix(name) {
   const r = hst.night && hst.night.rows.find((x) => x.name === name);
-  if (!r || !r.fix) return;
-  hst.fix[name] = "busy";
-  renderHome();
+  if (!r || !r.fix || mutating(`fix:${name}`)) return;
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, invalidates: ["/api/queue", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, pending: `fix:${name}`, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     hst.fix[name] = { ok: true, text: `queued ${out.out || ""}`.trim() };
   } catch (e) { hst.fix[name] = { ok: false, text: e.message }; }
   renderHome();
@@ -382,7 +409,7 @@ function drawHome() {
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + decideSection(h) + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.
@@ -392,6 +419,9 @@ const renderHome = () => {
   const busy = Object.values(HOME_TABLES).find((t) => t.repaint());
   if (busy) { for (const [id, t] of Object.entries(HOME_TABLES)) if (t !== busy && $(id + "-body")) t.redraw(); return; }
   keepTyping("#home .kb-card", drawHome);
+  // paint copies each fold's DOM state into the map before it swaps the html, so a fold a link
+  // opened is marked open again once that paint is over.
+  if (hst.unfold) { askst.open.decide = true; hst.unfold = false; }
   if (hst.scroll) { document.querySelector(`#home tr[data-need="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
 };
 
@@ -463,5 +493,4 @@ function takeAskArg() {
 TABS.home = {
   show() { takeAskArg(); return homeQ.show(); },
   onEvent: homeQ.onEvent,
-  query: true,
 };

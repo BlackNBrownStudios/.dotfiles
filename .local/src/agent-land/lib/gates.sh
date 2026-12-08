@@ -11,49 +11,20 @@
 admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; esac; }
 
 # workflow_gate: a GitHub PR that changes .github/workflows merges only past a second agent's review
-# (workflow_review, which review_why reads), and the human merges one whose change can leak a secret or
-# widen what CI may do (capabilities.md `workflow-merge`): a changed line naming WORKFLOW_HUMAN's words
-# (secrets, permissions, a write grant, the token, a privileged trigger), a workflow file GitHub sends
-# no patch for, or gate-guard.yml itself. The words fail closed: a false hit costs one human merge. Before
-# the checks, so no session waits on them, an open item whose only PR such a PR is records it, takes
-# pr_owner: human (own_parked_pr starts no lander on it while it is green) and parks in review, and the
-# landing exits HUMAN_MERGE: reap closes the item and its row on the merge. A --partial landing, a done
-# item or one recording other PRs is left as it is, and the stop names the agent-land run that records
-# the merge. Files or lines that cannot be read refuse. Forgejo runs no .github/workflows. Why: the
-# human, 2026-12-01: a hold on every workflow PR parked three green PRs in a day after two weeks of 77
-# workflow commits and no revert; a revert does not undo a leaked secret (ar-7206, after ar-6313).
+# (workflow_review, which review_why reads and the validate brief carries), who checks it for a leaked
+# secret or a widened grant.
+# Files that cannot be read refuse. Forgejo runs no .github/workflows. Why: the human, 2026-12-07: CI
+# plumbing is not core work, so no workflow PR waits on them (the human merge of ar-6896 and ar-7206
+# is gone); a hold on every workflow PR had parked three green PRs in a day (ar-7206).
 workflow_review=''
-WORKFLOW_HUMAN='pull_request_target|workflow_run|permissions|secrets|id-token|write-all|: *write\b|GITHUB_TOKEN|github\.token'
 workflow_gate() {
   pr_runs_workflows || return 0
-  local files lines why refs out flag=''
-  files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")), so whether the human merges it is unknown; re-run"
+  local files
+  files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")); re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
-  # stdout only: gh's stderr carries a hint even on success, which the words below would scan.
-  lines=$(pr_workflow_lines 2>/dev/null) || fail workflow "could not read #$pr's workflow changes ($(lastline "$lines")), so whether the human merges it is unknown; re-run"
   # gate: al-workflow-gate
-  if grep -qx '\.github/workflows/gate-guard\.yml' <<<"$files"; then why='it changes gate-guard.yml'
-  elif why=$(grep -m1 -oE "^NO-PATCH .*|$WORKFLOW_HUMAN" <<<"$lines"); then
-    why=${why%%$'\n'*}
-    case $why in NO-PATCH*) why="GitHub sends no patch for ${why#NO-PATCH }" ;; *) why="a changed line names $why" ;; esac
-  else
-    workflow_review='it changes .github/workflows'
-    echo "workflow: no secret, permission or gate-guard change, so a second agent reviews it"
-    return 0
-  fi
-  refs=$(jq -r '.pr // ""' <<<"$it")
-  [ "$partial" -eq 0 ] || flag=' --partial'
-  if [ "$partial" -eq 1 ] || [ -n "$done_as" ] || { [ -n "$refs" ] && [ "$refs" != "$pr_ref" ] && [ "$refs" != "$pr" ]; }; then
-    printf 'agent-land: #%s changes .github/workflows and %s, so the human merges it (capabilities.md workflow-merge) and nothing merged; %s is left as it is: once #%s is merged, agent-land %s%s --item %s%s records it\n' \
-      "$pr" "$why" "$item" "$pr" "$pr" "${repo:+ --repo $repo}" "$item" "$flag" >&2
-    exit "$HUMAN_MERGE"
-  fi
-  out=$(aq_retry set "$item" "pr=$pr_ref" pr_owner=human "note=PR $pr_ref changes .github/workflows and $why: the human merges it once its checks are green" 2>&1) ||
-    fail workflow "#$pr changes .github/workflows, which the human merges, and recording it on $item failed: $(lastline "$out")"
-  [ "$(jq -r .state <<<"$it")" = review ] || out=$(aq_retry move "$item" review 2>&1) ||
-    fail workflow "#$pr changes .github/workflows, which the human merges, and parking $item in review failed: $(lastline "$out")"
-  printf 'agent-land: #%s changes .github/workflows and %s, so the human merges it once its checks are green (capabilities.md workflow-merge) and nothing merged: %s waits in review on it, and reap closes it on the merge\n' "$pr" "$why" "$item" >&2
-  exit "$HUMAN_MERGE"
+  workflow_review='it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head'
+  echo "workflow: it changes .github/workflows, so a second agent reviews it"
 }
 
 # hold_gate: the land stage's hold (agent-hold set land, read through stage_held) refuses every merge it does not grant.
