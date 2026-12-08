@@ -225,9 +225,10 @@ def cmd_latency(args):
             print(f"{verb:28} every run exited non-zero: no timing")
 
 
-# The env an agent session exports that would make a scratch add another item's child or read the live store.
+# The env an agent session exports that would make a scratch add another item's child or read the live store;
+# the test harness keeps the same list for its sandbox (tests/helpers/suite_home.bash), so add a new one to both.
 SCRATCH_UNSET = ("AGENT_QUEUE_ITEM", "AGENTCTL_STATE", "AGENTCTL_STATE_DIR", "AGENTCTL_NAME", "AGENTCTL_INBOX",
-                 "AGENT_ADMISSION_FILE", "AGENT_FLOW_FILE", "CLAUDE_CONFIG_DIR")
+                 "AGENT_ADMISSION_FILE", "AGENT_FLOW_FILE", "CLAUDE_CONFIG_DIR", "PASS_TOOLS", "FLEET_HOSTS_JSON")
 # The brief's bar for a project page (agent-runtime brief 2026-11-05: "opens in under 2 seconds").
 PAGE_BAR_MS = 2000
 
@@ -352,14 +353,14 @@ def notes_json(env, *argv):
 
 
 def load_counts(env, home):
+    """The load a copy holds, and each project's (rows, dir) for load_raise. A project's rows are its
+    progress open and done, both lanes (the sheet and the agent board): the brief's "rows on a project"."""
     stats = notes_json(env, "projects", "--stats", "--json")
-    # progress counts both lanes, the sheet and the agent board, open and done: the brief's "rows on a project".
-    rows = {p["name"]: int((p.get("progress") or {}).get("open") or 0) + int((p.get("progress") or {}).get("done") or 0)
+    rows = {p["name"]: (sum(int((p.get("progress") or {}).get(k) or 0) for k in ("open", "done")), p.get("dir"))
             for p in stats}
-    big = max(rows, key=rows.get) if rows else None
+    big = max(rows, key=lambda n: rows[n][0]) if rows else None
     plans = sum(1 for _ in (Path(home) / ".agent/plans").rglob("*.md"))
-    return {"projects": len(stats), "biggest": big, "biggest_rows": rows.get(big, 0), "plans": plans, "rows": rows,
-            "dirs": {p["name"]: p.get("dir") for p in stats}}
+    return {"projects": len(stats), "biggest": big, "biggest_rows": rows[big][0] if big else 0, "plans": plans}, rows
 
 
 def load_seed(home):
@@ -375,29 +376,32 @@ def load_seed(home):
     (home / ".qb-load").write_text(clock().isoformat(timespec="seconds") + "\n")
 
 
-def load_raise(env, home, args):
-    """Bring the copy up to the target. Projects are made by `notes projects --new` after their entry goes in
-    the copy's project map. Rows are written straight into the copy's agent board, before its Done section:
-    an agent's `ptask add` goes to the outbox for triage, and filing is not what the brief's number loads."""
+def load_raise(env, home, args, c, rows):
+    """Bring the copy up to the target from its counts c and rows. Projects are made by `notes projects --new`
+    after their entries go in the copy's project map. Rows are written straight into the copy's agent board,
+    before its Done section: an agent's `ptask add` goes to the outbox for triage, and filing is not what the
+    brief's number loads."""
     home = Path(home)
     notes = tool("QB_NOTES", "notes")
-    c = load_counts(env, home)
-    pmap = home / ".config/shared-hooks/project-map.json"
-    for n in range(c["projects"], args.projects):
-        name = f"loadtest-{n + 1:02d}"
+    names = [f"loadtest-{n + 1:02d}" for n in range(c["projects"], args.projects)]
+    if names:
+        pmap = home / ".config/shared-hooks/project-map.json"
         if pmap.exists():
             m = json.loads(pmap.read_text())
-            m.setdefault("trackers", {})[name] = {"lab": "personal", "type": "app", "code": "lt" + chr(ord("a") + n % 26)}
+            for i, name in enumerate(names):
+                m.setdefault("trackers", {})[name] = {"lab": "personal", "type": "app",
+                                                      "code": "lt" + chr(97 + i // 26) + chr(97 + i % 26)}
             pmap.write_text(json.dumps(m, indent=2))
+    for name in names:
         rc = subprocess.run([notes, "projects", "--new", name], capture_output=True, env=env).returncode
         if rc:
             sys.exit(f"queue-baseline: notes projects --new {name} exited {rc}")
     project = args.project or c["biggest"]
-    have = c["rows"].get(project, 0)
+    have, pdir = rows.get(project, (0, None))
     if have < args.rows:
-        if not c["dirs"].get(project):
+        if not pdir:
             sys.exit(f"queue-baseline: notes lists no project {project} with a dir")
-        board = Path(c["dirs"][project]) / "agent/README.md"
+        board = Path(pdir) / "agent/README.md"
         lines = board.read_text().splitlines(keepends=True) if board.exists() else []
         at = next((i for i, ln in enumerate(lines) if ln.strip() == "### Done"), len(lines))
         day = clock().date().isoformat()
@@ -419,18 +423,18 @@ def cmd_load(args):
     home.mkdir(parents=True, exist_ok=True)
     env = scratch_env(home)
     load_seed(home)
-    before = load_counts(env, home)
-    project = load_raise(env, home, args)
-    reached = load_counts(env, home)
+    before, rows = load_counts(env, home)
+    project = load_raise(env, home, args, before, rows)
+    reached, _ = load_counts(env, home)
     hub = tool("QB_HUB", "hub")
-    stop, lock, wtimes, werr = threading.Event(), threading.Lock(), [], [0]
+    # list.append is atomic, so the writers share these two lists with no lock.
+    stop, ok, bad = threading.Event(), [], []
 
     def writer(w):
         i = 0
         while not stop.is_set():
             elapsed, rc = queue_cycle(env, project, f"qb-load-{os.getpid()}-{w}-{i}")
-            with lock:
-                (wtimes.append(elapsed) if rc == 0 else werr.__setitem__(0, werr[0] + 1))
+            (bad if rc else ok).append(elapsed)
             i += 1
 
     threads = [threading.Thread(target=writer, args=(w,), daemon=True) for w in range(args.writers)]
@@ -446,13 +450,12 @@ def cmd_load(args):
         stop.set()
         for t in threads:
             t.join()
-    ops[f"queue add + close x{args.writers} writers"] = spread(wtimes, werr[0])
+    ops[f"queue add + close x{args.writers} writers"] = spread(ok, len(bad))
     page = ops[f"hub projects --page {project}"]
-    held = page.get("p90_ms", PAGE_BAR_MS + 1) < PAGE_BAR_MS and page["failed"] == 0 and werr[0] == 0
+    held = page.get("p90_ms", PAGE_BAR_MS + 1) < PAGE_BAR_MS and page["failed"] == 0 and not bad
     target = {"projects": args.projects, "rows": args.rows, "plans": args.plans, "page_ms": PAGE_BAR_MS}
-    drop = ("rows", "dirs")
-    out = {**h, "home": str(home), "target": target, "before": {k: v for k, v in before.items() if k not in drop},
-           "reached": {k: v for k, v in reached.items() if k not in drop}, "project": project, "held": held, "ops": ops}
+    out = {**h, "home": str(home), "target": target, "before": before, "reached": reached, "project": project,
+           "held": held, "ops": ops}
     if args.json:
         print(json.dumps(out, indent=1))
         return

@@ -793,18 +793,24 @@ judge() {
 # joined by the record separator: each has a `Stage: <stage>` line and a `Requirement: <text>` line
 # holding the row's Requirement cell exactly, as a not_applicable mark names its criterion, so a
 # reworded row drops its link until the record is updated. The record is what the human attests from.
+# The records are read once, on the first row that asks, into `file<TAB>S|R<TAB>value` lines.
 evidence() {
-  local f out=""
   [ -n "$LAB" ] || return 0
-  for f in "$LAB"/docs/evidence/*.md; do
-    [ -f "$f" ] || continue
-    grep -qxF "Stage: $1" "$f" && grep -qxF "Requirement: $2" "$f" && out+="${out:+$'\036'}$f"
-  done
-  printf '%s' "$out"
+  if [ -z "${ev_index+x}" ]; then
+    local files=("$LAB"/docs/evidence/*.md)
+    ev_index=""
+    [ -f "${files[0]}" ] && ev_index="$(awk '/^Stage: /{print FILENAME "\tS\t" substr($0, 8)} /^Requirement: /{print FILENAME "\tR\t" substr($0, 14)}' "${files[@]}")"
+  fi
+  EV_S="$1" EV_R="$2" awk -F'\t' '
+    $2 == "S" && $3 == ENVIRON["EV_S"] { s[$1] = 1 }
+    $2 == "R" && $3 == ENVIRON["EV_R"] { r[$1] = 1 }
+    !($1 in seen) { seen[$1] = 1; order[++n] = $1 }
+    END { for (i = 1; i <= n; i++) if ((order[i] in s) && (order[i] in r)) out = out (out == "" ? "" : "\036") order[i]; printf "%s", out }' <<<"$ev_index"
 }
 
-# stage_line <result> <stage> <text> <check> <evidence>: line, then the evidence a row links, ~ for $HOME.
-stage_line() {
+# line <result> <stage> <text> <check> <extra>: one result line. <extra> is an N/A row's `why<TAB>until`, or
+# a HUMAN or TODO row's evidence files, printed after it with ~ for $HOME.
+line() {
   local out f list=""
   out="$(line "$1" "$2" "$3" "$4")"
   if [ -n "$5" ]; then
@@ -818,11 +824,12 @@ stage_line() {
 # today, an N/A the project's reason and the change that ends it.
 # The tag column is a stage (5 wide) or a system id (10 wide).
 line() {
-  local w=5; [ -z "$SYSTEMS" ] || w=10
+  local w=5 ev=""; [ -z "$SYSTEMS" ] || w=10
+  case "$1" in HUMAN | TODO) [ -z "${5:-}" ] || { ev="${5//$'\036'/, }"; ev=" (evidence: ${ev//"$HOME"/\~})"; } ;; esac
   case "$1" in
-    TODO) printf '%-5s %-*s  %s (%s)\n' "$1" "$w" "$2" "$3" "$4" ;;
+    TODO) printf '%-5s %-*s  %s (%s)%s\n' "$1" "$w" "$2" "$3" "$4" "$ev" ;;
     N/A) printf '%-5s %-*s  %s (not applicable: %s; until: %s)\n' "$1" "$w" "$2" "$3" "${5%%$'\t'*}" "${5#*$'\t'}" ;;
-    *) printf '%-5s %-*s  %s\n' "$1" "$w" "$2" "$3" ;;
+    *) printf '%-5s %-*s  %s%s\n' "$1" "$w" "$2" "$3" "$ev" ;;
   esac
 }
 
@@ -978,16 +985,17 @@ while IFS=$'\037' read -r stage app req check dept _; do
   r="$(judge "$check")" ev=""
   case "$r" in HUMAN | TODO) ev="$(evidence "$stage" "$req")" ;; esac
   res+="$stage"$'\t'"$r"$'\t'"$req"$'\t'"$check"$'\t'"$dept"$'\t'"$ev"$'\n'
-  [ -n "$JSON$BY_DEPT" ] || stage_line "$r" "$stage" "$req" "$check" "$ev"
+  [ -n "$JSON$BY_DEPT" ] || line "$r" "$stage" "$req" "$check" "$ev"
   [ "$r" != FAIL ] || fails=$((fails + 1))
 done < <(rows "$STAGES_DOC" Requirements | tr '\t' '\037')
 
 if [ -n "$BY_DEPT" ]; then
   while IFS=$'\t' read -r id title _; do
-    cut -f5 <<<"$res" | grep -qxF "$id" || continue
-    printf '%s\n' "$(awk -F'\t' -v d="$id" -v t="$title" '$5 == d { n++; if ($2 == "PASS") m++ } END { printf "%s: %d/%d met", t, m, n }' <<<"$res")"
+    dept_head="$(awk -F'\t' -v d="$id" -v t="$title" '$5 == d { n++; if ($2 == "PASS") m++ } END { if (n) printf "%s: %d/%d met", t, m, n }' <<<"$res")"
+    [ -n "$dept_head" ] || continue
+    printf '%s\n' "$dept_head"
     while IFS=$'\037' read -r stage r req check d ev; do
-      [ "$d" != "$id" ] || printf '  %s\n' "$(stage_line "$r" "$stage" "$req" "$check" "$ev")"
+      [ "$d" != "$id" ] || printf '  %s\n' "$(line "$r" "$stage" "$req" "$check" "$ev")"
     done < <(tr '\t' '\037' <<<"$res")
   done < <(rows "$STAGES_DOC" Departments)
 fi
