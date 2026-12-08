@@ -141,6 +141,21 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   assert_output ""
 }
 
+@test "bypass: a call made before its row's match was committed is no bypass, one after it is" {
+  export CLAUDE_SKILLS="$SANDBOX/skills" XDG_CACHE_HOME="$SANDBOX/cache"
+  mkdir -p "$CLAUDE_SKILLS/one-shot"
+  printf '%s\n' '---' 'name: one-shot' 'description: x' 'metadata:' '  replaces:' "    - match: 'gh\\s+run\\s+watch'" '      use: gh-run-wait' '---' > "$CLAUDE_SKILLS/one-shot/SKILL.md"
+  git -C "$CLAUDE_SKILLS" init -q
+  git -C "$CLAUDE_SKILLS" add one-shot/SKILL.md
+  GIT_COMMITTER_DATE='2026-10-20T12:00:00Z' git -C "$CLAUDE_SKILLS" -c user.name=t -c user.email=t@t commit -qm row
+  local cli='"entrypoint":"cli"' c='"cwd":"/home/u/proj"'
+  echo "{\"type\":\"assistant\",$cli,$c,\"timestamp\":\"2026-10-20T10:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"gh run watch 1\"}}]}}" > "$P/before.jsonl"
+  echo "{\"type\":\"assistant\",$cli,$c,\"timestamp\":\"2026-10-20T13:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"gh run watch 2\"}}]}}" > "$P/after.jsonl"
+  run row bypass one-shot <<<"$(stats --kind bypass)"
+  assert_output --partial '"calls":1,"sessions":1'
+  assert_output --partial '"example":"gh run watch 2"'
+}
+
 @test "negative control: a window after the fixture counts nothing, a bad kind is refused" {
   run "$RECALL" stats --since 2026-10-21
   assert_success

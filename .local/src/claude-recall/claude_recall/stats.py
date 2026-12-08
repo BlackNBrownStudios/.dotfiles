@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,7 +44,8 @@ DEFAULT_KINDS = ("slash", "skill", "agent", "intent", "prompt")
 
 
 # bypass: a Bash call that ran (no hook denied it) matching a hand-typed form some skill's
-# metadata.replaces names, keyed by that skill (hand_methods.py owns the rows and the match).
+# metadata.replaces names, keyed by that skill (hand_methods.py owns the rows and the match),
+# counted from the time the row's match took its current form (row_since).
 # Not a use: skill-drift reads it beside the use kinds for BYPASSED and RETIRE.
 # denied: the same match on a call a PreToolUse hook refused, yielded with bypass; a deny row
 # that holds reads bypass 0 and denied N, so N is demand the skill still has (not RETIRE).
@@ -52,6 +54,20 @@ STATS_KINDS = DEFAULT_KINDS + USE_KINDS + ("bypass", "denied")
 
 # How a tool_result reads when a PreToolUse hook denied the call, so it never ran.
 DENIED = "PreToolUse:Bash hook error:"
+
+
+def row_since(mod, rule):
+    """When a replaces row's match took its current form, in UTC: the last commit that changed how
+    often its SKILL.md holds that text. A call made before then was judged by a row that did not
+    exist, so it is no bypass. "" (count every call) when the file is not in git or never held it."""
+    f = (mod.skills_dir() / rule["skill"] / "SKILL.md").resolve()
+    try:
+        out = subprocess.run(["git", "-C", str(f.parent), "log", "-1", "--format=%cd",
+                              "--date=format-local:%Y-%m-%dT%H:%M:%S", "-S", rule["match"], "--", f.name],
+                             capture_output=True, text=True, timeout=30, env={**os.environ, "TZ": "UTC"})
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
 
 
 SKILL_PATH_RE = re.compile(r"skills/([\w.@+-]+(?:/[\w.@+-]+)*)")
@@ -260,7 +276,8 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
                     if bypass and b.get("name") == "Bash":
                         cmd = str(inp.get("command") or "")
                         for skill in dict.fromkeys(r["skill"] for r in
-                                                   bypass[0].matches(cmd, rec.get("cwd"), bypass[1])):
+                                                   bypass[0].matches(cmd, rec.get("cwd"), bypass[1])
+                                                   if stamp[:19] >= r.get("_since", "")):
                             pending.setdefault(b.get("id") or id(b), []).append(
                                 ("bypass", skill, origin, ts, cmd))
         elif rtype == "user":
@@ -310,7 +327,7 @@ def cmd_stats(a):
     hand = None
     if {"bypass", "denied"} & kinds:
         mod = hook_module("hand_methods")  # owns metadata.replaces
-        hand = (mod, mod.load_rules())
+        hand = (mod, [{**r, "_since": row_since(mod, r)} for r in mod.load_rules()])
     agg = {}
     used = {}  # session -> skills and slash commands it ran, for intent coverage
     # skill -> the sessions that used it by any counted use kind, so one session that calls a

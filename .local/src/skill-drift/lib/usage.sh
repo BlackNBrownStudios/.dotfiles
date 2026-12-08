@@ -59,6 +59,29 @@ load_usage() {
   return 0
 }
 
+# usage_covered: true when every transcript root reaches back over the window the last load_usage
+# read. A corpus that starts inside the window reads a skill used before then as unused.
+usage_covered() {
+  [ -n "$USAGE_SINCE" ] && [ -n "$USAGE_COVERED" ] && ! [[ "$USAGE_COVERED" > "$USAGE_SINCE" ]]
+}
+
+# usage_note <days> <what>: the one line saying a window is not covered, so <what> is not judged.
+usage_note() {
+  echo "the transcripts are covered from ${USAGE_COVERED:-nothing}, not the ${1}d window from ${USAGE_SINCE:-an unknown start}, so $2"
+}
+
+# pinned <SKILL.md>: a `paths:` or model-disabled skill has its own listing rule (unlisted until used).
+pinned() { [ -f "$1" ] && fm_has "$1" '^paths:|^disable-model-invocation:[[:space:]]*true'; }
+
+# load_nameonly: the skills SETTINGS keeps "name-only" (the toggle's), into NAMEONLY.
+load_nameonly() {
+  local name
+  [ -f "$SETTINGS" ] || return 0
+  while IFS= read -r name; do [ -n "$name" ] && NAMEONLY[$name]=1; done \
+    < <(jq -r '.skillOverrides // {} | to_entries[] | select(.value == "name-only") | .key' "$SETTINGS" 2>/dev/null)
+  return 0
+}
+
 # load_replaces: the deployed skills that declare metadata.replaces, into REPLACES (row count).
 # hand_methods.py owns the rows; this only asks it.
 load_replaces() {
@@ -72,14 +95,17 @@ load_replaces() {
 # A skill that declares the hand forms it replaces, with no use and no hand-typed form in the
 # window, ran or denied, is RETIRE: nobody does that work at all. That says more than UNUSED, so
 # it replaces it. A denied form is demand the guard redirected, never a reason to retire.
+# UNUSED is the listing cost, so a skill that carries no description in the listing (pinned, or
+# name-only by the toggle) already had its one action and is not reported; RETIRE still is.
 check_unused() {
   local skill="$1"
-  # No transcripts at all means we cannot tell, which is not the same as unused.
-  [ ${#USED[@]} -gt 0 ] || return 0
+  # No transcripts at all, or none reaching back over the window, means we cannot tell, which is
+  # not the same as unused: the report says so once (usage_note).
+  [ ${#USED[@]} -gt 0 ] && usage_covered || return 0
   [ "${USED[$skill]:-0}" -gt 0 ] && return 0
   if [ -n "${REPLACES[$skill]:-}" ] && [ "${BYPASS[$skill]:-0}" -eq 0 ] && [ "${DENIED[$skill]:-0}" -eq 0 ]; then
     add RETIRE "$skill" "${USAGE_DAYS}d" "no use and no hand-typed form of its work in the last ${USAGE_DAYS}d"
-  else
+  elif ! pinned "$SKILLS/$skill/SKILL.md" && [ -z "${NAMEONLY[$skill]:-}" ]; then
     add UNUSED "$skill" "${USAGE_DAYS}d" "no use in the last ${USAGE_DAYS}d of transcripts"
   fi
   return 0
@@ -158,15 +184,10 @@ check_registration() {
 # and a skill the toggle keeps "name-only" in SETTINGS costs its name line, not its description.
 check_listing() {
   local total=0 f name n
-  local -A nameonly=()
-  if [ -f "$SETTINGS" ]; then
-    while IFS= read -r name; do [ -n "$name" ] && nameonly[$name]=1; done \
-      < <(jq -r '.skillOverrides // {} | to_entries[] | select(.value == "name-only") | .key' "$SETTINGS" 2>/dev/null)
-  fi
   while IFS=$'\t' read -r name f; do
-    fm_has "$f" '^paths:|^disable-model-invocation:[[:space:]]*true' && continue
+    pinned "$f" && continue
     n=0
-    [ -z "${nameonly[$name]:-}" ] && n=$(desc_bytes "$f")
+    [ -z "${NAMEONLY[$name]:-}" ] && n=$(desc_bytes "$f")
     total=$((total + ${#name} + 5 + ${n:-0}))
   done < <(
     for f in "$SKILLS"/*/SKILL.md; do
