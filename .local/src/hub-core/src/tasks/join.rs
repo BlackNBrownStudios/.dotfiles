@@ -101,10 +101,8 @@ fn put_item(r: &mut Row, i: &Item) {
     r.plan = i.plan_label.clone();
     r.cost = i.cost();
     r.unproven = i.unproven();
-    let words: Vec<&str> = i.pr_refs().collect();
-    if let Some((label, url)) = words.first().and_then(|w| crate::queue::pr_link_of(w)) {
-        let more = words.iter().collect::<std::collections::HashSet<_>>().len() - 1;
-        r.pr_label = Some(if more > 0 { format!("{label} +{more}") } else { label });
+    if let Some((label, url)) = i.pr_link() {
+        r.pr_label = Some(label);
         r.pr_url = url;
     }
     if i.state == State::Done {
@@ -519,7 +517,11 @@ mod tests {
             done_since: 0,
         });
         let r = stage(&all_done, "shipped");
-        assert_eq!(r.r#type.as_deref(), Some("fix"), "the type its task led with");
+        assert_eq!(
+            r.r#type.as_deref(),
+            Some("fix"),
+            "the type its task led with"
+        );
         assert_eq!(r.status.as_deref(), Some("failed"));
         assert_eq!(r.plan.as_deref(), Some("a-plan P2"));
         assert_eq!(r.cost, Some(1.5));

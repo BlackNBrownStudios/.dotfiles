@@ -437,7 +437,12 @@ mod tests {
         // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
         let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
         let at: Vec<usize> = (work.iter())
-            .map(|k| hub_core::tasks::Row::COLUMNS.iter().position(|c| c == k).unwrap())
+            .map(|k| {
+                hub_core::tasks::Row::COLUMNS
+                    .iter()
+                    .position(|c| c == k)
+                    .unwrap()
+            })
             .collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(

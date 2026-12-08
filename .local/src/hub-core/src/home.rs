@@ -504,18 +504,6 @@ pub struct Running {
     pub overdue: bool,
 }
 
-impl Running {
-    /// `2/4`, or empty with no checklist.
-    pub fn phase(&self) -> String {
-        self.phases.as_ref().map_or(String::new(), |p| p.shown())
-    }
-
-    /// fleet-sessions writes the PR's CI as `PASS`, `FAIL`, `PENDING` or `NONE` (fleet-states.md).
-    pub fn ci_failing(&self) -> bool {
-        self.ci.as_deref() == Some("fail")
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {

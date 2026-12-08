@@ -129,21 +129,6 @@ pub struct Review {
     pub errors: Vec<String>,
 }
 
-impl Line {
-    /// The one state chip the line is under (`Row::STATES` past `all`).
-    pub fn state(&self) -> &'static str {
-        if self.off {
-            "off"
-        } else if self.held.is_some() {
-            "held"
-        } else if self.hash.is_some() {
-            "proposed"
-        } else {
-            "waiting"
-        }
-    }
-}
-
 /// The projects at `inbox off` in `notes projects --switches` (`<project> TAB <switch> TAB <value>`).
 fn inbox_off(out: &str) -> BTreeSet<String> {
     out.lines()
@@ -539,65 +524,6 @@ mod tests {
             2,
             "only the switched-off game, on each of its profiles: {:?}",
             r.inboxes
-        );
-    }
-
-    fn row(
-        from: &str,
-        text: &str,
-        source: &'static str,
-        hash: Option<&str>,
-        held: Option<&str>,
-        off: bool,
-    ) -> Line {
-        Line {
-            from: from.into(),
-            lane: (from != OUTBOX).then(|| "human".into()),
-            raw: format!("- {text}"),
-            text: text.into(),
-            source,
-            since: None,
-            held: held.map(Into::into),
-            hash: hash.map(Into::into),
-            says: hash.map(|_| format!("file {text} as a fix row")),
-            off,
-        }
-    }
-
-    #[test]
-    fn a_line_is_under_one_state_chip_held_before_proposed() {
-        let rows = vec![
-            row("outbox", "fix the waybar chip", "human", None, None, false),
-            row(
-                "dotfiles",
-                "red on the gate",
-                "red",
-                Some("a1"),
-                None,
-                false,
-            ),
-            row(
-                "dotfiles",
-                "a held one",
-                "follow-up",
-                Some("b2"),
-                Some("near-dup of ar-1"),
-                false,
-            ),
-            row(
-                "game",
-                "switched off",
-                "capture",
-                None,
-                Some("inbox off"),
-                true,
-            ),
-        ];
-        let states: Vec<&str> = rows.iter().map(Line::state).collect();
-        assert_eq!(
-            states,
-            ["waiting", "proposed", "held", "off"],
-            "a held line with a kept answer is held"
         );
     }
 }
