@@ -669,7 +669,7 @@ fn the_pass_rate_counts_each_finished_attempt_and_leaves_out_runs_that_said_neit
     );
     let main = pass_by_repo(&rows, NOW - 86400, NOW, Some("main"));
     assert_eq!(
-        main["github:Org/app"].all.pass,
+        main["github:Org/app"].all.counted,
         Pass {
             runs: 1,
             green: 1,

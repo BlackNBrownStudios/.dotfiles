@@ -837,7 +837,7 @@ impl Pass {
 #[derive(Serialize, Default, Debug, Clone, PartialEq)]
 pub struct Finished {
     #[serde(flatten)]
-    pub pass: Pass,
+    pub counted: Pass,
     pub cancelled: usize,
     pub cancelled_share: Option<f64>,
 }
@@ -845,15 +845,15 @@ pub struct Finished {
 impl std::ops::Deref for Finished {
     type Target = Pass;
     fn deref(&self) -> &Pass {
-        &self.pass
+        &self.counted
     }
 }
 
 impl Finished {
     fn add(&mut self, conclusion: Option<&str>) {
-        self.pass.add(conclusion);
+        self.counted.add(conclusion);
         self.cancelled += usize::from(conclusion == Some("cancelled"));
-        let ran = self.pass.runs + self.cancelled;
+        let ran = self.counted.runs + self.cancelled;
         self.cancelled_share =
             (ran > 0).then(|| (self.cancelled as f64 / ran as f64 * 1e4).round() / 1e4);
     }
