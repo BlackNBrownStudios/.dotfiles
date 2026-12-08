@@ -77,7 +77,7 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-pub const TABS: [Tab; 17] = [
+pub const TABS: [Tab; 18] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
     // heading that opens its site's root. Then the Directory, every system the site list names
@@ -189,6 +189,18 @@ pub const TABS: [Tab; 17] = [
                 sections: &["stages", "requirements"],
             },
         ],
+    },
+    // Every task at every stage as one list (`hub_core::tasks::all`, agent-web `/api/tasks`): the
+    // board's rows, the queue's items and the inbox's lines, each a filter of this table away
+    // from the tab that shows it (ar-8178, epic ar-7961).
+    Tab {
+        id: "tasks",
+        site: "work",
+        group: "Plan",
+        title: "Tasks",
+        question: "Which tasks are there, and where is each?",
+        sections: &["table"],
+        inner: &[],
     },
     // The agents site's root, titled as its site, so the site switcher's link is its one entry
     // in the sidebar (as the Overview's is): the agents' headline cards (`cards::site`), red
@@ -1031,10 +1043,11 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and the
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, the
 /// Agents and Ops roots, whose cards and vitals the TUI's Overview already draws on one screen
-/// (`hub --tab agents` opens one), so no digit moves.
-pub const OFF_BAR: [&str; 3] = ["daily", "agents", "ops"];
+/// (`hub --tab agents` opens one), and Tasks, whose list the TUI shows as Projects' Board, so no
+/// digit moves.
+pub const OFF_BAR: [&str; 4] = ["daily", "agents", "ops", "tasks"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
 /// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.
