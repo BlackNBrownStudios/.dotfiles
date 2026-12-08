@@ -299,9 +299,9 @@ impl LinkState {
     }
 }
 
-/// A link's switch: `hold` while it runs, `release` while a hold the human may lift stops it,
-/// `locked` while a session's claim stops it (its holder releases it), and `none` while a gate
-/// paused it, its holds cannot be read or it names no hold, since a hold would change nothing it shows.
+/// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
+/// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
+/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -1192,7 +1192,7 @@ impl Ctx<'_> {
         };
         let switch = match (&self.stages.error, &r.held, state) {
             _ if r.hold.is_empty() => Toggle::None,
-            (Some(_), _, _) | (None, None, LinkState::Paused) => Toggle::None,
+            (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
             _ => Toggle::Hold,

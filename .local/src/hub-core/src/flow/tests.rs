@@ -641,10 +641,10 @@ fn each_link_switch_says_what_a_click_does() {
     assert_eq!(at("promote"), (LinkState::Held, Toggle::Release, "promote"));
     // A session's claim: only its holder lifts it.
     assert_eq!(at("land"), (LinkState::Held, Toggle::Locked, "land"));
-    // A gate pause has no switch: a hold would change nothing it shows.
+    // A gate pause keeps the hold switch: the human stops the stage whatever its gate reads.
     assert_eq!(
         at("dispatch"),
-        (LinkState::Paused, Toggle::None, "dispatch")
+        (LinkState::Paused, Toggle::Hold, "dispatch")
     );
     let json = serde_json::to_value(link_at(&r, "promote")).unwrap();
     assert_eq!(
