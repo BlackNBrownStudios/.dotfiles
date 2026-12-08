@@ -374,7 +374,7 @@ reopen_returned() {
 }
 returned=0
 case "$(jq -r 'if .state == "done" and .outcome == "landed" then "done-ok"
-  elif .state == "done" and .status == "cancelled" and .end_reason == "returned" then "returned" else .state end' <<<"$it")" in
+  elif .state == "done" and .end_reason == "returned" then "returned" else .state end' <<<"$it")" in
 running | waiting | review | queued | done-ok) ;;
 returned) returned=1 ;;
 *) die "queue item $item is $(jq -r '.state + " " + (.status // "")' <<<"$it"), not open" ;;

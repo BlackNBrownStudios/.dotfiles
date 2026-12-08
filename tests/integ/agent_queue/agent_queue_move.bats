@@ -395,7 +395,7 @@ case " $* " in *" board --json "*) cat "$NOTES_FIXTURE/board.json" ;; esac
 STUB
   chmod +x "$SANDBOX/bin/notes"
   row() { printf '{"rows":[{"project":"game","id":"gm-8","state":"open","tags_cased":[%s]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
-  mkdir -p "$AGENT_ASK_ROOT/game"
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   printf 'id: OtPvmy\nstatus: pending\n' > "$AGENT_ASK_ROOT/game/OtPvmy.md"
   row '"ask/OtPvmy"'
   "$AQ" add --project game --running --slug park "approve the look" >/dev/null
