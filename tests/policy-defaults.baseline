@@ -179,8 +179,6 @@
 .local/src/agent-queue/agent-queue AGENT_QUEUE_LOCK_WAIT
 .local/src/agent-queue/agent-queue AGENT_QUEUE_PR_TTL
 .local/src/agent-queue/lib/add.sh AGENT_QUEUE_START
-.local/src/agent-queue/lib/item.sh AQ_LOCK_MISS_HOURS
-.local/src/agent-queue/lib/item.sh AQ_LOCK_MISS_MAX
 .local/src/agent-queue/lib/move.sh AGENT_HANDOFF_MAX
 .local/src/agent-queue/lib/move.sh AGENT_QUEUE_START
 .local/src/agent-queue/lib/plan.sh AGENT_QUEUE_START
