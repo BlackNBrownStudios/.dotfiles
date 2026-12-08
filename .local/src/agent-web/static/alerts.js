@@ -133,19 +133,16 @@ function holdGo(btn, key) {
   alst.rel = null;
   return mutate({
     action: "hold-release", params: { target: r }, ask: `Release the hold on ${r}? Its work is done.`, button: btn,
-    patch: () => alDrop(key), invalidates: [() => alst.refresh()],
+    patch: { "/api/alerts": (d) => alDrop(d, key) }, invalidates: ["/api/alerts"],
     say: (m) => { alst.rel = { key, err: m }; alst.render(); },
   });
 }
-// The firing row `key` taken off the table as drawn; the undo puts it back unless a read replaced it.
-function alDrop(key) {
-  const was = alst.data;
-  if (!was || !Array.isArray(was.rows)) return null;
-  const rows = was.rows.filter((a) => alertKey(a) !== key);
-  if (rows.length === was.rows.length) return null;
-  const now = alst.data = { ...was, rows, counts: { ...was.counts, firing: Math.max(0, (was.counts?.firing || 1) - 1) } };
-  alst.render();
-  return () => { if (alst.data === now) { alst.data = was; alst.render(); } };
+// The answer with the firing row `key` taken off (a copy, mutate's patch), or undefined to leave it.
+function alDrop(d, key) {
+  if (!d || !Array.isArray(d.rows)) return undefined;
+  const rows = d.rows.filter((a) => alertKey(a) !== key);
+  if (rows.length === d.rows.length) return undefined;
+  return { ...d, rows, counts: { ...d.counts, firing: Math.max(0, (d.counts?.firing || 1) - 1) } };
 }
 
 function alertsBody(d) {
@@ -304,7 +301,7 @@ async function alActGo(name, target, button) {
   alst.render();
   const r = await mutate({
     action: name, params, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null, button,
-    invalidates: [() => alst.refresh()], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
+    invalidates: ["/api/alerts"], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
   });
   if (r) {
     alAct.msg[key] = { ok: true, text: r.output || `${abRow(name)?.label || name}: done.` };

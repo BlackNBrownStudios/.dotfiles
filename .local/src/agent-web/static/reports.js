@@ -94,10 +94,11 @@ function reportsBadge() {
 const readReportTables = () => Promise.all([rptToday.refresh(), rptArchive.refresh()]);
 
 // A report's body, read once per open: the note's sections as the Daily tab's reader splits them.
-// A failed read is kept only to say why; the next open reads it again.
+// Its own entry (`#report`), so it never takes Daily's: its kept note or its read out. A failed read
+// is kept only to say why; the next open reads it again.
 async function readBody(r) {
   try {
-    const v = await query("/api/focus?t=" + encodeURIComponent(r.target));
+    const v = await query("/api/focus?t=" + encodeURIComponent(r.target) + "#report");
     rps.body = {}; rps.body[r.id] = { html: v.sections.map((s) => ((t) => (t ? `<h3>${esc(t)}</h3>` : ""))(shownFull(s.title)) + md(s.markdown, { notes: true })).join("") };
   } catch (e) { rps.body = { [r.id]: { err: e.message } }; }
   if (st.tab === "reports" && rps.sel === r.id) renderReports();
