@@ -17,6 +17,9 @@ use crate::epics::{self, Chain, Epic};
 use crate::projects::Card;
 use crate::session_actions::Runner;
 
+mod own;
+use own::{own_reads, OwnReleases};
+
 /// Next stage's head at the top of the ladder.
 pub const NO_NEXT: &str = "no stage after this one";
 
@@ -591,49 +594,16 @@ pub fn read_with(
         p.errors.push(format!("refusing project name {name:?}"));
         return p;
     }
-    let criteria = match stage_json::<SystemsOut>(
-        runner,
-        &["project-stage-check", name, "--systems", "--json"],
-    ) {
-        Ok(o) => o.systems,
-        Err(e) => {
-            p.errors.push(format!("project-stage-check --systems: {e}"));
-            vec![]
-        }
-    };
-    let roadmap = match runner.run(&[
-        "notes".into(),
-        "projects".into(),
-        "--roadmap".into(),
-        name.into(),
-        "--json".into(),
-    ]) {
-        Ok(o) => match serde_json::from_str::<Value>(&o) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                p.errors
-                    .push(format!("notes projects --roadmap --json: {e}"));
-                None
-            }
-        },
-        Err(e) => {
-            p.errors.push(format!("notes projects --roadmap: {e}"));
-            None
-        }
-    };
-    p.ladder = match runner.run(&["notes".into(), "projects".into(), "--stages".into()]) {
-        Ok(o) => o
-            .lines()
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .map(String::from)
-            .collect::<Vec<String>>(),
-        Err(e) => {
-            p.errors.push(format!("notes projects --stages: {e}"));
-            vec![]
-        }
-    };
+    let own = own_reads(runner, name, stage, now);
+    let criteria = own.criteria.unwrap_or_else(|e| {
+        p.errors.push(format!("project-stage-check --systems: {e}"));
+        vec![]
+    });
+    let roadmap = own.roadmap.map_err(|e| p.errors.push(e)).ok();
+    p.ladder = own.ladder.unwrap_or_else(|e| {
+        p.errors.push(format!("notes projects --stages: {e}"));
+        vec![]
+    });
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
     p.next_says = if p.ladder.iter().any(|s| s == stage) {
         NO_NEXT.into()
@@ -644,12 +614,9 @@ pub fn read_with(
         }
         "next stage  not read".into()
     };
-    if let Some(next) = next_on(&p.ladder, stage) {
+    if let Some((next, read)) = own.next {
         p.next_says = format!("{next}  not read");
-        match stage_json::<StageOut>(
-            runner,
-            &["project-stage-check", name, "--stage", &next, "--json"],
-        ) {
+        match read {
             Ok(o) => {
                 p.next_says = stage_line(&o);
                 p.gate = Some(Gate {
@@ -676,15 +643,12 @@ pub fn read_with(
     }
     // One release-state read serves the badge, the checks, the timeline and the Releases tab;
     // a failed read is said on the page and on the tab, a host with no snapshot on neither.
-    let mut rel = crate::releases::read(runner, &[]);
-    rel.errors.retain(|e| !crate::releases::unrefreshed(e));
+    let OwnReleases {
+        rel,
+        channels,
+        timeline: (timeline, timeline_errors),
+    } = own.releases;
     p.errors.extend(rel.errors.iter().cloned());
-    let channels: Vec<_> = rel
-        .rows
-        .iter()
-        .filter(|r| r.project == name)
-        .cloned()
-        .collect();
     p.releases = crate::releases::project_badge(&channels, name);
     p.release_tab = crate::project_releases::build(
         name,
@@ -692,18 +656,17 @@ pub fn read_with(
         &crate::version_page::labs(project_map::cached().as_deref(), name, &[]),
         roadmap.as_ref(),
     );
-    let sprints = crate::project_sprints::past(runner, name);
-    p.sprint_past = sprints.map_err(|e| p.errors.push(e)).unwrap_or_default();
+    p.sprint_past = own
+        .sprints
+        .map_err(|e| p.errors.push(e))
+        .unwrap_or_default();
     p.alerts = crate::alerts::project_badge_here(name);
     if !channels.is_empty() {
         p.check_groups = crate::app_status::groups(name, &channels);
     }
-    let (timeline, errors) = crate::timeline::read(runner, name, channels, now);
     p.timeline = timeline;
-    p.errors.extend(errors);
-    p.space = crate::space::read(runner, name)
-        .map_err(|e| p.errors.push(e))
-        .ok();
+    p.errors.extend(timeline_errors);
+    p.space = own.space.map_err(|e| p.errors.push(e)).ok();
     let chain = chain().map_err(|e| p.errors.push(e)).ok();
     if let Some(c) = &chain {
         p.flow_line = Some(epics::flow_line(&c.flow));
@@ -1031,6 +994,38 @@ mod tests {
             p.release_tab.errors
         );
         assert!(p.releases.is_none());
+    }
+
+    /// `Fake` on a runner that says it runs on two threads, as agent-web's does.
+    struct Shared(Fake);
+    impl Runner for Shared {
+        fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+            Some(self)
+        }
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.run(argv)
+        }
+        fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+            self.0.output(argv)
+        }
+    }
+
+    #[test]
+    fn the_own_reads_side_by_side_draw_the_page_read_in_line() {
+        for exit in [0, 1, 2] {
+            let in_line = read(&fake(exit), "game", "alpha", NOW);
+            let shared = Shared(fake(exit));
+            let side = read(&shared, "game", "alpha", NOW);
+            assert_eq!(to_json(&side), to_json(&in_line), "stage-check exit {exit}");
+            let mut seen = shared.0.seen.lock().unwrap().clone();
+            seen.sort();
+            seen.dedup();
+            assert!(
+                seen.iter()
+                    .any(|l| l.starts_with("project-stage-check game --stage beta")),
+                "the next stage's check still follows the ladder: {seen:?}"
+            );
+        }
     }
 
     #[test]
