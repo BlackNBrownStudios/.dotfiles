@@ -197,7 +197,14 @@ collect_item() {
       IFS=$'\t' read -r irow iby < <(jq -rn --arg s "$islug" 'first(inputs | select(.slug == $s)
         | [(.row // (.from // "" | if startswith("board:") then sub("^board:"; "") else "" end)
             | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qrow" 2>/dev/null)
-      irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")" ;;
+      irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")"
+      # The canary item still running for this session, for the state doc's item.canary (the shepherd's takeover
+      # closes such a row with no branch check). A sandboxed lane's item carries its `canary:` id, and dispatch scores
+      # and closes that run around it, so its row is no canary of the session's to close.
+      icanary="$(canary_open "$item")"
+      if [ -z "$icanary" ] || jq -en --arg s "$icanary" 'first(inputs | select(.slug == $s) | has("canary"))' <<<"$qrow" >/dev/null 2>&1; then
+        icanary=-
+      fi ;;
   esac
   # A landed item's (outcome landed) merged PRs are the session's landed ones when its transcript names no merged PR, none
   # open and every state known. A landing train merges a member's commits through its own train/* PR and
@@ -439,12 +446,12 @@ collect_fact() {
 
 # collect_emit: print the row's tab-separated record.
 collect_emit() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
     "$cwd" "$branch" "$pr" "$idle" "$ctx" "$planf" "$n" "${bucket#* }" "${pane:--}" "$e" "${dsp:--}" \
     "$pdone" "$ptotal" "$pnext" "$fin" "$behind" "$conflicts" "$state" "$ci" "$dirty" "$ahead" \
     "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
     "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
-    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}"
+    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}"
 }
 
 collect() {
@@ -474,7 +481,7 @@ collect() {
     prof asks collect_asks
     # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
     # islugs keeps every item running here (own:a,b), the JSON's item.also.
-    local islug=- islugs=- irel=- irow=- iby=- carried=-
+    local islug=- islugs=- irel=- irow=- iby=- carried=- icanary=-
     prof item collect_item
     local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
     # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
