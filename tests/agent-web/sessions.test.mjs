@@ -29,7 +29,7 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "watch.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "watch.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
@@ -39,6 +39,13 @@ const state = (target, bucket, o) => ({ target, session_id: target + "-id", buck
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const run = (code, d) => { ctx.__d = d; return vm.runInContext(code, ctx); };
 run(`var __api = api`);
+// A write goes out through mutate's reach, never api: the tests' api stub answers it as the server
+// would (a throw is a 400 with its words), so one stub plays the server for reads and writes.
+run(`reach = ((low) => async (p, o) => {
+  if (!o || !o.method || o.method === "GET") return low(p, o);
+  try { const v = await api(p, o); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v }; }
+  catch (e) { return { ok: false, status: 400, statusText: "", headers: { get: () => "text/plain" }, text: async () => e.message }; }
+})(reach)`);
 
 const row = (key, o) => ({ key, bucket: "WORKING", project: "dotfiles", task: `task of ${key}`, item: "", target: key, session_id: key + "-id", pr: null, pr_state: "", ci: "", phases_done: null, phases_total: null, idle_min: 3, ended: "", finished: null, cost_usd: null, account: "a", harness: "claude", source: "live", unlinked: false, ...o });
 const ROWS = [
@@ -682,7 +689,7 @@ test("Mark nudged asks once and posts the fact it was drawn on, a refusal stays 
     await tick();
     await tick();
     assert.deepEqual(plain(run("__posted")), [["/api/action/mark", { confirm: true, target: "hub/a:1", fact: "STALLED idle 40m" }]]);
-    assert.match(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
+    assert.match(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed\. Could not send to action \(HTTP 400\): hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
     run(`abPress(__d, { abn: "label-add" })`, labels);
     assert.equal(run("__posted.length"), 1, "a row that needs a typed param arms, though it asks no confirm");
     assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label \(required\)" aria-label="label \(required\)">/);

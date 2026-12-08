@@ -122,8 +122,8 @@ struct AppState {
     /// The paths agent-web could not watch, so changes there reach no page until a retry works.
     watch_off: WatchOff,
     infra: infra::Cache,
-    machines: infra::Pages,
-    pools: infra::Pages,
+    machines: infra::Pages<hub_core::machine_page::MachinePage>,
+    pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
     apps: infra::Pages,
     alerts: alerts::Cache,
@@ -279,6 +279,7 @@ async fn serve() -> Result<()> {
         stopping,
         watch_off,
     ));
+    warm::keep_across_restarts(&state);
     tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -452,7 +453,7 @@ async fn serve_until(
         eprintln!("agent-web: stopping; answering the requests in flight first");
         let _ = stop.send(true);
     });
-    tokio::select! {
+    let served = tokio::select! {
         r = serve => r,
         _ = async {
             let _ = stopped.wait_for(|s| *s).await;
@@ -461,7 +462,10 @@ async fn serve_until(
             eprintln!("agent-web: stopped with requests still in flight after {drain:?}");
             Ok(())
         }
-    }
+    };
+    // After the drain, so a refresh that landed during it is the one kept.
+    let _ = tokio::task::spawn_blocking(cache::save_on_stop).await;
+    served
 }
 
 /// `stream` until `stopping` turns true.
@@ -968,10 +972,27 @@ async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Val
 }
 
 /// The kblab Overview's Directory (`hub_core::sites::List::directory`) from the site list in use,
-/// the last good one while a read fails; a 503 saying why when there is none.
-async fn directory(State(s): State<Shared>) -> ApiResult<Json<hub_core::sites::Directory>> {
+/// the last good one while a read fails, as one shared table under the view keys (q, s, sort,
+/// dir); a 503 saying why when there is none.
+async fn directory(
+    State(s): State<Shared>,
+    Query(v): Query<infra::ViewQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
     match s.sites.current() {
-        Some(list) => Ok(Json(list.directory())),
+        Some(list) => {
+            let d = list.directory();
+            let key = |k: &str| v.get(k).map_or("", String::as_str);
+            let view =
+                View::new::<hub_core::sites::DirHost>(key("q"), key("s"), key("sort"), key("dir"));
+            let (rows, mut table) = view.summary(&d.rows);
+            table.links = table::links(&rows);
+            Ok(Json(serde_json::json!({
+                "rows": rows,
+                "skipped": d.skipped,
+                "unlisted": d.unlisted,
+                "table": table,
+            })))
+        }
         None if s.sites.configured() => Err(bad(
             StatusCode::SERVICE_UNAVAILABLE,
             "The site list has not been read yet, so there is no Directory.",
@@ -1070,6 +1091,9 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
+    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One machine's page, read only when `#infra/machines/<host>` opens. An unknown name is a 404.
@@ -1077,7 +1101,7 @@ async fn infra_machine(
     State(s): State<Shared>,
     Query(q): Query<MachineQuery>,
 ) -> ApiResult<Response> {
-    let json = s.machines.machine(s.clone(), q.host).await?;
+    let json = s.machines.machine(s.clone(), q.host, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1095,11 +1119,14 @@ async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> Api
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
+    /// Its tables' view keys (`infra::POOL_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One pool's page, read only when `#infra/pools/<pool>` opens. An unknown name is a 404.
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
-    let json = s.pools.pool(s.clone(), q.name).await?;
+    let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1228,14 +1255,21 @@ async fn build_log(Query(key): Query<hub_core::builds::RunKey>) -> ApiResult<Res
     Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
-/// The opened run's header, jobs and steps.
+/// The opened run's header, jobs and steps, its jobs cut to the view keys under `j` (`builds::JOBS_PRE`).
 async fn build_detail(
     State(s): State<Shared>,
     Query(key): Query<hub_core::builds::RunKey>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = builds::detail(key, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, builds::JOBS_PRE);
+    let body = builds::detail(
+        key,
+        keys.view::<hub_core::run_detail::JobRow>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1284,13 +1318,21 @@ async fn pipelines_list(State(s): State<Shared>, Query(q): Query<pipelines::Quer
         .into_response()
 }
 
+/// The pipeline `q` names, its last runs cut to the view keys under `lr` (`pipelines::RUNS_PRE`).
 async fn pipelines_detail(
     State(s): State<Shared>,
     Query(q): Query<pipelines::DetailQuery>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = pipelines::detail(q, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, pipelines::RUNS_PRE);
+    let body = pipelines::detail(
+        q,
+        keys.view::<hub_core::pipelines::DetailRun>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 

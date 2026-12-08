@@ -233,7 +233,7 @@ $("keys").innerHTML = KEYS.map(([label, key]) => `<button data-k="${key}">${labe
 $("keys").addEventListener("click", async (e) => {
   const k = e.target.dataset && e.target.dataset.k;
   if (!k || !st.sel) return;
-  try { await post("/api/send", { t: st.sel.target, key: k }); $("err").textContent = ""; if (st.view === "screen") loadScreen(); }
+  try { await mutate({ route: "/api/send", params: { t: st.sel.target, key: k }, repeat: true, throws: true }); $("err").textContent = ""; if (st.view === "screen") loadScreen(); }
   catch (err) { $("err").textContent = err.message; }
 });
 
@@ -241,7 +241,7 @@ async function sendText() {
   const text = $("text").value;
   if (!text.trim() || !st.sel) return;
   $("send").disabled = true;
-  try { await post("/api/send", { t: st.sel.target, text }); $("text").value = ""; $("err").textContent = ""; }
+  try { await mutate({ route: "/api/send", params: { t: st.sel.target, text }, throws: true }); $("text").value = ""; $("err").textContent = ""; }
   catch (err) { $("err").textContent = err.message; }
   $("send").disabled = false;
 }
@@ -250,8 +250,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "flow", "sessions", "log", "costs", "stack", "settings", "alerts", "infra", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "ops", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
@@ -294,7 +294,8 @@ const MOVED = {
   "flow/running": ["flow", "state", "s=running"],
   "flow/pr": ["flow", "state", "s=on%20a%20PR"],
   "flow/next": ["flow", "state", "s=ready"],
-  "home/vitals": ["kblab", "vitals"],
+  "home/vitals": ["agents", "vitals"],
+  "kblab/vitals": ["agents", "vitals"],
   "settings/apps": ["releases", "flags"],
   "settings/set-apps": ["releases", "flags"],
   "daily/outbox-intake": ["flow", "inbox"],
@@ -619,24 +620,22 @@ function catchUp(read) {
 
 // Returns the sessions read the event started, if any, which a catch-up waits on.
 function dispatch(ev) {
-  // A server cache landed a refresh behind the answer it gave (cache.rs): the open view reads
-  // again and gets the fresh answer from memory. The sidebar is its own cache.
+  // A server cache landed a refresh behind the answer it gave (cache.rs): the reads made from it
+  // are stale (query.js QUERY_READY), and a shown one reads again and gets the fresh answer from
+  // memory. A tab not yet on query.js reads everything again. The sidebar is its own cache.
   if (ev.kind === "ready") {
     if (ev.of === "agents") return refreshAgents();
-    if (TABS[st.tab]) TABS[st.tab].onEvent({ kind: "resync" });
+    queryReady(ev.of);
+    if (TABS[st.tab] && !TABS[st.tab].query) TABS[st.tab].onEvent({ kind: "resync" });
     return null;
   }
   let read = null;
   if (ev.kind === "sessions" || ev.kind === "resync") {
     read = refreshAgents();
     if (st.view === "screen") loadScreen();
-    // NEEDS YOU reads who is waiting live, so a dialog opened or answered changes it now.
-    if (st.tab === "home") refreshHome();
   }
   if (ev.kind === "asks" || ev.kind === "resync") {
     refreshAsks();
-    // The ask cards are Home's Needs you rows, so an ask filed or answered elsewhere redraws them.
-    if (ev.kind === "asks" && st.tab === "home") refreshHome();
   } else if (ev.kind === "queue" || ev.kind === "watch") refreshWaiting();
   if (ev.kind === "transcript") noteWrite(ev.session);
   // Back from a hidden tab with a session in view: the human is looking at it again.

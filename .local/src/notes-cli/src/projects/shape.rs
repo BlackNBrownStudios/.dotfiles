@@ -1,6 +1,7 @@
 //! lanes, scaffolding and shape findings
 
 use super::*;
+use crate::agent_sheet::Lane;
 
 /// The `archived/` sibling of the current-projects dir.
 pub(super) fn archived_dir(p: &Profile) -> Option<PathBuf> {
@@ -441,7 +442,11 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
     }
 
     let tree = crate::epics::Index::of(dir, open_version(dir));
-    for (label, path) in [("sheet", dir.join("README.md")), ("agent board", board)] {
+    let (mut owners, mut rootless) = (Owners::default(), Vec::new());
+    for (label, path, lane) in [
+        ("sheet", dir.join("README.md"), Lane::Human),
+        ("agent board", board, Lane::Agent),
+    ] {
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
@@ -453,21 +458,61 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         }
         let today = chrono::Local::now().date_naive();
         out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
-        out.extend(row_count_findings(label, &content));
-        let unlinked = if label == "agent board" {
-            tree.stories_without_feature(&content)
-        } else {
-            Vec::new()
-        };
-        if let Some(first) = unlinked.first() {
-            out.push(format!(
-                "agent board: {} open stories with no feature, file each under an epic with #of/<epic> (first: {first})",
-                unlinked.len()
-            ));
-        }
+        out.extend(row_count_findings(label, &content, lane));
+        owners.count(&content, lane);
+        rootless.extend(tree.rootless(label, &content));
     }
+    out.extend(rootless_finding(&rootless));
+    out.extend(owners.finding(name));
     out.extend(tree.findings());
     out
+}
+
+/// The open rows of both sheets that reach no epic (`epics::Index::rootless`), as one count.
+fn rootless_finding(rootless: &[String]) -> Option<String> {
+    let first = rootless.first()?;
+    Some(format!(
+        "{} open row(s) reach no epic, file each under one with #of/<epic> (first: {first})",
+        rootless.len()
+    ))
+}
+
+/// Who owns a project's open rows, over both sheets: a `#owner/` tag, else the sheet's lane
+/// (README "The task row").
+#[derive(Default)]
+pub(crate) struct Owners {
+    human: usize,
+    agent: usize,
+    /// The open rows with no `#owner/` tag, whose sheet stands for the owner.
+    by_sheet: usize,
+}
+
+impl Owners {
+    /// Add the open rows of `content`, a sheet of lane `file`.
+    pub(crate) fn count(&mut self, content: &str, file: Lane) {
+        for (_, line) in md::section_numbered(content, sheet::TASKS)
+            .into_iter()
+            .filter(|(_, l)| l.starts_with("- [") && md::is_open_task(l))
+        {
+            match crate::agent_sheet::owner_or(line, file) {
+                Lane::Human => self.human += 1,
+                Lane::Agent => self.agent += 1,
+            }
+            if crate::agent_sheet::owner_of(line).is_none() {
+                self.by_sheet += 1;
+            }
+        }
+    }
+
+    /// The project's owner count, while any open row is owned only by the sheet it sits on.
+    pub(crate) fn finding(&self, name: &str) -> Option<String> {
+        (self.by_sheet > 0).then(|| {
+            format!(
+                "owners: {} human, {} agent, {} of them by their sheet with no #owner/ tag (`notes ptask {name} owner <id> human|agent` tags one)",
+                self.human, self.agent, self.by_sheet
+            )
+        })
+    }
 }
 
 /// `summary.md` is generated: frontmatter, a title, the template's two pointer lines, and
@@ -666,6 +711,33 @@ pub(crate) fn filer_types() -> impl Iterator<Item = &'static str> {
     ROW_TYPES.iter().copied().filter(|t| *t != "epic")
 }
 
+/// The findings on row `n`'s own tags (`tags`, its hashtags before the marker): a retired
+/// priority word or tag, a malformed tier, and an owner tag that is doubled or names no owner.
+fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tags {
+        if RETIRED_PRIORITIES.contains(&t.as_str()) {
+            out.push(format!(
+                "line {n}: #{t} is not a priority (urgent, high, normal or low)"
+            ));
+        } else if RETIRED_TAGS.contains(&t.as_str()) {
+            out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
+        } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
+            out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
+        }
+    }
+    let owners = crate::agent_sheet::owner_words(line);
+    if owners.len() > 1 {
+        out.push(format!("line {n}: {} #owner/ tags, keep one", owners.len()));
+    }
+    for w in owners.iter().filter(|w| Lane::parse(w).is_none()) {
+        out.push(format!(
+            "line {n}: #owner/{w} names no owner (#owner/human or #owner/agent)"
+        ));
+    }
+    out
+}
+
 /// The row grammar the board feed parses, per top-level row: a retired priority word, two
 /// priorities, two created stamps on an open row, a retired tag or `since:` stamp, a malformed tier, `#size/xl` on a row that
 /// is not an epic, an epic on the agent board or with a priority tag, and on the agent board a
@@ -685,17 +757,7 @@ pub(crate) fn row_findings(content: &str, agent: bool) -> Vec<String> {
         let n = i + 1;
         let (head, marker) = line.find("<!--").map_or((line, ""), |i| line.split_at(i));
         let tags = md::find_hashtags(head);
-        for t in &tags {
-            if RETIRED_PRIORITIES.contains(&t.as_str()) {
-                out.push(format!(
-                    "line {n}: #{t} is not a priority (urgent, high, normal or low)"
-                ));
-            } else if RETIRED_TAGS.contains(&t.as_str()) {
-                out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
-            } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
-                out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
-            }
-        }
+        out.extend(tag_findings(n, &tags, line));
         let prios: Vec<&String> = tags
             .iter()
             .filter(|t| md::PRIORITIES.iter().any(|(w, _, _)| w == t))
@@ -864,24 +926,56 @@ pub(crate) fn unreasoned_finding(content: &str) -> Option<String> {
     ))
 }
 
-/// The per-sheet row counts doctor prints: priorities with no reason on either sheet, and on the
-/// agent board the rows with no brief.
-fn row_count_findings(label: &str, content: &str) -> Vec<String> {
-    let brief = (label == "agent board").then(|| unbriefed_finding(content));
-    [unreasoned_finding(content), brief.flatten()]
-        .into_iter()
-        .flatten()
-        .map(|f| format!("{label} {f}"))
-        .collect()
+/// The per-sheet row counts doctor prints for a sheet of lane `file`: priorities with no reason,
+/// the agent-owned rows with no brief, and the human-owned rows with no `capability:` line.
+fn row_count_findings(label: &str, content: &str, file: Lane) -> Vec<String> {
+    [
+        unreasoned_finding(content),
+        unbriefed_finding(content, file),
+        uncapable_finding(content, file),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|f| format!("{label} {f}"))
+    .collect()
 }
 
-/// The agent board's open rows a session may take that carry no brief (README
-/// "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
+/// The open rows in the Tasks section of a sheet of lane `file` the human owns (`#owner/human`,
+/// else the human sheet)
+/// that carry no `capability: <key>` detail line, the line that says why the row is the human's
+/// (`~/.local/src/docs/capabilities.md`). Exempt: an epic, a decision (`decide(...)`, whose
+/// policy is the answer judge's) and an ask row (`ask:<id>` marker). A finding, never a refusal.
+pub(crate) fn uncapable_finding(content: &str, file: Lane) -> Option<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let rows: Vec<usize> = md::section_numbered(content, sheet::TASKS)
+        .into_iter()
+        .filter(|(n, l)| {
+            l.starts_with("- [")
+                && md::is_open_task(l)
+                && crate::agent_sheet::owner_or(l, file) == Lane::Human
+                && !crate::epics::is_epic(l)
+                && row_type_area(l).is_none_or(|(t, _)| t != "decide")
+                && !is_ask_row(l)
+                && !md::brief_details(&lines, n - 1)
+                    .iter()
+                    .any(|d| d.starts_with("capability:"))
+        })
+        .map(|(n, _)| n)
+        .collect();
+    let first = rows.first()?;
+    Some(format!(
+        "{} human-owned open row(s) with no `capability: <key>` line (first: line {first}; the keys are in capabilities.md, or the row is the agent's: `notes ptask <p> owner <id> agent`)",
+        rows.len()
+    ))
+}
+
+/// The open rows of a sheet of lane `file` the agent owns (`#owner/agent`, else the agent board)
+/// that carry no brief (README "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
 /// triage filed (see [`is_triage_red`]), an ask row
 /// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
 /// file). A doctor finding for a row already on a board: the door that refuses a new one with no
 /// brief is `project_tasks::unready` (ar-7752).
-pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
+pub(crate) fn unbriefed_finding(content: &str, file: Lane) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<usize> = lines
         .iter()
@@ -889,6 +983,7 @@ pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
         .filter(|(i, l)| {
             l.starts_with("- [")
                 && md::is_open_task(l)
+                && crate::agent_sheet::owner_or(l, file) == Lane::Agent
                 && needs_brief(l, &md::brief_details(&lines, *i))
         })
         .map(|(i, _)| i + 1)
@@ -909,10 +1004,13 @@ pub(crate) fn needs_brief(line: &str, details: &[String]) -> bool {
 }
 
 fn is_brief_exempt(line: &str) -> bool {
+    crate::epics::is_epic(line) || is_ask_row(line) || is_triage_red(line)
+}
+
+/// A row an ask filed: its marker carries `ask:<id>`.
+fn is_ask_row(line: &str) -> bool {
     let marker = line.find("<!--").map_or("", |i| &line[i..]);
-    crate::epics::is_epic(line)
-        || marker.split_whitespace().any(|t| t.starts_with("ask:"))
-        || is_triage_red(line)
+    marker.split_whitespace().any(|t| t.starts_with("ask:"))
 }
 
 /// The rows fleet-triage files for a red: `check(watch)`, `check(alert)`, `fix(hold)`,
