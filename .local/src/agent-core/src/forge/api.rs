@@ -328,8 +328,8 @@ fn field(v: &Value, k: &str) -> Value {
     v.get(k).cloned().unwrap_or(Value::Null)
 }
 
-/// A PR as `gh pr view --json state,headRefName,headRefOid,body,createdAt,mergedAt,additions,
-/// deletions,mergeCommit` gives it. headRefName is `#N`, the branch the run ledger files a Forgejo
+/// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
+/// createdAt, mergedAt, additions, deletions and mergeCommit (so_pr_view's Forgejo side). headRefName is `#N`, the branch the run ledger files a Forgejo
 /// PR's runs under (schedules-sync forgejo_rows): the API's head.ref reads refs/pull/N/head once
 /// the branch is deleted.
 #[derive(Debug, Clone, PartialEq, Serialize)]
