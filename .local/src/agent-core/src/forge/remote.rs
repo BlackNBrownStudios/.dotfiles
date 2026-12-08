@@ -98,10 +98,12 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
 /// One git call in `dir` (`git -C dir`, so an empty `dir` is the current directory, as in bash):
 /// its stdout without the trailing newline, or None when it fails.
 fn git(dir: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
+}
+
+/// A command's stdout without the trailing newline, or None when it fails (stdin and stderr shut).
+fn stdout_of(cmd: &mut Command) -> Option<String> {
+    let out = cmd
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -229,20 +231,7 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
         return Some(PathBuf::from(top));
     }
     let common_dir = format!("--git-dir={common}");
-    let in_common = |args: &[&str]| {
-        let out = Command::new("git")
-            .arg(&common_dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status.success().then(|| {
-            String::from_utf8_lossy(&out.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-    };
+    let in_common = |args: &[&str]| stdout_of(Command::new("git").arg(&common_dir).args(args));
     in_common(&["config", "--get", "core.worktree"])?;
     let top = PathBuf::from(in_common(&["rev-parse", "--show-toplevel"])?);
     top.is_dir().then_some(top)

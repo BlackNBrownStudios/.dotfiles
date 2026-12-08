@@ -87,64 +87,55 @@ fn print_json(line: Result<String, Fail>) -> i32 {
     }
 }
 
-/// One verb; its exit code.
-pub fn run(args: &[String]) -> i32 {
-    let Some((verb, rest)) = args.split_first() else {
-        return usage("no verb");
-    };
-    let arg = |i: usize| rest.get(i).map(String::as_str);
-    let need = |n: usize| -> Result<(), i32> {
-        if rest.len() < n {
-            Err(usage(&format!("{verb} takes {n} argument(s)")))
-        } else {
-            Ok(())
+/// `n` arguments at least, else the usage error.
+fn need(verb: &str, rest: &[String], n: usize) -> Result<(), i32> {
+    if rest.len() < n {
+        Err(usage(&format!("{verb} takes {n} argument(s)")))
+    } else {
+        Ok(())
+    }
+}
+
+/// A `<remote> HOST/OWNER/REPO` answer on stdout, 0; `none` when there is no answer.
+fn named(found: Option<(String, String)>, none: i32) -> i32 {
+    match found {
+        Some((name, repo)) => {
+            println!("{name} {repo}");
+            0
         }
-    };
+        None => none,
+    }
+}
+
+/// A verb that reads only the checkout and local state; any other goes to [`api_verb`].
+fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     let state = remote::state_dir;
-    let res: Result<i32, i32> = (|| match verb.as_str() {
+    let one = || need(verb, rest, 1);
+    match verb {
         "hosts" => {
             print!("{}", Hosts::from_env().0);
             Ok(0)
         }
         "forgejo-remote" => {
-            need(1)?;
-            Ok(
-                match remote::forgejo_remote(&rest[0], &rest[1..], &Hosts::from_env()) {
-                    Some((name, repo)) => {
-                        println!("{name} {repo}");
-                        0
-                    }
-                    None => 1,
-                },
-            )
+            one()?;
+            let found = remote::forgejo_remote(&rest[0], &rest[1..], &Hosts::from_env());
+            Ok(named(found, 1))
         }
         "forge-remote" => {
-            need(1)?;
+            one()?;
             Ok(
                 match remote::forge_remote(&rest[0], &Hosts::from_env(), &state()) {
-                    Ok((name, repo)) => {
-                        println!("{name} {repo}");
-                        0
-                    }
+                    Ok(found) => named(Some(found), 1),
                     Err(NotForgejo::GitHub) => 1,
                     Err(NotForgejo::Unlisted) => 2,
                 },
             )
         }
-        "marked" => {
-            need(1)?;
-            Ok(ok(remote::marked(&rest[0])))
-        }
-        "canonical" => {
-            need(1)?;
-            Ok(ok(remote::canonical(&rest[0], &state())))
-        }
-        "failover-on" => {
-            need(1)?;
-            Ok(ok(remote::failover_on(&rest[0], &state())))
-        }
+        "marked" => one().map(|()| ok(remote::marked(&rest[0]))),
+        "canonical" => one().map(|()| ok(remote::canonical(&rest[0], &state()))),
+        "failover-on" => one().map(|()| ok(remote::failover_on(&rest[0], &state()))),
         "repo-name" => {
-            need(1)?;
+            one()?;
             Ok(match remote::repo_name(&rest[0]) {
                 Some(n) => {
                     println!("{n}");
@@ -154,61 +145,62 @@ pub fn run(args: &[String]) -> i32 {
             })
         }
         "failover-file" => {
-            need(1)?;
+            one()?;
             println!("{}", remote::failover_file(&rest[0], &state()).display());
             Ok(0)
         }
+        _ => api_verb(verb, rest),
+    }
+}
+
+/// A verb that calls the API for `REPO` (its first argument); any other is a usage error.
+fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
+    let n = match verb {
+        "auth" => 1,
+        "get" | "pages" | "statuses" | "checks" | "pr" => 2,
+        _ => return Err(usage(&format!("unknown verb {verb}"))),
+    };
+    need(verb, rest, n)?;
+    let max = rest
+        .get(2)
+        .filter(|_| verb == "pages")
+        .map(|m| m.parse::<usize>());
+    let max = max.transpose().map_err(|_| usage("pages MAX is a count"))?;
+    // so_forgejo_pr fails 1 on any token failure, a host not listed too
+    let mut c = client(&rest[0]).map_err(|rc| if verb == "pr" { 1 } else { rc })?;
+    let (repo, arg) = (&rest[0], rest.get(1).map_or("", String::as_str));
+    Ok(match verb {
         "auth" => {
-            need(1)?;
-            let c = client(&rest[0])?;
             println!("{}", c.token);
-            Ok(0)
+            0
         }
         "get" => {
-            need(2)?;
-            let mut c = client(&rest[0])?;
-            let r = c.get(&rest[0], &rest[1], &rest[2..]);
+            let r = c.get(repo, arg, &rest[2..]);
             let _ = std::io::stderr().write_all(&r.err);
             let _ = std::io::stdout().write_all(&r.body);
-            Ok(r.rc)
+            r.rc
         }
-        "pages" => {
-            need(2)?;
-            let max = match arg(2) {
-                None => None,
-                Some(m) => Some(
-                    m.parse::<usize>()
-                        .map_err(|_| usage("pages MAX is a count"))?,
-                ),
-            };
-            let mut c = client(&rest[0])?;
-            let all = c.pages(&rest[0], &rest[1], max).map_err(fail)?;
-            Ok(print_json(api::json_line(&all)))
-        }
-        "statuses" => {
-            need(2)?;
-            let mut c = client(&rest[0])?;
-            let all = c.statuses(&rest[0], &rest[1]).map_err(fail)?;
-            Ok(print_json(api::json_line(&all)))
-        }
+        "pages" => print_json(api::json_line(&c.pages(repo, arg, max).map_err(fail)?)),
+        "statuses" => print_json(api::json_line(&c.statuses(repo, arg).map_err(fail)?)),
         "checks" => {
-            need(2)?;
-            let mut c = client(&rest[0])?;
-            let all = c.statuses(&rest[0], &rest[1]).map_err(fail)?;
+            let all = c.statuses(repo, arg).map_err(fail)?;
             let checks = api::checks(&all).map_err(|e| fail(Fail { rc: 1, err: e }))?;
-            Ok(print_json(api::json_line(&checks)))
+            print_json(api::json_line(&checks))
         }
-        "pr" => {
-            need(2)?;
-            // so_forgejo_pr fails 1 on any token failure, a host not listed too
-            let mut c = client(&rest[0]).map_err(|_| 1)?;
-            let (pr, err) = c.pr(&rest[0], &rest[1]).map_err(fail)?;
+        _ => {
+            let (pr, err) = c.pr(repo, arg).map_err(fail)?;
             eprint!("{err}");
-            Ok(print_json(api::json_line(&pr)))
+            print_json(api::json_line(&pr))
         }
-        _ => Err(usage(&format!("unknown verb {verb}"))),
-    })();
-    let code = res.unwrap_or_else(|c| c);
+    })
+}
+
+/// One verb; its exit code.
+pub fn run(args: &[String]) -> i32 {
+    let Some((verb, rest)) = args.split_first() else {
+        return usage("no verb");
+    };
+    let code = local_verb(verb, rest).unwrap_or_else(|c| c);
     let _ = std::io::stdout().flush();
     code
 }
