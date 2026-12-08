@@ -506,6 +506,7 @@ mod tests {
                 reason: Shown::note("deploy window"),
                 can_release: true,
                 level: "ok",
+                ..HoldRow::default()
             }],
             on_flow: vec!["promote".into()],
             ..Holds::default()

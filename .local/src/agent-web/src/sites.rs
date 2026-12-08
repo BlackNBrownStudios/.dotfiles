@@ -113,7 +113,7 @@ impl SiteList {
         &self.list.sites
     }
 
-    /// The kblab Overview's Directory: every system the list names, by section.
+    /// The kblab Overview's Directory: every system the list names, in section order.
     pub fn directory(&self) -> hub_core::sites::Directory {
         self.list.directory()
     }

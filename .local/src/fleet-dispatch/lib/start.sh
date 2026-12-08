@@ -211,7 +211,7 @@ start_lock_item() {
   # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. The lock is
   # the item's own: one lock for every start (#812) held each start's wt new, so the fleet started
   # one session a minute (2026-12-05). fd 7 closes when this item is running, or when the caller
-  # (start_item, or the process) ends. A child that can outlive the start (wt new, which may start
+  # (start_item_launch's subshell, or the process) ends. A child that can outlive the start (wt new, which may start
   # the tmux server) runs under no_inherit, or it holds fd 7 on.
   # A slug is one path segment; a hand --item with a slash must not reach outside .start/. A lock no
   # start opened for a day is pruned: opening one rewrites its mtime, so no waiter holds a pruned file.
@@ -351,6 +351,18 @@ start_log_lane() {
   fi
 }
 
+# start_hand_host_check -- a hand start has no placement (a pass's start was placed by host_why), so it asks the same
+# question of its --host worker (hand_host_why) and refuses, said, with that reason. The check and the start_record that
+# makes the session count share one lock on fd 8, the worker's own: parallel hand starts of different items each
+# passed a count the others had not yet raised (ar-8162). fd 8 closes where fd 7 does, or when the process ends.
+start_hand_host_check() {
+  mkdir -p "$DIR/.start"
+  exec 8>"$DIR/.start/host-${host//\//_}.lock"
+  flock -w "$DISPATCH_START_WAIT" 8 || { say "start: another hand start on $host held its lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
+  hwhy=$(hand_host_why "$host" "$it")
+  [ -z "$hwhy" ] || { exec 8>&-; say "start: $hwhy; $item stays queued"; return 1; }
+}
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
@@ -363,6 +375,7 @@ start_fresh() {
   # lists (harness_prep refuses an opencode one it cannot run there).
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
+  [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
   # Here or on a worker, a needs:cluster item starts only where the tools lease is (cluster_login_why).
   hwhy=$(cluster_login_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
@@ -372,14 +385,14 @@ start_fresh() {
   # 2026-11-18).
   [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
+  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
   start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
-    { exec 7>&-; return 1; }
+    { exec 7>&- 8>&-; return 1; }
   # The id was chosen above, so the claim is made here and not in the session's own start, where
   # it waited on the queue lock (up to 2.9 s, 2026-11-06). Both outcome joins go through `sessions:`.
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
@@ -387,7 +400,7 @@ start_fresh() {
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
   dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
   item_skip_clear "$item"
-  exec 7>&-
+  exec 7>&- 8>&-
   [ -z "$host" ] || worker_store_pull "$host" "$item"
   return 0
 }

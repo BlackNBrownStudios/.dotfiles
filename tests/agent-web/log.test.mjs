@@ -27,7 +27,7 @@ const ctx = vm.createContext({
 });
 // watch.js loads before log.js in the page; its target helper is all the Sessions table uses.
 vm.runInContext('const shortTarget = (t) => String(t).split("/").pop();', ctx);
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const pr = (repo, project, number, at, o = {}) => ({ repo, project, number, title: `t${number}`, url: `https://x/${number}`, merged_at: at, area: "hub", group: "web", ...o });
 // Six projects merged, so two of them share Other; dotfiles has ten rows, so two fold.
@@ -115,25 +115,33 @@ test("a session row leads with what its plan is called, and a phone sees phase, 
   assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-\.\.\.-playground-agent-21:1<\/td>/);
 });
 
-test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", () => {
-  const reads = () => vm.runInContext("reads.join(' ')", ctx);
+test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", async () => {
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); };
+  const reads = () => fetched.filter((u) => u.startsWith("/api/t-")).map((u) => u.slice(7)).join(" ");
+  fetched.length = 0;
   vm.runInContext(`
-    var reads = [];
     showUrl = () => {};
     for (const sec of ["work", "actions", "verdicts"]) {
-      const f = pushed("log", ["x"], () => reads.push(sec), () => logShows(sec));
-      LOG_PARTS.push({ sec, show() { f.show(); }, onEvent: f.onEvent });
+      const q = queryTab("log-t-" + sec, { reads: () => ["/api/t-" + sec], draw() {}, kinds: ["x"], shown: () => logShows(sec) });
+      LOG_PARTS.push({ sec, show: q.show, onEvent: q.onEvent });
     }
     st.tab = "log"; st.arg = "";
     TABS.log.show();`, ctx);
+  await settle();
   assert.equal(reads(), "work", "opening Log reads Work alone");
   vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
+  await settle();
   assert.equal(reads(), "work work", "an event re-reads the inner tab shown, not the hidden ones");
   vm.runInContext(`innerGo("log", "judges")`, ctx);
+  await settle();
   assert.equal(reads(), "work work verdicts", "opening Judges reads the verdicts");
   vm.runInContext(`innerGo("log", "work")`, ctx);
+  await settle();
   assert.equal(reads(), "work work verdicts", "Work was read and nothing changed since");
-  vm.runInContext(`TABS.log.onEvent({ kind: "x" }); innerGo("log", "judges")`, ctx);
+  vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
+  await settle();
+  vm.runInContext(`innerGo("log", "judges")`, ctx);
+  await settle();
   assert.equal(reads(), "work work verdicts work verdicts", "the event while Judges was hidden is read when it opens");
   assert.match(vm.runInContext(`$("log-strip").innerHTML`, ctx), /data-itab="work".*data-itab="judges".*data-itab="ranked"/);
 });
