@@ -424,7 +424,7 @@ file_planned() {
 
 # gate_kept <from> <text> <stderr>: a filing the board held (exit GATE_RC). The gate's own rule (a
 # session's row with no evidence, notes gate.rs `refusal`) holds these words for good, so they are
-# refused and no later pass plans them again; the daily cap, a paused board or the intake hold clear,
+# refused and no later pass plans them again; the daily cap or a paused board clear,
 # so the line waits in the Inbox. No verdict on the plan either way: returns 3.
 gate_kept() {
   if [[ "$3" == *"takes a session's row only as"* ]]; then

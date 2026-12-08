@@ -412,6 +412,18 @@ board_row_owner() {
   [ -z "$own" ] || { echo "agent-queue: row ${1##*:}: $own already works that row; its landing closes it" >&2; exit "$AQ_EX_OWNED"; }
 }
 
+# story_owner <slug> <board> <row id> -- the story row an add links is refused the same way, exit AQ_EX_OWNED, when
+# another live item works or takes it: an open twin notes hands back (exit 3) or a --row checked before the lock
+# is still one row. ar-8037: an epic two rollups listed queued verify-bar-93-4 and verify-bar-93-1 on bar-258.
+# A --running add is refused too (two items on one row lose a close), and told to claim the owner, as --row is.
+story_owner() {
+  local own
+  [ -n "$3" ] || return 0
+  own="$(live_owner row "$2:$3" "$1")" || die "could not check the queue for an item on row $3"
+  own="${own%%$'\t'*}"
+  [ -z "$own" ] || { echo "agent-queue: $1 is not queued: row $3: $own already works that row; its landing closes it${running:+ (a session doing that work records itself on it: agent-queue claim $own)}" >&2; exit "$AQ_EX_OWNED"; }
+}
+
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
 # single item's work or a human's channel, which a plan's agent-made phases carry on their own.
 plan_flags_ok() {
@@ -830,7 +842,8 @@ add_story() {
   done <<<"$story"
   story="$kept_lines"
   story_refused "$story" "$slug" "$project"; [ -z "$story" ] || IFS=$'\t' read -r sboard sprof srow <<<"$story"
-  [ -z "$linked_row" ] || brief_to_row "$sboard" "$sprof" "$srow" "$text"
+  # A row another live item works is refused before its brief takes this add's lines; add_write checks again under the lock.
+  [ -z "$linked_row" ] || { story_owner "$slug" "$sboard" "$srow"; brief_to_row "$sboard" "$sprof" "$srow" "$text"; }
   # A --running add that named no priority records its row's (ar-4374: a default high made 167 of 641
   # high done items, 11-19..21, session records of normal rows).
   if [ -n "$running" ] && [ -n "$linked_row" ] && [ -z "$priority_given" ]; then
@@ -851,6 +864,7 @@ add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
   add_owners "$slug" "$tags" "$pr" "$text" "$from"
+  story_owner "$slug" "$sboard" "$srow"
   mkdir -p "$AQ_DIR/$state"
   local f tmp
   f="$AQ_DIR/$state/$(date +%Y%m%d-%H%M%S)-$slug.md"

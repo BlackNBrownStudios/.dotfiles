@@ -3,7 +3,7 @@
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
-const WARMED: [&str; 31] = [
+const WARMED: [&str; 32] = [
     "actions",
     "agents",
     "alerts",
@@ -19,6 +19,7 @@ const WARMED: [&str; 31] = [
     "infra",
     "intake",
     "judge-eval",
+    "outbox-steps",
     "projects",
     "providers",
     "queue",
@@ -39,10 +40,14 @@ const WARMED: [&str; 31] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 26] = [
+const ON_OPEN: [(&str, &str); 27] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
+        ),
+        (
+            "log-bench",
+            "Log Day's sessions table, one day-log record read from disk; the Log tab fills it on open",
         ),
         ("departments", "Projects Coverage, 1492 ms cold"),
         ("stages", "Projects Ladder, 678 ms cold"),
@@ -98,7 +103,7 @@ const ON_OPEN: [(&str, &str); 26] = [
         ("outcome-card", "one per session, keyed by the Ranked row opened"),
         (
             "project-page",
-            "one per project, keyed by the page opened; a cold open answers `reading` past `PAGE_WAIT` and draws on its ready",
+            "one per project, keyed by the page opened; a cold open answers `reading` past `PAGE_WAIT` and draws on its ready; each of the page's lists answers from it",
         ),
         ("changelog", "one per project and tag, keyed by the changelog opened; 55 ms on razer"),
         ("session-snapshot", "Sessions' header, read with the table; 28 ms on razer"),

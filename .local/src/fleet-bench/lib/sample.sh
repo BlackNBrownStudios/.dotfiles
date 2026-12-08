@@ -5,7 +5,8 @@
 # sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
-# row named dotfiles-agent-14, labelled manual by the human, at 23.7h).
+# row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
+# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
@@ -14,7 +15,7 @@ sample_rows() {
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept}'
+       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)'
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count
@@ -260,7 +261,8 @@ cmd_accuracy() {
 
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
 # window): phases ticked, minutes per bucket (each sample owns the gap to the next one,
-# capped; a STALLED sample the human held open, held: true, is HELD, never stalled_min),
+# capped; a STALLED sample the human held open, held: true, is HELD, one a failed source fed,
+# blind: true, BLIND, never stalled_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local t="$1"
@@ -268,7 +270,8 @@ window_stats() {
   jq -cn --argjson since "${2:-$(( t - BENCH_WINDOW_H * 3600 ))}" --argjson cap $(( BENCH_GAP_CAP_MIN * 60 )) \
      --slurpfile p <(progress_cat) '
     $p | map(select(.epoch >= $since)) | group_by(.session_id) | .[] | sort_by(.epoch) | . as $r
-    | [range(0; length - 1) | {b: (if $r[.].bucket == "STALLED" and $r[.].held == true then "HELD" else $r[.].bucket end),
+    | [range(0; length - 1) | {b: (if $r[.].bucket != "STALLED" then $r[.].bucket elif $r[.].held == true then "HELD"
+           elif $r[.].blind == true then "BLIND" else "STALLED" end),
          m: (([($r[. + 1].epoch - $r[.].epoch), $cap] | min) / 60)}] as $gaps
     | ($gaps | group_by(.b) | map({key: .[0].b, value: (map(.m) | add | floor)}) | from_entries) as $minutes
     | {session_id: .[0].session_id, target: (last.target), project: (last.project),
