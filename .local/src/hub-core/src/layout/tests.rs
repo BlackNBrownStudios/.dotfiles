@@ -14,7 +14,7 @@ fn every_tab_is_on_one_site_and_each_site_is_one_run_of_the_tabs() {
     assert_eq!(seen, SITES.iter().map(|s| s.id).collect::<Vec<_>>());
     assert_eq!(
         site_tabs("ops").map(|t| t.id).collect::<Vec<_>>(),
-        ["ops", "alerts", "infra", "releases", "schedules"]
+        ["infra", "alerts", "ops", "releases", "schedules"]
     );
 }
 
@@ -298,7 +298,7 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
             "kblab: kblab",
             "work: home daily reports projects tasks",
             "agents: agents flow sessions log costs stack settings",
-            "ops: ops alerts infra releases schedules",
+            "ops: infra alerts ops releases schedules",
         ]
     );
     // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,
