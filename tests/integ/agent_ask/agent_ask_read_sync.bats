@@ -15,6 +15,11 @@ sync_stub() {
   : > "$SYNC_LOG"
 }
 
+# The bash entry, which holds ASK_READ_VERBS and the dispatch; AGENT_ASK is the Rust front that serves the native verbs and execs it.
+ASK_ENTRY="$BATS_TEST_DIRNAME/../../../.local/src/agent-ask/agent-ask"
+# The verbs the front serves itself (no entry, so no sync hook to skip): still reads that must leave the asks as they were.
+NATIVE_READ_VERBS="list count show decision answer-names"
+
 # asks_sum: one checksum over every ask file in the sandbox store.
 asks_sum() { find "$HOME/.agent/asks" -type f -exec md5sum {} + | sort | md5sum; }
 
@@ -23,7 +28,7 @@ asks_sum() { find "$HOME/.agent/asks" -type f -exec md5sum {} + | sort | md5sum;
   local id before; id="$(post demo 'merge it?')"
   : > "$SYNC_LOG"
   before=$(asks_sum)
-  for v in $(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$AGENT_ASK"); do
+  for v in $NATIVE_READ_VERBS $(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$ASK_ENTRY"); do
     "$AGENT_ASK" "$v" </dev/null >/dev/null 2>&1 || true
     "$AGENT_ASK" "$v" "$id" </dev/null >/dev/null 2>&1 || true
   done
@@ -44,9 +49,9 @@ asks_sum() { find "$HOME/.agent/asks" -type f -exec md5sum {} + | sort | md5sum;
 }
 
 @test "every read verb is one the entry point dispatches, so a renamed verb cannot linger in the list" {
-  verbs=$(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$AGENT_ASK")
+  verbs=$(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$ASK_ENTRY")
   [ -n "$verbs" ]
-  dispatched=$(sed -n '/^case "\$sub" in$/,/^esac/s/^  \([a-z|-]*\)).*/\1/p' "$AGENT_ASK" | tr '|' '\n' | tr -d ' ')
-  for v in post list answer; do grep -qx -- "$v" <<<"$dispatched" || fail "the dispatch read misses $v"; done
+  dispatched=$(sed -n '/^case "\$sub" in$/,/^esac/s/^  \([a-z|-]*\)).*/\1/p' "$ASK_ENTRY" | tr '|' '\n' | tr -d ' ')
+  for v in post answer; do grep -qx -- "$v" <<<"$dispatched" || fail "the dispatch read misses $v"; done
   for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
 }
