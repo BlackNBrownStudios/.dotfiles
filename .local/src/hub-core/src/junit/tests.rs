@@ -704,7 +704,7 @@ fn two_runs_of_a_dotted_repo_never_share_a_download_dir() {
         &["junit-*"],
     ));
     assert_ne!(a, b);
-    assert!(a.ends_with("Kblack0610_.dotfiles-1-1.part"));
+    assert!(a.ends_with("Kblack0610-lab_.dotfiles-1-1.part"));
 }
 
 #[test]
