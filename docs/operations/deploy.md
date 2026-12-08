@@ -47,7 +47,7 @@ Same shape as the cockpit: no server and no release. The runtime is files in two
 
 ## Target
 
-The human's Linux workstation, where the runners, queue and dispatch run unattended with `loginctl enable-linger` so they survive logout. Code reaches `~/.local/bin` and `~/.local/src/agent-run/` by stow. Runner confs, roles, routes and the unit template `agentctl@.service` come from the private overlay at `~/.config/agentctl/` and `~/.config/systemd/user/`. Timers are generated into `~/.config/systemd/user/` and are not tracked. The Rust views (`agent-web`, `hub`, `agent-panel`) are built by `build_local_rust_tools` and linked into `~/.local/bin`; `agent-web.service` runs the first.
+The human's Linux workstation, where the runners, queue and dispatch run unattended with `loginctl enable-linger` so they survive logout. The lease holder runs agent-web and the dispatch singletons and deploys itself by its own `dotfiles-autopull.timer`; on 2026-12-08 that was razer-laptop. Code reaches `~/.local/bin` and `~/.local/src/agent-run/` by stow. Runner confs, roles, routes and the unit template `agentctl@.service` come from the private overlay at `~/.config/agentctl/` and `~/.config/systemd/user/`. Timers are generated into `~/.config/systemd/user/` and are not tracked. The Rust views (`agent-web`, `hub`, `agent-panel`) are built by `build_local_rust_tools` and linked into `~/.local/bin`; `agent-web.service` runs the first.
 
 ## Ship a change
 
@@ -67,14 +67,14 @@ A worktree is not the deployed copy: links point at the main checkout, so run a 
 
 ## Beta record
 
-The beta row of `.local/src/docs/stages.md` that no check can prove (kind `human`), as last verified on 2026-12-01 (ar-6288, epic ar-5121):
+The beta row of `.local/src/docs/stages.md` that no check can prove (kind `human`). Its dated records are in the agent-runtime lab under `docs/evidence/`, and `project-stage-check agent-runtime` prints each on the row it proves; the human attests the row from them:
 
 - External-channel pipeline: none to run. agent-runtime is infra, so it skips the store rows (`stages.md`, "Infra projects").
 - One rollback done: the roll-back path ran on 2026-11-20, when #2829 (`c5236197ad`) reverted a change on `main` through a new PR. That revert removed a planned one-off exception, so it did not undo a failed deploy. The last revert of a change that broke the runtime is `09bab9ccab` (2026-04-29, the stop-hook screen-file check), from before `agent-land`.
-- Load test at the brief's number (`2026-11-05-one-end-to-end-project-view.md`: a project page opens in under 2 seconds): fails on real use. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); from 2026-11-24 to 2026-12-01 it logged 15 slow opens of `/api/projects/agent-runtime/page` (2 on 11-29, 13 on 11-30), mean 8.5 s, max 24.5 s, and one more dropped before it answered. Measure it again with `journalctl --user -u agent-web --since -7days | rg 'projects/agent-runtime/page .*slow'`. Fast opens are not logged, so this counts the slow opens and gives no share of all opens.
+- Load test at the brief's number: `docs/evidence/2026-12-08-load-test.md` (ar-6544). The copy reached 25 projects, 600 rows and 9385 plans on razer-laptop with no error in 40 reads and 438 queue writes, but the cold page read took 3.9 s at p50 against the brief's 2 s. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); count them with `journalctl --user -u agent-web --since -7days | rg 'projects/agent-runtime/page .*slow'` on the lease holder. Fast opens are not logged.
 
 ## Not yet in place
 
 - No deploy workflow runs on merge: the forge API check for it is still "not yet" in `.local/src/docs/stages.md`. `agent-land`'s live step deploys on the merging machine only, and `agentctl reload` stays a hand step.
-- No perf baseline beyond the project page timings in "Beta record". Spend and call volume are watched instead (`~/.config/agentctl/SENTINEL.md`, "Spend alerts").
+- The perf baseline is `docs/evidence/2026-12-08-perf-baseline.md` in the lab, measured on razer-laptop with `queue-baseline runtime`; nothing re-measures it on a schedule. Spend and call volume are watched instead (`~/.config/agentctl/SENTINEL.md`, "Spend alerts").
 - Secrets: none are held by either tree. Route and gateway keys are machine-local files under `~/.local/state/`, per machine and never synced; there is no `secrets-sync --check` yet (stage row "P4").
