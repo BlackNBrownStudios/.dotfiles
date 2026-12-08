@@ -61,11 +61,6 @@ case "$1 $2" in
   *statusCheckRollup*) cat "$NOTES_FIXTURE/checks.rollup" 2>/dev/null || echo '{"statusCheckRollup":[]}' ;;
   *) cat "$NOTES_FIXTURE/state" ;;
   esac ;;
-# queue.seq: the merge queue reads, one JSON pullRequest answer per read, popped as read; then {"state":"MERGED"}
-'api graphql') q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
-  if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-  case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
-  printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$r" ;;
 # rules.json: the base's rulesets ([] when absent); rules.fail: the call fails
 'api repos/o/r/rules/branches/'*) [ ! -f "$NOTES_FIXTURE/rules.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
   cat "$NOTES_FIXTURE/rules.json" 2>/dev/null || echo '[]' ;;
@@ -102,8 +97,6 @@ case "$1 $2" in
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
 'run list')
   case "$*" in
-  # queue.runs: the merge_group runs as JSON ([] when absent)
-  *merge_group*) cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]' ;;
   # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty.
   # A line "ERR <text>": that read fails with <text>
   *workflowName*) q="$NOTES_FIXTURE/runs.open" r='[]'
@@ -116,8 +109,6 @@ case "$1 $2" in
     case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   esac ;;
-# queue.jobs: the failed job names of a merge_group run, as gh run view -q prints them
-'run view') cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null || true ;;
 'pr checks')
   case "$*" in
   # checks.live: head_checks_live's answer before the gate, live, stale or none (none when absent)

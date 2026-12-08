@@ -6,14 +6,35 @@
 
 load 'common'
 
+# queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
+# queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
+# one JSON pullRequest answer per read, popped as read, then {"state":"MERGED"}; queue.runs, the
+# merge_group runs ([] when absent); queue.jobs, a run's failed job names as gh run view -q prints them.
+queue_base() {
+  echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
+  gh_script <<'EOF'
+case "$1 $2" in
+'api graphql') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
+  if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
+  printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$r"; exit 0 ;;
+'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
+'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
+esac
+. "$NOTES_FIXTURE/gh.main"
+EOF
+}
+
 QUEUE_RULES='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"gate"}]}},{"type":"merge_queue","parameters":{"merge_method":"SQUASH","grouping_strategy":"ALLGREEN","max_entries_to_merge":5}}]'
 IN_QUEUE='{"state":"OPEN","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"timelineItems":{"nodes":[]}}'
+GATE_RULE='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"gate"}]}}]'
 GATE_LISTED='[{"name":"gate","bucket":"pass","workflow":"shell tests"}]'
 REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks"}]}}'
 
 @test "a base with a merge queue: the PR is enqueued pinned to HEAD with --auto, and the land waits for MERGED, one read a QUEUE_POLL" {
-  echo "$QUEUE_RULES" >"$NOTES_FIXTURE/rules.json"
-  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  queue_base
   printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
   fake_sleep
   run "$LAND" 42 --item ship
@@ -29,8 +50,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 }
 
 @test "a PR the merge queue removes fails at merge, naming the reason and the merge_group run's failed jobs, and nothing is recorded as landed" {
-  echo "$QUEUE_RULES" >"$NOTES_FIXTURE/rules.json"
-  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
   printf '%s\n' "$IN_QUEUE" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
   echo '[{"databaseId":7,"headBranch":"gh-readonly-queue/main/pr-41-aaaa","conclusion":"success"},{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
@@ -45,8 +65,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 }
 
 @test "negative control: a base with no merge_queue rule merges directly, with no --auto and no queue read" {
-  echo '[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"gate"}]}}]' >"$NOTES_FIXTURE/rules.json"
-  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  queue_base "$GATE_RULE"
   run "$LAND" 42 --item ship
   assert_success
   run grep '^gh pr merge' "$LOG"
@@ -56,8 +75,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 }
 
 @test "negative control: --admin bypasses the queue, as GitHub lets an admin merge" {
-  echo "$QUEUE_RULES" >"$NOTES_FIXTURE/rules.json"
-  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  queue_base
   AGENT_CALLER_FAKE='{"kind":"human"}' run "$LAND" 42 --item ship --admin
   assert_success
   run grep '^gh pr merge' "$LOG"
@@ -67,8 +85,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 }
 
 @test "a fork PR on a base with a merge queue is never enqueued: it fails at merge, and no gh pr merge runs" {
-  echo "$QUEUE_RULES" >"$NOTES_FIXTURE/rules.json"
-  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  queue_base
   echo true >"$NOTES_FIXTURE/head.cross"
   run "$LAND" 42 --item ship
   assert_failure
