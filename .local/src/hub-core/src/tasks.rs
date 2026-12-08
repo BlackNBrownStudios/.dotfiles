@@ -1387,6 +1387,8 @@ pub use join::{
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]
+mod parked_tests;
+#[cfg(test)]
 mod tests;
 mod tree;
 pub mod waiting;
