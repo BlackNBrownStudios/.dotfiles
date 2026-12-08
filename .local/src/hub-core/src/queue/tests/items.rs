@@ -537,6 +537,10 @@ fn candidates_count_each_blocked_reason_over_every_row() {
     ));
     lines.push(row("taken", 0, "", false, "game"));
     let c = parse_candidates(&lines.join("\n"));
+    // agent-web keeps the parse across a restart: its ranks and its file time read back.
+    let mut kept = c.clone();
+    kept.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000));
+    crate::assert_reads_back(&kept);
     assert_eq!(
         (c.rows.len(), c.shown().len(), c.more()),
         (CANDIDATES_SHOWN + 5, CANDIDATES_SHOWN, 5),

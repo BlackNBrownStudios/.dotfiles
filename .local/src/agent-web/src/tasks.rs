@@ -190,7 +190,7 @@ mod tests {
             lane: None,
             raw: "a thought".into(),
             text: "a thought".into(),
-            source: "capture",
+            source: "capture".into(),
             since: None,
             held: None,
             hash: None,

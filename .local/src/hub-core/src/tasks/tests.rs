@@ -731,6 +731,9 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
         calls: RefCell::default(),
     };
     let f = feed(&fake).unwrap();
+    // agent-web keeps the feed across a restart: titles, children and tree places read back.
+    assert!(f.rows.iter().any(|r| r.depth > 0 && !r.tree.is_empty()));
+    crate::assert_reads_back(&f);
     let kids = |i: usize| f.rows[i].children;
     assert_eq!(
             kids(0),

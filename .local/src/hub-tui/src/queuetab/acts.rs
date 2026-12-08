@@ -474,7 +474,7 @@ mod tests {
             lane: lane.map(Into::into),
             raw: "- raw".into(),
             text: "a want".into(),
-            source: "human",
+            source: "human".into(),
             since: None,
             held: None,
             hash: hash.map(Into::into),

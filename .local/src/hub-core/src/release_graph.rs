@@ -182,7 +182,8 @@ pub struct Shipment {
 
 /// The release a run made or ran for. It serializes with the `href` of its release page
 /// (`release_page::link`), so every surface that shows the tag links it the same way.
-#[derive(Debug, Default, Clone, PartialEq)]
+/// `href` is derived, so a read of it (a kept builds read) drops it and writes it again.
+#[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct RunRelease {
     pub project: String,
     pub tag: String,

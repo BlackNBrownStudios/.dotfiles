@@ -300,7 +300,10 @@ mod tests {
         let chip = |n: &str| s.states.iter().find(|c| c.name == n).unwrap();
         // `all` is plain; `stuck` holds the one row with no runner, so it is red and carries its
         // legend line; `free` holds none, so it is plain whatever its word.
-        assert_eq!((chip("all").tone, chip("all").means.as_deref()), (None, None));
+        assert_eq!(
+            (chip("all").tone, chip("all").means.as_deref()),
+            (None, None)
+        );
         assert_eq!((chip("stuck").n, chip("stuck").tone), (1, Some(Level::Bad)));
         assert!(chip("stuck")
             .means

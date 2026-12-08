@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::{failed, off, EventCache};
+use crate::cache::{failed, off, EventCache, Keep};
 use crate::infra;
 
 const REDS_SECS: u64 = 120;
@@ -62,7 +62,7 @@ struct Shown<'a> {
 }
 
 /// `fleet-bench reds`'s rows as printed, split per request (`reds::split`, in-process), so the
-/// kept read writes and reads back the same and survives a restart (`warm::keep_across_restarts`).
+/// kept read writes and reads back the same and survives a restart (`warm::kept`).
 pub struct Cache(EventCache<Result<Vec<reds::Red>, String>, REDS_SECS>);
 
 impl Cache {
@@ -84,9 +84,9 @@ impl Cache {
         rows.await.and_then(|r| (*r).clone()).map(reds::split)
     }
 
-    /// As `EventCache::keep_across_restarts`.
-    pub fn keep_across_restarts(&self) {
-        self.0.keep_across_restarts();
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
     }
 
     /// The tab as `q` views it.

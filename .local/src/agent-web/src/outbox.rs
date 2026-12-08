@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::EventCache;
+use crate::cache::{EventCache, Keep};
 use crate::{bad, cli, ApiResult, Shared};
 
 /// The kinds that move a waiting line or a switch: the outbox doc and the chain event log, and
@@ -61,6 +61,11 @@ pub async fn get() -> ApiResult<Json<View>> {
 pub struct ReviewCache(EventCache<Review, REVIEW_FOR_SECS>);
 
 impl ReviewCache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     pub fn new(events: broadcast::Receiver<String>) -> Self {
         ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox").at_most_every(REVIEW_EVERY))
     }
@@ -168,7 +173,7 @@ mod tests {
             lane: (from != "outbox").then(|| "human".into()),
             raw: format!("- {text}"),
             text: text.into(),
-            source: "human",
+            source: "human".into(),
             since: None,
             held: None,
             hash: hash.map(Into::into),

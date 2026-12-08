@@ -630,7 +630,9 @@ pub fn paged<T>(items: &mut Vec<T>, page: usize, per: usize) -> Paged {
 /// `ready: starts when ...; cancelled: closed without ...`: the TUI's line under the chips, the web search box's hover.
 /// A section's legend as owned pairs, the form a kept read writes and reads back.
 pub fn legend_pairs(l: &[(&str, &str)]) -> Vec<(String, String)> {
-    l.iter().map(|(w, m)| (w.to_string(), m.to_string())).collect()
+    l.iter()
+        .map(|(w, m)| (w.to_string(), m.to_string()))
+        .collect()
 }
 
 pub fn legend<R: Row>() -> Option<String> {
@@ -646,7 +648,11 @@ pub fn links<R: Row>(rows: &[&R]) -> Vec<BTreeMap<Cow<'static, str>, String>> {
             R::COLUMNS
                 .iter()
                 .filter_map(|c| r.link(c).map(|l| (Cow::Borrowed(*c), l.href())))
-                .chain(r.extra_links().into_iter().map(|(k, l)| (Cow::Borrowed(k), l.href())))
+                .chain(
+                    r.extra_links()
+                        .into_iter()
+                        .map(|(k, l)| (Cow::Borrowed(k), l.href())),
+                )
                 .collect()
         })
         .collect();
@@ -793,7 +799,10 @@ impl View {
                     } else {
                         None
                     },
-                    means: R::LEGEND.iter().find(|(w, _)| w == s).map(|(_, m)| Cow::Borrowed(*m)),
+                    means: R::LEGEND
+                        .iter()
+                        .find(|(w, _)| w == s)
+                        .map(|(_, m)| Cow::Borrowed(*m)),
                 }
             })
             .enumerate()
