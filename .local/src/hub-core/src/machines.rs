@@ -149,8 +149,8 @@ impl Machine {
         self.booked.is_some() || self.slots > 0 || !self.running.is_empty()
     }
 
-    /// UNITS, TAKEN and FREE of a machine outside the pod pool with fixed slots (the mac-mini's
-    /// macOS runners): 1 slot is 1 unit, so 1 job takes 1 (`1`, `1 100%`, `0 slot`). They are no
+    /// UNITS and TAKEN of a machine outside the pod pool with fixed slots (the mac-mini's
+    /// macOS runners): 1 slot is 1 unit, so 1 job takes 1 (`1`, `1 100%`). They are no
     /// part of the pool, whose unit is a CI core (`jobpods::Units`). None for a CI node, whose
     /// cells are its `booked`, and for a machine with no slot.
     pub fn slot_units(&self) -> Option<SlotUnits> {
@@ -162,14 +162,12 @@ impl Machine {
         Some(SlotUnits {
             units: self.slots.to_string(),
             taken: format!("{taken} {}", crate::jobpods::percent(share)),
-            free: format!("{} slot", self.slots - taken),
             share,
         })
     }
 
     /// The share of its CI units taken: a CI node's fuller of CPU and memory (`Booked::share`), a
-    /// slot machine's busy slots (`slot_units`), 0 for neither. The CI MACHINES table sorts on it
-    /// and marks FREE amber at 1.
+    /// slot machine's busy slots (`slot_units`), 0 for neither. The CI MACHINES table sorts on it.
     pub fn ci_share(&self) -> f64 {
         match self.booked.filter(|b| b.on_ci()) {
             Some(b) => b.share(),
@@ -287,7 +285,6 @@ impl Pool {
 pub struct SlotUnits {
     pub units: String,
     pub taken: String,
-    pub free: String,
     /// Busy slots of its slots.
     pub share: f64,
 }
@@ -793,13 +790,13 @@ pub(crate) mod tests {
             slots,
             ..Default::default()
         };
-        let cells = |m: Machine| m.slot_units().map(|s| (s.units, s.taken, s.free, s.share));
-        let row = |a: &str, b: &str, c: &str, s: f64| -> Option<(String, String, String, f64)> {
-            Some((a.into(), b.into(), c.into(), s))
+        let cells = |m: Machine| m.slot_units().map(|s| (s.units, s.taken, s.share));
+        let row = |a: &str, b: &str, s: f64| -> Option<(String, String, f64)> {
+            Some((a.into(), b.into(), s))
         };
-        assert_eq!(cells(mini(1, 1, 1)), row("1", "1 100%", "0 slot", 1.0));
-        assert_eq!(cells(mini(0, 0, 2)), row("2", "0 0%", "2 slot", 0.0));
-        assert_eq!(cells(mini(3, 1, 2)), row("2", "1 50%", "1 slot", 0.5));
+        assert_eq!(cells(mini(1, 1, 1)), row("1", "1 100%", 1.0));
+        assert_eq!(cells(mini(0, 0, 2)), row("2", "0 0%", 0.0));
+        assert_eq!(cells(mini(3, 1, 2)), row("2", "1 50%", 0.5));
         assert_eq!(cells(mini(0, 0, 0)), None);
         assert_eq!(mini(1, 1, 1).ci_share(), 1.0);
         let node = Machine {
