@@ -242,6 +242,18 @@ route_faults() {
   assert_output --partial "a label re-runs the PR"
 }
 
+@test "no workflow's runs-on reads a label, and gate guard's own same-repo run reads the pool variable" {
+  local wfdir="$BATS_TEST_DIRNAME/../../.github/workflows" gg='runs-on: .*full_name == github\.repository && vars\.LINUX_RUNNER_LIGHT'
+  run grep -lE '(runs-on|SHARD_FORK):.*labels\.\*\.name' "$wfdir"/*.yml
+  assert_output ''
+  run grep -cE "$gg" "$wfdir/gate-guard.yml"
+  assert_output 1
+  # Negative control: gate guard's own run sent hosted again.
+  sed 's/&& vars\.LINUX_RUNNER_LIGHT || /\&\& '"'"'"ubuntu-24.04"'"'"' || /' "$wfdir/gate-guard.yml" >"$BATS_TEST_TMPDIR/gg.yml"
+  run grep -cE "$gg" "$BATS_TEST_TMPDIR/gg.yml"
+  assert_output 0
+}
+
 @test "fleet-agent.yml's image job runs where the &pool anchor says" {
   local pool fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml"
   pool=$(sed -nE 's/^    runs-on: &pool (\$\{\{ fromJSON\(.*\) \}\})$/\1/p' "$WF")
