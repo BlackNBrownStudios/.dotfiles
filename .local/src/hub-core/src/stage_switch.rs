@@ -20,12 +20,14 @@ pub struct Switch {
     pub to: String,
     /// The same in the states' words: `agent backlog -> up next`.
     pub path: String,
-    /// The agent-hold resource Hold and Release write.
+    /// The agent-hold resource Hold and Release write; empty for a stage with no switch (intake).
     pub hold: String,
     /// Who moves work along it, in the registry's words: what its hold stops.
     pub owner: String,
     /// What goes through while it is held (`ArrowDef::passes`).
     pub passes: Option<String>,
+    /// What the stage is for, in a sentence (`ArrowDef::question`).
+    pub question: Option<String>,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -67,6 +69,7 @@ impl Stages {
                 hold: s.hold.clone(),
                 owner: s.owner.clone(),
                 passes: s.passes.clone(),
+                question: s.question.clone(),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
@@ -84,9 +87,13 @@ impl Stages {
         Stages::of(registry(), &crate::settings_live::holds_now())
     }
 
-    /// Why stage `id` is stopped: its hold, or that its switch cannot be read. None while it runs.
+    /// Why stage `id` is stopped: its hold, or that its switch cannot be read. None while it runs, and
+    /// always for a stage with no hold (intake): it has no switch to read.
     pub fn stop(&self, id: &str) -> Option<String> {
         let row = self.rows.iter().find(|r| r.stage == id)?;
+        if row.hold.is_empty() {
+            return None;
+        }
         if let Some(e) = &self.error {
             return Some(format!("its switch cannot be read ({e})"));
         }
@@ -138,6 +145,7 @@ mod tests {
             reason: Shown::note("verify"),
             can_release: true,
             level: "ok",
+            ..HoldRow::default()
         }
     }
 
@@ -196,9 +204,11 @@ mod tests {
         };
         let s = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         assert!(!s.rows.is_empty());
-        for r in &s.rows {
+        for r in s.rows.iter().filter(|r| !r.hold.is_empty()) {
             let stop = s.stop(&r.stage).unwrap();
             assert!(stop.contains("permission denied"), "{stop}");
         }
+        // A stage with no hold has no switch to read, so an unread store stops it not.
+        assert_eq!(s.stop("intake"), None);
     }
 }

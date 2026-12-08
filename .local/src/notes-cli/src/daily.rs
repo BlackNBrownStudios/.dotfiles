@@ -12,6 +12,9 @@
 //!     `LEAD_DAYS` and the master line is consumed; `(every:…)` fires each matching day and
 //!     the master line is kept. Tagging a surfaced task with a far-future date pushes it
 //!     back out to the schedule, which is what makes the date a two-way verb.
+//!   - **parked** (`#parked` in Focus) = set aside but kept in view, under `### Parked`. Its
+//!     `#due` is the follow-up, `PARK_DAYS` out when none was given; that day it returns to
+//!     its priority lane ([`follow_up`]). It never moves to the schedule.
 //!
 //! `scheduled.md` + `recurring.md` merged into `schedule.md`: they were two files for one
 //! idea, differing only in consume-vs-keep, which the TOKEN already decides. Only one of
@@ -305,6 +308,29 @@ pub(crate) fn discover_project_dirs(p: &Profile) -> Vec<(String, PathBuf)> {
 /// before"). While `due > today + LEAD_DAYS` the task waits in the scheduled backlog.
 const LEAD_DAYS: i64 = 2;
 
+/// Days out a task parked with no `#due` gets its follow-up, stamped the first morning it carries.
+// mechanism: the choice is per task, a `#due` on the row; a settings row would put the fleet `settings` CLI under `notes today`, which the phone lacks
+const PARK_DAYS: i64 = 7;
+
+/// A parked Focus task's follow-up, applied as it carries. One whose `#due` came since the last
+/// note (`prev_date`, so a weekend gap still counts) loses `#parked`, and the sweep puts it back
+/// in its priority lane with the date still on it. One with no `#due`, or a stale one from
+/// before the last note (parked again after it came back), gets a fresh one `PARK_DAYS` out.
+/// Only a top-level row: an indented one moves with its parent.
+fn follow_up(line: &str, today: NaiveDate, prev_date: NaiveDate) -> String {
+    if !md::is_parked(line) || line.starts_with(char::is_whitespace) {
+        return line.to_string();
+    }
+    match md::find_due(line, today) {
+        Some(due) if due > today => line.to_string(),
+        Some(due) if due > prev_date => md::unpark(line),
+        _ => md::add_tag(
+            &md::split_due(line).0,
+            &md::due_tag(today + chrono::Duration::days(PARK_DAYS), today),
+        ),
+    }
+}
+
 /// Drop checked + empty items; day-stamp the rest. Non-task lines pass through.
 fn carry(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<String> {
     lines
@@ -360,7 +386,11 @@ fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<
             if let Some(b) = gap.take() {
                 out.push(b.to_string());
             }
-            out.push(md::stamp_line(l, today, prev_date));
+            out.push(md::stamp_line(
+                &follow_up(l, today, prev_date),
+                today,
+                prev_date,
+            ));
             under_open = true;
         } else if under_open && is_note(l) {
             gap = None;
@@ -374,7 +404,8 @@ fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<
 }
 
 /// Partition carried lines into `(keep, defer)`: a task dated more than `LEAD_DAYS`
-/// ahead is deferred to the scheduled backlog; undated, due-soon, and overdue stay.
+/// ahead is deferred to the scheduled backlog; undated, due-soon, overdue and parked stay
+/// (a parked task waits in the note's `### Parked`, where the human can see it).
 fn route_by_due(lines: &[String], today: NaiveDate) -> (Vec<String>, Vec<String>) {
     let horizon = today + chrono::Duration::days(LEAD_DAYS);
     let mut keep = Vec::new();
@@ -394,7 +425,8 @@ fn route_by_due(lines: &[String], today: NaiveDate) -> (Vec<String>, Vec<String>
             continue;
         }
         if !is_note(l) {
-            deferring = md::find_due(l, today).is_some_and(|due| due > horizon);
+            deferring =
+                !md::is_parked(l) && md::find_due(l, today).is_some_and(|due| due > horizon);
         }
         if deferring {
             defer.push(l.clone());
@@ -859,7 +891,7 @@ fn inbox_sheets(dirs: &[(String, PathBuf)]) -> std::collections::HashMap<(String
     let mut sheets = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
     for (n, d) in dirs.iter().filter(|(n, _)| seen.insert(n.as_str())) {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(d) {
             if let Some(s) = crate::project_tasks::task_sheet(&lane.dir(d)) {
                 sheets.insert((n.clone(), lane == Lane::Agent), s);
             }
@@ -965,7 +997,7 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
     // Each sheet's `## Inbox` that holds lines, both lanes.
     let mut inboxes: Vec<(String, bool, usize)> = Vec::new();
     for (n, d) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(d) {
             let count = crate::waiting::sheet_lines(d, lane).len();
             if count > 0 {
                 inboxes.push((n.clone(), lane == Lane::Agent, count));
@@ -1131,7 +1163,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str, &str) -> String) ->
     // (priority rank, since, id, project, line)
     let mut found: Vec<(usize, NaiveDate, String, &str, String)> = Vec::new();
     for (n, d) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(d) {
             let Some(open) = crate::project_tasks::current_rows_for_dir(&lane.dir(d)) else {
                 continue;
             };
@@ -1157,7 +1189,7 @@ fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str, &str) -> String) ->
                     .split_whitespace()
                     .filter(|w| !tags.contains(&w.to_lowercase()))
                     .collect();
-                let board = if lane == Lane::Agent {
+                let board = if crate::agent_sheet::lane_at(l, lane, d) == Lane::Agent {
                     " (agent board)"
                 } else {
                     ""

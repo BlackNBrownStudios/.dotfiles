@@ -527,12 +527,28 @@ fetch_source() {
     printf '%s\n' "$out"
 }
 
-# source_live -> {"<source>": running queue items whose harness maps to it (harnesses.json source)}
+# source_live -> {"<source>": running queue items whose harness maps to it (harnesses.json source), plus the
+# pending starts (CLAUDE_ACCT_PENDING) on that harness}
 source_live() {
-    local agents
+    local agents pend
     agents=$(agent-queue list --json --state running 2>/dev/null | jq -s '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
-    jq -c --argjson a "${agents:-[]}" '[$a[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
+    pend=$(cut -f1 <<< "${CLAUDE_ACCT_PENDING:-}" | jq -Rsc 'split("\n") | map(select(. != ""))')
+    # bounded: the harness names of the running and pending queue items, a few dozen short words
+    jq -c --argjson a "${agents:-[]}" --argjson p "${pend:-[]}" '[($a + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
         "$HARNESSES" 2>/dev/null || echo '{}'
+}
+
+# pending_lives -> one live_of line ("@<config dir>", tab, weight 1, an Opus's) per claude start fleet-dispatch
+# picked and has not launched yet. CLAUDE_ACCT_PENDING carries them, "<harness> TAB <config dir>" a line (the
+# main account's dir empty). Room then counts each as live and working, so the next pick of a round of parallel
+# starts reads every account and source with the round's earlier picks on it, as a serial start read the one
+# before it running.
+pending_lives() {
+    local h d
+    while IFS=$'\t' read -r h d; do
+        [[ "$h" == claude ]] && printf '@%s\t1\n' "$d"
+    done <<< "${CLAUDE_ACCT_PENDING:-}"
+    return 0
 }
 
 # scores -> "rank US score US name US dir US note" per account that can be scored. Lower rank is
@@ -560,31 +576,36 @@ best() {
 # is "~@" too: a LANDED or CHAT claude left on "shell" or "busy" for hours spends nothing (ar-1018).
 # A tab and its model's weight follow (weight_of). The "@" keeps the main
 # account's line non-empty: a trailing empty line is lost to $(...), and none at all reads as one
-# main session. A claude on the Lazer gateway spends no account, so it is not one. Builtins only per
-# /proc entry: every agentctl-run call pays for this loop through pick.
+# main session. A claude on the Lazer gateway spends no account, so it is not one. The claudes and
+# their accounts come from one `store live` call, never one spawn per process: every agentctl-run
+# call pays for this loop through pick.
 live_of() {
-    local c comm pid reg mark w
+    local rows pid dir reg mark w
     local re_updated='"statusUpdatedAt":[[:space:]]*([0-9]+)' now="${CLAUDE_ACCT_NOW:-}"
     [[ -n "$now" ]] || printf -v now '%(%s)T' -1
-    for c in "$PROC"/[0-9]*/comm; do
-        comm=""
-        read -r comm 2>/dev/null < "$c"
-        [[ "$comm" == claude ]] || continue
-        c="${c%/comm}"; pid="${c##*/}"
-        [[ -z "$(gateway_of "$pid")" ]] || continue
+    rows=$(acct_store live) || return
+    while IFS=$'\t' read -r pid dir; do
+        [[ -n "$pid" ]] || continue
         reg="" mark="@"
         read -r -d '' reg 2>/dev/null < "$REGISTRY/$pid.json"
         [[ "$reg" =~ \"status\":[[:space:]]*\"(idle|waiting)\" ]] && mark="~@"
         [[ "$mark" == "@" && "$reg" =~ $re_updated ]] && ((now - BASH_REMATCH[1] / 1000 > ACTIVE_MIN * 60)) && mark="~@"
         weight_of "$pid" w
-        printf '%s%s\t%s\n' "$mark" "$(config_dir_of "$pid")" "$w"
-    done
+        printf '%s%s\t%s\n' "$mark" "$dir" "$w"
+    done <<< "$rows"
+}
+
+# all_lives -> every live session's line, then the pending ones. A live_of that fails (the core is
+# unbuilt) is not an idle fleet: it fails here too, so usage_json stops instead of counting 0 sessions.
+all_lives() {
+    live_of || return
+    pending_lives
 }
 
 # weight_of <pid> <var> -- sets var to what an hour of that claude spends against an hour of Opus,
 # by the --model on its command line (pace.conf MODEL_WEIGHT_*): a Sonnet or Haiku session uses less
 # of the week, so burn and the rate count Opus-equivalents (ar-3230). No --model, or one it does not
-# name, is 1: an unknown model is never read as cheap. Builtins only, as live_of.
+# name, is 1: an unknown model is never read as cheap. Builtins only: live_of calls it per claude.
 weight_of() {
     local -a args=()
     local i m=""
@@ -650,7 +671,7 @@ usage_json() {
     read -r slack reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$RESERVE_PCT")
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
     if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
-    lives=$(live_of)
+    lives=$(all_lives) || return
     while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
         case "$kind" in
             claude) json=$(fetch "$name"); rc=$?; rate=$(session_rate "${1:-}") ;;
@@ -676,7 +697,7 @@ usage_json() {
         if [[ "$kind" == claude ]]; then
             read -r live working cost < <(LC_ALL=C awk -F'\t' -v w="@$dir" -v i="~@$dir" '
                 $1 == w { n++; c += $2 } $1 == i { l++ } END { printf "%d %d %s\n", n + l, n, c + 0 }' <<< "$lives")
-            email=$(email_of "$dir")
+            email=$(acct_store email "$dir")
         else live=$(jq -r --arg n "$name" '.[$n] // 0' <<< "$srclive"); working=$live cost=$live; email=""; fi
         # A source's own reserve is scaled by the machine-mode level like the default one.
         row_reserve=$reserve

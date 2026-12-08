@@ -1,8 +1,105 @@
 # shellcheck shell=bash
-# agent-queue lib/core.sh: Small helpers every verb shares: die, the caller's session, account and host identity (hand_start, hand_host), the item frontmatter and row readers (fm_body, item_row, item_event, mark_row), slugs, priority ranks, the memo cache and project resolution.
+# agent-queue lib/core.sh: Small helpers every verb shares: die, the calls into the Rust store core (aq_store: lock, find_item, latest_done, state_of, move_to), the caller's session, account and host identity (hand_start, hand_host), the item frontmatter and row readers (fm_body, item_row, item_event, mark_row), slugs, priority ranks, the memo cache and project resolution.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 die() { echo "agent-queue: $*" >&2; exit 1; }
+
+# The store core is Rust: `agent-queue store <op>` (the fleet crate's src/queue/), which these wrappers
+# call with the queue's dir, lock wait, miss log and the pids a miss line names. A write's lock is the
+# binary's flock on this shell's fd 8: an flock belongs to the open file description, so it is held
+# here once the binary exits, as util-linux `flock -w N 8` held it before (lock.rs).
+aq_store() {
+  local op="$1"
+  shift
+  "$AQ_BIN/agent-queue" store "$op" --dir "$AQ_DIR" --wait "$LOCK_WAIT" --miss-log "$AQ_LOCK_MISS_LOG" \
+    --proc-locks "$AQ_PROC_LOCKS" --cmd-pid "$$" --caller-pid "$PPID" "$@"
+}
+
+# store_rc <exit> -- a store op's exit 1 is its own no (no such item); LOCK_BUSY a lock that stayed busy
+# (its miss line is written). Any other exit, a slug in two active files first (item_write_ok's why),
+# stops the whole command, from inside a $(...) too (AQ_TWIN_SIG), so no caller reads either copy as
+# the item; the op said why on stderr.
+store_rc() {
+  case "$1" in
+    1) return 1 ;;
+    "$LOCK_BUSY") exit "$LOCK_BUSY" ;;
+  esac
+  [ "$BASHPID" = "$$" ] || kill -s "$AQ_TWIN_SIG" "$$"
+  exit 1
+}
+
+# Mutations take one lock, so the web page, the shepherd and the dispatcher never interleave.
+# The wait is a timeout guard, not a delay: a writer holds it for milliseconds.
+# AQ_HELD names the lock this process holds (excl or shared), so a read under it takes no second one.
+lock() {
+  mkdir -p "$AQ_DIR" || die "cannot create $AQ_DIR"
+  take_lock
+  AQ_HELD=excl
+}
+
+# Reads share the lock, so a list never sees an item a writer is moving between active states. done/ is read after
+# the lock is let go (items_json): an item reopened in that gap is in neither list, and its `after:` dependents
+# read its older done status; dispatch re-checks a start under the exclusive lock.
+lock_read() {
+  [ -d "$AQ_DIR" ] || return 0
+  take_lock --shared
+  AQ_HELD=shared
+}
+
+# take_lock [--shared]: the gate, then .lock on fd 8, each within LOCK_WAIT (the entry's LOCK_BUSY says why).
+take_lock() {
+  exec 8> "$AQ_DIR/.lock" || die "cannot open the queue lock in $AQ_DIR"
+  aq_store lock --fd 8 "$@" || {
+    local rc=$?
+    exec 8>&-
+    store_rc "$rc" || die "the queue lock in $AQ_DIR was not taken"
+  }
+}
+
+# unlock -- let the lock go. A shared one is let go once the item files are read (items_json,
+# item_json): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
+# seconds, and a writer gives up after LOCK_WAIT (ar-2427).
+unlock() {
+  exec 8>&-
+  AQ_HELD=""
+}
+
+unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
+
+# item_write_ok <file> -- an item write is made with the queue lock held exclusively by this process;
+# anything else dies, naming the calls that got here. The path is the caller's to find under that lock,
+# and a rewrite of a file gone meanwhile writes nothing (fm_set, header_del). Why: on
+# 2026-11-29 a rewrite of P0's queued file that ran while a start moved it renamed its copy back as
+# queued/, beside the running one, and every set and claim after went to that copy (plan
+# cheerful-stardust P12). fm_set (FM_GUARD), header_del, move_to and retask's rewrite call it; add writes a new file under the lock it takes.
+item_write_ok() {
+  [ "${AQ_HELD-}" = excl ] || die "$1 was to be written without the queue lock (${FUNCNAME[*]:1}): nothing was written"
+}
+
+# find_item <slug> [any] -> the active item with that slug; `any` falls back to the latest finished
+# one, so `show` and `set` reach a done item. A slug with more than one active file is one item written
+# twice: store_rc stops the command. With no lock held, the op looks again under the shared lock before
+# it calls two copies twins, since a move renames a file from one state to another (store.rs).
+find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
+
+# latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
+# path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one
+# finished last (row_last_done too).
+latest_done() { aq_store latest-done "$1" || store_rc $? || return 0; }
+newest_done() { aq_store newest-done || store_rc $? || return 0; }
+
+# done_status <slug> -> the status of the most recent finished item with this slug; exit 1 when none.
+done_status() { aq_store done-status "$1" || store_rc $?; }
+
+state_of() { aq_store state "$1" || store_rc $?; }  # file -> its state, from its path
+items_in() { aq_store items "$1" || store_rc $?; }  # state-dir -> item files, oldest first
+
+# move_to <file> <state> -> the new path. done/ is dated by today, and a name already there (the same
+# slug finished twice in a day) gets a numeric suffix; queue_index done reads the slug back from it.
+move_to() {
+  item_write_ok "$1"
+  aq_store move "$1" "$2" || store_rc $?
+}
 
 # The caller's own session as an item records it: <tmux server>:<session>, the shape reap reads.
 own_session() {
@@ -63,17 +160,17 @@ hand_start() {
 # this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
 this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 
-# hand_host <session> -- this machine's fleet name when a session was recorded here, this machine is a
-# fleet worker (in the roster) and not the lease holder; else nothing. The session hand_start records
-# lives in this machine's tmux, and the holder's fleet-dispatch reap checks a session on its own tmux
-# unless the item says `host:` (as a dispatched item on a worker does): without it a live session on a
-# worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh 2026-11-23). `fleet-lease held`
-# exit 1 (another machine holds it, or this one never may) says non-holder; 2, no holder known, records
-# none. The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since
-# reap reads an unlisted host as a gone session.
+# hand_host -> this machine's fleet name when it is a fleet worker (in the roster) and not the lease holder;
+# else nothing. The item's run is on this machine, in a tmux session hand_start records or only as the Claude
+# ids it claims (a hub window, the main checkout), and the holder's fleet-dispatch reap reads an item with no
+# `host:` as its own: a live session on a worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh
+# 2026-11-23), and one with no tmux session was read by the holder's own agent-panel and processes, so
+# razer-laptop settled four live workstation sessions on 2026-12-07 and started a second session on one
+# (ar-4935 P3). `fleet-lease held` exit 1 (another machine holds it, or this one never may) says non-holder;
+# 2, no holder known, records none. The roster test keeps a host the reap cannot reach (one not in the
+# roster) off the item, since reap reads an unlisted host as a gone session.
 hand_host() {
   local rc=0 me
-  [ -n "${1:-}" ] || return 0
   fleet-lease held >/dev/null 2>&1 || rc=$?
   [ "$rc" = 1 ] || return 0
   me="$(this_host)"
@@ -307,4 +404,14 @@ pr_list() {
 store_hook() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
+}
+
+# fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
+# decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
+# Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
+# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point) and a show
+# that finds no item (cmd_show).
+fresh_item() {
+  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
+    AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
 }

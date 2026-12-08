@@ -37,7 +37,7 @@ const ctx = vm.createContext({
 // The document listeners table.js adds (the facet menus' open, tick, outside click and Escape),
 // kept apart from the other scripts' so a test fires only these.
 const docOn = {};
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js"]) {
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js"]) {
   doc.addEventListener = f === "table.js" ? (ev, fn) => { (docOn[ev] ||= []).push(fn); } : () => {};
   vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 }
@@ -210,24 +210,29 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
   doc.querySelectorAll = real;
 });
 
-// A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so does an
-// opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
-const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
+// A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so do
+// the class totals' two spans.
+const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
 test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
-  let seen = 0;
-  for (const f of files) for (const [h] of readFileSync(new URL(f, dir), "utf8").matchAll(/<tr><th.*?<\/tr>/g)) {
-    if (KEEPS_COLUMNS(h)) continue;
-    seen++;
-    assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-    const glances = (h.match(/data-role="glance"/g) || []).length;
-    assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
-    // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
-    assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
+  let read = 0, written = 0;
+  for (const f of files) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    written += (src.match(/<tr><th/g) || []).length;
+    for (const [h] of src.matchAll(/<tr><th.*?<\/tr>/g)) {
+      read++;
+      if (KEEPS_COLUMNS(h)) continue;
+      assert.match(h, /data-role="lead"/, `${f}: ${h}`);
+      const glances = (h.match(/data-role="glance"/g) || []).length;
+      assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
+      // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
+      assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
+    }
   }
-  // About two dozen literal headers today: far fewer means the pattern stopped matching, not that they went.
-  assert.ok(seen >= 20, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
+  // The literal headers shrink as lists move to the shared table, so no fixed count holds; the pattern
+  // must still read most of the `<tr><th` written (a header split across string pieces escapes it).
+  assert.ok(read * 2 >= written, `the scan read ${read} of ${written} headers: the pattern no longer matches how tables are written`);
 });
 
 test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
@@ -235,7 +240,7 @@ test("tblPanel draws the panel, the table.tbl, its head and its rows, with a pan
     '<div class="panel kb-scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
     '<div class="panel kb-scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
-  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
+  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rrep")`), '<table class="tbl rrep"><tr><th>a</th></tr></table>', "a table outside a panel");
 });
 
 // One table renderer: every `table.tbl` a page draws comes from tblTable or tblPanel. This sweep
@@ -556,31 +561,28 @@ test("an empty view names the chip and search that hide its rows, and its button
 
 // One table: every list of records is a tblTab (search, key:value filters, facets, sort, tiles, pager,
 // the view in the URL). A tblRec, or a tblPanel or tblTable whose head is not tblHead over a served
-// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). OFF_TABLE_ALLOW is
-// today's count per file, and it may only shrink: each phase of the plan
-// why-the-fruck-ddi-tidy-star converts its lists and lowers or deletes its entries. A file not in it
-// draws no list off the shared table.
+// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). Rule 7 of
+// ~/.local/src/docs/dashboards.md names this test. OFF_TABLE_ALLOW is the count per file, and it may
+// only shrink. What may stay off the table for good is one of three kinds, each named in its entry:
+// `detail` (the key/value detail of one opened record), `legend` (a static key) or `breakdown` (a
+// fixed set of rows hub-core words, one per class or hour, with no records to filter). `lists` counts
+// the entries that are still a list of records: LISTS_PENDING is its ceiling, and it is zero when the
+// plan why-the-fruck-ddi-tidy-star P10 converts the last two.
 const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
+const KINDS = new Set(["detail", "legend", "breakdown"]);
+const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
+const LISTS_PENDING = 2;
 const OFF_TABLE_ALLOW = {
-  "alerts.js": { n: 2, why: P(8) },
-  "ci.js": { n: 4, why: P(8) },
-  "costs.js": { n: 6, why: P(7) },
-  "departments.js": { n: 3, why: P(4) },
-  "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
-  "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
-  "home.js": { n: 1, why: P(3) },
-  "infra.js": { n: 4, why: P(6) },
-  "log.js": { n: 1, why: P(2) },
-  "outbox.js": { n: 2, why: P(2) },
-  "overview.js": { n: 1, why: P(8) },
-  "projects.js": { n: 7, why: P(4) },
-  "releases.js": { n: 9, why: P(5) },
-  "reports.js": { n: 1, why: P(2) },
-  "settings-live.js": { n: 2, why: P(8) },
-  "settings.js": { n: 3, why: P(8) },
-  "sprints.js": { n: 5, why: P(7) },
-  "waiting.js": { n: 1, why: P(3) },
-  "watch.js": { n: 3, why: `${P(3)} friction, ${P(8)} PRs and blockers` },
+  "alerts.js": { n: 1, kind: "detail", why: "the places one opened Firing rule fires, detail of that row" },
+  "ci.js": { n: 1, kind: "breakdown", why: "Cost by class is a fixed breakdown of run classes hub-core words, not a list of records" },
+  "flow-intake.js": { n: 1, kind: "breakdown", why: "the hourly table is a fixed per-hour breakdown of counts, not a list of records" },
+  "fleet.js": { n: 5, kind: "breakdown+detail+list", lists: 1, why: `a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps are a list waiting on ${P(10)} (hub-core Step has its Row since #4952)` },
+  "flow-dispatch.js": { n: 1, kind: "breakdown", why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
+  "infra.js": { n: 1, kind: "breakdown", why: "CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records" },
+  "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
+  "settings.js": { n: 1, kind: "list", lists: 1, why: `Recent changes is a list of records waiting on ${P(10)}` },
+  "setrow.js": { n: 1, kind: "detail", why: "plan wher-is-my-human-tidy-charm: setPanel, a group's setting rows or Switches' mode and lease are controls with a form in each, a fixed set with no view to change" },
+  "watch.js": { n: 2, kind: "detail", why: "one session's PRs and blockers, detail of its card on Sessions" },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
 // The first argument of a call, up to its top-level comma or close.
@@ -617,6 +619,15 @@ test("every list of records is the shared table: the off-table count per file on
     else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, OFF_TABLE_ALLOW says ${a.n}: lower it, the list only shrinks`);
   }
   for (const f of Object.keys(OFF_TABLE_ALLOW)) if (!(f in got)) bad.push(`${f}: no list off the shared table left: delete its entry`);
+  let pending = 0;
+  for (const [f, a] of Object.entries(OFF_TABLE_ALLOW)) {
+    pending += a.lists || 0;
+    const ks = a.kind.split("+"), others = entryKinds(a);
+    if (new Set(ks).size !== ks.length || !others.every((k) => KINDS.has(k)) || ks.includes("list") !== !!a.lists) bad.push(`${f}: kind "${a.kind}" is unique words of detail, legend or breakdown, plus list exactly when lists is set`);
+    if (a.lists && (others.length ? a.lists >= a.n : a.lists !== a.n)) bad.push(`${f}: ${a.lists} lists pending of ${a.n} off the table, with kind "${a.kind}"`);
+    if (!a.why) bad.push(`${f}: an entry names its reason`);
+  }
+  if (pending !== LISTS_PENDING) bad.push(`${pending} record lists are pending in OFF_TABLE_ALLOW and LISTS_PENDING says ${LISTS_PENDING}: a conversion lowers both, a new bare list is never added`);
   assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
   assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });

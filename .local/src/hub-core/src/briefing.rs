@@ -115,7 +115,7 @@ pub struct Briefing {
     /// The overview's headline: needs, and what yesterday landed.
     pub overview: String,
     pub needs: Vec<String>,
-    /// The daily batch: each ask below critical and each plan approval, with its pick, then the
+    /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
     /// one-reply line. Empty when none waits. The overview only (`markdown`).
     pub decisions: Vec<String>,
     /// Overview sections, one markdown bullet body per line.
@@ -346,9 +346,10 @@ fn decision_line(n: &Need, now: i64) -> String {
 }
 
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
-/// levelled below critical, a plan approval), in Home's rank order, one line each with its pick,
+/// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
 /// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
-/// parks the asks the last batch listed and nobody answered, so each shows once, never twice.
+/// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
+/// ask is listed here each day until it is answered or closed.
 pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
     let rows: Vec<&Need> = rows.iter().filter(|n| n.is_decision()).collect();
     if rows.is_empty() {
@@ -366,7 +367,7 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: Take all picks (Briefing, agent-web) answers each ask with its pick; the rest park."
+        "Reply once: Take all picks (Briefing, agent-web); the rest park once, then return daily."
             .into(),
     );
     lines
@@ -462,6 +463,24 @@ fn infra(i: &Inputs) -> Area {
     }
 }
 
+/// "N working, N need you, N stalled" as the Sessions card splits the live sessions: Need you is
+/// Home's (`Home::waiting_sessions`), so a session Home lists is in neither other count (ar-8059).
+fn session_split(i: &Inputs) -> String {
+    let docs = i.state["sessions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let vocab = crate::vocab::Vocab::from_state(&i.state);
+    let rows = crate::session_table::rows(docs, &vocab, &Default::default(), &[]);
+    let card = crate::cards::sessions(&rows, Ok(&i.home.waiting_sessions()));
+    let n = |l: &str| {
+        (card.parts.iter())
+            .find(|p| p.label == l)
+            .map(|p| p.value.clone())
+    };
+    let [w, y, s] = ["Working", "Need you", "Stalled"].map(|l| n(l).unwrap_or_default());
+    format!("{w} working, {y} need you, {s} stalled")
+}
+
 fn sessions(i: &Inputs) -> Area {
     if i.state.is_null() {
         return Area {
@@ -472,14 +491,7 @@ fn sessions(i: &Inputs) -> Area {
             link: "#sessions",
         };
     }
-    let c = &i.state["counts"];
-    let n = |k: &str| c[k].as_u64().unwrap_or(0);
-    let mut line = format!(
-        "{} working, {} need you, {} stalled",
-        n("WORKING"),
-        n("NEEDS"),
-        n("STALLED")
-    );
+    let mut line = session_split(i);
     let items: &[Item] = i.queue.as_ref().map_or(&[], |q| &q.items);
     let stuck: Vec<(String, i64)> = i.state["sessions"]
         .as_array()

@@ -1,7 +1,7 @@
 ---
 name: docs-cleanup
 description: >-
-  Docs truth: a corpus cleanup pass, one repo's docs against its code (was docs-audit), skill audits and new skills (was skill-refine). Use for "clean up the docs", "docs pass N", "are our docs accurate", "audit the skills", "make a skill for this". Writing docs: docs-write.
+  Docs truth: a corpus cleanup pass, one repo's docs against its code, skill audits and new skills. Use for "clean up the docs", "docs pass N", "are our docs accurate", "audit the skills", "make a skill for this". Writing docs: docs-write.
 metadata:
   category: ops
   tags: [docs, drift, lessons, memory, skills, knowledge, audit, nightly]
@@ -39,6 +39,8 @@ Fixes one area per PR and queues no next pass (the nightly runner does).
 6. **Knowledge: fix through its one writer.** Skip this step when another session is restructuring the vault (`git -C ~/.notes status --porcelain knowledge` is dirty, or an item on the knowledge base is running) and say so in the report. Otherwise work `knowledge.json` class by class and change pages only through `notes knowledge apply <ops.json> --retired <retired.tsv>`, never by hand, so the registry, shrink guard and retired check hold. A `retired_host` or `retired_command` line is a fact to retire: say on that line that the thing is sold, retired or replaced (and by what), or drop the claim; apply refuses an op that writes one as live. A `dated_slug` page moves to its undated slug under its registered domain with its links updated; an `unregistered` domain is a `domains.toml` row only when its pages are a real domain, else the pages move.
 7. **Re-measure** with the same commands, `wc -c` on the lessons files, `lessons chains | wc -l` and `notes knowledge lint`.
 8. **Report** in `~/.agent/plans/dotfiles/docs-cleanup.md` (current pass only; git history in `~/.agent` keeps the old ones) per the method, each fix naming its PR or file, plus archived (count per lessons file). Then close the item per the method.
+
+Each night's counts, from whichever machine held the fleet lease, are one line in the synced bench store (`~/.agent/bench/docs-cleanup.jsonl`): read the last 7 nights from any machine with `agentctl-docs-cleanup --history` (`--history N` for more; night, host, knowledge lint, the summary). The inbox above is the running host's own and is not shared. The knowledge pass's row carries `#why/sot` (a stale page is a second copy of a fact), so the board's intake gate files it; the other areas carry no reason and the gate still keeps them as improvements.
 
 ## Repo: one repo's docs against its code
 

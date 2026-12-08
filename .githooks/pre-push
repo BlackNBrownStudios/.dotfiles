@@ -6,11 +6,14 @@
 #   runs:    lint  rust
 # lint here also runs shape-grow over what the branch adds, with the pushed commit messages as the
 # body, so a "Dup:" line in a commit message covers a copy here as the PR body does in CI.
-#   CI only: fast weights image ui gate notes skills fail-before
+#   CI only: fast weights image queue-bin ui gate notes skills fail-before
 # lint here needs shellcheck installed (LINT_REQUIRE_SHELLCHECK=1): a missing one refuses the push, not skips.
 # One step is no tests.yml job: the launch table check of the private repo's ledger.yml.
 # The first push per crate or toolchain builds its dependencies cold (minutes); later ones reuse the cache.
 # fast stays CI only: the unit bats took 17 s to over 120 s a push, past the 10 s budget.
+# weights and gate check nothing: they pick the shards and total the jobs. image and queue-bin build the
+# test image and the agent-queue binary in the registry pod (minutes cold). ui, notes and fail-before run
+# in that image after those builds. skills: the full skill lint took 11.8 s here (2026-12-08, ar-8168).
 # A pick that says "full:" (the harness changed) is left to CI. The working tree is what gets
 # checked, so only a push of the checked-out HEAD is; another ref is left to CI and said so.
 # Bare slot branches (agent-N) are refused: cuts start on agent-N-<stamp> (#1702).
@@ -81,14 +84,16 @@ step() {
 }
 
 # lint: the changed shell files, by the list lint.sh itself uses; a changed .bats file or lint
-# harness file runs the house rules that read the tree with no shell file named.
+# harness file runs the house rules that read the tree with no shell file named. LINT_BASE is the merge base
+# with main: lint.sh would read a merge of main into the branch as CI's PR merge commit and diff against its
+# first parent, so every line main brought in read as added.
 if ! listed=$(tests/lint-files.sh); then
   echo "pre-push: tests/lint-files.sh failed; the shell files cannot be listed" >&2
   rc=1
 fi
 mapfile -t shell < <(comm -12 <(printf '%s\n' "$changed") <(sort -u <<<"$listed"))
 if [ "${#shell[@]}" -gt 0 ] || grep -qE '\.bats$|^tests/lint' <<<"$changed"; then
-  step lint env LINT_REQUIRE_SHELLCHECK=1 tests/lint.sh --only "${shell[@]}"
+  step lint env LINT_REQUIRE_SHELLCHECK=1 LINT_BASE="${shape_base:-}" tests/lint.sh --only "${shell[@]}"
 fi
 
 # shape: the lint job's shape-grow step (no long function or file grows, no copy is added), offline: the

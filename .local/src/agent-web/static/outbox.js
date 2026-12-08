@@ -1,6 +1,6 @@
 "use strict";
 // The outbox view, Daily's `#daily/outbox` (focus.js shows it in the note's place): the outbox as
-// a doc you type into, and what intake did with its lines today. GET /api/outbox is hub_core::outbox (the hub TUI's reader); PUT /api/outbox
+// a doc you type into, and what intake did with its lines today. GET /api/outbox is the doc of hub_core::outbox (the hub TUI's reader); PUT /api/outbox
 // {base, text} is `notes outbox put --base`, a compare-and-swap on the items' hash. The triager
 // sweeps 30s after the last save and takes the lines it files out of the doc, so the page and the
 // sweep both write it: every write names the hash it started from, and a 409 hands back the
@@ -95,21 +95,37 @@ function firstRead(text) {
   if (pos >= 0) b.setSelectionRange(lead.length + pos, lead.length + pos);
 }
 
-const putOutbox = (base, text) => putBase("/api/outbox", { base, text }, "the outbox", " Your text is still here; it saves again on the next change.");
+async function putOutbox(base, text) {
+  try { return await mutate({ route: "/api/outbox", method: "PUT", params: { base, text }, base: true, throws: true }); }
+  catch (e) { throw new Error(`${e.message} Your text is still here; it saves again on the next change.`); }
+}
 
 // One read or write at a time: a reply from an older state merged after a newer one would bring
-// back lines the sweep took.
-const sync = coalesce(async () => {
+// back lines the sweep took. Asked again while one runs, it runs once more after, so a burst of
+// changes is one trailing save (no timer). The doc is read fresh each time and never kept in this
+// browser (no queryTab, no `keep`): a box drawn from a kept copy would show lines the sweep has
+// since taken as the reader's own, and the next save would put them back. Its hash is the base a
+// save names, and query.js owns neither that order nor the merge, so this loop is the doc's one
+// path for reads and writes (tabs-app.test.mjs checks no copy is kept).
+let syncing = null, syncAgain = false;
+function sync() {
+  if (syncing) { syncAgain = true; return syncing; }
+  syncing = (async () => {
+    try { do { syncAgain = false; await syncOnce(); } while (syncAgain); } finally { syncing = null; }
+  })();
+  return syncing;
+}
+async function syncOnce() {
   // Send asks for this one save only; a failed read must not leave it on for the next autosave.
   const flush = obx.flush;
   obx.flush = false;
   try {
     if (obx.wantRead || !obx.view) {
       obx.wantRead = false;
-      const v = await api("/api/outbox");
+      const v = await query("/api/outbox", { stale: 0 });
       if (!obx.view) { obx.view = v; obx.baseText = v.doc.text; obx.base = v.doc.hash; firstRead(v.doc.text); }
       else { obx.view = v; adopt(v.doc); }
-      renderHandled();
+      renderDoc();
     }
     // A 409 is the sweep landing between our read and write: merge and go again, at most twice.
     // The cursor is read each try, since a merge moves it.
@@ -127,7 +143,7 @@ const sync = coalesce(async () => {
     obx.err = stale ? "The outbox kept changing while saving. Your text is still here; it saves again on the next change." : null;
   } catch (e) { obx.err = e.message; }
   renderStatus();
-});
+}
 
 function soon() {
   clearTimeout(obx.timer);
@@ -145,16 +161,35 @@ function statusText() {
   return `<span class="muted">${esc(parts.join("; "))}.</span>`;
 }
 
-function handledHtml(v) {
-  const head = secHead("", "Handled today", v.handled.length || null);
-  if (!v.handled.length) return head + `<div class="muted">Nothing handled yet today.</div>`;
-  return head + tblRec(v.handled.map((s) => {
-    const warn = s.action === "left" || s.action === "refused";
-    const id = s.id ? " " + s.id : "";
-    const to = s.to ? ` in <a class="wl" href="${hrefTo("project", s.to)}">${esc(s.to)}</a>` : "";
-    const why = s.why ? ` <span class="muted">(why: ${esc(s.why)})</span>` : "";
-    return { cells: [`<span class="muted">${esc(String(s.ts).slice(11, 16))}</span>`, `${esc(s.action)}${esc(id)}${to}: ${esc(s.text)}${why}`], cls: warn ? "warn" : "" };
-  }), "o-steps");
+// What intake did with the lines today (`hub_core::outbox::Step`, GET /api/outbox/handled): the
+// shared table under the `h` view keys, so a day of steps filters by project, lane or who wrote
+// it, and a step the sweep left or refused (the lines to look at) is one chip.
+const HANDLED_COLS = { when: ["when", "n"], action: ["action"], project: ["project"], id: ["id"], line: ["line"], why: ["why"], lane: ["lane"], by: ["by"] };
+
+const handled = tblTab({
+  tab: "daily", id: "oh", el: "o-handled", on: "outbox", pre: "h", api: "/api/outbox/handled",
+  hint: "search, or action:left project:notes by:inbox-triage",
+  shown: () => st.tab === "daily" && st.arg === "outbox",
+  wrap: (h) => `<div data-tbl="h">${h}</div>`,
+  head: (t) => secHead("", "Handled today", t.data.table.total || null),
+  body: (t) => handledBody(t.data),
+});
+
+// The handled table is a read of its own: the server's ready for its cache marks it stale, and this
+// re-reads it (a bare tblTab would be left showing the pre-sweep list).
+const handledQ = tblReads(handled, { tab: "daily", kinds: ["outbox"] });
+
+const handledRow = (s, links) => {
+  const warn = s.action === "left" || s.action === "refused";
+  return `<tr${warn ? ' class="warn"' : ""}><td class="n muted">${esc(String(s.ts).slice(11, 16))}</td><td>${esc(s.action)}</td>` +
+    `<td>${tblLink(links.project, s.to)}</td><td class="muted">${esc(s.id || "")}</td><td class="wrap">${esc(s.text)}</td>` +
+    `<td class="muted">${esc(s.why || "")}</td><td class="muted">${esc(s.lane || "")}</td><td class="muted">${esc(s.by || "")}</td></tr>`;
+};
+
+function handledBody(d) {
+  return d.rows.length
+    ? tblPanel(tblHead(d.table, HANDLED_COLS), d.rows.map((s, i) => handledRow(s, tblLinks(d.table, i))))
+    : tblEmpty(d.table, "Nothing handled yet today.", "muted");
 }
 
 // The intake tags, notes-cli's one table (`notes outbox tags`), folded under the box. Drawn once
@@ -171,7 +206,7 @@ function renderTags() {
 }
 
 function renderStatus() { $("o-said").innerHTML = statusText(); }
-function renderHandled() { if (obx.view) $("o-handled").innerHTML = handledHtml(obx.view); renderTags(); renderStatus(); OUTBOX.changed(); }
+function renderDoc() { renderTags(); renderStatus(); OUTBOX.changed(); }
 
 // Send: save now, the line under the cursor included (Ctrl+Enter in the box does the same).
 function send() {
@@ -204,10 +239,11 @@ function build() {
 // Not a tab of its own: Daily calls these, and sets `changed` to redraw its nav's waiting count.
 const OUTBOX = {
   changed() {},
-  show() { build(); obx.wantRead = true; sync(); },
+  show() { build(); obx.wantRead = true; sync(); handledQ.show(); },
   onEvent(ev) {
     if (ev.kind !== "outbox" && ev.kind !== "resync") return;
     obx.wantRead = true;
     if (st.tab === "daily" && st.arg === "outbox") sync();
+    handledQ.onEvent(ev);
   },
 };
