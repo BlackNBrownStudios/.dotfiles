@@ -34,3 +34,21 @@ sync_paced() {
   fi
   sync_one "$1"
 }
+
+# uses_backup: this sync takes backup into account. `--no-backup` (the whole-store fresh) leaves it to the timer's bulk sync.
+uses_backup() { [ "$SYNC_NO_BACKUP" != 1 ] && has_remote backup; }
+
+# backup_verdict <short head>: the backup half of the sync's closing line, and the failure streak it tracks.
+backup_verdict() {
+  if uses_backup; then
+    if at_head backup; then
+      track_backup 0; echo "backup at $1"
+    else
+      # With origin down too this machine is offline, which says nothing about backup.
+      [ -n "${down[origin]:-}" ] || track_backup 1
+      echo "backup failed: ${why[backup]:-behind}"
+    fi
+  elif [ "$SYNC_NO_BACKUP" = 1 ] && has_remote backup; then echo "backup left to the timer"
+  else echo "backup none"
+  fi
+}

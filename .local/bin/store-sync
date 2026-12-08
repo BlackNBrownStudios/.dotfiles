@@ -859,9 +859,7 @@ cmd_merge_lease() {
   cat -- "$3" > "$2"
 }
 
-remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null 2>&1 && { [ "$r" != backup ] || uses_backup; } && echo "$r"; done; }
-# uses_backup: this sync takes backup into account. `--no-backup` (the whole-store fresh) leaves it to the timer's bulk sync.
-uses_backup() { [ "$SYNC_NO_BACKUP" != 1 ] && has_remote backup; }
+remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 ] || ! g remote get-url "$r" >/dev/null 2>&1 || echo "$r"; done; }
 
 # settle_closes <ref> <merge-tree output> <message>: a merge of HEAD and <ref> whose every conflict is
 # either:
@@ -1414,19 +1412,9 @@ cmd_sync() {
     [ "$again" = 1 ] || break
   done
 
-  local head bk="backup none"
+  local head bk
   head=$(g rev-parse --short HEAD)
-  if uses_backup; then
-    if at_head backup; then
-      bk="backup at $head"; track_backup 0
-    else
-      bk="backup failed: ${why[backup]:-behind}"
-      # With origin down too this machine is offline, which says nothing about backup.
-      [ -n "${down[origin]:-}" ] || track_backup 1
-    fi
-  elif [ "$SYNC_NO_BACKUP" = 1 ] && has_remote backup; then
-    bk="backup left to the timer"
-  fi
+  bk=$(backup_verdict "$head")
   if has_remote origin && at_head origin; then
     log "COMPLETE: origin at $head, $bk"
   elif [ -n "${down[origin]:-}" ] && [ "$bk" = "backup at $head" ]; then
