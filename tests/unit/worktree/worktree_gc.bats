@@ -210,11 +210,22 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
-@test "a store that cannot answer for every repo pins a detached tree" {
+@test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
   make_squash_candidate
   git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach
+  # `prs all` exits 1 naming a stale repo and still prints every repo's rows: a merged row stays true
   ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
   ss_answer prs.all.rc 1
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: a store that prints nothing (or fails otherwise) keeps the tree
+  ss_answer prs.all.out ''
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  ss_answer prs.all.rc 2
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'not merged'

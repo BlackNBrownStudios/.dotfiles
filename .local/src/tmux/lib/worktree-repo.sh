@@ -278,25 +278,26 @@ wt_work_reason_fetched() {
 # wt_merged_pr_heads <dir> <branch> [<head>] -- the head oid of each MERGED PR from <branch>, one a line,
 # read from the PR store (pr_store) under the key of the forge <dir> lands on (so_checkout_store_key:
 # Forgejo for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18), plus <head>
-# (default <dir>'s HEAD) when any repo's store has a MERGED PR with that head. The head pass is what
-# answers for a PR whose branch the store lacks (a Forgejo PR first read after the merge deleted it,
-# fj_pr_row) and for a detached tree, whose PR may be another repo's: a review checkout in the wrong
-# repo's slot (2026-12-08). A full oid that a PR merged is on that repo's trunk, whatever the store.
-# With no <branch> only the head pass runs. Fails closed: no jq, a store that cannot answer (stale,
-# unlisted) or an oid that is not hex prints nothing, which keeps a tree; a merge the store has not
-# read yet keeps it until the next gc.
+# (default <dir>'s HEAD) when the branch read finds none and any repo's store has a MERGED PR with that
+# head. The head pass is what answers for a PR whose branch the store lacks (a Forgejo PR first read
+# after the merge deleted it, fj_pr_row) and for a detached tree, whose PR may be another repo's: a
+# review checkout in the wrong repo's slot (2026-12-08). A merged PR's head is on its forge, as the
+# branch read already trusts. It reads every repo's rows, a stale repo's too (pr_store --partial): a
+# merge the store holds stays true. Fails closed: no jq, a store that cannot answer or an oid that is
+# not hex prints nothing, which keeps a tree; a merge the store has not read yet keeps it until the next gc.
 wt_merged_pr_heads() {
-  local key head
+  local key head heads=''
   panel_have jq || return 1
   head=${3:-$(git -C "$1" rev-parse -q --verify HEAD)} || return 1
-  {
-    if [ -n "$2" ] && key=$(so_checkout_store_key "$1" 2>/dev/null); then
-      pr_store "$key" --state merged --branch "$2" 2>/dev/null |
-        jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .branch == $b) | .head_sha // empty' 2>/dev/null
-    fi
-    pr_store all --state merged 2>/dev/null |
-      jq -r --arg h "$head" 'first(.[] | select(.state == "MERGED" and .head_sha == $h)) | .head_sha' 2>/dev/null
-  } | grep -E '^[0-9a-f]{40,64}$'
+  if [ -n "$2" ] && key=$(so_checkout_store_key "$1" 2>/dev/null); then
+    heads=$(pr_store "$key" --state merged --branch "$2" 2>/dev/null |
+      jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .branch == $b) | .head_sha // empty' 2>/dev/null |
+      grep -E '^[0-9a-f]{40,64}$')
+  fi
+  [ -n "$heads" ] || heads=$(pr_store --partial all --state merged 2>/dev/null |
+    jq -r --arg h "$head" 'first(.[] | select(.state == "MERGED" and .head_sha == $h)) | .head_sha' 2>/dev/null |
+    grep -E '^[0-9a-f]{40,64}$')
+  [ -z "$heads" ] || printf '%s\n' "$heads"
   return 0
 }
 
