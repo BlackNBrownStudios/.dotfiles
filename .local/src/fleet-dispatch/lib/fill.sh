@@ -147,7 +147,7 @@ fill_day() {
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
-  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || stores_fresh 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells

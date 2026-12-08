@@ -295,7 +295,7 @@ EOF
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
   grep -q 'fill held: this store could not be brought up to origin' "$FLEET_DISPATCH_JOURNAL" || fail "the hold is not in the journal"
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
-  STORES_FRESH='' DRY=1 JUDGE_RC='' run fill_day 2
+  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day 2
   assert_success
   assert_output --partial 'would queue: game'
 }
@@ -305,7 +305,7 @@ EOF
   stub store-sync 'exit 1'
   DRY=0 JUDGE_RC='' fill_day 1 ask
   assert_equal "$FILL_HELD" ''
-  [ -z "${STORES_FRESH:-}" ] || fail "the ask floor checked the store"
+  [ -z "${FRESH_BOARD:-}" ] || fail "the ask floor checked the store"
 }
 
 @test "fill: a store brought up to origin reads each store by an origin fetch, never a full sync or a sync.log age, then promotes (ar-5954, ar-8263)" {
@@ -320,7 +320,7 @@ EOF
   ! grep -qxE 'sync ?|sync --store notes|age .*' "$NOTES_FIXTURE/calls.log" || fail "the read waited on a full sync or a sync.log age: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
-@test "fill: one store that is not at origin holds the fill, the other current, and a dry run still reads the board (ar-8263)" {
+@test "fill: the notes store not at origin holds the fill though the agent store is current (ar-8263)" {
   game_ready
   stub store-sync '[ "$1" != --store ]'   # the agent store reads current, the notes one does not
   DRY=0 JUDGE_RC='' fill_day 1

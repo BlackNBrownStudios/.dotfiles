@@ -5,6 +5,9 @@
 # is a queue transition, and a full sync took 7.8 to 16.5s (2026-12-02), so this covers one with room.
 # The sync then gives up on the lock with a SKIP line, never killed mid-merge.
 FRESH_LOCK_WAIT_S=60 # mechanism: a bound on a caller's wait behind one running sync, not an operator choice
+# The same bound for the whole-store form, whose callers cut it off at WORKER_PULL_SECS (60 s): a wait that ends at
+# half of that leaves the merge it then runs room to finish before the caller's timeout can kill it mid-merge.
+FRESH_STORE_LOCK_WAIT_S=30 # mechanism: a bound under the caller's timeout, not an operator choice
 
 # cmd_fresh [<slug>]: with no slug, the whole-store read (fresh_store, below); with one, make this clone's copy of queue item <slug> current with origin before a caller
 # decides on it. Fetches origin into a ref of this process's own (refs/store-sync/fresh-<pid>, deleted
@@ -71,7 +74,7 @@ fresh_store() {
   ref=$(g rev-parse -q --verify "$own") || ref=""
   [ -n "$ref" ] || return 1
   if ! g merge-base --is-ancestor "$ref" HEAD 2>/dev/null; then
-    ( LOCK_WAIT_S=$FRESH_LOCK_WAIT_S; QUIET=1; cmd_sync --no-backup ) >/dev/null 2>&1
+    ( LOCK_WAIT_S=$FRESH_STORE_LOCK_WAIT_S; QUIET=1; cmd_sync --no-backup ) >/dev/null 2>&1
   fi
   g merge-base --is-ancestor "$ref" HEAD 2>/dev/null && rc=0
   g update-ref -d "$own" 2>/dev/null

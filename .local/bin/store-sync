@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # store-sync - keep this machine's clone of a store and the shared remote one in step.
 #
-#   store-sync [--store agent|notes] [--now] [--bg]  commit, merge the remote, push origin, then backup
+#   store-sync [--store agent|notes] [--now] [--bg] [--no-backup]  commit, merge the remote, push origin, then backup (not with --no-backup)
 #   store-sync join [--keep-dirty]                   make this agent-store clone a peer (once per machine)
 #   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
 #   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
@@ -1308,7 +1308,7 @@ cmd_sync() {
     case "$a" in
       --now) mode=now; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
       --bg) bg=1 QUIET=1 ;;
-      --no-backup) SYNC_NO_BACKUP=1 ;;
+      --no-backup) SYNC_NO_BACKUP=1; fwd+=("$a") ;;
       *) die "unknown flag $a (try --help)" ;;
     esac
   done
