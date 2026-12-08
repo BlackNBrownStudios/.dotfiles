@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-ask lib/deliver.sh: Getting an answer back to its session: deliver, delivery-seen, wait-delivered, target, reopen, reopen-on-answer, resumable and mark-resumed, plus requeueing waiting items and filing board rows.
+# agent-ask lib/deliver.sh: Getting an answer back to its session: deliver, delivery-seen, wait-delivered, target, reopen, reopen-on-answer and mark-resumed, plus requeueing waiting items and filing board rows.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # answer_said <ask file> <answer> <by>: the answer as the asking session is told it; a judge's

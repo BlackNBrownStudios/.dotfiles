@@ -64,7 +64,8 @@ relay_proof() {
     why="$(quote_picks "$f" "$picked" "$quote")"; rc=$?
     case "$rc" in
       0) ;; 2) reading=1 ;;
-      *) echo "the quote '$quote' does not pick '$picked': $why" >&2; return 1 ;;
+      1) echo "the quote '$quote' does not pick '$picked': $why" >&2; return 1 ;;
+      *) return 1 ;;   # the store said why on stderr
     esac
   fi
   hits="$(human_words "$quote" "$made")" || return 1

@@ -14,7 +14,8 @@
 //!   recommendation, else 1 (reply).
 //! - `picked OPTIONS TEXT`: the one option the reply picks, no newline; nothing when it picks none.
 //! - `quote-picks FILE OPTION QUOTE`: exit 0 when the human's words pick OPTION of the ask in FILE;
-//!   else why, and 1 when they name another option, 2 when they name none and miss its note.
+//!   else why, and 1 when they name another option, 2 when they name none and miss its note. An
+//!   unreadable FILE is a store error, never 1 or 2.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
@@ -332,9 +333,7 @@ fn reply_op(c: &Call) -> Result<Out, String> {
         "quote-picks" => {
             let (file, opt) = (c.word(0, "a file")?, c.word(1, "an option")?);
             let quote = c.word(2, "the quote")?;
-            let Some(ask) = Ask::read(Path::new(file)) else {
-                return Ok((format!("cannot read the ask file {file}\n"), EX_MISSING));
-            };
+            let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
             Ok(
                 match reply::quote_picks(ask.get("options"), ask.get("option_notes"), opt, quote) {
                     Ok(()) => (String::new(), 0),
@@ -605,12 +604,8 @@ mod tests {
             ("they name keep, not drop\n".into(), 1)
         );
         assert_eq!(run(&["quote-picks", "--", &f, "drop", "yes"]).unwrap().1, 2);
-        assert_eq!(
-            run(&["quote-picks", "--", "/no/such", "drop", "x"])
-                .unwrap()
-                .1,
-            1
-        );
+        // An unreadable file is a store error, never the reading's 1 ("they name another option").
+        assert!(run(&["quote-picks", "--", "/no/such", "drop", "x"]).is_err());
     }
 
     #[test]
