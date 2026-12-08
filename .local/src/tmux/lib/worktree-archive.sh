@@ -14,6 +14,18 @@ wt_archive_refs_clear() {
   git -C "$1" for-each-ref --format='delete %(refname)' "$WT_ARCHIVE_REFS/" | git -C "$1" update-ref --stdin
 }
 
+# bundle_fits <file> <name>: rc 3, and says so, when the bundle is over the archive's cap. The
+# archive is in the agent store, whose backup (GitHub) refuses a file over 100 MB, and a refused
+# file fails every later push: on 2026-12-08 two 160 MB bundles (a whole repo's history, none of it
+# on a remote ref) held the store's sync lock for hours. Such a tree stays.
+bundle_fits() {
+  local size max=${WT_ARCHIVE_MAX_BYTES:-50000000} # mechanism: half of GitHub's 100 MB file limit
+  size=$(wc -c < "$1")
+  [ "$size" -le "$max" ] && return 0
+  panel_fail "kept $2: its bundle is $((size / 1000000)) MB, over the archive's $((max / 1000000)) MB"
+  return 3
+}
+
 # cmd_archive <path> -- save a held tree's work to a verified bundle, then remove the tree: the
 # end of a tree nobody is in whose work exists nowhere else (README "Worktree states", held).
 # Uncommitted changes, untracked files included and ignored ones (Library/, builds, .env) not,
@@ -21,7 +33,7 @@ wt_archive_refs_clear() {
 # The bundle holds that commit and its history minus what any remote has, at
 # $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle; `wt revive <bundle>` puts it back. The tree
 # goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
-# claimed, a submodule holds work, a nested repo is no submodule), 2 when its state cannot be read or the bundle could not be
+# claimed, a submodule holds work, a nested repo is no submodule, the bundle is over the cap), 2 when its state cannot be read or the bundle could not be
 # written or verified.
 cmd_archive() {
   local path name work rc occ main repo out sub lock
@@ -104,10 +116,10 @@ wt_archive_tree() {
   mkdir -p "$dir/$repo" && chmod 700 "$dir" || { panel_fail "kept $name: cannot create $dir/$repo"; return 2; }
   file="$dir/$repo/$name@$(date -u +%Y%m%dT%H%M%SZ).bundle"
   out=$(git -C "$main" bundle create "$file" "$ref" --not --remotes 2>&1) &&
-    out=$(git -C "$main" bundle verify "$file" 2>&1)
+    out=$(git -C "$main" bundle verify "$file" 2>&1) && bundle_fits "$file" "$name"
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    rm -f "$file"
+    rm -f "$file"; [ "$rc" != 3 ] || return 1
     panel_fail "kept $name: its bundle did not verify: ${out##*$'\n'}"
     return 2
   fi

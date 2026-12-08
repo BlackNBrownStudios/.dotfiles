@@ -26,6 +26,58 @@ cmd_bump() {
   esac
 }
 
+# place <slug> (--after <slug> | --first | --clear): the human's place in the queue, a `pos:` number on a queued item.
+# ORDER sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
+# the rest follows. A placed item sorts before every unplaced one, so a drop after an unplaced row pins each queued
+# item up to that row too (a red keeps its own first place and is never pinned): the table then reads as dropped.
+# pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
+# ahead of every placed one; --clear drops its place. The order is read before the lock (it asks notes), the writes
+# take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
+# (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
+cmd_place() {
+  local usage="usage: agent-queue place <slug> (--after <slug> | --first | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
+  local f snap plan s p
+  case "$mode" in
+    --after) [ -n "$target" ] && [ "$target" != "$slug" ] || die "--after needs another queued item's slug: $usage" ;;
+    --first | --clear) [ -z "$target" ] || die "$mode takes no slug: $usage" ;;
+    *) die "$usage" ;;
+  esac
+  if [ "$mode" = --clear ]; then
+    lock
+    f="$(find_item "$slug")"; [[ "$f" == */queued/* ]] || die "nothing queued with slug $slug"
+    if [ -n "$(fm_get "$f" pos)" ]; then
+      header_del "$f" pos
+      item_event item-set "$f" --why "pos cleared"
+    fi
+    echo "$slug -> no place"
+    return 0
+  fi
+  snap="$(collect queued)" || die "could not read the queue"
+  jq -e --arg s "$slug" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $slug"
+  jq -e --arg s "$slug" 'any(.[]; .slug == $s and ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null)' <<<"$snap" >/dev/null || die "$slug is red: a red item keeps its own place"
+  [ "$mode" = --first ] || jq -e --arg s "$target" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $target"
+  plan="$(jq -r --arg x "$slug" --arg a "$target" '
+    def red: ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) != null;
+    def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
+    def num: if placed then (.pos | tonumber) else 0 end;
+    . as $all | [.[] | select(.slug != $x)] as $rest
+    | (if $a == "" then -1 else ($rest | map(.slug) | index($a)) end) as $i
+    | [$rest | to_entries[] | select((.value | red | not) and ((.value | placed) or .key <= $i))] as $keep
+    | ($keep | map(select(.key <= $i)) | length) as $k
+    | ([$keep[:$k][].value.slug] + [$x] + [$keep[$k:][].value.slug]) as $order
+    | ($all | map({(.slug): num}) | add) as $cur
+    | $order | to_entries[] | select(.value as $sl | $cur[$sl] != (.key + 1)) | "\(.value) \(.key + 1)"' <<<"$snap")" || die "could not work out the place"
+  lock
+  while read -r s p; do
+    [ -n "$s" ] || continue
+    f="$(find_item "$s")" || f=""
+    if [[ "$f" != */queued/* ]]; then [ "$s" != "$slug" ] || die "$slug left the queued state"; continue; fi
+    fm_set "$f" pos "$p"
+    item_event item-set "$f" --why "pos=$p"
+  done <<<"$plan"
+  echo "$slug -> place $(fm_get "$(find_item "$slug")" pos)"
+}
+
 # check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
