@@ -126,6 +126,12 @@ fn str_list(v: &Value) -> bool {
     }
 }
 
+/// A spec's where and unless are null or objects of lists of strings, its has null or a list of
+/// strings.
+fn lists_ok(m: &Value) -> bool {
+    prefix_map(m.at("where")) && prefix_map(m.at("unless")) && str_list(m.at("has"))
+}
+
 /// `.k` where jq would fail on a value that is neither an object nor null.
 fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     matches!(v, Value::Obj(_) | Value::Null).then(|| v.at(k))
@@ -138,9 +144,7 @@ fn ledger_spec(x: &Value) -> Option<Value> {
     let ok = id.as_str().is_some()
         && field(l, "stage")?.as_str().is_some()
         && l.at("action").as_str().is_some()
-        && prefix_map(l.at("where"))
-        && prefix_map(l.at("unless"))
-        && str_list(l.at("has"));
+        && lists_ok(l);
     ok.then(|| obj(vec![("id", id.clone()), ("ledger", l.clone())]))
 }
 
@@ -193,10 +197,7 @@ fn specs(r: &Value, k: &str) -> Option<Vec<Value>> {
 
 /// A forward move's spec: a string action, with where, unless and has of strings.
 fn fwd_ok(m: &Value) -> bool {
-    field(m, "action").is_some_and(|a| a.as_str().is_some())
-        && prefix_map(m.at("where"))
-        && prefix_map(m.at("unless"))
-        && str_list(m.at("has"))
+    field(m, "action").is_some_and(|a| a.as_str().is_some()) && lists_ok(m)
 }
 
 /// The registry's states, arrows and the ledger specs `flow` counts; None when it names no state,
@@ -241,14 +242,15 @@ fn starts(e: &Value, f: &str, ps: &Value) -> bool {
 /// prefixes, each `has` field is set and no `unless` field starts with one of its prefixes.
 fn hit(e: &Value, stage: &Value, l: &Value) -> bool {
     let entries = |k: &str| match l.at(k) {
-        Value::Obj(kv) => kv.clone(),
-        _ => Vec::new(),
+        Value::Obj(kv) => kv.as_slice(),
+        _ => &[],
     };
     e.at("stage") == stage
         && e.at("action") == l.at("action")
         && entries("where").iter().all(|(f, ps)| starts(e, f, ps))
         && l.at("has").items().iter().all(|k| {
-            !matches!(e.at(&k.text()), Value::Null) && e.at(&k.text()).as_str() != Some("")
+            let v = e.at(&k.text());
+            !matches!(v, Value::Null) && v.as_str() != Some("")
         })
         && !entries("unless").iter().any(|(f, ps)| starts(e, f, ps))
 }
@@ -274,15 +276,20 @@ fn needles(actions: &[&str]) -> Vec<String> {
 }
 
 /// Adds a line's intake and land-failed events to `steps`; a line that is not all JSON objects
-/// turns it to None, as the slurping jq failed.
-fn keep_steps(line: &str, steps: &mut Option<Vec<Value>>) {
+/// turns it to None, as the slurping jq failed. Returns the line's value when it holds exactly
+/// one, so the caller need not parse it again.
+fn keep_steps(line: &str, steps: &mut Option<Vec<Value>>) -> Option<Value> {
     let vals: Result<Vec<Value>, usize> = json::stream(line).map(|r| r.map(|(v, _)| v)).collect();
+    let one = match &vals {
+        Ok(v) if v.len() == 1 => Some(v[0].clone()),
+        _ => None,
+    };
     match (vals, steps.as_mut()) {
         (Ok(vals), Some(out)) => {
             for v in vals {
                 if !matches!(v, Value::Obj(_)) {
                     *steps = None;
-                    return;
+                    return one;
                 }
                 if v.at("stage").as_str() == Some("intake")
                     || v.at("action").as_str() == Some("land-failed")
@@ -298,6 +305,7 @@ fn keep_steps(line: &str, steps: &mut Option<Vec<Value>>) {
         }
         _ => *steps = None,
     }
+    one
 }
 
 /// Reads the ingest record once for every count over it. The action and stage cuts are text
@@ -311,21 +319,21 @@ pub(super) fn read_ingest(text: &str, t: i64) -> Ingest {
         gates: Vec::new(),
         promote: Vec::new(),
     };
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    for line in lines {
-        if step_needles.iter().any(|n| line.contains(n.as_str())) {
-            keep_steps(line, &mut ing.steps);
-        }
-        let parsed = json::parse(line);
+    for line in text.split_terminator('\n') {
+        let kept = if step_needles.iter().any(|n| line.contains(n.as_str())) {
+            keep_steps(line, &mut ing.steps)
+        } else {
+            None
+        };
+        let parsed = kept.or_else(|| json::parse(line));
         let Some(e) = parsed.as_ref().filter(|v| matches!(v, Value::Obj(_))) else {
             continue;
         };
+        let at = std::cell::OnceCell::new();
+        let ep = || *at.get_or_init(|| epoch(e.at("ts")));
         if let Some(ts) = e.at("ts").as_str() {
             if json::head(ts, 10) >= day.as_str() {
-                let x = epoch(e.at("ts")).unwrap_or(0);
+                let x = ep().unwrap_or(0);
                 if x > t - 86_400 && x <= t {
                     ing.flow.push(e.clone());
                 }
@@ -336,12 +344,12 @@ pub(super) fn read_ingest(text: &str, t: i64) -> Ingest {
             && (e.at("action").as_str() != Some("skipped")
                 || e.at("stage").as_str() == Some("dispatch"))
         {
-            if let Some(x) = epoch(e.at("ts")).filter(|&x| x <= t) {
+            if let Some(x) = ep().filter(|&x| x <= t) {
                 ing.gates.push((x, e.clone()));
             }
         }
         if line.contains("\"stage\":\"promote\"") && e.at("stage").as_str() == Some("promote") {
-            if let Some(x) = epoch(e.at("ts")).filter(|&x| x <= t && x > t - 86_400) {
+            if let Some(x) = ep().filter(|&x| x <= t && x > t - 86_400) {
                 ing.promote.push((x, e.clone()));
             }
         }

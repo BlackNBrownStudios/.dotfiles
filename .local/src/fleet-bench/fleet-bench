@@ -473,7 +473,7 @@ BENCH_HEADROOM="${BENCH_HEADROOM:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/h
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor} (fleet-dispatch pass_record)
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
-: "${BENCH_INTAKE_DIR:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/inbox-triage}"   # the intake runner's agent-proof state: its hold and activity.log (pipeline.rs `intake`)
+: "${BENCH_INTAKE_DIR:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/inbox-triage}"   # the intake runner's agent-proof state: its hold and activity.log (pipeline/ingest.rs `intake`)
 : "${BENCH_INTAKE_TAIL:=1000}"   # mechanism: the outcome lines of its activity.log pipeline_json reads, over two days of passes (up to 390 a day, 2026-11-24..29)
 BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: more than a day of passes (about 1000 a day, 2026-11-23)
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
@@ -619,10 +619,10 @@ def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
 # a board feed row on the agent boards of profile $p in a project with automation on: the unit
 # dispatch pulls from. on_board is the open or started one. board_open (board_reading) and the pipeline
-# backlog step (pipeline.rs steps_now, the same rule in Rust until board_reading is ported) both count these.
+# backlog step (pipeline/steps.rs steps_now, the same rule in Rust until board_reading is ported) both count these.
 def agent_row($p): .profile == $p and .lane == "agent" and .automation != false;
 def on_board($p): agent_row($p) and (.state == "open" or .state == "doing");
-# an ingest.jsonl event the human wrote by hand (writer "human" or none); pipeline.rs `door` reads the same rule
+# an ingest.jsonl event the human wrote by hand (writer "human" or none); pipeline/ingest.rs `door` reads the same rule
 def human_writer: (.by // "") | IN("", "human");
 # the number at the end of a row id (ar-12 -> 12), null when it has none
 def id_num: (capture("-(?<n>[0-9]+)$") | .n | tonumber) // null;

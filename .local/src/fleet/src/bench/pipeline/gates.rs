@@ -1,7 +1,7 @@
 //! The counts three stages carry: the dispatch stage's `gates`, the intake stage's `cap_today` and
 //! the promote stage's `promote_24h`.
 
-use super::{max_of, mins, num, obj, pct_index, st};
+use super::{counted, max_of, mins, num, obj, pct_index, st};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -89,7 +89,7 @@ fn gate_rows(mut spans: Vec<(String, i64, Option<i64>)>, t: i64) -> Value {
         let last = out.last_mut().expect("pushed above");
         match end {
             None => last.1.push(mins(t, since as f64)),
-            Some(end) if end > t - 86_400 => last.2.push(((end - since) as f64 / 60.0).floor()),
+            Some(end) if end > t - 86_400 => last.2.push(mins(end, since as f64)),
             Some(_) => {}
         }
     }
@@ -159,21 +159,9 @@ fn distinct(xs: &[&Value]) -> usize {
 /// The promotions by the board they came from, most first, the top 4 as {project, n}.
 fn by_board(p: &[&Event]) -> Value {
     let blank = Value::Str(String::new());
-    let mut froms: Vec<Value> = p
-        .iter()
-        .map(|(_, x)| x.or("from", &blank).clone())
-        .collect();
-    froms.sort_by(json::cmp);
-    let mut boards: Vec<(Value, usize)> = Vec::new();
-    for f in froms {
-        match boards.last_mut() {
-            Some((b, n)) if json::cmp(b, &f) == Ordering::Equal => *n += 1,
-            _ => boards.push((f, 1)),
-        }
-    }
-    boards.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| json::cmp(&a.0, &b.0)));
+    let froms = p.iter().map(|(_, x)| x.or("from", &blank).clone());
     Value::Arr(
-        boards
+        counted(froms.collect())
             .into_iter()
             .take(4)
             .map(|(b, n)| obj(vec![("project", b), ("n", num(n as f64))]))

@@ -473,13 +473,13 @@ pipeline_record() {
 # `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first (the largest score of them first),
 # then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
 # whose age p90 is furthest past its bound, null while every step is inside it. A source that cannot
-# be read leaves its numbers null. doors_24h, out_24h, loops and exits count the ingest record's 24h (pipeline.rs `flow`; loops and
+# be read leaves its numbers null. doors_24h, out_24h, loops and exits count the ingest record's 24h (pipeline/ingest.rs `flow`; loops and
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 #
 # The snapshot's stages carry three more counts, each read from the store that owns it. The dispatch stage gets `gates`, the work dispatch passed over, by gate. A row's or item's wait at a gate
 # runs from its dispatch `skipped` event (`--why "gate=<id>..."`, written when the gate changes) to its next
-# `skipped` at another gate or its next move, any action in pipeline.rs GATE_ENDS. An item's events
+# `skipped` at another gate or its next move, any action in pipeline/ingest.rs GATE_ENDS. An item's events
 # join its row's through the event that names both (item-added, promoted). Each gate gets
 # {gate, held, oldest_min, ended_24h, wait_p50_min, wait_p90_min}: held counts the waits still open, oldest_min is
 # the longest of those, and the percentiles cover the waits that ended in the last 24h. The list is sorted by held,
@@ -493,7 +493,7 @@ pipeline_record() {
 # (dispatch.LOW_WATER, null when unread), queued (the queued step's wip), holder (the fleet lease holder now, which
 # runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 #
-# The reads are gathered here and computed by `fleet-bench store pipeline-json` (src/bench/pipeline.rs, which also
+# The reads are gathered here and computed by `fleet-bench store pipeline-json` (src/bench/pipeline/, which also
 # holds the stage registry check, the 24h counts over the ingest record and the intake runner's passes). Each source
 # goes in as a file only when its command answered, so one that did not leaves its numbers null.
 pipeline_json() {

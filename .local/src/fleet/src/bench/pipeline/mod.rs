@@ -103,8 +103,8 @@ fn mdur(x: f64) -> String {
     }
 }
 
-/// The entry's `tally`: each value counted, most first then by value, the top 3 as {reason, n}.
-fn tally(mut xs: Vec<Value>) -> Value {
+/// Each value with its count, most first then by value (jq's `group_by(.)` then `sort_by(-n, .)`).
+fn counted(mut xs: Vec<Value>) -> Vec<(Value, usize)> {
     xs.sort_by(json::cmp);
     let mut groups: Vec<(Value, usize)> = Vec::new();
     for x in xs {
@@ -114,8 +114,13 @@ fn tally(mut xs: Vec<Value>) -> Value {
         }
     }
     groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| json::cmp(&a.0, &b.0)));
+    groups
+}
+
+/// The entry's `tally`: each value counted, most first then by value, the top 3 as {reason, n}.
+fn tally(xs: Vec<Value>) -> Value {
     Value::Arr(
-        groups
+        counted(xs)
             .into_iter()
             .take(3)
             .map(|(r, n)| obj(vec![("reason", r), ("n", num(n as f64))]))

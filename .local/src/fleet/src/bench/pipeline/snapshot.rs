@@ -4,7 +4,7 @@
 use super::gates::{cap_today, gates, promote};
 use super::ingest::{flow, Reg};
 use super::steps::{steps_now, Reads, Step};
-use super::{max_of, mdur, num, obj, or_null, pct_rank, put, st};
+use super::{max_of, mdur, mins, num, obj, or_null, pct_rank, put, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -35,7 +35,7 @@ impl<'a> Ctx<'a> {
     fn new(r: &'a Reads) -> Self {
         let held_min = match r.stop.at("since") {
             Value::Null => (r.headroom != Value::Null).then_some(0.0),
-            s => s.as_f64().map(|s| ((r.t as f64 - s) / 60.0).floor()),
+            s => s.as_f64().map(|s| mins(r.t, s)),
         };
         let flows = (r.record.at("steps").items().iter())
             .map(|s| (s.at("step").text(), s))
