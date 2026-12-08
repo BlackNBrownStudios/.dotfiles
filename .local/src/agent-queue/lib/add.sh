@@ -701,6 +701,20 @@ add_resolve() {
   [ -n "$slug" ] || die "could not derive a slug; pass --slug"
 }
 
+# add_row_type: the add's `type(area): title` on the first line or --title, parsed by the grammar's one home
+# before the lock (ar-5606), into cmd_add's ctype, carea, line and ctitle. Its title (the line itself when it is
+# untyped) is what land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
+add_row_type() {
+  line="$(head -1 <<<"${title:-$text}")"
+  ctype='' carea='' ok='' ctitle="$line"
+  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
+    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
+  else
+    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
+  fi
+  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
+}
+
 # add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
 add_admit() {
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
@@ -714,17 +728,6 @@ add_admit() {
     check_after "$after" "$slug"
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
-  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
-  # its title (the line itself when it is untyped) is what land_step reads.
-  local line ctitle
-  line="$(head -1 <<<"${title:-$text}")"
-  ctype='' carea='' ok='' ctitle="$line"
-  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
-    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
-  else
-    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
-  fi
-  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
   # A queue item's landing of its open PR is work under way, not a new idea (land_step).
   under_way=''
   [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1
@@ -928,7 +931,7 @@ cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
@@ -941,8 +944,9 @@ cmd_add() {
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   add_check_args
   add_resolve
+  add_row_type
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
+  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit
   add_hold
   add_takes
