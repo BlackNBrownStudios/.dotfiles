@@ -14,13 +14,6 @@ const askst = { open: {}, sending: {}, escaped: {} };
 function drawAsks() {
   if (st.tab === "home") renderHome();
 }
-// Only the Parked fold reads asks here: the asks that wait on you are Home's Needs you rows, each
-// carrying its own record (`need.ask`), so no second read of them exists to disagree with it.
-async function refreshAsks() {
-  await Promise.all([pkd.refresh(), refreshWaiting()]);
-  drawAsks();
-}
-
 // The sidebar badge: the server's count of Needs you rows (/api/home/waiting, hub_core
 // Home::waiting), the same number Home lists and Queue and Log link. Read through query.js on every
 // page (the sidebar always shows), and kept, so a page opened again draws the last count at once;
@@ -251,9 +244,9 @@ async function answerCard(card, e) {
   markSending(key, quoted(answer.trim()));
   try { await mutate({ route: "/api/asks/answer", params: { id, answer }, throws: true }); }
   catch (x) { markSending(key, "", x.message); return; }
-  // Answered: the server has closed it, so the badge and Home read again (Home's click handler refreshes the list).
+  // Answered: the server has closed it, so the badge reads again (Home's click handler refreshes the list).
   delete askst.sending[key];
-  refreshAsks();
+  refreshWaiting();
 }
 
 // Park an ask off Needs you, or put a parked one back; either way it moves between the lists.
@@ -262,8 +255,8 @@ async function parkAsk(id, unpark) {
   if (askst.sending[key]) return;
   markSending(key, unpark ? "unpark" : "park");
   askst.parkErr = "";
-  // Done, the row leaves the Parked list now, on a copy (mutate into), never the answer drawn; the
-  // read refreshAsks starts below says the rest.
+  // Done, the row leaves the Parked list now, on a copy (mutate into), never the answer drawn;
+  // Home's queryTab (home.js homeQ) hands the list that copy, and refreshHome below reads the rest.
   const gone = (d) => {
     if (!d?.rows?.some((a) => a.id === id)) return undefined;
     d.rows = d.rows.filter((a) => a.id !== id); d.table.total--; d.table.shown--;
@@ -272,16 +265,15 @@ async function parkAsk(id, unpark) {
   try { await mutate({ route: "/api/asks/park", params: { id, unpark }, into: { [PARKED_API]: gone }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
-  const p = queryPeek(pkd.path()); // the list is on no queryTab: it takes the copy here
-  if (p && p.path === pkd.path()) pkd.take(p);
   drawAsks();
-  refreshAsks();
+  refreshWaiting();
   if (typeof refreshHome === "function") refreshHome();
 }
 
 // Home's Parked fold: the asks parked until a date, soonest back first, shut until opened. The
 // shared table (table.js) under its own `p` view keys (pq, ps, psort, pdir, ppg), served by
-// /api/asks/parked (hub_core::parked_asks). A search in it repaints only its own rows, so typing
+// /api/asks/parked (hub_core::parked_asks) and read only by Home (home.js homeQ): that read runs
+// agent-ask on the server, uncached, so a page on another tab never waits on it. A search in it repaints only its own rows, so typing
 // keeps focus; another table's search leaves it for the next draw (home.js HOME_TABLES).
 const PARKED_PRE = "p", PARKED_API = "/api/asks/parked";
 const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question: ["question"], ask: ["ask"] };

@@ -680,9 +680,7 @@ function dispatch(ev) {
     // A resync reads the screen once, below with the transcript.
     if (ev.kind === "sessions" && st.view === "screen") loadScreen();
   }
-  if (ev.kind === "asks" || ev.kind === "resync") {
-    refreshAsks();
-  } else if (ev.kind === "queue" || ev.kind === "watch") refreshWaiting();
+  if (["asks", "resync", "queue", "watch"].includes(ev.kind)) refreshWaiting();
   if (ev.kind === "transcript") noteWrite(ev.session);
   // Back from a hidden tab with a session in view: the human is looking at it again.
   if (ev.kind === "resync" && st.sel && viewing(st.sel.session)) markSeen(st.sel.session);
@@ -713,7 +711,7 @@ function connect() {
     const was = conn.down;
     Object.assign(conn, { open: true, down: 0, retrying: false });
     const read = refreshAgents();
-    refreshAsks();
+    refreshWaiting();
     if (st.sel) load();
     // The action table (GET /api/action) is the server binary's own: it changes only with a new
     // one, which drops the stream, and no event names it. So a reopen after a drop reads it again.

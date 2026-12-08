@@ -38,7 +38,7 @@ const ctx = vm.createContext({
   setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, MutationObserver: function () { this.observe = () => {}; },
   requestAnimationFrame: (f) => f(), performance,
   // Reads and drawing other scripts own (waiting.js, home.js, sessions.js); this test loads app.js alone.
-  refreshAsks: () => Promise.resolve(), refreshHome: () => Promise.resolve(), renderBadge() {}, sst: { render() {} }, renderHome() {},
+  refreshWaiting: () => Promise.resolve(), refreshHome: () => Promise.resolve(), renderBadge() {}, sst: { render() {} }, renderHome() {},
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "app.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const settle = () => new Promise((r) => setImmediate(r));

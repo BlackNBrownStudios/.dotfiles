@@ -82,14 +82,16 @@ function takeHome(p, path) {
   if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) { hst.unfold = true; askst.open.decide = true; } } else hst.gone = want; hst.want = null; }
 }
 
-// Home's four reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
-// which reads nine tabs), Since last night (the slowest) and the work chain (/api/home/chain,
-// hub_core::chain). Each draws as it lands, and the last good answer of each stays up under a
-// failed re-read. The browser keeps them, so Home opened again draws at once.
+// Home's five reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
+// which reads nine tabs), Since last night (the slowest), the work chain (/api/home/chain,
+// hub_core::chain) and the Parked fold (waiting.js pkd). Each draws as it lands, and the last good
+// answer of each stays up under a failed re-read. The browser keeps them, so Home opened again
+// draws at once. The parked list is read here and nowhere else: no other tab draws it.
 const HOME_READS = { "/api/home/cards": ["cards", "cardsErr"], "/api/home/chain": ["chain", "chainErr"] };
 const homeQ = queryTab("home", {
-  reads: () => [homePath(), "/api/home/cards", "/api/briefing", "/api/home/chain"],
+  reads: () => [homePath(), "/api/home/cards", "/api/briefing", "/api/home/chain", pkd.path()],
   got(p, path) {
+    if (p.key === PARKED_API) { if (p.path === path || p.errPath === path) pkd.take(p); return; }
     // What this browser kept for another search is not this view's list.
     if (p.kept && p.path !== path) return;
     if (p.kept) hst.kept[p.key] = p.at; else delete hst.kept[p.key];
