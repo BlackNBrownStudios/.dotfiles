@@ -657,12 +657,27 @@ impl<'a> Eval<'a> {
         desk_scan: bool,
     ) -> Hold {
         let dep = if dep.is_empty() { file } else { dep };
+        let mut h = self.after_hold(after, tags, file, dep);
+        if !h.why.is_empty() || tags.is_empty() {
+            return h;
+        }
+        let at = self.tag_clock(tags);
+        for tag in tags.split_whitespace() {
+            if let Some((why, dead)) = self.tag_hold(tag, tags, file, dep, &at, desk_scan) {
+                (h.why, h.dead) = (why, dead);
+                return h;
+            }
+        }
+        h
+    }
+
+    /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
+    /// since it never releases. A validate item stacked on the PR it reviews waits on none.
+    fn after_hold(&mut self, after: &str, tags: &str, file: &str, dep: &str) -> Hold {
         let mut h = Hold {
             stack: self.review_stack(dep, tags, after),
             ..Hold::default()
         };
-        // Every slug in after: must have closed ok; a dead one wins, since it never releases. A
-        // validate item stacked on the PR it reviews waits on none.
         let afters: Vec<&str> = if h.stack.is_empty() {
             after.split_whitespace().collect()
         } else {
@@ -674,20 +689,7 @@ impl<'a> Eval<'a> {
             match self.after_status(s).as_str() {
                 "ok" => {}
                 "" => {
-                    let mut stk = self.stack_pr(s);
-                    if !stk.is_empty() && !self.stack_dependent(dep) {
-                        stk.clear();
-                    }
-                    if !stk.is_empty() && !has_word(tags, "validate") {
-                        let project = if dep.is_empty() {
-                            self.w.add_project.clone()
-                        } else {
-                            head(dep, "project")
-                        };
-                        if !self.same_checkout(&stk, &project) {
-                            stk.clear();
-                        }
-                    }
+                    let stk = self.after_stack(s, tags, dep);
                     if stk.is_empty() {
                         live.push(s.to_string());
                     } else {
@@ -717,105 +719,130 @@ impl<'a> Eval<'a> {
         h.stack = stacks.join(" ");
         if !live.is_empty() {
             h.why = format!("after {}", live.join(" "));
-            return h;
         }
-        if tags.is_empty() {
-            return h;
+        h
+    }
+
+    /// The open PR the item `dep` stacks on for its live after: slug `s`, empty when it waits:
+    /// the slug has none, the item does not stack (stack_dependent), or the PR's repo is not the
+    /// item's checkout (same_checkout; a validate item's worktree is cut in the PR's repo).
+    fn after_stack(&mut self, s: &str, tags: &str, dep: &str) -> String {
+        let stk = self.stack_pr(s);
+        if stk.is_empty() || !self.stack_dependent(dep) {
+            return String::new();
         }
+        if !has_word(tags, "validate") {
+            let project = if dep.is_empty() {
+                self.w.add_project.clone()
+            } else {
+                head(dep, "project")
+            };
+            if !self.same_checkout(&stk, &project) {
+                return String::new();
+            }
+        }
+        stk
+    }
+
+    /// The moment the tags are judged at: AGENT_QUEUE_NOW or now, local, and the night a
+    /// nightly: tag judges (the item's at: date, else the newest night).
+    fn tag_clock(&self, tags: &str) -> TagClock {
         let stamp = match self.w.now.as_deref().filter(|n| !n.is_empty()) {
             Some(n) if n.contains('T') => n.to_string(),
             Some(n) => format!("{}T{n}", clock::local_day(self.now)),
             None => clock::local_minute(self.now),
         };
         let hm = stamp.split_once('T').map_or("", |(_, t)| t).to_string();
-        // A nightly: hold judges the night of the item's at: date, else the newest night.
         let nday = tags
             .split_whitespace()
             .filter_map(|t| t.strip_prefix("at:"))
             .filter_map(|d| d.get(..11).filter(|p| at_moment(&format!("at:{p}00:00"))))
             .next_back()
             .map_or(String::new(), |p| p[..10].to_string());
-        for tag in tags.split_whitespace() {
-            if at_clock(tag) {
-                let now: Option<i64> = hm.replacen(':', "", 1).parse().ok();
-                let at: i64 = tag[3..].replace(':', "").parse().unwrap_or(0);
-                if now.is_none_or(|n| n < at) {
-                    h.why = tag.into();
-                    return h;
-                }
-            } else if at_moment(tag) {
-                if stamp.as_str() < &tag[3..] {
-                    h.why = tag.into();
-                    return h;
-                }
-            } else if let Some(r) = pr_tag(tag) {
-                match self.memo(tag, |e| e.pr_state(r)).as_str() {
-                    "MERGED" => {}
-                    // Closed unmerged, it can never release: say so.
-                    "CLOSED" => {
-                        h.dead = true;
-                        h.why = format!("{tag} closed unmerged, never releases: cancel the item or set its tags without it");
-                        return h;
-                    }
-                    _ => {
-                        h.why = format!("{tag} not merged");
-                        return h;
-                    }
-                }
-            } else if let Some(repo) = tag.strip_prefix("nightly:").filter(|r| !r.is_empty()) {
-                let st = stamp.clone();
-                let v = self.memo(&format!("nightly:{repo}@{nday}"), |e| {
-                    e.nightly_pending(repo, &st, &nday)
-                });
-                if !v.is_empty() {
-                    h.why = format!("{tag} ({v})");
-                    return h;
-                }
-            } else if let Some(spec) = tag.strip_prefix("ask:").filter(|r| !r.is_empty()) {
-                let v = self.memo(tag, |e| e.ask_pending(spec));
-                if !v.is_empty() {
-                    h.dead = asks::dead(&v);
-                    h.why = format!("{tag} ({v})");
-                    if h.dead {
-                        h.why.push_str(", dead: that ask is closed and never releases it; settle-after --all sends it back to its row");
-                    }
-                    return h;
-                }
-            } else if tag.len() > 5 && tag.starts_with("hold:") {
-                // An item that passes on a grant takes no desk turn either.
-                let item = if file.is_empty() { dep } else { file };
-                let Resource::Held(why) = self.hold_tag(tag, item) else {
-                    continue;
-                };
-                if !why.is_empty() {
-                    h.why = format!("{tag} ({why})");
-                    return h;
-                }
-                if !desk_scan {
-                    h.why = self.desk_wait(&tag[5..], tags, file);
-                    if !h.why.is_empty() {
-                        return h;
-                    }
-                }
-            } else if board_form(tag) {
-                // A tag edited past check_tags into the wrong shape holds rather than starting
-                // before its key (ar-6837).
-                if !rbw_form(tag) {
-                    h.dead = true;
-                    h.why = format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)");
-                    return h;
-                }
-                // One rbw list a call, however many rbw: tags it reads.
-                let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
-                let v = rbw_pending(&tag[4..], &listing);
-                if !v.is_empty() {
-                    h.why = format!("{tag} ({v})");
-                    return h;
-                }
-            }
-        }
-        h
+        TagClock { stamp, hm, nday }
     }
+
+    /// One tag's hold, `(why, dead)`, or None when it does not hold.
+    fn tag_hold(
+        &mut self,
+        tag: &str,
+        tags: &str,
+        file: &str,
+        dep: &str,
+        at: &TagClock,
+        desk_scan: bool,
+    ) -> Option<(String, bool)> {
+        let held = |why: String| Some((why, false));
+        if at_clock(tag) {
+            let now: Option<i64> = at.hm.replacen(':', "", 1).parse().ok();
+            let when: i64 = tag[3..].replace(':', "").parse().unwrap_or(0);
+            return now
+                .is_none_or(|n| n < when)
+                .then(|| (tag.to_string(), false));
+        }
+        if at_moment(tag) {
+            return (at.stamp.as_str() < &tag[3..]).then(|| (tag.to_string(), false));
+        }
+        if let Some(r) = pr_tag(tag) {
+            return match self.memo(tag, |e| e.pr_state(r)).as_str() {
+                "MERGED" => None,
+                // Closed unmerged, it can never release: say so.
+                "CLOSED" => Some((format!("{tag} closed unmerged, never releases: cancel the item or set its tags without it"), true)),
+                _ => held(format!("{tag} not merged")),
+            };
+        }
+        if let Some(repo) = tag.strip_prefix("nightly:").filter(|r| !r.is_empty()) {
+            let key = format!("nightly:{repo}@{}", at.nday);
+            let v = self.memo(&key, |e| e.nightly_pending(repo, &at.stamp, &at.nday));
+            return (!v.is_empty()).then(|| (format!("{tag} ({v})"), false));
+        }
+        if let Some(spec) = tag.strip_prefix("ask:").filter(|r| !r.is_empty()) {
+            let v = self.memo(tag, |e| e.ask_pending(spec));
+            if v.is_empty() {
+                return None;
+            }
+            let dead = asks::dead(&v);
+            let mut why = format!("{tag} ({v})");
+            if dead {
+                why.push_str(", dead: that ask is closed and never releases it; settle-after --all sends it back to its row");
+            }
+            return Some((why, dead));
+        }
+        if tag.len() > 5 && tag.starts_with("hold:") {
+            // An item that passes on a grant takes no desk turn either.
+            let item = if file.is_empty() { dep } else { file };
+            let Resource::Held(why) = self.hold_tag(tag, item) else {
+                return None;
+            };
+            if !why.is_empty() {
+                return held(format!("{tag} ({why})"));
+            }
+            if desk_scan {
+                return None;
+            }
+            let why = self.desk_wait(&tag[5..], tags, file);
+            return (!why.is_empty()).then_some((why, false));
+        }
+        if board_form(tag) {
+            // A tag edited past check_tags into the wrong shape holds rather than starting
+            // before its key (ar-6837).
+            if !rbw_form(tag) {
+                return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
+            }
+            // One rbw list a call, however many rbw: tags it reads.
+            let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
+            let v = rbw_pending(&tag[4..], &listing);
+            return (!v.is_empty()).then(|| (format!("{tag} ({v})"), false));
+        }
+        None
+    }
+}
+
+/// The clock a hold reads its tags at (Eval::tag_clock).
+struct TagClock {
+    stamp: String,
+    hm: String,
+    nday: String,
 }
 
 /// plan_phase_item: the item is a plan phase: its `plan:` line, else a phase brief naming a plan

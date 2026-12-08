@@ -222,6 +222,23 @@ gate_nophase() {
     | (.type // "") as $ty | row_tags[] | select(startswith("after/")) | "\(.)\u001f\($ty)\u001f\($b)"' <<<"$1")
 }
 
+# gate_holds <tag>... -- for each board tag with queue hold tags, GQS[<tag>] its queue tags (gate_queue_tag)
+# and either BAD[<tag>], why check_tags refuses them (a bad time, an ask that can never release: dead, as a
+# board gate, AQ_BOARD_GATE), or its hold in HB_WHY, HB_DEAD and HB_STACK. Every hold is one hold-for call
+# (holds_load): one evaluation reads presence, the rbw listing and each PR's state once for every tag.
+# The caller (cmd_gate) declares the arrays.
+gate_holds() {
+  local t why GQ
+  local -a keys=()
+  for t in "$@"; do
+    t="${t#\#}"
+    [[ "$t" != after/?* ]] && [ -z "${GQS[$t]+x}" ] && gate_queue_tag "$t" || continue
+    GQS[$t]="$GQ"
+    if why="$( (AQ_BOARD_GATE=1 check_tags "$GQ") 2>&1 >/dev/null)"; then keys+=("$t"); else BAD[$t]="${why#agent-queue: }"; fi
+  done
+  [ "${#keys[@]}" -eq 0 ] || holds_load "${keys[@]}" < <(for t in "${keys[@]}"; do printf '\x1f%s\x1f\x1f\n' "${GQS[$t]}"; done)
+}
+
 # gate [--json] (--all | <tag>...) -- each board gate tag clear, pending (why, in hold_for's words) or
 # dead (it can never clear: take it off the row, or settle what it names), and any other tag none. after/ and
 # outbox/<slug> (pending while a follow-up from that item waits in the outbox or an inbox, outbox_gate) are read by cmd_gate itself.
@@ -253,18 +270,8 @@ cmd_gate() {
     mapfile -t -O "${#tags[@]}" tags < <(jq -r "$ROW_TAGS_JQ"'[.rows[]? | select(.state == "open" or .state == "doing") | row_tags[]] | unique | .[]' <<<"$board")
     while IFS= read -r t; do NOPHASE[$t]=1; done < <(gate_nophase "$board")
   fi
-  # Every tag hold_for answers, in one hold-for call (holds_load): one evaluation reads presence, the
-  # rbw listing and each PR's state once for every tag. A tag check_tags refuses (a bad time, an ask
-  # that can never release) is dead, as a board gate (AQ_BOARD_GATE), and never asked.
   local -A GQS=() BAD=() HB_WHY=() HB_DEAD=() HB_STACK=()
-  local -a hkeys=()
-  for t in "${tags[@]}"; do
-    t="${t#\#}"
-    [[ "$t" != after/?* ]] && [ -z "${GQS[$t]+x}" ] && [ -z "${BAD[$t]+x}" ] && gate_queue_tag "$t" || continue
-    if why="$( (AQ_BOARD_GATE=1 check_tags "$GQ") 2>&1 >/dev/null)"; then GQS[$t]="$GQ" hkeys+=("$t")
-    else BAD[$t]="${why#agent-queue: }" GQS[$t]="$GQ"; fi
-  done
-  [ "${#hkeys[@]}" -eq 0 ] || holds_load "${hkeys[@]}" < <(for t in "${hkeys[@]}"; do printf '\x1f%s\x1f\x1f\n' "${GQS[$t]}"; done)
+  gate_holds "${tags[@]}"
   # Every after/ id in one `notes board --json --id` read: it finds a row wherever it sits (open in any
   # version, closed, dropped or dup-closed, either lane, rolled into a version note), which the open
   # board and its done feed do not (2026-11-23: a human row aimed at a later version and two dropped
