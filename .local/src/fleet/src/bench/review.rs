@@ -915,21 +915,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn open_prs_class_by_owner_idle_and_age() {
-        let t = clock::fromdate("2026-12-08T00:00:00Z").unwrap();
-        let items = vs(concat!(
-            r#"{"slug":"q","state":"queued","pr":"o/a#2, o/a#3"}"#,
-            r#"{"slug":"r","state":"running","open_pr":"o/a#3"}"#,
-            r#"{"slug":"v","state":"review","pr":"o/a#4"}"#,
-            r#"{"slug":"x","state":"done"}"#
-        ));
+    /// Six open PRs, one per class `open_prs` gives, for the test below.
+    fn open_pr_sample() -> Vec<Value> {
         let pr = |rf: &str, extra: &str| {
             v(&format!(
                 r#"{{"ref":"{rf}","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-06T00:00:00.5Z","checks":"SUCCESS","mergeable":"MERGEABLE"{extra}}}"#
             ))
         };
-        let prs = vec![
+        vec![
             pr("o/a#1", ""),
             pr(
                 "o/a#2",
@@ -945,7 +938,19 @@ mod tests {
                 "o/a#6",
                 r#","commit":"2026-12-07T23:00:00Z","created":"2026-10-01T00:00:00Z""#,
             ),
-        ];
+        ]
+    }
+
+    #[test]
+    fn open_prs_class_by_owner_idle_and_age() {
+        let t = clock::fromdate("2026-12-08T00:00:00Z").unwrap();
+        let items = vs(concat!(
+            r#"{"slug":"q","state":"queued","pr":"o/a#2, o/a#3"}"#,
+            r#"{"slug":"r","state":"running","open_pr":"o/a#3"}"#,
+            r#"{"slug":"v","state":"review","pr":"o/a#4"}"#,
+            r#"{"slug":"x","state":"done"}"#
+        ));
+        let prs = open_pr_sample();
         let branches = vs(
             r#"{"branch":"a","commit":"2026-12-07T23:00:00Z"}{"branch":"b","commit":"2026-12-01T00:00:00Z"}"#,
         );

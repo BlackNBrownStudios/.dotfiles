@@ -156,55 +156,62 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
 }
 
 /// review.sh's ops (src/bench/review.rs).
+/// `store review-merged`: the PR store files come as repo and file word pairs.
+fn review_merged(c: &Call) -> Result<String, Fail> {
+    known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
+    if c.words.len() % 2 == 1 {
+        return Err(Fail::Usage(
+            "review-merged: words come as repo and file pairs".into(),
+        ));
+    }
+    let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
+    let listed = c
+        .words
+        .chunks(2)
+        .map(|w| Ok((w[0].clone(), board::first(Path::new(&w[1]))?)))
+        .collect::<Result<Vec<_>, String>>()
+        .map_err(Fail::Read)?;
+    let (ci, rows) = (slurp(c, "--ci")?, outcome_rows(need(c, "--dir")?)?);
+    review::merged(since, &cfg, &ci, &rows, &listed).map_err(Fail::Read)
+}
+
+/// `store review-row`: one merged PR's pr-ci row from its gh reads.
+fn review_row(c: &Call) -> Result<String, Fail> {
+    flags_only(
+        c,
+        &[
+            "--repo",
+            "--number",
+            "--session",
+            "--cfg",
+            "--pr",
+            "--runs",
+            "--paths",
+        ],
+    )?;
+    let (number, cfg) = (json_flag(c, "--number")?, json_flag(c, "--cfg")?);
+    let p = review::Pr {
+        repo: need(c, "--repo")?,
+        number,
+        sid: need(c, "--session")?,
+    };
+    let pr = board::first(Path::new(need(c, "--pr")?)).map_err(Fail::Read)?;
+    let runs = board::first(Path::new(need(c, "--runs")?)).map_err(Fail::Read)?;
+    let f = need(c, "--paths")?;
+    let paths = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+    let row = review::ci_row(p, &cfg, &pr, &runs, &String::from_utf8_lossy(&paths));
+    row.map(|v| v.to_json() + "\n").map_err(Fail::Read)
+}
+
 fn review_op(c: &Call) -> Result<(), Fail> {
     let line = |v: json::Value| v.to_json() + "\n";
     let text = match c.op.as_str() {
-        "review-merged" => {
-            known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
-            if c.words.len() % 2 == 1 {
-                return Err(Fail::Usage(
-                    "review-merged: words come as repo and file pairs".into(),
-                ));
-            }
-            let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
-            let listed = c
-                .words
-                .chunks(2)
-                .map(|w| Ok((w[0].clone(), board::first(Path::new(&w[1]))?)))
-                .collect::<Result<Vec<_>, String>>()
-                .map_err(Fail::Read)?;
-            let (ci, rows) = (slurp(c, "--ci")?, outcome_rows(need(c, "--dir")?)?);
-            review::merged(since, &cfg, &ci, &rows, &listed)
-        }
+        "review-merged" => Ok(review_merged(c)?),
         "review-keep-newest" => {
             flags_only(c, &["--ci"])?;
             review::keep_newest(slurp(c, "--ci")?)
         }
-        "review-row" => {
-            flags_only(
-                c,
-                &[
-                    "--repo",
-                    "--number",
-                    "--session",
-                    "--cfg",
-                    "--pr",
-                    "--runs",
-                    "--paths",
-                ],
-            )?;
-            let (number, cfg) = (json_flag(c, "--number")?, json_flag(c, "--cfg")?);
-            let p = review::Pr {
-                repo: need(c, "--repo")?,
-                number,
-                sid: need(c, "--session")?,
-            };
-            let pr = board::first(Path::new(need(c, "--pr")?)).map_err(Fail::Read)?;
-            let runs = board::first(Path::new(need(c, "--runs")?)).map_err(Fail::Read)?;
-            let f = need(c, "--paths")?;
-            let paths = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
-            review::ci_row(p, &cfg, &pr, &runs, &String::from_utf8_lossy(&paths)).map(line)
-        }
+        "review-row" => Ok(review_row(c)?),
         "review-sections" => {
             flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
             let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
