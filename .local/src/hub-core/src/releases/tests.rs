@@ -626,7 +626,11 @@ fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
             "{ahead}: {text}"
         );
     }
-    // A running build is the cut that ships what waited: the stale count is not shown beside it.
+}
+
+/// A running build is the cut that ships what waited: the stale count is not shown beside it.
+#[test]
+fn released_drops_the_waiting_count_while_the_cut_builds() {
     let build = AppBuild {
         tag: "site-v1.1.2".into(),
         workflow: "deploy".into(),
