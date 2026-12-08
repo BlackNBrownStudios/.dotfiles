@@ -49,6 +49,7 @@ EOF
 # land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed.
 land() {
   cd "$T/pub"
+  set -eo pipefail   # agent-land's own options: a pass case under them is what caught a silent exit 1 (overlay_new)
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   # shellcheck source=/dev/null
