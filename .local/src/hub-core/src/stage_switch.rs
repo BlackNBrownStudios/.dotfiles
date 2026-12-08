@@ -141,6 +141,7 @@ mod tests {
             reason: Shown::note("verify"),
             can_release: true,
             level: "ok",
+            ..HoldRow::default()
         }
     }
 

@@ -676,9 +676,13 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
     .fit(w, p.head())
 }
 
+/// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
+/// merges by hour for done's detail (None when the kept day record is not today's).
+pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
+
 /// The rail, and under it the picked link's panel (intake or dispatch).
-fn rail(flow: (&Rail, bool), v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = flowline::lines(flow.0, &v.line, flow.1, p, w);
+fn rail(flow: Flow, v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = flowline::lines(flow.0, &v.line, flow.1, flow.2, p, w);
     if let Some(link) = v.gates_open {
         out.push(Line::raw(""));
         out.extend(crate::flowgates::lines(link, v.gates.as_ref(), p, w));
@@ -696,7 +700,7 @@ pub fn page(
     q: &Queue,
     v: &QueueView,
     cands: Option<&Result<Candidates, String>>,
-    flow: (&Rail, bool),
+    flow: Flow,
     p: Palette,
     now: i64,
     w: usize,

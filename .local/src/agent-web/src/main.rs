@@ -122,8 +122,8 @@ struct AppState {
     /// The paths agent-web could not watch, so changes there reach no page until a retry works.
     watch_off: WatchOff,
     infra: infra::Cache,
-    machines: infra::Pages,
-    pools: infra::Pages,
+    machines: infra::Pages<hub_core::machine_page::MachinePage>,
+    pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
     apps: infra::Pages,
     alerts: alerts::Cache,
@@ -279,6 +279,7 @@ async fn serve() -> Result<()> {
         stopping,
         watch_off,
     ));
+    warm::keep_across_restarts(&state);
     tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -452,7 +453,7 @@ async fn serve_until(
         eprintln!("agent-web: stopping; answering the requests in flight first");
         let _ = stop.send(true);
     });
-    tokio::select! {
+    let served = tokio::select! {
         r = serve => r,
         _ = async {
             let _ = stopped.wait_for(|s| *s).await;
@@ -461,7 +462,10 @@ async fn serve_until(
             eprintln!("agent-web: stopped with requests still in flight after {drain:?}");
             Ok(())
         }
-    }
+    };
+    // After the drain, so a refresh that landed during it is the one kept.
+    let _ = tokio::task::spawn_blocking(cache::save_on_stop).await;
+    served
 }
 
 /// `stream` until `stopping` turns true.
@@ -1070,6 +1074,9 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
+    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One machine's page, read only when `#infra/machines/<host>` opens. An unknown name is a 404.
@@ -1077,7 +1084,7 @@ async fn infra_machine(
     State(s): State<Shared>,
     Query(q): Query<MachineQuery>,
 ) -> ApiResult<Response> {
-    let json = s.machines.machine(s.clone(), q.host).await?;
+    let json = s.machines.machine(s.clone(), q.host, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1095,11 +1102,14 @@ async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> Api
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
+    /// Its tables' view keys (`infra::POOL_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One pool's page, read only when `#infra/pools/<pool>` opens. An unknown name is a 404.
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
-    let json = s.pools.pool(s.clone(), q.name).await?;
+    let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 

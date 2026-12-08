@@ -3,7 +3,7 @@
 # only when its verdict names the person's part (`capability`), and an answered human row moves back to the agent board.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 84 (measured in PR run 47908558082, when main's table did not list it; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 47 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -149,7 +149,7 @@ approved_fixture() {
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
-  grep -q 'take_approved_rows: human row gh-1 is answered, moved to the game agent board' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -q 'take_approved_rows: human row gh-1 is answered, moved to the game agent board' "$LOG" || fail "no log line: $(cat "$LOG")"
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not on the agent board"
   run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_failure
@@ -184,7 +184,7 @@ approved_fixture() {
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
-  grep -q 'human row gh-6 stays on the sheet: the judge names capability: physical' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -q 'human row gh-6 stays on the sheet: the judge names capability: physical' "$LOG" || fail "no log line: $(cat "$LOG")"
   grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-6 left the sheet"
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not moved"
   # negative control: a decision class, not a key, is what the answer settles, so the row moves
