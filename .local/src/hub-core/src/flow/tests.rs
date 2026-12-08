@@ -1421,11 +1421,9 @@ fn intake_says_what_its_cap_admitted_and_refused_today_by_board() {
 
 /// The rail's count of each state is the row count of the list that state opens: the task list
 /// under the stage's preset (`tasks::preset`), with the waiting part said under running.
-#[test]
-fn a_rail_count_is_its_stage_lists_total() {
-    use crate::table::View;
+/// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
+fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
-    let today = "2026-12-07";
     let row = |id: &str, lane: &str, state: &str| Row {
         project: Some("dotfiles".into()),
         lane: lane.into(),
@@ -1463,9 +1461,18 @@ fn a_rail_count_is_its_stage_lists_total() {
         candidates: &[],
         done_since: 0,
     });
+    (rows, items.to_vec())
+}
+
+#[test]
+fn a_rail_count_is_its_stage_lists_total() {
+    use crate::table::View;
+    use crate::tasks::{self, Row};
+    let today = "2026-12-07";
+    let (rows, items) = listed_tasks(today);
     let counts = tasks::stage_counts(&rows, today);
     let q = Queue {
-        items: items.to_vec(),
+        items,
         ..Queue::default()
     };
     let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));

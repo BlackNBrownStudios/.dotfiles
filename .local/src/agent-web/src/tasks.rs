@@ -199,13 +199,10 @@ fn prefix(stage: &str) -> &'static str {
 }
 
 /// One stage's table on Flow: the list under that stage's preset (`tasks::preset`) and the
-/// search typed over it, sorted in the stage's own order (the queue's for an item's stage, the
-/// rank for the backlog) unless a column is picked, and paged at the size `layout` gives it.
-/// `only` narrows running, on a PR and done to their stuck rows, and running to its waiting part;
-/// `sel` is an item a link opens: its stage is served, with no `pg` on the page that holds it.
-/// Each row carries `detail`, the record its opened view draws: the item's queue view, or the
-/// inbox line with its kept answer. `all`, `stuck` and `waiting` count the tiles under the search;
-/// `needs_you` counts every waiting item, for the tab's badge.
+/// search typed over it, sorted in the stage's own order (`in_order`) unless a column is picked,
+/// narrowed by `only` (`narrow`) and paged (`paged`). `sel` is an item a link opens: its stage is
+/// served. `all`, `stuck` and `waiting` count the tiles under the search; `needs_you` counts every
+/// waiting item, for the tab's badge.
 fn staged(
     r: &Read,
     queue: &[QueueRow],
@@ -214,7 +211,7 @@ fn staged(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<Value> {
     let arg = |k: &str| q.get(k).map_or("", String::as_str);
-    let by_slug: HashMap<&str, (usize, &QueueRow)> = (queue.iter().enumerate())
+    let by_slug: Slugs = (queue.iter().enumerate())
         .map(|(n, x)| (x.item.slug.as_str(), (n, x)))
         .collect();
     let sel_row = Some(arg("sel"))
@@ -232,12 +229,7 @@ fn staged(
     let keys = table::Keys::of(q, prefix(stage));
     let mut rows = rows_of(r);
     tasks::with_queue(&mut rows, queue);
-    rows.sort_by_cached_key(|t| match stage {
-        "backlog" => t.order.map_or(usize::MAX, |n| n as usize),
-        _ => (t.item.as_deref())
-            .and_then(|s| by_slug.get(s))
-            .map_or(usize::MAX, |&(n, _)| n),
-    });
+    in_order(&mut rows, stage, &by_slug);
     let typed = |p: &str| format!("{p} {}", keys.q);
     let view = View::new::<Row>(&typed(&base), "", keys.sort, keys.dir);
     let (mut kept, mut table) = view.summary(&rows);
@@ -248,41 +240,100 @@ fn staged(
         View::new::<Row>(&typed(&p), "", keys.sort, keys.dir).apply(&rows)
     });
     let waiting = waits.as_ref().map(Vec::len);
-    let only = match only {
+    let only = narrow(&mut kept, waits, stage, only);
+    let sel = sel_row.map(|x| x.item.slug.as_str()).unwrap_or_default();
+    paged(&mut kept, &mut table, &keys, stage, sel);
+    let needs_you = (r.items.iter())
+        .filter(|i| i.state == hub_queue::State::Waiting)
+        .count();
+    Some(json!({
+        "stage": stage,
+        "preset": base,
+        "today": today,
+        "errors": r.errors,
+        "table": table,
+        "rows": rows_out(r, &kept, &by_slug, now),
+        "all": all,
+        "stuck": stuck,
+        "waiting": waiting,
+        "only": only,
+        "needs_you": needs_you,
+        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
+    }))
+}
+
+/// The queue's rows by item slug, with each one's place in the queue.
+type Slugs<'a> = HashMap<&'a str, (usize, &'a QueueRow<'a>)>;
+
+/// A stage's own order: the rank for the backlog, else the queue's.
+fn in_order(rows: &mut [Row], stage: &str, by_slug: &Slugs) {
+    rows.sort_by_cached_key(|t| match stage {
+        "backlog" => t.order.map_or(usize::MAX, |n| n as usize),
+        _ => (t.item.as_deref())
+            .and_then(|s| by_slug.get(s))
+            .map_or(usize::MAX, |&(n, _)| n),
+    });
+}
+
+/// Narrows a stage's rows by `only`: running, on a PR and done to their stuck rows, running to its
+/// waiting part (`waits`). Answers the narrowing it applied.
+fn narrow<'a>(
+    kept: &mut Vec<&'a Row>,
+    waits: Option<Vec<&'a Row>>,
+    stage: &str,
+    only: &str,
+) -> &'static str {
+    match only {
         "stuck" if matches!(stage, "running" | "review" | "done") => {
             kept.retain(|t| t.stuck.is_some());
             "stuck"
         }
         "waiting" if stage == "running" => {
-            kept = waits.unwrap_or_default();
+            *kept = waits.unwrap_or_default();
             "waiting"
         }
         _ => "",
-    };
+    }
+}
+
+/// Lays out a stage's summary as Flow draws it (the typed query only, no state chips) and keeps
+/// the page asked for, at the size `layout` gives the stage: with no `pg`, the one holding `sel`.
+fn paged(
+    kept: &mut Vec<&Row>,
+    table: &mut table::Summary,
+    keys: &table::Keys<'_>,
+    stage: &str,
+    sel: &str,
+) {
     table.q = keys.q.to_string();
     table.shown = kept.len();
     table.states.clear();
     table.legend = None;
-    table.links = table::links(&kept);
-    let state_table = format!("flow/{}", hub_core::flow::STATE_TABLE);
-    let per = layout::page_rows(match stage {
-        "inbox" => "flow/inbox",
-        "backlog" => "candidates",
-        _ => &state_table,
-    });
-    let sel = sel_row.map(|x| x.item.slug.as_str()).unwrap_or_default();
+    table.links = table::links(kept);
+    let per = match stage {
+        "inbox" => layout::page_rows("flow/inbox"),
+        "backlog" => layout::page_rows("candidates"),
+        _ => layout::page_rows(&format!("flow/{}", hub_core::flow::STATE_TABLE)),
+    };
     let page = keys.pg.parse().unwrap_or_else(|_| {
-        let pos = kept
-            .iter()
-            .position(|t| !sel.is_empty() && t.item.as_deref() == Some(sel));
+        let pos = (kept.iter()).position(|t| !sel.is_empty() && t.item.as_deref() == Some(sel));
         pos.map_or(1, |n| n / per + 1)
     });
-    table::page(&mut kept, &mut table, page, per);
+    table::page(kept, table, page, per);
+}
+
+/// Each shown row as Flow draws it: the list's json plus `held` and `detail`, the record its opened
+/// view draws (the item's queue view, or the inbox line with its kept answer).
+fn rows_out(
+    r: &Read,
+    kept: &[&Row],
+    by_slug: &Slugs,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<Value> {
     let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
         .map(|l| ((l.from.as_str(), l.raw.as_str()), l))
         .collect();
-    let out: Vec<Value> = kept
-        .iter()
+    (kept.iter())
         .map(|t| {
             let mut v = row_json(r, t);
             v["held"] = json!(t.held());
@@ -297,26 +348,7 @@ fn staged(
             }
             v
         })
-        .collect();
-    let needs_you = r
-        .items
-        .iter()
-        .filter(|i| i.state == hub_queue::State::Waiting)
-        .count();
-    Some(json!({
-        "stage": stage,
-        "preset": base,
-        "today": today,
-        "errors": r.errors,
-        "table": table,
-        "rows": out,
-        "all": all,
-        "stuck": stuck,
-        "waiting": waiting,
-        "only": only,
-        "needs_you": needs_you,
-        "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
-    }))
+        .collect()
 }
 
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
@@ -495,6 +527,37 @@ mod tests {
             .with_timezone(&chrono::Utc)
     }
 
+    /// The queue `staged_answer` serves: one item in each state and an old done one.
+    const STAGED_QUEUE: &str = concat!(
+        r#"{"slug":"q1","state":"queued","project":"dotfiles","queued":"2026-12-07T09:00:00Z","task":"feat(b): up"}"#,
+        "\n",
+        r#"{"slug":"r1","state":"running","project":"dotfiles","started":"2026-12-07T10:00:00Z","task":"fix(d): run"}"#,
+        "\n",
+        r#"{"slug":"w1","state":"waiting","project":"playground","waiting":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
+        "\n",
+        r#"{"slug":"p1","state":"review","project":"dotfiles","started":"2026-12-07T08:30:00Z","pr":"o/r#4","task":"fix(e): pr"}"#,
+        "\n",
+        r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): done"}"#,
+        "\n",
+        r#"{"slug":"old","state":"done","status":"ok","project":"dotfiles","finished":"2026-12-01T10:00:00Z","task":"fix(a): old"}"#,
+    );
+
+    /// An outbox line with a kept answer.
+    fn thought() -> Line {
+        Line {
+            from: "outbox".into(),
+            lane: None,
+            raw: "- a thought".into(),
+            text: "a thought".into(),
+            source: "capture",
+            since: None,
+            held: None,
+            hash: Some("h1".into()),
+            says: Some("file it".into()),
+            off: false,
+        }
+    }
+
     /// One item in each queue state (r1 running two hours with no session: stuck), an old done
     /// item a link may name, an agent and a human backlog row and an inbox line, served as `asked`.
     fn staged_answer(asked: &str, query: &[(&str, &str)]) -> Value {
@@ -513,19 +576,7 @@ mod tests {
             today: "2026-12-07".into(),
             ..Feed::default()
         };
-        let all = hub_queue::parse(concat!(
-            r#"{"slug":"q1","state":"queued","project":"dotfiles","queued":"2026-12-07T09:00:00Z","task":"feat(b): up"}"#,
-            "\n",
-            r#"{"slug":"r1","state":"running","project":"dotfiles","started":"2026-12-07T10:00:00Z","task":"fix(d): run"}"#,
-            "\n",
-            r#"{"slug":"w1","state":"waiting","project":"playground","waiting":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
-            "\n",
-            r#"{"slug":"p1","state":"review","project":"dotfiles","started":"2026-12-07T08:30:00Z","pr":"o/r#4","task":"fix(e): pr"}"#,
-            "\n",
-            r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): done"}"#,
-            "\n",
-            r#"{"slug":"old","state":"done","status":"ok","project":"dotfiles","finished":"2026-12-01T10:00:00Z","task":"fix(a): old"}"#,
-        ));
+        let all = hub_queue::parse(STAGED_QUEUE);
         let today: Vec<Item> = all.iter().filter(|i| i.slug != "old").cloned().collect();
         let queue = hub_queue::Queue {
             items: all,
@@ -533,18 +584,7 @@ mod tests {
             ..Default::default()
         };
         let qrows = queue.rows(now);
-        let inbox = [Line {
-            from: "outbox".into(),
-            lane: None,
-            raw: "- a thought".into(),
-            text: "a thought".into(),
-            source: "capture",
-            since: None,
-            held: None,
-            hash: Some("h1".into()),
-            says: Some("file it".into()),
-            off: false,
-        }];
+        let inbox = [thought()];
         let actions = BTreeMap::new();
         let r = Read {
             feed: &feed,
