@@ -159,10 +159,16 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_output --partial 'exit=2'
 }
 
-@test "--lifecycle stop on a skipped start says whether the runners hold or the fleet lease skipped it" {
+@test "--lifecycle stop on a skipped start says whether the runners hold skipped it; another lease holder's skip leaves the status as the last run left it" {
+  # The last run here, an hour old. A fresh `updated` over it read as current off the holder (ar-7982).
+  mkdir -p "${STATUS%/*}"
+  printf 'state=working\nproject=p\nitem=old\ndetail=\nnext=\nupdated=%s\n' "$(( $(date +%s) - 3600 ))" > "$STATUS"
+  touch -d '1 hour ago' "$STATUS"
+  cp -p "$STATUS" "$SANDBOX/status.before"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: b holds the fleet lease until 10:00 (on origin)' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
-  assert_equal "$(field state)" 'idle'
-  assert_equal "$(field detail)" 'b holds the fleet lease until 10:00 (on origin)'
+  assert_success
+  cmp "$STATUS" "$SANDBOX/status.before"
+  [ "$(stat -c %Y "$STATUS")" = "$(stat -c %Y "$SANDBOX/status.before")" ]
   # The fire was the holder's run: liveness here reads lease_skip, and a start here ends it.
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/alpha/lease_skip")" 'b holds the fleet lease until 10:00 (on origin)'
   "$AGENTCTL_BIN" report --name alpha --lifecycle start
@@ -437,9 +443,12 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/publish.args"\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
-  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
   SERVICE_RESULT=success run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  # Another machine's lease skip changes no status, so it publishes nothing (ar-7982).
+  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
   assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet'
 }

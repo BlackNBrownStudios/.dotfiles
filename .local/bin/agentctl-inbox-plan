@@ -106,14 +106,14 @@ WAITING_JQ='.[] | ($left[$from + "\t" + .text]) as $l | select($l != null and ($
 # A row's detail lines as `<count>/<length>`: a backfill refusal carries it, so a row given more
 # detail lines is briefed again.
 DETAILS_SIG='def sig: "\((.details // []) | length)/\((.details // []) | join("\n") | length)";'
-# --backfill: the open agent rows with no brief (the feed's `unbriefed`, doctor's `no brief` test;
+# --backfill: the open agent-owned rows with no brief (the feed's `unbriefed`, doctor's `no brief` test;
 # not doing, a session owns that one) the record has not refused with these details, and no #plan
 # row (the planner's own), board by board, oldest first. The feed's `later` rows too (read_board
 # --later): doctor counts a row aimed at a later release, and it is dispatched once that opens.
 # Each board's open-version rows come first, so --max spends its calls on the rows dispatch can
 # take now.
 # shellcheck disable=SC2016 # jq source, not shell
-BACKFILL_JQ="$DETAILS_SIG"'[((.rows[] | .aimed_later = false), (.later[]? | .aimed_later = true)) | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
+BACKFILL_JQ="$DETAILS_SIG"'[((.rows[] | .aimed_later = false), (.later[]? | .aimed_later = true)) | select(.state == "open" and .id != null and .unbriefed == true)
   | select(.text | test("(^| )#plan( |$)"; "i") | not)
   | select($only == "" or .project == $only)
   | select($seen[.project + "\t" + .text + "\t" + sig] | not)
@@ -284,8 +284,9 @@ plan_row() {
   # How messages name it: the row by id, a line by its words.
   local at="$p${id:+ $id}"; [ -n "$id" ] || at="$at (${text:0:60})"
   details="$(jq -r '.details[]?' <<<"$row")"
-  open="$(jq -r --arg p "$p" --arg l "$lane" --arg id "$id" '.rows[]
-    | select(.project == $p and .lane == $l and .state != "done" and .id != $id) | "\(.id)\t\(.text)"' <<<"$board" | cut -c1-160)"
+  # The open rows of the same owner (#owner/ tag, else sheet; ar-7683): a line has no owner yet, so its lane is it.
+  open="$(jq -r --arg p "$p" --arg l "$(jq -r '.owner // .lane' <<<"$row")" --arg id "$id" '.rows[]
+    | select(.project == $p and (.owner // .lane) == $l and .state != "done" and .id != $id) | "\(.id)\t\(.text)"' <<<"$board" | cut -c1-160)"
   epics="$(epics_open "$board")"
   repo="$(project_repo_path "$p")"; sub="$(project_field "$p" path)"
   [ -n "$repo" ] && [ -d "$repo" ] || repo=""
@@ -421,7 +422,7 @@ file_planned() {
 
 # gate_kept <from> <text> <stderr>: a filing the board held (exit GATE_RC). The gate's own rule (a
 # session's row with no evidence, notes gate.rs `refusal`) holds these words for good, so they are
-# refused and no later pass plans them again; the daily cap, a paused board or the intake hold clear,
+# refused and no later pass plans them again; the daily cap or a paused board clear,
 # so the line waits in the Inbox. No verdict on the plan either way: returns 3.
 gate_kept() {
   if [[ "$3" == *"takes a session's row only as"* ]]; then

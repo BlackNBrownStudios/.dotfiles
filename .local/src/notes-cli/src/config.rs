@@ -71,10 +71,6 @@ struct RawConfig {
     /// shape. Keyed by `trackers.<name>.type` in project-map.json. Absent = no extras.
     #[serde(default)]
     project_type: HashMap<String, ProjectType>,
-    /// The watches whose red a runner files past the outbox ([`ingest_bypass`]). Absent =
-    /// [`INGEST_BYPASS`]; a list here replaces it whole.
-    #[serde(default)]
-    ingest_bypass: Option<Vec<String>>,
     /// The projects whose intake is gated ([`intake_gated`], `gate.rs`). Absent = [`GATED`]; a
     /// list here replaces it whole, and an empty one turns the gate off.
     #[serde(default)]
@@ -122,20 +118,6 @@ impl Default for SheetShape {
 /// sheet looks the same in every org. The defaults when there is no config.
 pub fn sheet_shape() -> SheetShape {
     load_raw().map(|(raw, _)| raw.sheet).unwrap_or_default()
-}
-
-/// The watches whose red files straight onto the board from a runner, past the outbox: the human's
-/// rule (2026-11-30) sends every automated row through ingest, except a red that says ingest itself
-/// is broken, which would otherwise wait in the outbox it reports on.
-const INGEST_BYPASS: [&str; 2] = ["intake-stuck", "chain-chain_inbox_drift"];
-
-/// `ingest_bypass`: the watches whose `check(watch): <w>` red, from a runner's own shell, files
-/// directly (`Writer::bypass`). The config's own list when it has one, else [`INGEST_BYPASS`].
-pub fn ingest_bypass() -> Vec<String> {
-    load_raw()
-        .ok()
-        .and_then(|(raw, _)| raw.ingest_bypass)
-        .unwrap_or_else(|| INGEST_BYPASS.iter().map(|s| s.to_string()).collect())
 }
 
 /// The projects a fresh install gates: agent-runtime, which filed about twice what it closed while
@@ -867,7 +849,6 @@ fn builtin_default() -> RawConfig {
         release: ReleaseShape::default(),
         projects: ProjectsShape::default(),
         project_type: HashMap::new(),
-        ingest_bypass: None,
         intake_gated: None,
     }
 }

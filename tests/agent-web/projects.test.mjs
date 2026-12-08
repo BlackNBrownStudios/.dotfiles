@@ -65,17 +65,23 @@ const listTable = (kept, total = kept.length, o = {}) => ({
   facets: [{ key: "stage", on: [], clear: "", values: [{ value: "alpha", n: kept.length, pct: 50, on: false, q: "stage:alpha" }] }], ...o,
 });
 const list = (cards = [card()], o = {}) => ({ cards, unlinked: [], errors: [], table: listTable(cards), ...o });
+// What /api/projects/<name>/lists/<kind> answers: the rows and the Summary hub_core::table sends with them.
+const plist = (cols, rows, o = {}) => ({
+  rows, table: { q: "", state: "", sort: "", dir: "desc", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }],
+    columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), facets: [], ...o },
+});
+const P_SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
 const rows = [
-  { profile: "bnb", project: "demo", lane: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: { role: "title", text: "fix the menu" }, summary: { role: "sub", text: "so back returns" }, type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
-  { profile: "personal", project: "garden", lane: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: { role: "title", text: "water the beds" }, summary: { role: "sub", text: "" }, raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
+  { profile: "bnb", project: "demo", lane: "agent", owner: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: { role: "title", text: "fix the menu" }, summary: { role: "sub", text: "so back returns" }, type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
+  { profile: "personal", project: "garden", lane: "human", owner: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: { role: "title", text: "water the beds" }, summary: { role: "sub", text: "" }, raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
 ];
 // The Summary hub_core::table sends beside the rows, for these rows.
 const tableOf = (q, total, kept) => ({
   q, state: "", sort: "", dir: "desc", total, shown: kept.length,
   states: [{ name: "all", n: kept.length }, { name: "urgent", n: 0 }],
-  columns: ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag"]
+  columns: ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag"]
     .map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })),
-  facets: [{ key: "lane", on: [], clear: "", values: [{ value: "agent", n: 1, pct: 50, on: false, q: "lane:agent" }] }],
+  facets: [{ key: "owner", on: [], clear: "", values: [{ value: "agent", n: 1, pct: 50, on: false, q: "owner:agent" }] }],
 });
 const projects = [{ profile: "bnb", project: "demo", inbox: 0 }, { profile: "personal", project: "garden", inbox: 0 }];
 const focus = [{ profile: "personal", open: 3 }, { profile: "bnb", open: 1 }];
@@ -91,7 +97,7 @@ function board(u) {
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
   ctx.input = { data, feed: board("/api/board"), open };
-  vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.data = input.data; pst.err = null; pst.viewed = ""; bst.feed = input.feed; pst.open = null;
+  vm.runInContext(`for (const k of [...QUERY.keys()]) if (k.endsWith("/page")) QUERY.delete(k); st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.data = input.data; pst.err = null; pst.viewed = ""; bst.feed = input.feed; pst.open = null;
     if (input.open) pOpen(input.open); else renderProjects();`, ctx);
   return read();
 }
@@ -210,7 +216,7 @@ const page = {
 const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidden)?>(.*?)</div>(?=<div data-pin=|$)`, "s")) || [])[0] || "";
 
 test("an opened project is a header and an inner tab strip over Overview, never every epic's tasks", async () => {
-  ctx.answers = { "/api/projects/demo/page": page };
+  ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: "web" } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
   const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
@@ -244,9 +250,11 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   const flightSec = (over.match(/id="sec-p-flight".*?(?=id="sec-p-systems")/s) || [""])[0];
   assert.doesNotMatch(flightSec, /<table|wire the bar/, "the running items are Queue's table, never drawn here");
   // Systems: one row each, the head's numbers as columns; a system opens Deliverables.
-  assert.match(over, /id="sec-p-systems">Systems <span class="n">2<\/span><\/h2>/);
-  assert.match(over, /<tr class="jr" tabindex="0" data-psys="ui"><td>ui<\/td><td class="n">25%<\/td><td class="n">0 of 1<\/td><td class="n">1<\/td><td class="n">3<\/td><td class="n warn">1<\/td><td class="n">5 of 7<\/td><td class="wrap">Menus 25% <span class="muted">\+2<\/span><\/td><\/tr>/);
-  assert.match(over, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
+  assert.match(over, /id="sec-p-systems">Systems <span class="n">2<\/span><\/h2><div data-plist="systems"><\/div>/, "the list is the shared table's, in its placeholder");
+  const sys = box("p-l-systems").innerHTML;
+  assert.match(sys, /data-tbl="ys"/, "its view keys are the ys prefix");
+  assert.match(sys, /<tr class="jr" tabindex="0" data-psys="ui"><td>ui<\/td><td class="n">25%<\/td><td class="n">0 of 1<\/td><td class="n">1<\/td><td class="n">3<\/td><td class="n warn">1<\/td><td class="n">5 of 7<\/td><td class="wrap">Menus 25% <span class="muted">\+2<\/span><\/td><\/tr>/);
+  assert.match(sys, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
   // NEGATIVE CONTROL: the leaves the page carries are never drawn.
   assert.doesNotMatch(head + pane, /wire the pause key|data-leaf/);
   // Stage: failing first, then a human's, then the rest.
@@ -269,7 +277,12 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
   const k = ctx.pKnowledge({ space: base });
   assert.match(k, /id="sec-p-space-head">Status <span class="n">2026-11-20<\/span>/);
   assert.match(k, /<b>cadence<\/b> every 14 days promised, 16 measured over 8 cuts, due 2026-12-02 <span class="warn">\(due now\)<\/span>/);
-  assert.match(k, /<td class="wrap">docs\/briefs\/a\.md<\/td><td class="wrap">A &lt;brief&gt;<\/td>/, "a title is escaped");
+  assert.match(k, /id="sec-p-space-docs">Lab docs <span class="n">1<\/span><\/h2><div data-plist="lab"><\/div>/, "a doc list is the shared table's, in its placeholder");
+  const lab = ctx.pListBody("lab", plist(["file", "title", "modified"], [{ path: "docs/briefs/a.md", title: shown("title", "A <brief>"), modified: "2026-11-01" }]));
+  assert.match(lab, /<td class="wrap">docs\/briefs\/a\.md<\/td><td class="wrap">A &lt;brief&gt;<\/td><td class="muted">2026-11-01<\/td>/, "a title is escaped");
+  const note = ctx.pListBody("notes", plist(["file", "title", "why"], [{ path: "knowledge/a.md", title: shown("title", "A"), why: "demo" }]));
+  assert.match(note, />note<\/button>.*>names it in<\/button>.*<td class="muted">demo<\/td>/s, "a note's why is its column");
+  assert.match(ctx.pListBody("lab", plist(["file", "title", "modified"], [])), /No file matches\./);
   assert.match(k, /No repo cloned here\./);
   assert.match(k, /No ADRs\.|No plans\./);
   assert.match(k, /No knowledge note names this project\./);
@@ -443,29 +456,33 @@ test("a row action after the server filtered names the row on screen, not its pl
   assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "the re-read keeps the view");
 });
 
-// hub_core::tasks::SprintRow as /api/sprints sends it: the columns and heads of one table, a row per window.
-const SPR_COLS = ["project", "version", "started", "cut", "left", "done", "finish", "build"].map((key) => ({ key, role: key === "project" ? "lead" : "" }));
+// The shared table's summary of `n` rows over `keys` (hub_core::table::Summary), `lead` the phone's lead column.
+const sprSum = (keys, n, lead, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [],
+  columns: keys.map((key) => ({ key, role: key === lead ? "lead" : "", sort: null, next_sort: key, next_dir: "desc" })), ...o });
+// hub_core::tasks::SprintRow as /api/sprints sends it: the `sw` table, a row per window, and its heads.
 const SPR_HEADS = { project: "PROJECT", version: "VERSION", started: "STARTED", cut: "CUT", left: "LEFT", done: "DONE", finish: "FINISH (7d rate)", build: "BUILD" };
 const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", queued: false, started: "11-19 14:25", cut: "11-19 15:59", left: "49m", done: "0/2", finish: "~15:40", late: false, build: "none", ...o });
 const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: "queued", done: "0/1" });
 // The other tables' heads ride the same read (hub_core::project_sprints PAST_HEADS, LAST_HEADS, sprint_page::GROUP_HEAD).
 const SPR_PAST_HEADS = { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" };
 const SPR_LAST_HEADS = { project: "PROJECT", version: "VERSION", line: "SCORE" };
-const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS,
+const sprLink = (project, version) => `#projects/bnb%2F${project}/sprint/${version}`;
+const sprAnswer = (rows, o = {}) => ({ rows, table: { ...sprSum(Object.keys(SPR_HEADS), rows.length, "project"), links: rows.map((r) => ({ version: sprLink(r.project, r.version) })) }, heads: SPR_HEADS,
   past_heads: SPR_PAST_HEADS, last_heads: SPR_LAST_HEADS, group_head: "AREA", ...o });
+// The unscoped read's Last score table (`sl`), one row per project.
+const sprLastOf = (last) => ({ last, last_table: { ...sprSum(Object.keys(SPR_LAST_HEADS), last.length, "project"), links: last.map((l) => ({ version: sprLink(l.project, l.version) })) } });
 
 test("a failed re-read of the sprints keeps the windows and says above them that they were not read", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], { last: [] }) };
+  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], sprLastOf([])) };
   vm.runInContext(`sprst.data = null; st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
   ctx.answers["/api/sprints"] = "notes down";
   vm.runInContext("refreshSprints();", ctx);
   await settle(); await settle();
-  const html = box("p-sprints").innerHTML;
-  assert.match(html, /^<div class="kb-card err">Last read kept, not read again: Could not read sprints \(HTTP 502\): notes down/);
-  assert.match(html, /v0\.3\.0/, "the windows last read stay");
+  assert.match(box("p-sprints").innerHTML, /^<div class="kb-card err">Last read kept, not read again: Could not read sprints \(HTTP 502\): notes down/);
+  assert.match(box("p-sw-all").innerHTML, /v0\.3\.0/, "the windows last read stay");
   // NEGATIVE CONTROL: a good read takes the line off.
-  ctx.answers["/api/sprints"] = sprAnswer([sprRow({})], { last: [] });
+  ctx.answers["/api/sprints"] = sprAnswer([sprRow({})], sprLastOf([]));
   vm.runInContext("refreshSprints();", ctx);
   await settle(); await settle();
   assert.doesNotMatch(box("p-sprints").innerHTML, /Last read kept/);
@@ -477,71 +494,75 @@ test("Board shows rows only: the windows are the Sprints tab's", async () => {
   assert.doesNotMatch(read().rows, /Sprints|v0\.3\.0|de-1/, "a window is not a row");
 });
 
-test("Projects > Sprints is one row per window, its version a link to its page, then each project's last score", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], { last: [{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }] }) };
-  vm.runInContext(`sprst.data = null; st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
+test("Projects > Sprints is the windows' shared table, its version a link to its page, then each project's last score", async () => {
+  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], sprLastOf([{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }])) };
+  vm.runInContext(`sprst.data = null; queryStale("/api/sprints"); st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
-  const html = box("p-sprints").innerHTML;
-  assert.match(html, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2>/);
+  assert.match(box("p-sprints").innerHTML, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2><div id="p-sw-all"><\/div>.*Last score <span class="n">1<\/span>.*<div id="p-sl"><\/div>/s);
+  const html = box("p-sw-all").innerHTML, last = box("p-sl").innerHTML;
+  assert.match(html, /<div data-tbl="sw">.*id="p-sw-all-q"/s, "the windows draw with their own bar, under their own prefix");
   assert.match(html, /<td><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.1">v0\.3\.1<\/a><\/td><td>11-19 15:59<\/td><td>11-20 15:59<\/td><td class="muted">queued<\/td>/, "a queued sprint starts at the open one's cut");
   assert.match(html, />FINISH \(7d rate\)</);
   assert.match(html, /<td>11-19 14:25<\/td><td>11-19 15:59<\/td><td>49m<\/td><td>0\/2<\/td><td>~15:40<\/td><td>-<\/td>/);
   assert.match(html, /<td class="warn">over<\/td>.*<td class="warn">~11-20 09:00 late<\/td>/s, "a finish after the cut is marked late");
-  assert.match(html, /Last score <span class="n">1<\/span>.*<td>demo<\/td><td>v0\.2\.0<\/td><td class="wrap muted">delivered 3 of 4<\/td>/s);
-  assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>/, "a version links to its sprint page");
+  assert.match(last, /<div data-tbl="sl">.*<td>demo<\/td><td><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a><\/td><td class="wrap muted">delivered 3 of 4<\/td>/s);
   assert.doesNotMatch(html, /data-spr|data-stask|de-1/, "no window folds open to its tasks");
-  // The control: no window at all is a line, never an empty table.
-  ctx.answers["/api/sprints"] = sprAnswer([], { last: [] });
-  vm.runInContext(`sprst.data = null; refreshSprints();`, ctx);
+  // A view change re-reads the windows under their own keys.
+  ctx.sent = [];
+  vm.runInContext(`st.views.projects = "swq=project:late"; refreshSprints();`, ctx);
   await settle(); await settle();
-  assert.match(box("p-sprints").innerHTML, /No window is open or queued\..*No project has a scored window\./s);
+  assert.ok(ctx.sent.some((x) => x.u === "/api/sprints?swq=project%3Alate"), JSON.stringify(ctx.sent));
+  // The control: no window at all is a line, never an empty table.
+  ctx.answers["/api/sprints"] = sprAnswer([], sprLastOf([]));
+  vm.runInContext(`st.views.projects = ""; sprst.data = null; refreshSprints();`, ctx);
+  await settle(); await settle();
+  assert.match(box("p-sw-all").innerHTML, /No window is open or queued\./);
+  assert.match(box("p-sl").innerHTML, /No project has a scored window\./);
 });
 
-test("a project's Sprint tab has its open window, the queued one, and the scored past newest first, each version a link", async () => {
-  const past = [{ version: "v0.2.0", link: "#projects/bnb%2Fdemo/sprint/v0.2.0", opened: "11-10", cut: "11-17", committed: 5, delivered: 4, carried: 1, dropped: 0, interrupted: 2, timing: "1d late", line: "delivered 4 of 5" }, { version: "v0.1.0", link: "#projects/bnb%2Fdemo/sprint/v0.1.0", opened: null, cut: null, committed: 3, delivered: 3, carried: 0, dropped: 0, interrupted: 0, timing: null, line: "delivered 3 of 3" }];
-  const areas = { heads: ["v0.1.0", "v0.2.0"].map((version) => ({ version, link: `#projects/bnb%2Fdemo/sprint/${version}` })),
-    lines: [{ group: "Tests, CI and benches", cells: ["3/8", "48/80"] }, { group: "Engine", cells: [null, "40/90"] }], errors: ["v0.0.9: no sprints/v0.0.9.md"] };
-  ctx.answers = { "/api/projects/demo/page": { ...page, sprint_past: past }, "/api/sprints?scope=bnb%2Fdemo": sprAnswer([sprRow({}), sprQueued()]), "/api/sprints/across?scope=bnb%2Fdemo": areas };
-  vm.runInContext("sprst.data = null; sprst.across = null", ctx);
+test("a project's Sprint tab has its windows on one table, the scored past newest first, and By area across sprints", async () => {
+  const past = [{ version: "v0.2.0", opened: "11-10", cut: "11-17", committed: 5, delivered: 4, carried: 1, dropped: 0, interrupted: 2, timing: "1d late", line: "delivered 4 of 5" }, { version: "v0.1.0", opened: null, cut: null, committed: 3, delivered: 3, carried: 0, dropped: 0, interrupted: 0, timing: null, line: "delivered 3 of 3" }];
+  const past_table = { ...sprSum(Object.keys(SPR_PAST_HEADS), 2, "version"), links: past.map((p) => ({ version: sprLink("demo", p.version) })) };
+  const areas = { scope: "bnb/demo", heads: ["v0.1.0", "v0.2.0"].map((version) => ({ version, link: sprLink("demo", version) })),
+    lines: [{ group: "Tests, CI and benches", cells: ["3/8", "48/80"] }, { group: "Engine", cells: [null, "40/90"] }], table: sprSum(["group"], 2, "group"), errors: ["v0.0.9: no sprints/v0.0.9.md"] };
+  ctx.answers = { "/api/projects/demo/page": page, "/api/sprints?scope=bnb%2Fdemo": sprAnswer([sprRow({}), sprQueued()], { past, past_table, errors: [] }), "/api/sprints/across?scope=bnb%2Fdemo": areas };
+  vm.runInContext("sprst.data = null; sprAcross.data = null", ctx);
   draw(list([card({})]), "bnb/demo");
   vm.runInContext(`pInner("sprint");`, ctx);
-  await settle(); await settle();
+  await settle(); await settle(); await settle();
   const sprint = pinOf(read().pane, "sprint");
   assert.doesNotMatch(sprint, /hidden/, "the Sprint tab shows");
   const at = (re) => sprint.search(re);
-  const [open, queued, pastAt] = [at(/id="sec-p-sprint">Sprint <span class="n">1</), at(/id="sec-p-sprint-queued">Queued <span class="n">1</), at(/id="sec-p-sprint-past">Past <span class="n">2</)];
-  assert.ok(open >= 0 && open < queued && queued < pastAt, sprint);
-  assert.match(sprint.slice(open, queued), /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>/, "the open window's version links to its page");
-  assert.doesNotMatch(sprint.slice(open, queued), /v0\.3\.1/, "the queued window is not the open one");
-  assert.match(sprint.slice(queued, pastAt), /v0\.3\.1.*queued/s);
-  const acrossAt = at(/id="sec-p-sprint-across">By area across sprints <span class="n">2</);
-  assert.ok(pastAt < acrossAt, "By area across sprints sits under Past");
-  const pastHtml = sprint.slice(pastAt, acrossAt), across = sprint.slice(acrossAt);
+  const [open, pastAt, acrossAt] = [at(/id="sec-p-sprint">Sprint <span class="n">2</), at(/id="sec-p-sprint-past">Past <span class="n">2</), at(/id="sec-p-sprint-across">By area across sprints <span class="n">2</)];
+  assert.ok(open >= 0 && open < pastAt && pastAt < acrossAt, sprint);
+  assert.doesNotMatch(sprint, /sec-p-sprint-queued/, "queued is a chip of the windows' table, not a section");
+  const windows = box("p-sw").innerHTML, pastHtml = box("p-sh").innerHTML, across = box("p-sa").innerHTML;
+  assert.match(windows, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.0">v0\.3\.0<\/a>.*v0\.3\.1.*queued/s, "the open and queued windows share one table");
   assert.match(across, /<th class="n" data-label="v0\.1\.0"><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.1\.0">v0\.1\.0<\/a><\/th><th class="n" data-label="v0\.2\.0">/, "one column per window, oldest first, each head a link to its page");
   assert.match(across, /<td>Tests, CI and benches<\/td><td class="n">3\/8<\/td><td class="n">48\/80<\/td>/);
   assert.match(across, /<td>Engine<\/td><td class="n muted">-<\/td>/, "a window with no row of the area says -");
   assert.match(across, /<div class="kb-card err">v0\.0\.9: no sprints\/v0\.0\.9\.md<\/div>/, "a window that failed to read is said");
+  assert.match(across, /<div data-tbl="sa">/, "By area across sprints keeps its own view keys");
   assert.ok(pastHtml.indexOf("v0.2.0") >= 0 && pastHtml.indexOf("v0.2.0") < pastHtml.indexOf("v0.1.0"), "newest first");
   assert.match(pastHtml, /<td class="warn">1d late<\/td>/, "a late cut is marked");
   assert.match(pastHtml, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a>/, "a scored version links to its page");
   assert.doesNotMatch(pastHtml, /delivered 4 of 5|data-past/, "no past row folds open");
-  assert.match(pastHtml, /<th data-role="lead" data-label="VERSION">VERSION<\/th><th data-role="" data-label="OPENED">/, "Past's heads are the served ones");
-  assert.match(across, /<tr><th data-role="lead" data-label="AREA">AREA<\/th>/, "the area column's head is the served one");
+  assert.match(pastHtml, /<th data-role="lead" data-label="VERSION">/, "Past's heads are the served ones");
+  assert.match(across, /<th data-role="lead" data-label="AREA">/, "the area column's head is the served one");
   assert.ok(ctx.sent.some((x) => x.u === "/api/sprints?scope=bnb%2Fdemo"), "the project's windows are read under its scope");
 });
 
 test("a sprint page's deep link splits off its version, and its By area rows narrow the rows below", () => {
   const sp = JSON.parse(vm.runInContext(`JSON.stringify(pSplit("bnb/demo/sprint/v0.3.0"))`, ctx));
   assert.deepEqual(sp, { key: "bnb/demo", inner: "sprint", dept: "", sprint: "v0.3.0" });
-  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: ["11-19 to 11-20", "delivered 2 of 3"], errors: [], by_area: [{ group: "Engine", rows: 2 }, { group: "Look and UI", rows: 1 }] }, area_heads: { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" }, table: { total: 3 }, rows: [] };
+  const area_heads = { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" };
+  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: ["11-19 to 11-20", "delivered 2 of 3"], errors: [] },
+    areas: [{ group: "Engine", rows: 2 }, { group: "Look and UI", rows: 1 }], area_table: sprSum(Object.keys(area_heads), 2, "group"), area_heads, table: { total: 3 }, rows: [] };
   const html = vm.runInContext(`spgHead(${JSON.stringify(d)})`, ctx);
   assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">previous<\/a> <span class="muted">next<\/span>/, "prev and next are links where there is a neighbour");
-  assert.match(html, /<tr class="jr" data-tqc="group:Engine"/);
-  assert.match(html, /data-tqc="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
-  const head = html.match(/<tr><th.*?<\/tr>/)[0];
-  assert.equal((head.match(/data-role="lead"/g) || []).length, 1, "the By area header leads with the area");
-  assert.ok((head.match(/data-role="glance"/g) || []).length <= 3, "and glances at no more than 3");
-  assert.match(html, /<div class="panel kb-scroll" data-tbl="sp">/, "the rollup sits inside the table's own block, so the table's click handler hears it");
+  assert.match(html, /<tr class="jr" data-spgroup="group:Engine"/);
+  assert.match(html, /data-spgroup="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
+  assert.match(html, /<div data-tbl="sb">.*id="spg-area-q"/s, "the rollup is its own shared table, under its own prefix");
 });
 
 test("Enter on a row opens its project, and Back shows no list read under the old view", async () => {
@@ -642,14 +663,14 @@ test("the board draws the page the server sends with its pager, a write names th
 
 test("the epics chip lists epics with their open and done rows as a link to those rows, and the task rows keep their epic cell", async () => {
   await onBoard("s=epics");
-  const epic = { ...rows[0], lane: "human", priority: "high", section: "epics", label: "EPICS (1)", type: "epic", area: "menu", id: "demo-1", raw: "- [ ] epic(menu): the menu", text: "epic(menu): the menu", title: { role: "title", text: "the menu" }, summary: { role: "sub", text: "" }, children: { open: 12, done: 4 } };
-  const cols = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows"];
+  const epic = { ...rows[0], lane: "human", owner: "human", priority: "high", section: "epics", label: "EPICS (1)", type: "epic", area: "menu", id: "demo-1", raw: "- [ ] epic(menu): the menu", text: "epic(menu): the menu", title: { role: "title", text: "the menu" }, summary: { role: "sub", text: "" }, children: { open: 12, done: 4 } };
+  const cols = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows"];
   ctx.input = { rows: [epic], table: { ...tableOf("", 1, [epic]), state: "epics", columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), links: [{ rows: "#projects/all?q=tag:=of/demo-1" }] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: input.rows, table: input.table }; bst.render();`, ctx);
   const html = read().rows;
   assert.match(html, /<a class="tl" href="#projects\/all\?q=tag:=of\/demo-1">12 open \/ 4 done<\/a>/, "the count opens the epic's rows");
   assert.match(html, /<th[^>]*data-label="epic".*<th[^>]*data-label="rows".*<th[^>]*data-label="priority".*<th[^>]*data-label="project".*<th[^>]*data-label="id"/s, "the head runs epic, rows, priority, project, id");
-  assert.doesNotMatch(html, /data-label="(section|lane|when)"|no epic/, "an epic has no section, and is under none");
+  assert.doesNotMatch(html, /data-label="(section|owner|when)"|no epic/, "an epic has no section, and is under none");
   // The default chip draws tasks: a task under an epic links up to it, one under none says so.
   const task = { ...rows[0], parent: "demo-1", epic: "the menu" };
   ctx.input = { rows: [task, rows[1]], table: { ...tableOf("", 2, [task, rows[1]]), links: [{ epic: "#projects/all?q=id:=demo-1" }, {}] } };
@@ -658,6 +679,23 @@ test("the epics chip lists epics with their open and done rows as a link to thos
   assert.match(tasks, /<a class="tl" href="#projects\/all\?q=id:=demo-1">the menu<\/a>/);
   assert.match(tasks, /<span class="muted">no epic<\/span>/);
   assert.doesNotMatch(tasks, /data-label="rows"/);
+});
+
+test("the tree chip steps each title in by its depth, and the owner cell says who does the row", async () => {
+  await onBoard("s=tree");
+  const epic = { ...rows[1], owner: "human", section: "epics", id: "demo-1", depth: 0, title: { role: "title", text: "the menu" } };
+  const story = { ...rows[0], owner: "agent", id: "demo-2", depth: 1, parent: "demo-1", epic: "the menu" };
+  const sub = { ...rows[0], owner: "human", id: "demo-3", depth: 2, parent: "demo-2", title: { role: "title", text: "a subtask" } };
+  const tree = [epic, story, sub];
+  ctx.input = { rows: tree, table: { ...tableOf("", 3, tree), state: "tree", links: [{}, {}, {}] } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: input.rows, table: input.table }; bst.render();`, ctx);
+  const html = read().rows;
+  // NEGATIVE CONTROL: a root (depth 0, which board.rs also sends under a picked sort) is not stepped in.
+  assert.match(html, /<td class="btitle"><div class="bt">the menu</, "a root is not stepped in");
+  assert.match(html, /<td class="btitle" style="--d:1"><div class="bt">fix the menu</);
+  assert.match(html, /<td class="btitle" style="--d:2"><div class="bt">a subtask</);
+  const sub_line = html.split("<tr").find((r) => r.includes("a subtask"));
+  assert.match(sub_line, /<td>demo<\/td><td>human<\/td>/, "the owner, not the agent sheet the row sits on");
 });
 
 test("the strip is the list, Board and Deliverables; a count is a total once read, never amber", async () => {
@@ -827,13 +865,19 @@ test("a Deliverables row opens its project's Deliverables searched to its epic",
   assert.equal(vm.runInContext(`pst.open + "|" + pst.inner + "|" + st.arg + "|" + st.views.projects`, ctx), "bnb/demo|deliverables|bnb/demo/deliverables|dq=de-9");
 });
 
-test("a failed Deliverables read says so and never shows an empty table", async () => {
+test("a failed Deliverables read says so and never shows an empty table; one after a good read says so above the rows kept", async () => {
   ctx.answers = { "/api/deliverables": "fleet-bench: not found", "/api/projects": list() };
-  vm.runInContext(`st.tab = "projects"; st.arg = "deliverables"; st.views.projects = ""; pst.open = null; dst.data = null; dst.err = null; dst.refresh();`, ctx);
-  await settle(); await settle();
+  // The last test's reads land first: a scoped Deliverables read out would answer into this one.
+  for (let i = 0; i < 6; i++) await settle();
+  await vm.runInContext(`QUERY.delete("/api/deliverables"); st.tab = "projects"; st.arg = "deliverables"; st.views.projects = ""; pst.open = null; dst.data = null; dst.err = null; dst.refresh();`, ctx);
   const html = box("p-deliv").innerHTML;
   assert.match(html, /class="kb-card err".*fleet-bench: not found/);
   assert.doesNotMatch(html, /<table/);
+  await drawDeliv(deliv());
+  ctx.answers["/api/deliverables"] = "fleet-bench: not found";
+  await vm.runInContext(`dst.refresh();`, ctx);
+  const kept = box("p-deliv").innerHTML;
+  assert.match(kept, /class="kb-card err">Last read kept[^<]*fleet-bench: not found.*<table/s, "the error sits above the rows the last good read gave");
 });
 
 test("a page read that gets no answer says agent-web did not answer, never a bare network error", async () => {
@@ -869,7 +913,7 @@ const reqs = () => ({
 });
 const drawLadder = async (l) => {
   ctx.answers = { "/api/stages": l, "/api/stages/requirements": reqs(), "/api/projects": list() };
-  vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; renderProjects(); pRead();`, ctx);
+  vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; queryStale("/api/stages"); queryStale("/api/stages/requirements"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   return { stages: box("p-lstages").innerHTML, reqs: box("p-lreqs").innerHTML };
 };
@@ -963,13 +1007,29 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   const legal = chip("legal");
   assert.match(legal, /^<div data-pdp="legal" hidden><div class="muted qstats">Is Legal in hand\?<\/div>/);
   assert.match(legal, /<h2 class="sec bad" id="sec-p-legal-needs">Needs you <span class="n">1<\/span><\/h2><div class="kb-card"><div class="bad">privacy policy: no privacyUrl in game.json<\/div>/);
-  assert.match(legal, /id="sec-p-legal-checks">Checklist <span class="n">1 of 2<\/span>.*<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(legal, /id="sec-p-legal-checks">Checklist <span class="n">1 of 2<\/span><\/h2><div data-plist="checks"><\/div>/, "the checklist is the shared table's");
   assert.match(legal, /id="sec-p-legal-numbers">Numbers <span class="n">1<\/span>.*<b>reviews<\/b> 3 store reviews.*trends in Grafana/s);
-  assert.match(legal, /id="sec-p-legal-pipes">Pipelines <span class="n">1<\/span>.*every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
+  assert.match(legal, /id="sec-p-legal-pipes">Pipelines <span class="n">1<\/span><\/h2><div data-plist="pipes"><\/div>/, "the pipelines are the shared table's");
   assert.match(chip("analytics"), /^<div data-pdp="analytics"><div class="muted qstats">.*<div class="kb-card muted">Nothing\.<\/div>.*no kb_project_number series for it.*No pipeline in departments.tsv feeds Analytics\./s, "an empty department says so, section by section");
   const mk = chip("marketing");
   assert.match(mk, /id="sec-p-marketing-needs">Needs you <span class="n">1<\/span><\/h2><div class="kb-card"><div class="[^"]*warn[^"]*">post &quot;devlog&quot; on reddit has waited 9 days on your review/, "a stale review is an amber need");
-  assert.match(mk, /id="sec-p-marketing-outbound">Outbound <span class="n">1 sent in 30d<\/span>.*<td>reddit<\/td><td>post<\/td><td class="wrap">devlog <span class="muted">261115-aaaaaa<\/span><\/td><td>-<\/td><td class="warn">review<\/td><td>-<\/td>.*<a class="tl" href="https:\/\/bsky.app\/x"[^>]*>clip<\/a>.*<td>hand by human<\/td><td class="">sent<\/td><td>9 wishlist adds 7d, so far to 2026-11-16<\/td>/s, "open items and sends, a send linked to its post and its numbers");
+  assert.match(mk, /id="sec-p-marketing-outbound">Outbound <span class="n">1 sent in 30d<\/span><\/h2><div data-plist="outbound"><\/div>/);
+  const mkDept = depts().product.depts.find((d) => d.id === "marketing"), lgDept = depts().product.depts.find((d) => d.id === "legal");
+  const DL = "/api/projects/bnb%2Fdemo/lists/";
+  Object.assign(ctx.answers, {
+    [DL + "outbound?dept=marketing"]: plist(["when", "channel", "kind", "item", "review", "state", "result"], mkDept.outbound),
+    [DL + "checks?dept=legal"]: plist(["item", "state", "says", "evidence"], lgDept.checks),
+    [DL + "pipes?dept=legal"]: plist(["source", "kind", "for", "last", "verdict", "record"], lgDept.pipes),
+  });
+  ctx.sent = [];
+  vm.runInContext(`pInner("departments/legal")`, ctx);
+  await settle(); await settle();
+  assert.ok(ctx.sent.some((s) => s.u === DL + "checks?dept=legal"), "a department's list is read for the chip that shows");
+  assert.match(box("p-l-checks").innerHTML, /<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(box("p-l-pipes").innerHTML, /every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
+  vm.runInContext(`pInner("departments/marketing")`, ctx);
+  await settle(); await settle();
+  assert.match(box("p-l-outbound").innerHTML, /<td>reddit<\/td><td>post<\/td><td class="wrap">devlog <span class="muted">261115-aaaaaa<\/span><\/td><td>-<\/td><td class="warn">review<\/td><td>-<\/td>.*<a class="tl" href="https:\/\/bsky.app\/x"[^>]*>clip<\/a>.*<td>hand by human<\/td><td class="">sent<\/td><td>9 wishlist adds 7d, so far to 2026-11-16<\/td>/s, "open items and sends, a send linked to its post and its numbers");
   assert.match(mk, /sec-p-marketing-needs.*sec-p-marketing-outbound.*sec-p-marketing-numbers/s, "Outbound sits under Needs you");
   // The retired inner id lands on Deliverables, in the URL too.
   vm.runInContext(`pInner("build")`, ctx);
@@ -991,6 +1051,8 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
 test("an infra project gets the engineering and ops chips only, and a chip it lacks lands on its first", async () => {
   await settle(); await settle();
   const infra = card({ dept_tabs: ["engineering", "ops"] });
+  // The departments read within the stale time are memory's: this card's answer is a new read.
+  vm.runInContext(`QUERY.delete(${JSON.stringify(DEPT_API)})`, ctx);
   ctx.answers = {
     "/api/projects/demo/page": page, "/api/projects": list([infra]),
     [DEPT_API]: { says: "", product: { profile: "bnb", name: "demo", stage: "beta", type: "infra", stage_rank: 3, depts: [dept("engineering", "Engineering"), dept("ops", "Ops")] } },
@@ -1027,6 +1089,7 @@ test("a project with no type has no department tabs and reads no departments", a
 test("a typed project's Overview says when its departments are not read, so a failed read is not a clean list", async () => {
   await settle(); await settle();
   const typed = card({ dept_tabs: ["legal"] });
+  vm.runInContext(`QUERY.delete(${JSON.stringify(DEPT_API)})`, ctx);
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects": list([typed]), [DEPT_API]: new TypeError("NetworkError when attempting to fetch resource.") };
   draw(list([typed]), "bnb/demo");
   await settle(); await settle();
@@ -1087,7 +1150,10 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
   const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
-  ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts };
+  const VC = ["version", "status", "line", "rows", "cut"], AC = ["app", "status", "deployed", "released", "line", "flags"], PL = "/api/projects/demo/lists/";
+  ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts,
+    [PL + "versions"]: plist(VC, release_tab.versions), [PL + "apps"]: plist(AC, release_tab.apps),
+    [PL + "legacy-versions"]: plist(VC, release_tab.legacy_versions), [PL + "legacy-apps"]: plist(AC, release_tab.legacy_apps) };
   await drawn(list(), "bnb/demo");
   ctx.sent = [];
   vm.runInContext(`pInner("releases")`, ctx);
@@ -1096,22 +1162,27 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/demo/releases", "Releases has its own link");
   const rel = pinOf(read().pane, "releases");
   assert.match(rel, /id="sec-p-versions">Versions <span class="n">2<\/span><\/h2><div class="kb-card err">release-state: stale<\/div><div class="cline muted">line from v0\.5\.0<\/div><div class="cline"><a href="#projects\/tools\/releases">demo-cli releases under tools<\/a><\/div>/);
-  assert.match(rel, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
-  assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>.*<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
+  assert.match(rel, /id="sec-p-versions".*<div data-plist="versions"><\/div>.*id="sec-p-apps".*<div data-plist="apps"><\/div>/s, "the line's versions and apps are the shared table's");
+  const vers = box("p-l-versions").innerHTML, apps = box("p-l-apps").innerHTML, legV = box("p-l-legacy-versions").innerHTML, legA = box("p-l-legacy-apps").innerHTML;
+  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
+  assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>/);
+  assert.match(apps, /<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
   assert.match(rel, /id="sec-p-legacy">Legacy <span class="n">2<\/span><\/h2><div class="kb-card"><details class="cfold" data-k="pg:legacy"><summary><span class="muted">1 version, 1 app from before the release line<\/span><\/summary>/);
   assert.doesNotMatch(rel, /<details[^>]* open/, "the fold starts shut");
   const fold = rel.slice(rel.indexOf('data-k="pg:legacy"'));
-  assert.match(fold, /v0\.1\.0.*<td class="muted">before the line<\/td>.*demo-&lt;old&gt;/s, "the legacy versions and apps sit inside the fold, escaped");
+  assert.match(fold, /<div data-plist="legacy-versions"><\/div><div data-plist="legacy-apps"><\/div>/, "the legacy lists sit inside the fold");
+  assert.match(legV, /v0\.1\.0.*<td class="muted">before the line<\/td>/s);
+  assert.match(legA, /demo-&lt;old&gt;/, "a legacy app is escaped");
   // NEGATIVE CONTROL: a legacy version is never in the line's table.
-  assert.doesNotMatch(rel.slice(0, rel.indexOf('id="sec-p-legacy"')), /v0\.1\.0/);
-  assert.match(rel, /<th>line<\/th><th>flags<\/th>/);
-  assert.match(rel, /from v0\.5\.0<\/td><td><a href="#releases\/apps\/demo-web">13 flags<\/a><\/td>/, "an app's flag count links to its page");
-  assert.match(fold, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-&lt;old&gt;">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
+  assert.doesNotMatch(vers, /v0\.1\.0/);
+  assert.match(apps, /data-tbl="ya"/, "the apps' view keys are the ya prefix");
+  assert.match(apps, /from v0\.5\.0<\/td><td><a href="#releases\/apps\/demo-web">13 flags<\/a><\/td>/, "an app's flag count links to its page");
+  assert.match(legA, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-&lt;old&gt;">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
   // NEGATIVE CONTROL: a failed counts read says not read with its reason, never a zero.
   ctx.answers["/api/settings/apps/counts?project=demo"] = "no token";
   vm.runInContext(`delete pst.flags.demo; pFlags("demo")`, ctx);
   await settle(); await settle();
-  const down = pinOf(read().pane, "releases");
+  const down = box("p-l-apps").innerHTML;
   assert.match(down, /<td class="muted" title="[^"]*no token[^"]*">not read<\/td>/);
   assert.doesNotMatch(down, /flags<\/a>/);
 });

@@ -23,6 +23,7 @@
 #   ptask.agent.add.rc          the code `notes ptask <name> --agent add` exits (0 with none)
 #   stats.fail                  makes `projects --stats` fail
 #   roll.window                 the `window ...` lines `projects --release` prints after the freeze
+#   backfill.out                what `projects --backfill <name> --weekly` prints; backfill.fail makes it fail
 #   log.jsonl                   what `notes log ... --json` prints, every event whatever the filter; log.fail makes it fail
 set -uo pipefail
 
@@ -82,6 +83,8 @@ case "${1:-}" in
       # `notes projects --prios` -> name TAB prio, every project that declares one
       --prios) emit prios ;;
       --version-of) emit "version-of.${3:-}" ;;
+      # `notes projects --backfill <name> --weekly [--repo <dir>]`
+      --backfill) emit backfill.out; [ ! -f "$FIX/backfill.fail" ] || { echo "rows do not add up" >&2; exit 1; } ;;
       # `notes projects --front-page <dir>` -> the front-page.<project> fixture, else the sheet
       # cases of projects/versions.rs::sheet_path (a README with a `Version:` line, else any tasks.md),
       # else summary.md. The version-parent case is the registry's, so a test of it seeds the fixture.

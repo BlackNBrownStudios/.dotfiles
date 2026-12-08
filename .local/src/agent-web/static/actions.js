@@ -63,17 +63,16 @@ function actionsBody(d) {
     : `<div class="empty">${d.table.total ? "No action matches." : "Nothing recorded in the window."}</div>`;
 }
 
-// The shepherd's log and agent-notify's push "actions"; the dispatch log and the run ledger
-// arrive as "fleet", the queue as "queue", the chain event log as "outbox".
-const actionsFeed = pushed("log", ["actions", "fleet", "queue", "outbox"], ast.refresh, () => logShows("actions"));
+// The shepherd's log and agent-notify's push "actions"; the run ledger and dispatch verdicts
+// arrive as "fleet", the queue as "queue", the chain event log (intake and dispatch) as "outbox".
+const actionsQ = tblReads(ast, { tab: "log-actions", kinds: ["actions", "fleet", "queue", "outbox"] });
 LOG_PARTS.push({
   sec: "actions",
   show() {
-    // A view this page has not read asks the server, and when it came by a link opens its section.
-    const view = actionsView(), fresh = ast.read !== view;
-    if (fresh && view) $("sec-actions").open = true;
-    ast.render();
-    actionsFeed.show(fresh);
+    // A view this page has not read, when it came by a link, opens its section.
+    const view = actionsView();
+    if (ast.read !== view && view) $("sec-actions").open = true;
+    return actionsQ.show();
   },
-  onEvent: actionsFeed.onEvent,
+  onEvent: actionsQ.onEvent,
 });

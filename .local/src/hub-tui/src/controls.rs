@@ -887,6 +887,7 @@ pub mod tests {
             live: 2,
             unlinked: 2,
             errors: vec![],
+            ..Capacity::default()
         }
     }
 

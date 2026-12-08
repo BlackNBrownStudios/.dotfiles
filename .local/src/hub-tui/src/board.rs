@@ -794,7 +794,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &ci,
-                "razer-laptop up - - 91% - - 3 [unity] unity-core-playground x2, [unity] platform"
+                "razer-laptop up 4 3 75% 91% 1 slot - 3 [unity] unity-core-playground x2, [unity] platform"
             ),
             "{ci}"
         );
