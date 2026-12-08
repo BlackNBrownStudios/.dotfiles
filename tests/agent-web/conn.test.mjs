@@ -24,11 +24,13 @@ const doc = {
 };
 const streams = [];
 let agentsRead = null;
+const urls = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, URLSearchParams, history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
   // The sessions read waits until the test lets it land; every other read answers at once.
   fetch: (url) => new Promise((done) => {
+    urls.push(url);
     const reply = () => done({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] });
     if (url.startsWith("/api/agents")) agentsRead = reply; else reply();
   }),
@@ -142,4 +144,20 @@ test("a cache that landed tells no tab to resync (query.js marks what it fed sta
   assert.ok(agentsRead, "the sidebar reads again");
   assert.equal(vm.runInContext("heardBy.length", ctx), 0, "and no tab hears it");
   await land();
+});
+
+test("a reopen after a drop reads the action table again (a new server binary's rows); negative control: a stream that never dropped does not", async () => {
+  const actions = () => urls.filter((u) => u === "/api/action").length;
+  heard.DOMContentLoaded.forEach((f) => f());
+  let es = streams.at(-1);
+  es.onopen();
+  await land();
+  const before = actions();
+  es.onopen();
+  await land();
+  assert.equal(actions(), before, "an open with no drop before it reads no rows");
+  es.onerror();
+  es.onopen();
+  await land();
+  assert.equal(actions(), before + 1, "the reopen read /api/action");
 });
