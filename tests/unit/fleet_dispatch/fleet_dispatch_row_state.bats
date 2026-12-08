@@ -157,6 +157,34 @@ contract_board() {
   assert_equal "$(jq -r 'select(.held) | .key' <<<"$output" | sort | paste -sd' ')" 'gh-2 gh-3'
 }
 
+# 2026-12-06 (ar-8230): with no item on their area, two rows of it both read ready while fill, which starts one row an
+# area (picks), promoted only the first. row-state now reads picks' ranked rows and names the row ahead.
+@test "row-state: of two ready rows in one free area the second waits and names the row ahead, as fill lists only the first; a row alone in its area is ready" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  stub agentctl 'exit 0'
+  row game agent ga-1 "- [ ] fix(game): the jump fix $T <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] fix(game): the jump polish $T <!-- id:ga-2 -->"
+  row game agent ga-3 "- [ ] fix(game): the combat fix $T <!-- id:ga-3 -->"
+  verdict game agent ga-1 dispatch S 1 jump
+  verdict game agent ga-2 dispatch S 1 jump
+  verdict game agent ga-3 dispatch S 1 combat
+  run cmd_row_state --dry-run
+  assert_success
+  assert_line '  ga-2 (game): waits, owner the row ahead in its area: ga-1 ranks ahead of it in area game/jump, and fill starts one row an area'
+  # NEGATIVE CONTROL: the first row of the area, and a row alone in another, are ready.
+  assert_line '  ga-1 (game): ready, owner dispatch'
+  assert_line '  ga-3 (game): ready, owner dispatch'
+  assert_line --index -1 'board_unowned_rows=0'
+  run cmd_row_state --json --dry-run
+  assert_equal "$(jq -c '[.rows[] | select(.key == "ga-2") | .ahead]' <<<"$output")" '["ga-1"]'
+  run cmd_fill --dry-run
+  assert_success
+  assert_line --regexp '^ready +game \(beta\) agent, .*, jump, .*: ga-1 '
+  assert_line --regexp '^ready +game \(beta\) agent, .*, combat, .*: ga-3 '
+  refute_output --partial 'ga-2'
+}
+
 @test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) gets a shaping item by route; a briefed M row is ready" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"

@@ -23,7 +23,16 @@ candidates_drop() {
 picks() {
   local cands="$1" room="$2"
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  jq -sc --argjson room "$room" --argjson triage_queued "$(triage_queued_json "$cands")" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  # bounded: room is one integer
+  picks_ranked "$cands" | jq -c --argjson room "$room" "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room] | .[]'
+}
+
+# picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
+# its one-row-an-area cut, so the first of an area is the one picks takes. row_state_facts reads it to name
+# the row ahead of each other one in its area (ar-8230).
+picks_ranked() {
+  # bounded: the keyed KPI-board red texts triage queues, each project's game names, the policy's rule names, one integer and the active items' areas
+  jq -sc --argjson triage_queued "$(triage_queued_json "$1")" --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -39,8 +48,7 @@ picks() {
               and ($d.area | type) == "string" and ($d.area != "" or $red))
           | . + {area: row_area($d; $games)} end)
     | map(select(area_held($busy) | not))
-    | rank | unique_by([.project, area_key]) | rank
-    | .[:$room] | .[]' <<<"$cands"
+    | rank' <<<"$1"
 }
 
 # board_fresh -- the board and queue this machine reads hold origin as of now, once a process: a fill reads
