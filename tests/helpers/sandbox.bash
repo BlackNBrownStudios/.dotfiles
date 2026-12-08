@@ -442,7 +442,8 @@ sandbox_init() {
   mkdir -p "$SANDBOX"/{home,tmp,bin,fixture}
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
-  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known);
+  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known), and
+  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease;
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
@@ -451,6 +452,7 @@ if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]
   [ "$FLEET_LEASE_TOOLS_HOLDER" != none ] || exit 2
   echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
 fi
+[ "$1" != holder ] || [ -z "${FLEET_LEASE_STUB_HOLDER:-}" ] || { echo "$FLEET_LEASE_STUB_HOLDER"; exit 0; }
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
 # tenure: held's answer plus, on the holder, the since-<lease> a test wrote, as the real one prints it
 [ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-$([ "${2:-}" = --lease ] && echo "$3" || echo fleet)" 2>/dev/null
