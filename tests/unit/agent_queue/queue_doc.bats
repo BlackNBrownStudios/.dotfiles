@@ -16,7 +16,7 @@ setup() {
   PRIV="${QUEUE_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
-  AQ="$PUB/.local/bin/agent-queue"
+  AQ="$PUB/.local/src/agent-queue/agent-queue"
   FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/bin/fleet-lease"
@@ -130,8 +130,9 @@ intake_files() {
 @test "Doors: every file the table names exists in one of the repos" {
   local f
   [ -n "$(intake_files)" ]
+  # -L too: a tracked link into a crate build (.local/bin/agent-queue) is in the repo while it dangles.
   for f in $(intake_files); do
-    [ -e "$PUB/$f" ] || [ -e "$PRIV/$f" ] || { echo "QUEUE.md Doors names a file that is gone: $f"; return 1; }
+    [ -e "$PUB/$f" ] || [ -L "$PUB/$f" ] || [ -e "$PRIV/$f" ] || { echo "QUEUE.md Doors names a file that is gone: $f"; return 1; }
   done
 }
 

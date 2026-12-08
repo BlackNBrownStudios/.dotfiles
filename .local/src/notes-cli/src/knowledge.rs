@@ -23,6 +23,7 @@
 use crate::config::{self, Profile};
 use crate::knowledge_gate::{Gate, Item, Kind as GateKind};
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry};
+use crate::knowledge_repo::Read;
 use crate::knowledge_retired::List;
 use crate::logging::Logger;
 use crate::{knowledge_lint, knowledge_mv, knowledge_repo, md, outbox};
@@ -777,7 +778,7 @@ pub fn apply(
     } else {
         fs::create_dir_all(log_file.parent().unwrap())?;
         md::write_atomic(&log_file, &s)?;
-        after_log(p, log, retired, &items, &compiled, &batch.date);
+        after_log(p, log, retired, &items, &compiled);
         log.info(
             "knowledge",
             &format!(
@@ -801,19 +802,25 @@ pub fn apply(
 /// What follows a written log, each step a warning on failure: the log is the date's checkpoint, so
 /// an error here would mark a night as failed that applied. The README is regenerated, the repo
 /// docs the batch read are ledgered, and a hub section an engine update dropped returns.
-fn after_log(
-    p: &Profile,
-    log: &Logger,
-    retired: &List,
-    items: &[Item],
-    compiled: &Compiled,
-    date: &str,
-) {
+fn after_log(p: &Profile, log: &Logger, retired: &List, items: &[Item], compiled: &Compiled) {
     if let Err(e) = write_readme(p, retired, chrono::Local::now().date_naive()) {
         log.warn("knowledge", &format!("README not regenerated: {e:#}"));
     }
-    let read = |id: &str| compiled.pages.contains_key(id) || !compiled.refused.contains(id);
-    crate::knowledge_repo::ledger(p, items, read, date, log);
+    let verdict = |i: &Item| {
+        if compiled.pages.contains_key(&i.id) {
+            Read::Kept
+        } else if compiled.refused.contains(&i.id) {
+            Read::Refused
+        } else if i.read.is_some() && compiled.why.contains_key(i.id.as_str()) {
+            Read::Rejected
+        } else {
+            Read::Kept
+        }
+    };
+    // The day the run read them, not the batch's: a catch-up night carries a past date, and the
+    // rejected wait counts from the read.
+    let today = chrono::Local::now().date_naive().to_string();
+    crate::knowledge_repo::ledger(p, items, verdict, &today, log);
     if let Err(e) = crate::knowledge_hubs::refresh(p, log) {
         log.warn("knowledge", &format!("repo docs not linked: {e:#}"));
     }

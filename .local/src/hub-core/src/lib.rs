@@ -29,6 +29,7 @@ pub mod costs;
 pub mod count_line;
 pub mod deliverables;
 pub mod departments;
+pub mod dispatch_now;
 pub mod display;
 pub mod epics;
 pub mod fix_owner;
@@ -97,6 +98,7 @@ pub mod session_table;
 pub mod settings;
 pub mod settings_live;
 pub mod settings_page;
+pub mod settings_rows;
 pub mod sheet_view;
 pub mod shepherd;
 pub mod signals;
@@ -119,6 +121,21 @@ pub mod vocab;
 pub mod widget_doc;
 pub mod workload;
 pub mod worklog;
+
+/// `v` writes, reads back equal to itself and writes the same JSON: what agent-web needs of a
+/// cache it loads after a restart (`agent-web/src/cache/kept.rs` refuses one that reads back
+/// different). The equality catches a field the JSON leaves out, which the JSON check cannot.
+#[cfg(test)]
+pub(crate) fn assert_reads_back<T>(v: &T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let wrote = serde_json::to_value(v).expect("writes");
+    let back: T =
+        serde_json::from_value(wrote.clone()).unwrap_or_else(|e| panic!("reads back: {e}"));
+    assert_eq!(serde_json::to_value(&back).expect("writes again"), wrote);
+    assert_eq!(&back, v, "reads back whole");
+}
 
 #[cfg(test)]
 mod readme {

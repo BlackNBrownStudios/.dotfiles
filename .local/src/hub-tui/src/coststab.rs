@@ -632,7 +632,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
         ];
     };
     let rate = |n: Option<f64>| n.map_or("-".to_string(), |n| format!("{n:.2}"));
-    let style = match a.level {
+    let style = match &*a.level {
         "bad" => p.bad(),
         "warn" => p.warn(),
         _ => p.good(),

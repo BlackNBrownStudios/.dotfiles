@@ -539,7 +539,8 @@ pub(super) fn followup_refusal(
 }
 
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as
-/// written, else the model's `--as` texts; `#agent` dropped, each one typed or nothing is filed.
+/// written, else the model's `--as` texts; `#agent` dropped and, when the line carried it,
+/// `#owner/agent` on a text that names no owner of its own, each one typed or nothing is filed.
 pub(super) fn filing_texts(
     linked: Option<&[String]>,
     as_is: bool,
@@ -558,9 +559,17 @@ pub(super) fn filing_texts(
         }
         None => texts,
     };
+    let owner = md::agent_tag(line).then_some(Lane::Agent);
+    // A text that names its own owner keeps it: the line's `#agent` only fills a row with none.
     let texts: Vec<String> = texts
         .iter()
         .map(|t| without_origin(&md::without_agent_tag(t)))
+        .map(|t| match owner {
+            Some(o) if crate::agent_sheet::owner_words(&t).is_empty() => {
+                md::add_tag(&t, &o.owner_tag())
+            }
+            _ => t,
+        })
         .collect();
     if let Some(bad) = texts.iter().find(|t| !projects::is_typed(t)) {
         bail!("'{bad}' is not `type(area): title` (README \"The task row\"), so nothing was filed");
@@ -1164,6 +1173,7 @@ fn rows_block(
         details,
     )?;
     let block = stamp_wants(block, want, dest.lane);
+    let block = crate::agent_sheet::stamp_lane(block, dest.lane, &dest.proj);
     if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
         bail!("{why}, so nothing was filed");
     }

@@ -23,6 +23,14 @@ load 'common'
   assert_failure
 }
 
+@test "an epic of another board's code is tagged #of/ when this board's sheet holds it (a verify of ar-4938 on home-config, hc-1842)" {
+  story_notes
+  printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:el-3 -->\n' > "$NOTES_FIXTURE/epics.out"
+  "$AQ" add --project level --epic el-3 --slug far-tag -- "fix(menu): word word"
+  run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "#of/el-3"
+}
+
 @test "add files a started story row under the item's epic and links it as row:" {
   story_notes
   run "$AQ" add --project game --epic lv-3 --priority low --slug menus "feat(menu): live main menus #night"
@@ -1148,6 +1156,11 @@ OUT
     assert_success
     assert_called "ptask level --agent add --detail=item: owed-${f#auto:} --origin agent-queue -- chore(menu): owed by $f #high"
   done
+  # --why is the story row's #why/ reason, which the intake gate reads (ar-7919); with none, the add carries no --why.
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug why-1 --from auto:validate --why sot "chore(menu): with a reason"
+  assert_success
+  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #high"
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"

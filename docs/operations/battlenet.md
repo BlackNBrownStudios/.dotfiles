@@ -31,18 +31,18 @@ Defaults live in the script. To change one, put a shell assignment in `~/.config
 | --- | --- | --- |
 | `PREFIX` | `~/Games/battlenet` | The Wine prefix; WoW installs inside it, so put it on a disk with room |
 | `PROTONPATH` | `/usr/share/steam/compatibilitytools.d/proton-cachyos-slr` | The Proton build umu runs. `GE-Proton` makes umu download and use the latest GE-Proton instead |
-| `GPU_FILTER` | `7800 XT` | Part of the Vulkan device name the game renders on |
+| `GPU_FILTER` | `7700 XT` | Part of the Vulkan device name the game renders on |
 | `MIN_FREE_GB` | `120` | doctor fails below this much free space at the prefix |
 
 ### Why the GPU is pinned
 
-The workstation has three GPUs: the RX 7800 XT drives the display, the RTX 4060 Ti serves `llama-server` ([local-llm.md](local-llm.md)) and the Radeon 610M iGPU is idle. Without a filter, DXVK (DirectX 11) or VKD3D-Proton (DirectX 12, WoW's default) can pick the NVIDIA card, which slows the game and takes VRAM from the local model. `battlenet` sets `DXVK_FILTER_DEVICE_NAME` and `VKD3D_FILTER_DEVICE_NAME` to `GPU_FILTER`. doctor fails if the filter matches no device or more than one.
+The workstation has three GPUs: the RX 7700 XT drives the display, the RTX 4060 Ti serves `llama-server` ([local-llm.md](local-llm.md)) and the iGPU in the Ryzen 9 9950X3D (Vulkan names it after the CPU) is idle. Without a filter, DXVK (DirectX 11) or VKD3D-Proton (DirectX 12, WoW's default) can pick the NVIDIA card, which slows the game and takes VRAM from the local model. `battlenet` sets `DXVK_FILTER_DEVICE_NAME` and `VKD3D_FILTER_DEVICE_NAME` to `GPU_FILTER`. doctor fails if the filter matches no device or more than one.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| doctor: `no Vulkan device matches GPU_FILTER` | `vulkaninfo --summary \| grep deviceName` and set `GPU_FILTER` to part of the 7800 XT's name |
+| doctor: `no Vulkan device matches GPU_FILTER` | `vulkaninfo --summary \| grep deviceName` and set `GPU_FILTER` to part of the 7700 XT's name |
 | The game runs on the NVIDIA card (`nvidia-smi` lists `Wow.exe`) | Start it with `battlenet run` so the filter env is set, then check with `battlenet doctor` |
 | The launcher window is black or blank | In the launcher, Settings -> App -> turn off "Use browser hardware acceleration", then restart it with `battlenet run` |
 | Where WoW is installed | Inside the prefix: `~/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft` |
