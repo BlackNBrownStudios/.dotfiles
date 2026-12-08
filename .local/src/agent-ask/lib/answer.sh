@@ -297,7 +297,7 @@ record_answer() {
     case "$by" in
       judge|agent) [ "$(field "$f" status)" = pending ] || exit 1 ;;
       # A hold answers only the routed ask it stands for, once (cmd_released).
-      hold) [ "$(field "$f" status)" = cancelled ] && [ -n "$(field "$f" routed_hold)" ] || exit 1 ;;
+      hold) is_routed "$f" || exit 1 ;;
     esac
     FM_LOCKED=1 fm_set "$f" status answered answer "$answer" answered_at "$(now_iso)" answered_by "$by" "$@"
   ) 9>"$(dirname "$f")/.lock" || return 1
@@ -310,14 +310,12 @@ record_answer() {
 # `reopen` restarts the sessions that closed over it). Once only: record_answer takes a cancelled
 # routed ask, and the answer makes it answered. Refused while the hold still stands.
 cmd_released() {
-  local id="${1:-}" hold="${2:-}" f rc=0
+  local id="${1:-}" hold="${2:-}" f
   [ -n "$id" ] && [ -n "$hold" ] || { echo "usage: agent-ask released <id> <hold>" >&2; return 2; }
   f="$(find_ask "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" routed_hold)" = "$hold" ] || { echo "agent-ask: $id was not routed to hold $hold" >&2; return 1; }
-  # shellcheck disable=SC2086 # a word list
-  $AGENT_ASK_HOLD_CMD check --no-caller "$hold" >/dev/null 2>&1 || rc=$?
-  [ "$rc" != 1 ] || { echo "agent-ask: hold $hold still stands; agent-hold release $hold answers $id" >&2; return 1; }
+  ! hold_stands "$hold" || { echo "agent-ask: hold $hold still stands; agent-hold release $hold answers $id" >&2; return 1; }
   record_answer "$f" hold done answer_note "the human did it: hold $hold released" \
       delivery queued delivery_at "$(now_iso)" ||
     { echo "agent-ask: $id is $(field "$f" status), not a routed ask waiting on its hold" >&2; return 1; }

@@ -338,7 +338,7 @@ cmd_set() {
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
     set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
-      quote "$(cut -c1-300 <<<"$quote")" ask "$ask"
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}" ask "$ask"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),

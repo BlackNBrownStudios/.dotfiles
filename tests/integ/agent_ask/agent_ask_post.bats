@@ -216,9 +216,7 @@ load 'common'
 @test "post: a physical action becomes a hold and a sheet row, with no ask; a resume routes too, its hold carrying the ask; a gate stays an ask" {
   sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] chore(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
-  chmod +x "$BATS_TEST_TMPDIR/hold"
-  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  hold_stub
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
   run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
@@ -297,9 +295,8 @@ load 'common'
 @test "sweep: a pending action ask post left with the human becomes a run row at #high, one with a resume too; a queue hold, no key, a held or unreadable credential or a live asker stays" {
   sandbox_runner_on ask-judge
   queue_stub
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
-  chmod +x "$BATS_TEST_TMPDIR/hold"
-  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold" AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  hold_stub
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   touch "$NOTES_FIXTURE/locked"
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   local ctx=$'the backup drive is in the drawer\ncapability: physical' id
@@ -369,9 +366,8 @@ load 'common'
 
 @test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
   sandbox_runner_on ask-judge
-  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
-  chmod +x "$BATS_TEST_TMPDIR/hold"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  hold_stub
   touch "$NOTES_FIXTURE/locked"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
@@ -431,17 +427,6 @@ load 'common'
   assert_failure 2
   [[ "$stderr" == *"no human-only keys read from $BATS_TEST_TMPDIR/absent.md"* ]]
   [[ "$stderr" == *"Filed sheet row sh-9"* ]]
-}
-
-# hold_stub: AGENT_ASK_HOLD_CMD as a logging agent-hold whose `check` exits with hold.rc (0, free, when unset).
-hold_stub() {
-  cat > "$BATS_TEST_TMPDIR/hold" <<STUB
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$BATS_TEST_TMPDIR/hold.calls"
-[ "\$1" != check ] || exit "\$(cat "$BATS_TEST_TMPDIR/hold.rc" 2>/dev/null || echo 0)"
-STUB
-  chmod +x "$BATS_TEST_TMPDIR/hold"
-  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
 }
 
 @test "released: a routed ask's hold release answers it done by hold, once, so its resume runs; refused while the hold stands or for another hold (ar-8190)" {

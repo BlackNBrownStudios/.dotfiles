@@ -405,15 +405,21 @@ route_physical() {
   echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
 }
 
-# routed_hold_stands <file>: the ask was routed (route_physical) and its hold is still set, so the
-# human has not done the action yet.
-routed_hold_stands() {
-  local h rc=0; h="$(field "$1" routed_hold)"
-  [ -n "$h" ] && [ "$(field "$1" status)" = cancelled ] || return 1
+# is_routed <file>: the ask was routed to the human's sheet (route_physical): cancelled, its
+# `routed_hold:` naming the hold.
+is_routed() { [ "$(field "$1" status)" = cancelled ] && [ -n "$(field "$1" routed_hold)" ]; }
+
+# hold_stands <hold>: agent-hold check reads it held (exit 1); free or unreadable reads as not.
+hold_stands() {
+  local rc=0
   # shellcheck disable=SC2086 # a word list
-  $AGENT_ASK_HOLD_CMD check --no-caller "$h" >/dev/null 2>&1 || rc=$?
+  $AGENT_ASK_HOLD_CMD check --no-caller "$1" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 1 ]
 }
+
+# routed_hold_stands <file>: the ask was routed and its hold is still set, so the human has not done
+# the action yet.
+routed_hold_stands() { is_routed "$1" && hold_stands "$(field "$1" routed_hold)"; }
 
 ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }
 

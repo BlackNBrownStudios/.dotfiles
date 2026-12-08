@@ -438,11 +438,7 @@ ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
 attach_session() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    case "$(field "$1" status)" in
-      pending) ;;
-      cancelled) [ -n "$(field "$1" routed_hold)" ] || exit 1 ;;
-      *) exit 1 ;;
-    esac
+    [ "$(field "$1" status)" = pending ] || is_routed "$1" || exit 1
     grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
   ) 9>"$(dirname "$1")/.lock" || return 1
   queue_changed
