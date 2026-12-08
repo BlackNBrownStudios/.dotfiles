@@ -367,12 +367,14 @@ rules_enforcer() {
 
 # rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
 # none (the source is absent, or a directory); REPLY, not stdout, so RULES_SRC_REF outlives the call.
-# A file tracked in a git checkout with an origin/HEAD is that tip's copy, written under <dir>: an
-# empty file when the tip does not have it (gone from origin, or committed here and not yet merged),
-# so its anchors read stale until it is. rc 1 when that copy cannot be written. An untracked or
-# ignored file, or one outside a checkout, is itself, and so is any file of a repo with no
-# origin/HEAD, whose origin is named on stderr once (`git remote set-head origin -a` fixes it), as
-# project-stage-check reads one (stages.md). The caller declares RULES_SRC_REF (repo -> ref).
+# A file tracked in a git checkout is its tip's copy, written under <dir>: the tip is origin/HEAD,
+# or, in a repo with no origin remote, the remote branch its checked-out branch tracks (home-config's
+# only remote is forgejo, so its tip is forgejo/master). An empty file when the tip does not have it
+# (gone from the remote, or committed here and not yet merged), so its anchors read stale until it
+# is; rc 1 when that copy cannot be written. An untracked or ignored file, or one outside a
+# checkout, is itself, and so is any file of a repo with no tip; an origin with no origin/HEAD is
+# named on stderr once (`git remote set-head origin -a` fixes it), as project-stage-check reads one
+# (stages.md). The caller declares RULES_SRC_REF (repo -> ref).
 rules_source() {
   local real top rel ref type=
   REPLY=
@@ -383,6 +385,8 @@ rules_source() {
       if git -C "$top" rev-parse -q --verify origin/HEAD >/dev/null; then RULES_SRC_REF[$top]=origin/HEAD
       elif git -C "$top" remote get-url origin >/dev/null 2>&1; then
         echo "fleet-bench rules: $top has an origin but no origin/HEAD, so its working tree is read; git -C $top remote set-head origin -a fixes it" >&2
+      elif ref=$(git -C "$top" rev-parse -q --verify --symbolic-full-name '@{upstream}' 2>/dev/null) && [[ $ref == refs/remotes/* ]]; then
+        RULES_SRC_REF[$top]=$ref
       fi
     fi
     ref=${RULES_SRC_REF[$top]} rel=${real#"$top"/}

@@ -296,6 +296,29 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_output "fleet-bench rules: $co has an origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
 }
 
+@test "rules: a checkout whose only remote is not origin is read from the branch it tracks, and none is named" {
+  local up="$SANDBOX/up" co="$SANDBOX/co"
+  git init -q -b master "$up"
+  printf -- '- Keep it under ten.\n' > "$up/rules.md"
+  git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -qm one
+  # Like home-config on a worker: the clone's one remote is forgejo, and its working tree sits behind.
+  git clone -q -o forgejo "$up" "$co"
+  printf -- '- Keep it under ten.\n- Never force push.\n' > "$up/rules.md"
+  git -C "$up" -c user.name=t -c user.email=t@t commit -qam two
+  git -C "$co" fetch -q forgejo
+  jq -nc --arg s "$co/rules.md" '{source: $s, anchor: "force push", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
+  run "$SUBJECT" rules --json
+  assert_success
+  # NEGATIVE CONTROL: the working tree lacks the anchor, so a working-tree read is stale.
+  assert_equal "$(jq -c '[.[] | .anchored]' <<<"$output")" '[true]'
+  refute_output --partial 'no origin/HEAD'
+  # Detached, the checkout tracks nothing, so its working tree is read.
+  git -C "$co" checkout -q --detach
+  run "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | .anchored]' <<<"$output")" '[false]'
+}
+
 @test "rules: a multi-line anchor is stale on its own row and leaves the next row's value alone" {
   jq -nc --arg s "$SANDBOX/rules.md" '{source: $s, anchor: "two\nlines", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
   row "under ten" high 'echo 3' 10
