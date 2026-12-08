@@ -119,6 +119,9 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # repo per pass (287 of the 4,651 calls in the hour the budget ran out, 2026-11-13 05:35Z) for a name
 # that changes about never; the canonical remote's HEAD symref is the offline fallback either way.
 : "${FLEET_BASE_TTL:=3600}"
+# FLEET_ROW_SHARDS: how many rows a pass builds at once (collect_shards). One at a time, a pass of 88 to 137 rows ran
+# fleet-state.service past its 120 s timeout on 2026-12-07 (ar-646); 1 is the old serial loop.
+: "${FLEET_ROW_SHARDS:=4}"   # mechanism: how a pass fits its unit's timeout, not a policy; 1 is the serial loop, for a debug run
 # Each fleet worker's sessions are rows too (remote_panel_lines).
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$SESSIONS_BIN/../lib/fleet-hosts.sh}"

@@ -308,7 +308,7 @@ collect_plan_items() {
     # canonical plan's phase N on, and the items name the canonical file (2026-11-14).
     # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and
     # a whole plan filed as one row holds all its phases (plan_whole_rows, ar-5445), read once a run.
-    [ -f "$CACHE/plan_gated" ] || { local bf; bf="$(board_feed)"; { plan_gated_rows "$bf"; plan_whole_rows "$bf"; } > "$CACHE/plan_gated.$$" && mv -f "$CACHE/plan_gated.$$" "$CACHE/plan_gated"; }
+    [ -f "$CACHE/plan_gated" ] || { local bf; bf="$(board_feed)"; { plan_gated_rows "$bf"; plan_whole_rows "$bf"; } > "$CACHE/plan_gated.$BASHPID" && mv -f "$CACHE/plan_gated.$BASHPID" "$CACHE/plan_gated"; }
     local canon ptgt pbase=1 pn
     canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
     IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
@@ -454,6 +454,80 @@ collect_emit() {
     "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}"
 }
 
+# collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS
+# shards at once, and print them in line order. Each shard takes the next line under a lock as it frees up, so
+# a slow row holds one shard, and writes each row to its own file, read back in order once all are done.
+# Why: a row costs about half a second of git, gh and jq, one after another, and at 88 to 137 rows (2026-12-07)
+# the serial loop ran a tick past fleet-state.service's 120 s timeout, twice running, so the state document
+# aged past FLEET_STATE_STALE_SECS and the shepherd read FAILED (ar-646). The pass caches the rows share fill
+# once under pass_fill, or by mv.
+collect_shards() {
+  local k n=$(( FLEET_ROW_SHARDS > 0 ? FLEET_ROW_SHARDS : 1 )) rows="$CACHE/rows.d"
+  mkdir -p "$rows"
+  # The shards read the pipe on fd 7 and /dev/null on fd 0, so no command of a row can take a line from it.
+  exec 7<&0
+  for (( k = 1; k <= n; k++ )); do collect_shard ".$k" "$rows" < /dev/null & done
+  wait
+  exec 7<&-
+  cat "$rows"/* 2>/dev/null   # zero-padded names: the glob's order is the line order
+}
+
+# collect_shard <suffix> <dir>: one shard of collect_shards. ROW_SHARD names its blind_row mark.
+collect_shard() {
+  local ROW_SHARD="$1" num line
+  while { flock 8; IFS=$'\t' read -r -u 7 num line; } 8>"$CACHE/.rows.lock"; do
+    collect_row > "$2/$(printf '%08d' "$num")"
+  done
+}
+
+# collect_row: the row of one agent-panel line, <line> (collect_shard's local), read by dynamic scope as are collect's.
+collect_row() {
+  # close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).
+  [ -z "${CLOSE_SELF:-}" ] || [[ "$line" == *"$CLOSE_SELF"* ]] || return 0
+  rm -f "$CACHE/blind_row${ROW_SHARD:-}"
+  local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv bucket fact edited \
+        pdone ptotal pnext phases fin started age oid askids blk transcript prs \
+        work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait
+  prof fields collect_fields
+  prof waits collect_waits
+  local solo item parkn=0
+  prof asks collect_asks
+  # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
+  # islugs keeps every item running here (own:a,b), the JSON's item.also.
+  local islug=- islugs=- irel=- irow=- iby=- carried=- icanary=-
+  prof item collect_item
+  local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
+  # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
+  # (worker_clone), - when there is none. whead is a worker's HEAD, for activity_line.
+  local gd="$cwd" whead=- wmain worigin
+  local xr=- xpr xci xoid
+  prof git collect_git
+  local plist pcopy="" plj merged=""
+  prof plan collect_plan
+  local dsp=- n=0 e=0 prun=- pwq=- mine="$(own_slugs "$item")"
+  prof plan_items collect_plan_items
+  # mh is this repo's main health for the row's main_red (RED, OK, UNKNOWN; - outside git).
+  local red=- mh=- mwfs
+  prof main collect_main
+  # ACTIVITY: CI is read on a branch off the default one, at its PR head, else at HEAD.
+  local act act_dir=- dbase
+  prof activity collect_activity
+  # What an open PR waits on (pr_wait), and the item the bucket reads (handed_item); only a landing-slot wait carries the slot's wait, depth and critical path.
+  local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess")"
+  # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
+  # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
+  local qwait=- qdepth=- qrepo=- qpr=-
+  prof wait collect_wait
+  # The transcript can be 40 MB, so it is read only for an idle session, or the one asking about itself (wake_facts).
+  local cron=- wake=-
+  local stopped="" stopat=""
+  local elsewhere=""
+  prof bucket collect_bucket
+  prof fact collect_fact
+  prof emit collect_emit
+  [ ! -f "$CACHE/blind_row${ROW_SHARD:-}" ] || echo "$sid" >> "$CACHE/blind"
+}
+
 collect() {
   local now heavy line
   # The one `project` every row carries is the name the hooks give its directory; a pass that cannot
@@ -467,53 +541,8 @@ collect() {
   local -A qidx=()
   prof sources collect_sources
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
-  { [ -n "$panel" ] && printf '%s\n' "$panel"; prof parked parked_lines "$panel"; prof remote remote_panel_lines; } | while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    # close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).
-    [ -z "${CLOSE_SELF:-}" ] || [[ "$line" == *"$CLOSE_SELF"* ]] || continue
-    rm -f "$CACHE/blind_row"
-    local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv bucket fact edited \
-          pdone ptotal pnext phases fin started age oid askids blk transcript prs \
-          work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait
-    prof fields collect_fields
-    prof waits collect_waits
-    local solo item parkn=0
-    prof asks collect_asks
-    # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
-    # islugs keeps every item running here (own:a,b), the JSON's item.also.
-    local islug=- islugs=- irel=- irow=- iby=- carried=- icanary=-
-    prof item collect_item
-    local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
-    # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
-    # (worker_clone), - when there is none. whead is a worker's HEAD, for activity_line.
-    local gd="$cwd" whead=- wmain worigin
-    local xr=- xpr xci xoid
-    prof git collect_git
-    local plist pcopy="" plj merged=""
-    prof plan collect_plan
-    local dsp=- n=0 e=0 prun=- pwq=- mine="$(own_slugs "$item")"
-    prof plan_items collect_plan_items
-    # mh is this repo's main health for the row's main_red (RED, OK, UNKNOWN; - outside git).
-    local red=- mh=- mwfs
-    prof main collect_main
-    # ACTIVITY: CI is read on a branch off the default one, at its PR head, else at HEAD.
-    local act act_dir=- dbase
-    prof activity collect_activity
-    # What an open PR waits on (pr_wait), and the item the bucket reads (handed_item); only a landing-slot wait carries the slot's wait, depth and critical path.
-    local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess")"
-    # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
-    # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
-    local qwait=- qdepth=- qrepo=- qpr=-
-    prof wait collect_wait
-    # The transcript can be 40 MB, so it is read only for an idle session, or the one asking about itself (wake_facts).
-    local cron=- wake=-
-    local stopped="" stopat=""
-    local elsewhere=""
-    prof bucket collect_bucket
-    prof fact collect_fact
-    prof emit collect_emit
-    [ ! -f "$CACHE/blind_row" ] || echo "$sid" >> "$CACHE/blind"
-  done
+  { [ -n "$panel" ] && printf '%s\n' "$panel"; prof parked parked_lines "$panel"; prof remote remote_panel_lines; } \
+    | awk 'length($0) { print NR "\t" $0; fflush() }' | collect_shards
   [ -z "${CLOSE_SELF:-}" ] || return 0
   prof main_rows main_rows
   prof checkout_rows checkout_rows "$off"

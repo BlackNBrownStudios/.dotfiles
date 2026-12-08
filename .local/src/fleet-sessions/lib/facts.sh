@@ -148,25 +148,30 @@ main_state() {
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
 main_health() {
-  local dir="$1" url key blame base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
+  local dir="$1" url key
   url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
   key="$CACHE/main_$(repo_slug "$dir")"
-  blame="$CACHE/blame_$(repo_slug "$dir")"
-  if [ ! -f "$key" ]; then
-    : > "$blame"
-    base="$(default_base "$dir")"
-    b="${base#*/}"
-    # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
-    # cannot read, as healthy.
-    runs="$(branch_runs "$dir" "$b")" || rc=$?
-    if [ "$rc" -eq 4 ]; then
-      printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)" > "$key"
-      cut -f1-3 "$key"; return
-    fi
-    if [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then
-      printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$key"
-      cut -f1-3 "$key"; return
-    fi
+  pass_fill "$key" main_health_fill "$dir" "$url" "$key" "$CACHE/blame_$(repo_slug "$dir")"
+  [ "$(cut -f1 "$key")" != UNKNOWN ] || blind_row   # this row read a failed ledger, or a row of the repo before it did
+  cut -f1-3 "$key"
+}
+
+# main_health_fill <dir> <origin url> <key> <blame>: main_health's one read a pass, under pass_fill: <blame> first, then
+# <key> by mv, so a row that sees <key> sees both.
+main_health_fill() {
+  local dir="$1" url="$2" key="$3" blame="$4" base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
+  local tmp="$key.$BASHPID"
+  : > "$blame"
+  base="$(default_base "$dir")"
+  b="${base#*/}"
+  # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
+  # cannot read, as healthy.
+  runs="$(branch_runs "$dir" "$b")" || rc=$?
+  if [ "$rc" -eq 4 ]; then
+    printf 'UNKNOWN\t-\t-\t%s\tledger\n' "$(basename "$url" .git)" > "$tmp"
+  elif [ "$rc" -ne 0 ] || ! st="$(main_state <<<"$runs")"; then
+    printf 'UNKNOWN\t-\t-\t%s\n' "$(basename "$url" .git)" > "$tmp"
+  else
     while IFS=$'\t' read -r wf red green open; do
       [ -n "$wf" ] || continue
       [ -n "$sha" ] || sha="$red"
@@ -190,11 +195,10 @@ main_health() {
       for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
     done <<<"$st"
     # Every field non-empty: read with a tab IFS folds an empty field into the next.
-    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle" > "$key"
-    else echo OK > "$key"; fi
+    if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle" > "$tmp"
+    else echo OK > "$tmp"; fi
   fi
-  [ "$(cut -f1 "$key")" != UNKNOWN ] || blind_row   # a later row of the repo read the same failed ledger
-  cut -f1-3 "$key"
+  mv -f "$tmp" "$key"
 }
 
 # main_blame <dir> <PR> -> the red workflows of <dir>'s main whose suspects name <PR>, comma-joined;

@@ -35,13 +35,17 @@ repo_prs() {
   local key="${1//\//_}" f rc=0
   f="$CACHE/prsraw_${key,,}"
   store_refresh "$1"
-  if [ ! -e "$f.rc" ]; then
-    pr_store "$1" --checks > "$f" 2>/dev/null || rc=$?
-    printf '%s\n' "$rc" > "$f.rc"
-  fi
+  pass_fill "$f.rc" repo_prs_fill "$1" "$f"
   rc="$(<"$f.rc")"
   [ "$rc" -ne 0 ] || cat "$f"
   return "$rc"
+}
+
+# repo_prs_fill <store key> <file>: repo_prs's read, under pass_fill: <file>, then its rc in <file>.rc.
+repo_prs_fill() {
+  local rc=0
+  pr_store "$1" --checks > "$2" 2>/dev/null || rc=$?
+  printf '%s\n' "$rc" > "$2.rc.$BASHPID" && mv -f "$2.rc.$BASHPID" "$2.rc"
 }
 
 # prs_prefetch: the pass's PR reads in one: `prs all --checks --by-repo` reads the run ledger and the job archive once for
@@ -77,30 +81,35 @@ prs_prefetch() {
 # a lesson read "could not read PR store" and never closed itself). Any other GitHub repo it does not
 # list is unreadable (`schedules-sync repos` is the list).
 prs_for() {
-  local dir="$1" key repo out rc=0
-  key="$(prs_key "$dir")" || return 0
-  if [ ! -f "$key" ]; then
-    repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
-    out="$(repo_prs "$repo")" || rc=$?
-    if [ "$rc" = 0 ] && jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
-         <<<"$out" > "$key" 2>/dev/null; then
-      # The open trains (train_of), "number \t head \t member numbers": the title is the store's, the body is not.
-      [ -z "$FLEET_TRAIN_BRANCH" ] || jq -r --arg p "$FLEET_TRAIN_BRANCH" '.[] | select(.state == "OPEN" and ((.branch // "") | startswith($p)))
-          | [.number, .head_sha // "-", ([(.title // "") | scan("#([0-9]+)")[0]] | join(" "))] | @tsv' \
-          <<<"$out" > "$key.trains" 2>/dev/null || { : > "$key.trains"; unreadable "PR store trains ($repo)"; }
-      # The open PRs waiting their landing turn (queued_in), one number a line, in gate-line.py's seating order as
-      # near as the store says: urgent first, then by PR number (it orders by claim time, which the store lacks).
-      # The slot holders (queue_place) beside them.
-      [ -z "$FLEET_QUEUE_LABEL" ] || jq -r --arg l "$FLEET_QUEUE_LABEL" --arg u "$FLEET_URGENT_LABEL" '[.[] | select(.state == "OPEN" and ((.labels // []) | index($l)))]
-          | sort_by(((.labels // []) | ($u != "" and index($u) != null) | not), .number)[] | .number' \
-          <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
-      [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
-          <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
-    elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then : > "$key"
-    else : > "$key"; : > "$key.failed"; unreadable "PR store ($repo)"; fi
-  fi
+  local key
+  key="$(prs_key "$1")" || return 0
+  pass_fill "$key" prs_for_fill "$1" "$key"
   [ ! -f "$key.failed" ] || blind_row
   cat "$key"
+}
+
+# prs_for_fill <dir> <key>: prs_for's read, under pass_fill: the trains, queue, slot and failed files, then <key> by mv.
+prs_for_fill() {
+  local dir="$1" key="$2" tmp="$2.$BASHPID" repo out rc=0
+  repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
+  out="$(repo_prs "$repo")" || rc=$?
+  if [ "$rc" = 0 ] && jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
+       <<<"$out" > "$tmp" 2>/dev/null; then
+    # The open trains (train_of), "number \t head \t member numbers": the title is the store's, the body is not.
+    [ -z "$FLEET_TRAIN_BRANCH" ] || jq -r --arg p "$FLEET_TRAIN_BRANCH" '.[] | select(.state == "OPEN" and ((.branch // "") | startswith($p)))
+        | [.number, .head_sha // "-", ([(.title // "") | scan("#([0-9]+)")[0]] | join(" "))] | @tsv' \
+        <<<"$out" > "$key.trains" 2>/dev/null || { : > "$key.trains"; unreadable "PR store trains ($repo)"; }
+    # The open PRs waiting their landing turn (queued_in), one number a line, in gate-line.py's seating order as
+    # near as the store says: urgent first, then by PR number (it orders by claim time, which the store lacks).
+    # The slot holders (queue_place) beside them.
+    [ -z "$FLEET_QUEUE_LABEL" ] || jq -r --arg l "$FLEET_QUEUE_LABEL" --arg u "$FLEET_URGENT_LABEL" '[.[] | select(.state == "OPEN" and ((.labels // []) | index($l)))]
+        | sort_by(((.labels // []) | ($u != "" and index($u) != null) | not), .number)[] | .number' \
+        <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
+    [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
+        <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
+  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then : > "$tmp"
+  else : > "$tmp"; : > "$key.failed"; unreadable "PR store ($repo)"; fi
+  mv -f "$tmp" "$key"
 }
 
 # train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
@@ -173,8 +182,8 @@ queue_place() {
 
 # board_feed -> `notes board --json`, read once a pass ($CACHE/board.json); empty when the board cannot be read.
 board_feed() {
-  [ -f "$CACHE/board.json" ] || { notes board --json > "$CACHE/board.json.$$" 2>/dev/null || : > "$CACHE/board.json.$$"
-                                  mv -f "$CACHE/board.json.$$" "$CACHE/board.json"; }
+  local t="$CACHE/board.json.$BASHPID"   # expanded here: an external command's redirection expands in its own process
+  [ -f "$CACHE/board.json" ] || { notes board --json > "$t" 2>/dev/null || : > "$t"; mv -f "$t" "$CACHE/board.json"; }
   cat "$CACHE/board.json"
 }
 
@@ -183,11 +192,12 @@ board_feed() {
 # reads as their critical path (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h).
 # One board read a pass (board_feed); a board it cannot read names no rows, as plan_gated_rows does.
 critical_rows() {
+  local t="$CACHE/after_high.$BASHPID"   # expanded here: a pipeline's redirection expands in its own process
   [ -f "$CACHE/after_high" ] || {
     board_feed | jq -r '.rows[]? | select(.state == "open" and (.priority == "high" or .priority == "urgent"))
       | .id as $id | .priority as $p | .tags[]? | select(startswith("after/")) | [ltrimstr("after/"), $id, $p] | @tsv' \
-      > "$CACHE/after_high.$$" 2>/dev/null || : > "$CACHE/after_high.$$"
-    mv -f "$CACHE/after_high.$$" "$CACHE/after_high"; }
+      > "$t" 2>/dev/null || : > "$t"
+    mv -f "$t" "$CACHE/after_high"; }
   awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
 }
 
@@ -225,33 +235,48 @@ ledger_repo() {
 # one outage (ar-230). Read off origin, a Forgejo-canonical clone's mirror had no runs, so its main
 # read green and its gates read none (ar-2727, follow-up of ar-2587).
 branch_runs() {
-  local d="$1" b="$2" all one rc=0 repo slug
+  local d="$1" b="$2" all one slug
   slug="$(repo_slug "$d")" || return 1
   all="$CACHE/runs_${slug}_$(canonical_remote "$d")"
   one="${all}_${b//\//%2F}" # %2F: feat/x and feat_x are two branches
-  if [ ! -f "$one" ]; then
-    if [ ! -f "$all" ]; then
-      if repo="$(ledger_repo "$d")"; then main_runs "$repo" > "$all" 2> "$all.why" || rc=$?; else rc=1; fi
-      case $rc in
-        0) ;;
-        3) echo '[]' > "$all" ;;
-        4) : > "$all"; : > "$all.down"
-           if [ ! -s "$CACHE/ledger_down" ]; then
-             head -n1 "$all.why" > "$CACHE/ledger_down"
-             [ -s "$CACHE/ledger_down" ] || echo "ledger down: no cause given" > "$CACHE/ledger_down"
-             unreadable "run ledger: $(sed 's/^ledger down: //' "$CACHE/ledger_down")"
-           fi ;;
-        *) : > "$all"; unreadable "run ledger ($(basename "$d"))" ;;
-      esac
-      rm -f "$all.why"
-    fi
-    if [ -s "$all" ]; then
-      jq -c --arg b "$b" 'map(select(.headBranch == $b))' "$all" > "$one" 2>/dev/null \
-        || { : > "$one"; unreadable "run ledger ($(basename "$d"))"; }
-    else : > "$one"; fi
-  fi
+  pass_fill "$all" branch_runs_all "$d" "$all"
+  pass_fill "$one" branch_runs_one "$d" "$b" "$all" "$one"
   [ -s "$one" ] || { blind_row; [ -e "$all.down" ] && return 4; return 1; }
   cat "$one"
+}
+
+# branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill: its .down mark, then <file> by mv.
+branch_runs_all() {
+  local d="$1" all="$2" tmp="$2.$BASHPID" repo rc=0
+  if repo="$(ledger_repo "$d")"; then main_runs "$repo" > "$tmp" 2> "$tmp.why" || rc=$?; else rc=1; fi
+  case $rc in
+    0) ;;
+    3) echo '[]' > "$tmp" ;;
+    4) : > "$tmp"; : > "$all.down"
+       pass_fill "$CACHE/ledger_down" ledger_down_named "$tmp.why" ;;
+    *) : > "$tmp"; unreadable "run ledger ($(basename "$d"))" ;;
+  esac
+  rm -f "$tmp.why"
+  mv -f "$tmp" "$all"
+}
+
+# ledger_down_named <why file>: the first ledger outage of the pass, kept in $CACHE/ledger_down and named unreadable once.
+ledger_down_named() {
+  local tmp="$CACHE/ledger_down.$BASHPID"
+  head -n1 "$1" > "$tmp"
+  [ -s "$tmp" ] || echo "ledger down: no cause given" > "$tmp"
+  unreadable "run ledger: $(sed 's/^ledger down: //' "$tmp")"
+  mv -f "$tmp" "$CACHE/ledger_down"
+}
+
+# branch_runs_one <dir> <branch> <repo file> <file>: one branch's runs of the repo's read, under pass_fill.
+branch_runs_one() {
+  local tmp="$4.$BASHPID"
+  if [ -s "$3" ]; then
+    jq -c --arg b "$2" 'map(select(.headBranch == $b))' "$3" > "$tmp" 2>/dev/null \
+      || { : > "$tmp"; unreadable "run ledger ($(basename "$1"))"; }
+  else : > "$tmp"; fi
+  mv -f "$tmp" "$4"
 }
 
 # gate_ci <dir> <PR head branch> <head_oid> <ci> [<red job ids>] [<shell job>] -> <ci> with the branch's dispatched gate runs folded in.
@@ -312,7 +337,7 @@ job_facts() {
       -q '{conclusion, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
       || { unreadable "gh api actions/jobs/$id ($(basename "$d"))"; blind_row; return 1; }
     mkdir -p "$MAIN_CACHE"
-    printf '%s\n' "$out" > "$file.$$" && mv "$file.$$" "$file"
+    printf '%s\n' "$out" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
   fi
   cat "$file"
 }
@@ -353,7 +378,7 @@ refused_by() {
   out="$(cd "$1" && gh api "repos/{owner}/{repo}/check-runs/$2/annotations" \
     -q 'first(.[].message | capture("^landing slot: #(?<n>[0-9]+) holds main") | .n) // ""' 2>/dev/null)" \
     || { unreadable "gh api check-runs/$2/annotations ($(basename "$1"))"; blind_row; return 1; }
-  if [ -n "$out" ]; then mkdir -p "$MAIN_CACHE"; printf '%s\n' "$out" > "$file.$$" && mv "$file.$$" "$file"
+  if [ -n "$out" ]; then mkdir -p "$MAIN_CACHE"; printf '%s\n' "$out" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
   else : > "$pass"; fi
   printf '%s\n' "$out"
 }
@@ -446,7 +471,7 @@ sibling_pr() {
   elif [ ! -f "$failed" ] && view="$(gh pr view "$n" --repo "$repo" --json statusCheckRollup,headRefOid 2>/dev/null)" \
        && jq -e 'has("headRefOid")' <<<"$view" >/dev/null 2>&1; then
     mkdir -p "$MAIN_CACHE"
-    printf '%s\n' "$view" > "$file.$$" && mv "$file.$$" "$file"
+    printf '%s\n' "$view" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
   else
     [ -f "$failed" ] || { : > "$failed"; unreadable "gh pr view $repo#$n"; }
     blind_row; printf '%s\t%s\t-\t-\n' "$repo" "$n"; return 0
@@ -484,8 +509,9 @@ inflight_done_items() {
 # inflight_done: inflight_done_items, read once a run into $CACHE/inflight_done; a failed read is named
 # unreadable and its row blind, so the phase reads as next, never as queued.
 inflight_done() {
-  [ -f "$CACHE/inflight_done" ] || { inflight_done_items > "$CACHE/inflight_done.$$" 2>/dev/null || { unreadable "done items' open PRs"; blind_row; }
-    mv -f "$CACHE/inflight_done.$$" "$CACHE/inflight_done"; }
+  local t="$CACHE/inflight_done.$BASHPID"
+  [ -f "$CACHE/inflight_done" ] || { inflight_done_items > "$t" 2>/dev/null || { unreadable "done items' open PRs"; blind_row; }
+    mv -f "$t" "$CACHE/inflight_done"; }
   cat "$CACHE/inflight_done"
 }
 

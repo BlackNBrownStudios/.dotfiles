@@ -279,7 +279,7 @@ time_use_argv_lines() {
   if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return 0; fi
   out="$(time_use_lines_json "$FLEET_TIME_USE_CONF" "$SO_TU_ARGV_START" 2>/dev/null)" && [ "$out" != '[]' ] \
     || { echo "fleet-sessions: no gate, test or build line readable in $FLEET_TIME_USE_CONF; live_wait reads none" >&2; out='[]'; }
-  [ -z "$f" ] || printf '%s\n' "$out" > "$f"
+  [ -z "$f" ] || { printf '%s\n' "$out" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"; }
   printf '%s\n' "$out"
 }
 
@@ -1007,12 +1007,12 @@ plan_bucket() {
 # phase while every phase was a queue item of the named plan, and were told to queue them again. A plan
 # an item names itself (by file name), or one whose phases match two named plans, is its own.
 plan_copy_of() {
-  local keys="$CACHE/plan_keys" own key f b="${1##*/}"
+  local keys="$CACHE/plan_keys" own key f b="${1##*/}" t="$CACHE/plan_keys.$BASHPID"
   if [ ! -f "$keys" ]; then
     jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
       key="$(plan_phase_key "$f" | tr '\n' '\037')"
       printf '%s\t%s\n' "$key" "$f"   # a keyless plan still names its file for the check below
-    done > "$keys"
+    done > "$t" && mv -f "$t" "$keys"   # $t: a pipeline's redirection expands in its own process
   fi
   awk -F'\t' -v b="$b" '{ n = split($2, p, "/"); if (p[n] == b) { found = 1; exit } } END { exit !found }' "$keys" && return 0
   own="$(plan_phase_key "$1" | tr '\n' '\037')"

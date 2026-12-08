@@ -9,7 +9,7 @@ repo_slug() {
   if [ -n "$f" ] && [ -s "$f" ]; then IFS= read -r url < "$f"; printf '%s' "$url"; return; fi
   url="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1
   url="${url//[!A-Za-z0-9]/_}"
-  [ -z "$f" ] || { printf '%s\n' "$url" > "$f.$$" && mv -f "$f.$$" "$f"; }
+  [ -z "$f" ] || { printf '%s\n' "$url" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"; }
   printf '%s' "$url"
 }
 
@@ -18,7 +18,19 @@ unreadable() { echo "$1" >> "$CACHE/unreadable"; }
 
 # blind_row: the row collect is building read a source that failed, on this call or earlier in the
 # pass, so tick keeps that row's last cells (keep_blind). Every read of a failed source calls it.
-blind_row() { : > "$CACHE/blind_row"; }
+# Its mark is the row's shard's (collect_shard sets ROW_SHARD), as each shard builds its own row.
+blind_row() { : > "$CACHE/blind_row${ROW_SHARD:-}"; }
+
+# pass_fill <file> <command...>: run <command> to fill a pass cache unless <file> exists, under a lock (.<file>.lock: no glob of the cache reads it) and
+# checked again under it, so of the row shards that miss it at once (collect_shards) one fills it and the rest
+# wait and read it. <command> makes <file> last (by mv when it holds data), so a reader that sees it sees the
+# whole fill; one that does not make it has it made empty. fd 9 is closed for <command>, so a process it leaves
+# running (an ssh ControlPersist master) does not hold the lock. Nested fills of other files stack.
+pass_fill() {
+  local f=$1; shift
+  [ -e "$f" ] && return 0
+  { flock 9; [ -e "$f" ] || { "$@" 9>&- || :; [ -e "$f" ] || : > "$f"; }; } 9>"${f%/*}/.${f##*/}.lock"
+}
 
 # canonical_remote <dir> -> the git remote a checkout's default branch lives on: the Forgejo remote of a
 # Forgejo-canonical repo (home-config: `forgejo`; its `origin` is the GitHub mirror, which trails a merge until
@@ -31,7 +43,7 @@ forge_of() {
   local r f="${CACHE:+$CACHE/canon_${1//\//%}}"
   if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return; fi
   r="$(so_forge_remote "$1" 2>/dev/null)" || r=origin
-  [ -z "$f" ] || { printf '%s\n' "$r" > "$f.$$" && mv -f "$f.$$" "$f"; }
+  [ -z "$f" ] || { printf '%s\n' "$r" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"; }
   printf '%s\n' "$r"
 }
 
@@ -54,8 +66,8 @@ default_base() {
       b="$(MERGE_PROOF_REMOTE="$rem" merge_proof_branch "$d")"
     fi
     # Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call must not pin it.
-    if [ -n "$confirmed" ]; then mkdir -p "$MAIN_CACHE"; echo "$rem/$b" > "$key.$$" && mv "$key.$$" "$key"; fi
-    echo "$rem/${b:-main}" > "$pass"
+    if [ -n "$confirmed" ]; then mkdir -p "$MAIN_CACHE"; echo "$rem/$b" > "$key.$BASHPID" && mv "$key.$BASHPID" "$key"; fi
+    echo "$rem/${b:-main}" > "$pass.$BASHPID" && mv -f "$pass.$BASHPID" "$pass"
   fi
   cat "$pass"
 }
@@ -67,7 +79,7 @@ fetch_once() {
   [ "${FLEET_FETCH:-0}" = 1 ] || return 0
   local key
   key="$CACHE/fetched_$(repo_slug "$1")" || return 0
-  [ -f "$key" ] || { git -C "$1" fetch -q "$(canonical_remote "$1")" 2>/dev/null; : > "$key"; }
+  pass_fill "$key" git -C "$1" fetch -q "$(canonical_remote "$1")" 2>/dev/null
 }
 
 # prof <step> <command...>: run the command; with FLEET_SESSIONS_PROFILE=<file>, append "<step>\t<wall ms>\t<cpu ms>"

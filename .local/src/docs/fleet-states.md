@@ -14,7 +14,7 @@ Every view of the agent fleet (phone and Home Assistant, the shepherd, fleet-ben
 | `fleet-state.path` | `tick` when `agent-ask` posts, answers or cancels an ask (it rewrites `~/.agent/asks/.changed`) | A new ask shows as NEEDS within seconds |
 | `fleet-shepherd` | a start of `fleet-state.service` at each check and after it acts (`state_refresh`, `.local/lib/fleet-state-doc.sh`) | It acts on this minute's document; a start joins a tick already running, so it adds no pass beside the timer's (ar-7540) |
 
-The document is built beside the target and renamed into place, so a reader never sees half of one. A pass that started before the document on disk was generated leaves it alone, so a slow pass cannot overwrite a newer one. Home Assistant gets the document from `agent-mqtt-publish.timer` (`--full`, every 5 minutes), not from each pass.
+The document is built beside the target and renamed into place, so a reader never sees half of one. A pass that started before the document on disk was generated leaves it alone, so a slow pass cannot overwrite a newer one. A pass builds its session rows `FLEET_ROW_SHARDS` (4) at a time (`collect_shards`) and prints them in agent-panel's order. A cache its rows share is filled once under `pass_fill`'s lock, or written beside its name and renamed, so a row never reads half of one. One at a time, 88 to 137 rows ran a tick past `fleet-state.service`'s 120 s timeout, so the document went stale and the shepherd read FAILED (ar-646). `FLEET_SESSIONS_PROFILE=<file>` times each step. Home Assistant gets the document from `agent-mqtt-publish.timer` (`--full`, every 5 minutes), not from each pass.
 
 ## Two fields, never one word
 
