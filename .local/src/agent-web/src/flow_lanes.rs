@@ -73,7 +73,11 @@ mod tests {
             .collect();
         assert_eq!(slugs, ["b"]);
         // NEGATIVE CONTROL: an unread record is an error, not zero rows that read as all clear.
-        let v = shown(None, Some("snapshot cannot be read".into()), &HashMap::new());
+        let v = shown(
+            None,
+            Some("snapshot cannot be read".into()),
+            &HashMap::new(),
+        );
         assert_eq!(v["error"], "snapshot cannot be read");
     }
 }
