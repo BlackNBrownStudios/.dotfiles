@@ -116,7 +116,7 @@ async function refusal(path, r, verb) {
 // rows are not read yet (the server still refuses then).
 function missingParams(name, params) {
   const row = typeof abRow === "function" ? abRow(name) : null;
-  const blank = row ? row.params.filter((p) => p.required && !String(params?.[p.name] ?? "").trim()).map((p) => p.name) : [];
+  const blank = row ? (row.params ?? []).filter((p) => p.required && String(params?.[p.name] ?? "") === "").map((p) => p.name) : [];
   return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
 }
 
@@ -169,6 +169,9 @@ async function mutate(o) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
+  // A plain body is checked before any confirm is asked: no one confirms a write that cannot go.
+  const lacks = o.action && typeof o.params !== "function" && missingParams(o.action, o.params);
+  if (lacks) { if (o.throws) throw new Error(lacks); (o.say || mutateToast)(lacks); return null; }
   const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
   if (one) MUTATING.add(one);
@@ -179,7 +182,7 @@ async function mutate(o) {
   try {
     mutatePatch(o.patch, pins);
     const params = typeof o.params === "function" ? await o.params() : o.params;
-    const need = o.action && missingParams(o.action, params);
+    const need = o.action && typeof o.params === "function" && missingParams(o.action, params);
     if (need) throw new Error(need);
     const body = o.action && (asks.length || o.ask === true) ? { ...params, confirm: true } : params;
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });

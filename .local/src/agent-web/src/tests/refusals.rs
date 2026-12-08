@@ -75,3 +75,13 @@ async fn a_send_with_no_t_is_a_400_that_names_it() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
     assert!(msg.contains("send needs t"), "{msg}");
 }
+
+#[test]
+fn a_flood_of_the_same_refused_write_is_recorded_once() {
+    assert!(audit::first_refusal("POST /w http://flood.example"));
+    assert!(!audit::first_refusal("POST /w http://flood.example"));
+    assert!(
+        audit::first_refusal("POST /w http://other.example"),
+        "another origin is its own"
+    );
+}

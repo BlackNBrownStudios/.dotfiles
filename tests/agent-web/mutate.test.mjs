@@ -398,7 +398,7 @@ test("an action row's blank required param is refused before any request, from t
   const p = page();
   p.run(`globalThis.abRow = (n) => ({ "item-return": { label: "Return to board", params: [{ name: "target", required: true }, { name: "why", required: true }, { name: "note", required: false }] } })[n]`);
   const pend = p.control("ret:a");
-  for (const params of [{ target: "a-1" }, { target: "a-1", why: "   " }, {}]) {
+  for (const params of [{ target: "a-1" }, { target: "a-1", why: "" }, {}]) {
     await assert.rejects(p.run(`mutate({ action: "item-return", params: ${JSON.stringify(params)}, pending: "ret:a", throws: true })`),
       params.target ? /Return to board needs why\./ : /needs target and why\./);
     assert.equal(pend.disabled, false, "the control is freed by the refusal");

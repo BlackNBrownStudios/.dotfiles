@@ -66,13 +66,7 @@ async fn by_host(State(s): State<Shared>, mut req: Request, next: Next) -> Respo
         None if list.is_none() && !s.sites.configured() => legacy(),
         None if sites::host_only(&host) == sites::host_only(base_host(base)) => legacy(),
         None if is_machine_path(req.uri().path()) => legacy(),
-        None => {
-            let mut res = (StatusCode::NOT_FOUND, "not found").into_response();
-            res.extensions_mut().insert(Refused {
-                origin: format!("host {}", host.chars().take(120).collect::<String>()),
-            });
-            return res;
-        }
+        None => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
     req.extensions_mut().insert(here);
     next.run(req).await
@@ -115,7 +109,7 @@ pub(crate) async fn same_origin(
     let h = req.headers();
     let origin = h
         .get(header::ORIGIN)
-        .map(|v| v.to_str().unwrap_or("(not text)"));
+        .map(|v| v.to_str().unwrap_or("(origin is not text)"));
     let ok = match origin {
         Some(o) => o == base,
         None => crate::auth::cookie(crate::cookie_header(h), crate::auth::SESSION_COOKIE).is_none(),
