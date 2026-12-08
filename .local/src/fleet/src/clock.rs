@@ -124,8 +124,9 @@ pub fn local_epoch(stamp: &str) -> Option<i64> {
     (t != -1).then_some(t)
 }
 
-/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
+/// end carries into the next, as timegm does.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -282,6 +283,70 @@ pub fn local_iso_week(t: i64) -> String {
     format!("{y}w{w:02}")
 }
 
+/// C's isspace in the C locale; a NUL ends a C string.
+fn c_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// glibc strptime's get_number at `s[*i..]`: spaces skipped, then up to `n` digits, read while
+/// ten times the value so far stays within `hi`; `None` outside `lo..=hi`.
+fn field(s: &[u8], i: &mut usize, lo: i64, hi: i64, n: u32) -> Option<i64> {
+    while s.get(*i).copied().is_some_and(c_space) {
+        *i += 1;
+    }
+    let digit = |i: usize| {
+        s.get(i)
+            .filter(|c| c.is_ascii_digit())
+            .map(|c| i64::from(c - b'0'))
+    };
+    let mut v = digit(*i)?;
+    *i += 1;
+    for _ in 1..n {
+        match digit(*i).filter(|_| v * 10 <= hi) {
+            Some(d) => {
+                v = v * 10 + d;
+                *i += 1;
+            }
+            None => break,
+        }
+    }
+    (lo..=hi).contains(&v).then_some(v)
+}
+
+/// jq's `ep` on a string (fleet-bench's JQ_LIB, a queue or gh time): the first `.digits` cut, then
+/// `fromdateiso8601`, which is glibc's strptime of `%Y-%m-%dT%H:%M:%SZ` (each field may be short
+/// or space-led, the rest of the text empty or led by a space) and timegm. `None` where that
+/// fails, and for the second before the epoch, the -1 jq's mktime refuses.
+pub fn jq_epoch(s: &str) -> Option<i64> {
+    let mut b = s.as_bytes().to_vec();
+    let dot = (0..b.len()).find(|&i| b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
+    if let Some(i) = dot {
+        let end = (i + 1..b.len())
+            .find(|&j| !b[j].is_ascii_digit())
+            .unwrap_or(b.len());
+        b.drain(i..end);
+    }
+    let mut i = 0;
+    let lit = |i: &mut usize, c: u8| (b.get(*i) == Some(&c)).then(|| *i += 1);
+    let y = field(&b, &mut i, 0, 9999, 4)?;
+    lit(&mut i, b'-')?;
+    let m = field(&b, &mut i, 1, 12, 2)?;
+    lit(&mut i, b'-')?;
+    let d = field(&b, &mut i, 1, 31, 2)?;
+    lit(&mut i, b'T')?;
+    let h = field(&b, &mut i, 0, 23, 2)?;
+    lit(&mut i, b':')?;
+    let mi = field(&b, &mut i, 0, 59, 2)?;
+    lit(&mut i, b':')?;
+    let sec = field(&b, &mut i, 0, 61, 2)?;
+    lit(&mut i, b'Z')?;
+    if b.get(i).is_some_and(|&c| c != 0 && !c_space(c)) {
+        return None;
+    }
+    let t = days_from_civil(y, m, d) * 86_400 + h * 3600 + mi * 60 + sec;
+    (t != -1).then_some(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,5 +451,30 @@ mod tests {
         assert_eq!(from_utc_iso("1960-01-01T00:00:00Z"), Ok(-315_619_200));
         assert!(from_utc_iso("1969-12-31T23:59:59Z").is_err());
         assert!(from_utc_iso("1969-12-31T23:59:58Z").is_err());
+    }
+
+    #[test]
+    fn jq_epoch_reads_what_jq_ep_reads() {
+        for (s, want) in [
+            ("1970-01-01T00:00:00Z", Some(0)),
+            ("2026-12-08T14:52:07Z", Some(1_796_741_527)),
+            ("2026-12-08T14:52:07.123Z", Some(1_796_741_527)),
+            ("2026-1-8T1:2:3Z", Some(1_767_834_123)),
+            (" 2026-12-08T14:52:07Z x", Some(1_796_741_527)),
+            ("2026-02-31T00:00:00Z", Some(1_772_496_000)),
+            ("2026-04-4T00:00:00Z", Some(1_775_260_800)),
+            ("2026-04-40T00:00:00Z", None),
+            ("1969-12-31T23:59:59Z", None),
+            ("+2026-12-08T14:52:07Z", None),
+            ("20260-12-08T14:52:07Z", None),
+            ("2026-12-08T14:52:07z", None),
+            ("2026-12-08T14:52:07+00:00", None),
+            ("2026-12-08T14:52:07 Z", None),
+            ("2026-12-08T14:52:07Zx", None),
+            ("2026-12-08T14:52:07.5.5Z", None),
+            ("", None),
+        ] {
+            assert_eq!(jq_epoch(s), want, "{s:?}");
+        }
     }
 }

@@ -2,11 +2,14 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
+pub mod churn;
 pub mod cli;
 pub mod findings;
 pub mod kpi;
+pub mod live;
 pub mod outcomes;
 pub mod prom;
 pub mod review;
 pub mod routes;
 pub mod sample;
+pub mod startup;
