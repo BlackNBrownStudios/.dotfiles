@@ -31,7 +31,7 @@ pub fn inner_of(word: &str, today: &str) -> &'static str {
 /// The strip, the page's first line on every path (loading and error too, dashboards rule 3);
 /// `needs` flags Today when something needs the human.
 pub fn strip(inner: &str, needs: bool, p: Palette, w: usize) -> Line<'static> {
-    let flagged: &[&str] = if needs { &["needs"] } else { &[] };
+    let flagged: &[&str] = if needs { &["reports"] } else { &[] };
     crate::innertabs::strip(tab(), inner, flagged, p, w)
 }
 
