@@ -896,13 +896,70 @@ assert c.cost({**run, "status": "in_progress"}, two) == {"cost_min": None, "cost
 assert c.cost(run, rec()) == {"cost_min": None, "cost_usd": None}  # a complete record with no jobs is no answer
 # price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
 got = c.price_runs([run], {key(two): two}, key)
-assert got == [{**run, "cost_min": 7, "cost_usd": 0.032}], got
+assert got == [{**run, "cost_min": 7, "cost_usd": 0.032, "setup_only": False}], got
 assert c.price_runs(got, {key(two): two}, key) == []
-assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None}]
+assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None, "setup_only": False}]
 print("ok")
 PY
   assert_success
   assert_output ok
+}
+
+@test "setup_only: a failed run whose every failed step is a [setup] step (verdict steps aside) is true, any other red false (ar-8046)" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+c = m.RunClasses(sys.argv[2])
+def job(*failed, conclusion="failure"):
+    return {"conclusion": conclusion, "steps": [{"name": "Set up job", "conclusion": "success"}, *({"name": n, "conclusion": "failure"} for n in failed)]}
+rec = lambda *jobs, complete=True: {"complete": complete, "jobs": [job(conclusion="success"), *jobs]}
+run = {"status": "completed", "conclusion": "failure"}
+# 2026-11-30, run 46504212196: a GnuTLS fetch in one shard's checkout, and the gate job that restates it
+assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating job passed")))
+# run 46507473803: a container-hook TypeError in the post-checkout and artifact steps
+assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
+assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
+assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# NEGATIVE CONTROLS: a test step, a verdict alone, a red job with no failed step, a mixed run, a
+# record that is not whole, a run that is not red or not done: none is setup only
+assert not c.setup_only(run, rec(job("Fast tier shard")))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Fast tier shard")))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4", "Fast tier shard")))
+assert not c.setup_only(run, rec(job("Every gating job passed")))
+# a test step a job timeout cancelled, then an artifact step that failed for want of its output
+timed = job("Upload JUnit"); timed["steps"].insert(1, {"name": "Fast tier shard", "conclusion": "cancelled"})
+assert not c.setup_only(run, rec(timed))
+# a cancelled setup step beside a failed one is still setup
+post = job("Run actions/checkout@v4"); post["steps"].append({"name": "Post Run actions/checkout@v4", "conclusion": "cancelled"})
+assert c.setup_only(run, rec(post))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), job()))
+assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), complete=False))
+assert not c.setup_only(run, None)
+assert not c.setup_only({**run, "conclusion": "success"}, rec(job("Run actions/checkout@v4")))
+assert not c.setup_only({**run, "conclusion": "cancelled"}, rec(job("Run actions/checkout@v4")))
+assert not c.setup_only({**run, "status": "in_progress"}, rec(job("Run actions/checkout@v4")))
+assert c.facts(run, rec(job("Run actions/checkout@v4")))["setup_only"] is True
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}
+
+@test "class: a bad [setup] is exit 2 naming it (ar-8046)" {
+  for bad in "$RULES
+$KINDS
+[setup]
+step = [\"x\"]" "$RULES
+$KINDS
+[setup]
+steps = [1]" "setup = \"x\"
+$RULES
+$KINDS"; do
+    rules "$bad"
+    run "$SUBJECT"
+    assert_failure 2
+    assert_output --partial '[setup]'
+  done
 }
 
 @test "class: a kind with no rate, or a rate for no kind, is exit 2 naming it" {
