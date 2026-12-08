@@ -384,7 +384,10 @@ fn outdate_for(msg: &str) {
         BUILDS_EVENT => builds::outdate(),
         PIPELINES_EVENT => pipelines::outdate(),
         STAGES_EVENT => stages::outdate(),
-        QUEUE_EVENT => sprints::outdate(),
+        QUEUE_EVENT => {
+            sprints::outdate();
+            board::outdate();
+        }
         OUTBOX_EVENT => board::outdate(),
         SETTINGS_EVENT => {
             settings::outdate();
@@ -402,7 +405,7 @@ pub(super) const PROPOSALS_EVENT: &str = r#"{"kind":"proposals"}"#;
 pub(super) const RELEASES_EVENT: &str = r#"{"kind":"releases"}"#;
 
 pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
-/// A queue item changed: the windows' state and the sprint pages' rows read it.
+/// A queue item changed: the windows' state, the sprint pages' rows and the board feed read it.
 pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 /// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
 /// feed and its stats read afresh.

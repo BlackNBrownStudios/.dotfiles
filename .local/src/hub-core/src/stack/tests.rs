@@ -494,5 +494,8 @@ fn a_read_writes_and_reads_back_whole() {
             .any(|f| f.svg.is_some() && !f.anchor.is_empty()),
         "a flow with its files"
     );
+    // A hook's path is matched inside `read` and is neither sent nor kept.
+    let mut s = s;
+    s.hooks.iter_mut().for_each(|h| h.path = None);
     crate::assert_reads_back(&s);
 }

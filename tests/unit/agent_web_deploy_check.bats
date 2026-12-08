@@ -93,8 +93,7 @@ STUB
 
 @test "deploy-check runs in a temp dir of its own, so a TMPDIR its caller's unit removed cannot stop it, and leaves none behind" {
   # fleet-state's TMPDIR, removed when that unit stopped: mktemp under it failed (agent-web P7d).
-  export TMPDIR="$S/gone" XDG_RUNTIME_DIR="$S/run"
-  mkdir -p "$S/run"
+  export TMPDIR="$S/gone"
   cat >"$S/shot" <<STUB
 #!/bin/sh
 echo "\$TMPDIR" >>"$S/tmpdirs"
@@ -105,7 +104,6 @@ STUB
   assert_success
   refute_output --partial 'cannot make a temp'
   run cat "$S/tmpdirs"
-  assert_line --index 0 --regexp "^$S/run/agent-web-deploy-check\."
-  run find "$S/run" -mindepth 1
-  assert_output ''
+  assert_line --index 0 --regexp "^/tmp/agent-web-deploy-check\."
+  [ ! -e "${lines[0]}" ]
 }

@@ -87,8 +87,8 @@ pub fn outdate() {
     ACROSS.outdate();
 }
 
-/// A write this server made (a board row closed, moved or added): the next read waits for the
-/// fresh feed, so the write shows at once.
+/// A write this server made (a board row closed, moved or added): the next request is answered
+/// from the kept reads at once and they refresh behind it; their `ready` redraws the page.
 pub fn clear() {
     PAGE.clear();
 }

@@ -12,7 +12,8 @@
 //! --stats` (`STATS`, the forecast's input) and the queue (`queue::Cache`), joined once per set of
 //! reads (`JOINED`), so a request runs no CLI: the two `notes` reads took 1.7 s of every board
 //! request on razer (agent-web P7d). A write through this server clears both `notes` reads
-//! (`wrote`, `clear`), and a notes write anywhere outdates them (the outbox event, `outdate`).
+//! (`wrote`, `clear`), and a notes write or a queue move anywhere outdates them (the outbox and
+//! queue events, `outdate`).
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -96,7 +97,15 @@ async fn joined_in(c: &Caches<'_>, run: Run, reads: Reads) -> Result<Arc<Feed>, 
     if let Err(e) = &*feed {
         return Err(e.clone());
     }
-    let key = (Same::of(&feed), Same::of_read(&stats), reads.key());
+    // A failed stats read is keyed by its text, so its retry behind each request joins nothing new.
+    let stats_key = match &stats {
+        Ok(read) => match &**read {
+            Ok(_) => Ok(Same::of(read)),
+            Err(e) => Err(e.clone()),
+        },
+        Err(e) => Err(e.clone()),
+    };
+    let key = (Same::of(&feed), stats_key, reads.key());
     c.view
         .get(key, move || {
             let feed = feed.as_ref().clone().unwrap_or_default();
@@ -109,14 +118,16 @@ async fn joined_in(c: &Caches<'_>, run: Run, reads: Reads) -> Result<Arc<Feed>, 
         .await
 }
 
-/// A write this server made: the next read of either `notes` read refreshes, so it shows at once.
+/// A write this server made: the next request is answered from the kept reads at once and both
+/// refresh behind it (`cache::ReadCache::clear`); their `ready` redraws the page with the write.
 pub fn clear() {
     KEPT.clear();
     STATS.clear();
 }
 
-/// A notes write (the outbox event, which `notes` logs each row move to): both reads refresh
-/// behind the next request, at most once an `EVENT_FLOOR`.
+/// A notes write (the outbox event, which `notes` logs each row move to) or a queue item move
+/// (which `agent-land` closes a row with): both reads refresh behind the next request, at most
+/// once an `EVENT_FLOOR`.
 pub fn outdate() {
     KEPT.outdate();
     STATS.outdate();
@@ -436,10 +447,10 @@ mod tests {
         let counted = Arc::new(Counted::default());
         let reads = |e: &str| Reads::of(Err(e.into()), Err(e.into()));
         let first = joined_in(&c, counted.clone(), reads("a")).await.unwrap();
-        assert_eq!(
-            *counted.0.lock().unwrap(),
-            ["notes board", "notes projects"]
-        );
+        // The two reads run side by side, so their order is not part of the claim.
+        let mut ran = counted.0.lock().unwrap().clone();
+        ran.sort();
+        assert_eq!(ran, ["notes board", "notes projects"]);
         let again = joined_in(&c, counted.clone(), reads("a")).await.unwrap();
         assert!(Arc::ptr_eq(&first, &again), "the kept join, not a new one");
         // Every view is cut from the kept join per request, so a narrower query is still right.

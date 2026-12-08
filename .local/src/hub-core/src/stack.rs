@@ -303,6 +303,8 @@ pub struct Hook {
     /// The script resolves to a file on disk; false is a hook that cannot run.
     pub found: bool,
     /// The script's file, when the command names its place; what its ledger rows are matched on.
+    /// Only `read` uses it, so it is not sent or kept.
+    #[serde(skip)]
     pub path: Option<PathBuf>,
     /// The ledger's mechanism rows whose source is this script's file: what it enforces, on Rules.
     pub rules: usize,
