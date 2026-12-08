@@ -703,9 +703,13 @@ fn counted(n: &Counter, settled: bool) -> impl FnOnce(Sources, Query) -> Draw {
     }
 }
 
+thread_local! {
+    static LAST: Mutex<Option<Arc<FromBuilds>>> = const { Mutex::new(None) };
+}
+
 fn sources(b: Builds) -> Sources {
     Sources {
-        from: Arc::new(FromBuilds::of(&b, None)),
+        from: LAST.with(|last| interned(last, FromBuilds::of(&b, None))),
         builds: Arc::new(b),
         flake: Reading::default(),
         registry: None,
@@ -810,7 +814,7 @@ async fn a_ledger_read_is_walked_once_however_many_requests_read_it() {
             ..Default::default()
         })
     };
-    let cache: ViewCache<FromBuilds, KEPT_VIEW_SECS, FromKey> = ViewCache::new("test");
+    let cache = FromCache::new("test");
     let b = read(1, &[2, 1]);
     let first = from_builds(&cache, &b, Some(registry.clone()))
         .await
@@ -829,18 +833,18 @@ async fn a_ledger_read_is_walked_once_however_many_requests_read_it() {
         .await
         .unwrap();
     assert!(
-        !Arc::ptr_eq(&first, &next),
-        "a new ledger read is walked again"
-    );
-    assert!(
-        first == next,
-        "the same runs and quarantine are the same view key"
+        Arc::ptr_eq(&first, &next),
+        "a new ledger read that derives the same runs answers the same Arc, so the view key is a pointer compare"
     );
     // negative control: a run that finished since is a new view key
     let landed = from_builds(&cache, &read(3, &[3, 2, 1]), Some(registry))
         .await
         .unwrap();
-    assert!(first != landed, "a new finished run is a new view key");
+    assert!(
+        !Arc::ptr_eq(&first, &landed),
+        "a new finished run is a new view key"
+    );
+    assert_eq!(landed.runs.len(), 3);
 }
 
 #[test]
