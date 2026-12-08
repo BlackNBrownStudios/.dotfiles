@@ -2,7 +2,11 @@
 # held.sh - what a sweep holds and what a later sweep skips: the board's daily quota
 # (intake.daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
 # chain event log's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses,
-# and agentctl-inbox-plan (cap_blocked); both set REASONS_TSV and source admission-table.sh.
+# and agentctl-inbox-plan (cap_blocked); both set REASONS_TSV.
+
+# admission_exempt <id>: exit 0 when that row of admission.json (QUEUE.md "Admission") exists and is active.
+# The table's one reader is the fleet crate (src/queue/admission.rs), reached as `agent-queue store`.
+admission_exempt() { "$(dirname "${BASH_SOURCE[0]}")/../../../bin/agent-queue" store admission-exempt "$1"; }
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
 # `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
