@@ -93,14 +93,18 @@ owners_all() {
   export AGENT_STORE_DIR="$HOME/.agent"
 }
 
-# lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map
-# and the real push.sh, and a Forgejo token in the env, the first place forgejo-token looks.
+# lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
+# the real agent-usage (SO_LF_KEY_FILE) and the real push.sh, and a Forgejo token in the env, the first place
+# forgejo-token looks.
 lease_keys_all() {
   printf '#!/bin/sh
 [ "$1" = key-file ] && echo "$HOME/.local/state/model-lane/litellm.key"
 ' >"$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
+  ln -sf "$REPO_ROOT/.local/bin/agent-usage" "$SANDBOX/bin/agent-usage"
+  export SO_LF_KEY_FILE="$HOME/.local/state/agentctl/langfuse-api.key"
   mkdir -p "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
+  echo pk-lf:sk-lf >"$SO_LF_KEY_FILE"
   echo '{"gateway": {"reader_key_file": "~/.local/state/agentctl/eval-reader.key"}}' >"$HOME/.config/agentctl/harnesses.json"
   echo sk-ml >"$HOME/.local/state/model-lane/litellm.key"
   echo sk-rd >"$HOME/.local/state/agentctl/eval-reader.key"
@@ -384,18 +388,21 @@ homes_with_peer() {
   run "$FLEET_NODE" files
   assert_success
   assert_output "$HOME/.local/state/model-lane/litellm.key
-$HOME/.local/state/agentctl/eval-reader.key"
+$HOME/.local/state/agentctl/eval-reader.key
+$HOME/.local/state/agentctl/langfuse-api.key"
 }
 
 @test "a missing or blank key file is not ready, and names who reads it (razer-laptop, 2026-12-02)" {
   lease_ready_all
   rm "$HOME/.local/state/model-lane/litellm.key"
   printf ' \n' >"$HOME/.local/state/agentctl/eval-reader.key"
+  rm "$SO_LF_KEY_FILE"
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it every dispatch falls back to Opus. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
   assert_line --partial "$HOME/.local/state/agentctl/eval-reader.key is missing, unreadable or blank: session-outcomes"
-  assert_equal "${#lines[@]}" 2
+  assert_line --partial "$HOME/.local/state/agentctl/langfuse-api.key is missing, unreadable or blank: agent-usage langfuse"
+  assert_equal "${#lines[@]}" 3
 }
 
 @test "a reader that cannot say where its key is, is a need, not a pass" {
@@ -404,10 +411,13 @@ $HOME/.local/state/agentctl/eval-reader.key"
 exit 2
 ' >"$SANDBOX/bin/model-lane"
   echo '{}' >"$HOME/.config/agentctl/harnesses.json"
+  unset SO_LF_KEY_FILE
+  export AGENTCTL_CONF_DIR="$SANDBOX/no-confs"
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_line --partial "model-lane cannot say where its gateway key is"
   assert_line "$HOME/.config/agentctl/harnesses.json names no gateway.reader_key_file: stow the private overlay"
+  assert_line --partial "agent-usage cannot say where its Langfuse key is"
 }
 
 @test "a Forgejo token is asked of forgejo-token, so one in rbw counts and none at all is a need" {

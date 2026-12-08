@@ -29,6 +29,7 @@ use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
 use crate::table::{Row, Summary, Val, View};
 
+mod lists;
 pub mod runner;
 pub mod who;
 

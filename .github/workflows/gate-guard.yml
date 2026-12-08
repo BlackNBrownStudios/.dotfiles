@@ -14,7 +14,8 @@ name: gate guard
 # register's enforcer and prose-count check. Plan everything-should-wondrous-snail P3.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # edited: the docs check reads the PR body, so adding a `Docs: none, <why>` line re-runs it.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   workflow_call:
     inputs:
       runs-on:
@@ -68,7 +69,9 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: ${{ inputs.overlay && '/*' || '/.local/bin/gate-guard' }}
-      - name: Gate files, ratchets and jobs
+      # docs: a path the repo's .github/doc-map lists changed with its doc, or the PR body has
+      # `Docs: none, <why>` (ar-7656). It reads the same diff, so it adds no job and about no time.
+      - name: Gate files, ratchets, jobs and docs
         working-directory: repo
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -82,7 +85,11 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${SERVER_URL%/}/.extraheader" "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
-          python3 ../guard/.local/bin/gate-guard check "origin/$BASE_REF" HEAD
+          # Both run, so a held gate change does not hide a missing doc until the re-run.
+          check=0 docs=0
+          python3 ../guard/.local/bin/gate-guard check "origin/$BASE_REF" HEAD || check=$?
+          python3 ../guard/.local/bin/gate-guard docs "origin/$BASE_REF" HEAD || docs=$?
+          exit $(( check > docs ? check : docs ))
       # overlay: the public CI cannot see the private bin, so a copy there of a fact the Owners
       # table homes is found here (or-mutable-biscuit item 1). HOME is empty, so the board-row
       # checks, which read ~/.notes, are skipped as in public CI.

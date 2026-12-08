@@ -17,6 +17,9 @@ function tblParams(query, pre = "") {
   for (const k of TBL_KEYS.map((k) => pre + k)) if (p.get(k)) out.set(k, p.get(k));
   return out;
 }
+// Every one of `pres`' view keys in `query`, for one read that serves several tables (a record
+// page's lists, each under its own prefix).
+const tblViews = (query, pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(query, pre)])).toString();
 
 // The URL query with the patch (tblPatch's plain keys) applied to one table's keys; a blank value
 // drops its key, so the plain view is bare. Any change but a page pick opens page 1, whoever sets it.
@@ -154,7 +157,7 @@ function tblHead(t, labels, fixed = false) {
 // One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
 // list with no view to change; "" for a key/value table with no header) and its rows, one string or
 // a list of row strings. `cls` adds the
-// table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
+// table's own class (`rrep`), `id` names it. A table outside a panel (in a fold, a cell, a
 // card) is this alone; every data table a page draws comes from here or tblPanel, and
 // tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.
 function tblTable(head, rows, cls = "", id = "") {
@@ -168,6 +171,19 @@ function tblTable(head, rows, cls = "", id = "") {
 function tblPanel(head, rows, cls = "", o = {}) {
   const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
   return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+}
+
+// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
+// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
+// read (Space's classes); `attrs(r, i)` is what a row's <tr> carries past its tag (a row that opens
+// something).
+function tableRows(d, labelsOf, cells, empty, attrs = () => "") {
+  const t = d.table, rows = d.rows;
+  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
+  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
+  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
+    `<tr${attrs(r, i)}>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,

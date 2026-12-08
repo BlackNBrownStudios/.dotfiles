@@ -353,7 +353,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
 }
 
 #[test]
-fn an_agent_tag_files_on_the_agent_board_without_the_tag() {
+fn an_agent_tag_files_on_the_agent_board_owned_by_the_agent_without_the_tag() {
     let v = vault(
         "agenttag",
         "- [ ] chore(build): drop the old cache #agent #low\n- ci is slow on mac #agent\n",
@@ -391,6 +391,11 @@ fn an_agent_tag_files_on_the_agent_board_without_the_tag() {
     assert!(agent.contains("was: ci is slow on mac #agent"), "{agent}");
     assert!(
         !row("old cache").contains("#agent") && !row("mac runs").contains("#agent"),
+        "{agent}"
+    );
+    // `#agent` means `--owner agent`: each row it filed names its owner.
+    assert!(
+        row("old cache").contains("#owner/agent") && row("mac runs").contains("#owner/agent"),
         "{agent}"
     );
 }

@@ -187,11 +187,16 @@ full_skip() {
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
-# its item ended, or it still waits on that gate and writes the event again.
+# its item ended, or it still waits on that gate and writes the event again. The read and rewrite hold
+# "$ITEM_SKIPS.lock": a round's launches (start_items) clear their stamps at once, a kick writes beside a pass,
+# and the temp file is this process's own ($BASHPID: a launch subshell shares its parent's $$).
 item_skips_put() {
   mkdir -p "${ITEM_SKIPS%/*}" || return 0
-  { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
-    [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$$" && mv -f "$ITEM_SKIPS.$$" "$ITEM_SKIPS"
+  (
+    flock -w 30 9 || { say "item skips: $ITEM_SKIPS.lock held 30 s, the stamp of $1 is not written"; exit 0; }
+    { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
+      [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$BASHPID" && mv -f "$ITEM_SKIPS.$BASHPID" "$ITEM_SKIPS"
+  ) 9>"$ITEM_SKIPS.lock"
 }
 
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
