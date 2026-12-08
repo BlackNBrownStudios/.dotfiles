@@ -15,7 +15,7 @@ use std::process::Command;
 pub(crate) const ASK_RUNNER: &[&str] = &["agent-ask"];
 
 /// `agent-ask`'s `AGENT_ASK_QUESTION_MAX`: a longer question is refused there, so here first.
-const QUESTION_MAX: usize = 150;
+const QUESTION_MAX: usize = 150; // mechanism: agent-ask's own limit, refused here first to say why
 
 /// The answers a row that names none gets: every choice can be taken or left.
 const DEFAULT_OPTIONS: &str = "yes=go ahead|no=leave it as it is";
