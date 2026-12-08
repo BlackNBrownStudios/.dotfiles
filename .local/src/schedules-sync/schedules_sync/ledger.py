@@ -20,6 +20,7 @@ from .config import (
     GAP_MIN_SLICE,
     GH_BUDGET,
     GH_CALL_TIMEOUT_S,
+    JOBS_KEEP,
     JOBS_LEDGER,
     JOBS_PAGE,
     KEEP,
@@ -112,6 +113,47 @@ def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewr
         with open(path, "a") as f:
             f.write(("\n" if torn else "") + "".join(line(r) for r in changed))
     return n + len(changed)
+
+
+def refile_moved(current, last, jlast):
+    """Refile the GitHub rows of a moved repo under its current slug, in the run ledger `last` and the
+    job archive `jlast`, in place -> {old slug: new slug}. A row keeps the slug its repo had when it
+    was written, so after a move every reader by slug missed the repo's earlier runs and jobs. A slug
+    outside `current` (the GitHub repos the pass reads), in any case, has moved to the one current slug
+    the ledger lists any of its run ids under: GitHub run ids are unique across repos, and a pass lists
+    a moved repo's runs under its new slug, so the move is seen on the pass after the first one that
+    wrote a row under it. A row the current slug already holds is kept over its old twin, unless only
+    the old one is a complete job record. Only these two files are refiled: other state keyed by slug
+    (sync.json, the PR store) is per-repo state a pass rebuilds or prunes."""
+    now = {r.lower() for r in current}
+    owner = {r["id"]: r["repo"] for r in last.values() if r["forge"] == "github" and r["repo"].lower() in now}
+    to = {}
+    for r in [*last.values(), *jlast.values()]:
+        rid = r.get("id", r.get("run_id"))
+        if r["forge"] == "github" and r["repo"].lower() not in now and rid in owner:
+            to.setdefault(r["repo"].lower(), set()).add(owner[rid])
+    moved = {old: new.pop() for old, new in to.items() if len(new) == 1}  # two would be no rename: leave it
+    done = {}
+    for rows, key in ((last, run_key), (jlast, job_key)):
+        for k, r in [(k, r) for k, r in rows.items() if r["forge"] == "github" and r["repo"].lower() in moved]:
+            del rows[k]
+            nr = {**r, "repo": moved[r["repo"].lower()]}
+            had = rows.get(key(nr))
+            if had is None or nr.get("complete") and not had.get("complete"):
+                rows[key(nr)] = nr
+            done[r["repo"]] = nr["repo"]
+    return done
+
+
+def refile_written(current, last, n, torn, jlast, jn, jtorn, t):
+    """refile_moved, then, once per move, both files rewritten whole, the archive first (a crash re-reads
+    the ledger) -> (n, torn, jn, jtorn), write_ledger's counts and torn flags for each."""
+    moved = refile_moved(current, last, jlast)
+    if moved:
+        jn, jtorn = write_ledger(jlast, jn, jtorn, [], t, JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=True), False
+        n, torn = write_ledger(last, n, torn, [], t, rewrite=True), False
+        print("schedules-sync: refiled " + ", ".join(f"{o} under {m}" for o, m in sorted(moved.items())), file=sys.stderr)
+    return n, torn, jn, jtorn
 
 
 def feed_get(cursor):

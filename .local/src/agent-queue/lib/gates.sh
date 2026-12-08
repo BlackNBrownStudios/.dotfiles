@@ -218,49 +218,25 @@ hold_for() {
 # gate_queue_tag <board tag> -> sets GQ to the queue tags that gate means (space-separated); returns 1
 # when it is no gate. after/ and outbox/ have none: cmd_gate reads the board for them. An ask/<id> naming no option,
 # on an ask that offers some, names them all (check_tags wants them named): any answer releases it.
-# A new kind also goes in notes-cli's GATE_KINDS (project_tasks/filing.rs), or `ptask edit --text` drops it.
+# The mapping is the fleet crate's (src/queue/tags.rs queue_tag). A new kind also goes in notes-cli's
+# GATE_KINDS (project_tasks/filing.rs), or `ptask edit --text` drops it.
 gate_queue_tag() {
-  local t="${1#\#}" rest opt
-  local -a opts=()
+  local rc=0
+  GQ="$(aq_store gate-queue-tag "$1" --asks "$AQ_ASKS")" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
   GQ=""
-  case "$t" in
-    at/[0-9][0-9][0-9][0-9]) GQ="at:${t:3:2}:${t:5:2}" ;;
-    at/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/[0-9][0-9][0-9][0-9]) GQ="at:${t:3:10}T${t:14:2}:${t:16:2}" ;;
-    rbw/?*/?* | rbw//?*) GQ="rbw:${t#rbw/}" ;;
-    ask/?*/?*) rest="${t#ask/}"; opt="${rest#*/}"; GQ="ask:${rest%%/*}=${opt//\//+}" ;;
-    ask/?*)
-      GQ="ask:${t#ask/}"
-      while IFS= read -r opt; do
-        [ -n "$opt" ] || continue
-        opt="${opt%% *}"; opts+=("${opt%[.,;:!]}")
-      done < <(ask_options "${t#ask/}")
-      [ "${#opts[@]}" -eq 0 ] || GQ+="=$(IFS=+; printf '%s' "${opts[*]}")" ;;
-    pr/?*/?*/[0-9]*) rest="${t#pr/}"; GQ="pr:${rest%/*}#${rest##*/}" ;;
-    hold/?*) GQ="hold:${t#hold/}" ;;
-    nightly/?*/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) rest="${t#nightly/}"; GQ="at:${rest#*/}T00:00 nightly:${rest%%/*}" ;;
-    nightly/?*) GQ="nightly:${t#nightly/}" ;;
-    *) return 1 ;;
-  esac
+  store_rc "$rc"
 }
 
 # gate_board_tag <queue tag> [<day>] -> sets GB to that hold's board gate tag (no #), a nightly: one
 # dated <day> (the item's at: date) when given; returns 1 when it has none: no hold tag, or a value a
-# hashtag cannot carry (letters, digits and _ . / -, not ending in / - or .).
+# hashtag cannot carry (src/queue/tags.rs board_tag).
 gate_board_tag() {
-  local t="$1" v
+  local rc=0
+  GB="$(aq_store gate-board-tag "$1" ${2:+--day "$2"})" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
   GB=""
-  case "$t" in
-    at:[0-9][0-9]:[0-9][0-9]) GB="at/${t:3:2}${t:6:2}" ;;
-    at:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]) GB="at/${t:3:10}/${t:14:2}${t:17:2}" ;;
-    rbw:?*) GB="rbw/${t#rbw:}" ;;
-    ask:?*=?*) v="${t#ask:}"; GB="ask/${v%%=*}/${v#*=}"; GB="${GB//+//}" ;;
-    ask:?*) GB="ask/${t#ask:}" ;;
-    pr:?*#?*) v="${t#pr:}"; GB="pr/${v%#*}/${v##*#}" ;;
-    hold:?*) GB="hold/${t#hold:}" ;;
-    nightly:?*) GB="nightly/${t#nightly:}${2:+/$2}" ;;
-    *) return 1 ;;
-  esac
-  [[ "$GB" =~ ^[A-Za-z0-9_./-]+$ && "$GB" != *[/.-] ]] || { GB=""; return 1; }
+  store_rc "$rc"
 }
 
 # stack_row <row id> -> sets STK to the open PR of the live item working that row (stack_pr) and
@@ -688,56 +664,15 @@ timeout "$2" "$1" list --fields folder,name </dev/null 2>/dev/null || exit 4'
 # ask_pending <id>[=<option>[+<option>]] -> why that agent-ask still holds an item, or nothing once
 # it is answered: with one of those options when named (the answer's first word, else the one
 # option the answer names, agent-ask answer-names), or in free text, an answer that names no option,
-# which reaches the work through the item's brief (fleet-dispatch ask_decisions). A phase gated on the
-# human's decision (live money, a vendor) is queued behind its ask instead of held by an open
-# session: on 2026-11-06 trader-real-money-plan sat 6h+ refusing to queue phases that would have
-# started on their own. Pending, cancelled, no such ask, an empty answer, an answer naming another
-# option or several, any other answer to an ask that lists no options, and free text to a want the ask does not
-# offer all hold. 2026-11-12: three Shape City items failed on free-text answers to e76omL, xTxBqv and zIi8Xc.
+# which reaches the work through the item's brief (fleet-dispatch ask_decisions). Pending, cancelled, no such ask,
+# an empty answer, an answer naming another option or several, any other answer to an ask that lists no options,
+# and free text to a want the ask does not offer all hold. The rule and its history: src/queue/asks.rs pending.
 # gate: aq-ask-pending
-ask_pending() {
-  local id="${1%%=*}" want="" f st ans names o
-  [[ "$1" == *=* ]] && want="${1#*=}"
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "not an ask id"; return; }
-  # No asks root at all (a host whose asks are not synced) says nothing about this ask: never "no such ask", which is dead.
-  [ -d "$AQ_ASKS" ] || { echo "asks unreadable"; return; }
-  f="$(compgen -G "$AQ_ASKS/*/$id.md" | awk 'NR==1')"
-  [ -n "$f" ] || { echo "no such ask"; return; }
-  st="$(sed -n '/^status: /{s///p;q;}' "$f")"
-  [ "$st" = answered ] || { echo "${st:-unreadable}"; return; }
-  # Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's call
-  # (its agent_refused: an agent answers only what the judge would not send to the human), so the
-  # gate does not ask again. 2026-11-23: routine retry and drop asks held 40+ rows on the human.
-  [ -n "$want" ] || return 0
-  ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
-  # A decision sheet's line or project gate (check_tags, AQ_BOARD_GATE) is no option, so no answer picks it, an answer
-  # opening "project ..." or "line ..." included: answered, it reads dead and fleet-dispatch settle_sheet_line settles it.
-  # Only on an ask whose options leave the word out, as a sheet's do: one that offers it, or offers none, matches as any want.
-  case "${want,,}" in line | project)
-    o="$(ask_options "$id" | awk '{ o = tolower($1); sub(/[.,;:!]$/, "", o); print o }')"
-    [ -z "$o" ] || grep -qxF -- "${want,,}" <<<"$o" || { echo "answered ${ans:-nothing}, not $want"; return; } ;;
-  esac
-  case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac
-  if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
-    # A failed read is no answer naming another option (ask_dead): it holds, and says so.
-    names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$id" 2>/dev/null)" || { echo "answered $ans, its option unreadable"; return; }
-    # Free text releases only a want the ask offers. A want it does not offer (a decision sheet's line, which
-    # fleet-dispatch settle_sheet_line reads line by line) holds for every answer, so it reads dead and is settled.
-    if [ -z "$names" ]; then
-      while IFS= read -r o; do
-        o="${o%% *}"; case "+${want,,}+" in *"+${o%[.,;:!]}+"*) return 0 ;; esac
-      done < <(ask_options "$id" | tr '[:upper:]' '[:lower:]')
-    fi
-    case "$names" in *$'\n'*) ;; *) case "+${want,,}+" in *"+${names,,}+"*) return 0 ;; esac ;; esac
-  fi
-  echo "answered ${ans:-nothing}, not $want"
-}
+ask_pending() { aq_store ask-pending "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" || store_rc $?; }
 
-# ask_dead <ask_pending's answer> -> 0 when that answer can never change: an ask goes pending -> answered | cancelled
-# and stays there (agent-ask LIFECYCLE), so a cancelled ask, one answered with another option or with nothing, the
-# judge's answer among them, and an id no ask has hold an item for good. hold_for reads it as dead, and settle-after
-# --all settles it (settle_dead_ask). 2026-12-02: f984-once-harm-p3 and bnb-99 sat behind cancelled asks, read live.
-ask_dead() { case "$1" in cancelled* | "no such ask" | "not an ask id" | "answered "*", not "*) return 0 ;; *) return 1 ;; esac; }
+# ask_dead <ask_pending's answer> -> 0 when that answer can never change (src/queue/asks.rs dead). hold_for reads
+# it as dead, and settle-after --all settles it (settle_dead_ask).
+ask_dead() { aq_store ask-dead "$1" || store_rc $?; }
 
 # dead_ask_tag <file> -> the item's first ask: tag whose ask can never release it (ask_dead), else nothing.
 dead_ask_tag() {
@@ -749,11 +684,7 @@ dead_ask_tag() {
 }
 
 # ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
-ask_options() {
-  local f; f="$(compgen -G "$AQ_ASKS/*/${1%%=*}.md" | awk 'NR==1')"
-  [ -n "$f" ] || return 0
-  sed -n '/^options: */{s///p;q;}' "$f" | tr '|' '\n'
-}
+ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
 
 # nightly_pending <repo> <local stamp> [<day>] -> what that repo's night set (config/ci/nightly.json night
 # and wide, never a cron) still waits for: the full runs created on <day> (the item's at: date), else each
@@ -896,13 +827,20 @@ check_after() {
   done
 }
 
-# own_pr <slug> <owner/repo#N> -- succeeds when that PR is one the item <slug> itself recorded (its pr:
-# or open_pr:, or one the same `set` writes: OWN_PR_SET; the forge names are case-blind). A pr: gate on it waits for the item's own work to merge,
-# so it never releases (ar-4042).
-own_pr() {
-  local f ref refs="${OWN_PR_SET-}"
+# own_prs <slug> -> the PRs the item <slug> itself recorded (its pr: or open_pr:, and any the same `set`
+# writes: OWN_PR_SET), space-separated. A pr: gate on one waits for the item's own work to merge, so it never
+# releases (ar-4042).
+own_prs() {
+  local f refs="${OWN_PR_SET-}"
   f="$(find_item "$1")" && [ -n "$f" ] && refs+=" $(fm_get "$f" open_pr) $(fm_get "$f" pr)"
-  for ref in ${refs//,/ }; do
+  printf '%s' "$refs"
+}
+
+# own_pr <slug> <owner/repo#N> -- succeeds when that PR is one the item <slug> itself recorded (the forge
+# names are case-blind).
+own_pr() {
+  local ref
+  for ref in $(own_prs "$1"); do
     [ "${ref,,}" != "${2,,}" ] || return 0
   done
   return 1
@@ -910,59 +848,16 @@ own_pr() {
 
 # check_tags <tags> [<slug>] -- die on a hold tag the queue could not read, so a gate is never silently
 # open or shut: add and `set tags=` both check. Given the item's <slug> (set), a pr: tag on the item's
-# own PR is refused too: the item would wait on its own merge.
+# own PR is refused too: the item would wait on its own merge. The rules are src/queue/tags.rs check; a
+# board gate (AQ_BOARD_GATE, gate) may name a decision sheet's line or project.
 # gate: aq-check-tags
 check_tags() {
-  local tag why opts rest opt GQ
-  for tag in $1; do
-    case "$tag" in
-      at:*) [[ "$tag" =~ ^at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
-        die "a time tag is at:HH:MM or at:YYYY-MM-DDTHH:MM, not $tag" ;;
-      pr:*) [[ "$tag" =~ ^pr:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$ ]] || die "a PR tag is pr:<owner>/<repo>#<N>, not $tag"
-        [ -z "${2-}" ] || ! own_pr "$2" "${tag#pr:}" ||
-          die "$tag is the PR $2 opened itself: a gate on it waits for the item's own merge and never releases; set tags= without it" ;;
-      nightly:*) [[ "$tag" =~ ^nightly:[A-Za-z0-9_.-]+$ ]] || die "a nightly tag is nightly:<repo>, the repo's name, not $tag" ;;
-      ask:*) [[ "$tag" =~ ^ask:[A-Za-z0-9_-]+(=[^[:space:]]+)?$ ]] || die "an ask tag is ask:<id>[=<option>[+<option>]], not $tag"
-        # An ask already cancelled, or answered with another option, can never release
-        # the item: on 2026-11-07 can-we-get-cloud-vast-clarke-p3-live was queued behind an ask the
-        # judge had answered at post, and upwork-p2..p5 behind one cancelled later.
-        why="$(ask_pending "${tag#ask:}")"
-        case "$why" in
-          "" | pending) ;;
-          "no such ask") die "$tag: no agent-ask has that id; post the ask first" ;;
-          "asks unreadable" | *"option unreadable") die "$tag: its ask could not be read here ($why); try again once the asks are readable" ;;
-          *) die "$tag: that ask can never release it ($why); post a new one with agent-ask post" ;;
-        esac
-        # With no option named, every answer releases the item, a "stop" among them.
-        # A name the ask does not offer can never match an answer, so the item would wait for good.
-        # An answer matches on its first word (ask_pending), and a slug may itself contain a +.
-        # A board gate (AQ_BOARD_GATE, gate) names one on purpose: a decision sheet's #ask/<sheet>/line or
-        # /project (fleet-dispatch sheet_open) is the human's while the sheet is pending and reads dead once
-        # answered (ask_pending), when settle_sheet_line settles it. Read here as dead, every row on a pending
-        # sheet was unowned (plan mighty-dawn P14). Any other word on a board gate is still a typo.
-        case "${AQ_BOARD_GATE:-}:${tag##*=}" in 1:line|1:project) continue ;; esac
-        opts="$(ask_options "${tag#ask:}")"
-        [ -n "$opts" ] || continue
-        if [[ "$tag" != *=* ]]; then
-          die "$tag: that ask offers ${opts//$'\n'/,}; name the answers that release the item: $tag=<option>[+<option>]"
-        fi
-        rest="+${tag#*=}+"; rest="${rest,,}"
-        while IFS= read -r opt; do
-          opt="${opt%% *}"; opt="${opt%[.,;:!]}"
-          rest="${rest//"+${opt,,}+"/+}"
-        done <<<"$opts"
-        [ "$rest" = + ] || die "$tag: that ask offers ${opts//$'\n'/,}, and those are what an answer can match" ;;
-      hold:*) hold_resource "${tag#hold:}" || die "a hold tag is hold:<resource>, an agent-hold name (letters, digits, . _ -), not $tag" ;;
-      desk:*) "$AQ_HOLD" classes | cut -f1 | grep -qx -- "${tag#desk:}" ||
-        die "a desk tag is desk:<class>, one of: $("$AQ_HOLD" classes | cut -f1 | paste -sd' '), not $tag" ;;
-      needs:*) [ "$tag" = needs:cluster ] || die "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not $tag" ;;
-      rbw:*) [[ "$tag" =~ ^rbw:[^/[:space:]]*/[^[:space:]]+$ ]] || die "an rbw tag is rbw:<folder>/<name>: a top-level folder (empty for an entry in no folder: rbw:/<name>), then the entry name after the first /, no spaces in either, not $tag" ;;
-      # A board gate (#at/..., #rbw/...) is the row's form, and nothing reads it on an item.
-      at/* | rbw/* | ask/* | pr/* | hold/* | nightly/* | after/*)
-        gate_queue_tag "$tag" && die "$tag is a board row's gate, and an item's hold is read in the queue form: use ${GQ// /,}" ||
-          die "$tag is a board row's gate form, which an item does not read" ;;
-    esac
-  done
+  local -a args=()
+  [[ "$1" == *[![:space:]]* ]] || return 0
+  [ -z "${AQ_BOARD_GATE:-}" ] || args+=(--board-gate)
+  [ -z "${2-}" ] || args+=(--slug "$2" --own-prs "$(own_prs "$2")")
+  [[ " $1 " != *" desk:"* ]] || args+=(--desk-classes "$("$AQ_HOLD" classes | cut -f1)")
+  aq_store check-tags "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" "${args[@]}" || exit 1
 }
 
 # waits_on <file> <slug> -- the item's `after:` names that slug.
