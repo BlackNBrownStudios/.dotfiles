@@ -74,7 +74,18 @@ fn plan_slug(plan: &Value) -> String {
         Some(i) => line_cut(&s, i, false),
         None => s,
     };
-    s.strip_suffix(".md").map_or(s.clone(), str::to_string)
+    // `$` also matches before a final newline
+    match (s.strip_suffix(".md"), s.strip_suffix(".md\n")) {
+        (Some(r), _) => r.to_string(),
+        (None, Some(r)) => format!("{r}\n"),
+        _ => s,
+    }
+}
+
+/// A value as `from_entries` takes it for a key: only a string; jq fails on anything else.
+fn key(v: &Value) -> Result<&str, String> {
+    v.as_str()
+        .ok_or_else(|| format!("cannot use {} as an object key", v.to_json()))
 }
 
 /// `"\(a)/\(b)/..."`: values joined as jq's string interpolation shows them.
@@ -247,6 +258,10 @@ pub fn estimates(
     s: &[Value],
 ) -> Result<Vec<Value>, String> {
     let acc = accuracy(s, cal)?;
+    for r in p {
+        key(r.at("session_id"))?;
+        key(r.at("project"))?;
+    }
     let due = due(t, p, e);
     if due.is_empty() {
         return Ok(Vec::new());
@@ -296,13 +311,13 @@ fn ratio2(done: f64, made: &Value, eta: &Value) -> Value {
 }
 
 /// Per session: its first sample's epoch and its first finished sample's (null when none).
-fn finishes(p: &[Value]) -> HashMap<String, (Value, Value)> {
+fn finishes(p: &[Value]) -> Result<HashMap<String, (Value, Value)>, String> {
     let mut fin: HashMap<String, (Value, Value)> = HashMap::new();
     let less = |a: &Value, b: &Value| json::cmp(a, b).is_lt();
     for r in p {
         let ep = r.at("epoch");
         let (first, done) = fin
-            .entry(r.at("session_id").text())
+            .entry(key(r.at("session_id"))?.to_string())
             .or_insert_with(|| (ep.clone(), Value::Null));
         if less(ep, first) {
             *first = ep.clone();
@@ -311,14 +326,17 @@ fn finishes(p: &[Value]) -> HashMap<String, (Value, Value)> {
             *done = ep.clone();
         }
     }
-    fin
+    Ok(fin)
 }
 
 /// new_scores: a score for every estimate whose session has since finished. The finish is the
 /// first sample that read finished; when that was the session's first sample at all, the real
 /// finish was earlier and done_bound says "upper".
-pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
-    let fin = finishes(p);
+pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Result<Vec<Value>, String> {
+    if e.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fin = finishes(p)?;
     let have: HashSet<String> = s
         .iter()
         .map(|x| join_key(&[x.at("session_id"), x.at("made_epoch")]))
@@ -364,12 +382,12 @@ pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Vec<Value> {
         }
         out.push(sc);
     }
-    out
+    Ok(out)
 }
 
 /// The minutes of each bucket a session's samples cover: each sample owns the gap to the next,
 /// capped at `cap` seconds; a STALLED sample the human held open is HELD. Keys in jq's order.
-fn bucket_minutes(r: &[&Value], cap: f64) -> Vec<(String, Value)> {
+fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String> {
     let gaps: Vec<(Value, f64)> = r
         .windows(2)
         .map(|w| {
@@ -388,14 +406,14 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Vec<(String, Value)> {
         .collect();
     let mut out: Vec<(String, Value)> = Vec::new();
     for g in json::group_by(gaps, |(b, _)| b.clone()) {
-        let key = g[0].0.text();
+        let key = key(&g[0].0)?.to_string();
         let m = Value::Num(g.iter().map(|(_, m)| m).sum::<f64>().floor());
         match out.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = m,
             None => out.push((key, m)),
         }
     }
-    out
+    Ok(out)
 }
 
 /// Flags turning on across a session's samples (`nudged`, `escalated`).
@@ -406,7 +424,7 @@ fn turned_on(r: &[&Value], flag: &str) -> usize {
 
 /// window_stats: one object per session seen since `since`: phases ticked, minutes per bucket,
 /// nudges and escalations (a flag turning on), peak context, first and last sample.
-pub fn window(since: f64, cap: f64, p: &[Value]) -> Vec<Value> {
+pub fn window(since: f64, cap: f64, p: &[Value]) -> Result<Vec<Value>, String> {
     let since = Value::Num(since);
     let inside: Vec<&Value> = p
         .iter()
@@ -434,10 +452,10 @@ fn ticked(r: &[&Value]) -> f64 {
 }
 
 /// One session's window object over its samples `r`, oldest first.
-fn session_window(r: Vec<&Value>, cap: f64) -> Value {
+fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
     let (zero, dash) = (Value::Num(0.0), Value::Str("-".into()));
     let last = r[r.len() - 1];
-    let minutes = bucket_minutes(&r, cap);
+    let minutes = bucket_minutes(&r, cap)?;
     let m = |k: &str| {
         minutes
             .iter()
@@ -455,7 +473,7 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Value {
         last.or("phases_done", &dash).text(),
         last.or("phases_total", &dash).text()
     );
-    Value::obj(vec![
+    Ok(Value::obj(vec![
         ("session_id", r[0].at("session_id").clone()),
         ("target", last.at("target").clone()),
         ("project", last.at("project").clone()),
@@ -471,7 +489,7 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Value {
         ("peak_context", peak),
         ("first_epoch", r[0].at("epoch").clone()),
         ("last_epoch", last.at("epoch").clone()),
-    ])
+    ]))
 }
 
 /// When a session's open phase started (the first sample at its current phases_done, as near as
@@ -508,36 +526,36 @@ fn phase_start(r: &Value, hist: &[&Value]) -> (Value, Value) {
 }
 
 /// Each session's newest estimate, the later one on a tie as jq's max_by takes it.
-fn newest_estimates(e: &[Value]) -> HashMap<String, &Value> {
+fn newest_estimates(e: &[Value]) -> Result<HashMap<String, &Value>, String> {
     let mut eta: HashMap<String, &Value> = HashMap::new();
     for x in e {
-        let held = eta.entry(x.at("session_id").text()).or_insert(x);
+        let held = eta.entry(key(x.at("session_id"))?.to_string()).or_insert(x);
         if !json::cmp(x.at("made_epoch"), held.at("made_epoch")).is_lt() {
             *held = x;
         }
     }
-    eta
+    Ok(eta)
 }
 
 /// latest_live (`phases`) and live_now: the newest sample's rows, each with its session's newest
 /// estimate as `eta` (none once finished) and `late_min` when the ETA it shows is already behind
 /// that sample; with `phases`, also when its open phase started (phase_start). Estimates are not
 /// redone: one is scored as it was made.
-pub fn live(p: &[Value], e: &[Value], phases: bool) -> Vec<Value> {
+pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String> {
     let Some(last) = p
         .iter()
         .map(|r| r.at("epoch"))
         .max_by(|a, b| json::cmp(a, b))
         .cloned()
     else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let eta = newest_estimates(e);
+    let eta = newest_estimates(e)?;
     let now: Vec<&Value> = p.iter().filter(|r| *r.at("epoch") == last).collect();
     let mut hist: HashMap<String, Vec<&Value>> = HashMap::new();
     if phases {
         for r in &now {
-            hist.insert(r.at("session_id").text(), Vec::new());
+            hist.insert(key(r.at("session_id"))?.to_string(), Vec::new());
         }
         for r in p {
             if let Some(h) = hist.get_mut(&r.at("session_id").text()) {
@@ -545,7 +563,8 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Vec<Value> {
             }
         }
     }
-    now.into_iter()
+    Ok(now
+        .into_iter()
         .map(|r| {
             let mut x = r.clone();
             if phases {
@@ -577,7 +596,7 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Vec<Value> {
             x.put("late_min", late);
             x
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -599,6 +618,7 @@ mod tests {
         assert_eq!(plan_slug(&Value::Str("/p/q/x-p49.md".into())), "x-p49");
         assert_eq!(plan_slug(&Value::Null), "");
         assert_eq!(plan_slug(&Value::Str("ab\nc/d.md".into())), "ab\nd");
+        assert_eq!(plan_slug(&Value::Str("/p/x.md\n".into())), "x\n");
     }
 
     #[test]
@@ -656,11 +676,21 @@ mod tests {
     fn a_finish_on_the_first_sample_scores_as_an_upper_bound() {
         let p = vals(r#"{"epoch":100,"session_id":"s","finished":true}"#);
         let e = vals(r#"{"session_id":"s","made_epoch":40,"eta_epoch":70,"basis":"default"}"#);
-        let sc = scores(&p, &e, &[]);
+        let sc = scores(&p, &e, &[]).unwrap();
         assert_eq!(sc.len(), 1);
         assert_eq!(sc[0].at("done_bound").text(), "upper");
         assert_eq!(sc[0].at("ratio").f(), 2.0);
-        assert!(scores(&p, &e, &sc).is_empty(), "scored once");
+        assert!(scores(&p, &e, &sc).unwrap().is_empty(), "scored once");
+        let odd = vals(r#"{"epoch":1,"session_id":7}"#);
+        assert!(
+            scores(&odd, &e, &[]).is_err(),
+            "from_entries takes only string keys"
+        );
+        assert_eq!(
+            scores(&odd, &[], &[]),
+            Ok(Vec::new()),
+            "no estimates, nothing keyed"
+        );
     }
 
     #[test]
@@ -670,12 +700,17 @@ mod tests {
 {"epoch":600,"session_id":"s","bucket":"WORKING","nudged":false}
 {"epoch":99999,"session_id":"s","bucket":"WORKING","nudged":true,"phases_done":1}"#,
         );
-        let w = window(0.0, 1200.0, &p);
+        let w = window(0.0, 1200.0, &p).unwrap();
         assert_eq!(w[0].at("stalled_min").f(), 0.0);
         assert_eq!(w[0].at("minutes").to_json(), r#"{"HELD":10,"WORKING":20}"#);
         assert_eq!(w[0].at("nudges").f(), 1.0);
         assert_eq!(w[0].at("ticked").f(), 1.0);
         assert_eq!(w[0].at("phase").text(), "1/-");
+        let odd = vals("{\"epoch\":0,\"session_id\":\"s\"}\n{\"epoch\":9,\"session_id\":\"s\"}");
+        assert!(
+            window(0.0, 1200.0, &odd).is_err(),
+            "a null bucket is no key"
+        );
     }
 
     #[test]
@@ -689,12 +724,15 @@ mod tests {
             r#"{"session_id":"s","made_epoch":0,"eta_epoch":9000}
 {"session_id":"s","made_epoch":10,"eta_epoch":500,"cal_eta_epoch":540}"#,
         );
-        let l = live(&p, &e, true);
+        let l = live(&p, &e, true).unwrap();
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].at("eta").at("made_epoch").f(), 10.0);
         assert_eq!(l[0].at("late_min").f(), 11.0);
         assert_eq!(l[0].at("phase_since_epoch").f(), 600.0);
         assert_eq!(l[0].at("phase_active_base").f(), 9.0);
-        assert_eq!(live(&p, &e, false)[0].get("phase_since_epoch"), None);
+        assert_eq!(
+            live(&p, &e, false).unwrap()[0].get("phase_since_epoch"),
+            None
+        );
     }
 }

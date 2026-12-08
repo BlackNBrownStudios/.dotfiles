@@ -9,8 +9,8 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
-//! - sample.sh's readers, each over the progress, estimates and scores files (a missing one reads
-//!   as empty), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
+//! - sample.sh's readers, each over the progress, estimates and scores files (a missing estimates
+//!   or scores file reads as empty, a missing progress one fails), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
 //!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
 //!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
 //!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
@@ -90,6 +90,11 @@ fn real(c: &Call, flag: &str) -> Result<f64, String> {
 /// The JSON values of the file a flag names; none when it does not exist.
 fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// The JSON values of the file a flag names, failing when it does not exist.
+fn values_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
 fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
@@ -192,31 +197,28 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
                 hi: real(c, "--cal-hi")?,
             };
             let t = whole::<i64>(c, "--now")?;
-            let (p, e, s) = (
-                rows_at(c, "--progress")?,
-                rows_at(c, "--estimates")?,
-                rows_at(c, "--scores")?,
-            );
+            // a missing flag is a usage error before a missing progress file is a read error
+            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
+            let p = values_at(c, "--progress")?;
             lines(&sample::estimates(t, &pace, &cal, &p, &e, &s).map_err(Fail::Read)?)?;
         }
         "new-scores" => {
             flags_only(c, &["--progress", "--estimates", "--scores"])?;
-            let (p, e, s) = (
-                rows_at(c, "--progress")?,
-                rows_at(c, "--estimates")?,
-                rows_at(c, "--scores")?,
-            );
-            lines(&sample::scores(&p, &e, &s))?;
+            // a missing flag is a usage error before a missing progress file is a read error
+            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
+            let p = values_at(c, "--progress")?;
+            lines(&sample::scores(&p, &e, &s).map_err(Fail::Read)?)?;
         }
         "window-stats" => {
             flags_only(c, &["--since", "--cap", "--progress"])?;
             let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
-            lines(&sample::window(since, cap, &rows_at(c, "--progress")?))?;
+            lines(&sample::window(since, cap, &values_at(c, "--progress")?).map_err(Fail::Read)?)?;
         }
         "live" => {
             flags_only(c, &["--progress", "--estimates", "--phases"])?;
-            let (p, e) = (rows_at(c, "--progress")?, rows_at(c, "--estimates")?);
-            lines(&sample::live(&p, &e, c.flag("--phases").is_some()))?;
+            let e = rows_at(c, "--estimates")?;
+            let p = values_at(c, "--progress")?;
+            lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
         }
         _ => return Ok(false),
     }
@@ -239,9 +241,9 @@ fn prom_op(c: &Call) -> Result<bool, Fail> {
             flags_only(c, &f)?;
             let (pipeline, kpis) = (first_at(c, "--pipeline")?, first_at(c, "--kpis")?);
             let (windows, requested, prio) = (
-                rows_at(c, "--windows")?,
-                rows_at(c, "--requested")?,
-                rows_at(c, "--prio")?,
+                values_at(c, "--windows")?,
+                values_at(c, "--requested")?,
+                values_at(c, "--prio")?,
             );
             let b = prom::Bench {
                 window_h: need(c, "--window-h")?,
@@ -346,13 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_sample_store_reads_empty_and_a_missing_prom_input_exits_1() {
-        let none = ["--progress", "/no/such", "--estimates", "/no/such"];
+    fn a_missing_store_reads_empty_and_a_missing_input_exits_1() {
+        let none = ["--progress", "/dev/null", "--estimates", "/no/such"];
         assert_eq!(run_args(&[&["live", "--phases"][..], &none].concat()), 0);
         assert_eq!(
             run_args(&[&["new-scores", "--scores", "/no/such"][..], &none].concat()),
             0
         );
+        let lost = ["--progress", "/no/such", "--estimates", "/dev/null"];
+        assert_eq!(run_args(&[&["live"][..], &lost].concat()), 1);
         let f = [
             "--window-h",
             "24",

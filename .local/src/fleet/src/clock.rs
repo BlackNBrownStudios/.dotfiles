@@ -126,37 +126,36 @@ pub fn day_num(s: &str) -> Option<i64> {
     Some(era * 146_097 + doe - 719_468)
 }
 
-/// jq's `fromdateiso8601`: `%Y-%m-%dT%H:%M:%SZ` (glibc strptime: 1 to 2 digits a field, 4 for the
-/// year) as UTC seconds; anything else fails.
+/// jq's `fromdateiso8601` as UTC seconds: glibc strptime of `%Y-%m-%dT%H:%M:%SZ`, where each
+/// number may follow whitespace and takes 1 to 2 digits (4 for the year), and what follows the `Z`
+/// must be nothing or start with whitespace; anything else fails.
 pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let bad = || format!("date \"{s}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"");
-    let (date, time) = s
-        .strip_suffix('Z')
-        .and_then(|r| r.split_once('T'))
-        .ok_or_else(bad)?;
-    let part = |p: &str, max: usize| -> Option<i64> {
-        (!p.is_empty() && p.len() <= max && p.bytes().all(|c| c.is_ascii_digit()))
-            .then(|| p.parse().ok())?
+    let b = s.as_bytes();
+    let mut at = 0;
+    let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
+        while b.get(at).is_some_and(u8::is_ascii_whitespace) || b.get(at) == Some(&0x0b) {
+            at += 1;
+        }
+        let start = at;
+        while at - start < max && b.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        let n: i64 = s.get(start..at)?.parse().ok()?;
+        (b.get(at) == Some(&then) && (lo..=hi).contains(&n)).then(|| {
+            at += 1;
+            n
+        })
     };
-    let d: Vec<&str> = date.split('-').collect();
-    let t: Vec<&str> = time.split(':').collect();
-    let [y, mo, dd] = d[..] else {
-        return Err(bad());
-    };
-    let [h, mi, se] = t[..] else {
-        return Err(bad());
-    };
-    let (y, mo, dd) = (
-        part(y, 4).ok_or_else(bad)?,
-        part(mo, 2).ok_or_else(bad)?,
-        part(dd, 2).ok_or_else(bad)?,
-    );
-    let (h, mi, se) = (
-        part(h, 2).ok_or_else(bad)?,
-        part(mi, 2).ok_or_else(bad)?,
-        part(se, 2).ok_or_else(bad)?,
-    );
-    if h > 23 || mi > 59 || se > 61 {
+    let mut field = |max, lo, hi, then| num(max, lo, hi, then).ok_or_else(bad);
+    let y = field(4, 0, 9999, b'-')?;
+    let mo = field(2, 1, 12, b'-')?;
+    let dd = field(2, 1, 31, b'T')?;
+    let h = field(2, 0, 23, b':')?;
+    let mi = field(2, 0, 59, b':')?;
+    let se = field(2, 0, 61, b'Z')?;
+    let rest = s.get(at..).unwrap_or("");
+    if !(rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '\x0b')) {
         return Err(bad());
     }
     let day = day_num(&format!("{y:04}-{mo:02}-{dd:02}")).ok_or_else(bad)?;
@@ -204,5 +203,11 @@ mod tests {
         assert_eq!(from_utc_iso("2026-1-2T6:37:58Z"), Ok(1767335878));
         assert!(from_utc_iso("2026-12-02T16:37:58.5Z").is_err());
         assert!(from_utc_iso("2026-12-02 16:37:58").is_err());
+        // strptime skips blanks before a number, and jq allows a blank after the Z
+        assert_eq!(from_utc_iso(" 2026-12-02T 16:37:58Z\n"), Ok(1796229478));
+        assert_eq!(from_utc_iso("2026-12-02T16:37:58Z x"), Ok(1796229478));
+        assert!(from_utc_iso("2026-12-02T16:37:58Zjunk").is_err());
+        assert!(from_utc_iso("02026-12-02T16:37:58Z").is_err());
+        assert!(from_utc_iso("2026-12-02T16:37:62Z").is_err());
     }
 }
