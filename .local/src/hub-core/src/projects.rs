@@ -79,8 +79,8 @@ pub struct Window {
     /// When the sprint lock was taken, `YYYY-MM-DDTHH:MM`: set while a sprint runs, None for a
     /// window recorded at a cut.
     pub locked: Option<String>,
-    /// Days from today to `due`, negative once past; set by [`Card::from_stats`], never read
-    /// from notes.
+    /// Days from today to `due`, negative once past; set by [`Card::from_stats`] over whatever
+    /// notes sent, and read back only from a card the hub wrote (agent-web's kept Projects).
     pub days_left: Option<i64>,
 }
 
