@@ -544,7 +544,6 @@
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
 .local/src/hub-core/src/fleet.rs DAY
-.local/src/hub-core/src/fleet.rs LOG_TAIL
 .local/src/hub-core/src/fleet.rs OVERDUE_FLOOR_S
 .local/src/hub-core/src/fleet.rs RECENT_CALLS
 .local/src/hub-core/src/fleet.rs RECENT_VERDICTS

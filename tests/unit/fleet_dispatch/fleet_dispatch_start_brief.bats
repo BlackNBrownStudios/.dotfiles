@@ -217,7 +217,7 @@ load 'common'
   run ask_failed_rows
   assert_success
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
-  grep -q 'ask_failed_rows: game agent row gm-1 did not join its board.s decision sheet' "$FLEET_DISPATCH_DIR/log.md" || fail "no log line"
+  grep -q 'ask_failed_rows: game agent row gm-1 did not join its board.s decision sheet' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   # a board that will not take the tag: the new sheet is cancelled, and the hold stays for the next reap to retry
   sheet_asks
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
@@ -603,12 +603,12 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-3 --brief "$SANDBOX/brief.md" --now
   assert_failure
   assert_not_called 'wt new'
-  refute grep -qF 'gm-3' "$FLEET_DISPATCH_DIR/log.md"
+  refute grep -qF 'gm-3' "$FLEET_DISPATCH_JOURNAL"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-2 --brief "$SANDBOX/brief.md" --now
   assert_success
   [ -n "$(qitem running gm-2)" ] || fail "the gated row's item is not running"
   assert_called 'tag --remove after/gm-1 gm-2'
-  grep -qF 'human start past #after/gm-1: game gm-2' "$FLEET_DISPATCH_DIR/log.md" || fail "the pass past the gate was not logged"
+  grep -qF 'human start past #after/gm-1: game gm-2' "$FLEET_DISPATCH_JOURNAL" || fail "the pass past the gate was not logged"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --item gm-2 --now
   assert_failure 2
   assert_output --partial '--now starts a --row'
@@ -642,7 +642,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md" --now
   assert_success
   [ -n "$(qitem running gm-1)" ] || fail "start --now did not take the parent"
-  grep -qF 'human start past a parent: game gm-1 (1 open child row(s))' "$FLEET_DISPATCH_DIR/log.md" || fail "the start past a parent was not logged"
+  grep -qF 'human start past a parent: game gm-1 (1 open child row(s))' "$FLEET_DISPATCH_JOURNAL" || fail "the start past a parent was not logged"
 }
 
 @test "start --resume opens its own session on the named server running claude --resume, untagged, and leaves the sheet alone" {

@@ -128,7 +128,6 @@ agent-queue	add_row_prio	.local/src/agent-queue/lib/add.sh
 agent-queue	landing_after	.local/src/agent-queue/lib/add.sh
 agent-queue	add_item_text	.local/src/agent-queue/lib/add.sh
 agent-queue	cmd_add	.local/src/agent-queue/lib/add.sh
-agent-queue	dispatch_log	.local/src/agent-queue/lib/add.sh
 agent-queue	start_at_add	.local/src/agent-queue/lib/add.sh
 agent-queue	cmd_start	.local/src/agent-queue/lib/add.sh
 agent-queue	weight_of	.local/src/agent-queue/lib/add.sh

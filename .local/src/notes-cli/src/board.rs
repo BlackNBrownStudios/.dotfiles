@@ -1442,4 +1442,6 @@ mod owner_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod weigh_tests;
+#[cfg(test)]
 mod windows_tests;
