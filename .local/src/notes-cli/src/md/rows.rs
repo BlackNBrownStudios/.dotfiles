@@ -12,6 +12,23 @@ pub(crate) const PRIORITIES: [(&str, &str, &str); 4] = [
     ("low", "#low", "### Low"),
 ];
 
+/// A Focus task set aside until its `#due` follow-up: `(#hashtag, lane heading)`. A state, not a
+/// priority, so a parked task keeps its priority tag and goes back to that lane when it comes
+/// due (`daily::follow_up`). Mirrored by markdown.lua (PARKED).
+pub(crate) const PARKED: (&str, &str) = ("#parked", "### Parked");
+
+/// Does `line` carry the [`PARKED`] tag (any case)?
+pub(crate) fn is_parked(line: &str) -> bool {
+    find_hashtags(line)
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(&PARKED.0[1..]))
+}
+
+/// `line` without its [`PARKED`] tag, in any case.
+pub(crate) fn unpark(line: &str) -> String {
+    cut_tags(line, |t| t.eq_ignore_ascii_case(&PARKED.0[1..])).0
+}
+
 /// The level a task has when nobody has said otherwise, as an index into [`PRIORITIES`].
 ///
 /// Every task carries a priority. Before this, an untagged task meant "unranked" and the
