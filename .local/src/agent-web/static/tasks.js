@@ -75,8 +75,4 @@ $("tasks").addEventListener("click", (e) => {
   tkt.render();
 });
 
-const pollTasks = poll("tasks", tkt.refresh, TASKS_REFRESH_MS);
-TABS.tasks = {
-  show() { tkt.render(); pollTasks(); },
-  onEvent(ev) { if (st.tab === "tasks" && (ev.kind === "resync" || TASKS_KINDS.includes(ev.kind))) tkt.refresh(); },
-};
+TABS.tasks = tblReads(tkt, { ms: TASKS_REFRESH_MS, kinds: TASKS_KINDS });
