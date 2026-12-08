@@ -53,10 +53,36 @@ infra_rerun() {
     logline "queue item $1: gh run rerun $r --failed refused for PR $pr"
   done
   [ -n "$ran" ] || return 1
-  agent-queue set "$1" "note=PR $pr red at ${3:0:12} on cancelled or timed-out jobs only; reran run${ran} once" >/dev/null
-  logline "queue item $1: PR $pr red at ${3:0:12} on cancelled or timed-out jobs only, reran run${ran} (once per head)"
+  agent-queue set "$1" "note=PR $pr red at ${3:0:12} only on jobs the runners cut (cancelled, timed out or no step run); reran run${ran} once" >/dev/null
+  logline "queue item $1: PR $pr red at ${3:0:12} only on jobs the runners cut, reran run${ran} (once per head)"
   dispatch_event rerun "$project" "PR red on runner timeouts only: reran its failed jobs once" --item "$1" --pr "$pr" --sha "$3"
   echo "rerun queue item $1 (PR $pr red at ${3:0:12} on runner timeouts, run${ran})"
+}
+
+# unstarted_cut <slug> <item json> <head> <red jobs> -- own_parked_pr's second read of a FAIL: true when CI_JQ
+# infra reads the PR's checks as the runners' once each failed job carries its step count (pr-ci.sh pr_ci_steps).
+# A job GitHub failed having run no step lost its runner before it began, and the rollup has no steps, so it
+# read as a code red and spent a fix-ci try (ar-8164). Read only while some red is a job and this head's one
+# rerun (infra_rerun) is left, and once per head and set of red jobs: a read that finds a code red is stamped
+# `steps_read: <head> <jobs>`, so an escalated or re-gate red parked here costs no read each pass. A pr: of
+# several PRs, a read that fails, or one whose head is no longer <head> (a push since reap read it) is no
+# verdict (1, nothing stamped) and the red counts as before.
+unstarted_cut() {
+  local pr project dir repo rc json
+  [ "${4:--}" != - ] && [ "$(jq -r '.rerun_tries // "" | split(" ")[1] // ""' <<<"$2")" != "$3" ] &&
+    [ "$(jq -r '.steps_read // ""' <<<"$2")" != "$3 $4" ] || return 1
+  IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$2")
+  [ -n "$pr" ] && [[ "$pr" != *" "* ]] || return 1
+  if [[ "$pr" == */*#* ]]; then repo=${pr%#*} dir=$(so_pr_dir "$pr" "$project")
+  else repo='{owner}/{repo}' dir=$(project_repo_path "$project") || return 1; fi
+  json=$(so_pr_view "$pr" "$dir" headRefOid,statusCheckRollup . 2>/dev/null) &&
+    jq -e --arg h "$3" '.headRefOid == $h' <<<"$json" >/dev/null 2>&1 || return 1
+  # jq -e: 0 infra, 1 a code red, 4 or 5 when pr_ci_steps printed nothing (gh could not read a job).
+  printf '%s\n' "$json" | (cd "${dir:-.}" && pr_ci_steps "$repo") | jq -e "$CI_JQ"' infra' >/dev/null 2>&1
+  rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" != 1 ] || agent-queue set "$1" "steps_read=$3 $4" >/dev/null
+  return 1
 }
 
 # regate_wait <slug> <item json> <head> <red jobs> -- whether own_parked_pr leaves a red PR to its merge
@@ -130,7 +156,7 @@ fix_human_escalated() {
 }
 
 # human_merges_pr <item json> <owner> <color> -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
-# pr_owner human (agent-land workflow_gate), or any one of a `legal-pr` item (a privacy or terms draft, which the human
+# pr_owner human (a `legal-pr` item's start stamps it), or any one of a `legal-pr` item (a privacy or terms draft, which the human
 # approves before it merges, ask VrW5JU): its pr_owner reads fix after a fix-ci run, so the stamp alone would let a
 # lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing.
 human_merges_pr() {
@@ -164,8 +190,9 @@ stack_held() {
 # queued/ (--if review) as a oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
 # the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one agent row tagged
-# #red #escalate (file_row agent: fix-red's root-cause pass, not a third try of the same brief; no
-# human-sheet row and no page since ar-4765, and fleet-triage triage queues one final item if that does not
+# #red #escalate (file_row escalate: fix-red's root-cause pass, not a third try of the same brief; no
+# human-sheet row and no page since ar-4765, unless the agent board's valve refuses the row (ar-8163),
+# and fleet-triage triage queues one final item if that does not
 # hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that row (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
@@ -177,11 +204,11 @@ stack_held() {
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
-  # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
-  # fault) and finds nothing to fix, so two tries were spent and the item sat escalated until a push that
-  # never came (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun
-  # once per head (infra_rerun); a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
-  if [ "$5" = INFRA ]; then
+  # INFRA (PR_STATE_JQ, or a FAIL whose failed jobs ran no step, unstarted_cut): the runners' red. fix-ci finds
+  # nothing to fix, so two tries were spent and the item sat escalated until a push that never came
+  # (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun once per
+  # head (infra_rerun); a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
+  if [ "$5" = INFRA ] || { [ "$5" = FAIL ] && [ "$2" != unrecorded ] && unstarted_cut "$slug" "$it" "$head" "${8:--}"; }; then
     [ "$2" = unrecorded ] || ! infra_rerun "$slug" "$it" "$head" "${7:--}" || return 0
     set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}" "${8:-}"
   fi
@@ -240,7 +267,7 @@ own_parked_pr() {
   agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local title="fix(ci): PR $pr is $color at ${head:0:12} after $tries fix-ci tries; fix it"
   [ "$owner" = fix ] || title="chore(review): PR $pr is $color at ${head:0:12} after $tries land tries; land it"
-  where=$(file_row agent "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
+  where=$(file_row escalate "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
   agent-queue set "$slug" "note=PR $pr $color at ${head:0:12} after $tries $verb tries; $where" >/dev/null
   case "$where" in "not filed"*) agent-queue set "$slug" "fix_human=$human" >/dev/null ;; esac
   logline "queue item $slug: PR $pr $color at ${head:0:12} after $tries $verb tries, $where"
@@ -369,10 +396,10 @@ unpark_pr_waits() {
     if [ "$DRY" = 1 ]; then say "would unpark $key: PR $pr $ev"; continue; fi
     wake_take pr "$key" || { say "unpark $key (PR $pr $ev) waits for the wake budget"; break; }
     if out=$(claude-acct unpark "$key" --event "$ev" 2>&1); then
-      say "unparked $key: PR $pr $ev"; logline "unparked $key: PR $pr $ev"
+      say "unparked $key: PR $pr $ev"
     else
-      out=$(tail -n 1 <<<"$out"); say "unpark $key (PR $pr $ev) failed: $out"; logline "unpark $key (PR $pr $ev) failed: $out"
-      echo "$tried" >> "$PR_WAIT_FAILED"
+      out=$(tail -n 1 <<<"$out"); say "unpark $key (PR $pr $ev) failed: $out"
+      mkdir -p "$DIR" && echo "$tried" >> "$PR_WAIT_FAILED"
     fi
   done <<<"$ledgers"
   return 0

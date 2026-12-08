@@ -63,8 +63,8 @@ function actionsBody(d) {
     : `<div class="empty">${d.table.total ? "No action matches." : "Nothing recorded in the window."}</div>`;
 }
 
-// The shepherd's log and agent-notify's push "actions"; the dispatch log and the run ledger
-// arrive as "fleet", the queue as "queue", the chain event log as "outbox".
+// The shepherd's log and agent-notify's push "actions"; the run ledger and dispatch verdicts
+// arrive as "fleet", the queue as "queue", the chain event log (intake and dispatch) as "outbox".
 const actionsQ = tblReads(ast, { tab: "log-actions", kinds: ["actions", "fleet", "queue", "outbox"] });
 LOG_PARTS.push({
   sec: "actions",

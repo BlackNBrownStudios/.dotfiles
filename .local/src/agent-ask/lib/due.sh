@@ -148,7 +148,8 @@ timed_out_reason() { printf '%s%ss%s' "$TIMED_OUT" "$AGENT_ASK_JUDGE_TIMEOUT" "$
 # rejudge <file> [guard reason]: judge the pending ask again (behind the guard when a reason is
 # given) and act on the verdict: joined to an older ask, else a live answer through
 # cmd_answer's delivery (typed into a live session, else a board row, then resume), or armed when
-# its type waits. Prints the settle, `answered <x>`, `armed <x>`, or `yours`.
+# its type waits; an action ask post left with the human is routed to a sheet row (reroute_action).
+# Prints the settle, `routed`, `answered <x>`, `armed <x>`, or `yours`.
 rejudge() {
   local f="$1" id ans settled said=yours rc=0
   id="$(field "$f" id)"
@@ -158,6 +159,8 @@ rejudge() {
   if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
+  elif reroute_action "$f"; then
+    said=routed
   elif ans="$(live_answer "$f")"; then
     if ! live_due "$f" "$ans"; then said="armed $ans"
     elif cmd_answer --by judge "$id" "$ans" 2>/dev/null; then said="answered $ans"; fi
@@ -200,6 +203,20 @@ cmd_sweep() {
   done < <(ask_files "$scope" | sort)
 }
 
+# settle_released: answer each routed ask whose hold is gone, as its release does (agent-hold
+# release calls agent-ask released). A failed call, or a hold file removed by hand, would leave the
+# ask cancelled and its resume never run. Only an ask the hold carried (a resume or a blocker,
+# route_physical), and only once agent-hold reads the hold free (cmd_released); record_answer makes
+# it once, so a release racing this pass answers it one time.
+settle_released() {
+  local f
+  while IFS= read -r f; do
+    is_routed "$f" && [ -n "$(field "$f" resume)$(field "$f" blocker)" ] || continue
+    cmd_released "$(field "$f" id)" "$(field "$f" routed_hold)" 2>/dev/null || continue
+    echo "agent-ask: $(field "$f" id) answered done: its hold $(field "$f" routed_hold) is gone" >&2
+  done < <(ask_files --all | xargs -r -d '\n' grep -l '^routed_hold: .' 2>/dev/null)
+}
+
 # cmd_assume_due: fire every armed ask whose wait has passed. The verdict is read again first, and
 # anything that moved it inside the window (an error, a demote, a row gone, a new recommendation)
 # drops the arm: the human keeps the ask, and only a hand-run sweep arms it again. A session in a
@@ -229,6 +246,7 @@ cmd_assume_due() {
     cmd_answer --by judge "${ASK[id]}" "$ans"
   done < <(ask_files --all | xargs -r -d '\n' grep -l '^assume_at: .' 2>/dev/null |
     ask_open_files)
+  settle_released
   cmd_expire
   standing_pass
   # Last, so a stalled call never holds expiry.

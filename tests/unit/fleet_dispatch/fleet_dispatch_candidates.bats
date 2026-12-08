@@ -464,9 +464,9 @@ load 'main'
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-7"
   assert_output --partial "skip game: ga-4 waits on rbw infra/x"
   # The row it could not queue is in the log, which outlives the closing session's stderr; ga-2 is not.
-  run grep -c 'pull-after ga-1: row ga-4 was not queued: skip game: ga-4 waits on rbw infra/x' "$LOG"
+  run grep -c 'pull-after ga-1: row ga-4 was not queued: skip game: ga-4 waits on rbw infra/x' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
-  run grep -c 'row ga-2 was not queued' "$LOG"
+  run grep -c 'row ga-2 was not queued' "$FLEET_DISPATCH_JOURNAL"
   assert_output 0
   run grep -c 'ptask game --agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
   assert_output 1
@@ -519,7 +519,7 @@ load 'main'
   assert_success
   [ ! -e "$NOTES_FIXTURE/started" ]
   [ -z "$(agent-queue list --state queued --json)" ]
-  run grep -c 'pull-after ga-1: row ga-2 was not queued: skip game: ga-2: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$LOG"
+  run grep -c 'pull-after ga-1: row ga-2 was not queued: skip game: ga-2: no worker covers game: it is on DISPATCH_OFF_PROJECTS' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # Negative control: back on, the same close queues and starts it.
   DISPATCH_OFF_PROJECTS='' run cmd_pull_after ga-1
@@ -539,7 +539,7 @@ load 'main'
   DISPATCH_OFF_PROJECTS=game START_NOW=1 run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
   assert_success
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
-  run grep -c 'human start past #dispatch/off: game ga-1' "$LOG"
+  run grep -c 'human start past #dispatch/off: game ga-1' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
 }
 

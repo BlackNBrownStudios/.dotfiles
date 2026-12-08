@@ -35,8 +35,8 @@ test("Log's Day keeps the drawn record over a failed re-read and says so above i
 });
 
 test("Log's Work draws the kept rows at once and reads once", async () => {
-  const work = { rows: [{ state: "done", when: "2026-11-05T09:30", project: "notes", what: { role: "title", text: "kept-work-row" }, kind: "fix", pr: null, cost: null }], errors: [], today: "2026-11-05", table: table(["state", "when", "project", "what", "kind", "pr", "cost"]) };
-  await keptAndOnce({ tab: "log", arg: "work", shows: "log-work", want: "kept-work-row", kept: { "/api/log/work": work }, reads: ["/api/log/work"], fresh: { "/api/log/work": work } });
+  const work = { rows: [{ status: "ok", at: "2026-11-05T09:30", project: "notes", title: { role: "title", text: "kept-work-row" }, type: "fix", pr_label: null, cost: null }], errors: [], today: "2026-11-05", table: table(["type", "title", "project", "pr", "status", "plan", "cost", "finished"]) };
+  await keptAndOnce({ tab: "log", arg: "work", shows: "log-work", want: "kept-work-row", kept: { "/api/tasks/work": work }, reads: ["/api/tasks/work"], fresh: { "/api/tasks/work": work } });
 });
 
 test("Log's Actions draws the kept ledger at once and reads once", async () => {
@@ -70,13 +70,15 @@ test("Daily draws the kept note at once, reads it once a show, and again on ever
 
 test("Projects' Sprints draws the kept windows at once and reads them once a show", async () => {
   const cols = ["project", "version"].map((key) => ({ key, role: key === "project" ? "lead" : "" }));
+  // A hub_core::table Summary with no view applied: the windows (`table`) and the last scores (`last_table`).
+  const sum = (n) => ({ q: "", state: "", sort: "", dir: "desc", total: n, shown: n, states: [{ name: "all", n }], facets: [] });
   const row = { profile: "bnb", project: "demo", version: "v9.9.9", queued: false, late: false, build: "none" };
-  const spr = { rows: [row], table: { columns: cols, links: [{ version: "#projects/bnb%2Fdemo/sprint/v9.9.9" }] }, heads: { project: "PROJECT", version: "VERSION" }, last: [], past_heads: {}, last_heads: { project: "PROJECT", version: "VERSION", line: "SCORE" }, group_head: "AREA" };
+  const spr = { rows: [row], table: { ...sum(1), columns: cols, links: [{ version: "#projects/bnb%2Fdemo/sprint/v9.9.9" }] }, heads: { project: "PROJECT", version: "VERSION" }, last: [], last_table: { ...sum(0), columns: [] }, past_heads: {}, last_heads: { project: "PROJECT", version: "VERSION", line: "SCORE" }, group_head: "AREA" };
   // Projects' show calls refreshSprints, which reads the windows again on every show.
   const p = page({ kept: { "/api/sprints": spr } });
   const from = p.sent.length;
   await p.show("projects", "sprints");
-  assert.match(p.el("p-sprints").innerHTML, /v9\.9\.9/, "the kept windows draw at once");
+  assert.match(p.el("p-sw-all").innerHTML, /v9\.9\.9/, "the kept windows draw at once, into their shared table");
   assert.deepEqual(p.reads(from).filter((x) => x.startsWith("/api/sprints")), ["/api/sprints"], "one read of the windows");
 });
 
