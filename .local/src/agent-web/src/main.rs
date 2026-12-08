@@ -58,6 +58,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tasks;
 mod widget;
 mod worklog;
 

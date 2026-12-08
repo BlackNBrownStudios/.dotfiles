@@ -207,6 +207,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/queue/candidates", get(candidates))
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
+        .route("/api/tasks", get(crate::tasks::get))
 }
 
 /// Every active item plus those finished in the last `DONE_DAYS` days, read through hub-core,

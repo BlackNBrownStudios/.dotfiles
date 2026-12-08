@@ -42,17 +42,18 @@ kind_off_set() {
 
 kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 
-# row_worker <workers> <lane> <row text> -> sets W_RANK, W_NAME and W_TIER for the first worker
-# that may take the row, rc 1 when none may. A row with no tier tag counts as the highest tier
+# row_worker <workers> <owner> <row text> -> sets W_RANK, W_NAME and W_TIER for the first worker
+# that may take the row, rc 1 when none may. <owner> is who does the row (row_owner_set: its #owner/
+# tag, else its sheet), which a worker's `lane` names. A row with no tier tag counts as the highest tier
 # an untagged worker takes, and the judge must read it no higher.
 row_worker() {
-  local lane="$2" text="$3" tag row_t t rank name max only wlane untagged
+  local owner="$2" text="$3" tag row_t t rank name max only wlane untagged
   tag_of "$text" worker; tag=$TAG
   row_tier_set "$text"; row_t=$TIER
   while IFS=$'\t' read -r rank name max only wlane untagged; do
     if [ "$untagged" = true ]; then [ -z "$tag" ] || continue; else [ "$tag" = "$name" ] || continue; fi
     [ "$only" = - ] || [[ " $text " == *" #$only "* ]] || continue
-    [ "$wlane" = - ] || [ "$wlane" = "$lane" ] || continue
+    [ "$wlane" = - ] || [ "$wlane" = "$owner" ] || continue
     t=$row_t
     [ -n "$t" ] || [ "$untagged" != true ] || t=$max
     [ -n "$t" ] && [ "$t" -le "$max" ] || continue
@@ -80,7 +81,7 @@ cleanup_row_set() {
 
 cleanup_row() { cleanup_row_set "$@"; echo "$CLEANUP"; }
 
-# untagged_reads <workers> <lane> -> 0 when an untagged worker reads the lane (its own, or every lane), else 1.
+# untagged_reads <workers> <owner> -> 0 when an untagged worker reads that owner's rows (its `lane`, or every one), else 1.
 untagged_reads() {
   local rank name max only wlane untagged
   while IFS=$'\t' read -r rank name max only wlane untagged; do
@@ -89,14 +90,14 @@ untagged_reads() {
   return 1
 }
 
-# nobody_why <workers> <lane> <row text> -> why no worker takes a row row_worker turned
+# nobody_why <workers> <owner> <row text> -> why no worker takes a row row_worker turned
 # down, the first of: it is tier 3, or untiered where no untagged worker reads its lane, so the
 # tier-3 gate takes it (t3_rows) unless a DISPATCH_T3_SKIP word keeps it with the human; no untagged
-# worker reads its lane; its tier is past the unattended ceiling (a human-lane row); or its tags and
+# worker reads its lane; its tier is past the unattended ceiling (a human-owned row); or its tags and
 # tier fit none. A project off_project names never gets here: candidates gives that reason instead.
 # nobody_why_set sets NOBODY.
 nobody_why_set() {
-  local lane="$2" text="$3" covers=0 t m
+  local lane="$2" text="$3" covers=0 t m   # lane: the row's owner (row_worker)
   ! untagged_reads "$1" "$lane" || covers=1
   row_tier_set "$text"; t=$TIER
   if [ "$lane" = agent ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
@@ -533,15 +534,17 @@ judged_keys() {
 # cmd_candidates -> one JSON line per open row a worker takes (with SUGGEST=1, every agent row too)
 # that no verdict holds, with its details. A #plan row waits for inbox-plan and is left out; suggest
 # shows it as blocked, and so a row with a gate not yet clear (gate_wait), shown as its `gate_wait`;
-# an agent-lane row whose gates all cleared is `gated`: committed work, which picks takes with no verdict
-# (a human-lane row is still judged, since only the verdict says the human's row is agent work). When the
+# an agent-owned row (`owner`: its #owner/ tag, else its sheet) whose gates all cleared is `gated`: committed
+# work, which picks takes with no verdict (a human-owned row is still judged, since only the verdict says the
+# human's row is agent work). `owner` also picks the worker (ar-7683); `lane` is the sheet the row sits on, the
+# verdict key and where every write goes. When the
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
 # REQUESTED_ONLY, GATED_ONLY, SPRINT_ONLY, ASK_ONLY and FLOOR_PROJECTS (fill_day's floors) read only their rows (floor_row), in the projects
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged table prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
-  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
+  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
   table=$(workers)
@@ -587,14 +590,14 @@ cmd_candidates() {
           gates=${GAT["$name"$'\t'"$lane"$'\t'"$key"]:-}
           gwait=''; [ -z "$gates" ] || gwait=$(gate_wait "$gates" "$key")
           [ -z "$gwait" ] || [ "${SUGGEST:-0}" = 1 ] || continue
-          fgates=''; [ "$lane" != agent ] || [ -n "$gwait" ] || fgates=$gates
+          row_owner_set "$text" "$lane"; own=$OWNER fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
           ! floor_pass || floor_row "$name" "$text" "$fgates" "$key" || continue
           nobody=''
-          if [ -n "$poff" ] || ! row_worker "$table" "$lane" "$text"; then
+          if [ -n "$poff" ] || ! row_worker "$table" "$own" "$text"; then
             # suggest shows the agent rows no worker takes too, after the ones one does.
-            [ "${SUGGEST:-0}" = 1 ] && [ "$lane" = agent ] || continue
+            [ "${SUGGEST:-0}" = 1 ] && [ "$own" = agent ] || continue
             rank=99 worker=''; row_tier_set "$text"; tier=${TIER:-null}
-            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$lane" "$text"; nobody=$NOBODY; fi
+            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$own" "$text"; nobody=$NOBODY; fi
           else
             rank=$W_RANK worker=$W_NAME tier=$W_TIER
           fi
@@ -611,7 +614,7 @@ cmd_candidates() {
           recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$plan$ROW_US$line$ROW_US$prio$ROW_US"
           recs+="$priority$ROW_US$tier$ROW_US$worker$ROW_US$rank$ROW_US$cleanup$ROW_US$sprint$ROW_US$uncommitted$ROW_US$nobody$ROW_US"
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${KIND_LABEL[${kind:-_}]:-}$ROW_US$rsize$ROW_US$off$ROW_US"
-          recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_RS"
+          recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_RS"
         done <<<"$board"
         [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
           --arg lane "$lane" --arg repo "$repo" --arg today "$today" \
@@ -621,8 +624,8 @@ cmd_candidates() {
             | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
             | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
             | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | .[18] as $klabel | .[19] as $rsize
-            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue
-            | {profile: $profile, project: $project, stage: $stage, lane: $lane, key: $key,
+            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner
+            | {profile: $profile, project: $project, stage: $stage, lane: $lane, owner: $owner, key: $key,
               text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
               worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
               kind: $kind, krank: $krank, klabel: $klabel, row_size: $rsize}
@@ -630,7 +633,7 @@ cmd_candidates() {
               + (if $off != "" then {off: $off} else {} end)
               + (if $rdue != "" then {release_due: $rdue} else {} end)
               + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-              + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $lane == "agent" then {gated: true, gates: $gates} else {} end)
+              + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $owner == "agent" then {gated: true, gates: $gates} else {} end)
               + (if $nobody != "" then {nobody: $nobody, active: $active} else {} end) | rank_fields($today))' <<<"$recs"
       done
     done < <(notes --profile "$prof" projects 2>/dev/null)
