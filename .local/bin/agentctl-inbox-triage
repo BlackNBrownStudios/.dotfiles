@@ -123,10 +123,9 @@ INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live un
 # shellcheck source=../lib/runners-hold.sh
 . "$LIB/runners-hold.sh"   # runners_held, RUNNERS_HELD, RUNNERS_HOLD_DIR
 [ -n "$RUNNERS_HOLD_DIR" ] || RUNNERS_HOLD_DIR="$(store_dir holds)" || exit 2
-# shellcheck source=../lib/stage-hold.sh
-. "$LIB/stage-hold.sh"   # stage_held, stage_hold: the intake stage's switch
-INBOX_STAGE=${STAGE:-intake}   # the flow stage this runner is (its conf's STAGE); its hold stops the watcher's sweeps
-HOLD_WAKE=""   # epoch the hold's until ends it (a runners hold or the stage's), which no save announces
+# No intake hold stops the sweep (the human, 2026-12-07: "there should be no intake hold"): stopping
+# intake everywhere is this runner's ENABLED, and one board's is its #intake/paused or #inbox/off.
+HOLD_WAKE=""   # epoch the runners hold's until ends it, which no save announces
 SAY_PREFIX='inbox-triage'; . "$HERE/../lib/say.sh"   # say
 
 # One model answer line -> n, action, id, line, project, lane, plan (1 or empty), why, epic, own,
@@ -225,8 +224,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
-  cap_load
-  local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -276,6 +274,7 @@ pass() {
     lines="$(project_inbox "$p")" || { rc=1; continue; }
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
+  held_waiting "$all" "$rec" || return 1   # counts the cap-held lines the fresh filter drops next (held.sh)
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
   leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
@@ -313,7 +312,7 @@ pass() {
 # inbox page and the proof.
 sweep() {
   local k before rc=0 verdict
-  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0
+  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0; HELD_LINES=()
   HOLD_WAKE=""
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
@@ -321,16 +320,7 @@ sweep() {
     runners_held >/dev/null || held=$?   # a failed check names itself on stderr
     [ "$held" != 2 ] || say "a runners hold check failed; the sweep runs"
     local res=""
-    if [ "$held" = 0 ]; then
-      res=$RUNNERS_HELD
-    # The stage's hold is its one switch (stage-hold.sh): agentctl@.service skips a held stage's oneshot
-    # starts, and this persistent watcher is never skipped, so it reads the hold here. A switch that
-    # cannot be read (no hold in the registry, or no hold file behind a failed check) holds the stage, but
-    # no save announces its repair, so the sweep fails and the retry backoff runs it again.
-    elif STAGE_HOLD_BIN=$RUNNERS_HOLD_BIN stage_held "$INBOX_STAGE" --no-caller >/dev/null; then
-      res=$(stage_hold "$INBOX_STAGE" 2>/dev/null) && [ -f "$RUNNERS_HOLD_DIR/$res" ] ||
-        { say "the $INBOX_STAGE stage's switch cannot be read; the sweep holds and retries"; return 1; }
-    fi
+    [ "$held" != 0 ] || res=$RUNNERS_HELD
     if [ -n "$res" ]; then
       until=$(sed -n 's/^until: //p' "$RUNNERS_HOLD_DIR/$res" 2>/dev/null)
       [ -z "$until" ] || HOLD_WAKE=$(date -d "$until" +%s 2>/dev/null) || HOLD_WAKE=""
@@ -397,7 +387,7 @@ answer_ask() {
 }
 
 # The directories whose saves wake a sweep: the outbox's, each project's (its human sheet holds
-# the inbox; agent boards have none), and the holds directory, for a runners or stage hold going away.
+# the inbox; agent boards have none), and the holds directory, for a runners hold going away.
 watch_dirs() {
   mkdir -p "$RUNNERS_HOLD_DIR"
   { dirname "$OUTBOX"; printf '%s\n' "$RUNNERS_HOLD_DIR"
@@ -406,12 +396,9 @@ watch_dirs() {
 }
 
 # watch_include: the inotifywait --include regex for the saves that wake a sweep: a sheet, the outbox,
-# a runners hold, and the stage's hold file, so its release starts the sweep it held back.
+# and a runners hold, so its release starts the sweep it held back.
 watch_include() {
-  local res
-  res=$(stage_hold "$INBOX_STAGE" 2>/dev/null) || res=""
-  res=$(printf '%s' "$res" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
-  printf '%s\n' "/(README\\.md|outbox\\.md|runners(\\.[^/]*)?${res:+|$res})\$"
+  printf '%s\n' "/(README\\.md|outbox\\.md|runners(\\.[^/]*)?)\$"
 }
 
 # watch_sweep: one sweep, then WAIT for --watch: 0 after a clean sweep, else the backoff from

@@ -23,6 +23,14 @@ load 'common'
   assert_failure
 }
 
+@test "an epic of another board's code is tagged #of/ when this board's sheet holds it (a verify of ar-4938 on home-config, hc-1842)" {
+  story_notes
+  printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:el-3 -->\n' > "$NOTES_FIXTURE/epics.out"
+  "$AQ" add --project level --epic el-3 --slug far-tag -- "fix(menu): word word"
+  run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "#of/el-3"
+}
+
 @test "add files a started story row under the item's epic and links it as row:" {
   story_notes
   run "$AQ" add --project game --epic lv-3 --priority low --slug menus "feat(menu): live main menus #night"
@@ -90,7 +98,7 @@ notes --profile bnb ptask level --agent start lv-9'
   # Added already running, its story row is marked as soon as it is filed.
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" add --project game --epic lv-3 --running --slug live "feat(menu): live now" >/dev/null
-  run grep -c ' ptask level --agent run lv-9$' "$NOTES_FIXTURE/calls.log"
+  run grep -c ' ptask level --agent run lv-10$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # A row the write cannot reach warns, and the move stands.
   touch "$NOTES_FIXTURE/run.rc"
@@ -489,15 +497,15 @@ notes ptask game --agent done gm-20 --proof item:p2'
   assert_success
   refute_output --partial 'board row'
   "$AQ" add --project game --epic lv-3 --running --slug stuck "docs(menu): b" >/dev/null
-  printf -- '- [/] docs(menu): b <!-- id:lv-9 -->\n' > "$NOTES_FIXTURE/list.out"
+  printf -- '- [/] docs(menu): b <!-- id:lv-10 -->\n' > "$NOTES_FIXTURE/list.out"
   run "$AQ" move stuck done --status ok
   assert_success
-  assert_output --partial 'agent-queue: stuck is done, but its board row lv-9 on level may still be open (no open task matches): notes --profile bnb ptask level --agent done lv-9 --proof item:stuck'
+  assert_output --partial 'agent-queue: stuck is done, but its board row lv-10 on level may still be open (no open task matches): notes --profile bnb ptask level --agent done lv-10 --proof item:stuck'
   touch "$NOTES_FIXTURE/list.rc"
   "$AQ" add --project game --epic lv-3 --running --slug blind "docs(menu): c" >/dev/null
   run "$AQ" move blind done --status ok
   assert_success
-  assert_output --partial 'agent-queue: blind is done, but its board row lv-9 on level may still be open'
+  assert_output --partial 'agent-queue: blind is done, but its board row lv-11 on level may still be open'
 }
 
 @test "a want's channel reaches the story row's writer only when --want names it" {
@@ -575,6 +583,31 @@ notes ptask game --agent done gm-20 --proof item:p2'
   assert_output 0
 }
 
+@test "one row, one live item: a second add or promote that lands on a row a live item works is refused, exit 8, writing nothing (ar-8037)" {
+  # 2026-12-06: two verify adds for one epic both got the open twin bar-258 back from notes and both linked it.
+  story_notes
+  echo 3 > "$NOTES_FIXTURE/story.rc"
+  echo 'already open on /x/agent/README.md: - [ ] check(epics): verify gm-5 <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  "$AQ" add --project level --slug verify-gm-5-4 --from auto:epics "check(epics): verify gm-5" >/dev/null
+  [ "$(field "$(item queued verify-gm-5-4)" row)" = level:lv-4 ]
+  run "$AQ" add --project level --slug verify-gm-5-1 --from auto:epics "check(epics): verify gm-5"
+  assert_failure 8
+  assert_output --partial "verify-gm-5-1 is not queued: row lv-4: verify-gm-5-4 already works that row"
+  [ -z "$(find "$AGENT_QUEUE_DIR" -name '*-verify-gm-5-1.md')" ]
+  # The promote door: the same row promoted twice is one item.
+  rm "$NOTES_FIXTURE/story.rc"
+  "$AQ" add --project level --from board:level:lv-2 --slug lv-2 "fix(x): the row's own work" >/dev/null
+  run "$AQ" add --project level --from board:level:lv-2 --slug lv-2-again "fix(x): the row's own work"
+  assert_failure 8
+  [ "$(grep -lx 'from: board:level:lv-2' -r "$AGENT_QUEUE_DIR" | wc -l)" = 1 ]
+  # NEGATIVE CONTROL: once the first verify is no live item's, the twin links again.
+  "$AQ" move verify-gm-5-4 done --status failed >/dev/null
+  echo 3 > "$NOTES_FIXTURE/story.rc"
+  run "$AQ" add --project level --slug verify-gm-5-1 --from auto:epics "check(epics): verify gm-5"
+  assert_success
+  [ "$(field "$(item queued verify-gm-5-1)" row)" = level:lv-4 ]
+}
+
 @test "--tags interrupt puts #interrupt on the row it files and on an open twin it links; other tags do not" {
   story_notes
   "$AQ" add --project level --slug hot --tags "research interrupt" "feat(menu): hot" >/dev/null
@@ -639,7 +672,7 @@ notes ptask game --agent done gm-20 --proof item:p2'
   run "$AQ" add --running --project level --slug linked "feat(menu): linked"
   assert_success
   grep -q -- '--agent add' "$NOTES_FIXTURE/calls.log"
-  grep -q -- '--agent run lv-9' "$NOTES_FIXTURE/calls.log"
+  grep -q -- '--agent run lv-10' "$NOTES_FIXTURE/calls.log"
   [ ! -s "$NOTES_FIXTURE/underlock.log" ] || fail "notes ran with the queue lock held: $(cat "$NOTES_FIXTURE/underlock.log")"
   # Back under the lock, the add finds the slug the other add queued and writes no second item.
   touch "$NOTES_FIXTURE/race"
@@ -899,21 +932,21 @@ notes ptask game --agent done gm-20 --proof item:p2'
   [ "$(field "$(item running named)" row)" = level:lv-2 ]
   run grep -c ' add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # NEGATIVE CONTROLS: each of these files its own story (the stub mints lv-9).
+  # NEGATIVE CONTROLS: each of these files its own story (the stub mints lv-9, lv-10 and on).
   touch "$NOTES_FIXTURE/closed.lv-7"
   "$AQ" add --project level --slug said "fix(menu): redo the layout after lv-3 lands"
   [ "$(field "$(item queued said)" row)" = level:lv-9 ]
   "$AQ" add --project level --slug shut "lv-7: fix the menu again"
-  [ "$(field "$(item queued shut)" row)" = level:lv-9 ]
+  [ "$(field "$(item queued shut)" row)" = level:lv-10 ]
   "$AQ" add --project level --slug two "lv-3: fix(menu) beside (lv-4)"
-  [ "$(field "$(item queued two)" row)" = level:lv-9 ]
+  [ "$(field "$(item queued two)" row)" = level:lv-11 ]
   "$AQ" add --project level --epic lv-5 --slug epic "feat(menu): under its epic (lv-3)"
-  [ "$(field "$(item queued epic)" row)" = level:lv-9 ]
+  [ "$(field "$(item queued epic)" row)" = level:lv-12 ]
   run grep -c ' start lv-3' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A bracketed id mid-title only mentions its row; one that ends the title is its subject (ar-5461).
   "$AQ" add --project level --slug mid "fix(menu): move (lv-6) aside and redo the layout"
-  [ "$(field "$(item queued mid)" row)" = level:lv-9 ]
+  [ "$(field "$(item queued mid)" row)" = level:lv-13 ]
   run grep -c ' start lv-6' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   "$AQ" add --project level --slug end "fix(menu): redo the layout [lv-6]."
@@ -1148,6 +1181,11 @@ OUT
     assert_success
     assert_called "ptask level --agent add --detail=item: owed-${f#auto:} --origin agent-queue -- chore(menu): owed by $f #high"
   done
+  # --why is the story row's #why/ reason, which the intake gate reads (ar-7919); with none, the add carries no --why.
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug why-1 --from auto:validate --why sot "chore(menu): with a reason"
+  assert_success
+  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #high"
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"

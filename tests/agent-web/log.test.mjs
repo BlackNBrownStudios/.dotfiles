@@ -55,9 +55,18 @@ const rec = (o = {}) => {
     counts: { merged: merged.length, repos: new Set(merged.map((m) => m.repo)).size, open: 1, nightly: 0, asks: 0 },
     usage: [], waiting: {}, hours: g, projects: [...g.rows.map((r) => r.project), "bnb-platform"], ...o };
 };
-function draw(r) {
-  ctx.input = { r };
-  return vm.runInContext(`lst.rec = input.r; lst.hist = []; lst.open = {}; renderLog(); $("log-day").innerHTML`, ctx);
+// The sessions table the server serves apart from the record (hub_core::log_bench): the rows and the summary a read leaves in logBench.
+const BENCH_KEYS = ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"];
+const benchData = (rows) => ({
+  rows,
+  table: {
+    q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }, { name: "stalled", n: 0 }], facets: [],
+    columns: BENCH_KEYS.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "name" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })),
+  },
+});
+function draw(r, sessions = []) {
+  ctx.input = { r, b: benchData(sessions) };
+  return vm.runInContext(`lst.rec = input.r; lst.hist = []; lst.open = {}; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
 }
 const between = (html, a, b) => html.slice(html.indexOf(a), b ? html.indexOf(b) : undefined);
 
@@ -104,12 +113,12 @@ test("a session row leads with what its plan is called, and a phone sees phase, 
     { target: "lab/unity-core-playground-agent-21:1", plan: "ucp-145", name: "ucp-145: first premium sets", phase: "5/6", prs_merged: 2, cost_usd: 3 },
     { target: "hub/dotfiles:4", phase: "1/1" },
   ] };
-  const html = between(draw(rec({ bench })), "Sessions");
-  assert.match(draw(rec({ bench })), /<h2 class="sec">Sessions with a time record <span class="n">2<\/span><\/h2>/);
-  assert.match(draw(rec({ bench })), /with token use that day/, "the SESSIONS tile says it counts the day's usage rows, the table below only the timed ones");
-  const heads = [...html.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => [m[2], (m[1].match(/data-role="(\w+)"/) || [])[1] || "rest"]);
+  const html = between(draw(rec({ bench }), bench.sessions), "Sessions");
+  assert.match(draw(rec({ bench }), bench.sessions), /<h2 class="sec">Sessions with a time record <span class="n">2<\/span><\/h2>/);
+  assert.match(draw(rec({ bench }), bench.sessions), /with token use that day/, "the SESSIONS tile says it counts the day's usage rows, the table below only the timed ones");
+  const heads = [...html.matchAll(/<th([^>]*)>/g)].map((m) => [(m[1].match(/data-label="([^"]*)"/) || [])[1], (m[1].match(/data-role="(\w+)"/) || [])[1] || "rest"]);
   assert.deepEqual(heads.filter(([, r]) => r !== "rest").map(([l, r]) => `${l}:${r}`), ["what:lead", "phase:glance", "PRs:glance", "working:glance"]);
-  assert.doesNotMatch(html, /cost|\$3/, "a session's cost is its row on Costs Spend");
+  assert.doesNotMatch(html, /data-label="cost"|\$3/, "a session's cost is its row on Costs Spend, only a sort here");
   const rows = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
   assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"], "a session with no plan says its target");
   assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-\.\.\.-playground-agent-21:1<\/td>/);
@@ -163,13 +172,13 @@ test("a day step on Day reads the day, not Work, and Work paints only on its own
   assert.match(vm.runInContext("st.views.log", ctx), /wday=2026-11-04/, "the step is Work's wday, so Work opens on that day");
   assert.equal(vm.runInContext("lst.day", ctx), "2026-11-04");
   assert.ok(fetched.some((u) => u.startsWith("/api/log?date=2026-11-04")), fetched.join(" "));
-  assert.ok(!fetched.some((u) => u.startsWith("/api/log/work")), `Work was not read: ${fetched.join(" ")}`);
+  assert.ok(!fetched.some((u) => u.startsWith("/api/tasks/work")), `Work was not read: ${fetched.join(" ")}`);
   vm.runInContext("wrk.render()", ctx);
   assert.equal(vm.runInContext(`$("log-work").innerHTML`, ctx), "kept", "a hidden Work table does not repaint");
 });
 
 test("Day draws its sessions table before the charts, merges by hour, then history", () => {
-  const html = draw(rec({ bench: { headline: "h", sessions: [{ target: "dotfiles-agent-1:1", plan: "p", phase: "1/1", working_h: 1, waiting_h: 0, prs_merged: 1, ci_reds: 0, cost_usd: 1 }] } }));
+  const html = draw(rec({ bench: { headline: "h" } }), [{ target: "dotfiles-agent-1:1", plan: "p", phase: "1/1", working_h: 1, waiting_h: 0, prs_merged: 1, ci_reds: 0, cost_usd: 1 }]);
   const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, `no ${s}`); return i; };
   assert.ok(at(">Sessions with a time record <span") < at("Merged by hour"), "the table leads the chart under it");
   assert.ok(at("Merged by hour") < at('id="sec-history"'), "history, the day picker, follows");
@@ -211,4 +220,27 @@ test("a bare #today or #history opens Log's Day, and #actions opens Actions", ()
     assert.equal(r.tab, "log", hash);
     assert.equal(r.arg, arg, hash);
   }
+});
+
+test("the sessions table is the shared table under the view keys b: a search bar, its own block, and no table at all on a day with none", () => {
+  const one = [{ target: "hub/dotfiles:4", phase: "1/1", prs_merged: 1, working_h: 0.5 }];
+  const html = draw(rec({ bench: { headline: "h" } }), one);
+  assert.match(html, /<div data-tbl="b">.*id="lb-q"/s, "the bar and its rows sit in the b block");
+  assert.match(html, /<td class="n">0\.5h<\/td>/);
+  assert.doesNotMatch(draw(rec({ bench: { headline: "h" } }), []), /Sessions with a time record|data-tbl="b"/, "a day with no sessions draws no empty table");
+});
+
+test("a view over no matching session says so and offers the whole day back", () => {
+  ctx.input = { b: { rows: [], table: { ...benchData([{}]).table, total: 3, shown: 0, q: "zzz" } } };
+  const html = vm.runInContext(`lst.rec = ${JSON.stringify(rec({ bench: { headline: "h" } }))}; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
+  assert.match(html, /<div class="empty">No row on all matches &quot;zzz&quot;\. <button[^>]*data-tall="all">Show all<\/button>/);
+});
+
+test("the day's sessions are read for the day shown, beside its record", () => {
+  fetched.length = 0;
+  vm.runInContext(`lst.day = "2026-11-04"; lst.reading = false; logBench.refresh()`, ctx);
+  return Promise.resolve().then(() => new Promise((r) => setImmediate(r))).then(() => {
+    assert.ok(fetched.some((u) => u.startsWith("/api/log/bench?") && u.includes("date=2026-11-04")), fetched.join(" "));
+    vm.runInContext(`lst.day = null`, ctx);
+  });
 });

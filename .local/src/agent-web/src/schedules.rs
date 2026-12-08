@@ -10,7 +10,7 @@ use hub_core::table::{Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::alerts;
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, Keep, ReadCache};
 
 /// A read takes seconds (unit properties, Prometheus, CI state) and a schedule changes by the
 /// hour, so tabs, reloads and each keystroke of a search share one read for this long.
@@ -56,9 +56,9 @@ fn render(s: &Schedules, q: &Query) -> String {
 }
 
 impl Cache {
-    /// Its kept read survives a restart (`cache/kept.rs`).
-    pub fn keep_across_restarts(&self) {
-        self.0.keep_across_restarts();
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
     }
 
     /// The view `q` asks for, over the shared read and outside its lock.

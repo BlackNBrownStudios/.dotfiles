@@ -20,7 +20,7 @@ const ctx = vm.createContext({
   window: { addEventListener() {} },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "waiting.js", "actions.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "waiting.js", "actions.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const now = () => Math.floor(Date.now() / 1000);
 const KINDS = { perm: "Permission", turn: "Your turn", plan: "Plan to approve" };
@@ -210,7 +210,7 @@ test("answering an ask locks its card until the server replies, takes no second 
     const ok = vm.runInContext("answerCard(card, click)", ctx);
     release({ ok: true, status: 204, headers: { get: () => "" } });
     await ok;
-    await vm.runInContext("refreshAsks()", ctx);
+    await vm.runInContext("refreshWaiting()", ctx);
     assert.ok(reads.includes("/api/home/waiting"), "an answered ask re-reads the server's count and Needs you: " + reads);
     assert.equal(run('askst.sending["ask:a1"]'), undefined);
   } finally {
@@ -367,10 +367,10 @@ test("a failed read of the parked asks says so in the Parked fold, never an empt
     ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" } : fetch0(url, o));
   try {
     vm.runInContext("pkd.data = null; pkd.err = null", ctx);
-    await vm.runInContext("refreshAsks()", ctx);
+    await vm.runInContext("pkd.refresh()", ctx);
     assert.match(vm.runInContext("parkedSection()", ctx), /Parked asks not read: Could not read asks \(HTTP 500\): boom\./);
   } finally { ctx.fetch = fetch0; }
-  await vm.runInContext("refreshAsks()", ctx);
+  await vm.runInContext("pkd.refresh()", ctx);
   assert.equal(vm.runInContext("parkedSection()", ctx), "", "read, and none parked");
 });
 

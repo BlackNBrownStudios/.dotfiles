@@ -43,7 +43,7 @@ pub struct Sources<'a> {
     pub done_since: i64,
 }
 
-fn stage_of(state: State) -> &'static str {
+pub fn stage_of(state: State) -> &'static str {
     match state {
         State::Queued => "queued",
         State::Running => "running",
@@ -98,6 +98,26 @@ fn put_item(r: &mut Row, i: &Item) {
     r.started = i.started.clone().filter(|s| !s.is_empty());
     r.account = i.account.clone().filter(|s| !s.is_empty());
     r.source = i.source().map(str::to_string);
+    r.plan = i.plan_label.clone();
+    r.cost = i.cost();
+    r.unproven = i.unproven();
+    if let Some((label, url)) = i.pr_link() {
+        r.pr_label = Some(label);
+        r.pr_url = url;
+    }
+    if i.state == State::Done {
+        r.finished = i.finished_at().map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%dT%H:%M")
+                .to_string()
+        });
+        r.status = Some(
+            i.status
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("ok".into()),
+        );
+    }
 }
 
 /// A closed row's item is attached for its facts only; a live item also sets the stage.
@@ -134,6 +154,8 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     r.why = Some(c.why.clone()).filter(|s| !s.is_empty());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.clone();
+    r.order = Some(c.rank as u64);
+    r.start = Some(c.start_label()).filter(|s| !s.is_empty());
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
@@ -146,7 +168,12 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
             .unwrap_or_default(),
         project: Some(i.project.clone()).filter(|p| !p.is_empty()),
         lane: "agent".into(),
-        r#type: i.kind.clone(),
+        // The item's own type, else the one its task led with (`fix(hub): ...`).
+        r#type: i
+            .kind
+            .clone()
+            .filter(|k| !k.is_empty())
+            .or_else(|| crate::text::clean(&i.task).kind),
         area: i.area.clone(),
         state: state_of(i.state).into(),
         priority: i.priority.clone(),
@@ -156,6 +183,12 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         text: i.task.clone(),
         stage: stage_of(i.state).into(),
         title: Shown::name(&i.title()),
+        // The day it finished, local as the feed's `today`: what `done`'s preset matches.
+        closed: i.finished_at().filter(|_| i.state == State::Done).map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        }),
         ..Row::default()
     };
     put_item(&mut r, i);
@@ -176,6 +209,8 @@ fn line_row(l: &Line) -> Row {
         stage: "inbox".into(),
         source: Some(l.source.to_string()),
         since: day,
+        hold: l.held.clone(),
+        answer: l.says.clone(),
         title: Shown::title(&l.text),
         ..Row::default()
     }
@@ -227,6 +262,71 @@ pub fn all(src: &Sources) -> Vec<Row> {
     rows
 }
 
+/// Every finished item as a row of its own, one per run: a failed attempt and its retry, a phase
+/// of a plan and an item whose board row is still open each list, and one with no finish stamp
+/// too. [`all`] draws a board row and its item once, so it cannot list the attempts Log > Work
+/// does.
+pub fn finished(items: &[Item]) -> Vec<Row> {
+    let profiles = HashMap::new();
+    items
+        .iter()
+        .filter(|i| i.state == State::Done)
+        .map(|i| item_row(i, &profiles))
+        .collect()
+}
+
+/// The `flow.json` states that list tasks, each with a [`preset`].
+pub const PRESET_STAGES: [&str; 7] = [
+    "inbox", "backlog", "queued", "running", "waiting", "review", "done",
+];
+
+/// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
+/// counts it ([`stage_counts`]), and the same words typed on the Tasks tab list the same rows.
+/// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
+/// feed's local day. None for an id that is no stage.
+pub fn preset(stage: &str, today: &str) -> Option<String> {
+    Some(match stage {
+        "backlog" => "stage:backlog lane:agent".to_string(),
+        "done" => format!("stage:done closed:{today}"),
+        s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
+        _ => return None,
+    })
+}
+
+/// Each stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers, so
+/// a count and the list it opens never disagree.
+pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
+    use crate::table::View;
+    PRESET_STAGES
+        .iter()
+        .filter_map(|s| {
+            let q = preset(s, today)?;
+            let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
+            Some((s.to_string(), n as u64))
+        })
+        .collect()
+}
+
+/// An item row's queue facts, joined on the item's slug: its start place, its minutes in state
+/// and running, what it waits on, its own session's CI word, and the stuck word when it is stuck.
+/// The words are `QueueRow`'s cells, so the two never say it differently.
+pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
+    use crate::table::Row as _;
+    let by: HashMap<&str, &crate::queue::QueueRow> =
+        queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
+    for r in rows {
+        let Some(q) = r.item.as_deref().and_then(|s| by.get(s)) else {
+            continue;
+        };
+        r.order = q.start.map(|n| n as u64);
+        r.r#in = q.timing.in_state;
+        r.run = q.timing.run;
+        r.hold = q.val("hold").shown();
+        r.ci = q.val("ci").shown();
+        r.stuck = q.stuck().then(|| q.state_word().to_string());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,7 +370,7 @@ mod tests {
             lane: None,
             raw: raw.into(),
             text: raw.into(),
-            source: "capture",
+            source: "capture".into(),
             since: Some(midnight()),
             held: None,
             hash: None,
@@ -409,6 +509,64 @@ mod tests {
         let rows = run(&f, &[today, old], &[], &[]);
         assert_eq!(rows.len(), 1);
         assert_eq!(stage(&rows, "today").stage, "done");
+    }
+
+    #[test]
+    fn a_done_item_carries_the_facts_log_work_draws_and_its_window_keeps_it() {
+        use crate::worklog::Window;
+        let f = feed(vec![], vec![]);
+        let mut i = item("shipped", State::Done, None);
+        i.task = "fix(hub): the jump arc".into();
+        i.finished = Some("2026-12-03T08:30:00Z".into());
+        i.status = Some("failed".into());
+        i.plan_label = Some("a-plan P2".into());
+        i.cost_usd = Some(1.5);
+        i.pr = Some("Kblack0610/.dotfiles#12, #13".into());
+        let all_done = all(&Sources {
+            feed: &f,
+            items: &[i],
+            inbox: &[],
+            candidates: &[],
+            done_since: 0,
+        });
+        let r = stage(&all_done, "shipped");
+        assert_eq!(
+            r.r#type.as_deref(),
+            Some("fix"),
+            "the type its task led with"
+        );
+        assert_eq!(r.status.as_deref(), Some("failed"));
+        assert_eq!(r.plan.as_deref(), Some("a-plan P2"));
+        assert_eq!(r.cost, Some(1.5));
+        assert_eq!(r.pr_label.as_deref(), Some(".dotfiles#12 +1"));
+        assert_eq!(
+            r.pr_url.as_deref(),
+            Some("https://github.com/Kblack0610/.dotfiles/pull/12")
+        );
+        let day = r.done_at().expect("a finished item says when");
+        assert_eq!(day.len(), "2026-12-03T08:30".len());
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        assert!(Window::parse("", today).keeps_at(true, Some("2026-12-04T00:00")));
+        assert!(!Window::parse("", today).keeps_at(true, Some("2026-12-01T00:00")));
+        assert!(Window::parse("30d", today).keeps_at(true, Some("2026-12-01T00:00")));
+        let view = View::new::<Row>("stage:done lane:agent status:failed", "", "", "");
+        assert_eq!(view.apply(&all_done).len(), 1);
+    }
+
+    #[test]
+    fn finished_lists_every_run_of_a_row_even_an_open_one_and_one_with_no_stamp() {
+        let mut bad = item("bad", State::Done, Some("ar-7"));
+        bad.status = Some("failed".into());
+        bad.finished = Some("2026-12-07T01:00:00Z".into());
+        let mut retry = item("retry", State::Done, Some("ar-7"));
+        retry.finished = Some("2026-12-07T05:00:00Z".into());
+        let timeless = item("timeless", State::Done, None);
+        let live = item("live", State::Running, Some("ar-7"));
+        let rows = finished(&[bad, retry, timeless, live]);
+        let ids: Vec<_> = rows.iter().filter_map(|r| r.item.as_deref()).collect();
+        assert_eq!(ids, ["bad", "retry", "timeless"], "no live item, no merge");
+        assert!(rows.iter().all(|r| r.stage == "done"));
+        assert_eq!(rows[2].done_at(), None);
     }
 
     #[test]

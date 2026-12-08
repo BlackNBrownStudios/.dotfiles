@@ -108,10 +108,12 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 .cstat:empty { display: none; }
 .kb-card.sending button, .kb-card.sending input { pointer-events: none; opacity: .55; }
 .kb-card.sending { cursor: progress; }
-.btn .spin { display: inline-block; vertical-align: -2px; margin-right: 6px; }
-.spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+.btn .spin, button[aria-busy="true"]::before { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+/* A control a write is pending on (ui.js pendingAttrs) spins until the write settles. */
+button[aria-busy="true"]::before { content: ""; box-sizing: border-box; }
+.spin, button[aria-busy="true"]::before { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: var(--line); background: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .spin, button[aria-busy="true"]::before { animation: none; border-top-color: var(--line); background: var(--accent); } }
 #asks { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
 .kb-card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
 .kb-card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
@@ -248,9 +250,12 @@ a.rprob:hover .rpw { text-decoration: underline; }
 .badge-line { margin: 6px 0; }
 .more { padding: 4px 8px; }
 .qitem .btn.quiet { margin-left: auto; border-color: transparent; background: none; color: var(--muted); }
-/* A setting's own editor row (settings.js settingsEditor): a setting edited on its card, not a create form. */
+/* A control row of fields and buttons edited in place (settings-live.js, alerts.js, projects.js), not a create form. */
 .set-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
-.set-row input, .set-row select { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
+/* setrow.js: a setting's row; its label is the button that opens its detail. */
+.setrows .slab { font: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.setrows input[type="number"] { width: 8em; }
+.set-row input, .set-row select, .setrows input, .setrows select { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
 .qitem select, .tqbar select, .tqbar input[data-tsearch] { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
 .board { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
 /* Sessions (static/watch.js, shepherd.js, sessions.js): the overview row, the open session's folded

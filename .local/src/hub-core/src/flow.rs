@@ -11,7 +11,9 @@
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
-//! its stage. A number its source did not give reads `-`, never 0.
+//! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
+//! own counts instead (`Rail::build_counted`): each state's is its table's total, the stage's preset
+//! over the task list (`tasks::stage_counts`).
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -258,7 +260,7 @@ pub struct Link {
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
-    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`).
+    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`); empty when it has no switch.
     pub hold: String,
     /// What a click on its switch does.
     pub switch: Toggle,
@@ -297,9 +299,9 @@ impl LinkState {
     }
 }
 
-/// A link's switch: `hold` while it runs, `release` while a hold the human may lift stops it,
-/// `locked` while a session's claim stops it (its holder releases it), and `none` while a gate
-/// paused it or its holds cannot be read, since a hold would change nothing it shows.
+/// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
+/// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
+/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -1002,9 +1004,22 @@ struct Ctx<'a> {
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
     now: i64,
+    /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
+    /// queue's and the snapshot's: the rail then says what the list it opens holds.
+    counts: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
+    /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them.
+    fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
+        let (count, to, table) = sourced(id, self.queue, self.p, self.now);
+        let count = match self.counts {
+            Some(c) => c.get(id).map(u64::to_string),
+            None => count,
+        };
+        (count, to, table)
+    }
+
     fn step(&self, k: &str) -> Option<&Step> {
         self.p.and_then(|p| p.step(k))
     }
@@ -1023,7 +1038,7 @@ impl Ctx<'_> {
 
     fn node(&self, st: &StateDef, is_first: bool) -> Node {
         let s = self.step(&st.id);
-        let (count, to, table) = sourced(&st.id, self.queue, self.p, self.now);
+        let (count, to, table) = self.sourced(&st.id);
         // The loops that bring work back into this state, for its arrivals.
         let feeds = |m: &&MoveDef| {
             m.to.as_ref()
@@ -1099,7 +1114,7 @@ impl Ctx<'_> {
                 continue;
             };
             let s = self.step(&st.id);
-            let (count, to, _) = sourced(&st.id, self.queue, self.p, self.now);
+            let (count, to, _) = self.sourced(&st.id);
             let hot = s.is_some_and(past_bound);
             if let Some(c) = count.filter(|c| c != "0") {
                 let text = format!("{c} {}", st.label);
@@ -1176,7 +1191,8 @@ impl Ctx<'_> {
             false => r.from.clone(),
         };
         let switch = match (&self.stages.error, &r.held, state) {
-            (Some(_), _, _) | (None, None, LinkState::Paused) => Toggle::None,
+            _ if r.hold.is_empty() => Toggle::None,
+            (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
             _ => Toggle::Hold,
@@ -1271,6 +1287,18 @@ impl Rail {
         stages: &Stages,
         now: i64,
     ) -> Rail {
+        Rail::build_counted(queue, read, stages, now, None)
+    }
+
+    /// [`Rail::build`] with each state's count taken from `counts` (agent-web passes
+    /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
+    pub fn build_counted(
+        queue: Option<&Queue>,
+        read: Option<&Result<Option<Pipeline>, String>>,
+        stages: &Stages,
+        now: i64,
+        counts: Option<&BTreeMap<String, u64>>,
+    ) -> Rail {
         let p = read.and_then(|r| r.as_ref().ok()).and_then(|o| o.as_ref());
         let cx = Ctx {
             queue,
@@ -1278,6 +1306,7 @@ impl Rail {
             stages,
             mains: mains(stages),
             now,
+            counts,
         };
         let mut nodes: Vec<Node> = (cx.mains.iter().enumerate())
             .map(|(i, st)| cx.node(st, i == 0))

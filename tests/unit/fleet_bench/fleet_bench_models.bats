@@ -70,6 +70,16 @@ bats_require_minimum_version 1.5.0
   red_item i done 'another project' -7200 -3600 o/r#9 sha9 ok night
   red_item j done 'a bare word' -7200 -3600 o/r#10 sha10 ok night
   red_item k done 'before the window' -1300000 -1296000 o/r#11 sha11 ok night
+  red_item l done 'a phase of that plan' -7200 -3600 o/r#12 sha12 ok night
+  red_item m done 'asked by the human' -7200 -3600 o/r#13 sha13 ok night
+  red_item n done 'a session own filing' -7200 -3600 o/r#14 sha14 ok night
+  red_item o done 'filed from a board row' -7200 -3600 o/r#15 sha15 ok night
+  red_item p done 'filed by an intake runner' -7200 -3600 o/r#16 sha16 ok night
+  red_item q done 'plan Q, no tag' -7200 -3600 o/r#17 sha17 ok night
+  red_item r done 'plan Q, no tag either' -7200 -3600 o/r#18 sha18 ok night
+  red_item s done 'plan Q, the phase with the tag' -7200 -3600 o/r#19 sha19 ok night
+  red_item t done 'filed by item m' -7200 -3600 o/r#20 sha20 ok night
+  red_item u done 'from a row item q works' -7200 -3600 o/r#21 sha21 ok night
   jq -c '. + {project: "agent-runtime"} + ({
       a: {type: "fix", row: "agent-runtime:ar-10", cost_usd: "3"},
       b: {type: "feat", row: "agent-runtime:ar-11", cost_usd: "2"},
@@ -79,10 +89,23 @@ bats_require_minimum_version 1.5.0
       f: {type: "run", task: "run(notes): an old row", row: "agent-runtime:ar-2", cost_usd: "1"},
       i: {project: "home-config", row: "home-config:hc-x"},
       k: {type: "fix", row: "agent-runtime:ar-10", cost_usd: "9"},
+      l: {plan: "/p.md", row: "agent-runtime:ar-14", from: "session"},
+      m: {type: "test", row: "agent-runtime:ar-15", from: "human"},
+      n: {type: "refactor", row: "agent-runtime:ar-16", from: "session"},
+      o: {type: "perf", from: "board:agent-runtime:ar-12"},
+      p: {type: "ci", from: "auto:adopt"},
+      q: {type: "style", plan: "/q.md", row: "agent-runtime:ar-17", from: "session"},
+      r: {type: "build", plan: "/q.md", row: "agent-runtime:ar-18", from: "session"},
+      s: {type: "revert", plan: "/q.md", row: "agent-runtime:ar-19", from: "session"},
+      t: {type: "docs", row: "agent-runtime:ar-20", from: "item:m"},
+      u: {type: "bench", row: "agent-runtime:ar-21", from: "board:agent-runtime:ar-17"},
       j: {task: "waybar: a word before a colon is no type"}}[.slug] // {})' "$ITEMS" > "$ITEMS.new"
   mv "$ITEMS.new" "$ITEMS"
   # a from the dream by triage, b from a plan, c by a hand session whose reason is retagged, d by the human
-  # with #requested; nothing logged ar-2, below the first id the record minted
+  # with #requested; nothing logged ar-2, below the first id the record minted. A row with no tag of its own takes
+  # an ask (ar-8068): l the target of its plan's other phase, m the human's ask, n its session's own, o the target of
+  # the board row it came from; p, from an intake runner, names none. q and r are phases of a plan whose later phase s
+  # holds the tag (an untagged phase is skipped, not the end of the search); t names item m, u a row item q works
   local n=10
   ev() { n=$((n + 1)); jq -cn --arg ts "2026-11-20T10:$n:00-08:00" --arg a "$1" --arg id "$2" --arg by "$3" --arg w "$4" --arg x "$5" --arg o "${6:-}" \
     '{ts: $ts, action: $a, from: "agent-runtime", lane: "agent", id: $id, by: $by, why: $w, text: $x} + (if $o == "" then {} else {origin: $o} end)' >> "$BENCH_INGEST"; }
@@ -93,6 +116,7 @@ bats_require_minimum_version 1.5.0
   ev tagged ar-12 inbox-priority '+#why/upkeep +#high' 'fix(x): a reverted fix'
   ev tagged ar-12 inbox-priority '+#why/fault' 'fix(x): a reverted fix'
   ev added ar-13 human '' 'a phase #requested'
+  ev added ar-19 human '' 'a phase #requested'
   # a triage file under this board can carry the id of another: it sets no first id for ar-
   ev filed tr-1 inbox-triage '' 'a row of another board'
   claim ar-11 board_open 600 max 60 1
@@ -100,20 +124,25 @@ bats_require_minimum_version 1.5.0
   out_row game '{session_id: "s3", updated_epoch: ($t - 3600), prs: [{repo: "o/r", number: 3, reverted: true}]}'
   run "$SUBJECT" landed --json
   assert_success
-  assert_equal "$(jq -c '[.landed, .cost_usd, .priced, .reds_read]' <<<"$output")" '[7,7.5,5,true]'
+  assert_equal "$(jq -c '[.landed, .cost_usd, .priced, .reds_read]' <<<"$output")" '[17,7.5,5,true]'
   run jq -c '.rows[] | [.slug, .kind, .source, .target, .cost_usd, .reverted, .red]' <<<"$output"
   assert_output "$(printf '%s\n' '["a","fix","from: dream","red",3,false,"fixed"]' '["b","feat","plan","kpi",2,false,null]' \
     '["c","fix","self-check","why/fault",0.5,true,null]' '["d","plan phase","human","requested",1,false,null]' \
     '["e","chore","no row","none",null,false,null]' '["f","run","pre-log","none",1,false,null]' \
-    '["j","untyped","no row","none",null,false,null]')"
+    '["j","untyped","no row","none",null,false,null]' \
+    '["l","plan phase","unrecorded","requested",null,false,null]' '["m","test","unrecorded","requested",null,false,null]' \
+    '["n","refactor","unrecorded","session",null,false,null]' '["o","perf","self-check","why/fault",null,false,null]' \
+    '["p","ci","no row","none",null,false,null]' '["q","style","unrecorded","requested",null,false,null]' \
+    '["r","build","unrecorded","requested",null,false,null]' '["s","revert","human","requested",null,false,null]' \
+    '["t","docs","unrecorded","requested",null,false,null]' '["u","bench","unrecorded","requested",null,false,null]')"
   run "$SUBJECT" landed --json
-  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.286,3.5,0.467,1]'
+  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.118,3.5,0.467,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "kpi") | [.kpi_claims, .kpi_pending]' <<<"$output")" '[1,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "red") | [.reds, .reds_fixed, .reds_back]' <<<"$output")" '[1,1,0]'
   run "$SUBJECT" landed
   assert_success
-  assert_line '| fix | 2 | 0.286 | $3.5 | 0.467 | 1/2 | - | 1 (1 fixed, 0 red again) |'
-  assert_line '| plan | 1 | 0.143 | $2 | 0.267 | 1/1 | 1 (0 improved, 0 regressed, 1 pending) | - |'
+  assert_line '| fix | 2 | 0.118 | $3.5 | 0.467 | 1/2 | - | 1 (1 fixed, 0 red again) |'
+  assert_line '| plan | 1 | 0.059 | $2 | 0.267 | 1/1 | 1 (0 improved, 0 regressed, 1 pending) | - |'
   # another project is its own: home-config holds only i, whose row id has no number and still counts
   run "$SUBJECT" landed --project home-config --json
   assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'

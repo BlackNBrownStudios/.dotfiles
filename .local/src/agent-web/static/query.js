@@ -46,18 +46,46 @@ function queryEntry(path) {
   let e = QUERY.get(key);
   if (!e) {
     const k = keptRead(key);
-    e = { key, path: k ? k.path : path, data: k ? k.v : undefined, at: k ? k.at : 0, from: 0, kept: !!k, err: null, errPath: null, keep: !!k, stale: true, staleAt: 0, seq: 0, rev: 0, fetching: null, fetchPath: null, fetchFrom: 0 };
+    e = { key, path: k ? k.path : path, data: k ? k.v : undefined, at: k ? k.at : 0, from: 0, kept: !!k, err: null, errPath: null, keep: !!k, stale: true, staleAt: 0, seq: 0, rev: 0, fetching: null, fetchPath: null, fetchFrom: 0, pins: [], base: undefined };
     QUERY.set(key, e);
   }
   return e;
 }
-// A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
+// A tab hears nothing while the page still parses: its reads() may call a later script's function
+// (infra.js's calls ci.js's ciRunId), so what lands before every script has run is held and told
+// at DOMContentLoaded, in order.
+const queryHeld = [];
+function queryEach(f) {
+  if (document.readyState === "loading") {
+    if (!queryHeld.length) document.addEventListener("DOMContentLoaded", () => { for (const g of queryHeld.splice(0)) queryEach(g); }, { once: true });
+    queryHeld.push(f);
+    return;
+  }
+  // A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
+  for (const t of QUERY_TABS) try { f(t); } catch (err) { (globalThis.reportError || console.error)(err); }
+}
 // rev counts across every entry, so one made again for a key (the map cleared) never repeats the
 // rev a tab last drew and is drawn.
 let queryRev = 0;
 function queryTell(e) {
   e.rev = ++queryRev;
-  for (const t of QUERY_TABS) try { t.tell(e); } catch (err) { (globalThis.reportError || console.error)(err); }
+  queryEach((t) => t.tell(e));
+}
+// What a key shows for an answer v: v with the patches on top (queryPatch, queryHold), each on a
+// copy. A settled write's patch and record stay on until a read that started after it settled
+// lands with an answer the server read after the write: its cache answers the copy it kept from
+// before (READ_BEFORE_WRITE) while it refreshes. `from` is a landing read's start (queryClock), 0
+// for any other answer. v with the settled patches is the base: an undo goes back to it and a
+// write's own record is built on it; the patches of writes in flight go on top of it.
+function queryPinned(e, v, from = 0) {
+  if (from && !READ_BEFORE_WRITE.has(v)) e.pins = e.pins.filter((p) => !(p.settled && p.at < from));
+  e.base = e.pins.filter((p) => p.settled).reduce((d, p) => queryApply(p.fn, d), v);
+  return e.pins.filter((p) => !p.settled).reduce((d, p) => queryApply(p.fn, d), e.base);
+}
+// A pin's fn on a copy of d. One that throws on an answer of another shape is reported and skipped,
+// so a landing read is never told as a failed one.
+function queryApply(fn, d) {
+  try { return fn(d === undefined ? undefined : JSON.parse(JSON.stringify(d))); } catch (err) { (globalThis.reportError || console.error)(err); return d; }
 }
 
 function queryFetch(e, path) {
@@ -68,7 +96,7 @@ function queryFetch(e, path) {
       const v = await api(path.split("#")[0]);
       // A newer read or a querySet owns the entry now: this answer is its caller's alone.
       if (seq !== e.seq) return v;
-      Object.assign(e, { path, data: v, at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
+      Object.assign(e, { path, data: queryPinned(e, v, from), at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
       if (e.keep) keptWrite(e);
       queryTell(e);
       return v;
@@ -105,13 +133,17 @@ function queryPeek(path) {
   const key = queryKey(path);
   const e = QUERY.get(key) || (keptRead(key) ? queryEntry(path) : null);
   if (!e || (e.data === undefined && !e.err && !e.fetching)) return null;
-  return { key, data: e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev, stale: e.stale };
+  return { key, data: e.data, base: e.pins.length ? e.base : e.data, at: e.at, err: e.err, errPath: e.errPath, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev, stale: e.stale };
 }
 
 // querySet(path, data): data is the key's answer now (a write's own answer): memory and the kept
 // copy take it, a read of it in flight lands on nothing, and every tab holding the key redraws.
+// A patch of a write still in flight stays on top of it. Returns what the key shows.
 function querySet(path, data) {
   const e = queryEntry(path);
+  return queryPut(e, path, queryPinned(e, data));
+}
+function queryPut(e, path, data) {
   e.seq++;
   Object.assign(e, { path, data, at: Date.now(), from: ++queryClock, kept: false, err: null, errPath: null, stale: false, fetching: null, fetchPath: null, fetchFrom: 0 });
   if (e.keep) keptWrite(e);
@@ -119,19 +151,47 @@ function querySet(path, data) {
   return data;
 }
 
-// queryPatch(path, fn): an optimistic write. fn gets a copy of the answer and returns the new one,
-// which shows at once; the undo this returns puts the old answer back unless something replaced
-// the patched one meanwhile (true when it did).
+// queryPatch(path, fn): an optimistic write (TanStack Query's onMutate). fn gets a copy of the
+// answer and returns the new one, which shows at once. A read in flight lands on nothing, and
+// every answer that lands on the key (a read, a querySet) shows with fn on top, so neither a
+// re-read that started mid-write nor the server's copy from before the write puts the old value
+// back. Returns { settle, undo }: settle when the write answered (fn stays on until a read the
+// server answered from after the write lands, which then wins); undo when it failed (the base
+// shows without fn, under the other patches). fn may run again on an answer that already holds
+// the write, so it sets or drops, never counts or toggles. A fn that throws here pins nothing.
 function queryPatch(path, fn) {
   const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
-  const next = querySet(path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
-  return () => {
-    if (e.data !== next) return false;
-    Object.assign(e, was);
-    if (e.keep) keptWrite(e);
-    queryTell(e);
-    return true;
+  if (!e.pins.length) e.base = e.data;
+  const base = e.base, pin = { fn }, next = fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data)));
+  e.pins.push(pin);
+  queryPut(e, path, next);
+  return {
+    settle() {
+      if (pin.settled || !e.pins.includes(pin)) return;
+      Object.assign(pin, { settled: true, at: ++queryClock });
+      e.base = queryApply(fn, e.base);
+    },
+    undo() {
+      const i = pin.settled ? -1 : e.pins.indexOf(pin);
+      if (i < 0) return;
+      e.pins.splice(i, 1);
+      // Nothing landed since the patch: the whole answer from before it, as it was.
+      if (e.base === base && !e.pins.length) Object.assign(e, was);
+      else e.data = queryPinned(e, e.base);
+      if (e.keep) keptWrite(e);
+      queryTell(e);
+    },
   };
+}
+
+// queryHold(path, fn): a settled write's own record (mutate's into): fn(copy) builds it on the
+// base, under the patches of writes in flight, and it stays on top of the answers the server read
+// before the write, as a settled patch does. fn sets or drops, as a patch's does. Returns what the
+// key shows.
+function queryHold(path, fn) {
+  const e = queryEntry(path), v = e.pins.length ? e.base : e.data;
+  e.pins.push({ fn, settled: true, at: ++queryClock });
+  return queryPut(e, path, queryPinned(e, v));
 }
 
 // queryFresh(path, opts): a Promise of an answer whose read started after this call, for a caller
@@ -151,7 +211,7 @@ function queryStale(pred) {
   const want = typeof pred === "function" ? null : new Set([].concat(pred).filter(Boolean).map(queryKey));
   const at = ++queryClock, keys = [];
   for (const [k, e] of QUERY) if (want ? want.has(k) : pred(k, e)) { e.stale = true; e.staleAt = at; keys.push(k); }
-  if (keys.length) for (const t of QUERY_TABS) try { t.restale(keys); } catch (err) { (globalThis.reportError || console.error)(err); }
+  if (keys.length) queryEach((t) => t.restale(keys));
   return keys;
 }
 
@@ -162,15 +222,13 @@ const QUERY_READY = {
   "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
   "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
-  "/api/queue": ["queue", "queue-stats"],
   "/api/flow": ["queue"],
-  "/api/queue/candidates": ["queue-candidates"],
-  "/api/outbox/review": ["inbox"],
   "/api/log/intake/hours": ["intake"],
   "/api/settings": ["settings"],
+  "/api/settings/projects": ["settings-projects"],
   "/api/projects": ["projects"],
-  "/api/board": ["queue"],
-  "/api/tasks": ["queue", "inbox", "queue-candidates"],
+  "/api/board": ["queue", "board", "board-stats"],
+  "/api/tasks": ["queue", "inbox", "queue-candidates", "board"],
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],
@@ -186,8 +244,10 @@ const QUERY_READY = {
   "/api/fleet": ["judge-eval"],
   "/api/fleet/runner": ["judge-eval"],
   "/api/actions": ["actions", "queue", "alerts"],
-  "/api/log/work": ["worklog"],
+  "/api/tasks/work": ["queue-ever", "board"],
   "/api/log/intake": ["intake"],
+  "/api/log/bench": ["log-bench"],
+  "/api/outbox/handled": ["outbox-steps"],
   "/api/releases": ["builds", "queue", "releases-checks"],
   "/api/releases/lanes": ["builds", "queue"],
   "/api/releases/app": ["app-page"],
@@ -196,9 +256,12 @@ const QUERY_READY = {
   "/api/settings/apps": ["settings-apps"],
   "/api/settings/live": ["settings-live"],
   "/api/reports": ["reports"],
+  "/api/reports/today": ["reports"],
+  "/api/reports/archive": ["reports"],
   "/api/shepherd": ["shepherd-stats"],
   "/api/sessions/table": ["session-table", "agents", "queue"],
   "/api/sessions/capacity": ["session-capacity"],
+  "/api/dispatch/now": ["session-capacity", "queue", "queue-stats", "settings"],
   "/api/sessions/snapshot": ["session-snapshot"],
   "/api/watch": ["watch"],
   "/api/outcomes": ["ranked"],
@@ -206,7 +269,7 @@ const QUERY_READY = {
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],
   "/api/deliverables": ["epics"],
-  "/api/sprints": ["sprints-feed", "sprints-past", "queue", "queue-stats", "projects", "board"],
+  "/api/sprints": ["sprints-past", "queue", "queue-stats", "projects", "board", "board-stats"],
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
@@ -215,7 +278,9 @@ const QUERY_READY = {
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],
 };
-const queryReady = (name) => queryStale((k) => (QUERY_READY[k] || []).includes(name));
+// A stage's list (`/api/tasks/<stage>`, Flow's tables) is the task list narrowed, made from its caches.
+const queryMadeOf = (k) => QUERY_READY[k] || (k.startsWith("/api/tasks/") ? QUERY_READY["/api/tasks"] : []);
+const queryReady = (name) => queryStale((k) => queryMadeOf(k).includes(name));
 
 // queryTab(tab, o): a tab's reads, for TABS[tab]. o.reads() lists the paths the tab shows now (a
 // falsy one is skipped); o.draw() paints from what they hold. Optional:
