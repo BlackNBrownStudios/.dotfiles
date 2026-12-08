@@ -130,7 +130,7 @@ fix_human_escalated() {
 }
 
 # human_merges_pr <item json> <owner> <color> -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
-# pr_owner human (agent-land workflow_gate), or any one of a `legal-pr` item (a privacy or terms draft, which the human
+# pr_owner human (a `legal-pr` item's start stamps it), or any one of a `legal-pr` item (a privacy or terms draft, which the human
 # approves before it merges, ask VrW5JU): its pr_owner reads fix after a fix-ci run, so the stamp alone would let a
 # lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing.
 human_merges_pr() {
