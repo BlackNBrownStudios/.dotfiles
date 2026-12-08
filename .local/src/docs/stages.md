@@ -68,7 +68,7 @@ The `Dept` cell names the department that owns the row, one id from Departments 
 | alpha | game, app | An event catalogue: each event the product sends and its properties, in one file the Analytics tab of its page reads | `event-catalogue check "$NAME"` | analytics |
 | beta | base | A CHANGELOG | `doc CHANGELOG.md` | engineering |
 | beta | base | The external-channel pipeline green; one rollback actually done; a load test at the brief's number | human | ops |
-| beta | base | A Sentinel health watch: a live standing watch of the project (`project:` in its manifest, no expiry, a probe, not paused, not `bookkeeping: true`) in `~/.agent/watches` of the machine that runs the check, the workstation; a host without the directory FAILs | `[ -n "$(sentinel-manifest standing "$NAME")" ]` | ops |
+| beta | base | A Sentinel health watch: a live standing watch of the project (`project:` in its manifest, no expiry, a probe, not paused, not `bookkeeping: true`) in `~/.agent/watches` of the machine that runs the check; a host without the directory FAILs | `[ -n "$(sentinel-manifest standing "$NAME")" ]` | ops |
 | beta | base | A STATUS line under 14 days old | `d="$(notes projects --stats --json \| jq -r --arg n "$NAME" '.[] \| select(.name == $n) \| .status_date')"; [ -n "$d" ] && [[ ! "$(date -d "$d 14 days" +%F)" < "$(date +%F)" ]]` | product |
 | beta | game | Content rating done: `rating.answers` in `store/<id>/game.json`, by `content-rating` | `{ [ -n "$REPO" ] && [ "$ROOT" = "$REPO" ]; } \|\| { g="$(basename "$ROOT" \| tr '[:upper:]' '[:lower:]')"; repo_text "store/$g/game.json" \| jq -e '.rating.answers \| length > 0' >/dev/null; }` | legal |
 | beta | game | A finished playtest on this version | human | product |

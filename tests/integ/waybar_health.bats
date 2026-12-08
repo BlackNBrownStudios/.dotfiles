@@ -117,17 +117,17 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
 
 # Negative control: the hub lists no watches where they do not run, and a row then says where to
 # look, instead of a bare name or a made-up reason; a hub that fails is another word.
-@test "with no watches on the machine the row says the reason is on the workstation" {
+@test "with no watches on the machine the row says the reason is on the fleet lease holder" {
   feed o=1 d:queue=1 w:queue:heal_flapping=1
   rm -f "$FX/reasons.json"
   run "$MODULE"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line --index 1 "<tt>queue  <span color='$Y'>warn</span>  heal flapping: reason on the workstation</tt>"
+  assert_line --index 1 "<tt>queue  <span color='$Y'>warn</span>  heal flapping: reason on the fleet lease holder</tt>"
   # An answer with no watches at all is the same laptop, not a green or an empty reason.
   reasons
   run "$MODULE"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_output --partial "heal flapping: reason on the workstation"
+  assert_output --partial "heal flapping: reason on the fleet lease holder"
 }
 
 @test "a hub that fails or is absent says it gave no answer, never the workstation" {

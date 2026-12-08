@@ -865,6 +865,25 @@ def lease_errors(doc):
     ]
 
 
+# The machines a check can run on: the lease homes, the workstation and the words for "here". `where:`
+# names the thing read, never one of these, because the lease picks the host and a moved lease turns the
+# text into a lie (ar-7985). A machine that is the thing watched (the mac-mini, the asus forge host) is fine.
+CHECK_HOST = re.compile(
+    r"(?<![\w-])(work-?stations?|razer(?:-laptop)?|cachyos[\w-]*|localhost|7900X)(?![\w-])", re.I
+)
+
+
+def where_host_errors(doc):
+    """--strict only: `where:` names no machine the check can run on."""
+    hosts = sorted({m.group(1).lower() for m in CHECK_HOST.finditer(scalar(doc.get("where")))})
+    if not hosts:
+        return []
+    return [
+        f"where names {', '.join(hosts)}, a machine the check can run on; the lease picks the host, so say "
+        "what is read (a file, a unit, a service), or `the machine that runs the check`"
+    ]
+
+
 # A loopback address in a probe names whatever runs on the machine the probe runs on: 127/8, 0.0.0.0
 # (curl reaches the local host), localhost and ::1. A trailing dot (`localhost.`) still counts.
 LOOPBACK = re.compile(
@@ -905,7 +924,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors):
+        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors, where_host_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))
