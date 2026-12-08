@@ -96,6 +96,7 @@ agent-queue	return_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	pending_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	add_gates	.local/src/agent-queue/lib/gates.sh
 agent-queue	check_after	.local/src/agent-queue/lib/gates.sh
+agent-queue	own_prs	.local/src/agent-queue/lib/gates.sh
 agent-queue	own_pr	.local/src/agent-queue/lib/gates.sh
 agent-queue	check_tags	.local/src/agent-queue/lib/gates.sh
 agent-queue	waits_on	.local/src/agent-queue/lib/gates.sh

@@ -143,7 +143,7 @@ pass_reset() {
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
 # run units), gap (the pace target less every live session) and room (the starts that fit, per-pass cap
-# included); also UNITS_FREE and FLOOR_LIVE. Read after pace_target. Every count in it shares one queue read
+# included); also UNITS_FREE, HOLDER_FREE (own_room) and FLOOR_LIVE. Read after pace_target. Every count in it shares one queue read
 # (ACTIVE_SNAP, active_items) and one answer per worker session (SESSION_SNAP, room_sessions): each count read its
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
@@ -159,14 +159,14 @@ pass_room() {
   probe_hosts "$runs"
   RED_LIVE=$(live_reds | grep -c . || true) RED_WATCH=$(watch_reds) PLAN_LIVE=$(live_plans | grep -c . || true)
   CHAIN_LIVE=0; [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null && CHAIN_LIVE=$(live_chains | grep -c . || true)
-  UNITS_FREE=$(( $(holder_units) - live ))
+  # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
+  # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
+  gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || gap=0
+  own_room "$live" "$gap"
   # Room is this machine's units plus every placed worker's that takes a session now (workers_free).
   remote=$(workers_free)
   room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
   room=$(( room + remote ))
-  # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
-  # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
-  gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
   [ "$room" -le "$gap" ] || room=$gap
   room_record "${ACTIVE_SNAP:-}" "$room"
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
@@ -221,6 +221,11 @@ cmd_kick() {
   if [ "$round" -ge "$rounds" ]; then
     kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
+  # The workers' reasons from this kick's newest probe, under the lock as a pass writes them: written only at a
+  # pass's end, a cleared store conflict stayed on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside
+  # a pass, or with no round that probed, the pass's own write covers it. The 7-day failure rates are the last
+  # snapshot's (--kick): a fresh one is a queue read of a week of done items on every kick.
+  if [ "$locked" = 1 ] && [ ${#HOST_PROBE[@]} -gt 0 ]; then hosts_write --kick || true; pass_mark hosts; fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -364,7 +369,7 @@ kick_start() {
   if [ "$room" -le 0 ]; then
     # Sessions under the target with every run unit held (a heavy session holds 2) read as the pace target (ar-6560).
     if [ "$gap" -gt 0 ] && [ "${UNITS_FREE:-1}" -le 0 ]; then
-      settle NOOP "kick: run units full ($live of $(holder_units) held by this runner's sessions; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
+      settle NOOP "kick: run units full ($live of $(holder_units) held by this runner's sessions${HOLDER_FREE:+, the holder cap also counting the ones waiting on the human}; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
     else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
     return 0
   fi
@@ -457,7 +462,7 @@ cmd_run() {
     fi
   done; pass_mark floors
   if [ "$room" -le 0 ]; then
-    local full="$live of $(holder_units) run units${HOST_FREE[*]:+, every fleet worker full}"
+    local full="$live of $(holder_units) run units${HOLDER_FREE:+ (the holder cap also counts the sessions waiting on the human)}${HOST_FREE[*]:+, every fleet worker full}"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE"
     # The red floor goes past a full fleet as it goes past load and the weekly pace: from 11-12 11:40
     # a fleet over its target started no red for 21h while 20 watch reds waited (ar-1531 wants an

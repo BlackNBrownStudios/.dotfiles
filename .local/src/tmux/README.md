@@ -271,6 +271,14 @@ Every pane on it gets SIGHUP, so every conversation there stops. `fleet-dispatch
 | `fleet-dispatch restore` says `no lost server on record` | the server held no conversation at its last record, or a restore already finished (`<server>.restored.json` in `~/.agent/dispatch/panes/`) | one conversation: `fleet-dispatch start --resume`, with its id from `sessions list` |
 | A restored window sits on a mode other than the one it died in | the mode comes from the transcript's last `permissionMode`, so a change with no turn after it is not seen | shift-tab in the window |
 
+#### The ssh agent in a world's panes
+
+On a host with the systemd agent (`.config/environment.d/ssh-agent.conf`), `.tmux.conf` pins `SSH_AUTH_SOCK` to `$XDG_RUNTIME_DIR/ssh-agent.socket` and takes the agent variables out of `update-environment`, so a client that makes or attaches a session cannot change which agent its panes see. A forwarded agent from an ssh login does not reach a pane there; the host's agent does. To use another agent in one session, `tmux set-environment -t <session> SSH_AUTH_SOCK <socket>`: a reload clears only the `-SSH_AUTH_SOCK` marker, never a value. `tests/ui/ssh_agent_env.bats` checks it.
+
+| symptom | cause | fix |
+|---|---|---|
+| An agent session's `ssh -o BatchMode=yes mac-mini true` (or a `git@github.com` fetch) fails with `Permission denied (publickey)` after `Server accepts key`, and `echo $SSH_AUTH_SOCK` is empty | the session's tmux env holds `-SSH_AUTH_SOCK` (`tmux show-environment -t <session> SSH_AUTH_SOCK`), left by an ssh login with no forwarded agent under a config older than the pin, so panes start with no agent and the passphrase key cannot sign (ar-7992) | `tmx reload` clears the marker on every world; a pane started before that keeps its env, so restart its program or open a new window |
+
 ## Projects and worktrees (`Prefix+f`)
 
 `sessionizer.sh` builds its rows from three sources, in this order, deduped:
