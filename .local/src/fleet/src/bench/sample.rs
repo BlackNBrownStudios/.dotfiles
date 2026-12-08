@@ -386,17 +386,20 @@ pub fn scores(p: &[Value], e: &[Value], s: &[Value]) -> Result<Vec<Value>, Strin
 }
 
 /// The minutes of each bucket a session's samples cover: each sample owns the gap to the next,
-/// capped at `cap` seconds; a STALLED sample the human held open is HELD. Keys in jq's order.
+/// capped at `cap` seconds; a STALLED sample the human held open is HELD, one a failed source fed is BLIND (held first). Keys in jq's order.
 fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String> {
     let gaps: Vec<(Value, f64)> = r
         .windows(2)
         .map(|w| {
-            let held = *w[0].at("bucket") == Value::Str("STALLED".into())
-                && *w[0].at("held") == Value::Bool(true);
-            let b = if held {
+            let (bucket, yes) = (w[0].at("bucket"), Value::Bool(true));
+            let b = if *bucket != Value::Str("STALLED".into()) {
+                bucket.clone()
+            } else if *w[0].at("held") == yes {
                 Value::Str("HELD".into())
+            } else if *w[0].at("blind") == yes {
+                Value::Str("BLIND".into())
             } else {
-                w[0].at("bucket").clone()
+                bucket.clone()
             };
             (
                 b,
@@ -706,6 +709,20 @@ mod tests {
         assert_eq!(w[0].at("nudges").f(), 1.0);
         assert_eq!(w[0].at("ticked").f(), 1.0);
         assert_eq!(w[0].at("phase").text(), "1/-");
+        let blind = vals(
+            r#"{"epoch":0,"session_id":"s","bucket":"STALLED","blind":true}
+{"epoch":60,"session_id":"s","bucket":"STALLED","held":true,"blind":true}
+{"epoch":120,"session_id":"s","bucket":"WORKING","blind":true}
+{"epoch":180,"session_id":"s","bucket":"STALLED"}
+{"epoch":240,"session_id":"s","bucket":"WORKING"}"#,
+        );
+        let w = window(0.0, 1200.0, &blind).unwrap();
+        assert_eq!(
+            w[0].at("minutes").to_json(),
+            r#"{"BLIND":1,"HELD":1,"STALLED":1,"WORKING":1}"#,
+            "held wins over blind, blind marks only a stall"
+        );
+        assert_eq!(w[0].at("stalled_min").f(), 1.0);
         let odd = vals("{\"epoch\":0,\"session_id\":\"s\"}\n{\"epoch\":9,\"session_id\":\"s\"}");
         assert!(
             window(0.0, 1200.0, &odd).is_err(),
