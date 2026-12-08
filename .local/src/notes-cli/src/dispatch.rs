@@ -64,31 +64,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         } => cmd_ptask(prof, log, &name, agent, exact, sub)?,
         cmd @ Cmd::Board { .. } => cmd_board(log, cmd)?,
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
-        cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd)?,
-        Cmd::Log {
-            history: Some(id),
-            json,
-            ..
-        } => crate::history::run(prof, &id, json)?,
-        Cmd::Log {
-            trace: Some(words),
-            json,
-            ..
-        } => ingest::trace(prof, &words, json)?,
-        Cmd::Log {
-            day,
-            days,
-            project,
-            id,
-            action,
-            by,
-            item,
-            json,
-            ..
-        } => {
-            let filter = ingest::Filter::new(project, id, action, by, item);
-            ingest::log(prof, day.as_deref(), days, &filter, json)?
-        }
+        cmd @ Cmd::Log { .. } => cmd_log(prof, cmd)?,
         Cmd::Phone { sub } => phone::run(prof, log, sub)?,
         Cmd::Improve(a) => improve::run(prof, log, a)?,
         Cmd::Ingest { sub } => crate::ingest_sub(prof, log, sub)?,
@@ -453,6 +429,38 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
 }
 
 /// `notes board`: the board page, or one of its printed views.
+/// `notes log`: the steps replay, one row's git history, one line's trace, or the filtered record.
+fn cmd_log(prof: &Prof, cmd: Cmd) -> Result<i32> {
+    match cmd {
+        cmd @ Cmd::Log { steps: true, .. } => steps::run(prof, cmd),
+        Cmd::Log {
+            history: Some(id),
+            json,
+            ..
+        } => crate::history::run(prof, &id, json),
+        Cmd::Log {
+            trace: Some(words),
+            json,
+            ..
+        } => ingest::trace(prof, &words, json),
+        Cmd::Log {
+            day,
+            days,
+            project,
+            id,
+            action,
+            by,
+            item,
+            json,
+            ..
+        } => {
+            let filter = ingest::Filter::new(project, id, action, by, item);
+            ingest::log(prof, day.as_deref(), days, &filter, json)
+        }
+        _ => unreachable!("cmd_log takes Cmd::Log"),
+    }
+}
+
 fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
     let Cmd::Board {
         json,
