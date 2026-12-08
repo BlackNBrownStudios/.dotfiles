@@ -390,8 +390,7 @@ after_merge_steps() {
     IFS=, read -ra ps <<<"$paths"
     for p in "${ps[@]}"; do
       while IFS= read -r f; do
-        role_doc "$p" "$f" && continue
-        { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
+        ! role_doc "$p" "$f" && { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { hit=$f; break 2; }
       done <<<"$files"
     done
     [ -n "$hit" ] || continue
