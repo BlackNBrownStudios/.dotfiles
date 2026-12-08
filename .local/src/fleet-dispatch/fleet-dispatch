@@ -2,7 +2,7 @@
 # fleet-dispatch - start one session per easy board row, for the shepherd to see through.
 #
 #   fleet-dispatch run [--dry-run]   one pass: start the queue items the gates allow, else fill from the board and start those
-#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, KICK_STARTS at most a round (another round while .wake moved, KICK_ROUNDS; a wake it never read restarts it, dispatch_rewake); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase, which serves its wake
+#   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, launched at once (another round while .wake moved, KICK_ROUNDS; a wake it never read restarts it, dispatch_rewake); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase, which serves its wake
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
@@ -136,7 +136,7 @@ set -uo pipefail
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_PER_PASS DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS
   DISPATCH_TARGET_PRESENT DISPATCH_TARGET_AWAY DISPATCH_MAX_LOAD
-  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
+  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_HOLDER_MAX_LIVE DISPATCH_START_LOAD
   DISPATCH_RED_FLOOR DISPATCH_CHAIN_FLOOR DISPATCH_PLAN_LOAD_FLOOR DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
   DISPATCH_PROJECT_SHARE_H
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
@@ -414,8 +414,8 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # DISPATCH_CLEANUP_PROJECTS project is cleanup, or an ERE its body must match too (cleanup_row);
 # `trainee`: false when a trainee's worktree sandbox cannot do a row of it, true by default unless the
 # kind is `human_only` (trainee_kind_ok). A
-# kind that is off never dispatches a row: the `release` kind is off, since no row starts a cut
-# (ucp-2709 P15). A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
+# kind that is off never dispatches a row (release is on: policy.md, ar-7792).
+# A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
 declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
 KINDS_LOADED=0
@@ -836,8 +836,9 @@ PLANS_HELD="$DIR/plans-held"   # the plans the day's last reconcile_plans pass l
 # frame read 17-41% within one busy hour, ar-975); past CPU_SPAN_MAX it is no longer now.
 CPU_SPAN_MIN=30 CPU_SPAN_MAX=300
 
-# The longest a timed pass waits for a kick's lock: a kick's reads take about 15 s and each start about 15 s
-# more (p50; p90 near 60 s a start), and KICK_STARTS caps the starts, so a kick ends well under it (ar-5068).
+# The longest a timed pass waits for a kick's lock: a kick's reads take about 15 s and its starts one start's
+# time more (p50 15 s, p90 near 60 s), as a round launches them at once (start_items), so a kick ends well under it
+# (ar-5068).
 KICK_WAIT_S=${KICK_WAIT_S:-120}
 # The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
 # is the guard against a wedged holder, not a timing.
@@ -850,11 +851,6 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
-# The most sessions one round of a kick starts; the rest of the room waits for the next wake or pass. A start
-# costs about 15 s past the round's 15 s of reads: uncapped, 5 starts held the lock 190 s at p50, past
-# KICK_WAIT_S, so the timed pass behind it stood down (ar-5068). A pass waiting on the lock ends a kick's
-# rounds (pass_waiting), so it waits one round at most. 0 is no cap.
-KICK_STARTS=${KICK_STARTS:-1}
 
 # --- tier 3 rows: one gate in every project, the red-fix gate ----------------------------
 

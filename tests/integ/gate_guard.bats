@@ -450,3 +450,80 @@ report() { run "$GG" report "$@"; }
   after=$(git count-objects -v | awk '/^packs:/ {print $2}')
   [ $((after - before)) -le 2 ]  # the prefetch, plus at most one lazy read of a file outside the diff
 }
+
+# docs: a doc-map on main maps tools/check.sh to docs/check.md.
+base_doc_map() {
+  git checkout -q main
+  mkdir -p docs && echo 'how check works' > docs/check.md
+  printf '%s\n' '# a comment' 'tools/* docs/check.md' > .github/doc-map
+  commit docmap && git checkout -q -B pr
+}
+docs() { python3 "$GG" docs "$@" main HEAD; }
+
+@test "docs: a mapped path changed without its doc fails, naming the path, the doc and the fix" {
+  base_doc_map
+  echo 'echo changed' > tools/check.sh && commit change
+  printf '%s\n' 'Item: x' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_failure 1
+  assert_output --partial '::error::gate-guard: tools/check.sh changed, docs/check.md did not'
+  assert_output --partial 'Docs: none, <why>'
+}
+
+@test "docs: the doc changed with the path passes; an unmapped path passes" {
+  base_doc_map
+  echo 'echo changed' > tools/check.sh && echo 'now it changes' >> docs/check.md && commit both
+  run docs
+  assert_success
+  assert_output --partial 'changed its doc (1 map lines)'
+  git reset -q --hard main && echo more >> README.md && commit readme
+  run docs
+  assert_success
+}
+
+@test "docs: a body line 'Docs: none, <a reason>' passes; a bare 'Docs: none,' does not, nor one whose why is on the next line or is the template" {
+  base_doc_map
+  echo 'echo changed' > tools/check.sh && commit change
+  printf '%s\n' 'Summary.' 'Docs: none, refactor with no behavior change' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_success
+  assert_output --partial 'the PR body says why'
+  printf '%s\n' 'Docs: none,' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_failure 1
+  printf '%s\n' 'Docs: none,' 'Test plan: ran it' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_failure 1
+  printf '%s\n' 'Docs: none, <why>' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_failure 1
+}
+
+@test "docs: the body comes from the event file when --body is not given" {
+  base_doc_map
+  echo 'echo changed' > tools/check.sh && commit change
+  jq -n '{pull_request: {body: "Docs: none, fixture"}}' > "$BATS_TEST_TMPDIR/event.json"
+  GITHUB_EVENT_PATH="$BATS_TEST_TMPDIR/event.json" run docs
+  assert_success
+}
+
+@test "docs: the map is read at the merge base, so a map the PR adds or changes binds nothing yet" {
+  mkdir -p docs && echo d > docs/check.md && printf '%s\n' 'tools/* docs/check.md' > .github/doc-map
+  echo 'echo changed' > tools/check.sh && commit pr-adds-map
+  run docs
+  assert_success
+  assert_output --partial 'no .github/doc-map at base'
+  git reset -q --hard main && base_doc_map
+  printf '%s\n' 'other/* docs/check.md' > .github/doc-map && echo 'echo changed' > tools/check.sh && commit unmap
+  run docs
+  assert_failure 1
+}
+
+@test "docs: a usage error or a missing --body file exits 2" {
+  run python3 "$GG" docs main
+  assert_failure 2
+  run python3 "$GG" docs --body /nonexistent main HEAD
+  assert_failure 2
+  run python3 "$GG" docs main HEAD --body
+  assert_failure 2
+}

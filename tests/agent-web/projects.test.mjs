@@ -19,9 +19,14 @@ const box = (id) => (boxes[id] ||= Object.assign(el(), {
   on: {}, addEventListener(ev, f) { (this.on[ev] ||= []).push(f); },
 }));
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
   URLSearchParams,
+  // A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   document: doc,
   window: { addEventListener() {} },
   // A path in `answers` gets that body (a string is a 502 with it as the text, an Error is a
@@ -37,7 +42,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => a ?? [] };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "charts.js", "app.js", "table.js", "actions.js", "board.js", "ladder.js", "departments.js", "projects.js", "sprints.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // hub_core::projects::Status as sent: the headline, then a Fact (chip label, note value) per labelled line.
 const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
@@ -135,6 +140,7 @@ test("the list's view goes to the server, and a view that keeps nothing says so"
   ctx.sent = [];
   const target = { dataset: { tsearch: "" }, value: "stage:beta" };
   for (const f of box("p-cards").on.input) f({ type: "input", target });
+  typed();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=stage%3Abeta");
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/projects?q=stage%3Abeta"));
@@ -164,9 +170,11 @@ test("with a project open every card is read, and an answer for a list no longer
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/projects"), "the query is the rows'");
   assert.ok(!ctx.sent.some((s) => s.u.startsWith("/api/projects?")));
+  // A search's answer that lands once a project opened is not the open project's list; that
+  // project's own read fails here, so nothing else replaces what is on screen.
   draw(list([card({ name: "kept" })]));
-  ctx.answers = { "/api/projects": list([card({ name: "stale" })]) };
-  vm.runInContext(`refreshProjects(); st.arg = "bnb/demo";`, ctx);
+  ctx.answers = { "/api/projects?q=menu": list([card({ name: "stale" })]), "/api/projects": new Error("held") };
+  vm.runInContext(`st.views.projects = "q=menu"; refreshProjects(); st.arg = "bnb/demo";`, ctx);
   await settle(); await settle();
   assert.equal(vm.runInContext(`pst.data.cards[0].name`, ctx), "kept");
 });
@@ -440,7 +448,11 @@ const SPR_COLS = ["project", "version", "started", "cut", "left", "done", "finis
 const SPR_HEADS = { project: "PROJECT", version: "VERSION", started: "STARTED", cut: "CUT", left: "LEFT", done: "DONE", finish: "FINISH (7d rate)", build: "BUILD" };
 const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", queued: false, started: "11-19 14:25", cut: "11-19 15:59", left: "49m", done: "0/2", finish: "~15:40", late: false, build: "none", ...o });
 const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: "queued", done: "0/1" });
-const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS, ...o });
+// The other tables' heads ride the same read (hub_core::project_sprints PAST_HEADS, LAST_HEADS, sprint_page::GROUP_HEAD).
+const SPR_PAST_HEADS = { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" };
+const SPR_LAST_HEADS = { project: "PROJECT", version: "VERSION", line: "SCORE" };
+const sprAnswer = (rows, o = {}) => ({ rows, table: { columns: SPR_COLS, links: rows.map((r) => ({ version: `#projects/bnb%2F${r.project}/sprint/${r.version}` })) }, heads: SPR_HEADS,
+  past_heads: SPR_PAST_HEADS, last_heads: SPR_LAST_HEADS, group_head: "AREA", ...o });
 
 test("a failed re-read of the sprints keeps the windows and says above them that they were not read", async () => {
   ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], { last: [] }) };
@@ -513,6 +525,8 @@ test("a project's Sprint tab has its open window, the queued one, and the scored
   assert.match(pastHtml, /<td class="warn">1d late<\/td>/, "a late cut is marked");
   assert.match(pastHtml, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">v0\.2\.0<\/a>/, "a scored version links to its page");
   assert.doesNotMatch(pastHtml, /delivered 4 of 5|data-past/, "no past row folds open");
+  assert.match(pastHtml, /<th data-role="lead" data-label="VERSION">VERSION<\/th><th data-role="" data-label="OPENED">/, "Past's heads are the served ones");
+  assert.match(across, /<tr><th data-role="lead" data-label="AREA">AREA<\/th>/, "the area column's head is the served one");
   assert.ok(ctx.sent.some((x) => x.u === "/api/sprints?scope=bnb%2Fdemo"), "the project's windows are read under its scope");
 });
 
@@ -647,7 +661,7 @@ test("the epics chip lists epics with their open and done rows as a link to thos
 });
 
 test("the strip is the list, Board and Deliverables; a count is a total once read, never amber", async () => {
-  vm.runInContext(`pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
+  vm.runInContext(`QUERY.delete("/api/projects"); pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
   draw(list());
   const strip = () => box("p-strip").innerHTML;
   assert.match(strip(), /data-itab="list" class="on"[^>]*>Projects<.*data-itab="all" class=""[^>]*>Board<.*data-itab="deliverables" class=""[^>]*>Deliverables</s);
@@ -797,6 +811,7 @@ test("the Deliverables view keys are d-prefixed, so the project list keeps the p
   ctx.sent = [];
   const target = { dataset: { tsearch: "" }, value: "sys:ui", closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "d" } } : null) };
   for (const f of box("p-deliv").on.input) f({ type: "input", target });
+  typed();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "dq=sys%3Aui");
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === "/api/deliverables?dq=sys%3Aui"));

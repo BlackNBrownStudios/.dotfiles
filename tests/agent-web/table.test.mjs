@@ -37,7 +37,7 @@ const ctx = vm.createContext({
 // The document listeners table.js adds (the facet menus' open, tick, outside click and Escape),
 // kept apart from the other scripts' so a test fires only these.
 const docOn = {};
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js"]) {
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js"]) {
   doc.addEventListener = f === "table.js" ? (ev, fn) => { (docOn[ev] ||= []).push(fn); } : () => {};
   vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 }
@@ -210,9 +210,9 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
   doc.querySelectorAll = real;
 });
 
-// A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so does an
-// opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
-const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
+// A grid (a blank corner cell: days or periods one way, measures the other) keeps its columns, and so do
+// the class totals' two spans.
+const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
 test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
@@ -235,7 +235,7 @@ test("tblPanel draws the panel, the table.tbl, its head and its rows, with a pan
     '<div class="panel kb-scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
     '<div class="panel kb-scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
-  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
+  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rrep")`), '<table class="tbl rrep"><tr><th>a</th></tr></table>', "a table outside a panel");
 });
 
 // One table renderer: every `table.tbl` a page draws comes from tblTable or tblPanel. This sweep
@@ -552,4 +552,67 @@ test("an empty view names the chip and search that hide its rows, and its button
   assert.equal(run(`tblEmpty(t, "")`), '<div class="kb-card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
   assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
+});
+
+// One table: every list of records is a tblTab (search, key:value filters, facets, sort, tiles, pager,
+// the view in the URL). A tblRec, or a tblPanel or tblTable whose head is not tblHead over a served
+// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). OFF_TABLE_ALLOW is
+// today's count per file, and it may only shrink: each phase of the plan
+// why-the-fruck-ddi-tidy-star converts its lists and lowers or deletes its entries. A file not in it
+// draws no list off the shared table.
+const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
+const OFF_TABLE_ALLOW = {
+  "alerts.js": { n: 2, why: P(8) },
+  "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
+  "costs.js": { n: 6, why: P(7) },
+  "departments.js": { n: 3, why: P(4) },
+  "flow-intake.js": { n: 1, why: `${P(8)} done: the hourly table is a fixed per-hour breakdown of counts, not a list of records` },
+  "fleet.js": { n: 5, why: `${P(8)} C done: a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps wait for hub-core Step's Row (#4952)` },
+  "infra.js": { n: 1, why: `${P(6)} done: CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records` },
+  "log.js": { n: 1, why: P(2) },
+  "outbox.js": { n: 2, why: P(2) },
+  "projects.js": { n: 7, why: P(4) },
+  "releases.js": { n: 9, why: P(5) },
+  "reports.js": { n: 1, why: P(2) },
+  "settings.js": { n: 2, why: `${P(8)} done: an opened setting's schedule and history are detail inside one record, as an opened queue item's History is` },
+  "sprints.js": { n: 5, why: P(7) },
+  "watch.js": { n: 2, why: `${P(8)} PRs and blockers` },
+};
+const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
+// The first argument of a call, up to its top-level comma or close.
+const firstArg = (s) => { let d = 0, i = 0; for (; i < s.length; i++) { const c = s[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) { if (!d) break; d--; } else if (c === "," && !d) break; } return s.slice(0, i); };
+const offTable = (text) => {
+  const lines = text.split("\n");
+  return lines.flatMap((l, i) => {
+    if (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l)) return [];
+    return Array.from(l.matchAll(OFF_CALL)).filter((m) => m[1] === "tblRec" || !/\btblHead\(/.test(firstArg(lines.slice(i, i + 3).join(" ").slice(m.index + m[0].length)))).map(() => i + 1);
+  });
+};
+
+test("the off-table sweep counts tblRec and a bare-headed tblPanel or tblTable, not one over tblHead, and skips comments", () => {
+  const src = [
+    "const a = tblRec(rows, \"x\", COLS);",
+    "// tblRec(rows) in a comment",
+    "const b = tblPanel(tblHead(t, COLS), rows) + tblPanel(`<tr><th>a</th></tr>`, rows);",
+    "const c = tblPanel(on() ? tblHead(t, A) : tblHead(t, B), rows);",
+    "const d = tblTable(head, rows, \"rdjobs\");",
+  ].join("\n");
+  assert.deepEqual(offTable(src), [1, 3, 5], "a conditional tblHead head is on the table; a literal or variable head is not");
+});
+
+test("every list of records is the shared table: the off-table count per file only falls", () => {
+  const bad = [], got = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js") && f !== "table.js")) {
+    const s = offTable(readFileSync(new URL(f, dir), "utf8"));
+    if (s.length) got[f] = s;
+  }
+  for (const [f, lines] of Object.entries(got)) {
+    const a = OFF_TABLE_ALLOW[f];
+    if (!a) bad.push(`${f}: ${lines.length} list(s) off the shared table at ${lines.join(",")}, none allowed`);
+    else if (lines.length > a.n) bad.push(`${f}: ${lines.length} lists off the shared table, ${a.n} allowed (lines ${lines.join(",")})`);
+    else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, OFF_TABLE_ALLOW says ${a.n}: lower it, the list only shrinks`);
+  }
+  for (const f of Object.keys(OFF_TABLE_ALLOW)) if (!(f in got)) bad.push(`${f}: no list off the shared table left: delete its entry`);
+  assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
+  assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });

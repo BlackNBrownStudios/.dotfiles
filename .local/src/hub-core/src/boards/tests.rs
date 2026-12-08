@@ -868,3 +868,14 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
     );
     assert!(ask_trace(&Json("not json"), "A1").is_err());
 }
+
+#[test]
+fn the_budget_is_read_from_the_synced_store_not_this_machines_state() {
+    // The tools lease holder writes it and the fleet holder's Costs tab reads it: a per-machine
+    // file beside fleet-state left one of them stale (fleet-budget-pace, 2026-12-05).
+    assert_eq!(
+        budget(),
+        agent_core::store::root().join("budget").join("budget.json")
+    );
+    assert_ne!(budget().parent(), fleet_state().parent());
+}

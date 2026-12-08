@@ -48,14 +48,15 @@ The site renders the whole nav as HTML. The element only adds the phone menu, so
 
 ### Site switcher
 
-A site served on several hosts (agent-web: the front host, `work.`, `agents.`, `ops.`) lists its sites as the first group of `.kb-nav`, so a phone has one menu button and a desktop one sidebar. There is no second menu: the kit has no Apps dropdown.
+A site served on several hosts (agent-web: the front host, `work.`, `agents.`, `ops.`) lists its sites as the first group of `.kb-nav`, then the open site's own groups (never a heading repeating its name), so a phone has one menu button and a desktop one sidebar. There is no second menu: the kit has no Apps dropdown.
 
 ```html
 <nav class="kb-nav" aria-label="Sections">
   <div class="kb-group">Sites</div>
   <a class="kb-site" href="https://kblab.example">Overview</a>
   <a class="kb-site" href="https://ops.example" aria-current="true">Ops</a>
-  <div class="kb-group">Ops</div>
+  <div class="kb-group">Health</div>
+  <button>Alerts</button>
   <button aria-current="page">Infra</button>
   ...
 </nav>
