@@ -70,6 +70,7 @@ const TABS = [
   { tab: "home", row: `#home tr.jr` },
   { tab: "reports", row: `#reports tr.wr` },
   { tab: "flow", row: `#flow tr.qr` },
+  { tab: "tasks", row: `#tasks tr.jr` },
   { tab: "projects", row: `#p-cards tr.jr` },
   { tab: "projects", name: "projects-all", inner: "all", row: `#p-all tr.jr` },
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },

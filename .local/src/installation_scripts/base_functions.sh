@@ -654,7 +654,7 @@ install_gitleaks_release() {
 }
 
 # Every local Rust tool, not a subset: a node may hold the fleet lease, and the holder runs them all
-# (agent-action for agentctl's fall-through, hub for fleet-state's `hub needs --page`; ar-7433).
+# (agent-action for agentctl's fall-through, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
 build_fleet_tools() {
     build_local_rust_tools
 }

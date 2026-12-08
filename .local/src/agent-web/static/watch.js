@@ -8,19 +8,19 @@ const WATCH_HOURS = 24;
 // Fields that move on almost every tick and drown the stage changes; the feed hides lines that
 // change only these until "all changes" is on.
 const NOISY = ["sync", "tree"];
-const wst = { data: null, allChanges: false, ended: false, open: {} };
+const wst = { data: null, err: null, allChanges: false, ended: false, open: {} };
 
 // watch.log targets carry no tmux server ("dotfiles:2"); state.json's do ("hub/dotfiles:2").
 const shortTarget = (t) => String(t).split("/").pop();
 // watch.log times are the host's local time, as written by `date '+%Y-%m-%d %H:%M'`.
 const logTime = (ts) => new Date(ts.replace(" ", "T")).getTime();
 
-const refreshWatch = coalesce(async () => {
-  wst.data = await api("/api/watch");
-  setBuckets(wst.data.state && wst.data.state.vocab && wst.data.state.vocab.buckets);
-  if (st.tab === "sessions") { renderFacts(); sst.render(); }
-  if (st.tab === "log") renderLogChanges();
-});
+// /api/watch's answer, taken by each tab that reads it (Sessions, Log's Changes): the buckets'
+// colours are the state's vocabulary. A failed re-read keeps the last answer and says why.
+function watchTake(p) {
+  if (p.data !== undefined) { wst.data = p.data; setBuckets(wst.data.state && wst.data.state.vocab && wst.data.state.vocab.buckets); }
+  wst.err = p.err;
+}
 
 function sessionsOf() {
   const s = wst.data && wst.data.state;
@@ -90,8 +90,8 @@ function feed(now) {
 // Log's Changes section: fleet-state's transitions over the last day, newest first.
 function renderLogChanges() {
   const el = $("log-changes");
-  if (!wst.data) { el.innerHTML = '<div class="empty">Loading.</div>'; return; }
-  paint(el, `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed whole">${feed(Date.now())}</div>`);
+  if (!wst.data) { el.innerHTML = readPanel(wst.err, "Loading."); return; }
+  paint(el, stalePanel(wst.err) + `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed whole">${feed(Date.now())}</div>`);
 }
 $("log-changes").addEventListener("change", (e) => {
   if (e.target.matches("[data-all]")) { wst.allChanges = e.target.checked; renderLogChanges(); }
@@ -148,7 +148,7 @@ const rkt = tblTab({
   body: (t) => rankedBody(t.data),
 });
 async function loadCard(sid) {
-  try { ost.cards[sid] = await api(`/api/outcomes/card?sid=${encodeURIComponent(sid)}`); } catch (e) { ost.cards[sid] = e.message; }
+  try { ost.cards[sid] = await query(`/api/outcomes/card?sid=${encodeURIComponent(sid)}`); } catch (e) { ost.cards[sid] = e.message; }
   rkt.render();
 }
 function rankedBody(d) {
@@ -162,9 +162,10 @@ function rankedBody(d) {
       `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(r.why)}</td></tr>${card}`;
   }));
 }
-// Read when the section opens, and again when a link changed the view while it sat unread.
-const rankedRead = () => { if ($("sec-ranked").open && (!rkt.data || rkt.moved())) rkt.refresh(); };
-$("sec-ranked").addEventListener("toggle", (e) => { if (e.target.open && logShows("ranked")) rankedRead(); });
+// Read when the section opens, and again when a link changed the view while it sat unread; the
+// rows change once a night (its ready event marks them stale), so age alone never re-reads them.
+const rkQ = tblReads(rkt, { shown: () => logShows("ranked") && $("sec-ranked").open, stale: Infinity });
+$("sec-ranked").addEventListener("toggle", (e) => { if (e.target.open && logShows("ranked")) rkQ.show(); });
 $("log-ranked").addEventListener("click", (e) => {
   const row = e.target.closest("tr[data-sid]");
   if (!row) return;
@@ -172,7 +173,7 @@ $("log-ranked").addEventListener("click", (e) => {
   ost.open = ost.open === sid ? null : sid;
   if (ost.open && ost.cards[sid] == null) loadCard(sid); else rkt.render();
 });
-LOG_PARTS.push({ sec: "ranked", show() { rkt.render(); rankedRead(); }, onEvent() {} });
+LOG_PARTS.push({ sec: "ranked", show: rkQ.show, onEvent: rkQ.onEvent });
 
 // An overview section, open until the reader folds it, or with `shut` shut until the reader opens it;
 // the fold is remembered across re-renders by its key. title is text, n the count its summary shows.
@@ -184,5 +185,6 @@ $("scroll").addEventListener("change", (e) => {
   if (e.target.matches("[data-ended]")) wst.ended = e.target.checked;
   sst.render();
 });
-const logWatchFeed = pushed("log", ["watch"], refreshWatch, () => logShows("changes"));
-LOG_PARTS.push({ sec: "changes", show() { renderLogChanges(); logWatchFeed.show(!wst.data); }, onEvent: logWatchFeed.onEvent });
+// fleet-state writes every minute: Changes reads again on its event while it shows.
+const watchLogQ = queryTab("log", { shown: () => logShows("changes"), reads: () => ["/api/watch"], got: watchTake, draw: renderLogChanges, kinds: ["watch"] });
+LOG_PARTS.push({ sec: "changes", show: watchLogQ.show, onEvent: watchLogQ.onEvent });

@@ -7,7 +7,7 @@
 //! whole; All names each profile's open Focus count, whose rows are the Daily tab's
 //! (focustab.rs).
 //!
-//! j/k pick a row, `/` searches (`lane:agent`, `-tag:ai`), `f` steps the chip, `S` flips the sort,
+//! j/k pick a row, `/` searches (`owner:agent`, `-tag:ai`), `f` steps the chip, `S` flips the sort,
 //! Esc clears the view. A row's own keys come first: a, s, d/D, x/X, m, e, t/T, + and - add,
 //! start, finish, drop (with why, or the id it duplicates), move (to a project or a version),
 //! edit, tag and untag, and step a row a release sooner or later through `notes ptask --exact`,
@@ -15,6 +15,7 @@
 //! the sheet at the row. This file writes nothing: it hands the app a `tasks::Write`, and a row
 //! edited since the read fails in `notes` and the page re-reads.
 
+use hub_core::table::View;
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
@@ -61,7 +62,7 @@ pub struct Prompt {
 /// The table's columns, in `tasks::Row`'s COLUMNS order so the sort mark lands on its header.
 /// The row's whole text is the preview's, under the rows.
 const HEADER: [&str; 16] = [
-    "SECTION", "TYPE", "AREA", "TITLE", "EPIC", "PRIORITY", "STATE", "WHEN", "PROJECT", "LANE",
+    "SECTION", "TYPE", "AREA", "TITLE", "EPIC", "PRIORITY", "STATE", "WHEN", "PROJECT", "OWNER",
     "ID", "VERSION", "SIZE", "PTS", "TIER", "SINCE",
 ];
 
@@ -434,14 +435,16 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
     }
 }
 
-fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
+/// On the tree chip in its own order, the title steps in by the row's depth.
+fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
+    let tree = view.chip_order::<Row>().is_some();
     let prio = prio_style(&r.priority, p);
     let state = if r.state == "doing" {
         cell("doing", p.good())
     } else {
         cell(r.state.clone(), Default::default())
     };
-    let mut title = r.title.text().to_string();
+    let mut title = "  ".repeat(if tree { r.depth } else { 0 }) + r.title.text();
     if r.requested {
         title += "  #requested";
     }
@@ -457,7 +460,7 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
         state,
         or_dash((!when.is_empty()).then_some(when.as_str())),
         or_dash(r.project.as_deref()),
-        r.lane.clone().into(),
+        r.who().to_string().into(),
         or_dash(r.id.as_deref()),
         or_dash(r.version.as_deref()),
         or_dash(r.size.as_deref()),
@@ -528,9 +531,9 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             .iter()
             .zip(tasks::section_labels(
                 &rows.iter().map(|r| **r).collect::<Vec<_>>(),
-                !v.table.view.sort.is_empty(),
+                v.table.view.sorted::<Row>(),
             ))
-            .map(|(r, s)| row(r, s, p))
+            .map(|(r, s)| row(r, s, &v.table.view, p))
             .collect(),
         // Indices are HEADER's: the area stays with the title, the type and points drop first.
         keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 13, 11, 12, 15, 14],
@@ -757,11 +760,11 @@ pub(crate) mod tests {
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
         let mut v = TaskView::default();
-        // Board opens on `mine`, the human sheet's open tasks; the agent board and the epics are
-        // the next two chips.
+        // Board opens on `mine`, the open tasks the human owns; the agents' tasks, the epics and
+        // each project's tree are the next three chips.
         let s = text(&f, &v, 120);
         assert!(
-            s.contains("mine 2  agents 1  epics 0  all 4  in progress 0  held 0"),
+            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0  held 0"),
             "{s}"
         );
         v.table.view.state = "all".into();
@@ -780,7 +783,7 @@ pub(crate) mod tests {
         assert!(s.contains("11-03  pr 63"), "{s}");
         assert!(at("FOCUS  bnb 1 open, in the daily note") < at("PRIORITY"));
         assert!(
-            at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("LANE"),
+            at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("OWNER"),
             "{s}"
         );
         assert!(s.contains("demo"), "{s}");
@@ -834,7 +837,7 @@ pub(crate) mod tests {
         v.table.view.state = "all".into();
 
         v.key(key('/'), Some(&f), 10);
-        typed(&mut v, &f, "lane:agent");
+        typed(&mut v, &f, "owner:agent");
         enter(&mut v, &f);
         assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
         assert!(
@@ -871,7 +874,7 @@ pub(crate) mod tests {
         assert_eq!(
             v.key(key('l'), Some(&f), 10),
             Ask::Pass,
-            "the lane filter is /lane:"
+            "the owner filter is /owner:"
         );
 
         v.table.view.q = "nothing like it".into();
