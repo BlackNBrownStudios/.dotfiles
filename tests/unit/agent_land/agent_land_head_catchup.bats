@@ -155,7 +155,7 @@ no_merge_up() {
   assert_output 0
 }
 
-# A cancelled check (a ci-front label moved the pool run to a hosted one) and the newer run of its workflow, queued on the head
+# A cancelled check (a newer run replaced it) and the newer run of its workflow, queued on the head
 SUPERSEDED='[{"name":"Checks","bucket":"cancel","workflow":"Checks","event":"pull_request","completedAt":"2026-11-27T18:00:00Z","link":"https://github.com/o/r/actions/runs/1/job/2"}]'
 QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-27T18:01:00Z","startedAt":""}]'
 

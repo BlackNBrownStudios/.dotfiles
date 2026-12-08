@@ -13,7 +13,6 @@ cmd_bump() {
   # The row is where the order reads it (row_prios); notes writes it, so the lock goes first.
   unlock
   row_prio_write "$f" "$prio"
-  front_sync "$slug"
   # Priority never overrides an after: (a dependency claim), so an urgent item it holds says so.
   local after hold
   after="$(fm_get "$f" after)"
@@ -124,7 +123,6 @@ cmd_set() {
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
-  [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
