@@ -138,14 +138,14 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   assert.match(panel.innerHTML, /game inbox on\./);
 });
 
-test("an inbox switch marks the review and Settings' registry stale (it shows the inbox too)", async () => {
+test("an inbox switch marks the review and Flow's project tables stale (they show the inbox too)", async () => {
   await shown();
-  run(`querySet("/api/settings", { groups: [] })`);
+  run(`querySet("/api/settings/projects", { intake: {} })`);
   assert.equal(run(`queryPeek(TRI_API).stale`), false, "the inbox was just read");
   const b = { dataset: { t: "inbox", p: "home/game", v: "on" }, disabled: false, tagName: "BUTTON" };
   for (const f of on.click) await f({ target: { closest: () => b } });
   for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
-  assert.equal(run(`queryPeek("/api/settings").stale`), true, "Settings reads again on its next show");
+  assert.equal(run(`queryPeek("/api/settings/projects").stale`), true, "Flow reads the project tables again on its next show");
   assert.equal(run(`queryPeek(TRI_API).stale`), true, "the inbox is due a read: the panel's queryTab reads it");
 });
 

@@ -3,7 +3,7 @@
 #
 #   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
 #       [--weight heavy|light] [--after slug|row-id[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
-#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
+#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--why <reason>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
 #       A --running add (or a session's own claim) on a machine that is not the fleet lease holder records `host:` too, with or without a worktree session, so the holder's reap checks that worker's tmux or Claude processes, not its own (hand_host).
@@ -11,6 +11,8 @@
 #       --want is refused (caller_headless, lib/caller.sh: the kind is `agent-panel caller`'s, never an env var's).
 #       --want names the channel a human's want came in by (`notes ptask add --want`): its story row gets #requested from
 #       the notes writer. Without it the row carries no stamp, as a session's own add does not.
+#       --why names the reason of the story row (`notes ptask add --why`, a slug of priority-reasons.tsv): the row gets #why/<slug>, which the
+#       intake gate reads. A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
 #       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
 #       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
 #       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
@@ -19,7 +21,7 @@
 #       The human's own add that links a row (--running --row, the title's row) with an explicit --priority retags that row.
 #       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (landing_after).
-#       A plan phase or validate item (stack_dependent) after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
+#       A plan phase that is no check, or a validate item (stack_dependent), after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
 #       (hold_for HOLD_STACK, `stacked_on` in list --json; gate after/<row-id> clears with stack: <slug>), fleet-dispatch starts it in a worktree cut from that PR's
 #       head, and agent-land refuses it (exit 4) until that slug closed ok. A phase's PR in another project's repo is no base (its checkout lacks the commit): that after: holds until the close (stack_same_checkout); a validate item still stacks, and dispatch cuts it in the PR's repo, since it lands that PR. A validate item's --pr is the PR it reviews (review_pr:): it stacks on that PR while it is open, its author live or closed ok. A dependency closed unmerged stays a dead hold. Any other --after holds until that slug closed ok, open PR or not.
 #       One owner per piece of work (live_owner): an add is refused, naming the live item, when it names a cause: tag, a --row, a --pr
@@ -154,8 +156,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/item.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/gates.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/add.sh"
@@ -277,7 +277,7 @@ ACTIVE="queued running waiting review"
 # The one closer, beside this script (TMUX_CLOSE when the script runs from a copy, as in tests).
 TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 
-# take_lock [-s]: every taker passes through .gate and closes it once in. A waiting writer holds the
+# The queue lock (take_lock, lib/core.sh; taken by the store core, queue/lock.rs): every taker passes through .gate and lets it go once in. A waiting writer holds the
 # gate, so a new read queues behind it and the writer waits only for the reads already in. Why: flock
 # lets a shared taker in while an exclusive one waits, so overlapping lists (agent-web, hub, panel,
 # dispatch, about 16 at once under load) held .lock shared without a gap and every write timed out
@@ -290,15 +290,15 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
 # 8>&- (memo, the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
-# can tell it from a refusal and take the lock again. Each timeout appends one lock_miss line.
+# can tell it from a refusal and take the lock again. Each timeout appends one line to AQ_LOCK_MISS_LOG naming the holders (lock-miss reads it).
 LOCK_BUSY=$EX_TEMPFAIL
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
 AQ_HEADERLESS_LOG="$AQ_DIR/headerless.log"
 
-# item_twins <slug> <file>... -- stop the whole command, from inside a $(...) too (AQ_TWIN_SIG, trapped
-# at the entry point), so no caller reads either copy as the item and an add that asks whether the slug
+# A slug in two active files stops the whole command, from inside a $(...) too (store_rc sends AQ_TWIN_SIG,
+# trapped at the entry point), so no caller reads either copy as the item and an add that asks whether the slug
 # is queued does not read no. The hand repair keeps the copy that is right and deletes the other.
 AQ_TWIN_SIG=USR1
 
@@ -325,7 +325,8 @@ AQ_EX_HELD=5
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
-# A promote's add (--from board:<project>:<id>) whose row another live item already works or takes (live_owner row):
+# A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
+# linked before the lock) another live item already works or takes (live_owner row; board_row_owner, story_owner):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).
@@ -707,21 +708,21 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 # store-sync runs in 20 s on 2026-12-05 (ar-7705). The one write a read verb makes, show rewriting an
 # active plan item's phases:, arms the hook itself (phases_resolve). A read sees the store as of this
 # host's last write or store-sync.timer pass; a transition reads origin's copy first (store-sync fresh,
-# below). A verb not in the list syncs, so a new writer is never left unpushed.
+# below), and so does a show that finds no item here (cmd_show). A verb not in the list syncs, so a new
+# writer is never left unpushed.
+# `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
+[ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
 AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss credit-of overlaps grant-names ask-holds human-work"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
 trap 'exit 1' "$AQ_TWIN_SIG"
-# A transition reads origin's copy of its item first (store-sync fresh), outside the queue lock; fresh
-# bounds its own wait on the sync lock, so it is never killed mid-merge. Decided on a clone a sync
-# interval behind, a start, claim or close of an item another host had already moved went to lost/ and
-# tripped store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
-# dispatcher's start, 2026-12-03). Same guards as the hook.
+# A transition reads origin's copy of its item first (fresh_item). Decided on a clone a sync interval
+# behind, a start, claim or close of an item another host had already moved went to lost/ and tripped
+# store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
+# dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  claim | cancel | return | move | requeue | handoff | start | reopen)
-    [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${2:-}" != [A-Za-z0-9]* ]] ||
-      AGENT_STORE_HOOK=1 store-sync fresh "$2" 8>&- </dev/null >/dev/null 2>&1 || true ;;
+  claim | cancel | return | move | requeue | handoff | start | reopen) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in

@@ -220,7 +220,7 @@ file_story() {
   # `--detail=`: a brief that opens with a dash is its value. The last is exactly `item: <slug>`, which triage reads to set the item's row: when the outbox takes the row (exit 4).
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
-  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
+  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" ${AQ_STORY_WHY:+--why "$AQ_STORY_WHY"} -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
   id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}; story_overlap "$out"
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
@@ -409,6 +409,18 @@ board_row_owner() {
   own="$(live_owner row "${1#board:}")" || die "could not check the queue for an item on row ${1##*:}"
   own="${own%%$'\t'*}"
   [ -z "$own" ] || { echo "agent-queue: row ${1##*:}: $own already works that row; its landing closes it" >&2; exit "$AQ_EX_OWNED"; }
+}
+
+# story_owner <slug> <board> <row id> -- the story row an add links is refused the same way, exit AQ_EX_OWNED, when
+# another live item works or takes it: an open twin notes hands back (exit 3) or a --row checked before the lock
+# is still one row. ar-8037: an epic two rollups listed queued verify-bar-93-4 and verify-bar-93-1 on bar-258.
+# A --running add is refused too (two items on one row lose a close), and told to claim the owner, as --row is.
+story_owner() {
+  local own
+  [ -n "$3" ] || return 0
+  own="$(live_owner row "$2:$3" "$1")" || die "could not check the queue for an item on row $3"
+  own="${own%%$'\t'*}"
+  [ -z "$own" ] || { echo "agent-queue: $1 is not queued: row $3: $own already works that row; its landing closes it${running:+ (a session doing that work records itself on it: agent-queue claim $own)}" >&2; exit "$AQ_EX_OWNED"; }
 }
 
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
@@ -609,6 +621,7 @@ add_parse_args() {
       --epic) epic="${2:?}"; shift 2 ;;
       --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
+      --why) story_why="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; shift 2 ;;
       --running) running=1; shift ;;
@@ -688,6 +701,20 @@ add_resolve() {
   [ -n "$slug" ] || die "could not derive a slug; pass --slug"
 }
 
+# add_row_type: the add's `type(area): title` on the first line or --title, parsed by the grammar's one home
+# before the lock (ar-5606), into cmd_add's ctype, carea, line and ctitle. Its title (the line itself when it is
+# untyped) is what land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
+add_row_type() {
+  line="$(head -1 <<<"${title:-$text}")"
+  ctype='' carea='' ok='' ctitle="$line"
+  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
+    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
+  else
+    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
+  fi
+  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
+}
+
 # add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
 add_admit() {
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
@@ -701,17 +728,6 @@ add_admit() {
     check_after "$after" "$slug"
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
-  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
-  # its title (the line itself when it is untyped) is what land_step reads.
-  local line ctitle
-  line="$(head -1 <<<"${title:-$text}")"
-  ctype='' carea='' ok='' ctitle="$line"
-  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
-    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
-  else
-    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
-  fi
-  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
   # A queue item's landing of its open PR is work under way, not a new idea (land_step).
   under_way=''
   [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1
@@ -828,7 +844,8 @@ add_story() {
   done <<<"$story"
   story="$kept_lines"
   story_refused "$story" "$slug" "$project"; [ -z "$story" ] || IFS=$'\t' read -r sboard sprof srow <<<"$story"
-  [ -z "$linked_row" ] || brief_to_row "$sboard" "$sprof" "$srow" "$text"
+  # A row another live item works is refused before its brief takes this add's lines; add_write checks again under the lock.
+  [ -z "$linked_row" ] || { story_owner "$slug" "$sboard" "$srow"; brief_to_row "$sboard" "$sprof" "$srow" "$text"; }
   # A --running add that named no priority records its row's (ar-4374: a default high made 167 of 641
   # high done items, 11-19..21, session records of normal rows).
   if [ -n "$running" ] && [ -n "$linked_row" ] && [ -z "$priority_given" ]; then
@@ -849,6 +866,7 @@ add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
   add_owners "$slug" "$tags" "$pr" "$text" "$from"
+  story_owner "$slug" "$sboard" "$srow"
   mkdir -p "$AQ_DIR/$state"
   local f tmp
   f="$AQ_DIR/$state/$(date +%Y%m%d-%H%M%S)-$slug.md"
@@ -911,12 +929,13 @@ overlap_settle() {
 # promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
+  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
+  local -x AQ_STORY_WHY="$story_why"   # add --why, read by file_story on every route that files a row (add_story, add_board_hold, overflow_row)
   after="$(word_list "$after")"
   priority="$(add_priority "$priority" "$priority_given$running$want$dry" "$planf" "$tags" "$from")" || exit 1
   # A session's --running add with no priority files its new story at normal, real work in its turn; a
@@ -925,8 +944,9 @@ cmd_add() {
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   add_check_args
   add_resolve
+  add_row_type
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
+  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit
   add_hold
   add_takes
@@ -937,32 +957,22 @@ cmd_add() {
   overlap_settle
 }
 
-# dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did
-# not happen is told where the ones that did are. Before it, the reason reached only the filer's stderr.
-dispatch_log() {
-  local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write)}" || return 2
-  mkdir -p "$d" && printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$d/log.md"
-}
-
 # start_at_add <file> <slug> <priority> -- start a just-queued item now: a plan session, the human's
 # urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
 # session or with --want (a normal or low one still waits its turn), and each queued phase of the human's urgent or
 # high --plan (a held one waits for a pass: hold_reason). Not a normal or low one (waits_turn), not under the dispatch hold.
-# Every outcome but a start is logged here; fleet-dispatch start logs the start itself.
+# Every outcome but a start is said here; fleet-dispatch start records the start itself (a dispatch `started` event).
 start_at_add() {
   local h w
-  w="$(waits_turn "$2" "$3")" && { echo "$w"; dispatch_log "start now: ${w#agent-queue: }"; return 0; }
+  w="$(waits_turn "$2" "$3")" && { echo "$w"; return 0; }
   # A free desk resource still goes to its best-ranked waiter first (desk_wait).
   h="$(hold_reason "$1")"
-  [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; dispatch_log "start now: $2 waits its turn ($h)"; return 0; }
-  w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; dispatch_log "start now: ${w#agent-queue: }"; return 0; }
+  [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; return 0; }
+  w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; return 0; }
   # The starter writes this item back through this script: free the lock, and keep the fd out of tmux.
   unlock
-  fleet-dispatch start --item "$2" || {
+  fleet-dispatch start --item "$2" ||
     echo "agent-queue: $2 could not start now, so it stays queued for the next dispatch pass" >&2
-    dispatch_log "start now: $2 could not start now, so it stays queued for the next dispatch pass"
-  }
 }
 
 # start <slug> -- start a queued item now through start_at_add, with its guards (a low one, a desk

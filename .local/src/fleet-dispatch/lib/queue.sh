@@ -577,7 +577,7 @@ unpark_preempted() {
     if [ -z "$held" ]; then keep=$(weight_units "$(jq -r '.weight // "light"' <<<"$first")")
     else
       held="unpark keeps no run units for $(runs_now_label "$first") $(jq -r .slug <<<"$first"): $held"
-      say "$held"; [ "$DRY" = 1 ] || logline "$held"
+      say "$held"
     fi
   fi
   free=$(( $(holder_units) - $(live_units) - keep ))
@@ -592,9 +592,9 @@ unpark_preempted() {
     # A bulk wake: each takes one from the shared budget (wake-pace.sh), the rest wait for a later pass.
     wake_take preempt "$key" || { say "unpark $key waits for the wake budget"; break; }
     if out=$(claude-acct unpark "$key" 2>&1); then
-      say "unparked $key"; logline "unparked $key"
+      say "unparked $key"
     else
-      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; logline "unpark $key failed: $out"; continue
+      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; continue
     fi
     free=$(( free - units ))
   done <<<"$ledgers"

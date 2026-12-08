@@ -151,7 +151,11 @@ load 'main'
   assert_equal "$(jq -r .units_max <<<"$output")" 6
   # At the cap the held reason names the run units, not the pace target.
   DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used\tslots'
+  assert_equal "$(jq -r '[.could_start, .held, .held_kind] | @tsv' <<<"$output")" $'0\trun units: every one of the 1 is used, and no worker has one free\tslots'
+  # A placed worker with free units is room the pass starts into (pass_room): no hold, and could_start counts it.
+  WORKER_MAX_LIVE=2 worker '2.0 16 1 50' true
+  DISPATCH_HOLDER_MAX_LIVE="holder-a:1" run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.slots_free, .workers_free, .could_start, .held] | @tsv' <<<"$output")" $'0\t2\t2\t'
   for bad in holder-a "holder-a:two" "holder-a:1 holder-a:2"; do
     DISPATCH_HOLDER_MAX_LIVE=$bad run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
     assert_failure 78
@@ -211,10 +215,7 @@ load 'main'
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
   two_items
   export DISPATCH_START_LOAD=1
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  { printf -- '- %s started s1 on agents (hand) for app: queue item a\n' "$(date -d '-1 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s2 on agents (hand) for app: queue item b\n' "$(date -d '-2 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s3 on agents (hand) for app: queue item c\n' "$(date -d '-30 min' '+%Y-%m-%d %H:%M')"; } > "$FLEET_DISPATCH_DIR/log.md"
+  dispatch_started '-1 min' a; dispatch_started '-2 min' b; dispatch_started '-30 min' c
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r '[.starting, .load_pending, .load_room] | @tsv' <<<"$output")" "$(printf '2\t2.0\t%s' "$(awk -v c="$(nproc)" 'BEGIN { printf "%g", c * 0.7 - 0.1 - 2 }')")"
@@ -245,7 +246,8 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial "plus $(nproc).0 for 1 started in the last 5 min"
   # the start ages out of the window: the load average has had its minutes
-  sed -i "s/^- [0-9-]* [0-9:]* started /- $(date -d '-6 min' '+%Y-%m-%d %H:%M') started /" "$FLEET_DISPATCH_DIR/log.md"
+  jq -c --arg ts "$(date -d '-6 min' --iso-8601=seconds)" 'if .stage == "dispatch" and .action == "started" then .ts = $ts else . end' \
+    "$NOTES_FIXTURE/log.jsonl" > "$SANDBOX/log.new" && mv "$SANDBOX/log.new" "$NOTES_FIXTURE/log.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'1\t0'
 }
@@ -271,7 +273,7 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.live_runs, .live_hand, .held_kind] | @tsv' <<<"$output")" $'1\t1\tslots'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'run units: 1/1 used, 0 free (heavy 2, light 1), 1 more started by hand'
+  assert_output --partial 'run units: 1/1 used, 0 free (heavy 2, light 1), 0 more free on the workers, 1 more started by hand'
   export DISPATCH_TARGET_AWAY=6
   echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
