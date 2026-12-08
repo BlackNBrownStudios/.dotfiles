@@ -20,7 +20,7 @@ const doc = { getElementById: (id) => (ROOTS.has(id) ? box : el()), addEventList
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
-let dirNow = { sections: [], skipped: [], unlisted: [] };
+let dirNow = null;
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -30,7 +30,7 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path === "/api/directory" ? dirNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path.startsWith("/api/directory") ? dirNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
 const scripts = new Set(["kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "overview.js"]);
@@ -49,11 +49,21 @@ const sections = () => [
   { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },
   { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
 ];
-const directory = () => ({ sections: [
-  { id: "media", title: { role: "title", text: "Media" }, hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
-  { id: "ops", title: { role: "title", text: "Ops" }, hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
-], skipped: [], unlisted: [] });
-const draw = async (d, secs = sections(), dir = { sections: [], skipped: [], unlisted: [] }) => {
+// /api/directory as hub_core::sites::DirHost rows under hub_core::table's summary (one `all` chip,
+// the section facet, each system's link).
+const dirAnswer = (rows, o = {}) => {
+  const counts = [...new Set(rows.map((r) => r.section))].map((v) => ({ value: v, n: rows.filter((r) => r.section === v).length, pct: 0, on: false, q: `section:${v}` }));
+  const col = (key, role = "") => ({ key, sort: null, next_sort: key, next_dir: "desc", role });
+  return { rows, skipped: [], unlisted: [], table: { q: "", state: "", sort: "", dir: "desc", total: rows.length, shown: rows.length,
+    states: [{ name: "all", n: rows.length }], columns: [col("system", "lead"), col("section", "glance"), col("host")],
+    facets: [{ key: "section", on: [], clear: "", values: counts }], links: rows.map((r) => ({ system: r.url })) }, ...o };
+};
+const directory = () => dirAnswer([
+  { name: "Jellyfin", section: "Media", host: "jf.example", url: "https://jf.example" },
+  { name: "Photos", section: "Media", host: "ph.example", url: "https://ph.example" },
+  { name: "Grafana", section: "Ops", host: "g.example", url: "https://g.example" },
+]);
+const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
   run("st.tab = 'kblab'");
   run("TABS.kblab").show();
@@ -69,10 +79,10 @@ const drawRoot = async (id, d, secs = sections()) => {
   return box.innerHTML;
 };
 
-test("the Overview is a strip to each site, then Work, Agents and Ops, each card linking to its tab", async () => {
+test("the Overview is Work, Agents and Ops, each heading opening its site root and each card its tab", async () => {
   const h = await draw(answer(vitals()));
   assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
-  assert.match(h, /<a href="#home">Work -&gt;<\/a>.*<a href="#agents">Agents -&gt;<\/a>.*<a href="#ops">Ops -&gt;<\/a>/, "each site opens on its root");
+  assert.doesNotMatch(h, /Work -&gt;<\/a>/, "no strip: the switcher and the headings open each site");
   assert.match(h, /<a class="seclink" href="#agents"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/);
   assert.match(h, /<a class="seclink" href="#ops"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
@@ -161,21 +171,30 @@ test("the Ops root draws only its cards, no vitals, keeping the last read under 
   assert.match(await drawRoot("ops", answer(vitals()), [{ site: "ops", title: "Ops", cards: [] }]), /<div class="empty">no data<\/div>/);
 });
 
-test("the Directory comes last: every system under its section, each opening in a new tab", async () => {
+test("the Directory comes last: one table of every system, its section a facet, each opening in a new tab", async () => {
   const h = await draw(answer(vitals()), sections(), directory());
   assert.ok(reads.includes("/api/directory"), reads.join(" "));
   assert.ok(h.indexOf("sec-ops") < h.indexOf("sec-directory"), "after the cards");
   assert.match(h, /<h2 class="sec" id="sec-directory">Directory <span class="n">3<\/span><\/h2>/);
-  assert.match(h, /<h3 class="sec">Media <span class="n">2<\/span><\/h3>.*Jellyfin.*Photos.*<h3 class="sec">Ops <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">jf.example<\/td>/);
-  assert.match(h, /<th data-role="lead">system<\/th>/, "a phone keeps the name as each row's lead");
+  assert.equal(h.match(/<table class="tbl/g).length, 1, "one table, not one per section");
+  assert.doesNotMatch(h, /<h3 class="sec">/, "no heading per section");
+  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">Media<\/td><td class="muted">jf.example<\/td>/);
+  assert.match(h, /<th data-role="lead" data-label="system">/, "a phone keeps the name as each row's lead");
+  assert.match(h, /data-fkey="section"/, "the section facet");
+  assert.match(h, /<input id="dir-q" data-tsearch/, "the search box");
+});
+
+test("the Directory reads under the URL's view, so a section pick is a link", async () => {
+  run("st.views.kblab = 'q=section%3AMedia'");
+  try { await draw(answer(vitals()), sections(), directory()); } finally { run("st.views.kblab = ''"); }
+  assert.ok(reads.includes("/api/directory?q=section%3AMedia"), reads.join(" "));
 });
 
 test("a host left out of the Directory is named, and an empty list says no data", async () => {
   const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: ["Status"] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
   assert.match(h, /Left out, no URL to open: Status/);
-  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><div class="empty">no data<\/div>/);
+  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><\/div>.*<div class="empty">no data<\/div>/);
 });
 
 test("a hub-core site with no host in the list is named as not read", async () => {

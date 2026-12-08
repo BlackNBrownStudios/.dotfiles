@@ -1,0 +1,132 @@
+#!/usr/bin/env bats
+# overlay_gate (lib/overlay.sh, hc-1859): a public dotfiles PR whose head the queue doc suites find red against
+# private main, and green at its base, is held until the private row it needs lands. Real git and bats over
+# two sandbox repos: the public one's queue-doc.yml names one suite, ids.bats, which checks that every id the
+# public code names is a row of the private repo (and, with a `both` file, every row an id: a fact checked both ways).
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
+  T=$BATS_TEST_TMPDIR
+  export XDG_CACHE_HOME="$T/cache" AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_PRIVATE="$T/priv" AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  echo '[]' >"$T/hits.json"
+
+  # The public repo: main names id a; the PR head names b too.
+  git init -q --bare -b main "$T/pub.git"
+  git clone -q "$T/pub.git" "$T/pub" 2>/dev/null
+  mkdir -p "$T/pub/.github/workflows" "$T/pub/tests/unit"
+  printf 'jobs:\n  run: public/tests/vendor/bats-core/bin/bats public/tests/unit/ids.bats\n' >"$T/pub/.github/workflows/queue-doc.yml"
+  cat >"$T/pub/tests/unit/ids.bats" <<'EOF'
+@test "every id the code names is a private row" {
+  for id in $(cat "$BATS_TEST_DIRNAME/../../code.ids"); do grep -qx "$id" "$DOTFILES_PRIVATE/rows" || { echo "no row: $id"; return 1; }; done
+}
+@test "every private row is an id the code names" {
+  [ -f "$BATS_TEST_DIRNAME/../../both" ] || return 0
+  for id in $(cat "$DOTFILES_PRIVATE/rows"); do grep -qx "$id" "$BATS_TEST_DIRNAME/../../code.ids" || { echo "no id: $id"; return 1; }; done
+}
+EOF
+  echo a >"$T/pub/code.ids"
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm base && git -C "$T/pub" push -q origin main 2>/dev/null
+  git -C "$T/pub" checkout -qb pr-42
+  printf 'a\nb\n' >"$T/pub/code.ids"
+  git -C "$T/pub" commit -qam 'names b'
+
+  # The private repo: main has row a; its open PR #7 adds b.
+  git init -q --bare -b main "$T/priv.git"
+  git clone -q "$T/priv.git" "$T/priv" 2>/dev/null
+  echo a >"$T/priv/rows"
+  git -C "$T/priv" add -A && git -C "$T/priv" commit -qm base && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" checkout -qb row-b
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin HEAD:refs/pull/7/head 2>/dev/null
+  git -C "$T/priv" checkout -q main
+}
+
+# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed.
+land() {
+  cd "$T/pub"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/.local/src/agent-land/lib/overlay.sh"
+  pr_open_naming() { cat "$T/hits.json"; }
+  dry=1 pr=42 pr_ref=${1:-o/r#42} item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
+  overlay_gate
+}
+
+# private_pr [N]: the forge search finds the open private PR #N (7) naming the item.
+private_pr() {
+  echo '[{"number":'"${1:-7}"',"repository":{"nameWithOwner":"kblack0610/.dotfiles-private"},"body":"Item: hc-x","forge":"fj"}]' >"$T/hits.json"
+}
+
+@test "a head red against private main with no private PR naming its item is refused, naming the case" {
+  run land
+  assert_failure 2
+  assert_output --partial 'tests/unit/ids.bats: every id the code names is a private row'
+  assert_output --partial 'no open Forgejo .dotfiles-private PR names hc-x'
+}
+
+@test "a head red against private main is refused, naming the open private PR to land first with --partial" {
+  private_pr
+  run land
+  assert_failure 2
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+  assert_output --partial 'agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x --partial'
+}
+
+@test "a head still red with the private PR applied is refused, naming both" {
+  private_pr 9
+  git -C "$T/priv" checkout -qb wrong && echo c >>"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row c, not b' && git -C "$T/priv" push -q origin HEAD:refs/pull/9/head 2>/dev/null
+  git -C "$T/priv" checkout -q main
+  run land
+  assert_failure 2
+  assert_output --partial 'still red with kblack0610/.dotfiles-private#9 applied'
+}
+
+@test "once the private row is on private main the head lands, and the clones are gone" {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  run land
+  assert_success
+  assert_output --partial 'the queue doc suites pass with #42 against private main'
+  [ -z "$(ls -A "$T/cache/agent-land")" ]
+}
+
+@test "a case already red at the base is not the head's: it does not hold the landing" {
+  echo z >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'no row a' && git -C "$T/priv" push -q origin main 2>/dev/null
+  run land
+  assert_success
+  assert_output --partial 'the queue doc suites pass with #42'
+}
+
+@test "a fact checked both ways lands the head first, with a line naming the private PR to land next" {
+  private_pr 8
+  touch "$T/pub/both"
+  git -C "$T/pub" add both && git -C "$T/pub" commit -qm both
+  git -C "$T/pub" push -q origin HEAD:main 2>/dev/null && git -C "$T/pub" fetch -q origin
+  printf 'a\nb\nc\n' >"$T/pub/code.ids"
+  git -C "$T/pub" commit -qam 'names c'
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" checkout -qb row-c && printf 'a\nb\nc\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row c' && git -C "$T/priv" push -q origin HEAD:refs/pull/8/head 2>/dev/null
+  run land
+  assert_success
+  assert_output --partial 'each need the other'
+  assert_output --partial 'land it next (agent-land 8 --repo kblack0610/.dotfiles-private --item hc-x)'
+}
+
+@test "a PR in any other repo runs nothing" {
+  rm -rf "$T/priv"
+  run land Kblack0610/other#42
+  assert_success
+  assert_output ''
+}
