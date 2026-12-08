@@ -433,16 +433,16 @@ function didLine(out) {
 }
 
 const ROW_GONE = /no open focus item matches/;
-// Runs a notes row of the action table with `params` through mutate (pending on `button`), asking
-// first when the row says to; then reads the note again and says what it printed or why it refused. True when it ran.
-async function runAction(name, params, button) {
+// Runs a notes row of the action table with `params` through mutate, asking first when the row
+// says to; then reads the note again and says what it printed or why it refused. True when it ran.
+async function runAction(name, params) {
   const a = [...actsOn("daily"), ...actsOn("focus")].find((x) => x.name === name);
   if (!a || refusedBusy()) return false;
   const q = `${a.label}: ${a.describe}?`;
   const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
   let err = null;
   fcs.busy = true;
-  const res = await mutate({ action: name, params, ask, button, say: (m) => { err = m; } });
+  const res = await mutate({ action: name, params, ask, say: (m) => { err = m; } });
   fcs.busy = false;
   if (!res && !err) return false;
   // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,

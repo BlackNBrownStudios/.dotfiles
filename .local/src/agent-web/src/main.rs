@@ -1028,14 +1028,7 @@ async fn home_inputs(
     let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
-        let mut home = hub_core::home::build(
-            Some(&p.state),
-            Some(&queue),
-            Some(&*feed),
-            Some(&infra),
-            hub_core::jobs::now(),
-        );
-        home.set_proposals(&p.open);
+        let home = cards::build_home(&p, &queue, &feed, &infra);
         (home, p.state.clone(), queue)
     })
     .await
