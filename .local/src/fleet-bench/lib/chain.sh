@@ -883,8 +883,9 @@ chain_snapshot() {
   if [ "${#rest[@]}" = 0 ]; then printf '%s\n' "$over"; return 0; fi
   FIX_SINCE=0
   base=$(chain_cached "$t" "$DIR/chain.0.counts" chain_counts "${rest[@]}") || return 1
-  # the watermarked lines win over the full count's
-  awk -F= 'NR == FNR { seen[$1]; print; next } !($1 in seen)' <(printf '%s\n' "$over") <(printf '%s\n' "$base")
+  # the watermarked lines of the fix keys win over the full count's; a line of any other key comes from the full count
+  awk -F= -v keys="$CHAIN_FIX_KEYS" 'BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) fix[a[i]] }
+    NR == FNR { if ($1 in fix) { seen[$1]; print }; next } !($1 in seen)' <(printf '%s\n' "$over") <(printf '%s\n' "$base")
 }
 
 # chain [--json|--check] [--kpi <key>] -- the KPI_CHAIN rows of the KPI table, counted now. --check

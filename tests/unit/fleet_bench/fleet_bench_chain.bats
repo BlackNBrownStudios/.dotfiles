@@ -892,6 +892,15 @@ LIB
   SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi doctor_fail
   [ "$status" -le 2 ] || fail "doctor_fail: exit $status: $output"
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
+  # a probe naming a fix key and another key under a watermark grades both: the other from the full count, the fix key from its own
+  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 3600))" +%FT%TZ)\"}" > "$DONE"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" kpi --check '^(uncaused_close_share|merged_open_rows)$'
+  assert_failure 1
+  assert_output --partial 'uncaused_close_share 1 '
+  refute_output --partial 'unreadable'
+  grep -q '^uncaused_close_share=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
 }
 
 @test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
