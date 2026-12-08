@@ -101,7 +101,7 @@ fn ratio(a: f64, b: f64) -> Value {
 
 /// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
 /// middle numbers (null when either is not one, where the jq failed).
-fn median(mut v: Vec<&Value>) -> Value {
+pub(super) fn median(mut v: Vec<&Value>) -> Value {
     v.sort_by(|a, b| json::cmp(a, b));
     let len = v.len();
     match (len, len % 2) {

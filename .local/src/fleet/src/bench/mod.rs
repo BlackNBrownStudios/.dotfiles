@@ -5,3 +5,4 @@ pub mod board;
 pub mod cli;
 pub mod kpi;
 pub mod outcomes;
+pub mod scorecard;

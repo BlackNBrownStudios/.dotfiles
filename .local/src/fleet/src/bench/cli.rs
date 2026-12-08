@@ -9,6 +9,8 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
+//!   in `show_op`, its inputs the files scorecard.sh gathers.
 //!
 //! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
 //! file of JSON values.
@@ -29,7 +31,7 @@ use std::path::Path;
 
 pub use crate::call::EX_USAGE;
 
-enum Fail {
+pub(super) enum Fail {
     Usage(String),
     Read(String),
 }
@@ -42,7 +44,7 @@ impl From<String> for Fail {
 
 /// Refuses a word, or a flag outside `known` (a free function: `Call`'s methods are one namespace
 /// across every tool's cli).
-fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
@@ -52,11 +54,11 @@ fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
     c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
-fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
     need(c, flag)?
         .parse()
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
@@ -75,7 +77,7 @@ fn stdin_value() -> Result<json::Value, Fail> {
         .ok_or_else(|| Fail::Read("stdin holds no JSON".into()))
 }
 
-fn print(text: &str) -> Result<(), Fail> {
+pub(super) fn print(text: &str) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
@@ -126,6 +128,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             print(&board::tree(&feed, &items, t))?;
         }
         op if op.starts_with("kpi-") => kpi_op(c)?,
+        op if super::scorecard::OPS.contains(&op) => super::scorecard::op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -141,7 +144,7 @@ fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
 }
 
 /// The first JSON value of the file a flag names (a value too big for one argv entry).
-fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+pub(super) fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
