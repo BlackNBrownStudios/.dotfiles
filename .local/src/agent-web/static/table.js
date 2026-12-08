@@ -32,13 +32,15 @@ function tblSet(query, patch, pre = "") {
 const tblOf = (e) => e.target?.closest?.("[data-tbl]")?.dataset.tbl || "";
 
 // The headers are hidden on a phone, so this dropdown sorts there instead (app.css shows it only
-// at phone width). Each option is `key|dir`; the sorted column also offers its opposite.
+// at phone width). Each option is `key|dir`, worded by the column's served label where it has one
+// (Space's class slots); the sorted column also offers its opposite.
 function tblSort(t) {
   if (!t.columns?.length) return "";
   const opt = (v, label, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
   const flip = (d) => (d === "asc" ? "desc" : "asc");
+  const name = (c) => c.label || c.key;
   return `<select class="tsort" data-tsv title="sort">${opt("|", "default sort", !t.sort)}` + t.columns.map((c) =>
-    opt(`${c.key}|${c.sort || c.next_dir}`, `sort: ${c.key}`, !!c.sort) + (c.sort ? opt(`${c.key}|${flip(c.sort)}`, `sort: ${c.key} reversed`, false) : "")).join("") + `</select>`;
+    opt(`${c.key}|${c.sort || c.next_dir}`, `sort: ${name(c)}`, !!c.sort) + (c.sort ? opt(`${c.key}|${flip(c.sort)}`, `sort: ${name(c)} reversed`, false) : "")).join("") + `</select>`;
 }
 
 // One facet's dropdown: a pill naming the column and what is ticked, opening a checklist of its
@@ -152,7 +154,7 @@ function tblHead(t, labels, fixed = false) {
 // One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
 // list with no view to change; "" for a key/value table with no header) and its rows, one string or
 // a list of row strings. `cls` adds the
-// table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
+// table's own class (`rrep`), `id` names it. A table outside a panel (in a fold, a cell, a
 // card) is this alone; every data table a page draws comes from here or tblPanel, and
 // tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.
 function tblTable(head, rows, cls = "", id = "") {
@@ -188,6 +190,8 @@ const tblLinks = (t, i) => t?.links?.[i] || {};
 // `tl` styles it as its text until hover or focus (app.css).
 const tblLink = (href, text, cls = "") => href ? `<a class="tl${cls ? " " + cls : ""}" href="${esc(href)}"${/^https?:/.test(href) ? ' target="_blank" rel="noopener"' : ""}>${esc(text)}</a>` : text ? (cls ? `<span class="${cls}">${esc(text)}</span>` : esc(text)) : "-";
 
+// The pause in typing a search waits for before it reads: a UI debounce, not a poll.
+const TBL_SEARCH_MS = 250;
 // The view patch an event on the bar or a header asks for, or null when it is not one of theirs.
 function tblPatch(e) {
   const t = e.target;
@@ -258,16 +262,33 @@ function tblTab(o) {
     if ($(id + "-stale")) paint($(id + "-stale"), stalePanel(t.err));
     if (o.tail) paint($(id + "-tail"), o.tail(t), open());
   };
-  t.refresh = o.refresh || coalesce(async () => {
-    const p = tblParams(st.views[o.tab], pre);
-    if (o.params) o.params(p, t);
-    const q = t.q = p.toString();
+  const qs = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString(); };
+  // The path the URL's view reads (o.api), and an answer taken from query.js (queryPeek's shape):
+  // a failed re-read keeps the last rows and says why above them.
+  t.path = () => { const q = qs(); return o.api + (q ? "?" + q : ""); };
+  t.take = (p) => {
+    if (!p) return;
+    if (p.data !== undefined) t.data = p.data;
+    t.err = p.err;
+    if (p.data !== undefined && !p.err && o.got) o.got(t);
+  };
+  t.refresh = o.refresh || (o.query ? async () => {
+    // A table on the read layer (query.js): read again whatever its age, then draw what it holds.
+    const path = t.path();
+    t.q = qs();
+    queryStale(path);
+    await query(path, { stale: 0 }).catch(() => null);
+    t.take(queryPeek(path));
+    t.render();
+    if (o.after) o.after(t);
+  } : coalesce(async () => {
+    const q = t.q = qs();
     try { t.data = await api(o.api + (q ? "?" + q : "")); t.err = null; if (o.got) o.got(t); } catch (e) { t.err = e.message; }
     t.render();
     if (o.after) o.after(t);
-  });
+  }));
   // Whether the URL's view is not the one last read: a link changed it while the table sat unread.
-  t.moved = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString() !== t.q; };
+  t.moved = () => qs() !== t.q;
   // A refresh must not take the search box or an open dropdown from under the human: with focus
   // in the bar only what is around the control repaints. False when focus is elsewhere.
   t.repaint = () => {
@@ -323,11 +344,20 @@ function tblTab(o) {
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked
   // sort or day dropdown lets go of focus, so the answer redraws it; a facet's menu is reopened.
+  // A search reads once typing pauses (TBL_SEARCH_MS), so a keystroke never starts a read alone.
+  // A pick made while a search waits takes the search with it.
+  let typing = null, typed = null;
   for (const ev of ["input", "change", "click"]) $(o.on || elId).addEventListener(ev, (e) => {
     if (tblOf(e) !== pre || !shown()) return;
-    const v = tblPatch(e);
+    let v = tblPatch(e);
     if (!v) return;
     if (e.type === "change" && tblDropdown(e.target)) e.target.blur?.();
+    if (typing !== null) { clearTimeout(typing); typing = null; v = { ...typed, ...v }; }
+    if (e.type === "input" && "q" in v) {
+      typed = v;
+      typing = setTimeout(() => { typing = null; if (shown()) t.view(typed); }, TBL_SEARCH_MS);
+      return;
+    }
     t.view(v);
   });
   return t;

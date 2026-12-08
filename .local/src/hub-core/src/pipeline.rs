@@ -74,6 +74,45 @@ pub struct CapToday {
     pub rows: Vec<CapRow>,
 }
 
+/// One board's promotions over 24h.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct BoardCount {
+    pub project: String,
+    pub n: u64,
+}
+
+/// One reason the promote stage held or refused rows over 24h, and how many.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct PromoteWhy {
+    /// `held` or `refused`.
+    pub action: String,
+    pub why: String,
+    pub n: u64,
+}
+
+/// The promote stage's own events over 24h (fleet-bench `pipeline_gates`, from the chain event
+/// log), with the low water that bounds it and the machine that runs it.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct PromoteDay {
+    pub promoted: u64,
+    pub held: u64,
+    pub refused: u64,
+    /// Minutes since the last promotion; None when none fell in the window.
+    pub last_min: Option<f64>,
+    /// The boards most promoted from, most first (top 4).
+    #[serde(default)]
+    pub by_board: Vec<BoardCount>,
+    /// The top 3 held and refused reasons.
+    #[serde(default)]
+    pub why_top: Vec<PromoteWhy>,
+    /// `dispatch.LOW_WATER`; None when the setting could not be read.
+    pub low_water: Option<u64>,
+    /// The queued step's count when the snapshot was taken.
+    pub queued: Option<u64>,
+    /// The fleet lease holder, the machine that promotes; None when unread.
+    pub holder: Option<String>,
+}
+
 /// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
@@ -115,6 +154,9 @@ pub struct Step {
     /// The intake stage's cap counts today; None when `notes ingest cap` could not be read.
     #[serde(default)]
     pub cap_today: Option<CapToday>,
+    /// The promote stage's 24h counts; None when the chain event log could not be read.
+    #[serde(default)]
+    pub promote_24h: Option<PromoteDay>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]

@@ -12,8 +12,9 @@
 #          version, and only this roll moves it.
 #   sheet  no release tag, so the sheet counter: cut when its stage's cadence has passed since the
 #          last cut and the version has closed rows (`release` in `notes projects --stats --json`),
-#          at the bump notes derives, carrying open rows. A project never cut, or one a cadence and
-#          at least a week behind, waits for the backfill that splits its history by week.
+#          as the number notes derives from the version's own epics (`cut`), carrying open rows.
+#          A project never cut, or one a cadence and at least a week behind, waits for the
+#          backfill that splits its history by week.
 #   parent a game built from the playground with no `Version:` line of its own: notes reads the
 #          playground's (`version_parent` in the stats), so this never rolls it, and the
 #          pass-done line names each one it skipped.
@@ -52,7 +53,6 @@ has_sheet() {
   grep -qE '^[[:space:]]*Version:[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+' "$1/README.md" 2>/dev/null || [ -f "$1/tasks.md" ]
 }
 patch_after() { local v="${1#v}"; printf 'v%s.%s.%s' "${v%%.*}" "$(cut -d. -f2 <<<"$v")" "$(( ${v##*.} + 1 ))"; }
-minor_after() { local v="${1#v}"; printf 'v%s.%s.0' "${v%%.*}" "$(( $(cut -d. -f2 <<<"$v") + 1 ))"; }
 
 # The version to open next: the first PLANNED version above the shipped tag, so a roadmap the
 # human already laid out is what becomes current; else the patch after the tag. A planned
@@ -105,7 +105,7 @@ fetch_tags() { # $1=project
 rolled=0 recorded=0 failed=0
 parented=()
 roll() {
-  local profile="$1" name="$2" level="$3" next="$4" why="$5" tag="${6:-}" open out opened stale
+  local profile="$1" name="$2" level="$3" next="$4" why="$5" tag="${6:-}" open out cut_as opened stale
   open="$(notes --profile "$profile" ptask "$name" list 2>/dev/null | grep -c . || true)"
   if [ "$DRY" = 1 ]; then
     printf 'would roll %s/%s: %s -> %s (%s, carry %s)\n' "$profile" "$name" "$ver" "$next" "$why" "$open"
@@ -113,16 +113,17 @@ roll() {
   fi
   if out="$("$ROLL" ${tag:+--tag "$tag"} "$profile" "$name" "$level" carry 2>&1 </dev/null)"; then
     rolled=$((rolled + 1))
-    # The number notes opened, which for a cadence cut is the bump it derived on the freeze.
-    opened="$(sed -n '/^released [^:]*: v[0-9.]* -> \(v[0-9.]*\).*/{s//\1/p;q;}' <<<"$out")"
+    # The number notes cut and the one it opened: a cadence cut renumbers a version a feature
+    # closed in as the minor above the last frozen one, and opens its patch.
+    read -r cut_as opened < <(sed -n '/^released [^:]*: \(v[0-9.]*\) -> \(v[0-9.]*\).*/{s//\1 \2/p;q;}' <<<"$out")
     next="${opened:-$next}"
     # The cut's score (committed, delivered, carried, dropped, interrupted) and the next window's
     # commit, as `notes projects --release` printed them; a project with no snapshot prints none.
     win="$(grep -E '^window v[0-9.]+: ' <<<"$out" | sed 's/^window //' | awk 'NR>1{printf "; "}{printf "%s",$0}')"
-    log "rolled $name $ver -> $next ($why, carried $open${win:+; window $win})"
+    log "rolled $name ${cut_as:-$ver} -> $next ($why, carried $open${win:+; window $win})"
     stale="$(grep -o 'stale (carried [0-9]*x): .*' <<<"$out" || true)"
     agent-notify -t "version released: $name" \
-      "$name $ver closed by $why; $next is current, $open task(s) carried.${win:+ Window $win.}${stale:+ Stale: $stale}"
+      "$name ${cut_as:-$ver} closed by $why; $next is current, $open task(s) carried.${win:+ Window $win.}${stale:+ Stale: $stale}"
   else
     failed=$((failed + 1))
     log "FAILED $name $ver -> $next: $(tail -3 <<<"$out" | tr '\n' ' ')"
@@ -216,8 +217,11 @@ while read -r profile; do
         continue
       fi
       bump="$(jq -r '.bump // "patch"' <<<"$rel")"
-      if [ "$bump" = minor ]; then next="$(minor_after "$ver")"; else next="$(patch_after "$ver")"; fi
-      roll "$profile" "$name" auto "$next" "cadence $(jq -r .cadence_days <<<"$rel")d, $bump"
+      # A version a feature closed in is cut as the minor above the last frozen one.
+      cut_as="$(jq -r '.cut // empty' <<<"$rel")"
+      [ "$cut_as" != "$ver" ] || cut_as=""
+      next="$(patch_after "${cut_as:-$ver}")"
+      roll "$profile" "$name" auto "$next" "cadence $(jq -r .cadence_days <<<"$rel")d, $bump${cut_as:+, cut as $cut_as}"
     fi
   done < <(notes --profile "$profile" projects 2>/dev/null)
 done < <(notes config --profiles 2>/dev/null)

@@ -788,19 +788,42 @@ impl Index {
             .collect()
     }
 
-    /// The open rows of an agent board that sit under no feature: no epic, no `#of/`. Every
-    /// agent row is a story (`agent-queue add` files one per work item), so once the project has
-    /// an open epic, a row outside every epic is work no feature bar counts. Each row's id, else
-    /// its line. None while the project has no open epic: there is no feature to file it under.
-    pub(crate) fn stories_without_feature(&self, board: &str) -> Vec<String> {
+    /// The open rows of `sheet` (a live sheet's text, `label` naming it) that reach no epic: an
+    /// open row that is not an epic, with no `#of/`, or whose `#of/` chain tops out at a row
+    /// that is not an epic. Each row's id, else `<label> line <n>`. A chain broken by a missing
+    /// parent or a loop is not counted: [`Index::findings`] names that row already. None while
+    /// the project has no open epic: there is no epic to file a row under.
+    pub(crate) fn rootless(&self, label: &str, sheet: &str) -> Vec<String> {
         if self.open_epics().next().is_none() {
             return Vec::new();
         }
-        md::section_numbered(board, sheet::TASKS)
+        md::section_numbered(sheet, sheet::TASKS)
             .into_iter()
-            .filter(|(_, l)| md::is_open_task(l) && !is_epic(l) && parent_of(l).is_none())
-            .map(|(n, l)| md::row_id(l).unwrap_or_else(|| format!("line {n}")))
+            .filter(|(_, l)| md::is_open_task(l) && !is_epic(l))
+            .filter(|(_, l)| match parent_of(l) {
+                None => true,
+                Some(p) => self
+                    .by_id
+                    .get(&p)
+                    .and_then(|&j| self.top(j))
+                    .is_some_and(|t| self.nodes[t].title.is_none()),
+            })
+            .map(|(n, l)| md::row_id(l).unwrap_or_else(|| format!("{label} line {n}")))
             .collect()
+    }
+
+    /// The row at the top of node `i`'s `#of/` chain, None when the chain names a row that is
+    /// not here or loops.
+    fn top(&self, i: usize) -> Option<usize> {
+        let mut seen = HashSet::from([i]);
+        let mut j = i;
+        while let Some(p) = self.nodes[j].parent.as_deref() {
+            j = *self.by_id.get(p)?;
+            if !seen.insert(j) {
+                return None;
+            }
+        }
+        Some(j)
     }
 
     /// What is wrong with the tree, one line per open row: a parent that is not a row here,
@@ -1225,29 +1248,37 @@ Version: v1.4.0 #alpha
     }
 
     #[test]
-    fn doctor_names_the_board_stories_under_no_feature() {
+    fn doctor_names_the_open_rows_on_either_sheet_that_reach_no_epic() {
         let board = "## Tasks\n\
                      - [/] feat(a): filed by an item #of/dm-1 <!-- id:dm-2 -->\n\
                      - [/] feat(a): filed with no epic <!-- id:dm-3 -->\n\
                      - [ ] chore(b): no id either\n\
                      - [x] feat(a): done, never named <!-- id:dm-4 pr:7 -->\n\
-                     - [ ] feat(c): a subtask #of/dm-3 <!-- id:dm-5 -->\n";
-        let with_epic = project(
-            "unlinked",
+                     - [ ] feat(c): a subtask of a story #of/dm-3 <!-- id:dm-5 -->\n\
+                     - [ ] feat(c): a subtask under the epic #of/dm-2 <!-- id:dm-6 -->\n\
+                     - [ ] feat(c): under a missing row #of/dm-99 <!-- id:dm-7 -->\n";
+        let dir = project(
+            "rootless",
             &[
                 (
                     "README.md",
-                    "# demo\nVersion: v1.4.0\n\n## Tasks\n- [ ] epic(a): menus <!-- id:dm-1 -->\n",
+                    "# demo\nVersion: v1.4.0\n\n## Tasks\n- [ ] epic(a): menus <!-- id:dm-1 -->\n- [ ] fix(a): the human's own <!-- id:dm-8 -->\n",
                 ),
                 ("agent/README.md", board),
             ],
         );
-        let ix = Index::of(&with_epic, V14);
-        assert_eq!(ix.stories_without_feature(board), vec!["dm-3", "line 4"]);
-        // NEGATIVE CONTROL: with no open epic there is no feature to name, so nothing is listed.
-        let none = project("unlinked-none", &[("agent/README.md", board)]);
+        let ix = Index::of(&dir, V14);
+        let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
+        let mut got = ix.rootless("agent board", board);
+        got.extend(ix.rootless("sheet", &sheet));
+        // dm-7's chain breaks at a row that is not here, which `findings` names, so it is not
+        // counted twice; an epic is the root itself.
+        assert_eq!(got, vec!["dm-3", "agent board line 4", "dm-5", "dm-8"]);
+        // NEGATIVE CONTROL: with no open epic in the project there is none to file a row
+        // under, so nothing is listed.
+        let none = project("rootless-none", &[("agent/README.md", board)]);
         assert!(Index::of(&none, V14)
-            .stories_without_feature(board)
+            .rootless("agent board", board)
             .is_empty());
     }
 

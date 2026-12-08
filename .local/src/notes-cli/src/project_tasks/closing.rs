@@ -224,7 +224,7 @@ pub fn move_lane(
     let brief = [brief_of(&src_content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "moved to the agent lane")?;
     let dest_content = fs::read_to_string(&dest_sheet)?;
-    let Some(moved) = lift_lane(&src_content, &dest_content, &pick, details)? else {
+    let Some(moved) = lift_lane(&src_content, &dest_content, &pick, to, details)? else {
         eprintln!("no open task {id} on {name}'s {} lane", from.name());
         return Ok(1);
     };
@@ -255,11 +255,13 @@ fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &st
 
 /// Pure core of [`move_lane`]: the open row `pick` names, with its detail lines and child rows,
 /// cut from `src` and put under `dest`'s `## Tasks`, plus `details` as new detail lines. Its `#v`
-/// tag and `#of/` parent stay, since both lanes are one project.
+/// tag and `#of/` parent stay, since both lanes are one project. An `#owner/` tag it carries
+/// becomes `to`'s, so the row's owner never disagrees with the lane it was moved to.
 pub(super) fn lift_lane(
     src: &str,
     dest: &str,
     pick: &Pick,
+    to: Lane,
     details: &[String],
 ) -> Result<Option<Lifted>> {
     if !sheet::has_tasks(dest) {
@@ -270,7 +272,12 @@ pub(super) fn lift_lane(
     else {
         return Ok(None);
     };
-    let line = line.trim().to_string();
+    let line = line.trim();
+    let line = if crate::agent_sheet::owner_words(line).is_empty() {
+        line.to_string()
+    } else {
+        retag(line, &[to.owner_tag()], &[])
+    };
     block.extend(md::detail_lines("", details));
     let mut landed = vec![line.clone()];
     landed.extend(block);
@@ -280,6 +287,34 @@ pub(super) fn lift_lane(
         line,
         unlinked: None,
     }))
+}
+
+/// `notes ptask <name> owner <id> <human|agent>`: who does the open row with this id, as its
+/// `#owner/` tag ([`tag`], which replaces the one it had), on whichever sheet holds it. Nothing
+/// moves between files: the feed's `lane` follows the tag (plan ar-7683).
+pub fn set_owner(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    id: &str,
+    who: Lane,
+    writer: &Writer,
+) -> Result<i32> {
+    if !md::is_row_id(id) {
+        bail!("owner takes a row id such as ar-142, not '{id}'");
+    }
+    let proj = projects::project_dir(p, name)?;
+    let pick = Pick::new(id, false)?;
+    let holds = |lane: Lane| {
+        task_sheet(&lane.dir(&proj))
+            .and_then(|s| fs::read_to_string(s).ok())
+            .is_some_and(|c| find_open(&c, &pick).is_some())
+    };
+    let Some(lane) = [Lane::Human, Lane::Agent].into_iter().find(|&l| holds(l)) else {
+        eprintln!("no open task {id} on {name}'s sheets");
+        return Ok(1);
+    };
+    tag(p, log, name, &pick, &[who.owner_tag()], &[], lane, writer)
 }
 
 /// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
@@ -881,7 +916,10 @@ pub fn tag(
     writer: &Writer,
 ) -> Result<i32> {
     let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
-    let remove: Vec<String> = remove.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
+    let remove: Vec<String> = remove
+        .iter()
+        .map(|t| untag_token(t))
+        .collect::<Result<_>>()?;
     if add.is_empty() && remove.is_empty() {
         bail!("tag needs --add <tag> or --remove <tag>");
     }
@@ -937,6 +975,20 @@ fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     })
 }
 
+/// `t` as a `#tag` to take off a row: any `#owner/` word, so the one `notes doctor --projects`
+/// names (`#owner/bob`) can come off with `tag --remove`; everything else as [`tag_token`].
+pub(crate) fn untag_token(t: &str) -> Result<String> {
+    let w = t.trim().trim_start_matches('#');
+    let owner = crate::agent_sheet::OWNER;
+    if w.len() > owner.len()
+        && w[..owner.len()].eq_ignore_ascii_case(owner)
+        && !w.contains(char::is_whitespace)
+    {
+        return Ok(format!("#{w}"));
+    }
+    tag_token(t)
+}
+
 /// `t` as the `#tag` a row carries, or why it is not one. A release tag is refused: moving a
 /// row between versions is `move`, which also clears what is only legal in the open version.
 pub(crate) fn tag_token(t: &str) -> Result<String> {
@@ -946,6 +998,16 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
     }
     if md::is_version_tag(t) {
         bail!("#{t} is a release: use move, promote or demote");
+    }
+    let owner = crate::agent_sheet::OWNER;
+    if let Some(who) = t
+        .get(..owner.len())
+        .filter(|n| n.eq_ignore_ascii_case(owner))
+    {
+        let Some(lane) = Lane::parse(&t[who.len()..]) else {
+            bail!("#{t} names no owner: #{owner}human or #{owner}agent");
+        };
+        return Ok(lane.owner_tag());
     }
     if let Some(n) = t.strip_prefix("pts/") {
         // Digits only, written back canonical: `+5` and `05` would parse but never match `#pts/5`.
@@ -995,21 +1057,26 @@ pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
         .filter(|w| sized && w.starts_with("#pts/") && !add.iter().any(|a| a == w))
         .map(str::to_string)
         .collect();
-    // A row has one reason: a new `#why/` replaces the one it had.
-    let old_why: Vec<String> = if add.iter().any(|t| t.starts_with("#why/")) {
+    // A row has one reason and one owner: a new `#why/` or `#owner/` replaces the one it had.
+    let replaced = |prefix: &str| -> Vec<String> {
+        if !add.iter().any(|t| t.starts_with(prefix)) {
+            return Vec::new();
+        }
         head.split_whitespace()
             .map(|w| w.trim_end_matches(','))
-            .filter(|w| w.to_lowercase().starts_with("#why/") && !add.iter().any(|a| a == w))
+            .filter(|w| w.to_lowercase().starts_with(prefix) && !add.iter().any(|a| a == w))
             .map(str::to_string)
             .collect()
-    } else {
-        Vec::new()
     };
+    let owner_prefix = format!("#{}", crate::agent_sheet::OWNER);
+    let old_why = replaced("#why/");
+    let old_owner = replaced(&owner_prefix);
     let mut l = old
         .into_iter()
         .map(str::to_string)
         .chain(old_pts)
         .chain(old_why)
+        .chain(old_owner)
         .chain(remove.iter().cloned())
         .fold(line.to_string(), |l, t| md::drop_tag(&l, &t));
     if add.iter().any(|a| md::is_priority(a)) {

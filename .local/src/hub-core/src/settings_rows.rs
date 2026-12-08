@@ -1,0 +1,200 @@
+//! The Settings and Flow switch lists on the shared table (docs/dashboards.md rule 7): the holds
+//! in force and the Sentinel watches (`settings_live`), and each project's intake, inbox and
+//! dispatch switches (`settings_page::ProjectRow`), which Flow lists twice, once per link panel.
+//! The readers stay in those files; this one only says what each table's columns, chips and
+//! facets are, so search, filters and sort work the same as on every other table.
+
+use serde::Serialize;
+
+use crate::settings_live::{HoldRow, WatchRow};
+use crate::settings_page::ProjectRow;
+use crate::table::{Row, Val};
+use crate::vocab::Level;
+
+/// A cell that says nothing (`-`, empty) is no value, so it sorts last.
+fn cell(s: &str) -> Val {
+    match s {
+        "-" => Val::None,
+        s => Val::word(s),
+    }
+}
+
+/// Settings' Holds: one row per hold in force but a stage's. The chips are the hold's kind, and
+/// `standing` for a hold that has stood past `holds::STANDING_SECS` with no end (`level` warn).
+impl Row for HoldRow {
+    const COLUMNS: &'static [&'static str] = &["resource", "kind", "by", "since", "until", "why"];
+    const STATES: &'static [&'static str] = &["all", "load", "resource", "claim", "standing"];
+    const FACETS: &'static [&'static str] = &["kind", "by"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "resource";
+    const GLANCE: &'static [&'static str] = &["kind", "until", "why"];
+    const TONES: &'static [(&'static str, Level)] = &[("standing", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "resource" => cell(&self.resource),
+            "kind" => cell(&self.kind),
+            "by" => cell(&self.by),
+            "since" => cell(&self.since),
+            "until" => cell(&self.until),
+            "why" => cell(self.reason.full()),
+            _ => Val::None,
+        }
+    }
+
+    /// `since` and `until` show as `Mon 30 Nov 08:00`, so they sort by the time it names.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "since" => self.since_at.map(|t| t as f64).into(),
+            "until" => self.until_at.map(|t| t as f64).into(),
+            col => self.val(col),
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "standing" => self.level == "warn",
+            kind => self.kind == kind,
+        }
+    }
+}
+
+/// Settings' Watches: one row per Sentinel watch, the paused ones too. `red` is a live watch that
+/// trips or errors (the page's `tripped`), `quarantined` one whose red its owner has taken on.
+impl Row for WatchRow {
+    const COLUMNS: &'static [&'static str] = &[
+        "watch",
+        "state",
+        "severity",
+        "system",
+        "checks",
+        "quarantine",
+    ];
+    const STATES: &'static [&'static str] = &["all", "red", "quarantined", "paused"];
+    const FACETS: &'static [&'static str] = &["state", "severity", "system"];
+    const LEAD: &'static str = "watch";
+    const GLANCE: &'static [&'static str] = &["state", "severity", "system"];
+    const TONES: &'static [(&'static str, Level)] = &[
+        ("red", Level::Bad),
+        ("quarantined", Level::Warn),
+        ("paused", Level::Warn),
+    ];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "watch" => cell(&self.name),
+            "state" => cell(&self.state),
+            "severity" => cell(&self.severity),
+            "system" => cell(&self.system),
+            "checks" => cell(self.what.full()),
+            "quarantine" => self
+                .quarantine
+                .as_ref()
+                .map_or(Val::None, |q| cell(&q.until)),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "red" => !self.paused && matches!(self.state.as_str(), "TRIP" | "ERROR"),
+            "quarantined" => self.quarantine.is_some(),
+            "paused" => self.paused,
+            _ => false,
+        }
+    }
+
+    fn text(&self) -> String {
+        let q = self.quarantine.as_ref();
+        [
+            self.name.as_str(),
+            &self.severity,
+            &self.system,
+            self.what.full(),
+            q.map_or("", |q| q.owner.as_str()),
+            q.map_or("", |q| q.why.full()),
+        ]
+        .join("\n")
+        .to_lowercase()
+    }
+}
+
+/// A project's columns both switch tables share: `project` is `profile/name`, so the profile is
+/// in its cell and its search.
+fn project_val(r: &ProjectRow, col: &str) -> Option<Val> {
+    Some(match col {
+        "project" => Val::Text(r.label()),
+        "stage" => cell(&r.stage),
+        _ => return None,
+    })
+}
+
+/// Flow's intake link: each board's intake and inbox switch. `paused` takes no new agent row,
+/// `inbox off` leaves its inbox lines waiting for inbox-triage.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct IntakeSwitches(pub ProjectRow);
+
+impl Row for IntakeSwitches {
+    const COLUMNS: &'static [&'static str] = &["project", "intake", "inbox"];
+    const STATES: &'static [&'static str] = &["all", "paused", "inbox off"];
+    const FACETS: &'static [&'static str] = &["intake", "inbox"];
+    const LEAD: &'static str = "project";
+    const GLANCE: &'static [&'static str] = &["intake", "inbox"];
+    const TONES: &'static [(&'static str, Level)] =
+        &[("paused", Level::Warn), ("inbox off", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        let r = &self.0;
+        project_val(r, col).unwrap_or_else(|| match col {
+            "intake" => cell(r.intake),
+            "inbox" => cell(r.inbox),
+            _ => Val::None,
+        })
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "paused" => self.0.intake == "paused",
+            "inbox off" => self.0.inbox == "off",
+            _ => false,
+        }
+    }
+}
+
+/// Flow's dispatch link: each project's dispatch switch, share and focus. `capped` is a project
+/// with a share, `focus` one whose release windows run as sprints.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct DispatchSwitches(pub ProjectRow);
+
+impl Row for DispatchSwitches {
+    const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "share", "focus"];
+    const STATES: &'static [&'static str] = &["all", "off", "capped", "focus"];
+    const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
+    const LEAD: &'static str = "project";
+    const GLANCE: &'static [&'static str] = &["stage"];
+    const TONES: &'static [(&'static str, Level)] = &[("off", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        let r = &self.0;
+        project_val(r, col).unwrap_or_else(|| match col {
+            "dispatch" => cell(r.dispatch),
+            "share" => r.share.map(f64::from).into(),
+            "focus" => cell(r.prio),
+            _ => Val::None,
+        })
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "off" => self.0.dispatch == "off",
+            "capped" => self.0.share.is_some(),
+            "focus" => self.0.prio == "focus",
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
