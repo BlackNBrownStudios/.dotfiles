@@ -40,6 +40,7 @@ mod outcomes;
 mod parked_asks;
 mod phone;
 mod pipelines;
+mod project_lists;
 mod projects;
 mod proposals;
 mod push;
@@ -390,7 +391,7 @@ fn router(state: Shared) -> Router {
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
-        .route("/api/projects/{name}/page", get(projects::page))
+        .merge(project_lists::routes())
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
         .route("/api/focus", get(focus::get).put(focus::save))

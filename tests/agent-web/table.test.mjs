@@ -226,9 +226,9 @@ test("every literal hand-written table header names a lead, a glance once it has
     // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
     assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
   }
-  // 19 literal headers on 2026-12-07, falling as the plan why-the-fruck-ddi-tidy-star moves lists onto
-  // the shared table: far fewer means the pattern stopped matching, not that they went.
-  assert.ok(seen >= 15, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
+  // About fifteen literal headers on 2026-12-07, falling as the plan why-the-fruck-ddi-tidy-star moves
+  // lists onto the shared table: far fewer means the pattern stopped matching, not that they went.
+  assert.ok(seen >= 10, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
 });
 
 test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
@@ -565,13 +565,11 @@ const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
 const OFF_TABLE_ALLOW = {
   "alerts.js": { n: 1, why: `${P(8)}: the places one opened Firing rule fires, detail of that row` },
   "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
-  "departments.js": { n: 3, why: P(4) },
   "flow-intake.js": { n: 1, why: `${P(8)} done: the hourly table is a fixed per-hour breakdown of counts, not a list of records` },
   "fleet.js": { n: 5, why: `${P(8)} C done: a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps wait for hub-core Step's Row (#4952)` },
   "flow-dispatch.js": { n: 1, why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
   "infra.js": { n: 1, why: `${P(6)} done: CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records` },
   "outbox.js": { n: 1, why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
-  "projects.js": { n: 7, why: P(4) },
   "releases.js": { n: 9, why: P(5) },
   "settings.js": { n: 1, why: `${P(8)}: Recent changes` },
   "setrow.js": { n: 1, why: "plan wher-is-my-human-tidy-charm: a group's setting rows, a fixed list with no view to change; moved from settings.js's fold per key" },

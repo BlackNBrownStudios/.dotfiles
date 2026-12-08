@@ -65,6 +65,12 @@ const listTable = (kept, total = kept.length, o = {}) => ({
   facets: [{ key: "stage", on: [], clear: "", values: [{ value: "alpha", n: kept.length, pct: 50, on: false, q: "stage:alpha" }] }], ...o,
 });
 const list = (cards = [card()], o = {}) => ({ cards, unlinked: [], errors: [], table: listTable(cards), ...o });
+// What /api/projects/<name>/lists/<kind> answers: the rows and the Summary hub_core::table sends with them.
+const plist = (cols, rows, o = {}) => ({
+  rows, table: { q: "", state: "", sort: "", dir: "desc", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }],
+    columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), facets: [], ...o },
+});
+const P_SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
 const rows = [
   { profile: "bnb", project: "demo", lane: "agent", owner: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: { role: "title", text: "fix the menu" }, summary: { role: "sub", text: "so back returns" }, type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
   { profile: "personal", project: "garden", lane: "human", owner: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: { role: "title", text: "water the beds" }, summary: { role: "sub", text: "" }, raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
@@ -210,7 +216,7 @@ const page = {
 const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidden)?>(.*?)</div>(?=<div data-pin=|$)`, "s")) || [])[0] || "";
 
 test("an opened project is a header and an inner tab strip over Overview, never every epic's tasks", async () => {
-  ctx.answers = { "/api/projects/demo/page": page };
+  ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
   const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: "web" } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
   const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
@@ -244,9 +250,11 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   const flightSec = (over.match(/id="sec-p-flight".*?(?=id="sec-p-systems")/s) || [""])[0];
   assert.doesNotMatch(flightSec, /<table|wire the bar/, "the running items are Queue's table, never drawn here");
   // Systems: one row each, the head's numbers as columns; a system opens Deliverables.
-  assert.match(over, /id="sec-p-systems">Systems <span class="n">2<\/span><\/h2>/);
-  assert.match(over, /<tr class="jr" tabindex="0" data-psys="ui"><td>ui<\/td><td class="n">25%<\/td><td class="n">0 of 1<\/td><td class="n">1<\/td><td class="n">3<\/td><td class="n warn">1<\/td><td class="n">5 of 7<\/td><td class="wrap">Menus 25% <span class="muted">\+2<\/span><\/td><\/tr>/);
-  assert.match(over, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
+  assert.match(over, /id="sec-p-systems">Systems <span class="n">2<\/span><\/h2><div data-plist="systems"><\/div>/, "the list is the shared table's, in its placeholder");
+  const sys = box("p-l-systems").innerHTML;
+  assert.match(sys, /data-tbl="ys"/, "its view keys are the ys prefix");
+  assert.match(sys, /<tr class="jr" tabindex="0" data-psys="ui"><td>ui<\/td><td class="n">25%<\/td><td class="n">0 of 1<\/td><td class="n">1<\/td><td class="n">3<\/td><td class="n warn">1<\/td><td class="n">5 of 7<\/td><td class="wrap">Menus 25% <span class="muted">\+2<\/span><\/td><\/tr>/);
+  assert.match(sys, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
   // NEGATIVE CONTROL: the leaves the page carries are never drawn.
   assert.doesNotMatch(head + pane, /wire the pause key|data-leaf/);
   // Stage: failing first, then a human's, then the rest.
@@ -269,7 +277,12 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
   const k = ctx.pKnowledge({ space: base });
   assert.match(k, /id="sec-p-space-head">Status <span class="n">2026-11-20<\/span>/);
   assert.match(k, /<b>cadence<\/b> every 14 days promised, 16 measured over 8 cuts, due 2026-12-02 <span class="warn">\(due now\)<\/span>/);
-  assert.match(k, /<td class="wrap">docs\/briefs\/a\.md<\/td><td class="wrap">A &lt;brief&gt;<\/td>/, "a title is escaped");
+  assert.match(k, /id="sec-p-space-docs">Lab docs <span class="n">1<\/span><\/h2><div data-plist="lab"><\/div>/, "a doc list is the shared table's, in its placeholder");
+  const lab = ctx.pListBody("lab", plist(["file", "title", "modified"], [{ path: "docs/briefs/a.md", title: shown("title", "A <brief>"), modified: "2026-11-01" }]));
+  assert.match(lab, /<td class="wrap">docs\/briefs\/a\.md<\/td><td class="wrap">A &lt;brief&gt;<\/td><td class="muted">2026-11-01<\/td>/, "a title is escaped");
+  const note = ctx.pListBody("notes", plist(["file", "title", "why"], [{ path: "knowledge/a.md", title: shown("title", "A"), why: "demo" }]));
+  assert.match(note, />note<\/button>.*>names it in<\/button>.*<td class="muted">demo<\/td>/s, "a note's why is its column");
+  assert.match(ctx.pListBody("lab", plist(["file", "title", "modified"], [])), /No file matches\./);
   assert.match(k, /No repo cloned here\./);
   assert.match(k, /No ADRs\.|No plans\./);
   assert.match(k, /No knowledge note names this project\./);
@@ -994,13 +1007,29 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   const legal = chip("legal");
   assert.match(legal, /^<div data-pdp="legal" hidden><div class="muted qstats">Is Legal in hand\?<\/div>/);
   assert.match(legal, /<h2 class="sec bad" id="sec-p-legal-needs">Needs you <span class="n">1<\/span><\/h2><div class="kb-card"><div class="bad">privacy policy: no privacyUrl in game.json<\/div>/);
-  assert.match(legal, /id="sec-p-legal-checks">Checklist <span class="n">1 of 2<\/span>.*<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(legal, /id="sec-p-legal-checks">Checklist <span class="n">1 of 2<\/span><\/h2><div data-plist="checks"><\/div>/, "the checklist is the shared table's");
   assert.match(legal, /id="sec-p-legal-numbers">Numbers <span class="n">1<\/span>.*<b>reviews<\/b> 3 store reviews.*trends in Grafana/s);
-  assert.match(legal, /id="sec-p-legal-pipes">Pipelines <span class="n">1<\/span>.*every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
+  assert.match(legal, /id="sec-p-legal-pipes">Pipelines <span class="n">1<\/span><\/h2><div data-plist="pipes"><\/div>/, "the pipelines are the shared table's");
   assert.match(chip("analytics"), /^<div data-pdp="analytics"><div class="muted qstats">.*<div class="kb-card muted">Nothing\.<\/div>.*no kb_project_number series for it.*No pipeline in departments.tsv feeds Analytics\./s, "an empty department says so, section by section");
   const mk = chip("marketing");
   assert.match(mk, /id="sec-p-marketing-needs">Needs you <span class="n">1<\/span><\/h2><div class="kb-card"><div class="[^"]*warn[^"]*">post &quot;devlog&quot; on reddit has waited 9 days on your review/, "a stale review is an amber need");
-  assert.match(mk, /id="sec-p-marketing-outbound">Outbound <span class="n">1 sent in 30d<\/span>.*<td>reddit<\/td><td>post<\/td><td class="wrap">devlog <span class="muted">261115-aaaaaa<\/span><\/td><td>-<\/td><td class="warn">review<\/td><td>-<\/td>.*<a class="tl" href="https:\/\/bsky.app\/x"[^>]*>clip<\/a>.*<td>hand by human<\/td><td class="">sent<\/td><td>9 wishlist adds 7d, so far to 2026-11-16<\/td>/s, "open items and sends, a send linked to its post and its numbers");
+  assert.match(mk, /id="sec-p-marketing-outbound">Outbound <span class="n">1 sent in 30d<\/span><\/h2><div data-plist="outbound"><\/div>/);
+  const mkDept = depts().product.depts.find((d) => d.id === "marketing"), lgDept = depts().product.depts.find((d) => d.id === "legal");
+  const DL = "/api/projects/bnb%2Fdemo/lists/";
+  Object.assign(ctx.answers, {
+    [DL + "outbound?dept=marketing"]: plist(["when", "channel", "kind", "item", "review", "state", "result"], mkDept.outbound),
+    [DL + "checks?dept=legal"]: plist(["item", "state", "says", "evidence"], lgDept.checks),
+    [DL + "pipes?dept=legal"]: plist(["source", "kind", "for", "last", "verdict", "record"], lgDept.pipes),
+  });
+  ctx.sent = [];
+  vm.runInContext(`pInner("departments/legal")`, ctx);
+  await settle(); await settle();
+  assert.ok(ctx.sent.some((s) => s.u === DL + "checks?dept=legal"), "a department's list is read for the chip that shows");
+  assert.match(box("p-l-checks").innerHTML, /<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(box("p-l-pipes").innerHTML, /every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
+  vm.runInContext(`pInner("departments/marketing")`, ctx);
+  await settle(); await settle();
+  assert.match(box("p-l-outbound").innerHTML, /<td>reddit<\/td><td>post<\/td><td class="wrap">devlog <span class="muted">261115-aaaaaa<\/span><\/td><td>-<\/td><td class="warn">review<\/td><td>-<\/td>.*<a class="tl" href="https:\/\/bsky.app\/x"[^>]*>clip<\/a>.*<td>hand by human<\/td><td class="">sent<\/td><td>9 wishlist adds 7d, so far to 2026-11-16<\/td>/s, "open items and sends, a send linked to its post and its numbers");
   assert.match(mk, /sec-p-marketing-needs.*sec-p-marketing-outbound.*sec-p-marketing-numbers/s, "Outbound sits under Needs you");
   // The retired inner id lands on Deliverables, in the URL too.
   vm.runInContext(`pInner("build")`, ctx);
@@ -1121,7 +1150,10 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
   const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
-  ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts };
+  const VC = ["version", "status", "line", "rows", "cut"], AC = ["app", "status", "deployed", "released", "line", "flags"], PL = "/api/projects/demo/lists/";
+  ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts,
+    [PL + "versions"]: plist(VC, release_tab.versions), [PL + "apps"]: plist(AC, release_tab.apps),
+    [PL + "legacy-versions"]: plist(VC, release_tab.legacy_versions), [PL + "legacy-apps"]: plist(AC, release_tab.legacy_apps) };
   await drawn(list(), "bnb/demo");
   ctx.sent = [];
   vm.runInContext(`pInner("releases")`, ctx);
@@ -1130,22 +1162,27 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/demo/releases", "Releases has its own link");
   const rel = pinOf(read().pane, "releases");
   assert.match(rel, /id="sec-p-versions">Versions <span class="n">2<\/span><\/h2><div class="kb-card err">release-state: stale<\/div><div class="cline muted">line from v0\.5\.0<\/div><div class="cline"><a href="#projects\/tools\/releases">demo-cli releases under tools<\/a><\/div>/);
-  assert.match(rel, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
-  assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>.*<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
+  assert.match(rel, /id="sec-p-versions".*<div data-plist="versions"><\/div>.*id="sec-p-apps".*<div data-plist="apps"><\/div>/s, "the line's versions and apps are the shared table's");
+  const vers = box("p-l-versions").innerHTML, apps = box("p-l-apps").innerHTML, legV = box("p-l-legacy-versions").innerHTML, legA = box("p-l-legacy-apps").innerHTML;
+  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
+  assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>/);
+  assert.match(apps, /<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
   assert.match(rel, /id="sec-p-legacy">Legacy <span class="n">2<\/span><\/h2><div class="kb-card"><details class="cfold" data-k="pg:legacy"><summary><span class="muted">1 version, 1 app from before the release line<\/span><\/summary>/);
   assert.doesNotMatch(rel, /<details[^>]* open/, "the fold starts shut");
   const fold = rel.slice(rel.indexOf('data-k="pg:legacy"'));
-  assert.match(fold, /v0\.1\.0.*<td class="muted">before the line<\/td>.*demo-&lt;old&gt;/s, "the legacy versions and apps sit inside the fold, escaped");
+  assert.match(fold, /<div data-plist="legacy-versions"><\/div><div data-plist="legacy-apps"><\/div>/, "the legacy lists sit inside the fold");
+  assert.match(legV, /v0\.1\.0.*<td class="muted">before the line<\/td>/s);
+  assert.match(legA, /demo-&lt;old&gt;/, "a legacy app is escaped");
   // NEGATIVE CONTROL: a legacy version is never in the line's table.
-  assert.doesNotMatch(rel.slice(0, rel.indexOf('id="sec-p-legacy"')), /v0\.1\.0/);
-  assert.match(rel, /<th>line<\/th><th>flags<\/th>/);
-  assert.match(rel, /from v0\.5\.0<\/td><td><a href="#releases\/apps\/demo-web">13 flags<\/a><\/td>/, "an app's flag count links to its page");
-  assert.match(fold, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-&lt;old&gt;">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
+  assert.doesNotMatch(vers, /v0\.1\.0/);
+  assert.match(apps, /data-tbl="ya"/, "the apps' view keys are the ya prefix");
+  assert.match(apps, /from v0\.5\.0<\/td><td><a href="#releases\/apps\/demo-web">13 flags<\/a><\/td>/, "an app's flag count links to its page");
+  assert.match(legA, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-&lt;old&gt;">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
   // NEGATIVE CONTROL: a failed counts read says not read with its reason, never a zero.
   ctx.answers["/api/settings/apps/counts?project=demo"] = "no token";
   vm.runInContext(`delete pst.flags.demo; pFlags("demo")`, ctx);
   await settle(); await settle();
-  const down = pinOf(read().pane, "releases");
+  const down = box("p-l-apps").innerHTML;
   assert.match(down, /<td class="muted" title="[^"]*no token[^"]*">not read<\/td>/);
   assert.doesNotMatch(down, /flags<\/a>/);
 });

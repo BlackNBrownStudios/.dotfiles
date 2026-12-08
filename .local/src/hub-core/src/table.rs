@@ -416,7 +416,7 @@ pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
     }
 }
 
-fn phone_table<R: Row>() -> PhoneTable {
+pub(crate) fn phone_table<R: Row>() -> PhoneTable {
     PhoneTable {
         columns: R::COLUMNS,
         lead: R::LEAD,
@@ -450,6 +450,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
     row_tables()
         .into_iter()
         .chain(fleet_tables())
+        .chain(crate::project_lists::phone_tables())
         .chain(cost_tables())
         .collect()
 }
