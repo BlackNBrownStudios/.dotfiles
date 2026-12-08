@@ -113,10 +113,12 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 //   params       the body
 //   ask          the row's confirm: a prompt, [first, second] for a row that asks twice, or true
 //                when the page already asked (a two-click card), which sends the confirm unasked
-//   button       the clicked control: disabled with a spinner and aria-busy="true" in the click
-//                itself, until the write settles
-//   patch        { key: fn(copy) }: the new answer of a kept key, shown at once (queryPatch) and
-//                put back on a failure
+//   pending      the id of the control the write runs from, drawn with pendingAttrs(id): every
+//                control drawn with it is disabled and aria-busy="true" in the click itself, and
+//                a redraw while the write runs draws it so again, until the write settles
+//   patch        { key: fn(copy) }: the new answer of a kept key, shown at once (queryPatch), on
+//                top of every answer that lands on the key until the write settles, and put back
+//                on a failure
 //   into         { key: fn(copy, answer) }: the changed record the server answered, written into
 //                the kept key (querySet); a fn that returns undefined leaves the key as it is
 //   invalidates  the keys marked stale once it answers (queryStale): each tab showing one reads
@@ -129,14 +131,15 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 //                the doc as it is now, any other answer { stale: false, doc }
 // A failure, a refusal most often (a row that moved under kept data), puts every patch back, says
 // why, and marks the invalidates stale too, so the key is read as it really is. The same write
-// while one is in flight (a double click) sends nothing. Resolves the answer ({} when the server
-// sent none), or null: a prompt said no, the same write in flight, or a failure (said). With
-// o.throws, the same write in flight and a failure are thrown instead.
-const MUTATING = new Set();
+// while one is in flight (a double click), or any write from a control still pending, sends
+// nothing. Resolves the answer ({} when the server sent none), or null: a prompt said no, the same
+// write in flight, or a failure (said). With o.throws, the same write in flight and a failure are
+// thrown instead.
+const MUTATING = new Set(), MUTATE_PENDING = new Set();
 async function mutate(o) {
   const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
-  const b = o.button || null, one = o.repeat ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
-  if ((one && MUTATING.has(one)) || (b && b.getAttribute && b.getAttribute("aria-busy") === "true")) {
+  const id = o.pending || null, one = o.repeat ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
+  if ((one && MUTATING.has(one)) || (id && MUTATE_PENDING.has(id))) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
@@ -144,36 +147,38 @@ async function mutate(o) {
   for (const q of asks) if (!confirm(q)) return null;
   const body = o.action && (asks.length || o.ask === true) ? { ...o.params, confirm: true } : o.params;
   if (one) MUTATING.add(one);
-  mutateBusy(b, true);
-  const undos = [];
+  if (id) { MUTATE_PENDING.add(id); mutateMark(id, true); }
+  // The control is freed before anything redraws from the answer, so that redraw draws it free.
+  const settled = () => { MUTATING.delete(one); if (id && MUTATE_PENDING.delete(id)) mutateMark(id, false); };
+  const pins = [];
   try {
-    mutatePatch(o.patch, undos);
+    mutatePatch(o.patch, pins);
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
     if (r.status === 401) signedOut();
-    if (o.base && (r.ok || r.status === 409)) return { stale: r.status === 409, doc: await r.json() };
-    if (!r.ok) throw await refusal(path, r, "send to");
-    const v = (await answerOf(r)) ?? {};
-    mutateInto(o.into, v);
+    const based = o.base && (r.ok || r.status === 409);
+    if (!r.ok && !based) throw await refusal(path, r, "send to");
+    const v = based ? { stale: r.status === 409, doc: await r.json() } : (await answerOf(r)) ?? {};
+    settled();
+    for (const p of pins) p.settle();
+    if (!based) mutateInto(o.into, v);
     return v;
   } catch (e) {
-    for (const u of undos.reverse()) u();
+    settled();
+    for (const p of pins.reverse()) p.undo();
     if (o.throws) throw e;
     (o.say || mutateToast)((e && e.message) || String(e));
     return null;
   } finally {
-    MUTATING.delete(one);
-    mutateBusy(b, false);
     mutateStale(o.invalidates);
   }
 }
-// The patches, each with its undo: a kept key at the path it was read at (a key with nothing held
-// has nothing to patch).
-// Each undo goes into `undos` as its patch lands, so a patch that throws still has the earlier ones
-// put back.
-function mutatePatch(patch, undos) {
+// The patches, each pinned until the write settles: a kept key at the path it was read at (a key
+// with nothing held has nothing to patch). Each pin goes into `pins` as its patch lands, so a
+// patch that throws still has the earlier ones put back.
+function mutatePatch(patch, pins) {
   for (const [k, fn] of Object.entries(patch || {})) {
     const p = queryPeek(k);
-    if (p && p.data !== undefined) undos.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
+    if (p && p.data !== undefined) pins.push(queryPatch(p.path, (d) => { const n = fn(d); return n === undefined ? d : n; }));
   }
 }
 // The server's record into each kept key. The write is done by now: a fn that throws on an odd
@@ -191,17 +196,18 @@ function mutateStale(inv) {
   const keys = [].concat(inv || []);
   if (keys.length) queryStale(keys);
 }
-// The pending state of the clicked control, set in the click and cleared when the write settles.
-function mutateBusy(b, on) {
-  if (!b || !b.setAttribute) return;
-  b.disabled = on;
-  if (on) {
-    b.setAttribute("aria-busy", "true");
-    if (String(b.tagName).toLowerCase() === "button" && b.insertAdjacentHTML) b.insertAdjacentHTML("afterbegin", '<span class="spin" data-mutate-spin aria-hidden="true"></span>');
-  } else {
-    b.removeAttribute("aria-busy");
-    const s = b.querySelector && b.querySelector("[data-mutate-spin]");
-    if (s) s.remove();
+// A control a write may run from, as attributes for its HTML: data-pending names it (mutate's
+// o.pending), and while a write from it runs it is drawn disabled and aria-busy, which app.css
+// spins. A draw reads it each time, so a redraw mid-write keeps the mark.
+const mutating = (id) => MUTATE_PENDING.has(id);
+const pendingAttrs = (id) => ` data-pending="${esc(id)}"${mutating(id) ? ' disabled aria-busy="true"' : ""}`;
+// The controls drawn with id on the page now, marked in the click and freed when the write
+// settles (a redraw between draws them through pendingAttrs).
+function mutateMark(id, on) {
+  for (const b of document.querySelectorAll ? document.querySelectorAll("[data-pending]") : []) {
+    if (b.dataset.pending !== id) continue;
+    b.disabled = on;
+    if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
   }
 }
 // A failure no tab says itself: a toast at the foot of the page until dismissed or the next one.

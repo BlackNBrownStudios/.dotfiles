@@ -653,7 +653,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     for (const c of ["rank", "project", "key", "task", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
-    assert.match(h, /<button class="btn sm" data-cact="start" data-rank="2">Start<\/button> <button class="btn sm" data-cact="promote" data-rank="2">Sooner<\/button> <button class="btn sm" data-cact="demote" data-rank="2">Later<\/button> <select data-cprio="2" title="priority">/, "the backlog's verbs, in its registry order, name the row by its rank");
+    assert.match(h, /<button class="btn sm" data-cact="start" data-rank="2" data-pending="cand:start:[^"]*">Start<\/button> <button class="btn sm" data-cact="promote" data-rank="2" data-pending="[^"]*">Sooner<\/button> <button class="btn sm" data-cact="demote" data-rank="2" data-pending="[^"]*">Later<\/button> <select data-cprio="2" title="priority" data-pending="[^"]*">/, "the backlog's verbs, in its registry order, name the row by its rank");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
     assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
@@ -753,7 +753,7 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", rank: "2" }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /<input data-cdropwhy="2" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="2">Drop<\/button>/);
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /<input data-cdropwhy="2" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="2" data-pending="cand:drop:[^"]*">Drop<\/button>/);
     const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: "2" }, closest: () => null } });
     go();
     await settle();
@@ -1003,7 +1003,7 @@ test("the repo hold asks in Flow's words and posts the PR's repo for 4 hours", a
 
 // Bug bash 2026-12-07, findings 3 to 6: the bar sends only complete forms and keeps its state.
 const plainOf = (v) => JSON.parse(JSON.stringify(v));
-const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {}");
+const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}");
 
 test("a required input left blank keeps Yes disabled and posts nothing; typing it enables Yes in place", async () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
@@ -1012,7 +1012,11 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
     run(`abPress("item:r1", { abn: "item-return" })`);
     let h = run(`abInner("item:r1")`);
     assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
-    assert.match(h, /<button class="btn sm" data-abgo disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    // While its write runs, a redraw draws Yes busy and Cancel off (the layer's pending, not the bar's own).
+    run(`MUTATE_PENDING.add("ab:item:r1")`);
+    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1" disabled aria-busy="true">.*data-abno disabled>/);
+    run(`MUTATE_PENDING.delete("ab:item:r1")`);
     posted = [];
     run(`abPress("item:r1", { abgo: "" })`);
     await settle(); await settle();

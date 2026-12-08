@@ -85,7 +85,7 @@ function qParams() {
 const CAND_COLS = { rank: ["#", "n"], project: ["project"], key: ["key"], task: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: "/api/queue/candidates",
-  hint: "search, or project:dotfiles", state: { msg: "", busy: null, dropping: null, why: "" },
+  hint: "search, or project:dotfiles", state: { msg: "", dropping: null, why: "" },
   // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
   got: (t) => { if (!qCandShown()) t.data = null; },
   wrap: (h) => `<div data-tbl="c">${h}</div>`,
@@ -342,7 +342,7 @@ function qDetail(i) {
   const bars = qBars(i);
   const acts = active
     ? `<div class="opts">${a && a.question && a.question.kind === "plan" ? "" : approveButtons(a)}${a ? `<button class="btn sm${a.actions && a.actions.includes("approve-plan") ? "" : " primary"}" data-open="${esc(i.slug)}">Open session</button>` : ""}` +
-      bars + `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select></div>`
+      bars + `<select data-bump="${esc(i.slug)}" title="priority"${pendingAttrs(`bump:${i.slug}`)}>${prios}</select></div>`
     : bars ? `<div class="opts">${bars}</div>` : "";
   return `<div class="kb-card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
     cardLine([esc(i.project), i.harness && `<span title="harness">${esc(i.harness)}</span>`, p ? `phase ${p.done}/${p.total}` : "", active ? etaText(p) : "", qPr(i), qCost(i), qProof(i)]) + qLinks(i) +
@@ -514,15 +514,16 @@ const qDispatchShown = () => st.tab === "flow" && qPick()?.[0]?.key === "dispatc
 // Sooner and Later are the board's promote and demote (one release), Priority re-ranks it, and
 // Drop asks why before it posts.
 const CAND_ACTS = { start: "Start", promote: "Sooner", demote: "Later", drop: "Drop" };
+// A candidate control's pending id: its verb on its row (the row's text, which a re-rank keeps).
+const qCandId = (verb, c) => `cand:${verb}:${c.profile}/${c.project}/${c.lane}:${c.text}`;
 function qCandActs(c) {
   if (qcd.dropping === c.rank) {
-    return `<input data-cdropwhy="${c.rank}" value="${esc(qcd.why || "")}" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${c.rank}">Drop</button> <button class="btn sm" data-cdropno="1">Keep</button>`;
+    return `<input data-cdropwhy="${c.rank}" value="${esc(qcd.why || "")}" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${c.rank}"${pendingAttrs(qCandId("drop", c))}>Drop</button> <button class="btn sm" data-cdropno="1">Keep</button>`;
   }
-  const off = qcd.busy ? " disabled" : "";
   // A held row does not start: the board's own Row::actions withholds Start from it.
   return qActs("backlog").filter((n) => n !== "start" || !c.held).map((n) => n === "prio"
-    ? `<select data-cprio="${c.rank}" title="priority"${off}>${Q_PRIORITIES.map((x) => `<option${x === c.priority ? " selected" : ""}>${x}</option>`).join("")}</select>`
-    : CAND_ACTS[n] ? `<button class="btn sm" data-cact="${n}" data-rank="${c.rank}"${off}>${qcd.busy === `${n}:${c.rank}` ? "..." : CAND_ACTS[n]}</button>` : "").join(" ");
+    ? `<select data-cprio="${c.rank}" title="priority"${pendingAttrs(qCandId("priority", c))}>${Q_PRIORITIES.map((x) => `<option${x === c.priority ? " selected" : ""}>${x}</option>`).join("")}</select>`
+    : CAND_ACTS[n] ? `<button class="btn sm" data-cact="${n}" data-rank="${c.rank}"${pendingAttrs(qCandId(n, c))}>${CAND_ACTS[n]}</button>` : "").join(" ");
 }
 
 // One ranked row: rank, project, key, title, how it would start (hub-core's label) with its
@@ -567,17 +568,17 @@ function qCandPaint() {
 
 // A row is found by its rank, unique in a snapshot; a key is a row's text when it has no id.
 // `body` is the verb and its own fields; the row's address is added here, as board.js sends it.
-async function qBoard(rank, body, button) {
+async function qBoard(rank, body, pending) {
   const c = (qcd.data?.rows || []).find((r) => r.rank === rank);
-  if (!c || qcd.busy) return;
-  qcd.busy = `${body.verb === "priority" ? "prio" : body.verb}:${rank}`; qcd.msg = ""; qcd.dropping = null; qcd.why = "";
-  qcd.render();
-  const r = await mutate({
-    route: "/api/board", params: { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.text }, button,
+  if (!c) return;
+  const run = mutate({
+    route: "/api/board", params: { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.text }, pending,
     invalidates: ["/api/queue/candidates", "/api/queue", "/api/board"], say: (m) => { qcd.msg = m; },
   });
+  qcd.msg = ""; qcd.dropping = null; qcd.why = "";
+  qcd.render();
+  const r = await run;
   if (r) qcd.msg = r.out || `${body.verb} ${c.key}: done.`;
-  qcd.busy = null;
   qcd.render();
 }
 
@@ -621,7 +622,7 @@ function qBump(sel) {
   };
   qst.msg = "";
   return mutate({
-    route: "/api/queue/bump", params: { slug, priority }, button: sel,
+    route: "/api/queue/bump", params: { slug, priority }, pending: sel.dataset.pending,
     patch: { "/api/queue": (d) => at(d, (x) => { x.priority = priority; }) },
     into: { "/api/queue": (d, a) => (a.item ? at(d, (x) => Object.assign(x, a.item)) : undefined) },
     invalidates: ["/api/flow"],
@@ -656,12 +657,12 @@ $("flow").addEventListener("click", (e) => {
   const card = t.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(readNeed); return; }
   if (t.dataset.cact === "drop") { qcd.dropping = Number(t.dataset.rank); qcd.why = ""; qcd.render(); return; }
-  if (t.dataset.cact) { qBoard(Number(t.dataset.rank), { verb: t.dataset.cact }, t); return; }
+  if (t.dataset.cact) { qBoard(Number(t.dataset.rank), { verb: t.dataset.cact }, t.dataset.pending); return; }
   if (t.dataset.cdropno) { qcd.dropping = null; qcd.render(); return; }
   if (t.dataset.cdropgo) {
     const why = qcd.why.trim();
     if (!why) { qcd.msg = "Say why it is dropped."; qcd.render(); return; }
-    qBoard(Number(t.dataset.cdropgo), { verb: "drop", why }, t);
+    qBoard(Number(t.dataset.cdropgo), { verb: "drop", why }, t.dataset.pending);
     return;
   }
   if (t.dataset.open) {
@@ -682,7 +683,7 @@ $("flow").addEventListener("input", (e) => { if (e.target.dataset?.cdropwhy) qcd
 $("flow").addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.bump) qBump(t);
-  if (t.dataset.cprio) qBoard(Number(t.dataset.cprio), { verb: "priority", priority: t.value }, t);
+  if (t.dataset.cprio) qBoard(Number(t.dataset.cprio), { verb: "priority", priority: t.value }, t.dataset.pending);
 });
 // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none; an
 // answer card's Full log reads as it does on Home.

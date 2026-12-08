@@ -1,6 +1,6 @@
 // The write layer, mutate (.local/src/agent-web/static/ui.js), run by `node --test` from
 // tests/unit/agent_web_queue.bats: ui.js and query.js in a vm context over a stub page, a fetch
-// whose writes answer when the test says, and a stub button.
+// whose writes answer when the test says, and stub controls on the page.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,24 +8,25 @@ import vm from "node:vm";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
-// A stub element: attributes, a class list, children by append, innerHTML kept as text.
+// A stub element: attributes, children by append, innerHTML kept as text.
 function el(tag) {
   const attrs = new Map(), kids = [];
   return {
     tagName: tag.toUpperCase(), dataset: {}, hidden: false, disabled: false, innerHTML: "", kids,
     setAttribute: (k, v) => attrs.set(k, String(v)), getAttribute: (k) => attrs.get(k) ?? null, removeAttribute: (k) => attrs.delete(k),
-    insertAdjacentHTML(_, html) { this.innerHTML = html + this.innerHTML; },
-    querySelector(sel) { return sel === "[data-mutate-spin]" && this.innerHTML.includes("data-mutate-spin") ? { remove: () => { this.innerHTML = this.innerHTML.replace(/<span class="spin" data-mutate-spin[^>]*><\/span>/, ""); } } : null; },
     addEventListener() {}, append: (k) => kids.push(k),
   };
 }
 
+// `drawn` is the page's controls now: a redraw swaps them for new ones.
 function page() {
-  const sent = [], held = [], body = el("body"), byId = new Map();
+  const sent = [], held = [], body = el("body"), byId = new Map(), drawn = [];
   body.append = (k) => { body.kids.push(k); byId.set(k.id, k); };
+  byId.set("main", el("main"));
   const ctx = vm.createContext({
-    console, performance: { now: () => 0 },
-    document: { getElementById: (id) => byId.get(id) || null, hidden: false, body, createElement: el },
+    console, performance: { now: () => 0 }, drawn,
+    document: { getElementById: (id) => byId.get(id) || null, hidden: false, body, createElement: el,
+      querySelectorAll: (sel) => (sel === "[data-pending]" ? drawn.filter((d) => d.dataset.pending !== undefined) : []) },
     st: { tab: "a" }, conn: { open: true }, location: { reload() {} }, behind: false,
     setInterval: () => 1, clearInterval() {}, confirm: () => true,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {}, length: 0 },
@@ -42,10 +43,13 @@ function page() {
   for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
   const run = (src) => vm.runInContext(src, ctx);
+  // A control drawn with id `pending` (pendingAttrs), the only one on the page.
+  const control = (pending) => { const b = el("button"); b.dataset.pending = pending; drawn.splice(0, drawn.length, b); return b; };
   return {
-    ctx, run, sent, settle, byId,
+    ctx, run, sent, settle, byId, drawn, control,
     val: (src) => JSON.parse(run(`JSON.stringify(${src})`)),
     async answer(status, b) { const f = held.shift(); assert.ok(f, "no request waits"); f(status, b); await settle(); },
+    async answerAt(i, status, b) { const [f] = held.splice(i, 1); assert.ok(f, "no request waits there"); f(status, b); await settle(); },
     // A key held as if read: querySet is the read layer's own way in.
     hold: (path, data) => run(`querySet(${JSON.stringify(path)}, ${JSON.stringify(data)})`),
     stale: (k) => run(`QUERY.get(${JSON.stringify(k)}).stale`),
@@ -55,21 +59,66 @@ function page() {
 const ROWS = { rows: [{ id: "a", state: "todo" }, { id: "b", state: "todo" }] };
 const patchA = `{ "/api/board": (d) => { d.rows.find((r) => r.id === "a").state = "doing"; return d; } }`;
 
-test("the clicked button is pending in the click itself: disabled, spinner, aria-busy, until it settles", async () => {
+test("the clicked control is pending in the click itself: disabled and aria-busy, until it settles", async () => {
   const p = page();
-  p.ctx.btn = el("button");
-  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, button: btn })`);
+  p.ctx.btn = p.control("start:a");
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, pending: "start:a" })`);
   // No await before these reads: the pending state is set before the first await in mutate.
   assert.equal(p.run("btn.disabled"), true);
   assert.equal(p.run(`btn.getAttribute("aria-busy")`), "true");
-  assert.match(p.run("btn.innerHTML"), /data-mutate-spin/);
   await p.settle();
   assert.deepEqual(p.sent.map((s) => [s.method, s.path, s.body]), [["POST", "/api/board", { id: "a" }]]);
   await p.answer(200, { out: "ok" });
   assert.deepEqual(await p.run("done"), { out: "ok" });
   assert.equal(p.run("btn.disabled"), false);
   assert.equal(p.run(`btn.getAttribute("aria-busy")`), null);
-  assert.doesNotMatch(p.run("btn.innerHTML"), /data-mutate-spin/);
+});
+
+test("a redraw during a pending write keeps the control busy, and the draw after it settles draws it free", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  // The tab's draw: the control is drawn again from the patched answer, as queue.js does.
+  p.run(`globalThis.draws = []; QUERY_TABS.add({ tell: () => draws.push(\`<button data-start="a"\${pendingAttrs("start:a")}>Start</button>\`), restale() {} })`);
+  p.control("start:a");
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, pending: "start:a", patch: ${patchA} })`);
+  assert.match(p.val("draws").at(-1), /data-pending="start:a" disabled aria-busy="true"/, "the patch's redraw draws it busy");
+  assert.equal(p.run(`mutating("start:a")`), true);
+  await p.settle();
+  // A read that lands mid-write redraws it too: still busy.
+  p.hold("/api/board", ROWS);
+  assert.match(p.val("draws").at(-1), /aria-busy="true"/, "a mid-write redraw draws it busy");
+  // The redrawn control is a new element: the settle frees it too.
+  const fresh = p.control("start:a");
+  fresh.disabled = true; fresh.setAttribute("aria-busy", "true");
+  await p.answer(200, { out: "ok" });
+  assert.equal(p.run(`mutating("start:a")`), false);
+  assert.equal(fresh.disabled, false, "the copy on the page now is freed");
+  assert.equal(fresh.getAttribute("aria-busy"), null);
+  p.hold("/api/board", ROWS);
+  assert.doesNotMatch(p.val("draws").at(-1), /aria-busy|disabled/, "a draw after it settles draws it free");
+});
+
+test("a read landing mid-write keeps the patched value, and after the write settles the server answer shows", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, patch: ${patchA} })`);
+  await p.settle();
+  // A re-read started after the patch, answered before the write with the row as it was.
+  p.run(`globalThis.read = query("/api/board", { stale: 0 })`);
+  await p.settle();
+  assert.equal(p.sent.at(-1).path, "/api/board");
+  // The write waits first, the read second: answer the read first.
+  assert.deepEqual(p.sent.map((s) => s.method), ["POST", "GET"]);
+  await p.answerAt(1, 200, { rows: [{ id: "a", state: "todo", title: "read" }, { id: "b", state: "done" }] });
+  const mid = p.val(`queryPeek("/api/board").data`);
+  assert.equal(mid.rows[0].state, "doing", "the patch stays on top of a read that lands mid-write");
+  assert.equal(mid.rows[0].title, "read", "over the read's own fields");
+  assert.equal(mid.rows[1].state, "done", "and its other rows");
+  await p.answer(200, { out: "ok" });
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "blocked" }] });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "once settled, the next read wins");
 });
 
 test("a patch shows at once and is put back on a refusal, whose reason is shown in the toast", async () => {
@@ -124,13 +173,13 @@ test("only the named invalidates go stale, and nothing else is fetched", async (
 
 test("a double click sends one POST", async () => {
   const p = page();
-  p.ctx.btn = el("button");
-  p.run(`globalThis.a = mutate({ route: "/api/board", params: { id: "a" }, button: btn }); globalThis.b = mutate({ route: "/api/board", params: { id: "a" }, button: btn })`);
+  p.control("start:a");
+  p.run(`globalThis.a = mutate({ route: "/api/board", params: { id: "a" }, pending: "start:a" }); globalThis.b = mutate({ route: "/api/board", params: { id: "z" }, pending: "start:a" })`);
   await p.settle();
   assert.equal(p.sent.length, 1);
-  assert.equal(await p.run("b"), null, "the second click is a no-op");
+  assert.equal(await p.run("b"), null, "a second click on a pending control is a no-op");
   await p.answer(200, {});
-  // The same write with no button (a tab that redrew the clicked one) is refused while in flight too.
+  // The same write with no control is refused while in flight too.
   p.run(`globalThis.c = mutate({ route: "/api/board", params: { id: "b" } }); globalThis.d = mutate({ route: "/api/board", params: { id: "b" } })`);
   await p.settle();
   assert.equal(p.sent.length, 2);
@@ -171,12 +220,12 @@ test("throws hands the failure to the caller after the rollback; base answers a 
   assert.deepEqual(p.val("bv"), { stale: true, doc: { note: { hash: "h2" } } });
 });
 
-test("a patch that throws frees the button and the write, and puts back the patches before it", async () => {
+test("a patch that throws frees the control and the write, and puts back the patches before it", async () => {
   const p = page();
   p.hold("/api/board", ROWS);
   p.hold("/api/projects", { n: 1 });
-  p.ctx.btn = el("button");
-  p.run(`globalThis.said = []; globalThis.a = mutate({ route: "/api/board", params: {}, button: btn, say: (m) => said.push(m),
+  p.ctx.btn = p.control("start:a");
+  p.run(`globalThis.said = []; globalThis.a = mutate({ route: "/api/board", params: {}, pending: "start:a", say: (m) => said.push(m),
     patch: { "/api/board": (d) => { d.rows = []; return d; }, "/api/projects": () => { throw new Error("odd shape"); } } })`);
   await p.settle();
   assert.equal(await p.run("a"), null);
@@ -184,6 +233,7 @@ test("a patch that throws frees the button and the write, and puts back the patc
   assert.equal(p.val(`queryPeek("/api/board").data.rows.length`), 2, "the first patch is put back");
   assert.match(p.val("said")[0], /odd shape/);
   assert.equal(p.run("btn.disabled"), false);
+  assert.equal(p.run(`mutating("start:a")`), false);
   p.run(`mutate({ route: "/api/board", params: {} })`);
   await p.settle();
   assert.equal(p.sent.length, 1, "the same write goes again");

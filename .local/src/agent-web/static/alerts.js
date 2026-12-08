@@ -123,7 +123,7 @@ function holdRelease(a) {
   const r = holdOf(a);
   if (!r) return "";
   const said = alst.rel?.key === alertKey(a) && alst.rel.err ? errPanel(alst.rel.err) : "";
-  return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}">Release</button></div>${said}`;
+  return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}"${pendingAttrs(`hold:${r}`)}>Release</button></div>${said}`;
 }
 
 // Release, through mutate: the hold's row leaves the table in the click (its read takes 15 s and
@@ -132,7 +132,7 @@ function holdGo(btn, key) {
   const r = btn.dataset.hrel;
   alst.rel = null;
   return mutate({
-    action: "hold-release", params: { target: r }, ask: `Release the hold on ${r}? Its work is done.`, button: btn,
+    action: "hold-release", params: { target: r }, ask: `Release the hold on ${r}? Its work is done.`, pending: btn.dataset.pending,
     patch: { "/api/alerts": (d) => alDrop(d, key) }, invalidates: ["/api/alerts"],
     say: (m) => { alst.rel = { key, err: m }; alst.render(); },
   });

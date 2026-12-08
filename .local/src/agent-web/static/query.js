@@ -46,7 +46,7 @@ function queryEntry(path) {
   let e = QUERY.get(key);
   if (!e) {
     const k = keptRead(key);
-    e = { key, path: k ? k.path : path, data: k ? k.v : undefined, at: k ? k.at : 0, from: 0, kept: !!k, err: null, errPath: null, keep: !!k, stale: true, staleAt: 0, seq: 0, rev: 0, fetching: null, fetchPath: null, fetchFrom: 0 };
+    e = { key, path: k ? k.path : path, data: k ? k.v : undefined, at: k ? k.at : 0, from: 0, kept: !!k, err: null, errPath: null, keep: !!k, stale: true, staleAt: 0, seq: 0, rev: 0, fetching: null, fetchPath: null, fetchFrom: 0, pins: [], base: undefined };
     QUERY.set(key, e);
   }
   return e;
@@ -59,6 +59,12 @@ function queryTell(e) {
   e.rev = ++queryRev;
   for (const t of QUERY_TABS) try { t.tell(e); } catch (err) { (globalThis.reportError || console.error)(err); }
 }
+// What a key shows for a server answer v: v with every patch of a write still in flight on top
+// (queryPatch), each on a copy. v itself is kept as the base an undo goes back to.
+function queryPinned(e, v) {
+  e.base = v;
+  return e.pins.reduce((d, p) => p.fn(d === undefined ? undefined : JSON.parse(JSON.stringify(d))), v);
+}
 
 function queryFetch(e, path) {
   const seq = ++e.seq, from = ++queryClock;
@@ -68,7 +74,7 @@ function queryFetch(e, path) {
       const v = await api(path.split("#")[0]);
       // A newer read or a querySet owns the entry now: this answer is its caller's alone.
       if (seq !== e.seq) return v;
-      Object.assign(e, { path, data: v, at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
+      Object.assign(e, { path, data: queryPinned(e, v), at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
       if (e.keep) keptWrite(e);
       queryTell(e);
       return v;
@@ -110,8 +116,12 @@ function queryPeek(path) {
 
 // querySet(path, data): data is the key's answer now (a write's own answer): memory and the kept
 // copy take it, a read of it in flight lands on nothing, and every tab holding the key redraws.
+// A patch of a write still in flight stays on top of it. Returns what the key shows.
 function querySet(path, data) {
   const e = queryEntry(path);
+  return queryPut(e, path, queryPinned(e, data));
+}
+function queryPut(e, path, data) {
   e.seq++;
   Object.assign(e, { path, data, at: Date.now(), from: ++queryClock, kept: false, err: null, errPath: null, stale: false, fetching: null, fetchPath: null, fetchFrom: 0 });
   if (e.keep) keptWrite(e);
@@ -119,18 +129,29 @@ function querySet(path, data) {
   return data;
 }
 
-// queryPatch(path, fn): an optimistic write. fn gets a copy of the answer and returns the new one,
-// which shows at once; the undo this returns puts the old answer back unless something replaced
-// the patched one meanwhile (true when it did).
+// queryPatch(path, fn): an optimistic write (TanStack Query's onMutate). fn gets a copy of the
+// answer and returns the new one, which shows at once. A read in flight lands on nothing, and
+// until the write settles every answer that lands on the key (a read, a querySet) shows with fn
+// on top, so a re-read that started mid-write never puts the old value back. Returns
+// { settle, undo }: settle when the write answered (what shows stays, the next answer wins);
+// undo when it failed (the newest answer shows without fn, under the other writes' patches).
 function queryPatch(path, fn) {
   const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
-  const next = querySet(path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
-  return () => {
-    if (e.data !== next) return false;
-    Object.assign(e, was);
-    if (e.keep) keptWrite(e);
-    queryTell(e);
-    return true;
+  if (!e.pins.length) e.base = e.data;
+  const base = e.base, pin = { fn };
+  e.pins.push(pin);
+  queryPut(e, path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
+  const drop = () => { const i = e.pins.indexOf(pin); if (i >= 0) e.pins.splice(i, 1); return i >= 0; };
+  return {
+    settle: drop,
+    undo() {
+      if (!drop()) return;
+      // Nothing landed since the patch: the whole answer from before it, as it was.
+      if (e.base === base && !e.pins.length) Object.assign(e, was);
+      else e.data = queryPinned(e, e.base);
+      if (e.keep) keptWrite(e);
+      queryTell(e);
+    },
   };
 }
 
