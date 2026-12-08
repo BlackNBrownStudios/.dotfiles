@@ -9,7 +9,7 @@
 #
 # It prints the code of the newest text in the window that matches --match and holds a code; a newer text with no code is passed over. To be sure of a fresh code, note the time before the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>; agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the window starts 60s before the call, so a code from an earlier request is not returned. A code split in two groups of three right after a keyword ("code 123 456", "code 123-456") is printed joined.
 #
-# Exit: 0 a code printed; 1 no matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 a listed phone refused the SMS read and none read, or no listed phone answered (with --timeout, at no poll up to the deadline).
+# Exit: 0 a code printed; 1 every listed phone read its inbox and none held a matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 no code, and a listed phone refused the SMS read or did not answer (with --timeout: refused at the deadline, or answered at no poll up to it), each named. A refusal fails at once when no listed phone read.
 set -euo pipefail
 
 PHONES_FILE="${AGENT_SMS_PHONES:-$HOME/.config/agent-sms/phones}"
@@ -78,55 +78,59 @@ phone_shell() {
   fi
 }
 
-ERR="$(mktemp)"
-trap 'rm -f "$ERR"' EXIT
+ERR="$(mktemp)" ONE="$(mktemp)"   # ERR: one line per listed phone that failed this poll; ONE: a single call's stderr
+trap 'rm -f "$ERR" "$ONE"' EXIT
 
-# is_inbox <output>: true when a content query answered with rows or the empty answer. Anything else (a SecurityException printed with exit 0) is a failed read, not an empty one; its last line goes to $ERR.
-is_inbox() {
-  case "$1" in
-    "No result found."|Row:\ *) return 0 ;;
-    *) printf '%s\n' "$1" | tail -n 1 > "$ERR"; return 1 ;;
-  esac
-}
+# is_inbox <output>: true when a content query answered with rows or the empty answer, on any line, so adb's own stdout chatter before it ("* daemon started successfully") is not a refusal. Anything else (a SecurityException printed with exit 0) is a failed read, not an empty one.
+is_inbox() { grep -qE '^(No result found\.$|Row: [0-9]+ )' <<< "$1"; }
 
 if $status; then
   rc=0
   for p in "${PHONES[@]}"; do
     serial=${p%% *} name=${p#* }
-    if sim=$(phone_shell "$serial" 'getprop gsm.sim.state' 2> "$ERR"); then
+    if sim=$(phone_shell "$serial" 'getprop gsm.sim.state' 2> "$ONE"); then
       sim=${sim//$'\r'/}
-      if ! out=$(phone_shell "$serial" "content query --uri content://sms/inbox --projection _id --where '_id<0'" 2> "$ERR"); then
-        echo "$name $serial adb=ok sim=$sim sms=unreadable ($(tail -n 1 "$ERR"))"; rc=3
-      elif is_inbox "${out//$'\r'/}"; then
+      if ! out=$(phone_shell "$serial" "content query --uri content://sms/inbox --projection _id --where '_id<0'" 2> "$ONE"); then
+        echo "$name $serial adb=ok sim=$sim sms=unreadable ($(tail -n 1 "$ONE"))"; rc=3
+      elif out=${out//$'\r'/}; is_inbox "$out"; then
         echo "$name $serial adb=ok sim=$sim sms=ok"
       else
-        echo "$name $serial adb=ok sim=$sim sms=denied ($(tail -n 1 "$ERR"))"; rc=3
+        echo "$name $serial adb=ok sim=$sim sms=denied ($(tail -n 1 <<< "$out"))"; rc=3
       fi
     else
-      echo "$name $serial adb=missing ($(tail -n 1 "$ERR"))"; rc=3
+      echo "$name $serial adb=missing ($(tail -n 1 "$ONE"))"; rc=3
     fi
   done
   exit "$rc"
 fi
 
-# first_code <body>: the verification code in a text, or nothing. A number right after the word "code", "PIN", "OTP" or "passcode" first (there, two 3-digit groups split by one space or hyphen are one code, printed joined), then a 6-digit run, then any 4-8 digit run; none of them part of a longer number.
+# first_code <body>: the verification code in a text, or nothing. A number right after the word "code", "PIN", "OTP" or "passcode" first (there, two 3-digit groups split by one space or hyphen are one code, printed joined), then a 6-digit run, then any 4-8 digit run; none of them part of a longer number. The two unkeyed runs skip digit groups joined by a hyphen, dot or space into a phone number's shape ("1-800-555-1212", "800 555 1212"), so a code-less text yields nothing.
 first_code() {
-  local re hit
+  local re hit text=$1
   for re in '(^|[^a-z0-9])(code|pin|otp|passcode)s?([^a-z0-9][^0-9]{0,19})?([0-9]{4,8}|[0-9]{3}[ -][0-9]{3})([^0-9]|$)' '(^|[^0-9])[0-9]{6}([^0-9]|$)' '(^|[^0-9])[0-9]{4,8}([^0-9]|$)'; do
-    hit=$(grep -oiE -- "$re" <<< "$1" | awk 'NR == 1') || true
+    hit=$(grep -oiE -- "$re" <<< "$text" | awk 'NR == 1') || true
     [ -z "$hit" ] || { tr -cd '0-9' <<< "$hit"; echo; return 0; }
+    [ "$text" != "$1" ] || text=$(sed -E 's/[0-9]+([-. ][0-9]{3,})+/ /g' <<< "$1")
   done
 }
 
-# newest_code: the code in the newest matching text on any listed phone, or nothing. Returns 4 when no listed phone read its inbox and one refused the read (a revoked READ_SMS, which a retry does not fix), 3 when none answered at all.
+# newest_code: the code in the newest matching text on any listed phone, or nothing. Each phone that fails gets one line in $ERR, and each that reads its inbox is added to $HEARD. Returns 4 when no listed phone read its inbox and one refused the read (a revoked READ_SMS, which a retry does not fix).
+HEARD=" "   # names of the listed phones that read their inbox at some poll of this run
 newest_code() {
-  local p rows="" out answered=false refused=false
+  local p name rows="" out answered=false refused=false
   local query="content query --uri content://sms/inbox --projection date:body --where 'date>$SINCE_MS' --sort 'date DESC'"
+  : > "$ERR"
   for p in "${PHONES[@]}"; do
-    out=$(phone_shell "${p%% *}" "$query" 2> "$ERR") || continue
+    name=${p#* }
+    if ! out=$(phone_shell "${p%% *}" "$query" 2> "$ONE"); then
+      echo "$name did not answer: $(tail -n 1 "$ONE")" >> "$ERR"; continue
+    fi
     out=${out//$'\r'/}
-    is_inbox "$out" || { refused=true; continue; }
+    if ! is_inbox "$out"; then
+      echo "$name refused the SMS read: $(tail -n 1 <<< "$out")" >> "$ERR"; refused=true; continue
+    fi
     answered=true
+    case "$HEARD" in *" $name "*) ;; *) HEARD+="$name " ;; esac
     rows+=$(awk '
       /^Row: [0-9]+ date=[0-9]+, body=/ {
         if (d != "") print d "\t" b
@@ -137,7 +141,7 @@ newest_code() {
       END { if (d != "") print d "\t" b }
     ' <<< "$out")$'\n'
   done
-  $answered || { $refused && return 4; return 3; }
+  if ! $answered && $refused; then return 4; fi
   local date body code
   while IFS=$'\t' read -r date body; do
     [ -n "$date" ] || continue
@@ -148,16 +152,24 @@ newest_code() {
   return 1
 }
 
-# A poll no phone answered (a USB or adb blip) is retried like an empty one until the deadline; it is exit 3 only when no poll in the wait was answered. A refused read fails at once.
+# faults [all]: the last poll's failure line of each listed phone that read its inbox at no poll (with "all", of every phone), joined; a phone that read once and failed later (a USB or adb blip) is left out.
+faults() {
+  local p
+  for p in "${PHONES[@]}"; do
+    if [ "${1:-}" != all ]; then case "$HEARD" in *" ${p#* } "*) continue ;; esac; fi
+    awk -v n="${p#* }" '$1 == n' "$ERR"
+  done | paste -sd ';' - | sed 's/;/; /g'
+}
+
+# A poll a phone did not answer (a USB or adb blip) is retried like an empty one until the deadline, and so is a refusal while another phone reads; at the deadline each listed phone that never read its inbox makes it exit 3, so it is not masked by a phone that answered empty. A refusal with no phone reading fails at once.
 deadline=$(( $(date +%s) + ${timeout:-0} ))
-ever_answered=false
 while :; do
   rc=0; newest_code || rc=$?
   [ "$rc" -eq 0 ] && exit 0
-  [ "$rc" -eq 4 ] && die "the SMS read was refused: $(tail -n 1 "$ERR") (agent-sms --status)" 3
-  [ "$rc" -eq 3 ] || ever_answered=true
+  [ "$rc" -eq 4 ] && die "$(faults all) (agent-sms --status)" 3
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    $ever_answered || die "no listed phone answered: $(tail -n 1 "$ERR") (agent-sms --status)" 3
+    f=$(faults)
+    [ -z "$f" ] || die "$f (agent-sms --status)" 3
     exit 1
   fi
   sleep "$POLL_SECS"
