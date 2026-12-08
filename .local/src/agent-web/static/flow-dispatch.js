@@ -2,7 +2,7 @@
 // The dispatch link's panel on Flow (`#flow/controls`, queue.js draws it under the rail when
 // dispatch is picked): what fleet-dispatch reads to pick and start a row. First the registry groups
 // hub_core::settings_page::DISPATCH_GROUPS names (dispatch, class mix, row kinds), edited as on
-// Settings, then each project's dispatch switch, share and focus. The fleet-wide switch is the
+// Settings, then each project's dispatch switch, share and focus, a setrow.js row each. The fleet-wide switch is the
 // dispatch hold, the panel's own Hold button above; Reap and Restore are the link's actions there.
 // Above them all, "Dispatch now" (/api/dispatch/now, hub_core::dispatch_now): the last pass, each
 // limit it judged with the binding one marked, the queue's counts and the projects dispatch leaves
@@ -28,12 +28,17 @@ function controlsBody(g) {
   if (!t.rows.length) return tblEmpty(t.table, "No project is set up.", "panel muted");
   const rows = t.rows.map((r) => {
     const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
-    const share = { ...r, share: r.share == null ? "none" : r.share };
-    return `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td><td class="muted">${esc(r.stage || "-")}</td>` +
-      settingsSeg(r, "dispatch", ["on", "backfill", "off"]) +
-      settingsSwitch(share, "share", shares) + settingsPrio(r, g.focus_hours || []) + `</tr>`;
+    return setProjRow(r, [{ html: esc(r.stage || "-"), cls: "muted" }, setSeg(String(r.dispatch), ["on", "backfill", "off"], setProj(r, "dispatch"), "dispatch"),
+      setPick(r.share == null ? "none" : r.share, shares, setProj(r, "share")), setPick(r.prio === "focus" ? "keep" : "normal", controlsFocus(r, g.focus_hours || []), setProj(r, "prio"))]);
   });
-  return tblPanel(tblHead(t.table, CONTROLS_COLS), rows);
+  return tblPanel(tblHead(t.table, CONTROLS_COLS), rows, "setrows");
+}
+
+// A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route
+// (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
+function controlsFocus(r, hours) {
+  const on = r.prio === "focus";
+  return [["normal", "normal"], [on ? "keep" : "focus", on ? `focus until ${r.focus_until || "?"}` : "focus"], ...hours.map((h) => [`focus:${h}`, `focus ${h}h`])];
 }
 
 function dispatchProjects(g) {
