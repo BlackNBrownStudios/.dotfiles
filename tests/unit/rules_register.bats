@@ -329,6 +329,11 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   run "$SUBJECT" rules --check
   co=$(cd "$co" && pwd -P)
   assert_line "fleet-bench rules: $co has forgejo but no forgejo/HEAD, so its working tree is read; git -C $co remote set-head forgejo -a fixes it"
+  # Two remotes and no origin: no one tip, so the working tree is read and both are named.
+  git -C "$co" remote set-head forgejo -a
+  git -C "$co" remote add github "$up"
+  run "$SUBJECT" rules --check
+  assert_line "fleet-bench rules: $co has the remotes forgejo, github and none is origin, so its working tree is read"
 }
 
 @test "rules: a multi-line anchor is stale on its own row and leaves the next row's value alone" {

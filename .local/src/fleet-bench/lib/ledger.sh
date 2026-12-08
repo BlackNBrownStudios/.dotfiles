@@ -367,7 +367,7 @@ rules_enforcer() {
 
 # rules_src_tip <top> -> the ref a checkout's tracked sources are read at, empty for its working tree: the
 # HEAD of origin, or of the repo's one remote when it has no origin (home-config's only remote on a worker
-# is forgejo, so forgejo/HEAD). The default branch's tip, never the checked-out branch's upstream, so text
+# is forgejo, so forgejo/HEAD); origin wins when it exists, even with no HEAD. The default branch's tip, never the checked-out branch's upstream, so text
 # committed here and not yet merged reads stale (ar-6241). A remote with no HEAD, or several remotes and
 # no origin, says so on stderr and gives the working tree.
 rules_src_tip() {
@@ -375,7 +375,8 @@ rules_src_tip() {
   remotes=$(git -C "$top" remote) || return 0
   [ -n "$remotes" ] || return 0
   if ! grep -qx origin <<<"$remotes"; then
-    [ "$(wc -l <<<"$remotes")" = 1 ] || { echo "fleet-bench rules: $top has $(wc -l <<<"$remotes") remotes and none is origin, so its working tree is read" >&2; return 0; }
+    # No wc -l: BSD wc pads its count, so the mac-mini would read one remote as several.
+    [[ $remotes != *$'\n'* ]] || { echo "fleet-bench rules: $top has the remotes ${remotes//$'\n'/, } and none is origin, so its working tree is read" >&2; return 0; }
     remote=$remotes
   fi
   if git -C "$top" rev-parse -q --verify "refs/remotes/$remote/HEAD" >/dev/null; then echo "$remote/HEAD"
