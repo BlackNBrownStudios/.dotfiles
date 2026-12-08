@@ -70,7 +70,7 @@ async function pFocusGo() {
   const [profile, name] = key.split("/");
   dialogSay(P_FOCUS_DLG, "", true, "Focusing...");
   try {
-    await post("/api/projects/prio", { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) });
+    await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
   pst.pfmsg = "";
   dialogClose(P_FOCUS_DLG);
@@ -78,7 +78,7 @@ async function pFocusGo() {
 }
 async function pFocusClear(key) {
   const [profile, name] = key.split("/");
-  try { await post("/api/projects/prio", { profile, name, prio: "normal" }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  try { await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "normal" }, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
   refreshProjects();
 }
 
@@ -123,15 +123,28 @@ function dBody(d) {
 // read: pDeep and the opened card need theirs whatever the list was showing. An answer for what
 // is no longer on screen is dropped (another inner tab of the same project is still it), and the
 // move that replaced it reads again.
-const refreshProjects = coalesce(async () => {
-  const arg = pProj(), q = (arg ? new URLSearchParams() : tblParams(st.views.projects)).toString();
-  const same = () => !!arg === !!pProj() && pSplit(arg).key === pSplit(pProj()).key;
-  try {
-    const got = await api("/api/projects" + (q ? "?" + q : ""));
-    if (same()) { pst.data = got; pst.err = null; pst.viewed = q; }
-    pCountSet("all", got?.board_open);
-  } catch (e) { if (same()) pst.err = e.message; }
-  if (st.tab === "projects") { pDeep(); renderProjects(); }
+const pPath = () => { const q = (pProj() ? new URLSearchParams() : tblParams(st.views.projects)).toString(); return "/api/projects" + (q ? "?" + q : ""); };
+function pTake(p, path) {
+  const d = p.data, cardless = d !== undefined && !Array.isArray(d?.cards);
+  if (d !== undefined && !cardless) pCountSet("all", d.board_open);
+  pst.err = p.err || (cardless ? `Projects ${NOT_READ}: the answer has no cards` : null);
+  // An answer read under another view is not this one's list (Back drops a filtered one).
+  if (path && p.path !== path) return;
+  if (d !== undefined && !cardless) { pst.data = d; pst.viewed = p.path.split("?")[1] || ""; }
+}
+const refreshProjects = () => {
+  const path = pPath();
+  queryStale(path);
+  return query(path, { stale: 0, keep: true }).catch(() => null);
+};
+// The list's and the rows' reads: the list (or every card, under an opened project) and the
+// shown scope's rows. Inner tabs not on query.js read themselves (pRead).
+const projQ = queryTab("projects", {
+  reads: () => [pTab() === "list" && pPath(), bPath()],
+  keys: ["/api/projects", "/api/board"],
+  got(p, path) { if (p.key === "/api/projects") pTake(p, path); else bTake(p); },
+  draw() { pDeep(); renderProjects(); },
+  kinds: { watch: ["/api/projects"], queue: ["/api/projects"] },
 });
 
 // The inner tab the URL has open: a bare inner id (innerRoute makes a section one); anything else
@@ -304,7 +317,8 @@ async function pAct(name, key) {
   a.busy = true; a.msg = ""; a.bad = false;
   renderProjects();
   try {
-    const r = await actRun(...run);
+    const [action, params, ask] = run;
+    const r = await mutate({ action, params, ask, throws: true });
     if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
   } catch (e) { a.msg = e.message; a.bad = true; }
   a.busy = false;
@@ -435,8 +449,8 @@ function pSprint(c, pg) {
   const past = pg ? pg.sprint_past : null;
   return stalePanel(sprst.err) + secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
     secHead("p-sprint-queued", "Queued", queued.length) + (queued.length ? sprTable(d, queued) : none("No window is queued.")) +
-    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`) +
-    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(sprAcrossData());
+    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(d, past) : `<div class="muted">Reading the page...</div>`) +
+    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(d, sprAcrossData());
 }
 
 // Departments: one chip per department the project's type gets (the count on a chip is its
@@ -615,9 +629,7 @@ function pClose() {
 }
 // Read what shows: the list (or an opened project's card), the rows, Deliverables, Coverage.
 function pRead() {
-  const top = pTab();
-  if (top === "list") refreshProjects();
-  if (top === "all" || pst.open) refreshBoard();
+  projQ.show();
   if (dShown()) dst.refresh();
   if (sprShown()) refreshSprints();
   cRead();
@@ -737,7 +749,7 @@ TABS.projects = {
   show() {
     if (pst.open && P_TABS.includes(st.arg)) pClose();
     if (pst.open && !st.arg) st.arg = pArg();
-    pDeep(); renderProjects(); pRead();
+    pRead();
   },
   // A strip click: the view stays with the inner tab it was set on, the one now showing gets its
   // own back, and only that one reads.
@@ -750,13 +762,12 @@ TABS.projects = {
   // A section on another inner tab of the opened page (an outline click) shows that tab first.
   pin: (id) => { if (pst.open) pInner(id); },
   onEvent(ev) {
+    projQ.onEvent(ev);
     if (st.tab !== "projects") return;
     if (["watch", "queue", "resync"].includes(ev.kind)) {
-      if (pTab() === "list") refreshProjects();
       if (dShown()) dst.refresh();
       if (sprShown()) refreshSprints();
     }
-    if (ev.kind === "resync") refreshBoard();
     if (["stages", "resync"].includes(ev.kind)) lRead();
   },
 };

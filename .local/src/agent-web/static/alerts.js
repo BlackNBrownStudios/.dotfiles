@@ -60,8 +60,10 @@ function alertsFold(k, title, n, level, inner) {
   return fold("sec-d", secHead("", title, n, level), inner, { k, id: `sec-${k}`, open: on });
 }
 
-// The tab's tone as its head words it; a health chip says hub_core's word for its tone (TONE_WORD).
-const ALERT_SAYS = { bad: "firing", warn: TONE_WORD.warn, ok: "none firing", neutral: TONE_WORD.neutral };
+// The tab's tone as its head words it, hub_core::alerts::head_word by tone in lower case, written
+// by agent-web's `the_mirrored_declarations_are_what_hub_core_writes`; a health chip says
+// hub_core's word for its tone (TONE_WORD).
+const ALERT_WORD = { "ok": "none firing", "warn": "warn", "bad": "firing", "neutral": NO_DATA };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
@@ -69,7 +71,7 @@ const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 // (every Recheck, Resolve and Flush button needs it). When it was read is a fact in Health's box.
 function alertsHead(d) {
   const tone = d.tone || "neutral";
-  let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_SAYS[tone]), tone);
+  let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_WORD[tone]), tone);
   html += abErr() + errPanels(d.errors);
   const chips = d.health || [];
   const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
@@ -124,10 +126,26 @@ function holdRelease(a) {
   return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}">Release</button></div>${said}`;
 }
 
-async function releaseHold(btn, key) {
+// Release, through mutate: the hold's row leaves the table in the click (its read takes 15 s and
+// more, so the page does not wait for it), and a refusal puts the row back with the reason under it.
+function holdGo(btn, key) {
   const r = btn.dataset.hrel;
   alst.rel = null;
-  try { if (await actRun("hold-release", { target: r }, `Release the hold on ${r}? Its work is done.`)) await alst.refresh(); } catch (e) { alst.rel = { key, err: e.message }; alst.render(); }
+  return mutate({
+    action: "hold-release", params: { target: r }, ask: `Release the hold on ${r}? Its work is done.`, button: btn,
+    patch: () => alDrop(key), invalidates: [() => alst.refresh()],
+    say: (m) => { alst.rel = { key, err: m }; alst.render(); },
+  });
+}
+// The firing row `key` taken off the table as drawn; the undo puts it back unless a read replaced it.
+function alDrop(key) {
+  const was = alst.data;
+  if (!was || !Array.isArray(was.rows)) return null;
+  const rows = was.rows.filter((a) => alertKey(a) !== key);
+  if (rows.length === was.rows.length) return null;
+  const now = alst.data = { ...was, rows, counts: { ...was.counts, firing: Math.max(0, (was.counts?.firing || 1) - 1) } };
+  alst.render();
+  return () => { if (alst.data === now) { alst.data = was; alst.render(); } };
 }
 
 function alertsBody(d) {
@@ -263,20 +281,24 @@ function alertsSentinel() {
     `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel. Quarantine is on Settings, beside each watch's pause.</div></div>`;
 }
 
-async function alActRun(name, target) {
+// A control's run: busy until it answers, then what it printed or why it refused; Alerts reads
+// again. The page asked already (alActButton), so a row that asks posts its confirm.
+async function alActGo(name, target, button) {
   const key = alActKey(name, target), params = target ? { target } : {};
+  if (alAct.busy === key) return;
   if (name === "resolve") params.pr = alAct.pr.trim();
   alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
   alst.render();
-  try {
-    // The page asked already (alActButton), so a row that asks posts its confirm.
-    const r = await actRun(name, ACTION_ASKS[abRow(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
-    alAct.msg[key] = { ok: true, text: r?.output || `${abRow(name)?.label || name}: done.` };
+  const r = await mutate({
+    action: name, params, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null, button,
+    invalidates: [() => alst.refresh()], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
+  });
+  if (r) {
+    alAct.msg[key] = { ok: true, text: r.output || `${abRow(name)?.label || name}: done.` };
     if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
-  } catch (e) { alAct.msg[key] = { ok: false, text: e.message }; }
+  }
   alAct.busy = "";
   alst.render();
-  alst.refresh();
 }
 
 // A click on a control: the asks its row's confirm wants come first, then the run.
@@ -296,7 +318,7 @@ function alActClick(b) {
   }
   const want = ACTION_ASKS[abRow(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
   if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
-  alActRun(name, target);
+  alActGo(name, target, b);
 }
 
 $("alerts").addEventListener("input", (e) => { if (e.target?.hasAttribute?.("data-al-pr")) alAct.pr = e.target.value; });
@@ -308,7 +330,7 @@ $("alerts").addEventListener("click", (e) => {
   const pg = t.closest?.(`[data-tbl="${FIX_PRE}"] [data-tpg]`);
   if (pg) { if (!pg.disabled) { setQuery(tblSet(st.views.alerts, { pg: pg.dataset.tpg }, FIX_PRE)); alst.refresh(); } return; }
   const rel = t.closest?.("[data-hrel]");
-  if (rel) { releaseHold(rel, alst.sel); return; }
+  if (rel) { holdGo(rel, alst.sel); return; }
   if (t.closest("a") || t.closest("details:not(.sec-d)") || t.closest("summary")) return;
   const tr = t.closest("tr.jr");
   if (!tr || !alst.data) return;

@@ -1,0 +1,255 @@
+"use strict";
+// The one read layer: every tab on it reads through query(), never api() itself (TanStack Query's
+// model in plain JS). One entry per key, the path less its query string, holding the path it was
+// last read at, so a search typed into a table never adds keys. A read of the same path already in
+// flight is shared; a newer path supersedes it. An entry fresh within its stale time answers from
+// memory; a stale one keeps answering what it holds while it is read again, and a failed re-read
+// keeps it too, with the error beside it for the tab to draw (errPanel), never only the console.
+// Reads still go through api() (ui.js), so the drawn mark agent-web-shot waits on holds.
+
+// How long an answer counts as fresh when a caller names no stale time of its own.
+const QUERY_STALE_MS = 30e3;
+const QUERY = new Map(), QUERY_TABS = new Set();
+// Orders stale marks against read starts: a mark after a read started reads it again once it lands.
+let queryClock = 0;
+const queryKey = (path) => String(path).split("?")[0];
+
+// An answer kept in this browser, so a page opened again draws it at once while the read runs
+// (stale-while-revalidate, as the server's caches do). One key per entry, holding the path it was
+// read at and `at`, when. Keys carry the build (`?v=` on this script), so a deploy never draws an
+// answer the new code does not know, and the last build's keys go at load. Only an object answer
+// with no `error` under KEPT_MAX is kept. Sign-out (app.js) drops them all.
+const KEPT_BUILD = (() => { try { return new URL(document.currentScript.src).searchParams.get("v") || ""; } catch { return ""; } })();
+const KEPT_ALL = "aw:kept:", KEPT_PRE = `${KEPT_ALL}${KEPT_BUILD}:`, KEPT_MAX = 300e3;
+function keptDrop(keep = "") {
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith(KEPT_ALL) && !(keep && k.startsWith(keep))) localStorage.removeItem(k); } catch { /* storage off: nothing kept */ }
+}
+keptDrop(KEPT_PRE);
+function keptRead(key) {
+  try { const k = JSON.parse(localStorage.getItem(KEPT_PRE + key) || "null"); return k && typeof k.path === "string" && typeof k.at === "number" && k.v && typeof k.v === "object" ? k : null; } catch { return null; }
+}
+function keptWrite(e) {
+  try {
+    const s = JSON.stringify({ at: e.at, path: e.path, v: e.data });
+    if (e.data && typeof e.data === "object" && !e.data.error && s.length <= KEPT_MAX) localStorage.setItem(KEPT_PRE + e.key, s); else localStorage.removeItem(KEPT_PRE + e.key);
+  } catch { /* storage off or full: the next open waits for its read */ }
+}
+// "2m ago" for an answer's `at`.
+const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
+
+// The entry for a path's key, made on first use from what this browser kept (stale until read).
+function queryEntry(path) {
+  const key = queryKey(path);
+  let e = QUERY.get(key);
+  if (!e) {
+    const k = keptRead(key);
+    e = { key, path: k ? k.path : path, data: k ? k.v : undefined, at: k ? k.at : 0, from: 0, kept: !!k, err: null, errPath: null, keep: !!k, stale: true, staleAt: 0, seq: 0, rev: 0, fetching: null, fetchPath: null, fetchFrom: 0 };
+    QUERY.set(key, e);
+  }
+  return e;
+}
+// A tab that throws on an answer is its own bug (reported as uncaught): the others still hear it.
+function queryTell(e) {
+  e.rev++;
+  for (const t of QUERY_TABS) try { t.tell(e); } catch (err) { (globalThis.reportError || console.error)(err); }
+}
+
+function queryFetch(e, path) {
+  const seq = ++e.seq, from = ++queryClock;
+  e.fetchPath = path; e.fetchFrom = from;
+  e.fetching = (async () => {
+    try {
+      const v = await api(path);
+      // A newer read or a querySet owns the entry now: this answer is its caller's alone.
+      if (seq !== e.seq) return v;
+      Object.assign(e, { path, data: v, at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
+      if (e.keep) keptWrite(e);
+      queryTell(e);
+      return v;
+    } catch (err) {
+      if (seq === e.seq) {
+        Object.assign(e, { err: (err && err.message) || String(err), errPath: path, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
+        queryTell(e);
+      }
+      throw err;
+    }
+  })();
+  return e.fetching;
+}
+
+// query(path, opts): a Promise of path's answer. A read of the same path in flight is shared; an
+// answer read at this path within opts.stale ms (QUERY_STALE_MS) and not marked stale is memory's.
+// opts.keep keeps the key's answer in this browser (queryPeek reads it on the next open).
+function query(path, opts = {}) {
+  const e = queryEntry(path), ms = opts.stale ?? QUERY_STALE_MS;
+  if (opts.keep) e.keep = true;
+  if (e.fetching && e.fetchPath === path) return e.fetching;
+  if (e.data !== undefined && !e.stale && !e.err && e.path === path && Date.now() - e.at < ms) return Promise.resolve(e.data);
+  return queryFetch(e, path);
+}
+
+// queryPeek(path): what the key holds now, synchronously, from memory or else this browser's kept
+// copy, or null: { data, at, err, fetching, path, kept, from, rev }. `path` is the one the data was
+// read at (a search typed since may ask for another: the last answer shows until the new one lands);
+// `fetching` is the clock its read in flight started at (`from` is the shown answer's), else 0;
+// `kept` is true while the data is still the browser's copy from an earlier visit.
+function queryPeek(path) {
+  const key = queryKey(path);
+  const e = QUERY.get(key) || (keptRead(key) ? queryEntry(path) : null);
+  if (!e || (e.data === undefined && !e.err && !e.fetching)) return null;
+  return { key, data: e.data, at: e.at, err: e.err, fetching: e.fetching ? e.fetchFrom : 0, path: e.path, kept: e.kept, from: e.from, rev: e.rev };
+}
+
+// querySet(path, data): data is the key's answer now (a write's own answer): memory and the kept
+// copy take it, a read of it in flight lands on nothing, and every tab holding the key redraws.
+function querySet(path, data) {
+  const e = queryEntry(path);
+  e.seq++;
+  Object.assign(e, { path, data, at: Date.now(), from: ++queryClock, kept: false, err: null, errPath: null, stale: false, fetching: null, fetchPath: null, fetchFrom: 0 });
+  if (e.keep) keptWrite(e);
+  queryTell(e);
+  return data;
+}
+
+// queryPatch(path, fn): an optimistic write. fn gets a copy of the answer and returns the new one,
+// which shows at once; the undo this returns puts the old answer back unless something replaced
+// the patched one meanwhile (true when it did).
+function queryPatch(path, fn) {
+  const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
+  const next = querySet(path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
+  return () => {
+    if (e.data !== next) return false;
+    Object.assign(e, was);
+    if (e.keep) keptWrite(e);
+    queryTell(e);
+    return true;
+  };
+}
+
+// queryStale(keys): marks entries stale: a key, a list of keys (a path's query is ignored), or a
+// predicate fn(key, entry). Those of a shown tab read again now, the others on their next show.
+// Returns the keys marked.
+function queryStale(pred) {
+  const want = typeof pred === "function" ? null : new Set([].concat(pred).filter(Boolean).map(queryKey));
+  const at = ++queryClock, keys = [];
+  for (const [k, e] of QUERY) if (want ? want.has(k) : pred(k, e)) { e.stale = true; e.staleAt = at; keys.push(k); }
+  if (keys.length) for (const t of QUERY_TABS) t.restale(keys);
+  return keys;
+}
+
+// The server caches (cache.rs names, the SSE `ready` event's `of`) each read's answer is made from:
+// a cache that landed a refresh marks only the keys made from it stale.
+const QUERY_READY = {
+  "/api/home": ["home", "infra", "queue"],
+  "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
+  "/api/home/chain": ["queue"],
+  "/api/briefing": ["briefing"],
+  "/api/queue": ["queue", "queue-stats"],
+  "/api/flow": ["queue"],
+  "/api/queue/candidates": ["queue-candidates"],
+  "/api/outbox/review": ["inbox"],
+  "/api/log/intake/hours": ["intake"],
+  "/api/settings": ["settings"],
+  "/api/projects": ["projects"],
+  "/api/board": ["queue"],
+};
+const queryReady = (name) => queryStale((k) => (QUERY_READY[k] || []).includes(name));
+
+// queryTab(tab, o): a tab's reads, for TABS[tab]. o.reads() lists the paths the tab shows now (a
+// falsy one is skipped); o.draw() paints from what they hold. Optional:
+//   got(peek, path)  hands the tab each change to a key it owns (its reads', and o.keys), shown or
+//                    not, so its own state follows; path is the tab's read of that key, else null
+//   kinds            SSE kinds that mark its reads stale: a list (all of them), or { kind: [keys] }
+//   ms               while shown and the page visible, marks o.every (else all its reads) stale on
+//                    this cadence: for a source that pushes nothing. A tick while hidden sets
+//                    `behind`, so coming back resyncs (app.js)
+//   shown()          whether it shows (default: it is the open tab); stale: ms an answer is fresh
+// show() draws at once from what is held (kept included), reads every read that is stale, missing,
+// failed or older than the stale time, all at once, and redraws once per frame as each lands; it
+// resolves when they have. Returns { show, onEvent, read, refresh, settle, query: true }.
+function queryTab(tab, o) {
+  const shown = o.shown || (() => st.tab === tab);
+  const ms = o.stale ?? QUERY_STALE_MS;
+  const taken = new Map();
+  let timer = null, frame = false;
+  const reads = () => (o.reads() || []).filter(Boolean);
+  const keys = () => reads().map(queryKey);
+  const pathOf = (key) => reads().find((p) => queryKey(p) === key) || null;
+  const owns = (key) => (o.keys || []).includes(key) || keys().includes(key);
+  const give = (key, force) => {
+    if (!o.got) return;
+    const p = queryPeek(key);
+    if (!p) return;
+    const was = taken.get(key);
+    if (!force && was && was.rev === p.rev && was.fetching === p.fetching) return;
+    taken.set(key, p);
+    o.got(p, pathOf(key));
+  };
+  const giveAll = () => { for (const k of new Set([...(o.keys || []), ...keys()])) give(k, true); };
+  // Whether path needs a read: "show" also reads a failed or old answer, "land" only a stale,
+  // missing or moved one (never a path that just failed, which would loop).
+  const need = (path, mode) => {
+    const e = QUERY.get(queryKey(path));
+    if (!e) return true;
+    if (e.fetching) return e.fetchPath !== path;
+    if (e.data === undefined && !e.err) return true;
+    if (e.stale) return true;
+    if (e.err) return mode === "show" || e.errPath !== path;
+    if (e.path !== path) return true;
+    return mode === "show" && Date.now() - e.at >= ms;
+  };
+  const fire = (mode) => (shown() ? reads().filter((p) => need(p, mode)).map((p) => query(p, { stale: 0, keep: o.keep !== false }).catch(() => null)) : []);
+  // Until none of its reads is in flight (a landing can start the next: a panel the answer opened).
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) {
+      const f = reads().map((p) => QUERY.get(queryKey(p))?.fetching).filter(Boolean);
+      if (!f.length) return;
+      await Promise.all(f.map((x) => x.catch(() => null)));
+    }
+  };
+  // One paint per frame however many reads land in it; the drawn mark waits for it (drawnFrames).
+  const redraw = () => {
+    if (!shown()) return;
+    if (typeof requestAnimationFrame !== "function") { o.draw(); return; }
+    if (frame) return;
+    frame = true; drawnFrames.add(tab);
+    requestAnimationFrame(() => { frame = false; drawnFrames.delete(tab); if (shown()) o.draw(); drawnCheck(); });
+  };
+  const tick = () => {
+    if (!shown()) { clearInterval(timer); timer = null; return; }
+    if (document.hidden) { behind = true; return; }
+    queryStale(o.every || keys());
+  };
+  const t = {
+    tell(e) {
+      if (!owns(e.key)) return;
+      give(e.key);
+      if (shown()) { fire("land"); redraw(); }
+    },
+    restale(ks) { if (ks.some((k) => keys().includes(k))) fire("land"); },
+  };
+  QUERY_TABS.add(t);
+  const read = () => { giveAll(); fire("land"); giveAll(); return settle(); };
+  return {
+    show() {
+      giveAll();
+      fire("show");
+      giveAll();
+      o.draw();
+      if (o.ms && !timer) timer = setInterval(tick, o.ms);
+      return settle();
+    },
+    // What changed or is stale is read now; the rest stays memory's (a view change, a pick).
+    read,
+    // Every read again, whatever its age (after a write).
+    refresh() { queryStale(keys()); return read(); },
+    settle,
+    onEvent(ev) {
+      const k = o.kinds || [];
+      if (ev.kind === "resync") { queryStale([...keys(), ...(Array.isArray(k) ? [] : Object.values(k).flat())]); return; }
+      const ks = Array.isArray(k) ? (k.includes(ev.kind) ? keys() : []) : k[ev.kind] || [];
+      if (ks.length) queryStale(ks);
+    },
+    query: true,
+  };
+}

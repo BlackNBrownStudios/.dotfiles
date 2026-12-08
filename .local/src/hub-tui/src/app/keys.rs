@@ -717,13 +717,20 @@ impl App {
     }
 
     /// Home's status grid (hub_core::cards) over each tab's read as this App holds it: a card
-    /// says reading until its tab's read answers.
-    pub(super) fn home_cards(&self, infra: Option<&Infra>) -> Vec<hub_core::cards::Card> {
+    /// says reading until its tab's read answers. `home` is the build the page's Needs you card
+    /// takes, so the Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
+    pub(super) fn home_cards(
+        &self,
+        home: &hub_core::home::Home,
+        infra: Option<&Infra>,
+    ) -> Vec<hub_core::cards::Card> {
         let projects = self.projects.as_ref().map(|_| self.cards());
+        let waits = home.waiting_sessions();
         // A stat while the day-log record is unchanged (`phone::merged_today` keeps its parse).
         let merged = hub_core::phone::merged_today();
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
+            waits: Some(Ok(&waits)),
             silent: &self.controls.silent,
             board: self
                 .tasks
@@ -754,7 +761,7 @@ impl App {
             hub_core::cards::needs(&home),
             hub_core::cards::main_red(&home),
         ];
-        all.extend(self.home_cards(self.infra.as_ref()));
+        all.extend(self.home_cards(&home, self.infra.as_ref()));
         all
     }
 

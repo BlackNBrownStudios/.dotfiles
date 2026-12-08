@@ -24,6 +24,9 @@ pub struct StateDef {
     /// verbs for the backlog), in the order its panel draws them.
     #[serde(default)]
     pub actions: Vec<String>,
+    /// What the state is for, in a sentence: its Flow panel says it under the title.
+    #[serde(default)]
+    pub question: Option<String>,
 }
 
 /// One fleet-owned arrow: from a state (or a point, `want`) to a state, switched by its `hold`.
@@ -43,6 +46,9 @@ pub struct ArrowDef {
     /// What goes through while its hold stands (intake: the human's own adds), when anything does.
     #[serde(default)]
     pub passes: Option<String>,
+    /// What the arrow is for, in a sentence: its Flow panel says it under the title.
+    #[serde(default)]
+    pub question: Option<String>,
 }
 
 /// A loop (a move back up the line) or an exit (a way out of it): the Flow tab draws one counted

@@ -311,6 +311,7 @@ agent-land	review_status	.local/src/agent-land/lib/gates.sh
 agent-land	worked_item	.local/src/agent-land/lib/gates.sh
 agent-land	review_verdict	.local/src/agent-land/lib/gates.sh
 agent-land	covers	.local/src/agent-land/lib/gates.sh
+agent-land	pin_gate	.local/src/agent-land/lib/gates.sh
 agent-land	shape_gate	.local/src/agent-land/lib/gates.sh
 agent-land	watch_gate	.local/src/agent-land/lib/gates.sh
 agent-land	unlisted_repo	.local/src/agent-land/lib/gates.sh
@@ -1321,7 +1322,6 @@ fleet-bench	progress_cat	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	progress_append	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	state_file_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	fleet_cost_step	.local/src/fleet-bench/lib/sample.sh
-fleet-bench	budget_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	epics_step	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	latest_live	.local/src/fleet-bench/lib/sample.sh
 fleet-bench	cmd_eta	.local/src/fleet-bench/lib/sample.sh
