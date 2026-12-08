@@ -626,12 +626,14 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   const act = (workflow, state, jobs, href) => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, jobs_note: "" });
   relpage = { asked: "2", errors: [], page: {
     project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: "11-05", app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
+    cut: { label: "The cut", actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
     stages: [
       { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9")] },
       { label: "Started by a run", actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
     ],
     channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
     workflows: ["Release builds", "iOS release"],
+    before_version: "1",
     cuts: [
       { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], wall_text: "14m", wall_vs_text: "+2m", wait_text: "40s", times: [{ took_text: "12m", wait_text: "10s", attempts: 2, vs_text: "+2m" }, { took_text: "3m", wait_text: "10s", attempts: 1, vs_text: "-" }], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
       { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], wall_text: "12m", wall_vs_text: "-", wait_text: "10s", times: [{ took_text: "10m", wait_text: "10s", attempts: 1, vs_text: "-" }, { took_text: "-", wait_text: "10s", attempts: 0, vs_text: "-" }], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
@@ -642,6 +644,7 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/releases/")), ["/api/releases/release?app=binks&version=2"], "the show reads the release, never the app's status");
   const b = box.innerHTML;
   assert.match(b, /Releases \/ binks \/ <b>2<\/b> <span class="bad">red<\/span><\/span><a class="btn sm" href="#releases\/apps\/binks">binks<\/a>/);
+  assert.match(b, /<div class="rgraph"><div class="rcol"><div class="muted">The cut<\/div><div class="rjob green"><a href="#infra\/runs\/binks%2F8"><b>Cut<\/b>.*?<\/div><\/div><\/div><div class="rcol"><div class="muted">Tag<\/div>/, "the cut run is drawn before the tag it made");
   assert.match(b, /<div class="rcol"><div class="muted">Tag<\/div><div class="rjob"><b>binks-v2<\/b><div class="muted">tagged 11-05<\/div><div class="muted">abcdef012<\/div>/);
   assert.match(b, /<div class="rjob red"><a href="#infra\/runs\/binks%2F9"><b>Release builds<\/b><\/a>/, "a stage box opens its run's page");
   assert.match(b, /<div class="bad">Steam \/ Upload red at Upload<\/div><div class="muted">1 job green<\/div>/, "the failing step shows, green jobs fold into a count");
@@ -651,7 +654,7 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.match(b, /<tr class="sel"><td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/, "the cut on show is picked in the cuts table");
   assert.match(b, /<td class="bad">red<\/td><td class="">green<\/td>/);
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
-  assert.match(b, /Timings against the older cut/);
+  assert.match(b, /Timings against the older cut, the first against 1 <span class="n">/, "the heading names the version the first cut is timed against");
   assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td><td class="n">12m <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/td><td class="n">3m<\/td>/, "a slower cut shows its change in red, a re-run says so");
   relpage = {};
 });

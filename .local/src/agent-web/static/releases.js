@@ -457,16 +457,19 @@ function relAction(a) {
     jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
     (a.jobs_note ? `<div class="muted">${esc(a.jobs_note)}</div>` : "") + `</div>`;
 }
-// One release_page::Page's pipeline (the cut on show: tag, runs by what started them, channels)
+// One release_page::Page's pipeline (the cut on show: its cut run, tag, runs by what started them, channels)
 // and its cuts table, under headings at `tag` (h2 on a release's page, h3 inside a version's).
 function relPipeline(p, tag = "h2") {
   const box = `<div class="rcol"><div class="muted">Tag</div><div class="rjob"><b>${esc(p.tag)}</b><div class="muted">tagged ${esc(p.at_text)}</div>` +
     `${p.sha ? `<div class="muted">${esc(p.sha.slice(0, 9))}</div>` : ""}</div></div>`;
-  const stages = p.stages.map((s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`).join("") ||
+  const col = (s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`;
+  // The cut run that made the tag is drawn before it.
+  const cut = p.cut ? col(p.cut) : "";
+  const stages = p.stages.map(col).join("") ||
     `<div class="rcol"><div class="muted">Runs</div><div class="rjob muted">no run of this cut in the ledger</div></div>`;
   const chans = `<div class="rcol"><div class="muted">Channels</div>` + (p.channels_note ? `<div class="rjob muted">${esc(p.channels_note)}</div>` : "") +
     p.channels.map((c) => `<div class="rjob${c.reached ? " green" : ""}"><b>${esc(c.id)}</b><div class="${c.reached ? "" : "muted"}">${esc(c.text)}</div></div>`).join("") + `</div>`;
-  const pipe = secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${box}${stages}${chans}</div>` +
+  const pipe = secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${cut}${box}${stages}${chans}</div>` +
     `<div class="cline"><b>PRs</b> ${esc(p.prs_text)} <b>Rows</b> ${esc(p.rows_text)}</div></div>`;
   const wf = p.workflows.map((w) => `<th>${esc(w)}</th>`).join("");
   const res = (r) => `<td class="${r === "red" ? "bad" : r === "green" ? "" : "muted"}">${esc(r)}</td>`;
@@ -474,12 +477,12 @@ function relPipeline(p, tag = "h2") {
     `<td class="${levelClass(c.level)}">${esc(c.state)}</td>${c.results.map(res).join("")}<td class="wrap muted">${esc(c.reached_text)}</td><td class="wrap muted">${esc(c.prs_text)}</td></tr>`).join("");
   const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
     `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>`, rows, "", { tail: ((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note)) });
-  // Each cut timed against the next older one: the wall, the runner wait, then each workflow's time and its change.
+  // Each cut timed against the next older one (the first against the previous version's cuts): the wall, the runner wait, then each workflow's time and its change.
   const vs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
   const cell = (t) => `<td class="n">${esc(t.took_text || "-")}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
   const trows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td>` +
     `<td class="n">${esc(c.wall_text || "-")}${vs(c.wall_vs_text || "-")}</td><td class="n">${esc(c.wait_text || "-")}</td>${(c.times || []).map(cell).join("")}</tr>`).join("");
-  const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th>` +
+  const timings = secHead("", "Timings against the older cut" + (p.before_version ? `, the first against ${p.before_version}` : ""), p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th>` +
     `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>`, trows);
   return pipe + cuts + timings;
 }

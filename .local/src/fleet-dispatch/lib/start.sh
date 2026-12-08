@@ -90,13 +90,10 @@ dispatch_tag() {
   on_host "$1" tmux -L "$2" set-option "${scope[@]}" -t "$tgt" @dispatch "$6" || say "could not tag $3${4:+:$4} with @dispatch"
 }
 
-# new_session <server> <session> <window> <cwd> <cmd> -> a new tmux session running cmd, its pane id on stdout. Under
-# systemd the tmux server this may create starts in a scope of its own: a server left in the dispatch unit's
-# cgroup would make every human shell in it a machine caller (agent-panel caller). That server takes none of
-# this process's lock descriptors (no_inherit).
+# new_session <server> <session> <window> <cwd> <cmd> -> a new tmux session running cmd, its pane id on stdout. The
+# tmux server this may create runs under no_inherit: its own scope, none of this process's lock descriptors.
 new_session() {
-  local wrap=(); [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
-  no_inherit "${wrap[@]}" tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
+  no_inherit tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
 }
 
 # start_harness <item json> -> the harness a start with no --harness runs (a hand start, or a run pass that
