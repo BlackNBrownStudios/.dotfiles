@@ -76,6 +76,11 @@
 # --dry-run prints the commands and runs none. No reap: `wt done` from inside the worktree
 # ends the caller's own tmux session, so wind-down releases the worktree.
 
+# Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
+# defaults read it (lib/overlay.sh).
+# shellcheck source=../../lib/dotfiles-repos.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/dotfiles-repos.sh"
+
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
@@ -262,9 +267,9 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # which a busy base outruns every time (#916). A head that is itself a merge-up (CATCHUP_WAITS) says so in
 # its line. Before the checks, the same no-push answer holds for a GitHub base without strict checks (a Forgejo
 # head never takes it): a move that changes no file the head changes, can affect no test the head's run
-# picks, and meets a head with no red check returns 0 with nothing pushed, so the head's own run is the gate
-# (ar-6492). A head whose base's new files can affect no test its own run picked (moved_misses_pick) says
-# so in its line. No head, before or after the gate, lands behind a base whose new commits change a file
+# picks returns 0 with nothing pushed, so the head's own run is the gate (ar-6492).
+# A red head gets the same answer, since that move cannot carry its fix, unless the move picks a broad test (MISS_BROAD) (ar-7175).
+# A head whose base's new files can affect no test its own run picked (moved_misses_pick) says so in its line. No head, before or after the gate, lands behind a base whose new commits change a file
 # the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
 # to its own files (dotfiles #2962 landed 25s after #2963, both on agent-land and agent_land.bats, and
 # main went red until #2965). A clean merge of the same file is no proof, which is why the test is by file; but a
