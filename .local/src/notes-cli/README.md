@@ -384,7 +384,7 @@ Everything that reads or writes the vault on its own, and what sets it off. Chan
 
 | When | What runs | What it changes |
 |---|---|---|
-| You open today's note from notes.nvim, or run `today` / `notes today` | `notes today` | Creates the note if it is missing, refreshes Morning and the footer, writes `status/watches.md`, `status/comms.md`, `status/inbox.md` and the board file, then runs the Focus sweep (next row) |
+| You open today's note from notes.nvim, or run `today` (alias `kt`, both in `.commonrc`) / `notes today` | `notes today` | Creates the note if it is missing, refreshes Morning and the footer, writes `status/watches.md`, `status/comms.md`, `status/inbox.md` and the board file, then runs the Focus sweep (next row) |
 | `notes today`, `notes focus sweep`, `notes clickup sync` | the Focus sweep | Regroups `## Focus` into its lanes, turns each line of text into an open task, and moves nothing out of it. A row leaves Focus for intake only by `notes focus ingest`, which puts it in the outbox (recorded as `removed`, `from: focus`, `why: to the outbox`) |
 | You save a note in nvim | `markdown.lua` save hooks | Stamps new tasks with a date and regroups the Focus lanes, with no moves; a note named as a day also gets its lines of text turned into tasks, while another doc with a `## Focus` heading keeps its prose; on a daily note, `notes clickup push` sends the status of ClickUp-linked rows |
 | You save `outbox.md`, a project `README.md` or its `agent/README.md` | `agentctl@inbox-triage` (`--watch`, always on), once 30s pass with no other save | Moves outbox lines to their project, files inbox lines as rows (one Opus call for the untyped ones), republishes `status/inbox.md`, and starts the planner when a line left for it waits |

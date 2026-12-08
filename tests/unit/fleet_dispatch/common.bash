@@ -133,6 +133,11 @@ setup() {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
+  # What the k3s nodes' pods book (hub booked, read_booked): $NOTES_FIXTURE/hub.booked, else nothing booked; hub.rc,
+  # when present, is a cluster that did not answer.
+  stub hub '[ "$*" = "booked --json" ] || exit 2
+[ ! -e "$NOTES_FIXTURE/hub.rc" ] || { echo "hub booked: http://prom.test did not answer (curl exit status: 7)" >&2; exit "$(cat "$NOTES_FIXTURE/hub.rc")"; }
+cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
@@ -1069,6 +1074,7 @@ all:
         fleet_place: ${2:-true}
       hosts:
         razer-laptop:
+          ${WORKER_AGENT_CPUS:+agent_cpus: $WORKER_AGENT_CPUS}
           fleet_first: ${3:-[]}
           fleet_harnesses: ${4:-[]}
           fleet_repos:

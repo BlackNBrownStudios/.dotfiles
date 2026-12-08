@@ -5,8 +5,11 @@
 #   (a) every row has the fields a reader of the table needs, and an id once;
 #   (b) every id the code names is a row, and every row is named by the code: no dead row, no silent skip;
 #   (c) a row turned off removes its skip (a negative control through the shell reader);
-#   (d) the real file, the private overlay's copy, has the same ids as the fixture the tests read (skipped
-#       where the overlay is absent, as in public CI; the private repo's workflow runs it where it is).
+#   (d) the real file, the private overlay's copy, has every id of the fixture the tests read, and so every id
+#       the code names (skipped where the overlay is absent, as in public CI; the private repo's workflow runs it
+#       where it is). It may hold a row the code does not name yet: a new id's row lands in the private repo
+#       first, and agent-land's overlay_gate holds the public PR that names it until then (hc-1859), so
+#       private main is never red between the two; a retired id leaves the code and the fixture first.
 # Each check takes the file as an argument, so a negative control runs it on a planted copy.
 
 setup() {
@@ -102,13 +105,23 @@ check_ids() {
   assert_line --regexp '^aq-pull-running	on	'
 }
 
-@test "the real table (the private overlay's copy) lists the same ids as the fixture and is well formed" {
+# check_real <file> -> each fixture id the real table lacks; a row the fixture lacks is one landed ahead of its code
+check_real() { comm -23 <(row_ids "$FIXTURE") <(row_ids "$1") | sed 's/^/the real table has no row: /'; }
+
+@test "the real table (the private overlay's copy) holds every fixture id and is well formed; a row ahead of the code is no failure" {
   has_private || skip "private: $PRIVATE is not a checkout, admission.json unchecked"
   [ -f "$REAL" ] || fail "no $REAL: the overlay must carry the table the tools read"
   run check_schema "$REAL"
   assert_output ''
-  run check_ids "$REAL"
+  run check_real "$REAL"
   assert_output ''
-  run diff <(row_ids "$FIXTURE") <(row_ids "$REAL")
-  assert_success
+}
+
+@test "negative control: a real table missing a fixture id is reported, and one with a row ahead of the code is not" {
+  jq '.exemptions |= map(select(.id != "aq-pull-plan"))' "$FIXTURE" >"$BATS_TEST_TMPDIR/behind.json"
+  run check_real "$BATS_TEST_TMPDIR/behind.json"
+  assert_output 'the real table has no row: aq-pull-plan'
+  jq '.exemptions += [(.exemptions[0] | .id = "aq-pull-ahead")]' "$FIXTURE" >"$BATS_TEST_TMPDIR/ahead.json"
+  run check_real "$BATS_TEST_TMPDIR/ahead.json"
+  assert_output ''
 }
