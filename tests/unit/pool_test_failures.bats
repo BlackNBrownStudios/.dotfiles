@@ -76,6 +76,14 @@ artifacts() {
   assert_output 'P.B.One'
 }
 
+@test "cases: an empty cases: field right before batch: reads nothing" {
+  mkdir -p "$SANDBOX/a/playmode-shard-1"
+  printf 'FAIL  BPlayTests  ==> 0/3 passed\tcases:\t\tbatch:\tP.B.Two\n' > "$SANDBOX/a/playmode-shard-1/summary.txt"
+  run "$SUBJECT" cases "$SANDBOX/a"
+  assert_success
+  assert_output ''
+}
+
 @test "sync: each red run's failed cases land once, keyed by branch and its worktree here" {
   local now t1 t2
   now="$(date +%s)" t1=$((now - 1200)) t2=$((now - 600))
