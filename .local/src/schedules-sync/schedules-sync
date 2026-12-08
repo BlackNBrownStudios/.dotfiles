@@ -156,7 +156,9 @@ to a whole one as GitHub bills (0 for a skipped or cancelled job that never star
 the kind's USD-a-minute [rate], a list price and so an upper bound (null when the minutes or the kind's rate are unknown).
 A run row carries `cost_min` and `cost_usd`, the sums over the jobs of its complete job record, null while the run is not
 completed, its record is missing, incomplete or empty, or any job of it is unpriced. Both are written by this pass and nowhere
-else; a rate edit in the toml reprices the jobs and the runs on disk at the next pass.
+else; a rate edit in the toml reprices the jobs and the runs on disk at the next pass. A run row also carries
+`setup_only`, true for a failed run whose every failed step the same file's [setup] lists name (a checkout fetch or
+runner hook, ar-8046), from the same complete job record, false otherwise; main-state.sh passes over such a run.
 
 Job detail goes to the job archive SCHEDULES_JOBS_LEDGER (~/.local/state/ci/jobs.jsonl),
 kept 90 days, deduped and pruned like the run ledger. For the repos the github-runner-exporter
@@ -259,6 +261,7 @@ from schedules_sync.ledger import (
     jobs,
     new_jobs,
     read_ledger,
+    refile_written,
     repo_run_costs,
     run_key,
     stale_open,
@@ -334,6 +337,16 @@ def _sync_one_repo(forge, repo, base, host, entry, p, rows, last, jlast, jn, jto
             kept["error"] = str(e)
             out.append(kept)
         return jn, jtorn, e_bad
+
+
+def pass_repos(exporter, sync, t):
+    """The repos this pass reads, or None once it printed why and wrote the sync state it holds."""
+    try:
+        return read_repos(exporter)  # the feed names them: its repos' runs come from it alone
+    except OSError as e:
+        print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
+        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+        return None
 
 
 def sync_opts(argv):
@@ -424,12 +437,10 @@ def main(argv):
     fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
     jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
                              JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
-    try:
-        repos = read_repos(exporter)  # the feed names them: its repos' runs come from it alone
-    except OSError as e:
-        print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
-        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+    repos = pass_repos(exporter, sync, t)
+    if repos is None:
         return 1
+    n, torn, jn, jtorn = refile_written([r for f, r, _, _ in repos if f == "github"], last, n, torn, jlast, jn, jtorn, t)
     opts["prune_prs"](repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
     if prune_sync(sync, repos):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})

@@ -36,6 +36,30 @@ setup() {
   [ ! -e "$LOG/left" ] || fail "held with room left: $(cat "$LOG/left")"
 }
 
+# The sweep skips a line the cap held while its board has no room, so no pass counted it: night
+# sweeps reported `left 0, held 0` over 30 held lines (ar-8223).
+@test "a line the cap held earlier still counts held while the board has no room, once, and not once it has room (ar-8223)" {
+  RECORD="$LOG/ingest.jsonl"
+  printf '%s\n' \
+    '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows (intake.daily_cap)","text":"fix(x): one #agent"}' \
+    '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows (intake.daily_cap)","text":"fix(x): two #agent"}' \
+    '{"ts":"2026-11-29T01:00:02-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' >"$RECORD"
+  lines='[{"from":"scratch","text":"fix(x): one #agent"},{"from":"scratch","text":"fix(x): two #agent"},{"from":"scratch","text":"fix(x): three #agent"}]'
+  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  cap_load
+  rec="$(record_seen "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-inbox-triage")"
+  [ "$(jq -c '.held | keys | length' <<<"$rec")" = 2 ] || fail "held map: $rec"
+  held_waiting "$lines" "$rec"
+  held_waiting "$lines" "$rec"   # a second pass finds the same lines
+  [ "$HELD" = 2 ] || fail "held $HELD, want 2"
+  # Room opens: the lines are asked again, so none is held.
+  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":0,"refused":0}'
+  cap_load; HELD=0; HELD_LINES=()
+  rec="$(record_seen "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-inbox-triage")"
+  held_waiting "$lines" "$rec"
+  [ "$HELD" = 0 ] || fail "held $HELD with room"
+}
+
 @test "agent_new: the person's want and a dup file no new row the cap counts; a machine channel (outbox, ask) is no one's want and does (ar-6692)" {
   agent_new 'fix(x): a line #agent' --want human && fail "the person's want counted"
   agent_new 'fix(x): a line #agent' --dup sc-1 && fail "a dup counted"
@@ -109,7 +133,7 @@ setup() {
 @test "an urgent line is held like any other once notes-cap-urgent is off, as notes holds it" {
   jq '.exemptions |= map(if .id == "notes-cap-urgent" then .active = false else . end)' \
     "$AGENT_ADMISSION_FILE" >"$LOG/admission.json"
-  AGENT_ADMISSION_FILE="$LOG/admission.json" _ADMISSION_LOADED=''
+  AGENT_ADMISSION_FILE="$LOG/admission.json"
   urgent_rows 'fix(x): the board is down #why/outage #agent' && fail "an urgent line passed with its row off"
   return 0
 }
@@ -117,7 +141,7 @@ setup() {
 @test "a carried plan phase counts as new work once its notes-cap-plan row is off, as notes counts it" {
   jq '.exemptions |= map(if .id == "notes-cap-plan" then .active = false else . end)' \
     "$AGENT_ADMISSION_FILE" >"$LOG/admission.json"
-  AGENT_ADMISSION_FILE="$LOG/admission.json" _ADMISSION_LOADED=''
+  AGENT_ADMISSION_FILE="$LOG/admission.json"
   agent_new 'fix(x): phase #origin/plan #agent' --want outbox || fail "a phase with its row off did not count"
   agent_new 'fix(x): story #origin/agent-queue #agent' --want outbox && fail "a story row with its row on counted"
   return 0
