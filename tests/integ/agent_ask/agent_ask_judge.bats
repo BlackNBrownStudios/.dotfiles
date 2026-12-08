@@ -138,6 +138,20 @@ human_hold() {
   assert_line --partial 'judge_reason: an approval is the human'
   refute_line --partial 'answer: approve'
   refute_line --partial 'judge_settled_by:'
+  # A level once scored stands: another pass makes no second call.
+  local calls; calls="$(grep -c -- '## The ask' "$BATS_TEST_TMPDIR/judge.calls")"
+  run "$AGENT_ASK" judge "$id"
+  assert_success
+  assert_equal "$(grep -c -- '## The ask' "$BATS_TEST_TMPDIR/judge.calls")" "$calls"
+}
+
+@test "judge: judge-eval's own promotion approval is never levelled, whatever the policy floor says" {
+  fake_judge "$(SCORE_LEVEL=self score ship_deploy approve "fine")"
+  local id; id="$("$AGENT_ASK" post --project demo --agent judge-eval --kind approval 'let the judge widen?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: human'
+  assert_line 'judge_rule: gate'
+  refute_line --partial 'judge_level:'
 }
 
 @test "judge: an approval the judge cannot score stays unlevelled, so it pages" {

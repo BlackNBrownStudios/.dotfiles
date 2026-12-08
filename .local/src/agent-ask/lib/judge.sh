@@ -62,6 +62,17 @@ cmd_judge() {
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
   local approval=false
   [ "$(field "$f" kind)" != approval ] || approval=true
+  if $approval; then
+    # An approval's text does not change, so a level once scored stands: no call per sweep. A runner's own
+    # promotion ask (judge-eval, the judge's authority) is never levelled, whatever the policy's floor list says.
+    [ -z "$(field "$f" judge_level)" ] || return 0
+    if [ "$(field "$f" agent)" = judge-eval ]; then
+      # shellcheck disable=SC2086 # a word list
+      drop_field "$f" $VERDICT_FIELDS
+      judge_record "$f" human gate "an approval is the human's by rule; the judge's own authority is not levelled" ""
+      return 0
+    fi
+  fi
   # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
   # one that carries set: is the human's too (ask_sets_words).
   local policy floor; policy="$(judge_conf PROMPT "")"
@@ -75,9 +86,9 @@ cmd_judge() {
   # has stands, and nothing is dropped. The two rules above need no call and apply either way.
   if ask_runner_off ask-judge; then
     if $approval; then
-      # shellcheck disable=SC2086 # a word list
-      drop_field "$f" $VERDICT_FIELDS
-      judge_record "$f" human gate "an approval is the human's by rule; the judge is off, so it has no level" ""
+      # Off, an approval keeps the verdict it has (its level too); one never judged is recorded without a level.
+      [ -n "$(field "$f" judge)" ] ||
+        judge_record "$f" human gate "an approval is the human's by rule; the judge is off, so it has no level" ""
       return 0
     fi
     echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2
@@ -562,7 +573,8 @@ standing_pass() {
 #                             no park, unpark or returned answer drops it): back from that park, it is
 #                             listed each day until it is answered or closed.
 #   agent-ask batch --take    answer each ask of the batch still pending with its recommendation, as the
-#                             one reply the human gives; one with no recommendation is left for its card.
+#                             one reply the human gives; one with no recommendation, and every approval
+#                             (answered by name, never in bulk), is left for its card.
 #                             An agent session answers as agent, so what only the human may answer stays pending.
 # Output: the batch, one `<id>\t<project>\t<recommend>\t<question>` row each.
 cmd_batch() {
@@ -574,6 +586,8 @@ cmd_batch() {
         [ -n "$id" ] || continue
         f="$(find_ask "$id")"
         [ -n "$f" ] && [ "$(field "$f" status)" = pending ] || continue
+        # An approval is batched, never taken in bulk: it is answered by naming it.
+        if [ "$(field "$f" kind)" = approval ]; then echo "agent-ask batch: $id is an approval; answer it by name" >&2; continue; fi
         rec="$(field "$f" recommend)"
         if [ -z "$rec" ]; then echo "agent-ask batch: $id has no recommendation; left for its card" >&2; continue; fi
         cmd_answer_cli "$id" "$rec" </dev/null

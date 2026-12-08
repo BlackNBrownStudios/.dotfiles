@@ -410,8 +410,7 @@ cell() {
   cell wide_scope repo 25
   sandbox_runner_on ask-judge
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "$BATS_TEST_TMPDIR/judged" > "$BATS_TEST_TMPDIR/judge"; chmod +x "$BATS_TEST_TMPDIR/judge"
-  # The policy's Judge authority list names DELAY_RULES, which the promotion ask's context does: the floor keeps it from the judge.
-  export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge" CLAUDE_CODE_SESSION_ID=the-briefing-caller AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge" CLAUDE_CODE_SESSION_ID=the-briefing-caller
   run "$JUDGE_EVAL" promote --ask
   assert_success
   assert_output --partial 'posted 2 promotion ask(s)'

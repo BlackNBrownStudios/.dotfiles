@@ -173,7 +173,7 @@ batch_ask() {
   refute_output --partial "$g"
 }
 
-@test "batch --take as an agent leaves a batched approval pending; as the human it answers it" {
+@test "batch --take leaves a batched approval pending, as an agent or as the human, and answers the questions beside it" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
   local a q
@@ -187,7 +187,8 @@ batch_ask() {
   assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" pending
   run "$AGENT_ASK" batch --take
   assert_success
-  assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" answered
+  assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" pending
+  assert_equal "$("$AGENT_ASK" show "$q" | sed -n 's/^status: //p')" answered
 }
 
 @test "batch parks what the last batch listed and nobody answered, and is idempotent within a day" {
