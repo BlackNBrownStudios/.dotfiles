@@ -506,7 +506,9 @@ load 'main'
   BOARD_FRESH=no fill_held_record
   read -r n first last < "$FILL_HELD_REC"
   assert_equal "$n $first" "6 $(( now - lim - 60 ))"
-  # A pass whose board was fresh, or that read no board (a promote hold), ends the run.
+  # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
+  BOARD_FRESH='' fill_held_record
+  assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
   BOARD_FRESH=yes fill_held_record
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
   run cmd_starved

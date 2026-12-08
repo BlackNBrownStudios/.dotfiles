@@ -118,7 +118,8 @@ fn act(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
         "rows" => "Run fleet-dispatch row-state --dry-run",
-        "unjudged" | "fill" => "Run agentctl logs fleet-dispatch",
+        "unjudged" => "Run agentctl logs fleet-dispatch",
+        "fill" => "Run store-sync, which says why the store cannot reach origin",
         "unnamed" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
@@ -891,7 +892,7 @@ pub(crate) mod tests {
             (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
             (
                 "The fill held pass after pass on a board behind origin, with rows to pick",
-                "Run agentctl logs fleet-dispatch",
+                "Run store-sync, which says why the store cannot reach origin",
                 "promote"
             )
         );

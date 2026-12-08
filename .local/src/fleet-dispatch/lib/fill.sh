@@ -79,12 +79,14 @@ board_fresh() {
 }
 
 # fill_held_record -- after a real pass, under its lock: FILL_HELD_REC counts the passes in a row whose fill held on
-# a board behind origin (board_fresh said no), with the first one's time and this pass's; any other pass (the board
-# fresh, a promote hold, no fill read) writes 0. A run whose last pass is over DISPATCH_STARVED_MIN old starts again at
-# this one: the passes stopped between, or the lease was on another host. starved reads it (fill_held_streak).
+# a board behind origin (board_fresh said no), with the first one's time and this pass's; a pass whose board was fresh
+# writes 0, and one that read no board (a promote hold, the queue at the low water) leaves the record as it is. A run
+# whose last pass is over DISPATCH_STARVED_MIN old starts again at the next held one: the passes stopped or read no
+# board between, or the lease was on another host. starved reads it (fill_held_streak).
 # 2026-12-08: 33 passes in a row held their fill from 04:54 while starts went on, so nothing paged and the queue drained to 5.
 fill_held_record() {
   local now n=0 was first last
+  [ -n "${BOARD_FRESH:-}" ] || return 0
   now=$(date +%s) first=$now
   if [ "${BOARD_FRESH:-}" = no ]; then
     read -r was first last <"$FILL_HELD_REC" 2>/dev/null || :
