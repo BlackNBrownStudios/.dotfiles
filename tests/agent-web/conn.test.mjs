@@ -38,7 +38,7 @@ const ctx = vm.createContext({
   setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, MutationObserver: function () { this.observe = () => {}; },
   requestAnimationFrame: (f) => f(), performance,
   // Reads and drawing other scripts own (waiting.js, home.js, sessions.js); this test loads app.js alone.
-  refreshAsks: () => Promise.resolve(), refreshHome: () => Promise.resolve(), renderBadge() {}, sst: { render() {} }, renderHome() {},
+  refreshWaiting: () => Promise.resolve(), refreshHome: () => Promise.resolve(), renderBadge() {}, sst: { render() {} }, renderHome() {},
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "app.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const settle = () => new Promise((r) => setImmediate(r));
@@ -128,7 +128,7 @@ test("paths the server cannot watch still say so, below a drop", async () => {
 
 test("setTab takes the last tab's mark off and marks the new one once its reads land, a path heard before included", async () => {
   assert.equal(parts.main.dataset.drawn, "kblab", "the stream is open and every read landed");
-  vm.runInContext('TABS.costs = { show() { api("/api/agents"); } }; setTab("costs")', ctx);
+  vm.runInContext('TABS.costs = { show() { api("/api/agents"); }, onEvent() {} }; setTab("costs")', ctx);
   assert.equal(parts.main.dataset.drawn, undefined, "the sessions read was heard on the Overview, and counts again");
   await land();
   assert.equal(parts.main.dataset.drawn, "costs");
