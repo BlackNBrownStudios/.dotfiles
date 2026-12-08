@@ -502,6 +502,13 @@ land() { echo "$RANDOM" >> "$CLONE/log.txt"; git -C "$CLONE" add -A; git -C "$CL
   run "$RS" refresh web
   assert_success
   assert_equal "$(jq -c --arg h "$(git -C "$CLONE" rev-parse HEAD)" '.releases.web.ahead | [.ref, .commits, .cut_workflow, .head == $h]' "$RELEASE_STATE_DIR/state.json")" '["origin/main",2,"cut-web.yml",true]'
+  # A newest tag off the branch (a hotfix line) is an error, not the branch's whole history.
+  git -C "$CLONE" checkout -q -b hotfix web-v1.0.0
+  ship "hotfix (#4)" web-v1.0.1
+  git -C "$CLONE" checkout -q main
+  run "$RS" refresh web
+  assert_success
+  assert_equal "$(jq -c '.releases.web.ahead | [.error, .commits]' "$RELEASE_STATE_DIR/state.json")" '["web-v1.0.1 is not on origin/main",null]'
   # Negative control: a release branch that cannot be fetched is an error, never a stale count.
   git -C "$CLONE" remote set-url origin "$SANDBOX/nowhere.git"
   run "$RS" refresh web

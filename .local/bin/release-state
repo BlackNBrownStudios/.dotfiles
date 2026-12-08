@@ -655,6 +655,11 @@ ahead() {
     jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "cannot count \($t)..\($r)"}'
     return
   fi
+  # A newest tag off the branch (a hotfix line) would count the branch's whole history.
+  if ! git -C "$dir" merge-base --is-ancestor "$tag" "$head" 2>/dev/null; then
+    jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "\($t) is not on \($r)"}'
+    return
+  fi
   cut="$(jq -r --arg p "$proj" '.[$p] | objects | .cut_workflow // empty' "$RELEASE_CUT_CONF" 2>/dev/null || true)"
   # bounded: n is one integer from rev-list --count
   jq -nc --arg r "$ref" --arg h "$head" --argjson n "$n" --arg c "$cut" \
@@ -906,7 +911,6 @@ link_facts() {
   printf '%s\n' "$out"
 }
 
-# refresh_snapshot [project...] -> probe, write the snapshot, print its one-line summary.
 # merge_facts <snapshot> <dir> -> the snapshot with the stage and link facts the dir holds (stage,
 # links) merged in, and each release's `ahead` naming the lab's open version (labs), the one its
 # next cut tags (null when the lab was not read).
@@ -917,6 +921,7 @@ merge_facts() {
         then .value.ahead.version = ($ver[.key] // null) else . end)' "$1"
 }
 
+# refresh_snapshot [project...] -> probe, write the snapshot, print its one-line summary.
 refresh_snapshot() {
   local only="$*" prev="{}" rows releases tmp line proj t targets summary facts
   local -A tag_of=()

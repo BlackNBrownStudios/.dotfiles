@@ -626,6 +626,22 @@ fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
             "{ahead}: {text}"
         );
     }
+    // A running build is the cut that ships what waited: the stale count is not shown beside it.
+    let build = AppBuild {
+        tag: "site-v1.1.2".into(),
+        workflow: "deploy".into(),
+        state_text: "in progress 2m".into(),
+        live: true,
+        ..AppBuild::default()
+    };
+    let text = released_text(
+        Some("release"),
+        &[],
+        &[build],
+        "none",
+        "v1.1.2 waiting to cut (3 commits)",
+    );
+    assert_eq!(text, "building site-v1.1.2 (deploy 2m)");
 }
 
 #[test]

@@ -446,14 +446,15 @@ fn released_text(
             .unwrap_or(&b.state_text);
         format!("building {} ({} {took})", b.tag, b.workflow)
     });
+    // A running build is the cut that ships what waited; the count is stale until the next refresh.
+    let waiting = Some(waiting).filter(|w| !w.is_empty() && building.is_none());
     let text = match (made, building) {
         (Some(m), Some(b)) => format!("{m}; {b}"),
         (m, b) => m.or(b).unwrap_or_else(|| none.into()),
     };
-    if waiting.is_empty() {
-        text
-    } else {
-        format!("{text}; {waiting}")
+    match waiting {
+        Some(w) => format!("{text}; {w}"),
+        None => text,
     }
 }
 
