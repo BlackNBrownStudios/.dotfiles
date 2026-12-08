@@ -149,7 +149,7 @@ approved_fixture() {
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
-  grep -q 'take_approved_rows: human row gh-1 is answered, moved to the game agent board' "$LOG" || fail "no log line: $(cat "$LOG")"
+  grep -q 'take_approved_rows: human row gh-1 is answered, moved to the game agent board' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not on the agent board"
   run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_failure
@@ -202,7 +202,7 @@ approved_fixture() {
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
-  grep -q 'human row gh-6 stays on the sheet: the judge names capability: physical' "$LOG" || fail "no log line: $(cat "$LOG")"
+  grep -q 'human row gh-6 stays on the sheet: the judge names capability: physical' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
   grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-6 left the sheet"
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not moved"
   # negative control: a decision class, not a key, is what the answer settles, so the row moves
