@@ -622,7 +622,7 @@ fn with_target(c: &Card, target_on: &str, on_time: &'static str) -> Card {
     let mut c = c.clone();
     c.on_time = Some(OnTime {
         target_on: target_on.into(),
-        state: on_time,
+        state: on_time.into(),
         ..OnTime::default()
     });
     c
@@ -718,13 +718,13 @@ fn each_state_row_matches_first_and_the_backlog_never_sets_one() {
     assert_eq!(state_level(PARKED), None, "parked draws grey");
     assert_eq!(state_level(FLOW), None, "flow is no warning");
     let short = Card {
-        state: AT_RISK,
+        state: AT_RISK.into(),
         ..short
     };
     assert_eq!(state_says(&short), "at risk, 16/20 due 11-22");
     // A target past with no window keeps the cause; a flowing card says its state alone.
     let late = Card {
-        state: LATE,
+        state: LATE.into(),
         window: None,
         ..short
     };
@@ -764,7 +764,9 @@ fn an_unread_queue_states_no_card() {
     };
     let at = chrono::Utc::now();
     let state_with = |q: Option<&Queue>| {
-        build(std::slice::from_ref(&s), None, &Value::Null, q, at).cards[0].state
+        build(std::slice::from_ref(&s), None, &Value::Null, q, at).cards[0]
+            .state
+            .clone()
     };
     assert_eq!(state_with(None), "");
     let broken = Queue {
@@ -787,7 +789,7 @@ fn the_backlog_sets_no_state_and_a_flowing_card_says_flow_alone() {
     let no_window = state_card("alpha", None, 0, TEN_DAYS_AGO);
     let j = to_json(&Projects {
         cards: vec![Card {
-            state: state(&no_window, state_today()),
+            state: state(&no_window, state_today()).into(),
             ..no_window
         }],
         ..Projects::default()
@@ -1115,7 +1117,7 @@ fn a_target_reads_on_track_late_never_or_no_target() {
     let late = card(&targeted("2026-12-07", 28, 40, 12));
     assert_eq!(
         (
-            late.on_time.as_ref().unwrap().state,
+            &*late.on_time.as_ref().unwrap().state,
             late.on_time.as_ref().unwrap().late_days
         ),
         ("late", 9)
@@ -1333,4 +1335,50 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
         (None, None, None, None, None)
     );
     assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
+}
+
+#[test]
+fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
+    let mut stats: Stats = serde_json::from_value(json!({
+        "profile": "personal",
+        "name": "trader",
+        "version": "v0.2.0",
+        "status": "Waves are landing, and the long headline goes on past what a note role holds in one line of the card.",
+        "status_parts": {"done": "AI skins (#412).", "doing": "the meter", "next": "", "needs": "nothing."},
+        "epics": [{"id": "g-1", "title": "pause menu", "system": "ui", "version": "v0.3.0", "open_weight": 8, "done_weight": 2}],
+    }))
+    .unwrap();
+    stats.window = Some(state_window("2026-11-30", 4));
+    stats.target_version = targeted("2026-12-16", 28, 40, 12).target_version;
+    stats.target_on = Some("2026-12-16".into());
+    stats.target_work = targeted("2026-12-16", 28, 40, 12).target_work;
+    let q = Queue {
+        items: vec![item("a", State::Running, "trader", Some("trader:tr-1"))],
+        ..Queue::default()
+    };
+    let mut p = build(&[stats], None, &json!({}), Some(&q), chrono::Utc::now());
+    let c = &mut p.cards[0];
+    assert!(c.window.as_ref().unwrap().days_left.is_some() && c.on_time.is_some());
+    assert!(c.status.headline.is_some() && !c.status.rows.is_empty() && !c.versions.is_empty());
+    c.dept_tabs = vec!["engineering".into(), "ops".into()];
+    c.running[0].phases = Some(crate::boards::Phases {
+        done: 2,
+        total: 4,
+        next: Some("P3 the cut".into()),
+        eta: Some("21:40 p50".into()),
+        eta_epoch: Some(1_794_002_400),
+        overdue: None,
+    });
+    c.board_7d = Some(crate::board_flow::BoardFlow {
+        opened: 5,
+        done: 3,
+        dropped: 1,
+        net: 1,
+    });
+    p.board_profiles = vec![crate::tasks::ProfileTotal {
+        profile: "personal".into(),
+        agent: 4,
+        human: 1,
+    }];
+    crate::assert_reads_back(&p);
 }
