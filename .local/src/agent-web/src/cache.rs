@@ -571,7 +571,7 @@ pub async fn within<T: Send + 'static>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
@@ -974,7 +974,7 @@ mod tests {
     }
 
     /// The announcements, from one channel every test shares (the sink is set once).
-    pub(super) fn announced() -> broadcast::Receiver<String> {
+    pub(crate) fn announced() -> broadcast::Receiver<String> {
         static TX: OnceLock<broadcast::Sender<String>> = OnceLock::new();
         let tx = TX.get_or_init(|| {
             let (tx, _) = broadcast::channel(64);
@@ -985,7 +985,7 @@ mod tests {
     }
 
     /// Wait for `name`'s next `ready`, skipping other tests' announcements.
-    pub(super) async fn landed(rx: &mut broadcast::Receiver<String>, name: &str) {
+    pub(crate) async fn landed(rx: &mut broadcast::Receiver<String>, name: &str) {
         while !is_ready(&rx.recv().await.unwrap(), name) {}
     }
 
