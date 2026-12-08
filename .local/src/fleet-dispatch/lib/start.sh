@@ -363,6 +363,8 @@ start_fresh() {
   # lists (harness_prep refuses an opencode one it cannot run there).
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
+  # A pass placed its start by host_why; a hand start has no placement, so it asks the same question of that worker.
+  [ -z "$host" ] || [ "$origin" != hand ] || { hwhy=$(hand_host_why "$host" "$it"); [ -z "$hwhy" ] || { say "start: $hwhy; $item stays queued"; return 2; }; }
   # Here or on a worker, a needs:cluster item starts only where the tools lease is (cluster_login_why).
   hwhy=$(cluster_login_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?

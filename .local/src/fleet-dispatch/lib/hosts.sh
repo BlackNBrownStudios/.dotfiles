@@ -161,6 +161,8 @@ store_split_why() {
   echo "the dispatcher $FLEET_HOST's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
 }
 
+# probe_hosts <live_runs> [worker] -- one ssh to each placed worker; with <worker>, only that one, placed or not
+# (hand_host_why: a hand start asks the one worker it names).
 probe_hosts() {
   local name place max listed bad repos out h ready why answers mode
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
@@ -170,7 +172,8 @@ probe_hosts() {
   HOST_PROBE=() HOST_MISSING=() HOST_FREE=() HOST_MAX=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
   fleet_hosts >/dev/null
   while IFS='|' read -r name place max listed bad repos; do
-    [ "$place" = true ] || continue
+    [ -z "${2:-}" ] || [ "$name" = "$2" ] || continue
+    [ "$place" = true ] || [ -n "${2:-}" ] || continue
     HOST_MAX[$name]=$max
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     mode=_; [ -z "${HOST_KIT[$name]+x}" ] || mode=kept listed=''
@@ -236,6 +239,15 @@ host_why() {
   fi
   over_pace "$load" "${cores:-1}" && echo "$1: load $load on $cores cores is over the $MAX_LOAD pace"
   return 0
+}
+
+# hand_host_why <host> <item json> -> why a hand start of the item on that worker would overfill it, or nothing:
+# host_why's own answer (its fleet_max_live units, its memory floor, its pace), from a probe of that one worker
+# now, as a pass reads it. A pass's start is placed by host_why already, so only a hand start asks. About 29 hand
+# starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
+hand_host_why() {
+  probe_hosts "$(live_runs)" "$1"
+  host_why "$1" "$(weight_units "$(jq -r '.weight // "light"' <<<"$2")")"
 }
 
 # remote_open -- some fleet worker takes a session now.
