@@ -290,6 +290,17 @@ EOF
   assert_failure 1
 }
 
+@test "copy: a function moved out of a file the change deletes is no copy; the same name added beside it still is (negative control)" {
+  cnf 'block-lines 6'; shf other.sh moved_helper 1; shf item.sh moved_helper 3; shf list.sh list_rows 1; a=$(commit)
+  rm "$R/item.sh"; { cat "$R/list.sh"; sed 1d "$R/other.sh"; } >"$R/l"; mv "$R/l" "$R/list.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  shf third.sh moved_helper 2; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+}
+
 @test "copy: a constant a monolith moved into its tool folder is no copy; the same constant in a third file is (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'LEDGER="${HOME}/.agent/shepherd"'; } >"$R/tool"

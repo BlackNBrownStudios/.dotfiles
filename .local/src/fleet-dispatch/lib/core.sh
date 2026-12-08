@@ -17,13 +17,15 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless the environment or the
-  # conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
+  # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
       printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
+    [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
+      printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -41,6 +43,19 @@ dispatch_conf_load() {
     fi
     seen+="${t%%:*} "
   done
+  # The holder caps (holder_units) are <host>:<units> words the same way: a malformed or repeated one stops loud.
+  seen=' '
+  for t in $DISPATCH_HOLDER_MAX_LIVE; do
+    if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
+      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE has "%s", not a <host>:<units> word\n' "$t" >&2
+      exit "$EX_CONFIG"
+    fi
+    if [[ "$seen" == *" ${t%%:*} "* ]]; then
+      printf 'fleet-dispatch: DISPATCH_HOLDER_MAX_LIVE names %s twice\n' "${t%%:*}" >&2
+      exit "$EX_CONFIG"
+    fi
+    seen+="${t%%:*} "
+  done
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
@@ -49,7 +64,9 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/accounts.sh
 . "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
-logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
+# logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
+# reader is a chain event (dispatch_event, skip_event), never a logline.
+logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
@@ -89,9 +106,15 @@ draft_scope() {
 in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
+# it is on DISPATCH_OFF_PROJECTS, or on DISPATCH_BACKFILL_PROJECTS while BACKFILL_OPEN is unset (a pass sets it
+# only when no other board had a row that qualifies, backfill_fill). candidates, t3_rows, take_epic and covered
+# read it; the one off list.
 off_project() {
-  ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
+  if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
+    echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
+  elif [ -z "${BACKFILL_OPEN:-}" ] && dispatch_off_project "${DISPATCH_BACKFILL_PROJECTS:-}" "$1"; then
+    echo "backfill: $1 waits until other boards have no row (#dispatch/backfill)"
+  fi
 }
 
 # in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
@@ -155,7 +178,7 @@ skip_event() {
   dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
 }
 
-# item_skip <item json> <gate id> -- the queued item waits on <gate id>: a skipped event when that is not the gate its
+# item_skip <item json> <gate id> [text] -- the queued item waits on <gate id>: a skipped event when that is not the gate its
 # last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
 # The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
 item_skip() {
@@ -163,22 +186,29 @@ item_skip() {
   local slug; slug=$(jq -r '.slug // ""' <<<"$1")
   [ -n "$slug" ] || return 0
   [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
-  skip_event "$(jq -r '.project // ""' <<<"$1")" "$(item_headline "$1")" --item "$slug" "$2" || return 0
+  skip_event "$(jq -r '.project // ""' <<<"$1")" "${3:-$(item_headline "$1")}" --item "$slug" "$2" || return 0
   item_skips_put "$slug" "$2"
 }
-# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
-full_skip() {
-  local q=${1:-${NEXT_QUEUED-$(next_items --points)}}
-  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$([ "$2" -gt 0 ] && echo units || echo pace)"
+# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
+head_skip() {
+  local q=${2:-${NEXT_QUEUED-$(next_items --points)}}
+  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
 }
+# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
+full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
-# its item ended, or it still waits on that gate and writes the event again.
+# its item ended, or it still waits on that gate and writes the event again. The read and rewrite hold
+# "$ITEM_SKIPS.lock": a round's launches (start_items) clear their stamps at once, a kick writes beside a pass,
+# and the temp file is this process's own ($BASHPID: a launch subshell shares its parent's $$).
 item_skips_put() {
   mkdir -p "${ITEM_SKIPS%/*}" || return 0
-  { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
-    [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$$" && mv -f "$ITEM_SKIPS.$$" "$ITEM_SKIPS"
+  (
+    flock -w 30 9 || { say "item skips: $ITEM_SKIPS.lock held 30 s, the stamp of $1 is not written"; exit 0; }
+    { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
+      [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$BASHPID" && mv -f "$ITEM_SKIPS.$BASHPID" "$ITEM_SKIPS"
+  ) 9>"$ITEM_SKIPS.lock"
 }
 
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
@@ -284,10 +314,15 @@ session_live() {
 # that `wt new` started under the start lock (fd 7; a pass also holds .lock and .beside) held that lock until it died,
 # and every later start and kick waited DISPATCH_START_WAIT and failed (razer-laptop, 2026-12-05). store-sync's
 # --bg fork closes its descriptors the same way. ssh needs none: it closes them itself, so a ControlPersist master
-# holds no lock. <command> is an executable on PATH, never a function: the subshell execs it.
+# holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
+# with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
+# in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
+# shell in it a machine caller (agent-panel caller). <command> is an executable on PATH, never a function: the
+# subshell execs it.
 no_inherit() {
   (
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
     exec "$@"
   )
 }
@@ -534,11 +569,13 @@ item_pinned() {
 # runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
+# A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
+# RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
+RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() {
   local q
   q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
-  # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-  jq -c 'select(.hold == null and (.mode // "") != "job") | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  jq -c "$RUNNABLE_JQ"'select(runnable) | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to

@@ -391,7 +391,7 @@ chain_phase() {
   assert_not_called 'claude-acct park lab/game-agent-l1'
   [ -n "$(qitem running now-one)" ] || fail "the urgent item did not start after the park"
   assert_equal "$(outcome)" WORKED
-  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
   [ -f "$FLEET_DISPATCH_DIR/preempted/l2" ] || fail "no preempt marker for l2: the rest window reads it (ar-3470)"
 }
 
@@ -492,7 +492,7 @@ chain_phase() {
   assert_called 'claude-acct park lab/game-agent-l2 --why preempt --for new-ask'
   [ -n "$(qitem running new-ask)" ] || fail "the fresh ask did not start after the park"
   [ -n "$(qitem queued old-ask)" ] || fail "the old ask started on the units the park freed"
-  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
 }
 
 @test "preempt: a session running a fresh ask is never a victim, nor one preempted under DISPATCH_PREEMPT_REST ago" {
@@ -614,8 +614,12 @@ chain_phase() {
   # moves running to done instead of a stale queued copy (a rename/rename that stopped razer-laptop's
   # sync, ar-3439). The push is a full sync in the foreground: a --now one leaves its write to a sync
   # already waiting and returns before origin has it (cachyos-x8664-main, 2026-12-02).
-  local push pull check
+  local push pull check prepush
   ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
+  # The item reaches origin before the pane opens, so the worker's session reads it from its first command
+  # (ar-8035): a full sync between the start's account link and its wt new (a pass's fill syncs earlier).
+  prepush=$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
+  [ -n "$prepush" ] || fail "the start did not push before its pane opened on the worker (link=$link wt=$wtnew)"
   # The first bare sync after wt new is the start's own push.
   push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
@@ -623,6 +627,10 @@ chain_phase() {
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
+  # The start says each step's seconds, so a slow start names its slow step; the round's one pull is not one (ar-8066).
+  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, sync [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*pull'
+  assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }
 
 # ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
@@ -652,6 +660,25 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
+}
+
+# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
+# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
+@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  six_of_six_units
+  export DISPATCH_TARGET_AWAY=10
+  fleet_state 10
+  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -s "$f" ] || fail "no room record"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
+  local n; n=$(wc -l < "$f")
+  # NEGATIVE CONTROL: a dry run reads the room but writes no record
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_equal "$(wc -l < "$f")" "$n"
 }
 
 @test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {

@@ -12,8 +12,10 @@
 #          version, and only this roll moves it.
 #   sheet  no release tag, so the sheet counter: cut when its stage's cadence has passed since the
 #          last cut and the version has closed rows (`release` in `notes projects --stats --json`),
-#          at the bump notes derives, carrying open rows. A project never cut, or one a cadence and
-#          at least a week behind, waits for the backfill that splits its history by week.
+#          as the number notes derives from the version's own epics (`cut`), carrying open rows.
+#          A project never cut but with closed rows, or one a cadence and at least a week behind
+#          (`release.backlog`), is backfilled instead: `notes projects --backfill <name> --weekly`
+#          splits its history by week and stamps the cut the cadence then runs from.
 #   parent a game built from the playground with no `Version:` line of its own: notes reads the
 #          playground's (`version_parent` in the stats), so this never rolls it, and the
 #          pass-done line names each one it skipped.
@@ -52,7 +54,6 @@ has_sheet() {
   grep -qE '^[[:space:]]*Version:[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+' "$1/README.md" 2>/dev/null || [ -f "$1/tasks.md" ]
 }
 patch_after() { local v="${1#v}"; printf 'v%s.%s.%s' "${v%%.*}" "$(cut -d. -f2 <<<"$v")" "$(( ${v##*.} + 1 ))"; }
-minor_after() { local v="${1#v}"; printf 'v%s.%s.0' "${v%%.*}" "$(( $(cut -d. -f2 <<<"$v") + 1 ))"; }
 
 # The version to open next: the first PLANNED version above the shipped tag, so a roadmap the
 # human already laid out is what becomes current; else the patch after the tag. A planned
@@ -105,7 +106,7 @@ fetch_tags() { # $1=project
 rolled=0 recorded=0 failed=0
 parented=()
 roll() {
-  local profile="$1" name="$2" level="$3" next="$4" why="$5" tag="${6:-}" open out opened stale
+  local profile="$1" name="$2" level="$3" next="$4" why="$5" tag="${6:-}" open out cut_as opened stale
   open="$(notes --profile "$profile" ptask "$name" list 2>/dev/null | grep -c . || true)"
   if [ "$DRY" = 1 ]; then
     printf 'would roll %s/%s: %s -> %s (%s, carry %s)\n' "$profile" "$name" "$ver" "$next" "$why" "$open"
@@ -113,16 +114,17 @@ roll() {
   fi
   if out="$("$ROLL" ${tag:+--tag "$tag"} "$profile" "$name" "$level" carry 2>&1 </dev/null)"; then
     rolled=$((rolled + 1))
-    # The number notes opened, which for a cadence cut is the bump it derived on the freeze.
-    opened="$(sed -n '/^released [^:]*: v[0-9.]* -> \(v[0-9.]*\).*/{s//\1/p;q;}' <<<"$out")"
+    # The number notes cut and the one it opened: a cadence cut renumbers a version a feature
+    # closed in as the minor above the last frozen one, and opens its patch.
+    read -r cut_as opened < <(sed -n '/^released [^:]*: \(v[0-9.]*\) -> \(v[0-9.]*\).*/{s//\1 \2/p;q;}' <<<"$out")
     next="${opened:-$next}"
     # The cut's score (committed, delivered, carried, dropped, interrupted) and the next window's
     # commit, as `notes projects --release` printed them; a project with no snapshot prints none.
     win="$(grep -E '^window v[0-9.]+: ' <<<"$out" | sed 's/^window //' | awk 'NR>1{printf "; "}{printf "%s",$0}')"
-    log "rolled $name $ver -> $next ($why, carried $open${win:+; window $win})"
+    log "rolled $name ${cut_as:-$ver} -> $next ($why, carried $open${win:+; window $win})"
     stale="$(grep -o 'stale (carried [0-9]*x): .*' <<<"$out" || true)"
     agent-notify -t "version released: $name" \
-      "$name $ver closed by $why; $next is current, $open task(s) carried.${win:+ Window $win.}${stale:+ Stale: $stale}"
+      "$name ${cut_as:-$ver} closed by $why; $next is current, $open task(s) carried.${win:+ Window $win.}${stale:+ Stale: $stale}"
   else
     failed=$((failed + 1))
     log "FAILED $name $ver -> $next: $(tail -3 <<<"$out" | tr '\n' ' ')"
@@ -145,6 +147,39 @@ record() {
     failed=$((failed + 1))
     log "FAILED to record $name $tag: $(tail -3 <<<"$out" | tr '\n' ' ')"
     agent-notify -p high -t "release note failed: $name $tag" "$(tail -5 <<<"$out")"
+    return 1
+  fi
+}
+
+# backfill PROFILE NAME REL: a sheet project whose open version holds more than one window of
+# work (header, `sheet`) gets one version per ISO week before this one. Its own repo seeds the
+# baseline's commits; a repo it is only tracked in (marketing in dotfiles) is not its history.
+# A backfill with nothing before this week writes nothing and logs nothing: those rows wait a week.
+# A refusal (the sheet ahead, a target note already there) holds until a hand fixes it, so it is
+# logged and failed every pass but paged once per error text, kept in $INBOX/backfill-failed.*.
+backfilled=0
+backfill() {
+  local profile="$1" name="$2" rel="$3" why repo out seen="$INBOX/backfill-failed.$1.$2"
+  why="$(jq -r 'if .last_cut == null then "never cut" else "due since \(.due_on // "-")" end' <<<"$rel")"
+  repo="$(project_repo_path "$name")"
+  [ "$(project_repo_name "$name")" = "$name" ] && [ -n "$repo" ] && [ -e "$repo/.git" ] || repo=""
+  if [ "$DRY" = 1 ]; then
+    printf 'backlog %s/%s: %s %s with closed rows: would backfill it by week%s\n' \
+      "$profile" "$name" "$ver" "$why" "${repo:+ (--repo $repo)}"
+    return 0
+  fi
+  if out="$(notes --profile "$profile" projects --backfill "$name" --weekly ${repo:+--repo "$repo"} 2>&1 </dev/null)"; then
+    rm -f "$seen"
+    out="$(grep -E "^$name backfilled [0-9]+ versions" <<<"$out" | tail -1)"
+    [ -n "$out" ] || return 0
+    backfilled=$((backfilled + 1))
+    log "$out ($why)"
+  else
+    failed=$((failed + 1))
+    log "FAILED to backfill $name $ver ($why): $(tail -3 <<<"$out" | tr '\n' ' ')"
+    out="$(tail -5 <<<"$out")"
+    [ "$(cat "$seen" 2>/dev/null)" = "$out" ] || agent-notify -p high -t "backfill failed: $name" "$out"
+    printf '%s\n' "$out" > "$seen"
     return 1
   fi
 }
@@ -211,19 +246,21 @@ while read -r profile; do
       rel="$(jq -c '.release // {}' <<<"$st")"
       [ "$(jq -r '.due // false' <<<"$rel")" = true ] || continue
       if [ "$(jq -r '.backlog // false' <<<"$rel")" = true ]; then
-        [ "$DRY" = 0 ] || printf 'backlog %s/%s: %s due since %s, a cadence and at least a week of work: backfill it by week\n' \
-          "$profile" "$name" "$ver" "$(jq -r .due_on <<<"$rel")"
+        backfill "$profile" "$name" "$rel"
         continue
       fi
       bump="$(jq -r '.bump // "patch"' <<<"$rel")"
-      if [ "$bump" = minor ]; then next="$(minor_after "$ver")"; else next="$(patch_after "$ver")"; fi
-      roll "$profile" "$name" auto "$next" "cadence $(jq -r .cadence_days <<<"$rel")d, $bump"
+      # A version a feature closed in is cut as the minor above the last frozen one.
+      cut_as="$(jq -r '.cut // empty' <<<"$rel")"
+      [ "$cut_as" != "$ver" ] || cut_as=""
+      next="$(patch_after "${cut_as:-$ver}")"
+      roll "$profile" "$name" auto "$next" "cadence $(jq -r .cadence_days <<<"$rel")d, $bump${cut_as:+, cut as $cut_as}"
     fi
   done < <(notes --profile "$profile" projects 2>/dev/null)
 done < <(notes config --profiles 2>/dev/null)
 
 [ "$DRY" = 1 ] && exit 0
-log "pass done: $rolled rolled, $recorded tag notes recorded, $failed failed, $fetch_failed of $fetched tag fetches failed${parented[*]:+; versioned by their parent, not rolled: ${parented[*]}}"
+log "pass done: $rolled rolled, $backfilled backfilled, $recorded tag notes recorded, $failed failed, $fetch_failed of $fetched tag fetches failed${parented[*]:+; versioned by their parent, not rolled: ${parented[*]}}"
 
 # Publish a verdict, or the unit's PENDING is promoted to STALLED on stop and fleet-liveness
 # reads every quiet pass as a stall. Every fetch failing is a stall in its own right: the pass
@@ -235,8 +272,8 @@ if command -v proof_report >/dev/null 2>&1; then
     proof_outcome wave-roll STALLED "$failed roll(s) failed"
   elif [ "$fetched" -gt 0 ] && [ "$fetch_failed" = "$fetched" ]; then
     proof_outcome wave-roll STALLED "tag fetch failed for all $fetched repos: blind to remote tags"
-  elif [ "$((rolled + recorded))" -gt 0 ]; then
-    proof_report wave-roll WORKED "$rolled rolled, $recorded tag notes recorded"
+  elif [ "$((rolled + backfilled + recorded))" -gt 0 ]; then
+    proof_report wave-roll WORKED "$rolled rolled, $backfilled backfilled, $recorded tag notes recorded"
   else
     detail="nothing to roll"
     [ "$fetch_failed" = 0 ] || detail+=" ($fetch_failed of $fetched tag fetches failed)"

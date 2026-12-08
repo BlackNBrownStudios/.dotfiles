@@ -476,7 +476,7 @@ final_item() {
   run grep -c '^cancel Ask123 ' "$ASKLOG"
   assert_output 1
   # a post agent-ask routes to a hold and a sheet row (a physical step) keeps the routed ask's id
-  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: a physical action is the human'"'"'s to do. Filed sheet row hc-1 and hold human-Phy123; work waits." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
+  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1 and hold human-Phy123; work waits." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
   chmod +x "$SANDBOX/bin/ask-route"
   TRIAGE_ASK_CMD=ask-route run triage_spent_ask c6 'check(alert): DiskGone host6 firing' ar-6 '[]' physical ar-9 'the disk is unplugged'
   assert_output Phy123

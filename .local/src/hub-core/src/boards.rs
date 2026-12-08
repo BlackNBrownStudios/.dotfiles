@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use agent_core::agent::{Agent, Gaps};
@@ -42,9 +42,10 @@ pub fn fleet_cost() -> PathBuf {
     fleet_state().with_file_name("fleet-cost.json")
 }
 
-/// `agent-usage budget --json`'s file, which fleet-bench's budget step writes beside fleet-cost.json.
+/// `agent-usage budget --write`'s file in the synced store `budget`: the fleet-budget runner writes it
+/// on the tools lease holder (the aws and doctl logins), and every machine reads that one copy.
 pub fn budget() -> PathBuf {
-    fleet_state().with_file_name("budget.json")
+    agent_core::store::path("budget").join("budget.json")
 }
 
 /// agent-ask's store, one `<project>/<id>.md` per ask: agent-core's `asks::root`.
@@ -100,13 +101,19 @@ pub fn state_with(
     }
     live_waits(&mut state, live);
     dialogs(&mut state, agent_core::session::jsonl_path);
-    match ask_list(r, AskSet::Pending)
-        .ok()
-        .and_then(|asks| serde_json::to_value(asks).ok())
-    {
-        Some(asks) => state["asks"] = asks,
-        None => {
+    // One read of the open asks, split by whether the human parked them (`parked_until` is filled
+    // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
+    // falls between them as a park expires.
+    match ask_list(r, AskSet::Open) {
+        Ok(open) => {
+            let (parked, pending): (Vec<Ask>, Vec<Ask>) =
+                open.into_iter().partition(|a| !a.parked_until.is_empty());
+            state["asks"] = serde_json::to_value(pending).unwrap_or_else(|_| json!([]));
+            state["parked"] = serde_json::to_value(parked).unwrap_or_else(|_| json!([]));
+        }
+        Err(_) => {
             state["asks"] = json!([]);
+            state["parked"] = json!([]);
             unreadable(&mut state, "agent-ask");
         }
     }
@@ -396,6 +403,9 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
 pub enum AskSet {
     /// What waits on the human now: a parked ask is left out until its date.
     Pending,
+    /// Every open ask, parked ones included, with `parked_until` filled on those: one read that
+    /// `state_with` splits into Needs you's pending and parked lists.
+    Open,
     /// The asks parked until a date, for Home's Parked fold.
     Parked,
     /// Every ask, closed ones too: a session's page counts what it filed.
@@ -415,6 +425,7 @@ pub fn ask_list(r: &dyn Runner, set: AskSet) -> Result<Vec<Ask>, String> {
     let mut argv: Vec<String> = ["agent-ask", "list", "--all"].map(String::from).into();
     match set {
         AskSet::Pending => argv.push("--pending".into()),
+        AskSet::Open => argv.push("--open".into()),
         AskSet::Parked => argv.push("--parked".into()),
         AskSet::All => {}
         AskSet::Answered => argv.extend([
@@ -517,7 +528,7 @@ pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
 }
 
-/// `fleet-dispatch`'s dir: `verdicts.jsonl` and `log.md` (its `FLEET_DISPATCH_DIR`).
+/// `fleet-dispatch`'s dir: `verdicts.jsonl` and its state files (its `FLEET_DISPATCH_DIR`).
 pub fn dispatch_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
@@ -831,19 +842,12 @@ pub fn day_counts(rec: &Value) -> DayCounts {
 /// A day's record as the web Log reads it: every merged and open PR carries its `project`
 /// (`pr_project`, so an older record reads the same), plus `hours` (merges_by_hour) and
 /// `projects` (project_order), so the browser draws the grid and computes neither, and its
-/// `waiting_total` (the count of `waiting`). Each bench session carries `name`, its plan's
-/// (`plans::named`), so a row says what the session works on.
+/// `waiting_total` (the count of `waiting`). The bench's sessions are left out: they are
+/// `log_bench`'s table.
 pub fn log_view<Tz: chrono::TimeZone>(mut rec: Value, tz: &Tz) -> Value {
-    let bench = rec.get_mut("bench").and_then(|b| b.get_mut("sessions"));
-    if let Some(ss) = bench.and_then(Value::as_array_mut) {
-        for s in ss {
-            let name = s["plan"]
-                .as_str()
-                .map(|p| crate::plans::named(&crate::plans::path(p)));
-            if let (Some(o), Some(name)) = (s.as_object_mut(), name) {
-                o.insert("name".into(), name.into());
-            }
-        }
+    // The sessions are the bench table's own read (`log_bench::sessions`), not part of the day.
+    if let Some(o) = rec.get_mut("bench").and_then(Value::as_object_mut) {
+        o.remove("sessions");
     }
     for k in ["merged", "open"] {
         if let Some(a) = rec[k].as_array_mut() {
@@ -1187,7 +1191,7 @@ pub fn lanes<Tz: chrono::TimeZone>(
 /// A session's plan progress, as `fleet-sessions` read its plan's `## Phases` checklist. It
 /// serializes with `shown`, the one wording of it ([`Phases::shown`]); the In flight tables read
 /// it, and the other surfaces that still join `done` and `total` move to it as each becomes a table.
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Deserialize)]
 pub struct Phases {
     pub done: u64,
     pub total: u64,

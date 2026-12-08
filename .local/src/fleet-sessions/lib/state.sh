@@ -661,16 +661,38 @@ worker_view() {
         else . end)' "$2"
 }
 
+# takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged). No ledger
+# is no page; one that cannot be read is named unreadable and read as none, so the pass says what it could not see.
+# The ledger only grows, so json_rows takes this by file (--slurpfile), never as one argument (128 KB cap).
+takeover_pages() {
+  local pages
+  [ -e "$TAKEOVERS" ] || { echo '{}'; return 0; }
+  pages="$(awk -F'\t' '$1 == "page" && NF == 3 { print $2 "\t" $3 }' "$TAKEOVERS" 2>/dev/null)" \
+    || { unreadable "takeover ledger $TAKEOVERS"; echo '{}'; return 0; }
+  jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' <<<"$pages"
+}
+
+# blind_rows -> {sid: true} for each row a source failed this pass ($CACHE/blind, keep_blind's set), "*" for
+# every row. {} outside a pass or with no failure; a set it cannot read leaves every row blind.
+blind_rows() {
+  [ -n "${CACHE:-}" ] && [ -e "$CACHE/blind" ] || { echo '{}'; return 0; }
+  jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' "$CACHE/blind" || echo '{"*": true}'
+}
+
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
 # its close verdict (CLOSE_JQ). `by` is who started the session, the one field every live reader
 # takes: its item's `by` (agent-queue ORIGIN_BY), hand for a session with no item or an item that
-# names no origin (a --running record), null for the shepherd's own.
+# names no origin (a --running record), null for the shepherd's own. `takeover_paged`: the shepherd paged the
+# human about this session's current fact after a failed takeover (a `page` line in $TAKEOVERS, keyed on sid and
+# fact as takeover_sample writes it), so it waits on the human (WAITS_JQ) until its fact moves on (ar-8000).
+# `blind`: a source this row reads failed this pass (blind_rows), so its bucket rests on missing facts:
+# fleet-bench never counts it as a stall (ar-5878).
 json_rows() {
   local closed
   closed="$(find "$CLOSED" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | jq -Rn '[inputs | {(.): true}] | add // {}')"
   jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --argjson closed "$closed" \
-    ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} 'split("\t") | {bucket: .[0], target: .[1], session_id: .[2],
-      close_sent: ($closed[.[2]] // false),
+    --slurpfile blind <(blind_rows) --slurpfile paged <(takeover_pages) ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} 'split("\t") | {bucket: .[0], target: .[1], session_id: .[2],
+      close_sent: ($closed[.[2]] // false), blind: ($blind[0]["*"] or $blind[0][.[2]]), takeover_paged: ($paged[0][.[2] + "\t" + ((.[29] // "") | if . == "" then "-" else . end)] // false),
       cwd: .[3], branch: .[4], pr: .[5], idle_min: (.[6] | tonumber), context_tokens: (.[7] | tonumber),
       plan_file: .[8], nudged: (.[9] == "1"), reason: .[10], pane: .[11], escalated: (.[12] == "1"),
       owners: (if .[13] == "-" then [] else .[13] | split(",") end),
@@ -707,7 +729,7 @@ json_rows() {
       item: (if (.[46] // "-") == "-" then null else
         (.[46] | split(",")) as $s
         | {slug: $s[0], is: .[47], row: (if .[48] == "-" then null else .[48] end)}
-        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) end),
+        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) end),
       by: (if (.[25] // "-") | split(",") | index("shepherd") then null
            elif .[49] != "-" then .[49] else "hand" end),
       project: (if (.[50] // "") == "" then null else .[50] end),

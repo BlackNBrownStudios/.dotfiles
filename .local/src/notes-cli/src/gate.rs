@@ -1,7 +1,7 @@
 //! Intake is new wants only (the human, 2026-12-06: "I only want the clean necessary rows to come
 //! in for now"). The project `## Inbox` (the human's lines) and the outbox (a session's follow-ups
-//! and improvements) are its one front door, and the daily cap and the intake hold are the valve
-//! on that door ([`cap_refusal`]); a row held there waits, nothing is lost. These are not intake and
+//! and improvements) are its one front door, and the daily cap and the per-project pause are the
+//! valve on that door ([`cap_refusal`]); a row held there waits, nothing is lost. These are not intake and
 //! pass the valve, each by its row of admission.json (`notes-cap-*`):
 //! - the person's own words (`--want` on a human channel, a person at a terminal);
 //! - a fault happening now: a `#why/` at level urgent (`notes-cap-urgent`, [`urgent_in`]); a `#why/`
@@ -35,10 +35,10 @@
 //! (`~/.agent/intake/<host>/<day>.jsonl`, [`ledger_note`]), which the agent store syncs: the chain
 //! event log is this machine's own, and a count of it let each host admit a full cap a board a day
 //! (ar-7571). A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes
-//! projects --intake`) is that cap at 0 for its one board. The `intake` stage's hold (`agent-hold
-//! set intake`, the switch flow.json names) is the same for every board at once, read before the
-//! per-project tag. The count leaves out an epic and a `--dup`. An urgent row or a split the hold or cap
-//! would have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
+//! projects --intake`) is that cap at 0 for its one board. No fleet-wide hold closes every board
+//! (the human, 2026-12-07: "there should be no intake hold"); stopping intake everywhere is the inbox
+//! runners' `ENABLED`. The count leaves out an epic and a `--dup`. An urgent row or a split the pause or
+//! cap would have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
 
 use crate::admission::{self, Table};
 use crate::config::Profile;
@@ -352,12 +352,43 @@ fn local_day(e: &Event) -> Option<chrono::NaiveDate> {
 /// Every host's ledger events whose local day is in `from..=to`. A file is named by its writer's
 /// local day, so a day either side is read too and each event is kept by its own stamp.
 fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) -> Vec<Event> {
+    ledger_lines_but(p, from, to, None)
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect()
+}
+
+/// The other hosts' ledger events whose local day is in `from..=to`: the agent rows another machine
+/// added or filed, which this machine's chain event log never holds (it is per machine). `notes
+/// log` adds them, so the intake record (Flow's intake hours, Log's Intake) counts the fleet's
+/// rows as the cap does; this host's own are in its log already. Another host's `capped` refusals
+/// are not in the ledger, so they stay per machine.
+///
+/// Each comes with its ledger line, so the caller can drop one this record already holds: a
+/// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
+/// record word for word, and counting both would show the row twice.
+pub(crate) fn ledger_elsewhere(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<(String, Event)> {
+    // A host with no name writes no ledger, so every dir is another host's.
+    let mine = ledger_dir(p);
+    ledger_lines_but(p, from, to, mine.as_deref())
+}
+
+fn ledger_lines_but(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+    skip: Option<&std::path::Path>,
+) -> Vec<(String, Event)> {
     let Ok(hosts) = std::fs::read_dir(&p.intake_ledger) else {
         return vec![];
     };
     let one = chrono::Duration::days(1);
     let mut out = vec![];
-    for host in hosts.flatten() {
+    for host in hosts.flatten().filter(|h| Some(h.path().as_path()) != skip) {
         for (path, day) in ledger_files(&host.path()) {
             if day < from - one || day > to + one {
                 continue;
@@ -365,8 +396,9 @@ fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) ->
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             out.extend(
                 text.lines()
-                    .filter_map(|l| serde_json::from_str::<Event>(l).ok())
-                    .filter(|e| local_day(e).is_some_and(|d| d >= from && d <= to)),
+                    .filter_map(|l| Some((l, serde_json::from_str::<Event>(l).ok()?)))
+                    .filter(|(_, e)| local_day(e).is_some_and(|d| d >= from && d <= to))
+                    .map(|(l, e)| (l.to_string(), e)),
             );
         }
     }
@@ -382,7 +414,7 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     })
 }
 
-/// What a closed or paused board still takes, and where a refused row goes: a row the human asked
+/// What a paused board still takes, and where a refused row goes: a row the human asked
 /// for in this session files with `--want human` (any human channel passes, `asked`); a fault,
 /// security or broken-behaviour row is board work `notes improve` refuses, filed again once the board
 /// reopens; only a session's own nice-to-have waits in its improve list.
@@ -397,16 +429,6 @@ fn still_takes(project: &str) -> String {
 fn paused_why(project: &str) -> String {
     format!(
         "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it {}",
-        still_takes(project)
-    )
-}
-
-/// Why every board is closed (the `intake` stage is held): the per-project pause for all of them, with
-/// the hold's own line and the way back named.
-fn closed_why(project: &str, hold: &str) -> String {
-    let hold = hold.strip_prefix("held: ").unwrap_or(hold);
-    format!(
-        "intake is closed for every board (the intake hold, {hold}; reopen it on the Flow tab, its intake switch, or with `agent-hold release intake`, which takes `--by human` on a hold the human set): {project} {}",
         still_takes(project)
     )
 }
@@ -436,7 +458,7 @@ pub(crate) fn split_refusal(
     valve(p, project, row, None, pending, passes)
 }
 
-/// The valve [`cap_refusal`] names: the hold, the pause and the cap. `passes` is a row the caller
+/// The valve [`cap_refusal`] names: the pause and the cap. `passes` is a row the caller
 /// knows passes it (a split); a row whose `#why/` is urgent passes too.
 fn valve(
     p: &Profile,
@@ -449,9 +471,7 @@ fn valve(
     if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
-    let why = if let Some(hold) = crate::stages::intake_held()? {
-        Some(closed_why(project, &hold))
-    } else if crate::projects::intake_paused(p, project) {
+    let why = if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
         let cap = crate::config::intake_daily_cap()? as usize;
@@ -470,7 +490,7 @@ fn valve(
     Ok((!pass).then_some(w))
 }
 
-/// The record's action for a row the hold or the cap would have refused and an admission row
+/// The record's action for a row the pause or the cap would have refused and an admission row
 /// passed (`notes-cap-urgent`, `notes-cap-split`): the count of passes is read from the record.
 pub const PASSED: &str = "passed";
 
@@ -989,6 +1009,52 @@ mod tests {
             cap_refusal(&p, "other", "- [ ] chore(ci): x", None, 0).unwrap(),
             None
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_log_adds_the_rows_other_hosts_admitted_and_not_this_hosts_twice() {
+        let dir = std::env::temp_dir().join(format!("gate-ledger-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        // This host files one row: its record and its own ledger both hold it.
+        ingest::record(&p, &added("gungan", "chore(ci): mine", &now.to_rfc3339()));
+        // Another host (razer-laptop runs inbox-triage, 2026-12-07) admitted one more.
+        let other = p.intake_ledger.join("log-other-host");
+        std::fs::create_dir_all(&other).unwrap();
+        let theirs = [added("gungan", "chore(ci): theirs", &now.to_rfc3339())];
+        std::fs::write(other.join(format!("{today}.jsonl")), ledger_lines(&theirs)).unwrap();
+        let elsewhere = ledger_elsewhere(&p, today, today);
+        assert_eq!(
+            elsewhere.len(),
+            1,
+            "only the other host's row: {elsewhere:?}"
+        );
+        assert!(elsewhere[0].1.text.contains("theirs"));
+        // NEGATIVE CONTROL: this machine's record alone misses their row (the bug).
+        let local = ingest::on_day(&p, &now.format("%Y-%m-%d").to_string());
+        assert!(!local.iter().any(|e| e.text.contains("theirs")));
+        let (logged, _) = ingest::log_events(&p, None, Some(1));
+        let texts: Vec<&str> = logged.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(
+            texts.iter().filter(|t| t.contains("mine")).count(),
+            1,
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|t| t.contains("theirs")), "{texts:?}");
+        // Once `import` has copied their line into this record, it is held once, not twice.
+        ingest::import(&p, &ledger_lines(&theirs)).unwrap();
+        let (logged, _) = ingest::log_events(&p, None, Some(1));
+        let held = |t: &str| logged.iter().filter(|e| e.text.contains(t)).count();
+        assert_eq!((held("mine"), held("theirs")), (1, 1), "{logged:?}");
+        let day = ingest::fleet_day(&p, &today.to_string());
+        assert_eq!(day.iter().filter(|e| e.text.contains("theirs")).count(), 1);
+        // `--days 0` still reads nothing, theirs included; the daily note reads the same day.
+        assert!(ingest::log_events(&p, None, Some(0)).0.is_empty());
+        let day = ingest::fleet_day(&p, &today.to_string());
+        assert!(day.iter().any(|e| e.text.contains("theirs")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

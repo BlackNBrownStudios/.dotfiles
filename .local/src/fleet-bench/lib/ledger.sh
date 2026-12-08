@@ -67,7 +67,7 @@ asks_line() {
     | $head + join("; ") + $tail' <<<"$1"
 }
 
-# The page for these asks is hub's (`hub needs --page`, after every fleet-state pass).
+# The page for these asks is hub's (`hub needs --page` in hub-needs-page.service, after every fleet-state pass).
 cmd_asks() {
   local mode="${1:-}" rows out
   case "$mode" in ""|--write) ;; *) say "usage: fleet-bench asks [--write]"; return 2 ;; esac
@@ -343,7 +343,8 @@ cmd_ledger() {
 }
 
 # rules_enforcer <enforced_by> -> none (empty), review, ok, bad or dead: `<kind>:<path>[::<test name>]`
-# resolved against the disk: an absolute path or one under `~`, and the name as written in an `@test "<name>"` line.
+# resolved against the disk: an absolute path or one under `~`, and the name as written in an `@test "<name>"` line,
+# or in a `.rs` file a `fn <name>(` line (a Rust test, ar-8052; the bare fn name, matched as a whole word).
 rules_enforcer() {
   local v="$1" path name=""
   [ -n "$v" ] || { echo none; return; }
@@ -354,7 +355,14 @@ rules_enforcer() {
   [ -n "$path" ] || { echo bad; return; }
   path="${path/#\~/$HOME}"
   [[ "$path" == /* ]] || { echo bad; return; }
-  if [ -f "$path" ] && { [ -z "$name" ] || grep -qF -- "@test \"$name\"" "$path"; }; then echo ok; else echo dead; fi
+  [ -f "$path" ] || { echo dead; return; }
+  [ -n "$name" ] || { echo ok; return; }
+  if [[ "$path" == *.rs ]]; then
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && grep -qE -- "(^|[^A-Za-z0-9_])fn[[:space:]]+${name}[[:space:]]*[(<]" "$path"
+  else
+    grep -qF -- "@test \"$name\"" "$path"
+  fi
+  if [ $? = 0 ]; then echo ok; else echo dead; fi
 }
 
 # rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
