@@ -90,7 +90,8 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 }
 
 /// How long the Overview waits on one card's source. A kept read answers from memory in
-/// milliseconds; only a cold one runs past this.
+/// milliseconds; only a cold one runs past this. The releases read starts once the queue's items
+/// are in, so a cold queue and a cold releases read wait twice this.
 const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page answers in about this
 
 /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget takes all of

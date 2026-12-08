@@ -5,7 +5,8 @@
 //! `bpg`) because the table
 //! beside it on either tab keeps the plain ones. A new ledger line pushes the `builds` event; a
 //! run's log and its detail (jobs and steps) are read when it is opened. The drawn view is kept
-//! for the read it was drawn from (`SHOWN`), so a reload or a second tab is not drawn again.
+//! for the read it was drawn from (`SHOWN`), so a reload or a second tab on the same view is not drawn again. It is
+//! one slot: two views asked in turn draw each time, as before.
 
 use hub_core::builds::{self, Builds, Paths, Run, RunKey, Scope, STALE_SECS};
 use hub_core::jobs::{self, now};

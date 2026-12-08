@@ -27,7 +27,8 @@
 //!
 //! The drawn body is kept for the reads it was drawn from (`SHOWN`): the ledger read, the flake
 //! file and the registry, each by identity, and the view keys. A reload, a second tab or the poll
-//! inside one ledger read answers it without drawing again; a lane that failed to load or a flake
+//! on the same view inside one ledger read answers it without drawing again (one slot: two views
+//! asked in turn draw each time); a lane that failed to load or a flake
 //! file that did not read is shown and drawn again on the next request.
 
 use std::sync::Arc;
