@@ -49,14 +49,14 @@ setup() {
   cap_load
   rec="$(record_seen "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-inbox-triage")"
   [ "$(jq -c '.held | keys | length' <<<"$rec")" = 2 ] || fail "held map: $rec"
-  held_waiting "$lines" "$(jq -c .held <<<"$rec")"
-  held_waiting "$lines" "$(jq -c .held <<<"$rec")"   # a second pass finds the same lines
+  held_waiting "$lines" "$rec"
+  held_waiting "$lines" "$rec"   # a second pass finds the same lines
   [ "$HELD" = 2 ] || fail "held $HELD, want 2"
   # Room opens: the lines are asked again, so none is held.
   CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":0,"refused":0}'
   cap_load; HELD=0; HELD_LINES=()
   rec="$(record_seen "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-inbox-triage")"
-  held_waiting "$lines" "$(jq -c .held <<<"$rec")"
+  held_waiting "$lines" "$rec"
   [ "$HELD" = 0 ] || fail "held $HELD with room"
 }
 

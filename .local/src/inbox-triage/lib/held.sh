@@ -16,15 +16,15 @@ held_count() {
 # while that board has no room and ask it again once it has (QUEUE.md "Admission").
 hold() { held_count "$1" "$2"; HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; }
 
-# held_waiting <lines json> <held map>: counts held (held_count) each of the sweep's lines (objects
-# with from and text) that a daily quota held in an earlier sweep and still holds (record_seen's held
-# map). They are not asked again while the board has no room, so no pass reads them, and the sweep
-# would report `left 0, held 0` over a full inbox (ar-8223).
+# held_waiting <lines json> <record_seen's json>: counts held (held_count) each of the sweep's lines
+# (objects with from and text) that a daily quota held in an earlier sweep and still holds (its held
+# map). They are not asked again while the board has no room, so the fresh filter skips them and the
+# sweep would report `left 0, held 0` over a full inbox (ar-8223); pass calls this before that filter.
 held_waiting() {
   local from text
   while IFS=$'\x1f' read -r from text; do
     held_count "$from" "$text"
-  done < <(jq -r --slurpfile held <(printf '%s' "$2") '$held[0] as $held | .[] | select($held[.from + "\t" + .text]) | [.from, .text] | join("\u001f")' <<<"$1")
+  done < <(jq -r --slurpfile rec <(printf '%s' "$2") '($rec[0].held // {}) as $held | .[] | select($held[.from + "\t" + .text]) | [.from, .text] | join("\u001f")' <<<"$1")
 }
 
 # cap_load: every board's room under the daily cap today (`notes ingest cap`), read into CAP_ROOMS
