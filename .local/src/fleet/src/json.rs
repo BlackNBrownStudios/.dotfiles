@@ -200,6 +200,8 @@ pub fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 || c == '\u{7f}' => {
                 out.push_str(&format!("\\u{:04x}", c as u32))
             }
@@ -449,6 +451,14 @@ mod tests {
         assert!(parse(&deep(MAX_DEPTH)).is_some());
         assert_eq!(parse(&deep(MAX_DEPTH + 1)), None);
         assert_eq!(parse(&"[".repeat(1_000_000)), None);
+    }
+
+    #[test]
+    fn writes_control_characters_as_jq_does() {
+        assert_eq!(
+            quote("a\u{8}b\u{c}c\u{1}\u{7f}"),
+            r#""a\bb\fc\u0001\u007f""#
+        );
     }
 
     #[test]

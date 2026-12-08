@@ -64,8 +64,11 @@ fn stdin_value() -> Result<json::Value, Fail> {
         .ok_or_else(|| Fail::Read("stdin holds no JSON".into()))
 }
 
-fn print(text: &str) {
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+fn print(text: &str) -> Result<(), Fail> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|e| Fail::Read(format!("stdout: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<(), Fail> {
@@ -92,24 +95,24 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let (oldest, t) = (whole::<usize>(c, "--oldest")?, whole::<i64>(c, "--now")?);
             let reads = board::Reads::load(Path::new(need(c, "--cache")?)).map_err(Fail::Read)?;
             let r = board::report(&reads, t, oldest).map_err(Fail::Read)?;
-            print(&(r.to_pretty() + "\n"));
+            print(&(r.to_pretty() + "\n"))?;
         }
         "board-table" => {
             flags_only(c, &["--oldest"])?;
             let oldest = whole::<usize>(c, "--oldest")?;
-            print(&board::table(&stdin_value()?, oldest));
+            print(&board::table(&stdin_value()?, oldest))?;
         }
         "board-vs" => {
             flags_only(c, &["--before"])?;
             let before = board::first(Path::new(need(c, "--before")?)).map_err(Fail::Read)?;
-            print(&board::vs(&before, &stdin_value()?));
+            print(&board::vs(&before, &stdin_value()?))?;
         }
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
             let feed = board::first(Path::new(need(c, "--feed")?)).map_err(Fail::Read)?;
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
-            print(&board::tree(&feed, &items, t));
+            print(&board::tree(&feed, &items, t))?;
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }

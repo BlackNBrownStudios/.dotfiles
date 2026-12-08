@@ -125,9 +125,14 @@ fn day_num(s: &str) -> Option<i64> {
 
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.
 fn age(row: &Value, today: i64) -> Result<Option<i64>, String> {
-    match row.at("since") {
+    // jq's `$` also matches before a final newline, and strptime reads past it
+    let since = row
+        .at("since")
+        .as_str()
+        .map(|s| s.strip_suffix('\n').unwrap_or(s));
+    match since {
         // a since of another shape is undated; one of this shape strptime refuses fails the read
-        Value::Str(s)
+        Some(s)
             if s.len() == 10
                 && s.as_bytes()[4] == b'-'
                 && s.as_bytes()[7] == b'-'
@@ -842,6 +847,24 @@ mod tests {
         );
         assert_eq!(day_num("2026-13-01"), None);
         assert_eq!(day_num("2026-1-01"), None);
+    }
+
+    #[test]
+    fn a_since_reads_as_jq_test_and_strptime_read_it() {
+        let today = day_num("2026-11-11").unwrap();
+        let at = |s: &str| age(&v(&format!(r#"{{"since":{}}}"#, json::quote(s))), today);
+        assert_eq!(at("2026-11-01"), Ok(Some(10)));
+        assert_eq!(
+            at("2026-11-01\n"),
+            Ok(Some(10)),
+            "jq's $ matches before a final newline"
+        );
+        assert_eq!(at("2026-11-01\n\n"), Ok(None));
+        assert_eq!(at("soon"), Ok(None));
+        assert!(
+            at("2026-13-01").is_err(),
+            "a since strptime refuses fails the read"
+        );
     }
 
     #[test]
