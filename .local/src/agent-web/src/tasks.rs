@@ -94,7 +94,8 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     })
 }
 
-/// The three stores and the registry's actions, each through the cache that already holds it.
+/// The three stores, each through the cache that already holds it, and the registry's actions
+/// when the rows are drawn (a count needs none).
 struct Got {
     feed: std::sync::Arc<Result<Feed, String>>,
     items: Vec<Item>,
@@ -104,8 +105,20 @@ struct Got {
     errors: Vec<String>,
 }
 
+/// The registry's actions by state id. The registry is read from disk on each call, so off the
+/// runtime's threads.
+async fn actions() -> Result<BTreeMap<String, Vec<String>>, String> {
+    let reg = tokio::task::spawn_blocking(hub_core::stage_switch::registry)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))?;
+    Ok((reg.states.into_iter())
+        .filter(|st| !st.actions.is_empty())
+        .map(|st| (st.id, st.actions))
+        .collect())
+}
+
 impl Got {
-    async fn read(s: &Shared) -> ApiResult<Got> {
+    async fn read(s: &Shared, with_actions: bool) -> ApiResult<Got> {
         let (feed, (items, items_err), inbox, cands) = tokio::join!(
             crate::board::kept(),
             s.queue.items(),
@@ -120,21 +133,13 @@ impl Got {
         let cands = cands
             .map_err(|(_, e)| errors.push(format!("candidates: {e}")))
             .ok();
-        // The registry is read from disk on each call, so off the runtime's threads.
-        let registry = tokio::task::spawn_blocking(hub_core::stage_switch::registry)
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-        let actions = match registry {
-            Ok(reg) => reg
-                .states
-                .into_iter()
-                .filter(|st| !st.actions.is_empty())
-                .map(|st| (st.id, st.actions))
-                .collect(),
-            Err(e) => {
+        let actions = if with_actions {
+            actions().await.unwrap_or_else(|e| {
                 errors.push(e);
                 Default::default()
-            }
+            })
+        } else {
+            Default::default()
         };
         Ok(Got {
             feed,
@@ -171,14 +176,14 @@ fn rows_of(r: &Read) -> Vec<Row> {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let got = Got::read(&s).await?;
+    let got = Got::read(&s, true).await?;
     Ok(Json(shown(&got.of(), &q)))
 }
 
 /// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws: none when
 /// the board could not be read, so the rail says it does not know rather than another count.
 pub async fn counts(s: &Shared) -> Option<BTreeMap<String, u64>> {
-    let got = Got::read(s).await.ok()?;
+    let got = Got::read(s, false).await.ok()?;
     let r = got.of();
     Some(tasks::stage_counts(&rows_of(&r), &r.feed.today))
 }
@@ -190,17 +195,6 @@ fn prefix(stage: &str) -> &'static str {
         "inbox" => "i",
         "backlog" => "c",
         _ => "",
-    }
-}
-
-/// A queue state as the stage Flow lists it under: waiting is running's waiting part.
-fn stage_of(state: hub_queue::State) -> (&'static str, &'static str) {
-    match state {
-        hub_queue::State::Queued => ("queued", ""),
-        hub_queue::State::Running => ("running", ""),
-        hub_queue::State::Waiting => ("running", "waiting"),
-        hub_queue::State::Review => ("review", ""),
-        hub_queue::State::Done => ("done", ""),
     }
 }
 
@@ -220,32 +214,29 @@ fn staged(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<Value> {
     let arg = |k: &str| q.get(k).map_or("", String::as_str);
+    let by_slug: HashMap<&str, (usize, &QueueRow)> = (queue.iter().enumerate())
+        .map(|(n, x)| (x.item.slug.as_str(), (n, x)))
+        .collect();
     let sel_row = Some(arg("sel"))
         .filter(|s| !s.is_empty())
-        .and_then(|s| queue.iter().find(|x| x.item.slug == s));
-    let (stage, only) = match (sel_row, asked) {
-        (Some(x), _) => stage_of(x.item.state),
-        (None, "waiting") => ("running", "waiting"),
-        _ => (asked, arg("only")),
+        .and_then(|s| by_slug.get(s))
+        .map(|&(_, x)| x);
+    // Flow lists waiting as running's waiting part.
+    let (stage, only) = match sel_row.map_or(asked, |x| tasks::stage_of(x.item.state)) {
+        "waiting" => ("running", "waiting"),
+        s if sel_row.is_some() => (s, ""),
+        s => (s, arg("only")),
     };
     let today = r.feed.today.as_str();
     let base = tasks::preset(stage, today)?;
     let keys = table::Keys::of(q, prefix(stage));
     let mut rows = rows_of(r);
     tasks::with_queue(&mut rows, queue);
-    let at: HashMap<&str, usize> = queue
-        .iter()
-        .enumerate()
-        .map(|(n, x)| (x.item.slug.as_str(), n))
-        .collect();
-    rows.sort_by_key(|t| match stage {
+    rows.sort_by_cached_key(|t| match stage {
         "backlog" => t.order.map_or(usize::MAX, |n| n as usize),
-        _ => t
-            .item
-            .as_deref()
-            .and_then(|s| at.get(s))
-            .copied()
-            .unwrap_or(usize::MAX),
+        _ => (t.item.as_deref())
+            .and_then(|s| by_slug.get(s))
+            .map_or(usize::MAX, |&(n, _)| n),
     });
     let typed = |p: &str| format!("{p} {}", keys.q);
     let view = View::new::<Row>(&typed(&base), "", keys.sort, keys.dir);
@@ -281,14 +272,12 @@ fn staged(
     });
     let sel = sel_row.map(|x| x.item.slug.as_str()).unwrap_or_default();
     let page = keys.pg.parse().unwrap_or_else(|_| {
-        let at = kept
+        let pos = kept
             .iter()
             .position(|t| !sel.is_empty() && t.item.as_deref() == Some(sel));
-        at.map_or(1, |at| at / per + 1)
+        pos.map_or(1, |n| n / per + 1)
     });
     table::page(&mut kept, &mut table, page, per);
-    let by_slug: HashMap<&str, &QueueRow> =
-        queue.iter().map(|x| (x.item.slug.as_str(), x)).collect();
     let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
         .map(|l| ((l.from.as_str(), l.raw.as_str()), l))
         .collect();
@@ -298,7 +287,7 @@ fn staged(
             let mut v = row_json(r, t);
             v["held"] = json!(t.held());
             let item = t.item.as_deref().and_then(|s| by_slug.get(s));
-            if let Some(x) = item {
+            if let Some(&(_, x)) = item {
                 v["detail"] = crate::queue::row_view(x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
@@ -339,7 +328,7 @@ pub async fn stage(
     Path(asked): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
-    let (got, recent) = tokio::join!(Got::read(&s), s.queue.recent());
+    let (got, recent) = tokio::join!(Got::read(&s, true), s.queue.recent());
     let got = got?;
     let now = chrono::Utc::now();
     // The rows list today's items; a link may name one finished on an earlier day, which `sel`

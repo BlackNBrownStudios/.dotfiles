@@ -1361,7 +1361,7 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 
 pub mod count;
 mod join;
-pub use join::{all, preset, stage_counts, with_queue, Sources, LABELS, PRESET_STAGES};
+pub use join::{all, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES};
 mod sprints;
 pub use sprints::*;
 #[cfg(test)]

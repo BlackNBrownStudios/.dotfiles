@@ -43,7 +43,7 @@ pub struct Sources<'a> {
     pub done_since: i64,
 }
 
-fn stage_of(state: State) -> &'static str {
+pub fn stage_of(state: State) -> &'static str {
     match state {
         State::Queued => "queued",
         State::Running => "running",

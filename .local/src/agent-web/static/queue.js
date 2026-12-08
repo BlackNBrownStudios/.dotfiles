@@ -64,18 +64,17 @@ const qst = tblTab({
 // a link to one (`#flow/state?s=running`, `#flow/candidates`, `#flow/inbox`) scrolls there, never
 // names an item.
 const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "controls"];
-// The states the one table lists, by their chip; an old `s=stuck` is running with its filter on,
-// and waiting is running's part (`only=waiting`).
-const Q_PICKS = ["ready", "running", "on a PR", "done"];
+// The states the one table lists, by their chip, each with the flow.json state id its read is
+// under (`/api/tasks/<stage>`), and back. Waiting is running's part (`only=waiting`); the keys are
+// one per stage, since query.js keys a read by its path.
+const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done" };
+const Q_PICKS = Object.keys(Q_STAGE);
+const Q_CHIP = Object.fromEntries(Object.entries(Q_STAGE).map(([c, s]) => [s, c]));
+// An old `s=stuck` is running with its filter on.
 const qUrlState = () => {
   const s = (new URLSearchParams(st.views.flow || "").get("s") || "").toLowerCase();
   return s === "stuck" ? "running" : Q_PICKS.find((x) => x.toLowerCase() === s) || "";
 };
-// Each chip's stage, the flow.json state id its read is under (`/api/tasks/<stage>`), and back: a
-// waiting item is running's waiting part. The keys are one per stage, since query.js keys a read
-// by its path.
-const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done" };
-const Q_CHIP = { queued: "ready", running: "running", waiting: "running", review: "on a PR", done: "done" };
 const Q_KEYS = Object.values(Q_STAGE).map((s) => `/api/tasks/${s}`);
 const Q_CANDS = "/api/tasks/backlog";
 // A tasks row as the table draws it: the item's view when an item works it (`detail`, what the
@@ -175,7 +174,7 @@ function qTake(p, path) {
   qst.err = p.err || (rowless ? `Queue ${NOT_READ}: the answer has no rows` : null);
   if (d && !rowless && d !== qGotData) {
     qGotData = d;
-    Object.assign(qst, { table: d.table, items: d.rows.map(qOf), state: Q_CHIP[d.stage] || "ready", all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.stage === "waiting" ? "waiting" : d.only || "", needs: d.needs_you });
+    Object.assign(qst, { table: d.table, items: d.rows.map(qOf), state: Q_CHIP[d.stage] || "ready", all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you });
     if (d.sel) qst.selRow = d.sel;
   }
   renderQueueBadge();
