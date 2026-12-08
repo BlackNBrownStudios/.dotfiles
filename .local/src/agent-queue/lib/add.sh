@@ -191,7 +191,7 @@ file_story() {
     while IFS=$'\t' read -r r tp; do
       [ -n "$r" ] || continue
       IFS=$'\t' read -r rp rl rc2 < <(aq_project_board "$tp")
-      [ -n "$rl" ] && [ -z "$(live_owner row "$rp:$r" 2>/dev/null)" ] || continue
+      [ -n "$rl" ] && [ -z "$(live_owner row "$rp:$r")" ] || continue
       if [ -z "$take" ]; then take=$r tproj=$rp tlab=$rl; else rest+=("$rl:$rp:$r"); fi
     done <<<"$tb"
     if [ -n "$take" ]; then
@@ -272,14 +272,11 @@ file_story() {
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
 # The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
-# Exits LOCK_BUSY's rc when the queue stayed locked, else 1, with nothing printed, when it could not be read: a reader
-# that fails reads no owners, and the callers that read a failure as none (`|| own=""`) carry on, so no store_rc here.
+# The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
+# open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
+# reads as no owner, or an add would file a second item on owned work.
 live_owner() {
-  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || {
-    local rc=$?
-    [ "$rc" != "$LOCK_BUSY" ] || exit "$LOCK_BUSY"
-    return 1
-  }
+  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || store_rc $?
 }
 
 # cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an
@@ -742,7 +739,7 @@ add_takes() {
     out="$(takes_resolve "$takes")" || exit 1
     while IFS= read -r t; do
       [ -n "$t" ] || continue
-      own="$(live_owner row "$t" 2>/dev/null)" || own=""
+      own="$(live_owner row "$t")"
       own="${own%%$'\t'*}"
       [ -z "$own" ] || die "--takes ${t#*:}: $own already works that row; to take it over: agent-queue claim $own"
     done <<<"$out"
@@ -750,7 +747,7 @@ add_takes() {
   if [ -n "${AQ_ITEM_TAKES:-}" ]; then
     while IFS= read -r t; do
       [ -n "$t" ] || continue
-      [ -z "$(live_owner row "$t" 2>/dev/null)" ] || continue
+      [ -z "$(live_owner row "$t")" ] || continue
       ph+="$t"$'\n'
     done < <(takes_resolve "$AQ_ITEM_TAKES" lenient)
   fi

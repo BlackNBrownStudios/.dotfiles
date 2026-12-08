@@ -255,8 +255,11 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     let lv = q.value.to_ascii_lowercase();
     let mut hash = q.value.split('#');
     let (file, phase) = (hash.next().unwrap_or(""), hash.next());
-    let i = lv.find(':').unwrap_or(0);
-    let (area_project, area) = (&lv[..i], lv.get(i + 1..).unwrap_or(""));
+    // jq's `$lv[:i]`, `$lv[i+1:]`: with no colon, the project is empty and the area drops one char.
+    let (area_project, area) = lv.split_once(':').unwrap_or_else(|| {
+        let rest = lv.char_indices().nth(1).map_or("", |(j, _)| &lv[j..]);
+        ("", rest)
+    });
     let owns = |it: &Item| -> Result<bool, String> {
         Ok(match q.kind {
             "area" => {
@@ -483,6 +486,10 @@ mod tests {
         assert_eq!(slugs(&items, "area", "game:ui", "", ""), ["a"]);
         assert!(slugs(&items, "area", "app:ui", "", "").is_empty());
         assert!(slugs(&items, "area", "game:u", "", "").is_empty());
+        // No colon: the project is empty and the area loses one char, a multi-byte one whole (jq's slice).
+        let bare = [item("slug: c\nproject: \narea: ui", "t")];
+        assert_eq!(slugs(&bare, "area", "\u{e9}ui", "", ""), ["c"]);
+        assert!(slugs(&bare, "area", "\u{e9}u", "", "").is_empty());
     }
 
     #[test]
