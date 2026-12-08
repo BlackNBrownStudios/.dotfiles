@@ -259,7 +259,7 @@ from schedules_sync.ledger import (
     jobs,
     new_jobs,
     read_ledger,
-    refile_moved,
+    refile_written,
     repo_run_costs,
     run_key,
     stale_open,
@@ -335,6 +335,16 @@ def _sync_one_repo(forge, repo, base, host, entry, p, rows, last, jlast, jn, jto
             kept["error"] = str(e)
             out.append(kept)
         return jn, jtorn, e_bad
+
+
+def pass_repos(exporter, sync, t):
+    """The repos this pass reads, or None once it printed why and wrote the sync state it holds."""
+    try:
+        return read_repos(exporter)  # the feed names them: its repos' runs come from it alone
+    except OSError as e:
+        print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
+        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+        return None
 
 
 def sync_opts(argv):
@@ -425,17 +435,10 @@ def main(argv):
     fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
     jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
                              JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
-    try:
-        repos = read_repos(exporter)  # the feed names them: its repos' runs come from it alone
-    except OSError as e:
-        print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
-        write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
+    repos = pass_repos(exporter, sync, t)
+    if repos is None:
         return 1
-    moved = refile_moved([r for f, r, _, _ in repos if f == "github"], last, jlast)
-    if moved:  # once per move: both files rewritten whole, the archive first, as a crash re-reads the ledger
-        jn, jtorn = write_ledger(jlast, jn, jtorn, [], t, JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=True), False
-        n, torn = write_ledger(last, n, torn, [], t, rewrite=True), False
-        print("schedules-sync: refiled " + ", ".join(f"{o} under {m}" for o, m in sorted(moved.items())), file=sys.stderr)
+    n, torn, jn, jtorn = refile_written([r for f, r, _, _ in repos if f == "github"], last, n, torn, jlast, jn, jtorn, t)
     opts["prune_prs"](repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
     if prune_sync(sync, repos):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})

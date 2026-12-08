@@ -20,6 +20,7 @@ from .config import (
     GAP_MIN_SLICE,
     GH_BUDGET,
     GH_CALL_TIMEOUT_S,
+    JOBS_KEEP,
     JOBS_LEDGER,
     KEEP,
     KUBECTL,
@@ -141,6 +142,17 @@ def refile_moved(current, last, jlast):
                 rows[key(nr)] = nr
             done[r["repo"]] = nr["repo"]
     return done
+
+
+def refile_written(current, last, n, torn, jlast, jn, jtorn, t):
+    """refile_moved, then, once per move, both files rewritten whole, the archive first (a crash re-reads
+    the ledger) -> (n, torn, jn, jtorn), write_ledger's counts and torn flags for each."""
+    moved = refile_moved(current, last, jlast)
+    if moved:
+        jn, jtorn = write_ledger(jlast, jn, jtorn, [], t, JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=True), False
+        n, torn = write_ledger(last, n, torn, [], t, rewrite=True), False
+        print("schedules-sync: refiled " + ", ".join(f"{o} under {m}" for o, m in sorted(moved.items())), file=sys.stderr)
+    return n, torn, jn, jtorn
 
 
 def feed_get(cursor):
