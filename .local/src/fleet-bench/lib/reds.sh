@@ -284,15 +284,14 @@ hold_test() {
 # against a merge: one landed at or before the first red and within HOLD_HOURS of it. A merge's time
 # is its own run's, since the item finishes after the push. The failed bats files narrow that to the
 # merges whose area they are, the ones the Stop hook would pick for what each changed; a red that names none (lint, rust, a timeout) leaves only the merges
-# in last green..first red. The runs reach jq by file, since main's push runs pass the 128 KB
-# one-argument limit (ar-1619).
+# in last green..first red. The window, the hits since green and the record are the binary's
+# (hold-near, hold-hits, hold-record); the runs reach it by file, since main's push runs pass the
+# 128 KB one-argument limit (ar-1619).
 hold_streak() {
   local repo=$1 streak=$2 near id failed sha msha m f paths hits unread=0
   local -A body
-  near=$(jq -c --arg repo "$repo" --argjson s "$streak" --slurpfile runs <(printf '%s\n' "$3") --argjson h "$((HOLD_HOURS * 3600))" "$JQ_LIB"'
-    ($s.red.createdAt | ep) as $red | .[] | select(.repo == $repo)
-    | . as $m | .at = (([$runs[0][] | select(.workflowPath == $s.red.workflowPath and .headSha == $m.sha) | .createdAt | ep] | first) // $m.at)
-    | select(.at <= $red and $red - .at <= $h)' <<<"$4")
+  near=$(bench_store hold-near --repo "$repo" --streak <(printf '%s\n' "$streak") --runs <(printf '%s\n' "$3") \
+    --hold-s "$((HOLD_HOURS * 3600))" <<<"$4") || return 1
   [ -n "$near" ] || return 0
   id=$(jq -r .red.id <<<"$streak")
   failed=$(hold_memo "failed_${repo//\//_}_$id" hold_failed "$repo" "$id") ||
@@ -312,13 +311,10 @@ hold_streak() {
       done
     done <<<"$near"; exit "$rc") || unread=1
   else
-    hits=$(jq -c --argjson s "$streak" "$JQ_LIB"'select(.at > ($s.green.createdAt | ep))' <<<"$near")
+    hits=$(bench_store hold-hits --streak <(printf '%s\n' "$streak") <<<"$near") || return 1
   fi
   [ -n "$hits" ] || return "$unread"
-  jq -cs --argjson s "$streak" --arg failed "$failed" '
-    {name: "ci-\($s.red.headSha[0:8])-\($s.workflow | ascii_downcase | gsub("[^a-z0-9]+"; "-"))",
-     what: "\($s.workflow) red at \($s.red.headSha[0:8])\(if $failed == "" then ", no bats file named" else ": " + ($failed | split("\n") | join(", ")) end)",
-     merges: .}' <<<"$hits"
+  bench_store hold-record --streak <(printf '%s\n' "$streak") --failed "$failed" <<<"$hits" || return 1
   return "$unread"
 }
 
@@ -357,19 +353,20 @@ liveness_reach() {
   done
 }
 
-# hold_reaching <merges> <reach> -> each merge, a line, that changed a file of the reach in its repo;
-# rc 1 when a merge's files cannot be read
+# hold_reaching <merges, one a line> <reach> -> each merge, a line, that changed a file of the
+# reach in its repo; rc 1 when a merge's files cannot be read
 hold_reaching() {
   local m repo msha paths rc=0
   [ -n "$2" ] || return 0
   while IFS= read -r m; do
+    [ -n "$m" ] || continue
     repo=$(jq -r .repo <<<"$m"); msha=$(jq -r .sha <<<"$m")
     awk -F'\t' -v r="${repo,,}" '$1 == r { f = 1 } END { exit !f }' <<<"$2" || continue
     paths=$(hold_memo "files_${repo//\//_}_$msha" commit_paths "$repo" "$msha" 2>/dev/null) ||
       { say "hold: cannot read the files of $repo ${msha:0:8}"; rc=1; continue; }
     awk -F'\t' -v r="${repo,,}" 'NR == FNR { if ($1 == r) want[$2]; next } $0 in want { f = 1; exit } END { exit !f }' \
       <(printf '%s\n' "$2") <(printf '%s\n' "$paths") && printf '%s\n' "$m"
-  done < <(jq -c '.[]' <<<"$1")
+  done <<<"$1"
   return "$rc"
 }
 
@@ -379,22 +376,19 @@ hold_reaching() {
 # A repo or run that cannot be read, or that the run ledger does not hold, says so and
 # counts as nothing, and the return is 1 so a caller that needs "not red" can tell that from "unknown".
 # A repo the ledger lists for its PRs alone (prs-only) has no main to guard: it is skipped quietly.
+# The merges, the trip's window and the record are the binary's (hold-merges, hold-near, hold-record).
 hold_reds() {
   local t=$1 merges repo runs rc streak since near hits='' reach w=fleet-liveness h=$((HOLD_HOURS * 3600)) unread=0
   # pr: and merged: are lists in step, one PR per repo (agent-land)
-  merges=$(jq -c "$JQ_LIB"'[.[] | select(tagged("cleanup") and (.merged // "") != "" and (.finished | ep) != null)
-    | . as $i | [(.pr | tostring | split(" ")), (.merged | tostring | split(" "))] | transpose[]
-    | select((.[0] // "" | test("^[^/# ]+/[^/# ]+#[0-9]+$")) and .[1] != null)
-    | {slug: $i.slug, repo: (.[0] | split("#")[0]), n: (.[0] | split("#")[1]), sha: .[1], at: ($i.finished | ep)}]' <<<"$2") || return 1
+  merges=$(bench_store hold-merges <<<"$2") || return 1
   [ "$merges" != '[]' ] || return 0
   if since=$(watch_tripped_since "$w" "$t"); then
-    near=$(jq -c --argjson s "$since" --argjson h "$h" 'map(select(.at <= $s and $s - .at <= $h))' <<<"$merges")
-    if [ "$near" != '[]' ]; then
+    near=$(bench_store hold-near --since "$since" --hold-s "$h" <<<"$merges") || { near=''; unread=1; }
+    if [ -n "$near" ]; then
       reach=$(liveness_reach) || { say "hold: cannot read the fleet-liveness probe output"; unread=1; }
       hits=$(hold_reaching "$near" "$reach") || unread=1
     fi
-    [ -z "$hits" ] || jq -cs --argjson s "$since" --arg w "$w" \
-      '{name: "liveness-\($s)", what: "\($w) tripped, evidence: watch-companion-loop list --long \($w)", merges: .}' <<<"$hits"
+    [ -z "$hits" ] || bench_store hold-record --since "$since" --watch "$w" <<<"$hits" || unread=1
   fi
   while IFS= read -r repo; do
     rc=0; runs=$(hold_runs "$repo") || rc=$?
@@ -455,43 +449,31 @@ watch_keys() {
   done
 }
 
-# red_titles <items> -> {<title>: {area, name}} for each red item whose title parses as
-# `type(area): <name> ...` with a name word, from one `notes row parse` (the grammar's home); fails, saying so,
-# when the verb fails or answers short. A newline in a title reads as a space, as in reds_json.
+# red_titles <titles> -> `notes row parse`'s line for each title (reds-titles' lines, in order),
+# which reds-json joins to its title (the grammar's home is notes-cli); nothing for no title. Fails,
+# saying so, when the verb fails; reds-json fails when it answers short.
 red_titles() {
-  local titles parsed
-  titles=$(jq -c "$JQ_LIB"'[.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")] | unique' <<<"$1") || return 1
-  [ "$titles" != '[]' ] || { echo '{}'; return 0; }
-  parsed=$(jq -r '.[]' <<<"$titles" | notes row parse) ||
-    { say "reds: notes row parse failed (an old notes? notes-bootstrap --build-only)"; return 1; }
-  # titles grows with the queue, past the 128 KB one argument can carry (reds_json): it comes in as a file
-  jq -cRn --slurpfile t <(printf '%s\n' "$titles") '$t[0] as $t | [inputs | split("\t")] as $p
-      | if ($p | length) != ($t | length) then error("short") else . end
-      | [range($t | length) as $i | select($p[$i][3] == "1")
-         | {key: $t[$i], value: {area: $p[$i][1], name: ([$p[$i][2] | capture("^(?<n>[^ ,;]+)").n][0])}}
-         | select(.value.name != null)] | from_entries' <<<"$parsed" ||
-    { say "reds: notes row parse answered short, or jq failed (its error is above)"; return 1; }
+  [ -n "$1" ] || return 0
+  notes row parse <<<"$1" || { say "reds: notes row parse failed (an old notes? notes-bootstrap --build-only)"; return 1; }
 }
 
-# routed_titles <items> -> {<title>: <outcome>} for each red item whose row TRIAGE_ROUTES sends to
-# alert ("alert route": its owner item files the human's part as one ask and fixes what is not
-# theirs) or to owned:<row> ("owned": that row is the red's owner, as triage reads both, triage.sh
-# cause_tries), so no merge alone clears it.
+# routed_titles <titles> -> "<route> TAB <title>" for each title a TRIAGE_ROUTES line matches
+# (triage_line). reds-json reads alert as "alert route" (its owner item files the human's part as one
+# ask and fixes what is not theirs) and owned:<row> as "owned" (that row is the red's owner, as
+# triage reads both, triage.sh cause_tries), so no merge alone clears it.
 # A closed owner row is routes_unresolved's to flag, as triage still reads the route as owned.
 routed_titles() {
-  jq -r "$JQ_LIB"'.[] | select(tagged("red")) | .title // .task // "" | gsub("\n"; " ")' <<<"$1" | sort -u |
-    while IFS= read -r title; do
-      triage_line "$title" || continue
-      case "$route" in
-        alert) jq -cn --arg k "$title" '{($k): "alert route"}' ;;
-        owned:?*) jq -cn --arg k "$title" '{($k): "owned"}' ;;
-      esac
-    done | jq -cs 'add // {}'
+  local title re route skill fix tags
+  [ -n "$1" ] || return 0
+  while IFS= read -r title; do
+    triage_line "$title" && printf '%s\t%s\n' "$route" "$title"
+  done <<<"$1"
+  return 0
 }
 
-# quarantined_watches <now> -> {<watch>: <taken epoch>} for each watch a live quarantine holds at <now>
-# (watch_quarantined: open, and covering every red line): its red waits on the owner the quarantine
-# names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
+# quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at
+# <now> (watch_quarantined: open, and covering every red line): its red waits on the owner the
+# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
 quarantined_watches() {
   local f n at
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
@@ -499,19 +481,9 @@ quarantined_watches() {
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
-    [[ "$at" =~ ^[0-9]+$ ]] && jq -cn --arg n "$n" --argjson at "$at" '{($n): $at}'
-  done | jq -cs 'add // {}'
-}
-
-# watch_trips -> {<watch>: <epoch>}: when each watch last tripped, from its .since file (0 when unreadable)
-watch_trips() {
-  local f n watches='{}'
-  for f in "$TRIAGE_WATCH_STATE"/*.since; do
-    [ -e "$f" ] || continue
-    n=${f##*/} n=${n%.since}
-    watches=$(jq -c --arg n "$n" --arg s "$(cat "$f")" '. + {($n): ($s | tonumber? // 0)}' <<<"$watches")
+    [[ "$at" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$at" "$n"
   done
-  printf '%s\n' "$watches"
+  return 0
 }
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
@@ -527,18 +499,19 @@ watch_trips() {
 # Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
 # hold should key may be missing from live, so a fix can read fixed while its red is not gone.
 reds_json() {
-  local t="$1" items holds live watches parsed alerted quarantined partial=0
+  local t="$1" items titles holds live parsed routed quarantined partial=0
   items=$(red_cleanup_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
-  parsed=$(red_titles "$items") || return 1
-  alerted=$(routed_titles "$items") || return 1
-  quarantined=$(quarantined_watches "$t") || return 1
+  titles=$(bench_store reds-titles <<<"$items") || return 1
+  parsed=$(red_titles "$titles") || return 1
+  routed=$(routed_titles "$titles")
+  quarantined=$(quarantined_watches "$t")
   holds=$(hold_reds "$t" "$items" | jq -cs .) || partial=3
   live=$(reds_live "$(jq -c '.[]' <<<"$holds")" | sort -u)
-  watches=$(watch_trips)
-  # the math is the binary's (src/bench/reds.rs); each input grows with the queue or the watches,
-  # past the 128 KB one argument can carry, so they go in as files
-  bench_store reds-json --live <(printf '%s\n' "$live") --watches <(printf '%s\n' "$watches") \
-    --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --alerted <(printf '%s\n' "$alerted") \
+  # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
+  # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
+  # argument can carry, so they go in as files
+  bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
+    --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
     --quarantined <(printf '%s\n' "$quarantined") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"

@@ -4,6 +4,7 @@
 pub mod board;
 pub mod cli;
 pub mod flow;
+pub mod holds;
 pub mod kpi;
 pub mod ledger;
 pub mod outcomes;
