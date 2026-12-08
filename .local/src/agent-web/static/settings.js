@@ -142,6 +142,14 @@ function settingsToggle(r, field, [on, off]) {
   const key = `${r.profile}/${r.name}`, v = String(r[field]), busy = sset.busy === "p:" + key, to = v === on ? off : on;
   return `<td><button class="btn sm" data-pp="${esc(key)}" data-pf="${field}" data-pv="${to}" title="${field} ${esc(v)}: click for ${to}"${busy ? " disabled" : ""}>${v === on ? esc(v) : `<span class="warn">${esc(v)}</span>`}</button></td>`;
 }
+// A pick of three that posts on its click (ui.md rule 7): a segmented group, the state in force
+// pressed and marked when it is not the default, the first of `words`.
+function settingsSeg(r, field, words) {
+  const key = `${r.profile}/${r.name}`, v = String(r[field]), busy = sset.busy === "p:" + key;
+  const b = words.map((w) => `<button${w === v ? ' class="on"' : ""} data-pp="${esc(key)}" data-pf="${field}" data-pv="${esc(w)}" aria-pressed="${w === v}"${busy ? " disabled" : ""}>` +
+    (w === v && w !== words[0] ? `<span class="warn">${esc(w)}</span>` : esc(w)) + `</button>`).join("");
+  return `<td><div class="seg" role="group" aria-label="${field}">${b}</div></td>`;
+}
 // A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
 function settingsPrio(r, hours) {
   const key = `${r.profile}/${r.name}`, busy = sset.busy === "p:" + key, on = r.prio === "focus";
@@ -175,8 +183,9 @@ function settingsBody(d) {
 const settingsFocus = () => {
   const a = document.activeElement;
   if (a?.dataset?.lf) return [`[data-lf="${a.dataset.lf}"]`];
-  // A project's switch keeps its key and field; a toggle's data-pv flips with the write.
-  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]`];
+  // A project's switch keeps its key and field; a toggle's data-pv flips with the write, a seg group's
+  // button keeps its own (three share the key and field).
+  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]` + (a.closest?.(".seg") ? `[data-pv="${a.dataset.pv}"]` : "")];
   return a?.dataset?.sk ? [`[data-sk="${a.dataset.sk}"][data-sf="${a.dataset.sf}"]`] : null;
 };
 

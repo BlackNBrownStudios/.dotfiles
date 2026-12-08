@@ -125,7 +125,8 @@ mod tests {
         assert_eq!(window(Some(10_000)), 168 * 3600);
     }
 
-    #[tokio::test]
+    // Paused: the refresh an event starts waits out the cache's floor, which the clock skips.
+    #[tokio::test(start_paused = true)]
     async fn a_read_is_kept_until_an_event_says_a_ledger_changed() {
         let (tx, rx) = broadcast::channel(8);
         let c = Cache::new(rx);

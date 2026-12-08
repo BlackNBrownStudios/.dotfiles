@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// How many days the flow sums, ending today and counting today's live record: the window the
@@ -19,7 +19,7 @@ use serde_json::Value;
 pub const DAYS: i64 = 7;
 
 /// Board points over the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardFlow {
     /// Points filed.
     #[serde(rename = "in")]

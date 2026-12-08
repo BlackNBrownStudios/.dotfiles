@@ -413,7 +413,8 @@ impl crate::table::Row for Row {
         "done",
     ];
     const FACETS: &'static [&'static str] = &[
-        "section", "type", "area", "epic", "project", "owner", "priority", "state",
+        "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
+        "source",
     ];
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[(TREE, "tree")];
     // A row link (`links::Kind::Row`, `id:=<id>`) opens the row on the default chip, open epic or not.
@@ -462,6 +463,11 @@ impl crate::table::Row for Row {
     /// it. A held row is not work that can start, so it lists on `held`. An `id:=` term still finds
     /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
+        // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
+        // an epic, a deliverable with its own chip, stays off it.
+        if !self.stage.is_empty() {
+            return !self.is_epic();
+        }
         self.who() == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 
@@ -630,7 +636,7 @@ pub struct ProfileTotal {
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
 /// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
 /// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
