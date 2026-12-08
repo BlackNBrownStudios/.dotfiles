@@ -468,7 +468,7 @@ mod tests {
         // A row dated in the future (a bad stamp) does not hold a doc back.
         record(
             &p,
-            &[(index.into(), sha(b"# Index v1\n"), true)],
+            &[(index.into(), sha(b"# Index v0\n"), true)],
             "2027-01-05",
         )
         .unwrap();
