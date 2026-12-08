@@ -46,6 +46,18 @@ if [ "$event" = UserPromptSubmit ]; then
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
   verb="ExitPlanMode is denied unless the plan meets these rules:"
   [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
+  # The Overlap: shortlist the ExitPlanMode check holds an `epic: new` plan to, as far as the prompt
+  # can tell: shown here the session reads it before it writes the plan, not first in the denial
+  # (ar-8073). Fails open: no notes or an empty shortlist adds nothing.
+  if epic_checked && command -v notes >/dev/null 2>&1; then
+    board=$(project_board "$project")
+    q=$(jq -r '.prompt // empty' <<<"$INPUT" | tr -s '[:space:]' ' ' | cut -c1-300)
+    near=''
+    [ -z "${q// /}" ] || near=$(notes ptask "$board" similar --epic --json -- "$q" 2>/dev/null |
+      jq -r '[.[]? | select(.id | type == "string")] | .[:8][]
+        | "- \(.id) (\(.lane // .kind), \(.percent)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | if . == "" then "" else ": " + .[:100] end)' 2>/dev/null)
+    [ -z "$near" ] || rules+=$'\n'"Rows, epics and plans on $board most like this prompt. A plan that proposes epic: new names every id its own title's shortlist returns on Overlap: as other work; the check reruns it on the title, so run notes ptask $board similar --epic -- \"<your epic title>\" first:"$'\n'"$near"
+  fi
   jq -nc --arg c "Plan standard for $label. $verb
 $rules
 Full text and where to look: $DOC" \

@@ -488,6 +488,23 @@ SH
   assert_output ''
 }
 
+@test "plan mode on a board shows the Overlap shortlist before any denial, and says nothing when there is none (ar-8073)" {
+  epic_new '[{"id":"lb-1","percent":90,"kind":"row","lane":"agent","text":"fix a lobby"},{"id":"lb-7","percent":12,"kind":"epic"}]'
+  prompt_text() { jq -nc --arg c "$HOME/work/labbed" --arg p "$1" '{hook_event_name: "UserPromptSubmit", permission_mode: "plan", cwd: $c, prompt: $p}' | bash "$HOOK"; }
+  run prompt_text 'build a lobby the player can open'
+  assert_output --partial 'most like this prompt'
+  assert_output --partial 'lb-1 (agent, 90%): fix a lobby'
+  assert_output --partial 'lb-7 (epic, 12%)'
+  NO_SIMILAR=1 run prompt_text 'build a lobby'
+  assert_output --partial 'Plan standard for labbed'
+  refute_output --partial 'most like this prompt'
+  epic_new '[]'
+  run prompt_text 'build a lobby'
+  refute_output --partial 'most like this prompt'
+  run prompt_text ''
+  refute_output --partial 'most like this prompt'
+}
+
 @test "other modes get nothing" {
   run prompt aninfra default
   assert_output ''
