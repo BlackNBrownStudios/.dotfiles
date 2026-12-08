@@ -293,14 +293,14 @@ function alertsSentinel() {
 
 // A control's run: busy until it answers, then what it printed or why it refused; Alerts reads
 // again. The page asked already (alActButton), so a row that asks posts its confirm.
-async function alActGo(name, target, button) {
+async function alActGo(name, target) {
   const key = alActKey(name, target), params = target ? { target } : {};
   if (alAct.busy === key) return;
   if (name === "resolve") params.pr = alAct.pr.trim();
   alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
   alst.render();
   const r = await mutate({
-    action: name, params, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null, button,
+    action: name, params, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null,
     invalidates: ["/api/alerts"], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
   });
   if (r) {
@@ -328,7 +328,7 @@ function alActClick(b) {
   }
   const want = ACTION_ASKS[abRow(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
   if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
-  alActGo(name, target, b);
+  alActGo(name, target);
 }
 
 $("alerts").addEventListener("input", (e) => { if (e.target?.hasAttribute?.("data-al-pr")) alAct.pr = e.target.value; });

@@ -64,7 +64,12 @@ function queryTell(e) {
 // write's patch folds into it, and a write's own record (mutateInto) is built on it.
 function queryPinned(e, v) {
   e.base = v;
-  return e.pins.reduce((d, p) => p.fn(d === undefined ? undefined : JSON.parse(JSON.stringify(d))), v);
+  return e.pins.reduce((d, p) => queryApply(p.fn, d), v);
+}
+// A pin's fn on a copy of d. One that throws on an answer of another shape is reported and skipped,
+// so a landing read is never told as a failed one.
+function queryApply(fn, d) {
+  try { return fn(d === undefined ? undefined : JSON.parse(JSON.stringify(d))); } catch (err) { (globalThis.reportError || console.error)(err); return d; }
 }
 
 function queryFetch(e, path) {
@@ -136,18 +141,19 @@ function queryPut(e, path, data) {
 // on top, so a re-read that started mid-write never puts the old value back. Returns
 // { settle, undo }: settle when the write answered (fn folds into the base, so what shows stays
 // until the next answer wins); undo when it failed (the base shows without fn, under the patches
-// of writes still in flight).
+// of writes still in flight). fn may run again on an answer that already holds the write, so it
+// sets or drops, never counts or toggles. A fn that throws here pins nothing.
 function queryPatch(path, fn) {
   const e = queryEntry(path), was = { data: e.data, at: e.at, stale: e.stale, path: e.path, from: e.from, kept: e.kept };
   if (!e.pins.length) e.base = e.data;
-  const base = e.base, pin = { fn };
+  const base = e.base, pin = { fn }, next = fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data)));
   e.pins.push(pin);
-  queryPut(e, path, fn(e.data === undefined ? undefined : JSON.parse(JSON.stringify(e.data))));
+  queryPut(e, path, next);
   const drop = () => { const i = e.pins.indexOf(pin); if (i >= 0) e.pins.splice(i, 1); return i >= 0; };
   return {
     settle() {
       if (!drop()) return;
-      try { e.base = fn(e.base === undefined ? undefined : JSON.parse(JSON.stringify(e.base))); } catch (err) { (globalThis.reportError || console.error)(err); }
+      e.base = queryApply(fn, e.base);
     },
     undo() {
       if (!drop()) return;

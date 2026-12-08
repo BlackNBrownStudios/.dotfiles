@@ -246,6 +246,10 @@ test("a patch that throws frees the control and the write, and puts back the pat
   assert.match(p.val("said")[0], /odd shape/);
   assert.equal(p.run("btn.disabled"), false);
   assert.equal(p.run(`mutating("start:a")`), false);
+  // The throwing patch pinned nothing, so the next answer on its key shows as sent.
+  assert.equal(p.run(`QUERY.get(queryKey("/api/projects")).pins.length`), 0);
+  p.run(`querySet("/api/projects", { n: 2 })`);
+  assert.deepEqual(p.val(`queryPeek("/api/projects").data`), { n: 2 });
   p.run(`mutate({ route: "/api/board", params: {} })`);
   await p.settle();
   assert.equal(p.sent.length, 1, "the same write goes again");

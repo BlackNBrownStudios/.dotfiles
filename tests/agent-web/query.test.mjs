@@ -180,6 +180,13 @@ test("a read landing on a patched key mid-write keeps the patch on top until the
   assert.deepEqual(p.peek("/api/x").base, { n: 6, m: "C" });
   p.run("a.settle()");
   assert.deepEqual(p.peek("/api/x").base, { n: "A", m: "C" });
+  // A pin that throws on an answer of another shape is skipped, and the read still lands.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: d.n.length }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { m: "h" });
+  assert.deepEqual(p.peek("/api/x").data, { m: "h" });
+  assert.equal(p.peek("/api/x").err, null);
+  p.run("a.settle()");
 });
 
 test("a failed re-read keeps the last answer and says why beside it", async () => {
