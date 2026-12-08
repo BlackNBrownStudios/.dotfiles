@@ -11,7 +11,7 @@
 
 // An event that moves a line waits until the record goes quiet, then the hours are read once.
 const INTAKE_EVENT_IDLE_MS = 5000;
-const fin = { hours: null, err: null, built: false, timer: null };
+const fin = { hours: null, err: null, timer: null };
 
 // The hour's start as the browser's clock reads it (a zone off by half an hour shows :30).
 const intakeHourOf = (at) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -33,26 +33,36 @@ function intakeHours() {
     });
 }
 
-// Each board's own intake and inbox switch.
+// The boards' table (prefix GATES_PRE, declared in settings.js beside the read that sends it).
+// settings.js's read draws it; this keeps its view and its repaint.
+const GATES_COLS = { project: ["project", "n"], intake: ["intake", "", true], inbox: ["inbox", "", true] };
+const gatesT = tblTab({
+  tab: "flow", id: "flow-gb", el: "flow", pre: GATES_PRE, hint: "search, or intake:paused", refresh: () => settingsRefresh(),
+  table: () => sset.data?.projects.intake?.table, open: () => sset.open, wrap: (h) => `<div data-tbl="${GATES_PRE}">${h}</div>`,
+  body: () => gatesBody(sset.data.projects.intake), render: () => settingsRender(),
+});
+
+// Each board's own intake and inbox switch: paused takes no new agent row, only your own words;
+// inbox off leaves its inbox lines waiting for inbox-triage.
+function gatesBody(t) {
+  if (!t.rows.length) return tblEmpty(t.table, "No board is set up.", "panel muted");
+  const rows = t.rows.map((r) => `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
+    settingsToggle(r, "intake", ["open", "paused"]) + settingsToggle(r, "inbox", ["on", "off"]) + "</tr>");
+  return tblPanel(tblHead(t.table, GATES_COLS), rows);
+}
+
 function intakeProjects(d) {
   const g = d.projects;
   if (g.error) return errPanel(g.error, { card: true });
-  const rows = g.rows.map((r) => `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
-    settingsToggle(r, "intake", ["open", "paused"]) +
-    settingsToggle(r, "inbox", ["on", "off"]) + "</tr>").join("");
-  return tblPanel(`<tr><th data-role="lead">project</th>` +
-    `<th data-named title="paused: the board takes no new agent row, only your own words">intake</th>` +
-    `<th data-named title="off: inbox-triage leaves its inbox lines waiting">inbox</th></tr>`, rows, "", {
-    lead: errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }),
-    tail: `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them; the intake link's lines above count today's rows (<code>notes ingest cap</code>).</div>`,
-  });
+  return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html() +
+    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them; the intake link's lines above count today's rows (<code>notes ingest cap</code>).</div>`;
 }
 
 // The cap and window rows, then the boards.
 function intakeGates(d) {
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
   const caps = items.map((i) => settingsItem(i, "")).join("");
-  return secHead("", "Gates", d.projects.error ? null : `${d.projects.rows.length} boards`, "", "h3") +
+  return secHead("", "Gates", d.projects.error ? null : `${d.projects.intake.table.total} boards`, "", "h3") +
     `<div class="panel">${caps}</div>` + intakeProjects(d);
 }
 
@@ -66,34 +76,24 @@ function intakeInner() {
 // The field in use keeps focus through the repaint, as on Settings.
 function intakePaint() {
   const el = $("q-gates");
-  if (!el) return;
+  if (!el || gatesT.repaint()) return;
   const f = settingsFocus();
   paint(el, intakeInner(), sset.open);
   if (f) el.querySelector(f[0])?.focus();
 }
 
-const intakeHoursRead = coalesce(async () => {
-  try { fin.hours = await api("/api/log/intake/hours"); fin.err = null; } catch (e) { fin.err = e.message; }
-  intakePaint();
-});
+// The hours read again; Flow's reads (queue.js flowQ) take the answer and paint it.
+const intakeHoursRead = () => {
+  queryStale("/api/log/intake/hours");
+  return query("/api/log/intake/hours", { stale: 0 }).catch(() => null);
+};
 
-// queue.js calls these: html under the rail, show when intake is picked (both reads now), onEvent on
-// the kinds that move a line or a setting.
+// queue.js calls these: html under the rail (Flow's reads read the hours and the settings), onEvent
+// on the kinds that move a line (a read once quiet).
 const INTAKE = {
   html: () => `<div id="q-gates">${intakeInner()}</div>`,
-  show() {
-    if (!fin.built) {
-      fin.built = true;
-      $("flow").addEventListener("input", settingsOnEdit);
-      $("flow").addEventListener("change", settingsOnEdit);
-      $("flow").addEventListener("click", settingsOnClick);
-    }
-    settingsRefresh();
-    intakeHoursRead();
-  },
   onEvent(ev) {
-    if (ev.kind === "settings" || ev.kind === "resync") settingsRefresh();
-    if (ev.kind !== "outbox" && ev.kind !== "resync") return;
+    if (ev.kind !== "outbox") return;
     // A panel left meanwhile reads nothing.
     clearTimeout(fin.timer);
     fin.timer = setTimeout(() => { if (qIntakeShown()) intakeHoursRead(); }, INTAKE_EVENT_IDLE_MS);

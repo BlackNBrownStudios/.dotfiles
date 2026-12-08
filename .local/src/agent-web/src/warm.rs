@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The caches a restart loads from disk (`cache/kept.rs`), so the first visitor after a
+/// landing is answered from memory: the hot ones, whose value writes back the same. Costs keeps
+/// its call log off the wire (too big to send whole) and builds derive fields on read, so neither
+/// reads back the same yet (an outbox row).
+pub fn keep_across_restarts(s: &AppState) {
+    s.home.keep_across_restarts();
+    s.queue.keep_across_restarts();
+    s.alerts.keep_across_restarts();
+    s.schedules.keep_across_restarts();
+    s.session_table.keep_across_restarts();
+    projects::GATHERED.keep_across_restarts();
+}
+
 /// How long start waits for the sidebar's first read before it binds anyway, so a hung `tmux` or
 /// `agent-queue` cannot keep the page down. The listener is not bound meanwhile: the usual read is
 /// 4 to 6 s, so this stays short.
@@ -74,6 +87,7 @@ pub(crate) async fn rest(s: Shared) {
         "intake",
         s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT)
     );
+    step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
     step!(s, "epics", epics::chains());
     step!(s, "ranked", outcomes::kept());

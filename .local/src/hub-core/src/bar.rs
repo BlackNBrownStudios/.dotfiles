@@ -1,11 +1,13 @@
 //! What the waybar and noctalia hovers (the queue and sessions chips) lay out as text: the live
 //! sessions worst first, the items ready to start in agent-queue's order, the top cleared board
-//! candidates, the drain and each machine's share of the sessions. One document, `hub bar --json`, so the chips only lay it out
+//! candidates, the drain and each machine's share of the running work. One document, `hub bar --json`, so the chips only lay it out
 //! (dashboards.md rule 8); `agent-mqtt-publish` sends it retained as `agents/<host>/summary/bar`
 //! from the lease holder, the one host whose state files are current, and on any other machine
 //! `hub bar --json` prints that sent document (`document`). `chain` is the six-stage
 //! work chain (`chain::Chain`, built on the Flow tab's Rail): the one count of each stage the bar chips,
 //! tmux and the phone read. The machine counts stay on Prometheus: nothing here restates them.
+
+use std::collections::HashSet;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -72,6 +74,9 @@ pub struct BarSession {
     pub model: String,
     /// It was started as a trainee run.
     pub trainee: bool,
+    /// Its queue item is in state running: the work the Running chip counts. A hand session, a
+    /// session whose item is done, on a PR or waiting is live but not this.
+    pub running: bool,
     /// What it runs on in one word, the key the Machines line counts by and the chip's model column:
     /// `trainee:<model>` for a trainee run, the model for a claude session (`-` before its first
     /// turn), else the harness (codex, agy, claude-lazer).
@@ -111,6 +116,7 @@ impl From<SessionRow> for BarSession {
             model: r.model,
             trainee: r.trainee,
             runs_on,
+            running: false,
         }
     }
 }
@@ -159,17 +165,18 @@ pub struct Count {
     pub n: usize,
 }
 
-/// One machine's share of the live sessions, a Machines line of the sessions chip. Counted over
-/// `Bar::sessions`, so the fleet's own panes are not in it.
+/// One machine's share of the running work, a Machines line of the Running chip: its sessions whose
+/// queue item is running (`BarSession::running`), so the lines add up to the chip's own count less
+/// the running items no session holds. Hand sessions and finished ones are not in it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BarHost {
     pub name: String,
-    pub live: usize,
+    pub running: usize,
     /// Per tmux space (the server of its target: `lab`, `hub`), most first.
     pub spaces: Vec<Count>,
     /// Per `BarSession::runs_on`, most first.
     pub models: Vec<Count>,
-    /// Its sessions in the STALLED bucket.
+    /// Its running sessions in the STALLED bucket.
     pub stuck: usize,
     /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
     /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
@@ -312,8 +319,12 @@ pub struct Bar {
     pub candidates: Vec<BarCandidate>,
     /// Whether the queue shrinks or grows (`flow::drain`), None without the stats read.
     pub drain: Option<String>,
-    /// Each machine with a live session or a worker slot, most sessions first, then by name.
+    /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
+    /// Running queue items no live session holds, so the Machines lines plus this equal the Running
+    /// count; None when the fleet state was not read, or a host in it was not (its sessions' items
+    /// would look unheld while they are worked).
+    pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
@@ -354,7 +365,11 @@ pub fn build(
         FLEET_STATE_STALE_SECS,
     );
     match fresh {
-        Reading::Live => bar.sessions = sessions(state, &queue),
+        Reading::Live => {
+            bar.sessions = sessions(state, &queue);
+            let all_read = session_table::silent_hosts(state).is_empty();
+            bar.unheld = all_read.then(|| unheld(&queue, &bar.sessions));
+        }
         other => bar.errors.push(other.words("fleet state")),
     }
     bar.errors.extend(session_table::silent(state));
@@ -365,6 +380,23 @@ pub fn build(
     bar.hosts = hosts(&bar.sessions, &slots, now);
     bar.chain = chain_of(&bar, &queue, reads, now);
     bar
+}
+
+/// The slugs of the queue's running items.
+fn running_slugs(queue: &Queue) -> HashSet<&str> {
+    queue
+        .items
+        .iter()
+        .filter(|i| i.state == queue::State::Running)
+        .map(|i| i.slug.as_str())
+        .collect()
+}
+
+/// Running queue items no session holds: `sessions` marks one session per running item, so this
+/// is the running slugs less the marked sessions.
+fn unheld(queue: &Queue, sessions: &[BarSession]) -> usize {
+    let held = sessions.iter().filter(|s| s.running).count();
+    running_slugs(queue).len().saturating_sub(held)
 }
 
 /// The cleared candidates the bar sends, or none and why in `errors`.
@@ -428,6 +460,7 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
             queue,
             sessions: &bar.sessions,
             hosts: &bar.hosts,
+            unheld: bar.unheld,
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -467,21 +500,23 @@ fn counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Count> {
     out
 }
 
-/// The Machines roll-up: every host a session names, and every worker in the slots snapshot, which
-/// gives a worker its `max_live`, `free` and `note` (a worker with no session still shows its slots).
+/// The Machines roll-up: every host a running session names, and every worker in the slots snapshot,
+/// which gives a worker its `max_live`, `free` and `note` (a worker with no session still shows its
+/// slots). Only running sessions are counted.
 fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
-    let mut names: Vec<&str> = sessions.iter().map(|s| s.host.as_str()).collect();
+    let running: Vec<&BarSession> = sessions.iter().filter(|s| s.running).collect();
+    let mut names: Vec<&str> = running.iter().map(|s| s.host.as_str()).collect();
     names.extend(slots.iter().map(|s| s.name.as_str()));
     names.sort_unstable();
     names.dedup();
     let mut out: Vec<BarHost> = names
         .into_iter()
         .map(|name| {
-            let on: Vec<&BarSession> = sessions.iter().filter(|s| s.host == name).collect();
+            let on: Vec<&BarSession> = running.iter().copied().filter(|s| s.host == name).collect();
             let slot = slots.iter().find(|s| s.name == name);
             BarHost {
                 name: name.to_string(),
-                live: on.len(),
+                running: on.len(),
                 spaces: counts(on.iter().map(|s| space(&s.target))),
                 models: counts(on.iter().map(|s| s.runs_on.as_str())),
                 stuck: on.iter().filter(|s| s.bucket == STUCK).count(),
@@ -491,7 +526,7 @@ fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
             }
         })
         .collect();
-    out.sort_by_key(|h| std::cmp::Reverse(h.live));
+    out.sort_by_key(|h| std::cmp::Reverse(h.running));
     out
 }
 
@@ -530,12 +565,18 @@ fn sessions(state: &Value, queue: &Queue) -> Vec<BarSession> {
         .as_str()
         .filter(|h| !h.is_empty())
         .unwrap_or(HERE);
+    // One session per running item is its runner: the worst-ranked one, which comes first. A second
+    // session on the same item (a re-dispatch beside an old one) is live but not counted again, so
+    // the Machines lines never sum past the Running count.
+    let running = running_slugs(queue);
+    let mut held: HashSet<String> = HashSet::new();
     rows.into_iter()
         .map(|r| {
             let mut s = BarSession::from(r);
             if s.host.is_empty() {
                 s.host = here.to_string();
             }
+            s.running = running.contains(s.item.as_str()) && held.insert(s.item.clone());
             s
         })
         .collect()
@@ -727,729 +768,4 @@ fn broker_of(host: Option<String>, port: Option<String>, conf: &str) -> Option<S
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    const NOW: i64 = 1_794_000_000;
-
-    /// The chain's reads with no snapshot and the fixture registry, nothing held.
-    fn reads() -> ChainReads {
-        ChainReads {
-            pipeline: Ok(None),
-            stages: crate::flow::tests::stages(),
-            merged: None,
-        }
-    }
-
-    fn state(sessions: Value) -> Value {
-        json!({"generated_epoch": NOW - 30, "vocab": {"buckets": [
-            "NEEDS", "STALLED", "DONE", "LANDED", "CHAT", "WORKING", "PARKED"],
-            "finished": ["DONE", "LANDED"]}, "sessions": sessions})
-    }
-
-    fn sess(target: &str, bucket: &str, idle: i64, reason: &str) -> Value {
-        json!({"target": target, "bucket": bucket, "session_id": target, "project": "dotfiles",
-            "topic": format!("topic of {target}"), "idle_min": idle, "reason": reason, "pr": "-",
-            "item": null})
-    }
-
-    fn item(slug: &str, state: &str, priority: &str, task: &str) -> queue::Item {
-        queue::parse(
-            &json!({"slug": slug, "state": state, "priority": priority, "project": "dotfiles",
-                "task": task, "queued": "2026-11-21T10:00:00Z"})
-            .to_string(),
-        )
-        .remove(0)
-    }
-
-    fn cand(key: &str, blocked: &[&str]) -> String {
-        json!({"project": "playground", "key": key, "text": format!("- [ ] chore(tests): {key} #high"),
-            "priority": "high", "blocked": blocked})
-        .to_string()
-    }
-
-    fn built(sessions: Value, items: Vec<queue::Item>) -> Bar {
-        build(
-            &state(sessions),
-            Ok(items),
-            Ok(Stats::default()),
-            Ok(queue::parse_candidates("")),
-            Ok(Workers::default()),
-            &reads(),
-            NOW,
-        )
-    }
-
-    #[test]
-    fn sessions_come_worst_bucket_first_then_the_longest_idle() {
-        let bar = built(
-            json!([
-                sess("lab/a:1", "WORKING", 1, "idle 1m"),
-                sess("lab/b:1", "NEEDS", 5, "1 pending ask(s)"),
-                sess("lab/c:1", "STALLED", 90, "PR #1 CI red"),
-                sess("lab/d:1", "NEEDS", 30, "1 pending ask(s)"),
-            ]),
-            vec![],
-        );
-        let order: Vec<&str> = bar.sessions.iter().map(|s| s.target.as_str()).collect();
-        assert_eq!(order, ["lab/d:1", "lab/b:1", "lab/c:1", "lab/a:1"]);
-        assert_eq!(bar.sessions[0].reason, "1 pending ask(s)");
-        assert_eq!(bar.sessions[0].task, "topic of lab/d:1");
-    }
-
-    #[test]
-    fn the_fleets_own_panes_and_parked_sessions_are_not_rows() {
-        let mut shepherd = sess("lab/s:1", "WORKING", 0, "");
-        shepherd["labels"] = json!(["shepherd"]);
-        let bar = built(
-            json!([
-                shepherd,
-                sess("lab/n:1", "NIGHTLY", 0, ""),
-                sess("lab/p:1", "PARKED", 0, ""),
-                sess("lab/a:1", "LANDED", 4, "PR merged"),
-            ]),
-            vec![],
-        );
-        assert_eq!(bar.sessions.len(), 1);
-        assert!(bar.sessions[0].done);
-    }
-
-    #[test]
-    fn a_session_is_titled_by_its_queue_item() {
-        let mut s = sess("lab/a:1", "WORKING", 2, "idle 2m");
-        s["item"] = json!({"slug": "w1", "is": "own"});
-        let bar = built(
-            json!([s]),
-            vec![item("w1", "running", "high", "feat(hub): the item words")],
-        );
-        assert_eq!(bar.sessions[0].task, "the item words");
-        assert_eq!(bar.sessions[0].item, "w1");
-    }
-
-    /// A queue item with these extra headers (`agent`, `model`, `trainee`).
-    fn item_with(slug: &str, extra: Value) -> queue::Item {
-        let mut v = json!({"slug": slug, "state": "running", "priority": "high", "project": "dotfiles",
-            "task": "fix(x): a thing", "queued": "2026-11-21T10:00:00Z"});
-        v.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        queue::parse(&v.to_string()).remove(0)
-    }
-
-    fn workers_at(rows: Value, age: i64) -> Workers {
-        let mut w = Workers::parse(&rows.to_string()).unwrap();
-        w.written =
-            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs((NOW - age) as u64));
-        w
-    }
-
-    #[test]
-    fn a_session_carries_its_host_harness_model_and_trainee() {
-        let mut here = sess("lab/a:1", "WORKING", 1, "");
-        here["model"] = json!("claude-opus-5-5");
-        let mut codex = sess("razer-laptop@lab/b:1", "WORKING", 2, "");
-        codex["host"] = json!("razer-laptop");
-        codex["item"] = json!({"slug": "cx", "is": "own"});
-        let mut trn = sess("hub/c:1", "WORKING", 3, "");
-        trn["item"] = json!({"slug": "tr", "is": "own"});
-        let mut ran = sess("lab/d:1", "WORKING", 4, "");
-        ran["model"] = json!("claude-sonnet-5-5[1m]");
-        ran["item"] = json!({"slug": "op", "is": "own"});
-        let fresh = sess("lab/e:1", "WORKING", 5, "");
-        let mut st = state(json!([here, codex, trn, ran, fresh]));
-        st["host"] = json!("workstation");
-        let items = vec![
-            item_with("cx", json!({"agent": "codex", "model": "sol"})),
-            item_with(
-                "tr",
-                json!({"agent": "opencode-go", "model": "qwen", "trainee": "opencode-go:qwen"}),
-            ),
-            item_with("op", json!({"model": "opus"})),
-        ];
-        let bar = build(
-            &st,
-            Ok(items),
-            Ok(Stats::default()),
-            Ok(Candidates::default()),
-            Ok(Workers::default()),
-            &reads(),
-            NOW,
-        );
-        let by = |t: &str| bar.sessions.iter().find(|s| s.target == t).unwrap();
-        let a = by("lab/a:1");
-        assert_eq!(
-            (a.host.as_str(), a.harness.as_str(), a.model.as_str()),
-            ("workstation", "claude", "opus")
-        );
-        assert_eq!(a.runs_on, "opus");
-        let b = by("razer-laptop@lab/b:1");
-        assert_eq!(
-            (b.host.as_str(), b.harness.as_str(), b.model.as_str()),
-            ("razer-laptop", "codex", "sol")
-        );
-        assert_eq!(
-            b.runs_on, "codex",
-            "a harness that is not claude is named by the harness"
-        );
-        let c = by("hub/c:1");
-        assert!(c.trainee);
-        assert_eq!(c.runs_on, "trainee:qwen");
-        // The model the transcript names wins over the one the item asked for.
-        assert_eq!(by("lab/d:1").model, "sonnet");
-        // Negative control: no turn yet and no item model is no model, never a guess.
-        let e = by("lab/e:1");
-        assert_eq!(
-            (e.model.as_str(), e.runs_on.as_str(), e.trainee),
-            ("", "-", false)
-        );
-    }
-
-    /// The bar over three workstation sessions, two on razer-laptop (one stuck) and a slots snapshot
-    /// written `slots_age` seconds ago naming razer-laptop and hp-victus.
-    fn machines_bar(slots_age: i64) -> Bar {
-        let on = |t: &str, bucket: &str, host: Option<&str>, model: &str| {
-            let mut s = sess(t, bucket, 1, "");
-            s["model"] = json!(model);
-            if let Some(h) = host {
-                s["host"] = json!(h);
-            }
-            s
-        };
-        let razer = Some("razer-laptop");
-        let mut st = state(json!([
-            on("lab/a:1", "WORKING", None, "opus"),
-            on("lab/b:1", "NEEDS", None, "opus"),
-            on("hub/c:1", "WORKING", None, "sonnet"),
-            on("razer-laptop@lab/d:1", "STALLED", razer, "opus"),
-            on("razer-laptop@lab/e:1", "WORKING", razer, "sonnet"),
-        ]));
-        st["host"] = json!("workstation");
-        let slots = json!([{"name": "razer-laptop", "max_live": 7, "free": 1},
-            {"name": "hp-victus", "max_live": 2, "free": 2}]);
-        build(
-            &st,
-            Ok(vec![]),
-            Ok(Stats::default()),
-            Ok(Candidates::default()),
-            Ok(workers_at(slots, slots_age)),
-            &reads(),
-            NOW,
-        )
-    }
-
-    #[test]
-    fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
-        let bar = machines_bar(60);
-        let names: Vec<&str> = bar.hosts.iter().map(|h| h.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["workstation", "razer-laptop", "hp-victus"],
-            "most sessions first"
-        );
-        let ws = &bar.hosts[0];
-        assert_eq!(
-            (ws.live, ws.stuck, ws.max_live, ws.free),
-            (3, 0, None, None)
-        );
-        let c = |v: &[Count]| {
-            v.iter()
-                .map(|c| format!("{} {}", c.name, c.n))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(c(&ws.spaces), ["lab 2", "hub 1"]);
-        assert_eq!(c(&ws.models), ["opus 2", "sonnet 1"]);
-        let rz = &bar.hosts[1];
-        assert_eq!(
-            (rz.live, rz.stuck, rz.max_live, rz.free),
-            (2, 1, Some(7), Some(1))
-        );
-        assert_eq!(c(&rz.spaces), ["lab 2"], "the host@ prefix is not a space");
-        // A worker with no session still shows its slots.
-        assert_eq!((bar.hosts[2].live, bar.hosts[2].free), (0, Some(2)));
-        // The per-host counts add up to the sessions sent: one count, no second source.
-        assert_eq!(
-            bar.hosts.iter().map(|h| h.live).sum::<usize>(),
-            bar.sessions.len()
-        );
-        assert!(bar.errors.is_empty(), "{:?}", bar.errors);
-        // Negative control: a stale snapshot drops every slot and says so; the live counts stay.
-        let old = machines_bar(2 * SNAPSHOT_STALE_SECS);
-        assert!(old
-            .hosts
-            .iter()
-            .all(|h| h.max_live.is_none() && h.free.is_none()));
-        assert_eq!(
-            old.hosts.len(),
-            2,
-            "a worker known only from a stale snapshot has no line"
-        );
-        assert!(
-            old.errors
-                .iter()
-                .any(|e| e.contains("workers' slots are not shown")),
-            "{:?}",
-            old.errors
-        );
-    }
-
-    #[test]
-    fn the_running_chips_machine_lines_are_the_hosts_figures_one_per_machine() {
-        let lines = |b: &Bar| {
-            b.chain
-                .nodes
-                .iter()
-                .find(|n| n.key == "running")
-                .expect("a running node")
-                .summary
-                .clone()
-        };
-        assert_eq!(
-            lines(&machines_bar(60)),
-            [
-                "workstation 3 sessions on lab 2, hub 1 (opus 2, sonnet 1)",
-                "razer-laptop 2 sessions, 1 stuck, 1 free (opus 1, sonnet 1)",
-                "hp-victus 0 sessions, 2 free",
-            ]
-        );
-        // Negative control: with no slots read, a worker's line names its spaces, never a free count.
-        assert_eq!(
-            lines(&machines_bar(2 * SNAPSHOT_STALE_SECS))[1],
-            "razer-laptop 2 sessions, 1 stuck on lab 2 (opus 1, sonnet 1)"
-        );
-    }
-
-    #[test]
-    fn a_hosts_snapshot_that_is_not_an_array_is_an_error_not_an_empty_roster() {
-        assert!(Workers::parse("{}").is_err());
-        assert_eq!(Workers::parse("[]").unwrap().rows, vec![]);
-        let w =
-            Workers::parse(r#"[{"name":"r","max_live":3,"free":null},{"max_live":1}]"#).unwrap();
-        assert_eq!(
-            w.rows,
-            vec![Slot {
-                name: "r".into(),
-                max_live: Some(3),
-                ..Slot::default()
-            }]
-        );
-    }
-
-    #[test]
-    fn a_worker_row_reads_its_why_boot_alerts_and_failure_rate() {
-        let w = Workers::parse(
-            r#"[{"name":"r","why":"r did not answer","boot":1000,"alerts":["HostDownUnexplained"],
-                 "fails":{"failed":34,"total":447}},
-                {"name":"q","why":"","boot":null,"alerts":[],"fails":null}]"#,
-        )
-        .unwrap();
-        assert_eq!(
-            w.rows[0].note(1000 + 3 * 3600).unwrap(),
-            "HostDownUnexplained firing, 34 of 447 sessions failed in 7d (7.6%), booted 3h ago, r did not answer"
-        );
-        // Negative controls: a row with nothing to say has no note, and a zero total is no rate.
-        assert_eq!(w.rows[1].note(5000), None);
-        let none = Slot {
-            fails: Some((0, 0)),
-            ..Slot::default()
-        };
-        assert_eq!(none.note(5000), None);
-        // A snapshot from before these fields reads as nothing to say, not as an error.
-        let old = Workers::parse(r#"[{"name":"r","max_live":3,"free":1}]"#).unwrap();
-        assert_eq!(old.rows[0].note(5000), None);
-    }
-
-    // ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
-    #[test]
-    fn a_holder_rate_since_its_tenure_names_that_age() {
-        let w = Workers::parse(
-            r#"[{"name":"h","holder":true,"max_live":35,"free":11,"why":"load: 13 over 12",
-                 "boot":null,"alerts":[],"fails":{"failed":2,"total":40,"since":1000}}]"#,
-        )
-        .unwrap();
-        let now = 1000 + 3 * 86400;
-        assert_eq!(
-            w.rows[0].note(now).unwrap(),
-            "2 of 40 sessions failed in 3d (5.0%), load: 13 over 12"
-        );
-        let bar = build(
-            &state(json!([sess("lab/a:1", "NEEDS", 5, "")])),
-            Ok(vec![]),
-            Ok(Stats::default()),
-            Ok(Candidates::default()),
-            Ok(w),
-            &reads(),
-            now,
-        );
-        let h = bar.hosts.iter().find(|h| h.name == "h").unwrap();
-        assert_eq!((h.max_live, h.free), (Some(35), Some(11)));
-    }
-
-    #[test]
-    fn a_stale_state_document_sends_no_sessions_and_says_so() {
-        let mut st = state(json!([sess("lab/a:1", "NEEDS", 5, "")]));
-        st["generated_epoch"] = json!(NOW - 3 * FLEET_STATE_STALE_SECS);
-        let bar = build(
-            &st,
-            Ok(vec![]),
-            Ok(Stats::default()),
-            Ok(Candidates::default()),
-            Ok(Workers::default()),
-            &reads(),
-            NOW,
-        );
-        assert!(bar.sessions.is_empty());
-        assert!(
-            bar.errors
-                .iter()
-                .any(|e| e.contains("fleet state stopped reporting")),
-            "{:?}",
-            bar.errors
-        );
-    }
-
-    #[test]
-    fn a_silent_worker_is_named_beside_the_rows_that_remain() {
-        let mut st = state(json!([sess("lab/a:1", "NEEDS", 5, "")]));
-        st["silent"] = json!([{"host": "razer-laptop", "why": "ssh timed out"}]);
-        let bar = build(
-            &st,
-            Ok(vec![]),
-            Ok(Stats::default()),
-            Ok(Candidates::default()),
-            Ok(Workers::default()),
-            &reads(),
-            NOW,
-        );
-        assert_eq!(bar.sessions.len(), 1);
-        assert!(bar.errors.iter().any(|e| e.contains("razer-laptop")));
-    }
-
-    #[test]
-    fn ready_items_keep_agent_queues_order_and_count_by_priority() {
-        let items = vec![
-            item(
-                "u",
-                "queued",
-                "urgent",
-                "check(alert): HomelabCronJobFailed freqtrade",
-            ),
-            item("h", "queued", "high", "chore(tests): finish fix-skip"),
-            item("r", "running", "urgent", "not ready"),
-            item("l", "queued", "low", "docs: low one"),
-        ];
-        let bar = built(json!([]), items);
-        assert_eq!(bar.ready.total, 3);
-        assert_eq!((bar.ready.urgent, bar.ready.high), (1, 1));
-        let slugs: Vec<&str> = bar.ready.items.iter().map(|i| i.slug.as_str()).collect();
-        assert_eq!(slugs, ["u", "h", "l"]);
-        assert_eq!(bar.ready.items[0].title, "HomelabCronJobFailed freqtrade");
-        assert_eq!(bar.ready.items[0].kind, "check");
-        assert_eq!(bar.ready.items[0].area, "alert");
-        assert!(bar.ready.items[0].ready_min.is_some());
-    }
-
-    #[test]
-    fn only_the_first_ready_items_are_sent_but_all_are_counted() {
-        let items: Vec<_> = (0..READY_SENT + 5)
-            .map(|n| item(&format!("i{n}"), "queued", "high", "fix(x): a thing"))
-            .collect();
-        let bar = built(json!([]), items);
-        assert_eq!(bar.ready.total, READY_SENT + 5);
-        assert_eq!(bar.ready.items.len(), READY_SENT);
-    }
-
-    #[test]
-    fn candidates_are_the_first_cleared_rows_only() {
-        let body = [
-            cand("blocked-1", &["no worker covers trader"]),
-            cand("clear-1", &[]),
-            cand("clear-2", &[]),
-            cand("clear-3", &[]),
-            cand("clear-4", &[]),
-        ]
-        .join("\n");
-        let bar = build(
-            &state(json!([])),
-            Ok(vec![]),
-            Ok(Stats::default()),
-            Ok(queue::parse_candidates(&body)),
-            Ok(Workers::default()),
-            &reads(),
-            NOW,
-        );
-        let keys: Vec<&str> = bar.candidates.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(keys, ["clear-1", "clear-2", "clear-3"]);
-        assert_eq!(bar.candidates[0].title, "clear-1");
-    }
-
-    #[test]
-    fn a_stale_candidates_snapshot_is_named_and_its_rows_are_not_shown() {
-        let at = |age: i64| {
-            let mut c = queue::parse_candidates(&cand("clear-1", &[]));
-            c.written =
-                Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs((NOW - age) as u64));
-            c
-        };
-        let st = state(json!([]));
-        let run = |c| {
-            build(
-                &st,
-                Ok(vec![]),
-                Ok(Stats::default()),
-                Ok(c),
-                Ok(Workers::default()),
-                &reads(),
-                NOW,
-            )
-        };
-        let old = run(at(2 * SNAPSHOT_STALE_SECS));
-        assert!(old.candidates.is_empty());
-        assert!(
-            old.errors
-                .iter()
-                .any(|e| e.contains("snapshot was written")),
-            "{:?}",
-            old.errors
-        );
-        // Negative control: a fresh snapshot shows its rows and says nothing.
-        let fresh = run(at(60));
-        assert_eq!(fresh.candidates.len(), 1);
-        assert!(fresh.errors.is_empty(), "{:?}", fresh.errors);
-    }
-
-    #[test]
-    fn a_source_that_failed_is_named_and_leaves_its_part_empty() {
-        let bar = build(
-            &state(json!([sess("lab/a:1", "NEEDS", 5, "")])),
-            Err("boom".into()),
-            Err("agent-queue stats: boom".into()),
-            Err("no snapshot yet".into()),
-            Err("no snapshot yet".into()),
-            &reads(),
-            NOW,
-        );
-        assert_eq!(bar.sessions.len(), 1);
-        assert_eq!(bar.ready.total, 0);
-        assert!(bar.candidates.is_empty());
-        assert!(bar.drain.is_none());
-        assert_eq!(bar.errors.len(), 4, "{:?}", bar.errors);
-        assert!(
-            bar.errors.iter().any(|e| e.starts_with("dispatch hosts:")),
-            "{:?}",
-            bar.errors
-        );
-        // The machine still has its line from the sessions, with no slots.
-        assert_eq!(bar.hosts.len(), 1);
-        assert_eq!((bar.hosts[0].live, bar.hosts[0].max_live), (1, None));
-    }
-
-    #[test]
-    fn the_document_carries_the_chain_from_the_one_rail() {
-        let bar = built(json!([]), vec![item("a", "running", "high", "fix(x): a")]);
-        let keys: Vec<&str> = bar.chain.nodes.iter().map(|n| n.key.as_str()).collect();
-        assert_eq!(
-            keys,
-            ["inbox", "backlog", "queued", "running", "review", "done"]
-        );
-        let json = serde_json::to_value(&bar).unwrap();
-        assert_eq!(json["chain"]["nodes"][3]["count"], "1");
-        // No snapshot was read, so the inbox is unread: null and red, never 0.
-        assert!(json["chain"]["nodes"][0]["count"].is_null());
-        assert_eq!(json["chain"]["nodes"][0]["tone"], "bad");
-    }
-
-    #[test]
-    fn the_drain_is_the_flow_rule_over_the_recent_counts() {
-        let stats = Stats {
-            recent: Some(queue::Recent {
-                added_6h: 9,
-                done_6h: 4,
-                ..queue::Recent::default()
-            }),
-            ..Stats::default()
-        };
-        let bar = build(
-            &state(json!([])),
-            Ok(vec![]),
-            Ok(stats),
-            Ok(Candidates::default()),
-            Ok(Workers::default()),
-            &reads(),
-            NOW,
-        );
-        assert_eq!(bar.drain.as_deref(), Some("6h +9/-4 growing"));
-    }
-
-    #[test]
-    fn the_document_is_one_line_of_json_with_every_part() {
-        let bar = built(json!([sess("lab/a:1", "NEEDS", 5, "x")]), vec![]);
-        let line = serde_json::to_string(&bar).unwrap();
-        assert!(!line.contains('\n'));
-        let v: Value = serde_json::from_str(&line).unwrap();
-        for k in [
-            "as_of",
-            "sessions",
-            "ready",
-            "candidates",
-            "drain",
-            "hosts",
-            "errors",
-        ] {
-            assert!(v.get(k).is_some(), "missing {k}");
-        }
-    }
-
-    /// A runner that answers `fleet-lease held` with an exit code and mosquitto_sub with its exit
-    /// code and retained lines, and records each command.
-    struct Lease {
-        held: i32,
-        sub: (i32, String),
-        ran: std::cell::RefCell<Vec<String>>,
-    }
-    impl crate::session_actions::Runner for Lease {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.output(argv).map(|(_, o)| o)
-        }
-        fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
-            let cmd = argv.join(" ");
-            self.ran.borrow_mut().push(cmd.clone());
-            match cmd.as_str() {
-                "fleet-lease held" => Ok((self.held, String::new())),
-                c if c.starts_with(
-                    "timeout 4 mosquitto_sub -h broker.test -p 1883 -v -t agents/+/summary/bar",
-                ) =>
-                {
-                    Ok(self.sub.clone())
-                }
-                other => panic!("unexpected command: {other}"),
-            }
-        }
-    }
-
-    fn lease(held: i32, sub: (i32, &str)) -> Lease {
-        Lease {
-            held,
-            sub: (sub.0, sub.1.to_string()),
-            ran: Default::default(),
-        }
-    }
-
-    /// The local build, marked so a test can tell it from a holder's document.
-    fn here() -> Bar {
-        Bar {
-            as_of: NOW,
-            errors: vec!["built here".into()],
-            ..Bar::default()
-        }
-    }
-
-    fn sent(host: &str, as_of: i64, hosts: &[&str]) -> String {
-        let hosts: Vec<Value> = hosts
-            .iter()
-            .map(|h| json!({"name": h, "live": 1}))
-            .collect();
-        format!(
-            "agents/{host}/summary/bar {}",
-            json!({"as_of": as_of, "hosts": hosts, "sessions": [], "errors": []})
-        )
-    }
-
-    #[test]
-    fn a_machine_another_holds_the_lease_for_prints_the_holders_newest_bar() {
-        // ar-7610: the workstation printed hosts [] from its own 3-day-old state files.
-        let lines = [
-            sent(
-                "razer_laptop",
-                NOW - 60,
-                &["razer-laptop", "cachyos-x8664-main", "hp-victus"],
-            ),
-            // A former holder's retained copy, days old: never the one printed.
-            sent("hp_victus", NOW - 86_400 * 3, &["cachyos-x8664-main"]),
-            "agents/x/summary/cards {\"as_of\": 1}".to_string(),
-            "agents/y/summary/bar not json".to_string(),
-        ]
-        .join("\n");
-        let run = lease(1, (27, lines.as_str()));
-        let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
-        let names: Vec<&str> = doc["hosts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|h| h["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["razer-laptop", "cachyos-x8664-main", "hp-victus"]);
-        assert_eq!(doc["errors"], json!([]));
-    }
-
-    #[test]
-    fn the_holder_and_a_machine_that_knows_no_holder_build_the_bar_here() {
-        for held in [0, 2] {
-            let run = lease(held, (27, "never read"));
-            let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
-            assert_eq!(doc["errors"], json!(["built here"]), "held exit {held}");
-            assert_eq!(run.ran.borrow().as_slice(), ["fleet-lease held"]);
-        }
-    }
-
-    #[test]
-    fn an_old_holder_bar_says_how_old_and_an_unread_one_falls_to_the_local_build_named() {
-        let run = lease(
-            1,
-            (
-                0,
-                sent("razer_laptop", NOW - 3600, &["razer-laptop"]).as_str(),
-            ),
-        );
-        let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
-        assert_eq!(doc["hosts"][0]["name"], "razer-laptop");
-        assert_eq!(
-            doc["errors"][0],
-            "lease holder's bar: the newest summary/bar was sent 1h ago"
-        );
-
-        // Negative controls: no retained bar, no mosquitto_sub, no broker answering, none set.
-        let set = Ok("broker.test:1883");
-        for (sub, broker, why) in [
-            ((27, ""), set, "no summary/bar on broker.test:1883"),
-            ((127, ""), set, "mosquitto_sub is not installed"),
-            ((124, ""), set, "cannot reach the broker broker.test:1883"),
-            ((1, ""), set, "cannot reach the broker broker.test:1883"),
-            (
-                (27, ""),
-                Err("no broker: set AGENT_MQTT_HOST in /x"),
-                "no broker: set AGENT_MQTT_HOST in /x",
-            ),
-        ] {
-            let run = lease(1, sub);
-            let doc = document_with(
-                &run,
-                broker.map(str::to_string).map_err(str::to_string),
-                here,
-                NOW,
-            );
-            assert_eq!(
-                doc["errors"],
-                json!([format!("lease holder's bar: {why}"), "built here"])
-            );
-        }
-    }
-
-    #[test]
-    fn the_broker_is_the_env_else_the_conf_lines_with_port_1883_by_default() {
-        let conf = "# agent mqtt\nAGENT_MQTT_HOST=mosquitto.test\nAGENT_MQTT_PORT=31883\n";
-        assert_eq!(
-            broker_of(None, None, conf).as_deref(),
-            Some("mosquitto.test:31883")
-        );
-        assert_eq!(
-            broker_of(Some("env.test".into()), None, conf).as_deref(),
-            Some("env.test:31883")
-        );
-        assert_eq!(
-            broker_of(None, None, "AGENT_MQTT_HOST=m.test\n").as_deref(),
-            Some("m.test:1883")
-        );
-        assert_eq!(broker_of(Some(String::new()), None, "").as_deref(), None);
-    }
-}
+mod tests;

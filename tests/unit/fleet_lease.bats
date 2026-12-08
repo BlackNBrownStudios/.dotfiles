@@ -395,7 +395,7 @@ EOS
 
 @test "each singleton unit outside agentctl is gated on the lease under its own lane name" {
   local u f
-  for u in fleet-state agent-ask-deliver; do
+  for u in fleet-state agent-ask-deliver agent-ask-due hub-needs-page; do
     grep -qx "ExecCondition=%h/.local/bin/fleet-lease $u" "$REPO_ROOT/.config/systemd/user/$u.service" ||
       fail "$u.service has no fleet-lease ExecCondition"
   done

@@ -13,7 +13,7 @@
 //! that is not one of the table's columns is read as a bare word, so `http://x` still searches.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +43,24 @@ impl Val {
         } else {
             Val::Text(s.to_string())
         }
+    }
+
+    /// A figure worded for show (`$1,234`, `~$80`, `+43%`) as the number it sorts by; `-` or
+    /// any cell with no figure is no value.
+    pub fn figure(s: &str) -> Val {
+        let t = s.trim().trim_start_matches(['~', '$']);
+        let (neg, t) = match t.strip_prefix('-') {
+            Some(r) => (true, r),
+            None => (false, t.strip_prefix('+').unwrap_or(t)),
+        };
+        let n: String = t
+            .trim_start_matches('$')
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+            .filter(|c| *c != ',')
+            .collect();
+        n.parse::<f64>()
+            .map_or(Val::None, |v| Val::Num(if neg { -v } else { v }))
     }
 
     /// The cell as a surface draws it: text as written, a whole number without its `.0`.
@@ -99,6 +117,10 @@ pub trait Row {
     /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
     /// for a table whose rows carry no `tone` of their own.
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
+    /// A chip that opens in a `rank` key's order, ascending, instead of the table's own: one
+    /// `(chip, key)` each (Board's `tree`); the key need not be a column. A sort the human picks
+    /// still wins.
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[];
 
     fn val(&self, col: &str) -> Val;
     /// Whether the row is under the chip `state`, one of `STATES` past the first.
@@ -152,11 +174,13 @@ impl<T: Row> Row for &T {
     const COLUMNS: &'static [&'static str] = T::COLUMNS;
     const STATES: &'static [&'static str] = T::STATES;
     const FACETS: &'static [&'static str] = T::FACETS;
+    const HIDE_EMPTY: bool = T::HIDE_EMPTY;
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
     const GLANCE: &'static [&'static str] = T::GLANCE;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
     const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
 
     fn val(&self, col: &str) -> Val {
         (*self).val(col)
@@ -399,8 +423,16 @@ fn phone_table<R: Row>() -> PhoneTable {
     }
 }
 
-/// Every table that names a phone layout, each Costs cut being one of its own.
-pub fn phone_tables() -> Vec<PhoneTable> {
+/// The Costs tab's tables: its section tables, then each cut of the main one, whose first column leads.
+fn cost_tables() -> impl Iterator<Item = PhoneTable> {
+    let sections = [
+        phone_table::<crate::burn::Account>(),
+        phone_table::<crate::budget::Bill>(),
+        phone_table::<crate::spend_history::Period>(),
+        phone_table::<crate::spend_history::Tot>(),
+        phone_table::<crate::tokens::Share>(),
+        phone_table::<crate::tokens::LfTool>(),
+    ];
     let cuts = crate::costs::CUTS.iter().map(|cut| {
         let columns = crate::costs::columns(cut);
         PhoneTable {
@@ -409,14 +441,49 @@ pub fn phone_tables() -> Vec<PhoneTable> {
             glance: crate::costs::CUT_GLANCE,
         }
     });
-    let rows = [
+    sections.into_iter().chain(cuts)
+}
+
+/// Every table that names a phone layout, each Costs cut being one of its own.
+pub fn phone_tables() -> Vec<PhoneTable> {
+    row_tables()
+        .into_iter()
+        .chain(fleet_tables())
+        .chain(cost_tables())
+        .collect()
+}
+
+/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
+fn fleet_tables() -> [PhoneTable; 8] {
+    use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
+    [
+        phone_table::<Watch>(),
+        phone_table::<Who>(),
+        phone_table::<AskVerdict>(),
+        phone_table::<Verdict>(),
+        phone_table::<Outcome>(),
+        phone_table::<Call>(),
+        phone_table::<Score>(),
+        phone_table::<Cell>(),
+    ]
+}
+
+/// The phone layout of every `Row` table.
+fn row_tables() -> Vec<PhoneTable> {
+    vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
+        phone_table::<crate::proposals::StreamRow>(),
+        phone_table::<crate::boards::Ask>(),
         phone_table::<crate::queue::QueueRow<'static>>(),
         phone_table::<crate::queue::Candidate>(),
         phone_table::<crate::tasks::Row>(),
         phone_table::<crate::tasks::SprintRow>(),
+        phone_table::<crate::project_sprints::Past>(),
+        phone_table::<crate::project_sprints::LastScore>(),
+        phone_table::<crate::sprint_page::AreaLine>(),
+        phone_table::<crate::sprint_page::AcrossLine>(),
         phone_table::<crate::projects::Card>(),
         phone_table::<crate::deliverables::Deliverable>(),
         phone_table::<crate::stages::Project>(),
@@ -426,9 +493,10 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),
-        phone_table::<crate::fleet::runner::Watch>(),
-        phone_table::<crate::fleet::who::Who>(),
-        phone_table::<crate::fleet::AskVerdict>(),
+        phone_table::<crate::alerts::Pending>(),
+        phone_table::<crate::reds::Red>(),
+        phone_table::<crate::sites::DirHost>(),
+        phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
         phone_table::<crate::stack::Skill>(),
@@ -438,6 +506,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::releases::App>(),
         phone_table::<crate::builds::Run>(),
         phone_table::<crate::pipelines::Pipeline>(),
+        phone_table::<crate::pipelines::DetailRun>(),
+        phone_table::<crate::run_detail::JobRow>(),
         phone_table::<crate::junit::Suite>(),
         phone_table::<crate::junit::Case>(),
         phone_table::<crate::quarantine::Entry>(),
@@ -451,8 +521,11 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
-    ];
-    rows.into_iter().chain(cuts).collect()
+        phone_table::<crate::settings_live::HoldRow>(),
+        phone_table::<crate::settings_live::WatchRow>(),
+        phone_table::<crate::settings_rows::IntakeSwitches>(),
+        phone_table::<crate::settings_rows::DispatchSwitches>(),
+    ]
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
@@ -535,9 +608,8 @@ pub fn page_of<T>(items: &mut Vec<T>, page: usize, per: usize) -> Option<Pager> 
     Some(Pager { page, pages, per })
 }
 
-/// A list that is not a shared table (Log's rundown cards, the dispatch judge's verdicts, Alerts'
-/// open fixes) cut to one page: the count before the cut and where the page sits, which is all
-/// the web's pager reads (static/table.js `tblPager`).
+/// A list that is not a shared table (Log's rundown cards) cut to one page: the
+/// count before the cut and where the page sits, which is all the web's pager reads (static/table.js `tblPager`).
 #[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Paged {
     pub shown: usize,
@@ -579,7 +651,7 @@ pub fn links<R: Row>(rows: &[&R]) -> Vec<BTreeMap<&'static str, String>> {
     }
 }
 
-/// One table's view keys as a request names them (`q`, `s`, `sort`, `dir`), for a function that
+/// One table's view keys as a request names them (`q`, `s`, `sort`, `dir`, `pg`), for a function that
 /// builds a board holding a second table, which a surface reads under its own prefixed keys.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keys<'a> {
@@ -587,12 +659,39 @@ pub struct Keys<'a> {
     pub s: &'a str,
     pub sort: &'a str,
     pub dir: &'a str,
+    pub pg: &'a str,
 }
 
-impl Keys<'_> {
+impl<'a> Keys<'a> {
+    /// The keys of the table a page keeps under `pre` in its URL (table.js `pre`: `i` reads `iq`,
+    /// `is`, `isort`, `idir` and `ipg`), from the request's query; an absent key is blank.
+    pub fn of(query: &'a HashMap<String, String>, pre: &str) -> Keys<'a> {
+        let k = |n: &str| query.get(&format!("{pre}{n}")).map_or("", String::as_str);
+        Keys {
+            q: k("q"),
+            s: k("s"),
+            sort: k("sort"),
+            dir: k("dir"),
+            pg: k("pg"),
+        }
+    }
+
+    /// The page these keys ask for; blank or unreadable is the first.
+    pub fn page(&self) -> usize {
+        self.pg.parse().unwrap_or(1)
+    }
+
     /// The view of an `R` table these keys ask for ([`View::new`]).
     pub fn view<R: Row>(&self) -> View {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
+    }
+
+    /// The page of `rows` these keys ask for, `per` a page, with its summary: the cut a board
+    /// holding a second table makes of a list it already has.
+    pub fn cut<R: Row + Clone>(&self, rows: &[R], per: usize) -> (Vec<R>, Summary) {
+        let (mut kept, mut table) = self.view::<R>().summary(rows);
+        page(&mut kept, &mut table, self.page(), per);
+        (kept.into_iter().cloned().collect(), table)
     }
 }
 
@@ -625,17 +724,36 @@ impl View {
         *self == View::default()
     }
 
-    /// The rows the query and chip keep: in the sort, or in the table's own order without one.
+    /// The chip's own order (`Row::CHIP_ORDER`), ascending, when no sort is picked.
+    /// A surface that draws a row by that order (the board's tree steps a title in) asks this.
+    pub fn chip_order<R: Row>(&self) -> Option<&'static str> {
+        if !self.sort.is_empty() {
+            return None;
+        }
+        let own = R::CHIP_ORDER.iter().find(|(chip, _)| *chip == self.state);
+        own.map(|(_, col)| *col)
+    }
+
+    /// Whether the rows come in a column's order, picked or the chip's own, rather than the
+    /// table's: a surface that names runs of the table's order (Board's sections) names each row.
+    pub fn sorted<R: Row>(&self) -> bool {
+        !self.sort.is_empty() || self.chip_order::<R>().is_some()
+    }
+
+    /// The rows the query and chip keep: in the sort, or the chip's own order, or the table's own
+    /// order without either.
     pub fn apply<'a, R: Row>(&self, rows: &'a [R]) -> Vec<&'a R> {
         let ts = terms::<R>(&self.q);
         let kept = rows
             .iter()
             .filter(|r| keeps(&ts, *r) && on_chip(&ts, *r, &self.state));
-        if self.sort.is_empty() {
-            return kept.collect();
-        }
+        let (sort, dir) = match self.chip_order::<R>() {
+            Some(col) => (col, Dir::Asc),
+            None if self.sort.is_empty() => return kept.collect(),
+            None => (self.sort.as_str(), self.dir),
+        };
         let mut keyed: Vec<(Val, &R)> = kept
-            .map(|r| match r.rank(&self.sort) {
+            .map(|r| match r.rank(sort) {
                 Val::Text(t) => (Val::Text(t.to_lowercase()), r),
                 v => (v, r),
             })
@@ -644,7 +762,7 @@ impl View {
             (Val::None, Val::None) => Ordering::Equal,
             (Val::None, _) => Ordering::Greater,
             (_, Val::None) => Ordering::Less,
-            _ if self.dir == Dir::Asc => a.cmp(b),
+            _ if dir == Dir::Asc => a.cmp(b),
             _ => b.cmp(a),
         });
         keyed.into_iter().map(|(_, r)| r).collect()
@@ -884,6 +1002,40 @@ mod tests {
         fn in_state(&self, s: &str) -> bool {
             (s == "live") == self.live
         }
+    }
+
+    #[test]
+    fn keys_read_one_tables_prefix_and_a_blank_page_is_the_first() {
+        let q: HashMap<String, String> = [
+            ("iq", "a:b"),
+            ("isort", "since"),
+            ("ipg", "3"),
+            ("q", "other"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let k = Keys::of(&q, "i");
+        assert_eq!(
+            (k.q, k.s, k.sort, k.dir, k.page()),
+            ("a:b", "", "since", "", 3)
+        );
+        assert_eq!(
+            Keys::of(&q, "").q,
+            "other",
+            "no prefix reads the plain keys"
+        );
+        assert_eq!(Keys::of(&q, "x").page(), 1);
+    }
+
+    #[test]
+    fn a_figure_sorts_by_its_number_and_a_dash_is_none() {
+        assert_eq!(Val::figure("$1,234"), Val::Num(1234.0));
+        assert_eq!(Val::figure("~$80.50"), Val::Num(80.5));
+        assert_eq!(Val::figure("+43%"), Val::Num(43.0));
+        assert_eq!(Val::figure("-12%"), Val::Num(-12.0));
+        assert_eq!(Val::figure("-"), Val::None);
+        assert_eq!(Val::figure("none"), Val::None);
     }
 
     #[test]
