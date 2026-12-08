@@ -331,6 +331,12 @@ load 'common'
   assert_failure 2
   [[ "$stderr" == *"reads kinds.release.enabled, a who: human setting"*"--set 'kinds.release.enabled=<value>|'"* ]] || fail "$stderr"
   [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
+  # a quoted key, or a who: human key read after another key, is caught too
+  for c in '[ "$(settings get "kinds.release.enabled")" = nope ]' '[ "$(settings get runner.ask-sweep.ENABLED)$(settings get kinds.release.enabled)" = x ]'; do
+    run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check "$c" 'turn release rows on?'
+    assert_failure 2
+    [[ "$stderr" == *"reads kinds.release.enabled, a who: human setting"* ]] || fail "$c: $stderr"
+  done
   # a --set for another key does not cover the key the check reads
   run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set 'pace.BURN_OVER_PCT=100|' --check "$chk" 'turn release rows on?'
   assert_failure 2

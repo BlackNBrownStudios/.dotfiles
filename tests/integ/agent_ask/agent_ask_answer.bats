@@ -746,6 +746,11 @@ set_ask() {
   assert_output "set false agent-web (ask $b)"
   # A refused set leaves the ask pending and says so.
   : > "$SETTINGS_OVERRIDES"
+  # A second click on an ask already answered moves no setting.
+  run --separate-stderr env AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$a" off
+  assert_failure 1
+  [[ "$stderr" == *"$a is answered already, so its option off does not set kinds.release.enabled now"* ]] || fail "$stderr"
+  run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'
   c="$(set_ask 'stop release rows again?')"
   run --separate-stderr env AGENT_ASK_SETTINGS_CMD=false "$AGENT_ASK" answer "$c" off
   assert_failure 1
@@ -754,10 +759,28 @@ set_ask() {
   # Only the human answers it: an agent's answer is refused, and the judge holds it with no call.
   run --separate-stderr env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$c" off
   assert_failure 1
-  [[ "$stderr" == *"needs the human (it sets kinds.release.enabled on its answer, which only the human gives)"* ]] || fail "$stderr"
+  [[ "$stderr" == *"needs the human ("*"sets kinds.release.enabled on its answer, which only the human gives"* ]] || fail "$stderr"
   fake_judge "$(score reversible)"
   "$AGENT_ASK" judge "$c" 2>/dev/null
   run "$AGENT_ASK" show "$c"; assert_line 'judge: human'; assert_line 'status: pending'
   [ ! -s "$BATS_TEST_TMPDIR/judge.calls" ] || fail "the judge was called on a set: ask"
   run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+}
+
+@test "settle-session: a chat pick of an option with a set: leaves the ask pending, since the session cannot apply it" {
+  local a
+  a="$(CLAUDE_CODE_SESSION_ID=sid-9 set_ask 'stop release rows from chat?' 2>/dev/null)"
+  run "$AGENT_ASK" settle-session sid-9 answered "off"
+  assert_output --partial "ask $a stays pending: its option off sets kinds.release.enabled to false, which only the human applies"
+  run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
+  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  # nor does a session relay that pick, proof or not
+  relay_fixture answer 'off' "Ask $a: stop release rows?"
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'off' "$a" off
+  assert_failure 1
+  [[ "$stderr" == *"ask $a stays pending: its option off sets kinds.release.enabled to false"* ]] || fail "$stderr"
+  run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
+  # an option that sets nothing is a plain answer
+  "$AGENT_ASK" settle-session sid-9 answered "keep"
+  run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'; assert_line 'answered_by: human'
 }

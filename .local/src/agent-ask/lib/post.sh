@@ -229,29 +229,34 @@ post_check() {
 # `settings get <key>` of a who: human key needs a --set entry for that key: only the human moves it,
 # and an answer that applied nothing could only be asked again (ar-8181). Returns 2 on a refusal.
 post_sets_check() {
-  local os=() ss=() ns=() i e k v why re
+  local os=() ss=() ns=() i e k v why re rest
   [ -n "${sets//|/}" ] || sets=""
   if [ -n "$sets" ]; then
     [ -n "$options" ] || { echo "agent-ask post: --set needs --options: one key=value per option, in the same order, '|' between" >&2; return 2; }
     IFS='|' read -r -a os <<< "$options"; IFS='|' read -r -a ss <<< "$sets"; IFS='|' read -r -a ns <<< "$option_notes"
-    [ "${#ss[@]}" -le "${#os[@]}" ] || { echo "agent-ask post: --set has ${#ss[@]} entries and --options ${#os[@]} options; one entry per option, empty for an option that sets nothing" >&2; return 2; }
+    [ "${#ss[@]}" -le "${#os[@]}" ] || { echo "agent-ask post: --set has ${#ss[@]} entries and --options ${#os[@]} options; one entry per option, empty for an option that sets nothing (a value holds no '|')" >&2; return 2; }
     for i in "${!ss[@]}"; do
       e="${ss[i]}"; [ -n "$e" ] || continue
       k="${e%%=*}"; v="${e#*=}"
       [ -n "$k" ] && [ "$k" != "$e" ] || { echo "agent-ask post: --set entry '$e' is not key=value" >&2; return 2; }
       if settings_locked "$k"; then echo "agent-ask post: --set: $(settings_locked_words "$k")" >&2; return 2; fi
       why="$(settings_check "$k" "$v")" || { echo "agent-ask post: --set: $why" >&2; return 2; }
-      ns[i]="${ns[i]:-}, sets $k to $v"
+      ns[i]="${ns[i]}, sets $k to $v"
     done
-    option_notes="$(IFS='|'; printf '%s' "${ns[*]}")"
+    # post_options_split gave every option its meaning, so ns has one note per option.
+    option_notes="$(printf '%s|' "${ns[@]}")"; option_notes="${option_notes%|}"
   fi
-  re='(^|[^[:alnum:]_.-])settings[[:space:]]+get[[:space:]]+([^][:space:]'"'"'"|;&)]+)'
-  [[ "$check" =~ $re ]] || return 0
-  k="${BASH_REMATCH[2]}"
-  settings_who_human "$k" || return 0
-  [[ "|$sets|" == *"|$k="* ]] && return 0
-  echo "agent-ask post: its --check reads $k, a who: human setting that only the human moves, and no --set names it: add --set '$k=<value>|' (one entry per option, in --options order) so their answer on agent-web applies it; without it the answer applies nothing and the ask could only be asked again" >&2
-  return 2
+  # Every `settings get <key>` the check reads, the key bare or quoted.
+  re='(^|[^[:alnum:]_.-])settings[[:space:]]+get[[:space:]]+["'"'"']?([^][:space:]'"'"'"|;&)]+)'
+  rest="$check"
+  while [[ "$rest" =~ $re ]]; do
+    k="${BASH_REMATCH[2]}"; rest="${rest#*"${BASH_REMATCH[0]}"}"
+    settings_who_human "$k" || continue
+    [[ "|$sets|" == *"|$k="* ]] && continue
+    echo "agent-ask post: its --check reads $k, a who: human setting that only the human moves, and no --set names it: add --set '$k=<value>|' (one entry per option, in --options order) so their answer on agent-web applies it; without it the answer applies nothing and the ask could only be asked again" >&2
+    return 2
+  done
+  return 0
 }
 
 # post_blocker_lock: takes the blocker lock on cmd_post's local fd variable blk; dynamic scope, because the fd must outlive this call
