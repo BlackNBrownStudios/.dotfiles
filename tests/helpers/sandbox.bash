@@ -11,6 +11,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TESTS_DIR="$REPO_ROOT/tests"
 export REPO_ROOT TESTS_DIR
 
+# bats runs a stack capture before every command in the test process; skipping it in our own
+# scripts makes sourcing them about 12x cheaper, and a failure still reports at the calling test line.
+bats_add_debug_exclude_path "$REPO_ROOT/.local/"
+
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
 STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"

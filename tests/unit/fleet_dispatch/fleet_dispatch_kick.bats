@@ -500,11 +500,14 @@ wake_left_unread() {
 
 # ar-7539: a kick cost about a core. Each round asked every worker for its kit and harnesses again (about 3 s a
 # worker), and the room's counts read the queue 6 or 7 times and asked each worker session over ssh once per count.
-@test "a kick asks each worker for its kit once and its load each round, and its room asks each worker session once a round (ar-7539)" {
+@test "a kick asks each worker for its kit once and its load each round, and its room asks each worker once a round for all its sessions (ar-7539, ar-8066)" {
   game_ready
   worker '2.0 16 1 50'
   remote_item far
-  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # A second session on the same worker: the room asks tmux about both in one ssh (ar-8066).
+  started_item far2 lab:game-agent-2 run
+  sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem running far2)"
+  printf 'game-agent-1\ngame-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   fleet_state 1
   rm -f "$FLEET_DISPATCH_DIR/.wake"
   # A wake that moves every round runs both rounds, and each reads the room.
@@ -515,7 +518,10 @@ wake_left_unread() {
   # Two probes, one a round, so round 2 reads the load after round 1's starts; only the first asks the kit.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" 2
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 1
+  # One ssh a round for both sessions: one a session made it 4.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 2
+  grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session' | grep -q 'lab:game-agent-1 lab:game-agent-2' ||
+    fail "the room's ssh did not ask about both sessions of razer-laptop"
   # Negative control: a timed pass keeps nothing from a kick, so every probe it makes asks the kit.
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

@@ -21,6 +21,7 @@ hub --once --tab 'projects NAME' print one project's opened card over its rows, 
 hub board --json                 print every sheet's head line and per-row hints (queue state, forecast day, epic rollup) as JSON, with the annotated rows; nvim draws them as virtual text on a README.md sheet
 hub cards --json                 Home's cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads (ar-6913, ar-7576)
 hub ci [--pods|--json|--pool-match S]   the CI runners section plain (one row per CI machine, the queue by workflow; --pods adds each pod), as JSON, or the rows fleet-bench's starved-pool match reads (jobs waiting S seconds or more)
+hub booked --json                what every k3s node owes its pods, CI node or not: {node: {cpu, cpu_alloc, mem, mem_alloc}}, every pod's requests against allocatable, keyed by the cluster's node name (the inventory name); fleet-dispatch's worker room reads it once a pass; exit 1 when Prometheus or kube-state-metrics did not answer
 hub --once --tab jobs            print one tab (`jobs` is Infra's jobs table); exit 1 when Prometheus did not answer
 ```
 

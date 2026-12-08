@@ -107,7 +107,7 @@ async fn run(
     if !matches!(&out, Err(f) if f.kind == Fail::Refused) {
         s.queue.clear();
         s.session_table.clear_capacity();
-        written(on);
+        written(&s, on);
     }
     let (action, output) = out.map_err(failed)?;
     Ok(Json(answer(action, on, &params, output).await))
@@ -145,7 +145,7 @@ async fn answer(
 /// The kept reads a row of this kind writes to and no file event refreshes (`crate::watcher`
 /// covers the queue store, the settings overrides and stages.json). A project's cards are dropped
 /// by `wrote`, and so is Home.
-fn written(on: Record) {
+fn written(s: &Shared, on: Record) {
     match on {
         // agent-hold writes its own dir; Settings' live switches show the holds.
         Record::Hold => crate::settings::live_written(),
@@ -155,6 +155,8 @@ fn written(on: Record) {
         Record::Project => crate::settings::written(),
         // A spin-down or back up: the Sessions header's snapshot status.
         Record::Fleet => SNAPSHOT.clear(),
+        // A Resend: the pages ntfy took leave the spool.
+        Record::Pager => s.alerts.pending_written(),
         _ => {}
     }
 }

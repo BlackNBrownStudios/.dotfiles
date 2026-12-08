@@ -148,7 +148,8 @@ timed_out_reason() { printf '%s%ss%s' "$TIMED_OUT" "$AGENT_ASK_JUDGE_TIMEOUT" "$
 # rejudge <file> [guard reason]: judge the pending ask again (behind the guard when a reason is
 # given) and act on the verdict: joined to an older ask, else a live answer through
 # cmd_answer's delivery (typed into a live session, else a board row, then resume), or armed when
-# its type waits. Prints the settle, `answered <x>`, `armed <x>`, or `yours`.
+# its type waits; an action ask post left with the human is routed to a sheet row (reroute_action).
+# Prints the settle, `routed`, `answered <x>`, `armed <x>`, or `yours`.
 rejudge() {
   local f="$1" id ans settled said=yours rc=0
   id="$(field "$f" id)"
@@ -158,6 +159,8 @@ rejudge() {
   if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
+  elif reroute_action "$f"; then
+    said=routed
   elif ans="$(live_answer "$f")"; then
     if ! live_due "$f" "$ans"; then said="armed $ans"
     elif cmd_answer --by judge "$id" "$ans" 2>/dev/null; then said="answered $ans"; fi
@@ -170,7 +173,7 @@ rejudge() {
 # call met the judge's budget or the judge was off at post. Nothing else judged one again but a hand-run
 # sweep, so it stayed the human's: 12 timed-out asks from 2026-11-05 to 11-23 (ar-2553), and 2cNU0i and
 # YGMLab read "not judged" for 18h (2026-12-07). One ask a pass: each call can take the guard plus its
-# kill wait, inside fleet-state's TimeoutStartSec, and the pass runs every minute.
+# kill wait, inside agent-ask-due.service's TimeoutStartSec, and fleet-state.service starts it every minute.
 rejudge_missed() {
   local f why
   # A switched-off judge keeps the verdict it has, so the first such ask would be picked every pass.
