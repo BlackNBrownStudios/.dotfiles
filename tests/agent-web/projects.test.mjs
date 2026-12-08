@@ -91,7 +91,7 @@ function board(u) {
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
   ctx.input = { data, feed: board("/api/board"), open };
-  vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.data = input.data; pst.err = null; pst.viewed = ""; bst.feed = input.feed; pst.open = null;
+  vm.runInContext(`for (const k of [...QUERY.keys()]) if (k.endsWith("/page")) QUERY.delete(k); st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.data = input.data; pst.err = null; pst.viewed = ""; bst.feed = input.feed; pst.open = null;
     if (input.open) pOpen(input.open); else renderProjects();`, ctx);
   return read();
 }
@@ -479,7 +479,7 @@ test("Board shows rows only: the windows are the Sprints tab's", async () => {
 
 test("Projects > Sprints is one row per window, its version a link to its page, then each project's last score", async () => {
   ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], { last: [{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }] }) };
-  vm.runInContext(`sprst.data = null; st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
+  vm.runInContext(`sprst.data = null; queryStale("/api/sprints"); st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
   const html = box("p-sprints").innerHTML;
   assert.match(html, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2>/);
@@ -827,13 +827,19 @@ test("a Deliverables row opens its project's Deliverables searched to its epic",
   assert.equal(vm.runInContext(`pst.open + "|" + pst.inner + "|" + st.arg + "|" + st.views.projects`, ctx), "bnb/demo|deliverables|bnb/demo/deliverables|dq=de-9");
 });
 
-test("a failed Deliverables read says so and never shows an empty table", async () => {
+test("a failed Deliverables read says so and never shows an empty table; one after a good read says so above the rows kept", async () => {
   ctx.answers = { "/api/deliverables": "fleet-bench: not found", "/api/projects": list() };
-  vm.runInContext(`st.tab = "projects"; st.arg = "deliverables"; st.views.projects = ""; pst.open = null; dst.data = null; dst.err = null; dst.refresh();`, ctx);
-  await settle(); await settle();
+  // The last test's reads land first: a scoped Deliverables read out would answer into this one.
+  for (let i = 0; i < 6; i++) await settle();
+  await vm.runInContext(`QUERY.delete("/api/deliverables"); st.tab = "projects"; st.arg = "deliverables"; st.views.projects = ""; pst.open = null; dst.data = null; dst.err = null; dst.refresh();`, ctx);
   const html = box("p-deliv").innerHTML;
   assert.match(html, /class="kb-card err".*fleet-bench: not found/);
   assert.doesNotMatch(html, /<table/);
+  await drawDeliv(deliv());
+  ctx.answers["/api/deliverables"] = "fleet-bench: not found";
+  await vm.runInContext(`dst.refresh();`, ctx);
+  const kept = box("p-deliv").innerHTML;
+  assert.match(kept, /class="kb-card err">Last read kept[^<]*fleet-bench: not found.*<table/s, "the error sits above the rows the last good read gave");
 });
 
 test("a page read that gets no answer says agent-web did not answer, never a bare network error", async () => {
@@ -869,7 +875,7 @@ const reqs = () => ({
 });
 const drawLadder = async (l) => {
   ctx.answers = { "/api/stages": l, "/api/stages/requirements": reqs(), "/api/projects": list() };
-  vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; renderProjects(); pRead();`, ctx);
+  vm.runInContext(`pCount.ladder = null; st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; ladst.data = null; reqst.data = null; queryStale("/api/stages"); queryStale("/api/stages/requirements"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   return { stages: box("p-lstages").innerHTML, reqs: box("p-lreqs").innerHTML };
 };
@@ -991,6 +997,8 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
 test("an infra project gets the engineering and ops chips only, and a chip it lacks lands on its first", async () => {
   await settle(); await settle();
   const infra = card({ dept_tabs: ["engineering", "ops"] });
+  // The departments read within the stale time are memory's: this card's answer is a new read.
+  vm.runInContext(`QUERY.delete(${JSON.stringify(DEPT_API)})`, ctx);
   ctx.answers = {
     "/api/projects/demo/page": page, "/api/projects": list([infra]),
     [DEPT_API]: { says: "", product: { profile: "bnb", name: "demo", stage: "beta", type: "infra", stage_rank: 3, depts: [dept("engineering", "Engineering"), dept("ops", "Ops")] } },
@@ -1027,6 +1035,7 @@ test("a project with no type has no department tabs and reads no departments", a
 test("a typed project's Overview says when its departments are not read, so a failed read is not a clean list", async () => {
   await settle(); await settle();
   const typed = card({ dept_tabs: ["legal"] });
+  vm.runInContext(`QUERY.delete(${JSON.stringify(DEPT_API)})`, ctx);
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects": list([typed]), [DEPT_API]: new TypeError("NetworkError when attempting to fetch resource.") };
   draw(list([typed]), "bnb/demo");
   await settle(); await settle();

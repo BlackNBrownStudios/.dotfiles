@@ -262,15 +262,20 @@ test("the badge is the server's count, `?` when the read failed, and blank only 
   }
 });
 
-test("a failed count read shows `?`, and the next good read shows the count", async () => {
+test("a failed count read with no count held shows `?`, the next good read shows the count, and a failed one after keeps it", async () => {
   const fetch0 = ctx.fetch;
+  const fail = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "agent-ask failed" });
   try {
-    ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "agent-ask failed" });
+    run(`QUERY.delete("/api/home/waiting"); st.waiting = undefined`);
+    ctx.fetch = fail;
     await run("refreshWaiting()");
     assert.equal(run("st.waiting"), null);
     ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ count: 2, href: "#home" }) });
     await run("refreshWaiting()");
     assert.equal(run("st.waiting.count"), 2);
+    ctx.fetch = fail;
+    await run("refreshWaiting()");
+    assert.equal(run("st.waiting.count"), 2, "the last count read stays up under a failed re-read");
   } finally {
     ctx.fetch = fetch0;
   }

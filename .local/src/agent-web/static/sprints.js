@@ -67,34 +67,45 @@ function spgRows(d) {
 // The page shows in place of the list; the way back drops the version from the URL.
 function sprBack() { if (pst.open) pInner("sprint"); }
 
-const refreshSprints = coalesce(async () => {
-  if (spgShown()) { await spg.refresh(); return; }
-  if (!sprShown()) return;
-  const scope = sprScope();
-  if (scope) sprAcrossRead(scope);
-  try {
-    const got = await api("/api/sprints" + (scope ? "?scope=" + encodeURIComponent(scope) : ""));
-    if (scope === sprScope()) {
-      sprst.data = got; sprst.scope = scope; sprst.err = null;
-      if (!scope) pCountSet("sprints", got.rows.length);
+const sprPath = () => "/api/sprints" + (sprScope() ? "?scope=" + encodeURIComponent(sprScope()) : "");
+// By area across sprints reads every window, so it is its own read (/api/sprints/across) and the
+// open window never waits on it; a failed read is the table's one error.
+const sprAcrossPath = () => sprScope() && "/api/sprints/across?scope=" + encodeURIComponent(sprScope());
+
+// The pane's reads: one window's page while it shows, else the windows for the shown scope and,
+// under an opened project, By area across them. What this browser kept for the same scope draws
+// at once; another scope's answer is not this pane's. The server's caches mark them stale
+// (QUERY_READY), so a queue change reads them again.
+const sprQ = tblReads(spg, {
+  tab: "projects-sprints",
+  shown: () => spgShown() || sprShown(),
+  reads: () => (spgShown() ? [spg.path()] : [sprPath(), sprAcrossPath()]),
+  keys: ["/api/sprints", "/api/sprints/across"],
+  got(p, path) {
+    const mine = p.data !== undefined && p.path === path, failed = !!p.err && p.errPath === path;
+    if (p.key === "/api/sprints") {
+      if (mine) {
+        sprst.data = p.data; sprst.scope = sprScope();
+        if (!sprScope()) pCountSet("sprints", p.data.rows.length);
+      }
+      if (mine || failed) sprst.err = failed ? p.err : null;
+      return;
     }
-  } catch (e) { if (scope === sprScope()) sprst.err = e.message; }
-  if (st.tab === "projects") renderProjects();
+    if (!mine && !failed) return;
+    const got = mine ? p.data : { heads: [], lines: [], errors: [] };
+    sprst.across = failed ? { ...got, errors: [...(got.errors || []), p.err] } : got;
+    sprst.acrossScope = sprScope();
+  },
+  draw() { if (spgShown()) spg.render(); else if (st.tab === "projects") renderProjects(); },
 });
+// The shown sprint pane, drawn at once from what is held: sprShow reads what is stale or old (a
+// show, an open, an inner tab), refreshSprints reads it again whatever its age (an event).
+const sprShow = () => sprQ.show();
+const refreshSprints = () => { queryStale(["/api/sprints", "/api/sprints/across", "/api/sprints/page"]); return sprQ.show(); };
 
 // What the pane draws is the read for its own scope; another's is stale and waits for the next. A
 // failed re-read keeps this scope's last read, and the pane says so above it (stalePanel).
 const sprData = () => (sprst.data && sprst.scope === sprScope() ? sprst.data : null);
-
-// By area across sprints reads every window, so it is its own read (/api/sprints/across) and the
-// open window never waits on it; a failed read is the table's one error.
-async function sprAcrossRead(scope) {
-  let got;
-  try { got = await api("/api/sprints/across?scope=" + encodeURIComponent(scope)); } catch (e) { got = { heads: [], lines: [], errors: [e.message] }; }
-  if (scope !== sprScope()) return;
-  sprst.across = got; sprst.acrossScope = scope;
-  if (st.tab === "projects") renderProjects();
-}
 const sprAcrossData = () => (sprst.across && sprst.acrossScope === sprScope() ? sprst.across : null);
 
 // The windows `rows` as one table; a version is the link to its page.
