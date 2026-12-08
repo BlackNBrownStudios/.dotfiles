@@ -70,6 +70,12 @@ def row_since(mod, rule):
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+def bypass_skills(hand, cmd, cwd, stamp):
+    """The skills whose replaces rows one Bash call made at stamp hits, each row from its row_since."""
+    return dict.fromkeys(r["skill"] for r in hand[0].matches(cmd, cwd, hand[1])
+                         if stamp[:19] >= r.get("_since", ""))
+
+
 SKILL_PATH_RE = re.compile(r"skills/([\w.@+-]+(?:/[\w.@+-]+)*)")
 
 
@@ -275,9 +281,7 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
                                 yield kind, key, origin, ts, ""
                     if bypass and b.get("name") == "Bash":
                         cmd = str(inp.get("command") or "")
-                        for skill in dict.fromkeys(r["skill"] for r in
-                                                   bypass[0].matches(cmd, rec.get("cwd"), bypass[1])
-                                                   if stamp[:19] >= r.get("_since", "")):
+                        for skill in bypass_skills(bypass, cmd, rec.get("cwd"), stamp):
                             pending.setdefault(b.get("id") or id(b), []).append(
                                 ("bypass", skill, origin, ts, cmd))
         elif rtype == "user":
