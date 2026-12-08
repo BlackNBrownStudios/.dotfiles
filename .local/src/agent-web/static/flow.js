@@ -34,12 +34,12 @@ function railNode(n, open) {
     n.subs.map(railSub).join("") + `</button>`;
 }
 
-// A link's switch (hub-core `Toggle`): `on` holds it, `held` releases it, a session's claim is
-// `held` with no button (its holder releases it), and a gate pause or unread holds draw only the
-// state word, since a hold would change nothing there.
+// A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
+// a session's claim is `held` with no button (its holder releases it), and unread holds draw only
+// the state word.
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
-  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is on: hold it">on</button>`;
+  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
   if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(l.label)} is held: release it">held</button>`;
   if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
