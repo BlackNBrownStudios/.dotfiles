@@ -262,9 +262,9 @@ cmd_vs() {
   done
   b=$(baseline_pick "$label") || { say "no baseline $label: freeze one with fleet-bench forecast --baseline <label>"; return 1; }
   t=$(now)
-  local text=--text
-  [ "$json" = 1 ] && text=
-  bench_store vs --rows <(progress_since "$(jq -r .made_epoch <<<"$b")") --baseline <(printf '%s\n' "$b") --now "$t" ${text:+"$text"}
+  local opt=(--now "$t")
+  [ "$json" = 1 ] || opt+=(--text)
+  bench_store vs --rows <(progress_since "$(jq -r .made_epoch <<<"$b")") --baseline <(printf '%s\n' "$b") "${opt[@]}"
 }
 
 # new_forecast_scores <now> -> a score for each frozen forecast that resolved and has none yet.

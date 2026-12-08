@@ -55,6 +55,16 @@ fn hm(v: &Value) -> String {
         .map_or_else(|| "-".into(), |t| clock::local_hm(t.floor() as i64))
 }
 
+/// The number at `k` in `v`, 0 when it is none.
+fn num_at(v: &Value, k: &str) -> f64 {
+    v.at(k).as_f64().unwrap_or(0.0)
+}
+
+/// The value at `k` in `v` as jq interpolates it.
+fn txt(v: &Value, k: &str) -> String {
+    v.at(k).text()
+}
+
 /// One sample row: the fields the flow reads.
 struct Row<'a> {
     epoch: f64,
@@ -82,6 +92,11 @@ impl<'a> Row<'a> {
     /// Its open phases, when it counts both.
     fn open(&self) -> Option<f64> {
         Some(self.total? - self.done?)
+    }
+
+    /// Its open phases, 0 when it does not count both or counts more done than total.
+    fn open0(&self) -> f64 {
+        self.open().unwrap_or(0.0).max(0.0)
     }
 
     /// Finished, or every phase done.
@@ -184,26 +199,60 @@ impl Sum {
 pub struct Log<'a> {
     rows: Vec<Row<'a>>,
     steps: Vec<Step<'a>>,
+    /// Row indexes in epoch order, and in session order: a baseline scored per sample asks
+    /// both for every session, and a scan of the whole log each time took seconds.
+    by_epoch: Vec<usize>,
+    by_sid: Vec<usize>,
 }
 
 impl<'a> Log<'a> {
     pub fn new(values: &'a [Value]) -> Log<'a> {
         let rows: Vec<Row> = values.iter().filter_map(Row::new).collect();
         let steps = steps(&rows);
-        Log { rows, steps }
+        let mut by_epoch: Vec<usize> = (0..rows.len()).collect();
+        by_epoch.sort_by(|&a, &b| rows[a].epoch.total_cmp(&rows[b].epoch));
+        let mut by_sid = by_epoch.clone();
+        by_sid.sort_by(|&a, &b| json::cmp(rows[a].sid, rows[b].sid));
+        Log {
+            rows,
+            steps,
+            by_epoch,
+            by_sid,
+        }
+    }
+
+    /// The rows sampled at `e`.
+    fn at_epoch(&self, e: f64) -> impl Iterator<Item = &Row<'a>> {
+        let lo = self.by_epoch.partition_point(|&i| self.rows[i].epoch < e);
+        let hi = self.by_epoch.partition_point(|&i| self.rows[i].epoch <= e);
+        self.by_epoch[lo..hi].iter().map(|&i| &self.rows[i])
+    }
+
+    /// The rows of session `sid`, in epoch order.
+    fn of_sid(&self, sid: &Value) -> impl Iterator<Item = &Row<'a>> {
+        let by = |i: &usize| json::cmp(self.rows[*i].sid, sid);
+        let lo = self.by_sid.partition_point(|i| by(i) == Ordering::Less);
+        let hi = self.by_sid.partition_point(|i| by(i) != Ordering::Greater);
+        self.by_sid[lo..hi].iter().map(|&i| &self.rows[i])
     }
 
     /// The newest sample at or before `t`.
     fn last_at(&self, t: f64) -> Option<f64> {
-        max(self.rows.iter().map(|r| r.epoch).filter(|&e| e <= t))
+        let k = self.by_epoch.partition_point(|&i| self.rows[i].epoch <= t);
+        k.checked_sub(1).map(|k| self.rows[self.by_epoch[k]].epoch)
+    }
+
+    /// The first sample after `t`.
+    fn first_after(&self, t: f64) -> Option<f64> {
+        let k = self.by_epoch.partition_point(|&i| self.rows[i].epoch <= t);
+        self.by_epoch.get(k).map(|&i| self.rows[i].epoch)
     }
 
     /// The open phases in the newest sample at or before `t`.
     fn open_at(&self, t: f64) -> f64 {
         let Some(s) = self.last_at(t) else { return 0.0 };
-        self.rows
-            .iter()
-            .filter(|r| r.epoch == s && !r.finished)
+        self.at_epoch(s)
+            .filter(|r| !r.finished)
             .filter_map(Row::open)
             .filter(|&o| o > 0.0)
             .sum()
@@ -277,7 +326,7 @@ fn group_steps<'a>(r: &[&Row<'a>], s: &[Start], last: f64) -> Vec<Step<'a>> {
     let mut out = vec![open_step(r0, s, first, &z)];
     out.extend(r.windows(2).map(|w| tick_step(w[0], w[1], &z)));
     if rl.epoch < last && !s.iter().any(|x| x.epoch > r0.epoch) {
-        let left = rl.open().unwrap_or(0.0).max(0.0);
+        let left = rl.open0();
         out.push(Step {
             epoch: rl.epoch,
             left,
@@ -290,7 +339,7 @@ fn group_steps<'a>(r: &[&Row<'a>], s: &[Start], last: f64) -> Vec<Step<'a>> {
 /// A group's first step: its plan starts here, new when no session started the plan before it,
 /// else resumed with the open phases and the end of the session that held it last.
 fn open_step<'a>(r0: &Row<'a>, s: &[Start], first: &Start, z: &Step<'a>) -> Step<'a> {
-    let o = r0.open().unwrap_or(0.0).max(0.0);
+    let o = r0.open0();
     let new = first.sid == r0.sid && first.epoch == r0.epoch;
     let before = |x: &&Start| {
         x.epoch < r0.epoch || (x.epoch == r0.epoch && json::cmp(x.sid, r0.sid) == Ordering::Less)
@@ -409,8 +458,8 @@ fn hourly(st: &[&Step], a: f64, o0: f64) -> Value {
 
 /// flow's text, with the hourly lines when `f` has them.
 pub fn flow_text(f: &Value) -> String {
-    let num = |k: &str| f.at(k).as_f64().unwrap_or(0.0);
-    let t = |k: &str| f.at(k).text();
+    let num = |k: &str| num_at(f, k);
+    let t = |k: &str| txt(f, k);
     let mut out = vec![
         format!(
             "flow {} -> {} ({}h)",
@@ -436,13 +485,13 @@ pub fn flow_text(f: &Value) -> String {
         )
     });
     out.extend(breakdown_lines(f));
-    out.iter().map(|l| l.clone() + "\n").collect()
+    out.join("\n") + "\n"
 }
 
 /// flow text's in, open, abandoned and resumed lines.
 fn balance_lines(f: &Value) -> Vec<String> {
-    let num = |k: &str| f.at(k).as_f64().unwrap_or(0.0);
-    let t = |k: &str| f.at(k).text();
+    let num = |k: &str| num_at(f, k);
+    let t = |k: &str| txt(f, k);
     let mut out = Vec::new();
     let less = if num("abandoned") > 0.0 {
         format!(", less {} abandoned", t("abandoned"))
@@ -486,14 +535,14 @@ fn breakdown_lines(f: &Value) -> Vec<String> {
     for p in f.at("by_project").items() {
         out.push(format!(
             "  {}: {} out, {} in, {} removed",
-            p.at("project").text(),
-            p.at("ticked").text(),
-            p.at("in").text(),
-            p.at("removed").text()
+            txt(p, "project"),
+            txt(p, "ticked"),
+            txt(p, "in"),
+            txt(p, "removed")
         ));
     }
     for x in f.at("hourly").items() {
-        let g = |k: &str| x.at(k).text();
+        let g = |k: &str| txt(x, k);
         out.push(format!(
             "  {}  +{} -{} in, {} out, scope {}, done {}",
             hm(x.at("hour")),
@@ -572,20 +621,12 @@ pub fn vs(log: &Log, b: &Value, t: f64) -> Result<Value, String> {
     let mut rows = vec![];
     for s in sched {
         let sid = s.at("session_id");
-        let cur = log
-            .rows
-            .iter()
-            .rev()
-            .find(|r| Some(r.epoch) == last && r.sid == sid);
+        let cur = last.and_then(|l| log.at_epoch(l).filter(|r| r.sid == sid).last());
         let mine: Vec<&Step> = st.iter().copied().filter(|x| x.sid == sid).collect();
         rows.push(vs_row(s, &mine, cur, t)?);
     }
-    let f = flow(log, m, t);
-    let fa = |k: &str| {
-        f.iter()
-            .find(|(x, _)| x == k)
-            .map_or(Value::Null, |(_, v)| v.clone())
-    };
+    let f = Value::Obj(flow(log, m, t));
+    let fa = |k: &str| f.at(k).clone();
     let total = |k: &str| n(rows.iter().filter_map(|r| r.at(k).as_f64()).sum());
     let mut states: Vec<&str> = rows.iter().filter_map(|r| r.at("state").as_str()).collect();
     states.sort_unstable();
@@ -627,7 +668,7 @@ pub fn vs(log: &Log, b: &Value, t: f64) -> Result<Value, String> {
 
 /// vs's text: the totals, then the sessions behind and ahead, the furthest off first.
 pub fn vs_text(v: &Value) -> String {
-    let t = |k: &str| v.at(k).text();
+    let t = |k: &str| txt(v, k);
     let states = v.at("states");
     let seen: Vec<String> = ["finished", "ahead", "on track", "behind", "gone"]
         .iter()
@@ -658,19 +699,19 @@ pub fn vs_text(v: &Value) -> String {
                 .split_once('/')
                 .map_or(target.as_str(), |(_, rest)| rest);
             let next = if state == "behind" {
-                r.at("next").text()
+                txt(r, "next")
             } else {
                 String::new()
             };
             out.push(format!(
                 "    {target}: {} of {} expected, {}{tail}{next}",
-                r.at("ticked").text(),
-                r.at("expected").text(),
-                r.at("min").text()
+                txt(r, "ticked"),
+                txt(r, "expected"),
+                txt(r, "min")
             ));
         }
     }
-    out.iter().map(|l| l.clone() + "\n").collect()
+    out.join("\n") + "\n"
 }
 
 /// When one baseline session ended by `t`: finished, gone (by the first sample that no longer
@@ -686,8 +727,7 @@ fn session_end(
     let sid = s.at("session_id");
     let left = need(s.at("left"), "a schedule left")?;
     let r: Vec<&Row> = log
-        .rows
-        .iter()
+        .of_sid(sid)
         .filter(|r| r.sid == sid && r.epoch > m && r.epoch <= t)
         .collect();
     // done when it says so, or once it has ticked as many phases as it had open, as vs counts it
@@ -706,10 +746,7 @@ fn session_end(
     }
     let seen = max(r.iter().map(|r| r.epoch)).unwrap_or(m);
     Ok(match last {
-        Some(l) if seen < l => (
-            min(log.rows.iter().map(|r| r.epoch).filter(|&e| e > seen)),
-            "gone",
-        ),
+        Some(l) if seen < l => (log.first_after(seen), "gone"),
         _ => (None, "open"),
     })
 }
@@ -735,12 +772,20 @@ pub fn forecast_score(log: &Log, b: &Value, t: f64, hz: f64) -> Result<Option<Va
     } else {
         t
     };
-    Ok(Some(score_obj(b, t, m, end, &ends, &flow(log, m, end))))
+    let f = Value::Obj(flow(log, m, end));
+    Ok(Some(score_obj(b, t, m, end, &ends, &f)))
 }
 
 /// A resolved baseline's score: `ends` holds each scheduled session's end and how it ended, `end`
 /// the last of them, or `t` when some are still open, and `f` the flow from `m` to `end`.
-fn score_obj(b: &Value, t: f64, m: f64, end: f64, ends: &[(Option<f64>, &str)], f: &Obj) -> Value {
+fn score_obj(
+    b: &Value,
+    t: f64,
+    m: f64,
+    end: f64,
+    ends: &[(Option<f64>, &str)],
+    f: &Value,
+) -> Value {
     let open = ends.iter().filter(|(e, _)| e.is_none()).count();
     let ratio = |p: &Value| match p.as_f64() {
         Some(p) if p > m => n(round2((end - m) / (p - m))),
@@ -748,11 +793,7 @@ fn score_obj(b: &Value, t: f64, m: f64, end: f64, ends: &[(Option<f64>, &str)], 
     };
     let (p50, slow) = (b.at("last_p50"), b.at("last_slow"));
     let how = |h: &str| n(ends.iter().filter(|e| e.1 == h).count() as f64);
-    let fa = |k: &str| {
-        f.iter()
-            .find(|(x, _)| x == k)
-            .map_or(Value::Null, |(_, v)| v.clone())
-    };
+    let fa = |k: &str| f.at(k).clone();
     let done = open == 0;
     Value::Obj(vec![
         ("label".into(), b.at("label").clone()),

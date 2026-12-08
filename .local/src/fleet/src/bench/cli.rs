@@ -135,7 +135,9 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
-        "flow" | "vs" | "forecast-scores" => flow_op(c)?,
+        "flow" => flow_cmd(c)?,
+        "vs" => vs_cmd(c)?,
+        "forecast-scores" => scores_cmd(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -233,52 +235,55 @@ fn number(c: &Call, flag: &str) -> Result<f64, String> {
         .map_err(|_| format!("{}: {flag} is a number", c.op))
 }
 
-/// The flow ops over the session samples in `--rows`.
-fn flow_op(c: &Call) -> Result<(), Fail> {
-    let rows = |c: &Call| -> Result<Vec<json::Value>, Fail> {
-        board::values(Path::new(need(c, "--rows")?)).map_err(Fail::Read)
-    };
-    match c.op.as_str() {
-        "flow" => {
-            flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
-            let (a, b) = (whole::<i64>(c, "--from")?, whole::<i64>(c, "--to")?);
-            let rows = rows(c)?;
-            let mut f = flow::flow(&flow::Log::new(&rows), a as f64, b as f64);
-            if c.flag("--hourly").is_none() {
-                f.retain(|(k, _)| k != "hourly");
-            }
-            let f = json::Value::Obj(f);
-            print(&match c.flag("--text") {
-                Some(_) => flow::flow_text(&f),
-                None => f.to_json() + "\n",
-            })
-        }
-        "vs" => {
-            flags_only(c, &["--rows", "--baseline", "--now", "--text"])?;
-            let t = whole::<i64>(c, "--now")?;
-            let b = board::first(Path::new(need(c, "--baseline")?)).map_err(Fail::Read)?;
-            let rows = rows(c)?;
-            let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
-            print(&match c.flag("--text") {
-                Some(_) => flow::vs_text(&v),
-                None => v.to_json() + "\n",
-            })
-        }
-        _ => {
-            flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
-            let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
-            let todo = board::values(Path::new(need(c, "--todo")?)).map_err(Fail::Read)?;
-            let rows = rows(c)?;
-            let log = flow::Log::new(&rows);
-            let mut out = String::new();
-            for b in &todo {
-                if let Some(s) = flow::forecast_score(&log, b, t as f64, hz).map_err(Fail::Read)? {
-                    out += &(s.to_json() + "\n");
-                }
-            }
-            print(&out)
+/// Every JSON value of the file a flag names, in order.
+fn values_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// `v` as compact JSON, or as its text with --text.
+fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result<(), Fail> {
+    print(&match c.flag("--text") {
+        Some(_) => text(v),
+        None => v.to_json() + "\n",
+    })
+}
+
+/// flow: what came in and went out between --from and --to over the samples in --rows.
+fn flow_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
+    let (a, b) = (whole::<i64>(c, "--from")?, whole::<i64>(c, "--to")?);
+    let rows = values_flag(c, "--rows")?;
+    let mut f = flow::flow(&flow::Log::new(&rows), a as f64, b as f64);
+    if c.flag("--hourly").is_none() {
+        f.retain(|(k, _)| k != "hourly");
+    }
+    render(c, &json::Value::Obj(f), flow::flow_text)
+}
+
+/// vs: the --baseline forecast against the samples in --rows at --now.
+fn vs_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows", "--baseline", "--now", "--text"])?;
+    let t = whole::<i64>(c, "--now")?;
+    let b = json_flag(c, "--baseline")?;
+    let rows = values_flag(c, "--rows")?;
+    let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
+    render(c, &v, flow::vs_text)
+}
+
+/// forecast-scores: one line per baseline in --todo that resolves at --now.
+fn scores_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
+    let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
+    let todo = values_flag(c, "--todo")?;
+    let rows = values_flag(c, "--rows")?;
+    let log = flow::Log::new(&rows);
+    let mut out = String::new();
+    for b in &todo {
+        if let Some(s) = flow::forecast_score(&log, b, t as f64, hz).map_err(Fail::Read)? {
+            out += &(s.to_json() + "\n");
         }
     }
+    print(&out)
 }
 
 pub fn run(args: &[String]) -> i32 {
