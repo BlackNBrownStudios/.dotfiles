@@ -406,13 +406,18 @@ pub struct AppBuild {
     pub tag: String,
     /// The workflow with its tag or run id folded out (`Release builds`, `Steam (dodginballs)`).
     pub workflow: String,
-    /// `queued 2m`, `in progress 14m`, `success`, `failed`, `cancelled`.
+    /// `queued`, `in progress`, `success`, `failed`, `cancelled`: what the state facet matches.
+    pub state: String,
+    /// The state with how long a live run has gone: `queued 2m`, `in progress 14m`.
     pub state_text: String,
     pub level: Level,
     /// Queued or in progress.
     pub live: bool,
-    /// When it started (queued: when it was created), with the date.
+    /// When it started (queued: when it was created), what the table sorts `started` by.
+    pub started: i64,
     pub started_text: String,
+    /// When it finished, none while it runs; what the table sorts `ended` by.
+    pub ended: Option<i64>,
     /// When it finished, with the date; `-` while it runs.
     pub ended_text: String,
     pub url: String,
@@ -512,25 +517,33 @@ impl Releases {
 
 fn app_build(r: &Run, tag: &str) -> AppBuild {
     let took = crate::run_detail::took_text(r.took);
-    let state_text = match (r.state.as_str(), r.conclusion.as_deref()) {
-        ("queued", _) => format!("queued {took}"),
-        ("running", _) => format!("in progress {took}"),
+    let state = match (r.state.as_str(), r.conclusion.as_deref()) {
+        ("queued", _) => "queued".into(),
+        ("running", _) => "in progress".into(),
         (_, Some("failure" | "startup_failure")) => "failed".into(),
         (_, Some("timed_out")) => "timed out".into(),
         (_, Some(c)) if !c.is_empty() => c.replace('_', " "),
         (s, _) => s.to_string(),
     };
     let live = matches!(r.state.as_str(), "queued" | "running");
+    let state_text = if live {
+        format!("{state} {took}")
+    } else {
+        state.clone()
+    };
     let ended = (!live)
         .then(|| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .flatten();
     AppBuild {
         tag: tag.to_string(),
         workflow: builds::timed_as(&r.workflow, &r.path),
+        state,
         state_text,
         level: r.level,
         live,
+        started: r.started,
         started_text: dated(r.started),
+        ended,
         ended_text: ended.map_or("-".into(), dated),
         url: r.url.clone(),
     }

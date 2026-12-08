@@ -126,7 +126,7 @@ impl Row for AppBuild {
         match col {
             "tag" => Val::word(&self.tag),
             "workflow" => Val::word(&self.workflow),
-            "state" => Val::word(&self.state_text),
+            "state" => Val::word(&self.state),
             "started" => Val::word(&self.started_text),
             "ended" => Val::word(&self.ended_text),
             _ => Val::None,
@@ -138,6 +138,15 @@ impl Row for AppBuild {
             "running" => self.live,
             "failed" => self.level == releases::Level::Bad,
             _ => true,
+        }
+    }
+
+    /// Times sort by their seconds; a live run has no end, so it sorts with the unfinished.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "started" => Val::Num(self.started as f64),
+            "ended" => self.ended.map(|e| e as f64).into(),
+            _ => self.val(col),
         }
     }
 }
@@ -223,6 +232,7 @@ impl Row for Cut {
         match col {
             "at" => self.at.map(|a| a as f64).into(),
             "wall" => self.wall.map(|w| w as f64).into(),
+            "wait" => self.wait.map(|w| w as f64).into(),
             _ => self.val(col),
         }
     }
@@ -417,6 +427,36 @@ mod tests {
     }
 
     #[test]
+    fn builds_sort_by_time_and_facet_on_the_state_word() {
+        let build = |tag: &str, started: i64, took: &str| AppBuild {
+            tag: tag.into(),
+            state: "in progress".into(),
+            state_text: format!("in progress {took}"),
+            started,
+            started_text: if started < 100 {
+                "12-30 10:00"
+            } else {
+                "01-02 10:00"
+            }
+            .into(),
+            live: true,
+            ..Default::default()
+        };
+        let rows = vec![build("new", 200, "3m"), build("old", 50, "12m")];
+        assert_eq!(
+            kept(&rows, "state:=\"in progress\"", ""),
+            2,
+            "the elapsed time is not in the facet"
+        );
+        let v = View::new::<AppBuild>("", "", "started", "asc");
+        assert_eq!(
+            v.summary(&rows).0[0].tag,
+            "old",
+            "by seconds, not by the MM-DD text"
+        );
+    }
+
+    #[test]
     fn cuts_chip_on_their_state_and_filter_by_app() {
         let cut = |app: &str, state: &str, wall: i64| Cut {
             app: app.into(),
@@ -430,6 +470,15 @@ mod tests {
         assert_eq!(kept(&rows, "app:site", ""), 1);
         let v = View::new::<Cut>("", "", "wall", "asc");
         assert_eq!(v.summary(&rows).0[0].app, "site", "shortest wall first");
+        let mut waits = rows.clone();
+        waits[0].wait = Some(180);
+        waits[1].wait = Some(720);
+        let v = View::new::<Cut>("", "", "wait", "asc");
+        assert_eq!(
+            v.summary(&waits).0[0].app,
+            "game",
+            "3m before 12m, by seconds"
+        );
     }
 
     #[test]

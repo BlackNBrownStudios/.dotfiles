@@ -134,7 +134,8 @@ pub struct Cut {
     pub wall_text: String,
     /// `wall` against the nearest older cut's.
     pub wall_vs_text: String,
-    /// Runner wait summed over its runs.
+    /// Runner wait summed over its runs, seconds; what the table sorts `wait` by.
+    pub wait: Option<i64>,
     pub wait_text: String,
     pub reached_text: String,
     pub prs_text: String,
@@ -390,6 +391,7 @@ fn cut_rows(
                 .iter()
                 .find(|o| !o.is_empty())
                 .and_then(|o| wall_of(o));
+            let wait = wait_sum(rs);
             Cut {
                 app: project.to_string(),
                 tag: s.tag.clone(),
@@ -402,7 +404,8 @@ fn cut_rows(
                 wall,
                 wall_text: took_text(wall),
                 wall_vs_text: vs_text(wall, before),
-                wait_text: took_text(wait_sum(rs)),
+                wait,
+                wait_text: took_text(wait),
                 reached_text: s.reached_text.clone(),
                 prs_text: s.prs_text.clone(),
                 href: link(project, &s.tag).href(),
