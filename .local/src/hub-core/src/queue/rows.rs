@@ -276,15 +276,17 @@ impl crate::table::Row for QueueRow<'_> {
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),
-            // A review row's PR as the store has it now, else its own session's CI word.
+            // A review row's PR when it is merged, closed or a draft; else its own session's CI
+            // word, fresher than the store's (a 10-minute sync), which is the fallback.
             "ci" => text(
                 self.pr
-                    .and_then(pr_live::Live::word)
+                    .and_then(pr_live::Live::settled)
                     .or_else(|| {
                         self.own()
                             .and_then(|h| h.ci.as_deref())
                             .map(str::to_lowercase)
                     })
+                    .or_else(|| self.pr.and_then(pr_live::Live::ci_word))
                     .as_deref(),
             ),
             "session" => text(

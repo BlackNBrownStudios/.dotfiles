@@ -11,7 +11,7 @@
 //! `Kblack0610/.dotfiles`). A bare `#N` names no repo and is never guessed.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -39,19 +39,26 @@ impl Live {
         self.state.eq_ignore_ascii_case("OPEN")
     }
 
-    /// The queue row's `ci` cell: `merged` or `closed` for a PR that is no longer open, `draft`
-    /// for a draft, else its CI in lower case (`pass`, `pending`, `fail`, `none`). None when the
-    /// row has no state, so the cell falls back to the session's word.
-    pub fn word(&self) -> Option<String> {
+    /// What the PR is when its CI is not the news: `merged` or `closed` for one no longer open,
+    /// `draft` for a draft. None for an open PR, and for a row with no state.
+    pub fn settled(&self) -> Option<String> {
         let state = self.state.trim();
-        if state.is_empty() {
+        if state.is_empty() || (self.open() && !self.draft) {
             return None;
         }
-        if !self.open() {
-            return Some(state.to_lowercase());
-        }
-        if self.draft {
-            return Some("draft".into());
+        Some(if self.open() {
+            "draft".into()
+        } else {
+            state.to_lowercase()
+        })
+    }
+
+    /// An open PR's CI as the store has it, in lower case (`pass`, `pending`, `fail`, `none`),
+    /// else `open`. The store syncs every 10 minutes, so the queue row prefers its live session's
+    /// CI word to this one. None for a row with no state.
+    pub fn ci_word(&self) -> Option<String> {
+        if self.state.trim().is_empty() {
+            return None;
         }
         Some(
             self.ci
@@ -60,6 +67,11 @@ impl Live {
                 .filter(|c| !c.is_empty())
                 .map_or_else(|| "open".into(), str::to_lowercase),
         )
+    }
+
+    /// The queue row's `ci` cell with no session to ask: `settled`, else `ci_word`.
+    pub fn word(&self) -> Option<String> {
+        self.settled().or_else(|| self.ci_word())
     }
 }
 
@@ -138,24 +150,59 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Option<Result<Prs, String>> 
     })
 }
 
-type Answer = Option<(Instant, Result<Arc<Prs>, String>)>;
-static STORE_ANSWER: Mutex<Answer> = Mutex::new(None);
+/// The kept answer, and whether a caller is reading a new one now.
+struct Store {
+    answer: Option<(Instant, Result<Arc<Prs>, String>)>,
+    reading: bool,
+}
+static STORE: Mutex<Store> = Mutex::new(Store {
+    answer: None,
+    reading: false,
+});
+static READ_DONE: Condvar = Condvar::new();
 // mechanism: the store syncs every 10 minutes and a read is a second of CPU, so a queue read on
 // every queue file write (the hub TUI) or request (agent-web) reuses one answer for a minute
 const KEEP: Duration = Duration::from_secs(60);
 
+/// Ends a read: stores its answer (none when the read panicked, so the next caller reads again),
+/// clears `reading` and wakes the callers that had no answer to use.
+struct Reading(Option<Result<Arc<Prs>, String>>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        let mut k = STORE.lock().unwrap_or_else(|e| e.into_inner());
+        k.reading = false;
+        if let Some(r) = self.0.take() {
+            k.answer = Some((Instant::now(), r));
+        }
+        READ_DONE.notify_all();
+    }
+}
+
 /// `read`, one answer kept a minute for the process, a failed one too, so a broken store is named
-/// and not read on every refresh. The lock is held through a read, so callers at once share it.
+/// and not read on every refresh. One caller reads at a time, outside the lock: while it does, the
+/// others get the old answer, and wait for it only when there is none yet.
 pub fn kept(runner: &dyn Runner, items: &[Item]) -> Option<Result<Arc<Prs>, String>> {
     if !wanted(items) {
         return None;
     }
-    let mut k = STORE_ANSWER.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, r)) = k.as_ref().filter(|(at, _)| at.elapsed() < KEEP) {
-        return Some(r.clone());
+    let mut k = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if let Some((at, r)) = &k.answer {
+            if k.reading || at.elapsed() < KEEP {
+                return Some(r.clone());
+            }
+        }
+        if !k.reading {
+            break;
+        }
+        k = READ_DONE.wait(k).unwrap_or_else(|e| e.into_inner());
     }
+    k.reading = true;
+    drop(k);
+    let mut done = Reading(None);
     let r = read(runner, items)?.map(Arc::new);
-    *k = Some((Instant::now(), r.clone()));
+    done.0 = Some(r.clone());
     Some(r)
 }
 

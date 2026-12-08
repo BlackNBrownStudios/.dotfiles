@@ -260,6 +260,49 @@ fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
 }
 
 #[test]
+fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores() {
+    use crate::table::{Row, Val};
+    let i = Item {
+        state: State::Review,
+        ..Item::default()
+    };
+    let pr = |state: &str, draft: bool| pr_live::Live {
+        state: state.into(),
+        draft,
+        ci: Some("PASS".into()),
+        ..pr_live::Live::default()
+    };
+    let h = Health {
+        ci: Some("FAIL".into()),
+        ..Health::default()
+    };
+    let cell = |pr: Option<&pr_live::Live>, session: Seen| {
+        let row = QueueRow {
+            item: &i,
+            timing: Timing::default(),
+            start: None,
+            session,
+            stuck: None,
+            today: false,
+            pr,
+        };
+        match row.val("ci") {
+            Val::Text(t) => t,
+            v => panic!("ci cell: {v:?}"),
+        }
+    };
+    let (open, merged, draft) = (pr("OPEN", false), pr("MERGED", false), pr("OPEN", true));
+    assert_eq!(
+        cell(Some(&open), Seen::Own(&h)),
+        "fail",
+        "the session's word is fresher"
+    );
+    assert_eq!(cell(Some(&open), Seen::NotRead), "pass");
+    assert_eq!(cell(Some(&merged), Seen::Own(&h)), "merged");
+    assert_eq!(cell(Some(&draft), Seen::Own(&h)), "draft");
+}
+
+#[test]
 fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
     let item = |kv: &[(&str, &str)]| Item {
         model: kv
