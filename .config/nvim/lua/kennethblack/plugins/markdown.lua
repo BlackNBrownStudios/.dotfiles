@@ -277,10 +277,24 @@ return {
         { "low", "### Low" },
       }
 
+      -- A task set aside until its #due follow-up files under `### Parked`, below the lanes,
+      -- whatever its priority, which it keeps. Mirrors md::PARKED and the CLI's parked bucket.
+      local PARKED_TAG, PARKED_HEADING = "#parked", "### Parked"
+      local PARKED = #LANES + 2 -- bucket index: the lanes, the no-task bucket, then Parked
+
+      local function is_parked(line)
+        for _, t in ipairs((each_tag(line))) do
+          if line:sub(t.from, t.to):lower() == "parked" then
+            return true
+          end
+        end
+        return false
+      end
+
       -- Any `### `-heading / `---` rule this sweep owns (stripped, re-emitted only where a
       -- lane is non-empty). An unrelated authored heading is preserved as content.
       local function is_scaffold(l)
-        if l:match "^%-%-%-%s*$" or l:match "^###%s+Done%s*$" then
+        if l:match "^%-%-%-%s*$" or l:match "^###%s+Done%s*$" or l:lower():match "^###%s+parked%s*$" then
           return true
         end
         for _, lane in ipairs(LANES) do
@@ -334,9 +348,12 @@ return {
         return (text:match "^%[.%]" and "- " or "- [ ] ") .. text
       end
 
-      -- Which LANES index this scaffold line opens, or nil if it's a non-lane scaffold
-      -- (`---`, `### Done`) that closes the priority region.
+      -- Which bucket this scaffold line opens (a LANES index, or PARKED), or nil if it's a
+      -- non-lane scaffold (`---`, `### Done`) that closes the priority region.
       local function scaffold_lane(l)
+        if l:lower():match "^###%s+parked%s*$" then
+          return PARKED
+        end
         for i, lane in ipairs(LANES) do
           if l:lower():match("^###%s+" .. lane[1] .. "%s*$") then
             return i
@@ -386,7 +403,8 @@ return {
       end
 
       -- Pure rebuild of the `## Focus` body, grouped by priority + status:
-      -- `### Urgent`/`### High`/`### Normal`/`### Low` (open tasks), finished (`[x]`) under `--- / ### Done`;
+      -- `### Urgent`/`### High`/`### Normal`/`### Low` (open tasks), a #parked one under `### Parked`
+      -- whatever its priority, finished (`[x]`) under `--- / ### Done`;
       -- an in-progress `[/]` keeps its mark and sorts below the open rows of its lane. ALL lane headers + Done are emitted
       -- even when empty, so the columns stay put as stable drop targets, and the empty `- [ ]`
       -- slot goes. A task's #tag is the source of truth, but an untagged task sitting under a
@@ -403,10 +421,10 @@ return {
         local daily = kind == "daily"
         local default = lane_index(daily and FOCUS_DEFAULT_PRIORITY or DEFAULT_PRIORITY)
         local open, done, placeholder, had_scaffold = {}, {}, nil, false
-        for _ = 1, #LANES + 1 do
+        for _ = 1, PARKED do
           open[#open + 1] = {}
         end
-        local cur_lane = nil -- LANES index of the header we're under, else nil
+        local cur_lane = nil -- LANES index (or PARKED) of the header we're under, else nil
         -- Which bucket the last top-level line went to, so its indented children follow it.
         -- `last` is a LANES index, or 0 meaning the done bucket.
         local last = nil
@@ -480,7 +498,10 @@ return {
               last = nil
             elseif l:match "^%s*%- %[" then
               local _, lvl = strip_priority(l)
-              if lvl then
+              if is_parked(l) then
+                land(PARKED, l) -- parked whatever its priority, which it keeps
+                last = PARKED
+              elseif lvl then
                 local i = lane_index(lvl)
                 land(i, l) -- tag is the source of truth
                 last = i
@@ -488,8 +509,9 @@ return {
                 -- Untagged: inherit the lane it was dropped under, else take the default.
                 -- Either way it leaves here TAGGED - an open task with no stated priority used
                 -- to sort above `### Urgent`, outranking one explicitly marked urgent.
+                -- `### Parked` gives `#parked`.
                 local i = (inherit and cur_lane) or default
-                land(i, add_tag(l, "#" .. LANES[i][1]))
+                land(i, add_tag(l, i == PARKED and PARKED_TAG or "#" .. LANES[i][1]))
                 last = i
               end
             elseif l:match "%S" then
@@ -498,7 +520,7 @@ return {
             end
           end
         end
-        local tagged = false
+        local tagged = #open[PARKED] > 0
         for i = 1, #LANES do
           if #open[i] > 0 then
             tagged = true
@@ -518,7 +540,10 @@ return {
           out[#out + 1] = lane[2]
           vim.list_extend(out, in_progress_last(open[i]))
         end
-        out[#out + 1] = "" -- Done placeholder is always present too
+        out[#out + 1] = "" -- Parked and Done are always present too
+        out[#out + 1] = PARKED_HEADING
+        vim.list_extend(out, in_progress_last(open[PARKED]))
+        out[#out + 1] = ""
         out[#out + 1] = "---"
         out[#out + 1] = "### Done"
         for _, l in ipairs(done) do

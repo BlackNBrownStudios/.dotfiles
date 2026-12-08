@@ -483,6 +483,19 @@ load 'common'
     > "$HOME/.agent/queue/running/20261103-100500-side-fix.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -c '[.item.slug, .item.also]' <<<"$output")" = '["hand-fix",["side-fix"]]' ]
+  [ "$(jq -r .item.canary <<<"$output")" = null ]
+  # a running canary eval names itself in item.canary, behind a side item too: the shepherd's takeover closes its
+  # row with no branch check (ar-5878)
+  local c=canary-telemetry-r-1975-2026w50-haiku-ma
+  printf 'slug: %s\nproject: agent-runtime\nmode: oneshot\npriority: low\nfrom: canary\nagent: claude\nqueued: 2026-11-03T10:06:00Z\nsessions: sid-9\n---\nCanary eval\n' "$c" \
+    > "$HOME/.agent/queue/running/20261103-100600-$c.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.item.slug, .item.canary]' <<<"$output")" = "[\"hand-fix\",\"$c\"]" ]
+  # negative control: a sandboxed lane's item (its canary: id set) is dispatch's to score and close, so no canary here
+  printf 'canary: telemetry-r\n' | cat - "$HOME/.agent/queue/running/20261103-100600-$c.md" > "$HOME/c.md"
+  mv "$HOME/c.md" "$HOME/.agent/queue/running/20261103-100600-$c.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -c '[.item.slug, .item.canary, .item.also]' <<<"$output")" = "[\"hand-fix\",null,[\"side-fix\",\"$c\"]]" ]
 }
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {
@@ -828,9 +841,16 @@ load 'common'
   # a worker's run reads moved: while its item runs under the hub's name
   run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'moved:canary-x-2026w49 moved on (running in lab:dotfiles-agent-8)'
   assert_output "STALLED 2 dirty file(s), $step"
-  # negative controls: a closed canary, a sandboxed lane's canary (scored by dispatch's tail), an item that only
-  # starts with canary-, and any other item keep the PR wording
-  for it in 'moved:canary-x-2026w49 moved on (done)' 'own:canary-x-2026w49-codex' 'own:canary-score-fix' 'own:ar-1'; do
+  # every lane's canary runs that brief: a claude lane with a model (hp-victus agent-1 read "no PR" for 7h on
+  # 2026-12-07), a harness lane, and one beside a side item
+  for it in 'own:canary-x-2026w50-haiku-ma' 'own:canary-x-2026w50-codex' 'own:ar-2,canary-x-2026w50-sonnet-me'; do
+    local slug="canary-${it##*canary-}"
+    run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
+    assert_output "STALLED 2 dirty file(s), ${step//canary-x-2026w49/$slug}"
+  done
+  # negative controls: a closed canary, an item that only starts with canary-, one with no week, and any other
+  # item keep the PR wording
+  for it in 'moved:canary-x-2026w49 moved on (done)' 'own:canary-score-fix' 'own:canary-x-w49-haiku' 'own:ar-1'; do
     run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
     assert_output 'STALLED 2 dirty file(s), no PR'
   done

@@ -479,7 +479,8 @@ def write(d):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="agent-usage budget", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="agent-usage budget", description=__doc__.split("\n")[0],
+                                 allow_abbrev=False)  # the shell side keys the runner outcome on the full --write
     ap.add_argument("action", nargs="?", choices=["check"], help="check: exit 1 when $BUDGET_JSON needs a look")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--write", action="store_true", help="keep the budget as $BUDGET_JSON (the fleet-budget runner)")
