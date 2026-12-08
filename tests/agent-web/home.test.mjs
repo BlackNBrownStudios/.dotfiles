@@ -532,7 +532,7 @@ test("accept and reject post the id to their own route, and a refusal stays on t
   } finally { ctx.fetch = before; }
   assert.deepEqual(sent, [["/api/proposals/accept", '{"id":"a1"}'], ["/api/proposals/reject", '{"id":"a1"}']]);
   assert.match(vm.runInContext("hst.prop.err", ctx), /already decided/);
-  assert.equal(vm.runInContext("hst.prop.busy", ctx), null);
+  assert.equal(vm.runInContext(`mutating("prop:a1")`, ctx), false);
   vm.runInContext("hst.prop.err = null", ctx);
 });
 
@@ -561,7 +561,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
     errors: ["watches: no such dir"],
   }));
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");
-  assert.match(html, /<a href="#fleet\?s=failed">Workers overnight<\/a> <span class="cchip bad">bad<\/span> Workers overnight line <button class="btn sm" data-fix="Workers overnight">Queue a fix<\/button><\/div><div class="cline muted">wave-roll failed 02:10<\/div>/);
+  assert.match(html, /<a href="#fleet\?s=failed">Workers overnight<\/a> <span class="cchip bad">bad<\/span> Workers overnight line <button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/div><div class="cline muted">wave-roll failed 02:10<\/div>/);
   assert.match(html, /<a href="#sessions">Sessions<\/a> <span class="cchip warn">warn<\/span> Sessions line <\/div>/, "a warn row has no fix");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
@@ -740,7 +740,7 @@ test("an opened sheet row closes from its card: a refresh keeps the form, the ro
   const sheet = (id) => ({ kind: "sheet", need: "todo", project: "p", text: "sheet row", id, score: { human: true, holds: "", priority: "urgent", value: 1 } });
   const needs = [sheet("t-1"), sheet("a row with no id")];
   const html = draw(home({ needs }), [], ["sheet:t-1", "sheet:a row with no id"]);
-  assert.match(html, /data-close="t-1" data-closeproj="p".*data-closehow.*data-free data-closewhy.*data-closego>Close/s);
+  assert.match(html, /data-close="t-1" data-closeproj="p".*data-closehow.*data-free data-closewhy.*data-closego data-pending="close:t-1">Close/s);
   assert.match(html, /href="#projects\/all">Open the board/);
   assert.equal((html.match(/data-closego/g) || []).length, 1);
   // What was picked and typed is Home's state, so the next draw shows it again.
@@ -771,7 +771,7 @@ test("an opened sheet row closes from its card: a refresh keeps the form, the ro
     vm.runInContext(`hst.close["t-1"] = { how: "done:proof", why: "pr:9" }`, ctx);
     await close();
     assert.match(vm.runInContext(`hst.close["t-1"].err`, ctx), /t-1 is not open on the p sheet any more/);
-    assert.equal(vm.runInContext(`hst.close["t-1"].busy`, ctx), false);
+    assert.equal(vm.runInContext(`mutating("close:t-1")`, ctx), false);
     assert.equal(sent.filter(([k]) => k === "write").length, 1);
   } finally { ctx.fetch = before; vm.runInContext(`hst.close = {}`, ctx); }
 });
@@ -889,8 +889,8 @@ test("a hold's and a budget stop's opened card carry the control their text name
     { kind: "red", need: "red", project: "", text: "x is red", id: "red:x" },
   ];
   const html = draw(home({ needs }), [], ["hold:hold:dispatch", "budget:budget:claude-a", "red:red:x"]);
-  assert.match(html, /data-nact="hold:hold:dispatch" data-nkind="hold" data-ntarget="dispatch"><button class="btn sm" data-nask>Release<\/button>/);
-  assert.match(html, /data-nact="budget:budget:claude-a" data-nkind="budget" data-ntarget="claude-a"><input data-free data-nusd[^>]*><button class="btn sm" data-nask>Raise today<\/button>/);
+  assert.match(html, /data-nact="hold:hold:dispatch" data-nkind="hold" data-ntarget="dispatch"><button class="btn sm" data-nask data-pending="need:hold:hold:dispatch">Release<\/button>/);
+  assert.match(html, /data-nact="budget:budget:claude-a" data-nkind="budget" data-ntarget="claude-a"><input data-free data-nusd[^>]*><button class="btn sm" data-nask data-pending="need:budget:budget:claude-a">Raise today<\/button>/);
   assert.equal(html.split("data-nact=").length, 3, "no other kind has one");
   const asked = [], was = ctx.fetch;
   ctx.fetch = Object.assign(async (path, init) => { if (init?.body === undefined) return was(path, init); asked.push([path, init.body]); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ action: "x", output: "" }) }; }, { cards: true });
@@ -950,7 +950,7 @@ test("a refused budget raise keeps its armed confirm and the dollars typed, and 
     await vm.runInContext("runNeedAction('budget:budget:claude-a', 'budget', 'claude-a')", ctx);
     const a = vm.runInContext("hst.act['budget:budget:claude-a']", ctx);
     assert.match(a.err, /over the cap/);
-    assert.equal(a.busy, false);
+    assert.equal(vm.runInContext(`mutating("need:budget:budget:claude-a")`, ctx), false);
     assert.equal(a.ask, true, "the armed confirm stays, so Yes sends again");
     assert.equal(a.usd, "2.50");
   } finally { ctx.fetch = was; vm.runInContext("hst.act = {}", ctx); reads.length = 0; }

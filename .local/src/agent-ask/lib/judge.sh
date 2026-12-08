@@ -279,13 +279,19 @@ post_settle() {
 # route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
 # 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
 # for every other post) for a credential we hold, an action ask that names no human-only capability
-# key, or an action (a physical one, or a credential both checks looked at and found unheld: a sheet row, route_physical),
-# 1 when the ask is not routed. <extra> is non-empty for
-# a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
-# answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
+# key, or an action (a physical one, or a credential both checks looked at and found unheld: a sheet
+# row, route_physical), 1 when the ask is not routed. Only a question is routed: a gate or approval
+# (kind) is the asker's own stop, and an audit reviews an answer, so each needs the ask. <extra> is
+# non-empty for a blocker ask shared by the sessions it stops or a resume run on the answer: such an
+# action routes too (the hold carries the ask, route_physical), but is never refused, as sweep
+# refuses nothing (action_routable): a blocker or resume names work the refusal would strand.
 route_knowledge() {
   local f="$1" held type keys held_rc=0
-  [ "$2" = question ] && [ -z "$3" ] || return 1
+  [ "$2" = question ] && [ -z "$(field "$f" audit_of)" ] || return 1
+  if [ -n "$3" ]; then
+    action_routable "$f" && route_physical "$f" post && return 2
+    return 1
+  fi
   type="$(field "$f" judge_type)"
   case "$type" in
     credential_or_account)
@@ -316,28 +322,38 @@ route_knowledge() {
   return 1
 }
 
-# reroute_action <file>: the same route for a pending action ask that post left with the human (the
-# hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
-# and rejudge call it. A plain question only, as at post, and one no queue item waits on (its answer
-# releases that work, so the ask stays) and one no live session asked (it may be waiting on the ask). It refuses nothing: an unkeyed action, a held credential,
-# an unreadable queue, or a credential no check could see (held_credential rc 2) leave the ask as it is, since no asker is at the other end of a refusal.
-# Succeeds when the ask was routed.
-reroute_action() {
-  local f="$1" keys
-  [ "$(field "$f" status)" = pending ] && ! is_parked "$f" || return 1
-  [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" blocker)$(field "$f" audit_of)$(field "$f" resume)" ] || return 1
-  case "$(field "$f" judge_type)" in
+# action_routable <file>: the ask is an action the human must do that no check refuses: a physical
+# one, or a credential both checks looked at and found unheld (credential_unheld), named by a
+# human-only capability key. Refuses nothing: an unkeyed action, a held credential or one no check
+# could see (held_credential rc 2) leave the ask as it is.
+action_routable() {
+  local keys
+  case "$(field "$1" judge_type)" in
     human_physical_action) ;;
-    credential_or_account) credential_unheld "$(field "$f" question)" || return 1 ;;
+    credential_or_account) credential_unheld "$(field "$1" question)" || return 1 ;;
     *) return 1 ;;
   esac
+  keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
+  ! capability_unkeyed "$1" "$keys" >/dev/null 2>&1
+}
+
+# reroute_action <file>: the same route for a pending action ask that post left with the human (the
+# hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
+# and rejudge call it. A question that is no audit only, as at post, one no queue item waits on (its
+# answer releases that work, so the ask stays) and one no live session asked (it may be waiting on
+# the ask). It refuses nothing (action_routable), and an unreadable queue leaves the ask as it is,
+# since no asker is at the other end of a refusal. Succeeds when the ask was routed.
+reroute_action() {
+  local f="$1"
+  [ "$(field "$f" status)" = pending ] && ! is_parked "$f" || return 1
+  [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" audit_of)" ] || return 1
+  case "$(field "$f" judge_type)" in human_physical_action | credential_or_account) ;; *) return 1 ;; esac
   # A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
   local sid
   while IFS= read -r sid; do [ -z "$(live_row "$sid")" ] || return 1; done < <(ask_sessions "$f")
   load_queue_asks
   [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$(field "$f" id)" || return 1
-  keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
-  ! capability_unkeyed "$f" "$keys" >/dev/null 2>&1 || return 1
+  action_routable "$f" || return 1
   route_physical "$f" sweep
 }
 
@@ -366,20 +382,27 @@ capability_unkeyed() {
 # route_physical <file> <when>: an action is no decision, so the pending ask becomes a `run(` row at
 # `#high` on the project's human sheet, which Needs you counts under To do (a `chore(` row with no
 # priority was never counted), and a resource hold `human-<id>` the waiting work checks (agent-hold
-# check), and is cancelled "routed at <when>" (post or sweep). Prints what was filed on stderr,
-# nothing on stdout. Fails, filing no hold, when the sheet row cannot be added (no sheet for the
-# project), and the ask stays the human's.
+# check), and is cancelled "routed at <when>" (post or sweep), its `routed_hold:` naming the hold.
+# An ask with a resume or a blocker has work to start on the answer, so its hold carries it (`set
+# --ask`): the release answers it `done` (agent-ask released), which runs the resume and tells each
+# session on the blocker, and a later post on that blocker joins it (blocker_ask). Prints what was
+# filed on stderr, nothing on stdout. Fails, filing no hold, when the sheet row cannot be added (no
+# sheet for the project), and the ask stays the human's.
 # The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
 route_physical() {
-  local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0
+  local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0 carry=() then=""
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
   board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
   q="$(board_text "$(field "$f" question)")"
   hold="human-$id"
+  if [ -n "$(field "$f" resume)$(field "$f" blocker)" ]; then
+    carry=(--ask "$id")
+    then=" Its release answers ask $id done, which runs its resume and tells each session on it."
+  fi
   # The hold first: work waits on it, and a row the human could not tie to a hold would be a
   # second copy of the ask. A row that fails takes the hold back.
   # shellcheck disable=SC2086 # a word list
-  if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask \
+  if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask "${carry[@]}" \
       "the human must: $q (agent-ask $id, a row on the $project sheet); release when done" >/dev/null 2>&1; then
     echo "agent-ask $when: an action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
@@ -394,14 +417,39 @@ route_physical() {
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
   [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
-  if ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+  # routed_hold first: it is inert on a pending ask (is_routed), and an ask cancelled without it
+  # would be one no release answers.
+  if ! fm_set "$f" routed_hold "$hold" ||
+      ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
     echo "agent-ask $when: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+  echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
 }
+
+# is_routed <file>: the ask was routed to the human's sheet (route_physical): cancelled, its
+# `routed_hold:` naming the hold.
+is_routed() { [ "$(field "$1" status)" = cancelled ] && [ -n "$(field "$1" routed_hold)" ]; }
+
+# hold_stands <hold>: agent-hold check reads it held (exit 1); free or unreadable reads as not.
+hold_stands() {
+  local rc=0
+  # shellcheck disable=SC2086 # a word list
+  $AGENT_ASK_HOLD_CMD check --no-caller "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+}
+
+# hold_free <hold>: agent-hold check reads it free (exit 0); held or unreadable reads as not.
+hold_free() {
+  # shellcheck disable=SC2086 # a word list
+  $AGENT_ASK_HOLD_CMD check --no-caller "$1" >/dev/null 2>&1
+}
+
+# routed_hold_stands <file>: the ask was routed and its hold is still set, so the human has not done
+# the action yet.
+routed_hold_stands() { is_routed "$1" && hold_stands "$(field "$1" routed_hold)"; }
 
 ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }
 

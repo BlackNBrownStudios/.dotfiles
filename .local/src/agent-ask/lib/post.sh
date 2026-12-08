@@ -453,12 +453,13 @@ derive_blocker() {
 }
 
 # blocker_ask <key>: the oldest pending ask on that blocker that can take another session: one with
-# no resume of its own command.
+# no resume of its own command. One routed to the human's sheet whose hold still stands counts as
+# pending (routed_hold_stands): a second post would file a second row for the same act.
 blocker_ask() {
   local f
   while IFS= read -r f; do
     load_ask "$f"
-    [ "${ASK[status]:-}" = pending ] || continue
+    [ "${ASK[status]:-}" = pending ] || routed_hold_stands "$f" || continue
     [ -z "${ASK[resume]:-}" ] || [ "${ASK[resume]}" = "$REOPEN_RESUME" ] || continue
     printf '%s\t%s\n' "${ASK[created]:-}" "$f"
   done < <(grep -lxF "blocker: $1" "$ASKS_ROOT"/*/*.md 2>/dev/null) | sort | awk -F'\t' 'NR == 1 { print $2 }'
@@ -468,11 +469,12 @@ blocker_ask() {
 ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
 
 # attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
-# the ask was answered or cancelled since it was found.
+# the ask was answered or cancelled since it was found; a routed one stays open while its hold stands
+# (routed_hold_stands).
 attach_session() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    [ "$(field "$1" status)" = pending ] || exit 1
+    [ "$(field "$1" status)" = pending ] || routed_hold_stands "$1" || exit 1
     grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
   ) 9>"$(dirname "$1")/.lock" || return 1
   queue_changed
@@ -480,9 +482,14 @@ attach_session() {
 
 # joined_reply <ask file> <attended subject> <headless subject> <wait>: a post that joined an
 # existing ask (a shared blocker, or the same question) says so, then prints that ask's id or,
-# with --wait, its answer.
+# with --wait, its answer. One routed to the human's sheet (`routed_hold:`) has no answer to wait
+# for: the session waits on that hold, told on its release, and post exits 2 as a routed post does.
 joined_reply() {
   local id; id="$(basename "$1" .md)"
+  if is_routed "$1"; then
+    echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet (ask $id); work that needs it waits on 'agent-hold check $(field "$1" routed_hold)', and its release tells this session." >&2
+    return 2
+  fi
   if [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ]; then
     { render_ask "$1"
       echo "$2 is already ask $id; this session waits on it too, and its answer comes here. End your turn on this question and its numbered options as written above."

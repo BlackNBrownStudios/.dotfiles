@@ -10,12 +10,12 @@
 // state, the queue and the asks push file events and re-read on those.
 const HOME_REFRESH_MS = 60e3;
 // `open` holds the Needs you rows opened under the table, by needKey.
-// `prop`: the proposal row opened and the id whose accept or reject is in flight.
+// `prop`: the proposal row opened and the last accept's or read's error.
 // `night`: Since last night (/api/briefing, hub_core::briefing::night) and its read error;
-// `fix`: per area, "busy", or what Queue a fix answered ({ ok, text }). `kept`: per read, when the
+// `fix`: per area, what Queue a fix answered ({ ok, text }). `kept`: per read, when the
 // answer on screen was read while it is still what this browser kept (query.js), and `reading`
 // while the list's read runs; Home says how old it is until each read lands.
-const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, busy: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
+const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
 
 // Since last night's answer: a new window offers every fix again; the last good read stays up
 // under a failed one.
@@ -148,12 +148,14 @@ async function refreshProposals() {
 const PROP_COLS = { stream: ["stream"], project: ["project"], proposal: ["proposal"], created: ["age", "n"], verb: ["action", "n"] };
 
 // One row, and under it when opened the record: why, the evidence and what accept runs.
+// Accept and Reject are one write's controls (mutate's pending, under `prop:<id>`): the clicked one
+// spins, the other is off until it answers.
 function propRow(p) {
-  const busy = hst.prop.busy === p.id ? " disabled" : "";
+  const pend = (verb) => pendingAttrs(`prop:${p.id}:${verb}`, { lock: `prop:${p.id}` });
   const row = `<tr class="prop" data-prop="${esc(p.id)}"><td>${esc(p.stream)}</td><td>${esc(p.project)}</td>` +
     `<td class="wrap">${esc(shownFull(p.title))}${p.error ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
-    `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${busy}>Accept</button> ` +
-    `<button class="btn sm" data-reject="${esc(p.id)}"${busy}>Reject</button></td></tr>`;
+    `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${pend("accept")}>Accept</button> ` +
+    `<button class="btn sm" data-reject="${esc(p.id)}"${pend("reject")}>Reject</button></td></tr>`;
   if (hst.prop.open !== p.id) return row;
   const link = /^https?:\/\//.test(p.evidence) ? `<a href="${esc(p.evidence)}" target="_blank" rel="noopener">${esc(p.evidence)}</a>` : esc(p.evidence);
   return row + `<tr class="wdet"><td colspan="5">${kvLine("Why", esc(p.why))}${kvLine("Evidence", link)}` +
@@ -201,11 +203,11 @@ function propSection(h) {
 
 // Accept or reject through agent-propose. What it says on failure stays on the page.
 async function propDecide(verb, id) {
-  hst.prop.busy = id; hst.prop.err = null;
+  if (mutating(`prop:${id}`)) return;
+  hst.prop.err = null;
   renderHome();
-  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, throws: true }); } catch (e) { hst.prop.err = e.message; }
-  hst.prop.busy = null;
-  refreshHome();
+  // Pending until Home is read again, so the decided row never offers its buttons twice.
+  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
 }
 
 const needKey = (n) => `${n.kind}:${n.id}`;
@@ -233,32 +235,33 @@ const NEED_ACTS = {
   budget: { name: "budget-raise", label: "Raise today", ask: (t, a) => `Raise ${t}'s budget by $${a.usd} for the rest of today?`, usd: true },
 };
 const needTarget = (n) => n.id.replace(/^[a-z]+:/, "");
+// A card's write, the one its Ask and its Yes run (mutate's pending).
+const needPend = (key) => `need:${key}`;
 function needAction(n) {
-  const d = NEED_ACTS[n.kind], key = needKey(n), a = hst.act[key] || {}, t = needTarget(n);
+  const d = NEED_ACTS[n.kind], key = needKey(n), a = hst.act[key] || {}, t = needTarget(n), pend = pendingAttrs(needPend(key));
   const usd = d.usd ? `<input data-free data-nusd value="${esc(a.usd || "")}" placeholder="dollars" inputmode="decimal" size="6">` : "";
   const go = a.ask
-    ? `<span class="q">${esc(d.ask(t, a))}</span><button class="btn sm primary" data-nyes${a.busy ? " disabled" : ""}>Yes, ${esc(d.label.toLowerCase())}</button><button class="btn sm" data-nno>Cancel</button>`
-    : `<button class="btn sm" data-nask${a.busy ? " disabled" : ""}>${a.busy ? "Working..." : esc(d.label)}</button>`;
+    ? `<span class="q">${esc(d.ask(t, a))}</span><button class="btn sm primary" data-nyes${pend}>Yes, ${esc(d.label.toLowerCase())}</button><button class="btn sm" data-nno>Cancel</button>`
+    : `<button class="btn sm" data-nask${pend}>${esc(d.label)}</button>`;
   return `<div class="opts" data-nact="${esc(key)}" data-nkind="${esc(n.kind)}" data-ntarget="${esc(t)}">${a.ask ? "" : usd}${go}</div>${errPanel(a.err)}`;
 }
 
 async function runNeedAction(key, kind, target) {
   const d = NEED_ACTS[kind], a = hst.act[key] ??= {};
-  if (a.busy) return;
-  a.busy = true; a.err = "";
+  a.err = "";
   renderHome();
   try {
-    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, throws: true });
+    await mutate({ action: d.name, params: d.usd ? { target, usd: (a.usd || "").trim() } : { target }, ask: true, pending: needPend(key), after: refreshHome, throws: true });
     hst.act[key] = null;
-    refreshHome();
+    renderHome();
   // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
-  } catch (e) { a.busy = false; a.err = e.message; renderHome(); }
+  } catch (e) { a.err = e.message; renderHome(); }
 }
 
 // Ask first; a budget needs a number the table will take before it asks.
 function needActClick(box, t) {
   const key = box.dataset.nact, kind = box.dataset.nkind, a = hst.act[key] ??= {};
-  if (a.busy) return;
+  if (mutating(needPend(key))) return;
   if (t.closest("[data-nyes]")) { runNeedAction(key, kind, box.dataset.ntarget); return; }
   if (t.closest("[data-nno]")) { a.ask = false; renderHome(); return; }
   if (!t.closest("[data-nask]")) return;
@@ -268,8 +271,8 @@ function needActClick(box, t) {
 }
 
 // A sheet row closes on its card as on the Board form (CLOSE_HOW), through the board's write. Its
-// choice, text, error and in-flight state live in hst.close by row id, so a refresh redraws them
-// (keepTyping keeps the focus). A row with no id (hub_core::home sends its text) is opened on the
+// choice, text and error live in hst.close by row id, so a refresh redraws them (keepTyping keeps
+// the focus); its write, the row's read included, is mutate's pending `close:<id>`. A row with no id (hub_core::home sends its text) is opened on the
 // Projects' Board instead, since only an id finds it there again.
 const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 const SHEET_CLOSE = ["drop", "done"].flatMap((verb) => CLOSE_HOW[verb].map(([how, l]) => [`${verb}:${how}`, `${verb}, ${l}`]));
@@ -279,7 +282,7 @@ function sheetClose(n) {
   const how = c.how || SHEET_CLOSE[0][0];
   return `<div class="opts"><select data-closehow>${SHEET_CLOSE.map(([v, l]) => `<option value="${v}"${v === how ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` +
     `<input data-free data-closewhy value="${esc(c.why || "")}" placeholder="why, or pr:123 / a URL">` +
-    `<button class="btn sm" data-closego${c.busy ? " disabled" : ""}>${c.busy ? "Closing..." : "Close"}</button></div>${errPanel(c.err)}`;
+    `<button class="btn sm" data-closego${pendingAttrs(`close:${n.id}`)}>Close</button></div>${errPanel(c.err)}`;
 }
 
 // Read the row fresh off the board by its id, so a row changed since Home drew it fails the write
@@ -287,20 +290,24 @@ function sheetClose(n) {
 // (`#row`), so it never takes the Board's view of /api/board.
 async function closeSheetRow(id, project) {
   const c = hst.close[id] ??= {};
-  if (c.busy) return;
+  if (mutating(`close:${id}`)) return;
   const [verb, how] = (c.how || SHEET_CLOSE[0][0]).split(":");
   const v = (c.why || "").trim();
   if (!v) { c.err = CLOSE_NEED[how]; renderHome(); return; }
-  c.busy = true; c.err = ""; renderHome();
-  try {
+  c.err = "";
+  renderHome();
+  const params = async () => {
     const got = await query(`/api/board?q=${encodeURIComponent(`id:=${id}`)}#row`, { stale: 0 });
     const r = (got.rows || []).find((x) => x.id === id && (x.project || "") === project && x.state !== "done");
     if (!r) throw new Error(`${id} is not open on the ${project || "its"} sheet any more. Refresh, or close it on Projects' Board.`);
-    await mutate({ route: "/api/board", params: { verb, [how]: v, ...rowTarget(r) }, invalidates: ["/api/board", "/api/projects"], throws: true });
+    return { verb, [how]: v, ...rowTarget(r) };
+  };
+  try {
+    await mutate({ route: "/api/board", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
     delete hst.close[id];
     hst.open.delete(`sheet:${id}`);
-    refreshHome();
-  } catch (e) { c.busy = false; c.err = e.message; renderHome(); }
+    renderHome();
+  } catch (e) { c.err = e.message; renderHome(); }
 }
 
 // One row of Needs you, and under it the record it opens: an ask or a session dialog the page can
@@ -352,8 +359,8 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
 function nightRow(r) {
   const f = hst.fix[r.name];
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
-    : f && f !== "busy" ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
-    : `<button class="btn sm" data-fix="${esc(r.name)}"${f === "busy" ? " disabled" : ""}>Queue a fix</button>`;
+    : f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
+    : `<button class="btn sm" data-fix="${esc(r.name)}"${pendingAttrs(`fix:${r.name}`)}>Queue a fix</button>`;
   const det = r.details.length ? `<div class="cline muted">${esc(r.details.join("; "))}</div>` : "";
   return `<div class="cline"><a href="${esc(r.link)}">${esc(r.name)}</a> ${cchip(r.level, r.level)} ${esc(r.line)} ${act}</div>${det}`;
 }
@@ -372,11 +379,9 @@ function nightSection() {
 // Queue a fix: the area's task, worded by hub-core, through the Flow tab's own POST.
 async function queueFix(name) {
   const r = hst.night && hst.night.rows.find((x) => x.name === name);
-  if (!r || !r.fix) return;
-  hst.fix[name] = "busy";
-  renderHome();
+  if (!r || !r.fix || mutating(`fix:${name}`)) return;
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, pending: `fix:${name}`, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
     hst.fix[name] = { ok: true, text: `queued ${out.out || ""}`.trim() };
   } catch (e) { hst.fix[name] = { ok: false, text: e.message }; }
   renderHome();

@@ -163,7 +163,7 @@ test("a day step on Day reads the day, not Work, and Work paints only on its own
   assert.match(vm.runInContext("st.views.log", ctx), /wday=2026-11-04/, "the step is Work's wday, so Work opens on that day");
   assert.equal(vm.runInContext("lst.day", ctx), "2026-11-04");
   assert.ok(fetched.some((u) => u.startsWith("/api/log?date=2026-11-04")), fetched.join(" "));
-  assert.ok(!fetched.some((u) => u.startsWith("/api/log/work")), `Work was not read: ${fetched.join(" ")}`);
+  assert.ok(!fetched.some((u) => u.startsWith("/api/tasks/work")), `Work was not read: ${fetched.join(" ")}`);
   vm.runInContext("wrk.render()", ctx);
   assert.equal(vm.runInContext(`$("log-work").innerHTML`, ctx), "kept", "a hidden Work table does not repaint");
 });

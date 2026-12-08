@@ -210,6 +210,20 @@ cmd_sweep() {
   done < <(ask_files "$scope" | sort)
 }
 
+# settle_released: answer each routed ask whose hold is gone, as its release does (agent-hold
+# release calls agent-ask released). A failed call, or a hold file removed by hand, would leave the
+# ask cancelled and its resume never run. Only an ask the hold carried (a resume or a blocker,
+# route_physical), and only once agent-hold reads the hold free (cmd_released); record_answer makes
+# it once, so a release racing this pass answers it one time.
+settle_released() {
+  local f
+  while IFS= read -r f; do
+    is_routed "$f" && [ -n "$(field "$f" resume)$(field "$f" blocker)" ] || continue
+    cmd_released "$(field "$f" id)" "$(field "$f" routed_hold)" 2>/dev/null || continue
+    echo "agent-ask: $(field "$f" id) answered done: its hold $(field "$f" routed_hold) is gone" >&2
+  done < <(ask_files --all | xargs -r -d '\n' grep -l '^routed_hold: .' 2>/dev/null)
+}
+
 # cmd_assume_due: fire every armed ask whose wait has passed. The verdict is read again first, and
 # anything that moved it inside the window (an error, a demote, a row gone, a new recommendation)
 # drops the arm: the human keeps the ask, and only a hand-run sweep arms it again. A session in a
@@ -239,6 +253,7 @@ cmd_assume_due() {
     cmd_answer --by judge "${ASK[id]}" "$ans"
   done < <(ask_files --all | xargs -r -d '\n' grep -l '^assume_at: .' 2>/dev/null |
     ask_open_files)
+  settle_released
   cmd_expire
   standing_pass
   # Last, so a stalled call never holds expiry.

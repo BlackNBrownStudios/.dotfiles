@@ -391,7 +391,7 @@ chain_phase() {
   assert_not_called 'claude-acct park lab/game-agent-l1'
   [ -n "$(qitem running now-one)" ] || fail "the urgent item did not start after the park"
   assert_equal "$(outcome)" WORKED
-  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for urgent now-one' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
   [ -f "$FLEET_DISPATCH_DIR/preempted/l2" ] || fail "no preempt marker for l2: the rest window reads it (ar-3470)"
 }
 
@@ -492,7 +492,7 @@ chain_phase() {
   assert_called 'claude-acct park lab/game-agent-l2 --why preempt --for new-ask'
   [ -n "$(qitem running new-ask)" ] || fail "the fresh ask did not start after the park"
   [ -n "$(qitem queued old-ask)" ] || fail "the old ask started on the units the park freed"
-  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_DIR/log.md" || fail "no preempted log line"
+  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
 }
 
 @test "preempt: a session running a fresh ask is never a victim, nor one preempted under DISPATCH_PREEMPT_REST ago" {
@@ -656,6 +656,25 @@ last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
+}
+
+# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
+# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
+@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  six_of_six_units
+  export DISPATCH_TARGET_AWAY=10
+  fleet_state 10
+  agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -s "$f" ] || fail "no room record"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
+  local n; n=$(wc -l < "$f")
+  # NEGATIVE CONTROL: a dry run reads the room but writes no record
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_equal "$(wc -l < "$f")" "$n"
 }
 
 @test "pass record: a start on the run floor writes started 1 and floor true (ar-5022)" {

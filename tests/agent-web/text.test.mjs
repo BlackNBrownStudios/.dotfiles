@@ -285,3 +285,59 @@ test("negative control: a fn in a write's patch or invalidates is refused; keyed
   assert.equal(plant(`mutate({ route: "/x", patch: () => alDrop(key) });`).length, 1);
   assert.deepEqual(plant(`mutate({ route: "/x", patch: { "/api/alerts": (d) => d }, invalidates: ["/api/alerts"], say: (m) => m });`), []);
 });
+
+// A write's busy state is mutate's pending (ui.js pendingAttrs, mutating, mutateMark): a tab keeps
+// no flag of its own beside it, so a redraw mid-write cannot draw a control free that is still
+// sending. The sweep refuses a hand-set or declared busy or saving flag, a dialog's old busy
+// argument, and an aria-busy anywhere but ui.js.
+const BUSY = [
+  [/\.(?:busy|saving)\s*=(?!=)/, "a hand-set busy flag"],
+  [/[{,]\s*(?:busy|saving)\s*:/, "a busy flag in a state object"],
+  [/\bdialogSay\([^)]*,\s*true\b/, "a dialog's busy argument"],
+  [/aria-busy/, "aria-busy set by hand"],
+];
+// One line each, with why it stays. waiting.js's answer card is a card lock, not a control: the
+// outbox row "move waiting.js's answer card lock onto mutate's pending" takes it.
+const BUSY_ALLOW = [["waiting.js", 'card.setAttribute("aria-busy", what ? "true" : "false");']];
+export const busyFlags = (all) => {
+  const bad = [];
+  for (const [name, src] of Object.entries(all)) {
+    if (name === "ui.js" || !/\.m?js$/.test(name)) continue;
+    src.split("\n").forEach((line, i) => {
+      if (BUSY_ALLOW.some(([f, l]) => f === name && line.includes(l))) return;
+      for (const [re, what] of BUSY) if (re.test(line)) bad.push(`${name}:${i + 1}: ${what}: use mutate's pending (pendingAttrs, mutating)`);
+    });
+  }
+  return bad;
+};
+
+test("no tab keeps a busy flag beside mutate's pending, and only ui.js sets aria-busy", () => {
+  assert.deepEqual(busyFlags(files()), []);
+  const real = files();
+  assert.deepEqual(BUSY_ALLOW.filter(([f, l]) => !(real[f] || "").includes(l)).map(([f]) => f), [], "an allowed line its file no longer holds: drop it");
+});
+
+test("negative control: a hand-set flag, a declared one, a saving flag, a dialog's busy and an aria-busy are refused; a local named busy is not", () => {
+  const real = files();
+  const planted = {
+    ...real,
+    "flow.js": real["flow.js"] + "\nrsw.busy = key;\n",
+    "board.js": real["board.js"] + '\nconst bx = { feed: null, busy: false };\n',
+    "focus.js": real["focus.js"] + "\nfcs.edit.saving = true;\n",
+    "queue.js": real["queue.js"] + '\ndialogSay(Q_DLG, "", true, "Adding...");\n',
+    "home.js": real["home.js"] + '\nb.setAttribute("aria-busy", "true");\n',
+  };
+  const said = busyFlags(planted).map((s) => s.replace(/:\d+:/, ":").split(": use")[0]);
+  assert.deepEqual(said.sort(), [
+    "board.js: a busy flag in a state object",
+    "flow.js: a hand-set busy flag",
+    "focus.js: a hand-set busy flag",
+    "home.js: aria-busy set by hand",
+    "queue.js: a dialog's busy argument",
+  ]);
+  // What is not a flag: a local holding a table that repaints, a color token, a series name, ui.js.
+  assert.deepEqual(busyFlags({
+    "x.js": 'const busy = all.find((t) => t.repaint());\nconst c = "var(--busy)";\nconst k = "cc:pool_busy";\nif (busy === t) go();\n',
+    "ui.js": 'b.setAttribute("aria-busy", "true");\n',
+  }), []);
+});

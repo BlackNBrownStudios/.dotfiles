@@ -150,14 +150,14 @@ real_epic_board() {
   run reconcile_plans
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 ,orphan-p3 orphan-p2'
-  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_JOURNAL"
   rm -f "$FLEET_DISPATCH_DIR/plans-filed"
   # held with nothing filed (its epic: new proposal waits): not marked filed, so the next pass tries again (ar-5605)
   stub agent-queue 'case "$1" in add) echo "agent-queue: x.md waits on its epic: new proposal in inbox-triage; nothing filed" >&2; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
   [ ! -e "$FLEET_DISPATCH_DIR/plans-filed" ] || fail "a plan whose add filed nothing is marked filed"
-  grep -q 'left orphan.md for next pass: .*nothing filed' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'left orphan.md for next pass: .*nothing filed' "$FLEET_DISPATCH_JOURNAL"
   # a checklist agent-queue refuses, on a project with no board: nothing to file it on, so it is said and not marked
   stub agent-queue 'case "$1" in add) echo "agent-queue: --plan x.md: could not read its Phases checklist: no ## Phases" >&2; exit 1 ;; esac; exit 0'
   run reconcile_plans
@@ -174,7 +174,7 @@ real_epic_board() {
   stub agent-queue 'case "$1" in add) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p2 -> game:gm-1"; exit 5 ;; esac; exit 0'
   run reconcile_plans
   assert_success
-  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'filed orphan.md to run its open phases' "$FLEET_DISPATCH_JOURNAL"
   run reconcile_plans
   assert_equal "$(wc -l < "$NOTES_FIXTURE/aq-adds")" 1
   grep -q -- "--plan $SANDBOX/orphan.md --project game --from auto:plans" "$NOTES_FIXTURE/aq-adds"
@@ -268,7 +268,7 @@ esac; exit 0'
   assert_equal "$(adds)" 1
   grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
   assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
-  grep -q 'filed orphan.md a phase for each loose row (ar-92)' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'filed orphan.md a phase for each loose row (ar-92)' "$FLEET_DISPATCH_JOURNAL"
   # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
   run reconcile_plans
   assert_equal "$(adds)" 1
@@ -333,7 +333,7 @@ esac; exit 0'
   run reconcile_plans
   assert_success
   refute_output --partial 'could not file the phases of'
-  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'left orphan.md: its open phases (2,3) already landed on items; tick its boxes' "$FLEET_DISPATCH_JOURNAL"
   grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"0"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
   run reconcile_plans
   assert_equal "$(adds)" 1
@@ -354,13 +354,13 @@ esac; exit 0'
   grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
   run grep -c -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
   assert_output 0
-  grep -q "plans left for another day: 1 (2 phases, 0 of them more than a whole day's); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today" "$FLEET_DISPATCH_DIR/log.md"
+  grep -q "plans left for another day: 1 (2 phases, 0 of them more than a whole day's); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today" "$FLEET_DISPATCH_JOURNAL"
   # the plan it left is named for fleet-bench's plans_unqueued, which leaves it out (plan_held_today, ar-6523)
   assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'day
   # the same day, the next pass: the budget is spent, nothing filed and nothing said again
   DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
   assert_equal "$(adds)" 2
-  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_JOURNAL")" 1
   # yesterday's filings spend nothing of today: orphan goes, and a record written before ar-7060 (no day) counts nothing
   sed -i "s/\t$(date +%F)\$/\t2000-01-01/" "$FLEET_DISPATCH_DIR/plans-filed"
   printf '%s\t1\n' "$SANDBOX/elsewhere.md" >> "$FLEET_DISPATCH_DIR/plans-filed"
@@ -377,11 +377,11 @@ esac; exit 0'
   assert_success
   assert_equal "$(adds)" 0
   # a pass that files nothing still says so, once a day, naming the plan no whole day fits
-  grep -q "plans left for another day: 1 (2 phases, 1 of them more than a whole day's); reconcile_plans files at most 0 phases a day" "$FLEET_DISPATCH_DIR/log.md"
+  grep -q "plans left for another day: 1 (2 phases, 1 of them more than a whole day's); reconcile_plans files at most 0 phases a day" "$FLEET_DISPATCH_JOURNAL"
   # more phases than a whole day's: held as big, which files only by hand
   assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'big
   DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
-  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_JOURNAL")" 1
   DISPATCH_PLAN_RECONCILE_DAY=lots run reconcile_plans
   assert_success
   assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
