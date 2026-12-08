@@ -1373,4 +1373,6 @@ pub fn build(
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]
+mod running_tests;
+#[cfg(test)]
 mod tests;
