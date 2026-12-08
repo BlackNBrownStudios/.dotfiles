@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::{failed, off, EventCache};
+use crate::cache::{failed, off, EventCache, Keep};
 use crate::infra::{paged, with_tables, ViewQuery};
 use crate::Shared;
 
@@ -29,12 +29,19 @@ const READ_FOR_SECS: u64 = 60;
 const READ_EVERY: Duration = Duration::from_secs(45);
 
 /// The one kept `judge-eval --all --json`, which Runners, Log's Judges and a judge's runner page
-/// read. A failed run is not kept, so the next request runs it again.
+/// read. A failed run is not kept, so the next request runs it again. It is kept across a restart
+/// too (`warm::kept`): cold, Runners waited the whole 35 s run and never drew within the deploy
+/// check's 20 s (plan why-are-load-times-jiggly-breeze, P7d).
 pub struct Cache(EventCache<Result<String, String>, READ_FOR_SECS>);
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
         Cache(EventCache::new(events, &KINDS, "judge-eval").at_most_every(READ_EVERY))
+    }
+
+    /// Its judge-eval answer, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
     }
 
     pub async fn judge_eval(&self) -> Result<String, String> {

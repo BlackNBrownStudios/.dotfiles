@@ -91,7 +91,9 @@ pub struct CasesQuery {
 
 #[derive(Serialize)]
 struct Shown<'a> {
-    at: i64,
+    /// The ledger's age; a kept view has none, and each request adds its read's (`with_at`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<i64>,
     stale_after: i64,
     /// The repos with runs to pick from, the one with the newest run first.
     repos: Vec<&'a str>,
@@ -236,6 +238,8 @@ struct LaneRead<'a> {
 /// What a read of the ledger and each lane's run produced.
 struct Read<'a> {
     builds: &'a Builds,
+    /// `Shown::at`: none in a kept view.
+    at: Option<i64>,
     flake: &'a Reading,
     runs: &'a [PickRun],
     repo: Option<&'a str>,
@@ -289,7 +293,7 @@ fn render(r: &Read, q: &Query) -> String {
     let (_, table) = view.summary(&union);
     let entries = quarantine::entries(&r.builds.quarantine);
     let out = Shown {
-        at: r.builds.at,
+        at: r.at,
         stale_after: STALE_SECS,
         repos: junit::repos(r.runs),
         repo: r.repo,
@@ -434,11 +438,41 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
 /// draws the same body but for the flake table's ages. A cold key holds the slot while it draws, a
 /// first look at a picked run's `gh` download included.
 type ShownKey = (
-    Same<Builds>,
+    FromBuilds,
     Option<Same<flake_read::File>>,
     Option<Same<project_map::Registry>>,
     Query,
 );
+
+/// What the view reads of the ledger: its pickable runs and its quarantine, by value. The ledger
+/// is written on each collector pass, a new read with a new `at` and mostly the same runs, and
+/// keyed on the read's identity the tab redrew on every `builds` event (agent-web P7d: 479 ms
+/// warm, 3.3 s on a second pass). `at` rides each answer instead (`with_at`).
+#[derive(PartialEq)]
+struct FromBuilds {
+    runs: Vec<PickRun>,
+    quarantine: Vec<quarantine::Lane>,
+    quarantine_error: Option<String>,
+}
+
+impl FromBuilds {
+    fn of(b: &Builds, registry: Option<&project_map::Registry>) -> FromBuilds {
+        FromBuilds {
+            runs: junit::pickable(b, registry),
+            quarantine: b.quarantine.clone(),
+            quarantine_error: b.quarantine_error.clone(),
+        }
+    }
+}
+
+/// `body`, a JSON object drawn with no `at`, with `at` first.
+fn with_at(at: i64, body: &str) -> String {
+    match body.strip_prefix('{') {
+        Some(rest) if rest.starts_with('}') => format!("{{\"at\":{at}{rest}"),
+        Some(rest) => format!("{{\"at\":{at},{rest}"),
+        None => body.to_string(),
+    }
+}
 static SHOWN: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("tests-view");
 
 /// A drawn body, and whether every read under it landed (kept only then).
@@ -485,13 +519,14 @@ where
     F: std::future::Future<Output = Drawn> + Send + 'static,
 {
     let key = (
-        Same::of(&src.builds),
+        FromBuilds::of(&src.builds, src.registry.as_deref()),
         src.flake.file.as_ref().map(Same::of),
         src.registry.as_ref().map(Same::of),
         q.clone(),
     );
+    let at = src.builds.at;
     match cache.get_if(key, draw(src, q), |d| d.settled).await {
-        Ok(d) => d.body.clone(),
+        Ok(d) => with_at(at, &d.body),
         Err(e) => failed(&["lanes", "repos"], e),
     }
 }
@@ -541,6 +576,7 @@ async fn draw(src: Sources, q: Query) -> Drawn {
     let body = render(
         &Read {
             builds: &b,
+            at: None,
             flake: &flake,
             runs: &runs,
             repo,
@@ -678,6 +714,7 @@ mod tests {
             .collect();
         let r = Read {
             builds: b,
+            at: Some(b.at),
             flake,
             runs,
             repo,
@@ -1279,51 +1316,109 @@ mod tests {
         assert!(v["rows"].as_array().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn a_second_request_on_the_same_reads_is_not_drawn_again() {
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
-        let drawn = Arc::new(AtomicUsize::new(0));
-        // A draw that counts itself, settled or not as asked.
-        let counted = |settled: bool| {
-            let n = drawn.clone();
-            move |_: Sources, _: Query| async move {
-                let body = n.fetch_add(1, SeqCst).to_string();
+    type Counter = Arc<std::sync::atomic::AtomicUsize>;
+
+    type Draw = std::pin::Pin<Box<dyn std::future::Future<Output = Drawn> + Send>>;
+
+    /// A draw that counts itself when it runs (not when `shown` builds it), settled or not as asked.
+    fn counted(n: &Counter, settled: bool) -> impl FnOnce(Sources, Query) -> Draw {
+        let n = n.clone();
+        move |_, _| {
+            Box::pin(async move {
+                let body = format!(
+                    r#"{{"n":{}}}"#,
+                    n.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                );
                 Drawn { body, settled }
-            }
-        };
-        let b = Arc::new(Builds::default());
-        let of = |b: &Arc<Builds>| Sources {
-            builds: b.clone(),
+            })
+        }
+    }
+
+    fn sources(b: Builds) -> Sources {
+        Sources {
+            builds: Arc::new(b),
             flake: Reading::default(),
             registry: None,
-        };
+        }
+    }
+
+    fn pass(at: i64) -> Builds {
+        Builds {
+            at,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ledger_pass_that_changes_nothing_the_view_reads_is_not_drawn_again() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
+        let drawn = Counter::default();
         let q = Query::default();
-        let first = shown(&cache, of(&b), q.clone(), counted(true)).await;
-        let again = shown(&cache, of(&b), q.clone(), counted(true)).await;
-        assert_eq!((first.as_str(), again.as_str()), ("0", "0"));
-        assert_eq!(drawn.load(SeqCst), 1, "the same reads and view draw once");
-        // negative controls: a refreshed ledger read is a new key, and an unsettled draw (a lane
-        // that failed to load) is shown and drawn again behind the next request.
-        let fresh = Arc::new(Builds::default());
+        let first = shown(&cache, sources(pass(1)), q.clone(), counted(&drawn, true)).await;
+        let again = shown(&cache, sources(pass(1)), q.clone(), counted(&drawn, true)).await;
         assert_eq!(
-            shown(&cache, of(&fresh), q.clone(), counted(false)).await,
-            "1"
+            (first.as_str(), again.as_str()),
+            (r#"{"at":1,"n":0}"#, r#"{"at":1,"n":0}"#)
         );
-        assert_eq!(drawn.load(SeqCst), 2, "a new ledger read draws again");
+        // The collector's next pass: a new read, a new `at`, the same runs and quarantine.
+        let next = shown(&cache, sources(pass(2)), q.clone(), counted(&drawn, true)).await;
+        assert_eq!(
+            next, r#"{"at":2,"n":0}"#,
+            "the kept draw, with the new read's age"
+        );
+        assert_eq!(
+            drawn.load(SeqCst),
+            1,
+            "a pass that changes nothing draws once"
+        );
+    }
+
+    /// NEGATIVE CONTROLS for the test above: a quarantine change is a new key, and an unsettled
+    /// draw (a lane that failed to load) is shown and drawn again behind the next request.
+    #[tokio::test]
+    async fn a_quarantine_change_draws_again_and_an_unsettled_body_is_redrawn_behind() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
+        let drawn = Counter::default();
+        let q = Query::default();
+        shown(&cache, sources(pass(1)), q.clone(), counted(&drawn, true)).await;
+        let held = || Builds {
+            at: 3,
+            quarantine: vec![Lane {
+                repo: "Org/app".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            shown(&cache, sources(held()), q.clone(), counted(&drawn, false)).await,
+            r#"{"at":3,"n":1}"#
+        );
+        assert_eq!(drawn.load(SeqCst), 2, "a quarantine change draws again");
         let (tx, behind) = tokio::sync::oneshot::channel();
         let redraw = move |_: Sources, _: Query| async move {
             let _ = tx.send(());
             Drawn {
-                body: "redrawn".into(),
+                body: "{}".into(),
                 settled: true,
             }
         };
-        let late = shown(&cache, of(&fresh), q.clone(), redraw).await;
-        assert_eq!(late, "1", "the unsettled body is answered once more");
+        let late = shown(&cache, sources(held()), q.clone(), redraw).await;
+        assert_eq!(
+            late, r#"{"at":3,"n":1}"#,
+            "the unsettled body is answered once more"
+        );
         // a refresh never started drops the sender, so this fails rather than hangs
         behind
             .await
             .expect("an unsettled body is drawn again behind the request");
+    }
+
+    #[test]
+    fn a_kept_body_takes_each_reads_age_first() {
+        assert_eq!(with_at(5, r#"{"lanes":[]}"#), r#"{"at":5,"lanes":[]}"#);
+        assert_eq!(with_at(5, "{}"), r#"{"at":5}"#);
+        assert_eq!(with_at(5, "not json"), "not json", "no object, no age");
     }
 }

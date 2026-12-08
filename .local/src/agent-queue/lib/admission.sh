@@ -61,7 +61,7 @@ pull_ok() {
 # from `notes row parse`) starts with the word land, and every PR it names, <pr> (--pr) and each owner/repo#N
 # or forge URL on the line, reads OPEN. A bare `#7` names
 # no repo to read, so a line with one is no step, nor is one that names no PR. cmd_add reads it once into under_way, which pull_ok
-# and story_owed pass: with intake held, 20 such steps went to the board and notes refused each
+# and story_owed pass: with intake closed, 20 such steps went to the board and notes refused each
 # (2026-12-05, ar-7743). A session's new idea names no open PR to land, so it still goes to the board. An
 # unread PR state (gh down) is not OPEN, so the add fails closed to the board.
 land_step() {
