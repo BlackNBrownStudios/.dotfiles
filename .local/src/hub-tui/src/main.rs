@@ -106,8 +106,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
-  needs   Home's NEEDS YOU as {needs, errors, figures}, ranked, each row with the score it counted;
-          figures are the Needs you card's whole numbers (needs_headline, needs_only_you, ...)
+  needs   Home's NEEDS YOU as {needs, decisions, parked, errors, figures}, ranked, each row with the score it
+          counted; `decisions` and `parked` are the asks behind the Decide and Parked parts; figures are the
+          Needs you card's whole numbers (needs_headline, needs_only_you, needs_decide, needs_parked, ...)
           --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
           repage window (fleet-state.service runs it after every pass); a decision (an ask
@@ -436,8 +437,15 @@ fn needs(args: Vec<String>) -> i32 {
         let mut card = hub_core::cards::needs(&home);
         card.error = None;
         let figures = hub_core::widget_doc::figures(&[card]);
-        let out =
-            serde_json::json!({"needs": home.needs, "errors": home.errors, "figures": figures});
+        // `decisions` and `parked` are the rows behind the Decide and Parked figures: with `needs`,
+        // every open ask is listed once.
+        let out = serde_json::json!({
+            "needs": home.needs,
+            "decisions": home.decisions,
+            "parked": home.parked,
+            "errors": home.errors,
+            "figures": figures,
+        });
         println!("{out}");
         return 0;
     }
