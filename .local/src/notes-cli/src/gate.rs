@@ -596,6 +596,22 @@ mod tests {
     }
 
     #[test]
+    fn source_of_truth_work_below_high_is_an_improvement() {
+        let t = Table::fixture();
+        let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
+        // source-of-truth work below high is no critical work: an improvement (the human, 2026-12-08)
+        for sot in [
+            "- [ ] refactor(views): one reader for the budget, delete the copy #normal",
+            "- [ ] refactor(views): one reader for the budget, delete the copy #normal #why/sot",
+        ] {
+            assert!(
+                crate::improve::health_of(sot).is_none() && r(sot).is_some(),
+                "{sot}"
+            );
+        }
+    }
+
+    #[test]
     fn an_evidenced_fault_a_requested_row_and_an_epic_pass_and_polish_is_refused() {
         let t = Table::fixture();
         let r = |row: &str| refusal_in(&t, &list(), "agent-runtime", row, None);
@@ -609,16 +625,6 @@ mod tests {
             "- [ ] fix(ci): the shard takes 40s over budget on a flaky ci run #normal",
         ] {
             assert_eq!(r(pass), None, "{pass}");
-        }
-        // source-of-truth work below high is no critical work: an improvement (the human, 2026-12-08)
-        for sot in [
-            "- [ ] refactor(views): one reader for the budget, delete the copy #normal",
-            "- [ ] refactor(views): one reader for the budget, delete the copy #normal #why/sot",
-        ] {
-            assert!(
-                crate::improve::health_of(sot).is_none() && r(sot).is_some(),
-                "{sot}"
-            );
         }
         assert_eq!(
             refusal_in(
