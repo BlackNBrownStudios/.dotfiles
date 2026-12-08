@@ -772,9 +772,10 @@ impl Home {
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
     /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
-    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does. A
+    /// day's decision stands for its item too, listed after the rows to act on now.
     pub fn needs_for(&self, slug: &str) -> Vec<Value> {
-        (self.needs.iter())
+        (self.needs.iter().chain(&self.decisions))
             .filter(|n| n.item.as_deref() == Some(slug))
             .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
             .collect()
