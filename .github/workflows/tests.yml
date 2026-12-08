@@ -54,6 +54,12 @@ on:
   # to a cache key runs cold until that run: dispatch this workflow on main to warm it.
   pull_request:
     types: [opened, synchronize, reopened]
+  # The merge queue (ruleset on main, plan toasty-spindle P4): a queued PR's run tests main plus the
+  # PRs ahead of it plus this one, on the pool like every job of ours, and `gate` is its verdict. It
+  # runs every file (fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
+  # gh-readonly-queue branch no other run reads.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: '17 4 * * *'     # daily 04:17 UTC
   workflow_dispatch:
@@ -61,9 +67,11 @@ on:
 # On main a run is never cancelled in progress: the schedule's full suite, or a manual one. GitHub
 # keeps one running and at most one pending run per group; the event is in the group so a manual
 # run on main cannot replace a pending schedule run, which would drop main's one full suite of the day.
+# A merge queue run is never cancelled either: each queue entry has its own ref, and the queue
+# itself drops a run whose entry it removed.
 concurrency:
   group: shell-tests-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
 
 # The shell a run step with no `shell:` gets on the pool's own runner. A container job (the
 # &job-pod jobs) falls back to sh, where dash read `files=$(<file)` as empty and every fast shard
@@ -99,6 +107,41 @@ env:
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
 jobs:
+  # A merge queue run carries no pull_request.head.repo for &pool to send a fork's code to a hosted
+  # runner, so it would run that code on the home pool. This job reads the queue (no checkout, no
+  # code of the run's) and fails when the PR the run is for, or any entry ahead of it whose code the
+  # group's ref holds, has its head on a fork, or when the PR is not in the queue at all. The root
+  # jobs (weights, image, skills) need it, so on a failure none starts, weights reads skipped and
+  # the gate is red. Every other event skips it, and the root jobs run past a skip.
+  # agent-land never enqueues a fork PR either (pr_merge); this covers one enqueued by hand.
+  queue-guard:
+    name: merge queue fork guard
+    if: github.event_name == 'merge_group'
+    # The pool's one definition, here because this is the first job; a merge queue run reads the pool.
+    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: No entry up to this one has a fork head
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          n=${HEAD_REF##*/pr-} n=${n%%-*} b=${BASE_REF#refs/heads/}
+          [[ "$n" =~ ^[0-9]+$ ]] || { echo "::error::no PR number in the queue ref $HEAD_REF"; exit 1; }
+          q=$(gh api graphql -F o="${GITHUB_REPOSITORY%/*}" -F r="${GITHUB_REPOSITORY#*/}" -f b="$b" -f query='query($o: String!, $r: String!, $b: String!) {
+            repository(owner: $o, name: $r) { mergeQueue(branch: $b) { entries(first: 100) { nodes { position pullRequest { number isCrossRepository } } } } } }')
+          jq -r --argjson n "$n" '[.data.repository.mergeQueue.entries.nodes[]?] as $e
+            | ([$e[] | select(.pullRequest.number == $n)][0].position // null) as $mine
+            | if $mine == null then "#\($n) is not in the merge queue"
+              else ([$e[] | select(.position <= $mine and .pullRequest.isCrossRepository) | "#\(.pullRequest.number)"] | if length > 0 then "fork head in the group: \(join(", "))" else empty end) end' <<<"$q" >"$RUNNER_TEMP/why"
+          [ ! -s "$RUNNER_TEMP/why" ] || { echo "::error::$(<"$RUNNER_TEMP/why"); a fork's code never runs on the home pool"; exit 1; }
+          echo "merge queue: #$n and the entries ahead of it are this repo's branches"
+
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
   # 2026-12-06 UTC to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
   # 12-02 read 7.5 to 9.2, the critical chain was fast, lint, notes, rust or ui, each p90 4.6 to 6.8 min,
@@ -161,7 +204,9 @@ jobs:
   # A pick that fails fails this job, and fast, which needs it, skips, so the gate reads red.
   weights:
     name: shard weights
-    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    needs: queue-guard
+    if: &queue-clear ${{ !cancelled() && needs.queue-guard.result != 'failure' }}
+    runs-on: *pool
     timeout-minutes: 3
     permissions:
       contents: read
@@ -233,17 +278,26 @@ jobs:
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
           [ -z "$table" ] || printf '%s\n' "$table" >"$RUNNER_TEMP/weights.tsv"
+      # The one base both pick steps read: a pull request's first parent (the base tip its merge
+      # commit sits on). No base runs every file: the schedule, a manual run, and a merge queue run,
+      # whose group can break main through two PRs that each touch files the other's tests cover
+      # (plan toasty-spindle P4), so the queue runs the full gate, never a pick.
+      - name: The pick base
+        id: base
+        run: |
+          case $GITHUB_EVENT_NAME in
+            pull_request) echo PICK_BASE=HEAD^1 ;;
+            merge_group) echo PICK_BASE=
+              echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY" ;;
+            *) echo PICK_BASE= ;;
+          esac >>"$GITHUB_ENV"
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
-      # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
-      # manual run) runs the full tier. A file the picker misses stays untested on main until the
-      # daily schedule runs every file: that run is the net.
+      # run's Summary page. A file the picker misses stays untested on main until the daily
+      # schedule runs every file: that run is the net.
       - name: Pick the files and size the matrix
         id: plan
         run: |
-          base=
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            base=HEAD^1
-          fi
+          base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" &&
             matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
@@ -269,8 +323,7 @@ jobs:
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          base= fix= idle=()
-          [ "$GITHUB_EVENT_NAME" != pull_request ] || base=HEAD^1
+          base=$PICK_BASE fix= idle=()
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -n "$crates" ] || idle+=(rust)
@@ -316,6 +369,8 @@ jobs:
   # a &pool runner.
   image:
     name: test image in the registry
+    needs: queue-guard
+    if: *queue-clear
     runs-on: *pool
     timeout-minutes: 25
     outputs:
@@ -805,11 +860,11 @@ jobs:
       # copy of a GB-sized cache. Before the save, our own crates' artifacts (every run rebuilds them)
       # and the unpacked registry sources leave it, so a pull request restores less (ar-4235).
       - name: Prune cargo
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
         shell: bash -eo pipefail {0}  # a failed prune fails the step, so no unpruned cache is saved
         run: tests/cargo-prune.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save cargo
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
@@ -859,7 +914,7 @@ jobs:
         if: steps.bin.outputs.cache-hit != 'true'
         run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
       - name: Save the front binaries
-        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -969,7 +1024,7 @@ jobs:
         run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
       # Right after the build, so a red test still leaves the next run a binary.
       - name: Save the notes binary
-        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && matrix.part == 'plan'
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && matrix.part == 'plan'
         uses: actions/cache/save@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
@@ -1000,6 +1055,8 @@ jobs:
 
   skills:
     name: skill lint (frontmatter + house rules)
+    needs: queue-guard
+    if: *queue-clear
     uses: ./.github/workflows/skill-lint.yml
     with:
       runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
