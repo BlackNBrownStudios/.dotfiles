@@ -575,6 +575,59 @@ fn the_real_row_shape_reads() {
     );
 }
 
+/// The human, 2026-12-07: bnb-studios had merged work past v1.1.1 and Releases said only `v1.1.1
+/// prod ok`. RELEASED now ends with what the branch holds past the newest tag.
+#[test]
+fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
+    let snap = |ahead: &str| {
+        format!(
+            r#"{{"generated_epoch": 7, "rows": [{{"project": "site", "id": "site-prod",
+              "channel": "prod", "live": {{"value": "v1.1.1", "source": "k8s"}}, "status": "ok"}}],
+              "releases": {{"site": {{"line": "release", "glob": "site-v*", "tags": [
+                {{"tag": "site-v1.1.1", "version": "1.1.1", "sha": "fc99", "at": 1793081423}}],
+                "ahead": {ahead}}}}}}}"#
+        )
+    };
+    let released = |ahead: &str| {
+        let r = read(&Fake(Ok(snap(ahead))));
+        assert_eq!(r.errors, Vec::<String>::new());
+        (
+            r.apps[0].released_text.clone(),
+            r.apps[0].waiting_text.clone(),
+        )
+    };
+    let (text, waiting) = released(
+        r#"{"ref": "origin/develop", "head": "ab12", "commits": 3,
+            "cut_workflow": "cut-site.yml", "version": "v1.1.2"}"#,
+    );
+    assert_eq!(waiting, "v1.1.2 waiting to cut (3 commits)");
+    assert!(
+        text.starts_with("v1.1.1 ") && text.ends_with("; v1.1.2 waiting to cut (3 commits)"),
+        "{text}"
+    );
+    // The roll has not opened the next version yet: the version is not named twice.
+    let (_, waiting) =
+        released(r#"{"head": "ab12", "commits": 1, "cut_workflow": "c.yml", "version": "v1.1.1"}"#);
+    assert_eq!(waiting, "1 commit waiting to cut");
+    // No lane cuts it: said, so a project nobody cuts shows its pile.
+    let (_, waiting) =
+        released(r#"{"head": "ab12", "commits": 2, "cut_workflow": null, "version": "v1.1.2"}"#);
+    assert_eq!(waiting, "2 commits not cut, no cut workflow");
+    // Nothing past the tag, a branch not fetched, or a snapshot from before `ahead`: the cell is as it was.
+    for ahead in [
+        r#"{"head": "ab12", "commits": 0, "cut_workflow": "c.yml"}"#,
+        r#"{"ref": "origin/develop", "error": "branch not fetched"}"#,
+        "null",
+    ] {
+        let (text, waiting) = released(ahead);
+        assert_eq!(
+            (waiting.as_str(), text.contains(';')),
+            ("", false),
+            "{ahead}: {text}"
+        );
+    }
+}
+
 #[test]
 fn an_app_reads_its_tag_history_joined_to_its_channels() {
     let raw = r#"{"generated_epoch": 7, "rows": [{"project": "pmp", "id": "pmp-web-prod",

@@ -493,6 +493,22 @@ land() { echo "$RANDOM" >> "$CLONE/log.txt"; git -C "$CLONE" add -A; git -C "$CL
   [ "$(jq -r '.releases | has("shop") and has("lonely")' "$RELEASE_STATE_DIR/state.json")" = true ]
 }
 
+@test "history: ahead counts the release branch's commits past the newest tag and names the lane's cut workflow" {
+  ship "first (#1)" web-v1.0.0
+  echo a >> "$CLONE/log.txt"; git -C "$CLONE" commit -qam "next (#2)"
+  echo b >> "$CLONE/log.txt"; git -C "$CLONE" commit -qam "after (#3)"
+  git -C "$CLONE" push -q origin main 2>/dev/null
+  jq '.web = {cut_workflow: "cut-web.yml"}' "$RELEASE_CUT_CONF" > "$SANDBOX/c" && mv "$SANDBOX/c" "$RELEASE_CUT_CONF"
+  run "$RS" refresh web
+  assert_success
+  assert_equal "$(jq -c --arg h "$(git -C "$CLONE" rev-parse HEAD)" '.releases.web.ahead | [.ref, .commits, .cut_workflow, .head == $h]' "$RELEASE_STATE_DIR/state.json")" '["origin/main",2,"cut-web.yml",true]'
+  # Negative control: a release branch that cannot be fetched is an error, never a stale count.
+  git -C "$CLONE" remote set-url origin "$SANDBOX/nowhere.git"
+  run "$RS" refresh web
+  assert_success
+  assert_equal "$(jq -c '.releases.web.ahead | [.error, .commits]' "$RELEASE_STATE_DIR/state.json")" '["branch not fetched",null]'
+}
+
 @test "history and changelog: a project with no release tag reads its buildTags, and without them has none" {
   ship "build one (#1)" v0.5.0-web1
   ship "build two (#2)" v0.5.0-web2

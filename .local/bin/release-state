@@ -609,10 +609,56 @@ history() {
               prs: [$prs | split("\n")[] | tonumber? // empty]}]' <<<"$out")"
   done < <(head -n "$HISTORY_TAGS" <<<"$tags")
   prov_load "$proj"
+  local past='null'
+  [ "$line" != release ] || past="$(ahead "$proj" "$repo" "$(head -n 1 <<<"$tags")" "$([ "$_PTS_SCOPED" = 0 ] || printf '%s' "$path")")"
   jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --argjson tags "$out" --arg from "${PROV_FROM[$proj]}" \
+    --arg ahead "$past" \
     --arg note "$( { [ "${TAGS_FETCHED[$repo]:-}" != fail ] || echo 'tags not fetched'; [ -z "${PROV_NOTE[$proj]}" ] || echo "${PROV_NOTE[$proj]}"; } | paste -sd ';' | sed 's/;/; /g')" \
     '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags,
-      from: (if $from == "" then null else $from end)} + (if $note == "" then {} else {note: $note} end)'
+      from: (if $from == "" then null else $from end), ahead: (try ($ahead | fromjson) catch {ref: null, error: "ahead unreadable"})} + (if $note == "" then {} else {note: $note} end)'
+}
+
+# head_branch <project> <dir> -> the branch the project releases from: its registry `branch`, else
+# the branch of the checkout's default ref (merge_proof_ref). The release-cut lane cuts at it.
+head_branch() {
+  local b ref
+  b="$(project_field "$1" branch)"
+  if [ -z "$b" ]; then
+    ref="$(merge_proof_ref "$2" 2>/dev/null)" || return 1
+    b="${ref#*/}"
+  fi
+  printf '%s' "$b"
+}
+
+# fetch_heads <targets> -> each target project's release branch is fetched once, in this shell, so
+# history (run in a subshell per project) reads a fresh ref and two projects of one repo fetch once.
+fetch_heads() {
+  local proj dir b
+  while IFS= read -r proj; do
+    dir="$(project_repo_path "$proj")"
+    [ -n "$dir" ] && [ -d "$dir/.git" ] && b="$(head_branch "$proj" "$dir")" || continue
+    fetch_branch "$dir" "$b" || true
+  done < <(jq -r '.project' <<<"$1" | sort -u)
+}
+
+# ahead <project> <dir> <newest tag> [path] -> {ref, head, commits, cut_workflow}: the commits on the
+# project's release branch past its newest tag (under its path in a monorepo, merges left out), what
+# a cut would ship; cut_workflow is the release-cut lane's for the project (projects.json), null when
+# no lane cuts it. {ref, error} when the branch was not fetched or git cannot count.
+ahead() {
+  local proj="$1" dir="$2" tag="$3" path="${4:-}" b ref head n cut
+  b="$(head_branch "$proj" "$dir")" || { jq -nc '{ref: null, error: "no release branch"}'; return; }
+  ref="$(branch_ref "$dir" "$b")"
+  [ "${FETCHED[$dir@$b]:-}" = ok ] || { jq -nc --arg r "$ref" '{ref: $r, error: "branch not fetched"}'; return; }
+  if ! head="$(git -C "$dir" rev-parse -q --verify "refs/remotes/$ref^{commit}")" \
+    || ! n="$(git -C "$dir" rev-list --count --no-merges "$tag..$head" ${path:+-- "$path"})"; then
+    jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "cannot count \($t)..\($r)"}'
+    return
+  fi
+  cut="$(jq -r --arg p "$proj" '.[$p] | objects | .cut_workflow // empty' "$RELEASE_CUT_CONF" 2>/dev/null || true)"
+  # bounded: n is one integer from rev-list --count
+  jq -nc --arg r "$ref" --arg h "$head" --argjson n "$n" --arg c "$cut" \
+    '{ref: $r, head: $h, commits: $n, cut_workflow: (if $c == "" then null else $c end)}'
 }
 
 # telemetry <target-json> -> [{watch, state, since}]; state OK|TRIP|pending|paused|missing. A watch set
@@ -874,6 +920,7 @@ refresh_snapshot() {
   targets="$(targets_json "$only")" || die "cannot read the targets in $MAP"
   store_credentials "$targets"
   fetch_tags "$targets"
+  fetch_heads "$targets"
   # Load each project's provenance facts in this shell: every reader runs inside a $(...), so a
   # fact it loaded itself would be read again on every call.
   while IFS= read -r proj; do prov_load "$proj"; done < <(jq -r '.project' <<<"$targets" | sort -u)
@@ -912,7 +959,11 @@ refresh_snapshot() {
   notes projects --stats --json >"$tmp/labs" 2>/dev/null || : >"$tmp/labs"
   stage_facts "$out" "$tmp/labs" >"$tmp/stage" || { rm -rf "$out" "$tmp"; die "cannot write the stage facts"; }
   link_facts "$tmp/labs" >"$tmp/links" || { rm -rf "$out" "$tmp"; die "cannot write the link facts"; }
-  jq --slurpfile s "$tmp/stage" --slurpfile l "$tmp/links" '. + $s[0] + $l[0]' "$out" >"$out.f" && mv -f "$out.f" "$out" \
+  # Each release's `ahead` names the lab's open version, the one its next cut tags (null unread).
+  jq --slurpfile s "$tmp/stage" --slurpfile l "$tmp/links" --rawfile labs "$tmp/labs" '. + $s[0] + $l[0]
+    | ($labs | fromjson? // [] | if type == "array" then map({key: .name, value: .version}) | from_entries else {} end) as $ver
+    | .releases |= with_entries(if (.value.ahead | type) == "object" and .value.ahead.head != null
+        then .value.ahead.version = ($ver[.key] // null) else . end)' "$out" >"$out.f" && mv -f "$out.f" "$out" \
     || { rm -rf "$out" "$out.f" "$tmp"; die "cannot write the facts"; }
   rm -rf "$tmp"
   summary="$(jq -r '.rows | "\(length) rows, \(map(select(.status == "drift")) | length) drift, \(map(select(.status == "unknown")) | length) unknown"' "$out")" \

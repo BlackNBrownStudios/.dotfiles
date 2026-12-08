@@ -373,6 +373,9 @@ pub struct App {
     /// none, `none declared` with no tag glob, `not read` when git failed, `not recorded` when
     /// the glob matched none. While a build runs it adds `; building <tag> (<workflow> <elapsed>)`.
     pub released_text: String,
+    /// What the release branch holds past the newest tag, `v1.1.2 waiting to cut (3 commits)`
+    /// (`release_graph::Ahead::text`), empty when nothing waits; the RELEASED cell ends with it.
+    pub waiting_text: String,
     /// The RELEASED cell's word with no tag, kept for [`Releases::with_builds`].
     #[serde(skip)]
     pub no_release: &'static str,
@@ -419,12 +422,14 @@ pub struct AppBuild {
 }
 
 /// The RELEASED cell: the newest tag with when it was made, a release line's tag as its version
-/// (`v1.19.0`), a build tag as its own name; and the build running now, if one is.
+/// (`v1.19.0`), a build tag as its own name; the build running now, if one is; and what waits to
+/// be cut ([`App::waiting_text`]).
 fn released_text(
     line: Option<&str>,
     history: &[Shipment],
     builds: &[AppBuild],
     none: &str,
+    waiting: &str,
 ) -> String {
     let made = history.first().map(|h| {
         let tag = if line == Some("release") && !h.version.is_empty() {
@@ -441,9 +446,14 @@ fn released_text(
             .unwrap_or(&b.state_text);
         format!("building {} ({} {took})", b.tag, b.workflow)
     });
-    match (made, building) {
+    let text = match (made, building) {
         (Some(m), Some(b)) => format!("{m}; {b}"),
         (m, b) => m.or(b).unwrap_or_else(|| none.into()),
+    };
+    if waiting.is_empty() {
+        text
+    } else {
+        format!("{text}; {waiting}")
     }
 }
 
@@ -505,7 +515,8 @@ impl Releases {
                 .map(|(r, rel)| app_build(r, &rel.tag))
                 .collect();
             let line = Some(a.line.as_str());
-            a.released_text = released_text(line, &a.history, &a.builds, a.no_release);
+            a.released_text =
+                released_text(line, &a.history, &a.builds, a.no_release, &a.waiting_text);
         }
     }
 }
@@ -1057,6 +1068,12 @@ fn app(
         "not recorded"
     };
     let no_release = no_release(line);
+    let waiting_text = line
+        .and_then(|l| {
+            let newest = l.tags.first().map_or("", |t| t.version.as_str());
+            l.ahead.as_ref().map(|a| a.text(newest))
+        })
+        .unwrap_or_default();
     App {
         project: project.to_string(),
         status_text: shown(&status).to_string(),
@@ -1069,7 +1086,14 @@ fn app(
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
         others_text: others.join("; "),
         lead,
-        released_text: released_text(line.map(|l| l.line.as_str()), &history, &[], no_release),
+        released_text: released_text(
+            line.map(|l| l.line.as_str()),
+            &history,
+            &[],
+            no_release,
+            &waiting_text,
+        ),
+        waiting_text,
         line: line.map_or("none".into(), |l| l.line.clone()),
         repo: line.and_then(|l| l.repo.clone()).unwrap_or_default(),
         release_from: line.and_then(|l| l.from.clone()).unwrap_or_default(),
