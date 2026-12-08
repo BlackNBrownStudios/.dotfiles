@@ -404,16 +404,28 @@ capability_unkeyed() {
 # filed on stderr, nothing on stdout. The sheet is ask_board's (dotfiles -> agent-runtime). Fails,
 # filing no hold, when `notes ptask add` refuses the row (any exit but 0 or 4), and the ask stays the human's.
 # The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
+# The same action already routed to the same sheet, its hold still standing, is joined instead
+# (open_action_hold): the ask is cancelled naming that hold and no second hold or row is filed. Why:
+# reposts of one action left 40 holds and 20 rows for one keyboard test (2026-12-08). An ask with a
+# resume or a blocker never joins, as the open hold cannot carry a second ask to answer.
 route_physical() {
   local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0 carry=() then=""
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
   board="$(ask_board "$project")"
   q="$(board_text "$(field "$f" question)")"
-  hold="human-$id"
   if [ -n "$(field "$f" resume)$(field "$f" blocker)" ]; then
     carry=(--ask "$id")
     then=" Its release answers ask $id done, which runs its resume and tells each session on it."
+  elif hold="$(open_action_hold "$q" "$board")"; then
+    if ! fm_set "$f" routed_hold "$hold" ||
+        ! close_ask cancelled "$id" "routed at $when: an action, not a decision, already on the $board sheet: joined hold $hold" 2>/dev/null; then
+      echo "agent-ask $when: an action already held as $hold, but the ask could not be closed; it stays with the human" >&2
+      return 1
+    fi
+    echo "agent-ask $when: no ask filed: this action is already on the $board sheet for the human, so no second row or hold was filed. Work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+    return 0
   fi
+  hold="human-$id"
   # The hold first: work waits on it, and a row the human could not tie to a hold would be a
   # second copy of the ask. A row that fails takes the hold back.
   # shellcheck disable=SC2086 # a word list
@@ -442,6 +454,18 @@ route_physical() {
     return 1
   fi
   echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $board} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
+}
+
+# open_action_hold <question> <board>: print the oldest standing hold route_physical set for the
+# same question (board_text) on the same sheet, read from its reason; fail when none stands or
+# `agent-hold list` fails.
+open_action_hold() {
+  local pre="the human must: $1 (agent-ask " post=", a row on the $2 sheet); release when done"
+  # shellcheck disable=SC2086 # a word list
+  $AGENT_ASK_HOLD_CMD list --kind resource 2>/dev/null |
+    awk -F'\t' -v pre="$pre" -v post="$post" \
+      '$1 ~ /^human-/ && $3 == "agent-ask" && index($4, pre) == 1 && index($4, post) { print $2 "\t" $1 }' |
+    sort | awk -F'\t' 'NR == 1 { print $2; found = 1 } END { exit !found }'
 }
 
 # is_routed <file>: the ask was routed to the human's sheet (route_physical): cancelled, its
