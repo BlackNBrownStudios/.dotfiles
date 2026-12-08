@@ -25,7 +25,7 @@ const bScope = () => (bOnBoard() ? "all" : pst.open);
 const bst = tblTab({
   tab: "projects", scroller: "projects",
   id: "board", el: "b-tbl", on: "b-root", refresh: () => refreshBoard(), table: (t) => t.feed?.table,
-  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix lane:agent priority:high -tag:ai",
+  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix owner:agent priority:high -tag:ai",
   state: {
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, busy: false, msg: "", bad: false,
@@ -135,7 +135,7 @@ function bRow(r, i) {
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
-    esc(r.lane), r.state === "doing" ? "<b>in progress</b>" : "",
+    "owner " + esc(r.owner), r.state === "doing" ? "<b>in progress</b>" : "",
     r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
@@ -164,7 +164,7 @@ function bRow(r, i) {
 // What a row is leads (its type and area, each its own filterable column), then the epic it
 // serves, then what to do about it. Version, size, tier, since and the whole line are the opened
 // row's (bRow), so the table fits the screen. Cells run in hub-core's COLUMNS order, as tblHead draws.
-const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], lane: ["lane"], id: ["id"], pts: ["pts", "n"] };
+const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"], pts: ["pts", "n"] };
 const B_SPAN = Object.keys(B_COLS).length;
 // The epics chip lists epics only (hub-core `Row::in_default` keeps them out of every other chip but an `id:=` link's),
 // each with what hangs under it: the epic, its rows (a count that opens them), priority, project, id.
@@ -192,11 +192,11 @@ function bLine(r, i) {
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
-    `<td>${bDash(r.project)}</td><td>${esc(r.lane)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
+    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 
@@ -248,21 +248,29 @@ function bSaveDraft() {
   d.to = $("b-to").value; d.lane = $("b-lane").value;
 }
 
-// One write; the reply is notes' own line, and any failure (a stale row most often) is said as
-// notes said it, by `say` (bSay for a row action, the dialog's line for an add), then the board
-// is read again.
-async function bWrite(body, okMsg, say = bSay) {
-  let ok = true;
-  try {
-    const r = await post("/api/board", body);
-    say(okMsg || (r && r.out) || "", false);
-  } catch (e) {
-    ok = false;
-    say(e.message, true);
-  }
-  refreshBoard();
-  refreshProjects();
-  return ok;
+// What a board write changes on the row at once, before notes answers (mutate's patch): a start
+// is doing, a done is closed, a drop leaves, a priority takes its pick. hub-core's Row::actions
+// decides the buttons, so the patched row offers what the read one will.
+const B_PATCH = {
+  start: (x) => Object.assign(x, { state: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
+  done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
+  priority: (x, b) => Object.assign(x, { priority: b.priority }),
+};
+// The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog
+// and the up next a start feeds.
+const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued"];
+// One board write through mutate: the row shows its new state at once, and a failure (a stale row
+// most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
+// dialog's line for an add). The answer, or null.
+function bMutate(body, say, button) {
+  const same = (x) => x.raw === body.raw && x.profile === body.profile && x.project === body.project && x.lane === body.lane;
+  const one = B_PATCH[body.verb], gone = body.verb === "drop";
+  const patch = one || gone ? { "/api/board": (d) => {
+    if (!Array.isArray(d?.rows)) return d;
+    if (gone) d.rows = d.rows.filter((x) => !same(x)); else d.rows.filter(same).forEach((x) => one(x, body));
+    return d;
+  } } : null;
+  return mutate({ route: "/api/board", params: body, button, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
 }
 
 // Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
@@ -276,9 +284,10 @@ async function bAdd() {
   const [profile, project] = d.key.split("/");
   bst.busy = true; dialogSay(B_DLG, "", true, "Adding...");
   const body = { verb: "add", profile, project, lane: d.lane, text: d.text.trim(), priority: d.priority, to: d.to.trim() };
-  const ok = await bWrite(body, `Added to ${d.key} (${d.lane}).`, (msg, bad) => (bad ? dialogSay(B_DLG, msg) : bSay(msg)));
+  const ok = await bMutate(body, (msg) => dialogSay(B_DLG, msg));
   bst.busy = false;
   if (!ok) return;
+  bSay(`Added to ${d.key} (${d.lane}).`);
   d.text = ""; $("b-text").value = "";
   dialogClose(B_DLG);
 }
@@ -297,15 +306,20 @@ $("b-root").addEventListener("click", (e) => {
     bst.render();
     return;
   }
-  if (d.start) { bWrite(Object.assign({ verb: "start" }, rowTarget(r)), "Queued: it starts when you are away."); return; }
+  if (d.start) { bRowWrite(t, { verb: "start" }, r, "Queued: it starts when you are away."); return; }
   if (d.promote || d.demote) {
-    const verb = d.promote ? "promote" : "demote";
-    bWrite(Object.assign({ verb }, rowTarget(r)), d.promote ? "One release sooner." : "One release later.");
+    bRowWrite(t, { verb: d.promote ? "promote" : "demote" }, r, d.promote ? "One release sooner." : "One release later.");
     return;
   }
   const kind = d.done ? "done" : d.drop ? "drop" : d.move ? "move" : d.prio ? "priority" : d.tag ? "tag" : d.reopen ? "reopen" : d.edit ? "edit" : "";
   if (kind) bFormOpen(kind, r);
 });
+
+// A row button's write (Start, Sooner, Later): pending on the button in the click, said under the head.
+async function bRowWrite(button, body, r, okMsg) {
+  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button);
+  if (a) bSay(okMsg || a.out || "");
+}
 
 // A row action that asks for words opens its own dialog (ui.md rule 7), mounted once at the end of
 // <body>, so a re-read of the board under it never wipes what is being typed, and a refusal stays
@@ -412,8 +426,9 @@ async function bFormGo() {
   dialogSay(id, "", true, "Saving...");
   // Closing the dialog leaves the write running; a refusal that comes back after it closed is said
   // under the head, since the dialog is gone.
-  const done = await bWrite(Object.assign(body, rowTarget(r)), ok, (msg, bad) => (bad && bst.form === form ? dialogSay(id, msg) : bSay(msg, bad)));
+  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : bSay(msg, true)));
   bst.busy = false;
+  if (done) bSay(ok);
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 

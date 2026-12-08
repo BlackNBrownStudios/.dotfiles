@@ -22,12 +22,14 @@ validate_self_why() {
 }
 
 worker_store_pull() {
-  local st
+  local st host=$1 item; shift
   timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1
-  fleet_host_run "$1" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
-    { say "start: $1 could not run its store sync, so its store may not hold $2 as running; a close there before its next sync conflicts"; return 0; }
-  st=$(fleet_host_run "$1" agent-queue show "$2" 2>/dev/null | sed -n '1s/^state: //p')
-  [ "$st" = running ] || say "start: the store on $1 reads $2 as ${st:-unreadable}, not running (did this machine's store-sync reach origin?); a close there before its next sync conflicts"
+  fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
+    { say "start: $host could not run its store sync, so its store may not hold $* as running; a close there before its next sync conflicts"; return 0; }
+  for item; do
+    st=$(fleet_host_run "$host" agent-queue show "$item" 2>/dev/null | sed -n '1s/^state: //p')
+    [ "$st" = running ] || say "start: the store on $host reads $item as ${st:-unreadable}, not running (did this machine's store-sync reach origin?); a close there before its next sync conflicts"
+  done
 }
 
 # stack_base <item json> <project> <slug> [host] -- sets the caller's (cmd_start's) `base` to the head commit of the
@@ -208,7 +210,7 @@ start_lock_item() {
   # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. The lock is
   # the item's own: one lock for every start (#812) held each start's wt new, so the fleet started
   # one session a minute (2026-12-05). fd 7 closes when this item is running, or when the caller
-  # (start_item, or the process) ends. A child that can outlive the start (wt new, which may start
+  # (start_item_launch's subshell, or the process) ends. A child that can outlive the start (wt new, which may start
   # the tmux server) runs under no_inherit, or it holds fd 7 on.
   # A slug is one path segment; a hand --item with a slash must not reach outside .start/. A lock no
   # start opened for a day is pruned: opening one rewrites its mtime, so no waiter holds a pruned file.
@@ -348,6 +350,18 @@ start_log_lane() {
   fi
 }
 
+# start_hand_host_check -- a hand start has no placement (a pass's start was placed by host_why), so it asks the same
+# question of its --host worker (hand_host_why) and refuses, said, with that reason. The check and the start_record that
+# makes the session count share one lock on fd 8, the worker's own: parallel hand starts of different items each
+# passed a count the others had not yet raised (ar-8162). fd 8 closes where fd 7 does, or when the process ends.
+start_hand_host_check() {
+  mkdir -p "$DIR/.start"
+  exec 8>"$DIR/.start/host-${host//\//_}.lock"
+  flock -w "$DISPATCH_START_WAIT" 8 || { say "start: another hand start on $host held its lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
+  hwhy=$(hand_host_why "$host" "$it")
+  [ -z "$hwhy" ] || { exec 8>&-; say "start: $hwhy; $item stays queued"; return 1; }
+}
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
@@ -360,23 +374,28 @@ start_fresh() {
   # lists (harness_prep refuses an opencode one it cannot run there).
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
+  [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
   # Here or on a worker, a needs:cluster item starts only where the tools lease is (cluster_login_why).
   hwhy=$(cluster_login_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
+  start_mark checks
   if [ "$harness" = claude ]; then start_claude_cmd || return; else start_other_cmd || return; fi
+  start_mark brief
   # A worker prepares its own account dirs (shared setup, first-run done) before the pane opens: the
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
-  [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
+  [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"; start_mark link; }
   session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
+  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
+  start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
   start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${host:+"host=$host"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ||
-    { exec 7>&-; return 1; }
+    { exec 7>&- 8>&-; return 1; }
+  start_mark record
   # The id was chosen above, so the claim is made here and not in the session's own start, where
   # it waited on the queue lock (up to 2.9 s, 2026-11-06). Both outcome joins go through `sessions:`.
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
@@ -384,10 +403,15 @@ start_fresh() {
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
   dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
   item_skip_clear "$item"
-  exec 7>&-
-  [ -z "$host" ] || worker_store_pull "$host" "$item"
+  start_mark events
+  exec 7>&- 8>&-
+  # A pass's round pulls once a worker after its launches (START_PULL, start_round_run); a hand start pulls here.
+  [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { worker_store_pull "$host" "$item"; start_mark pull; }
   return 0
 }
+
+# start_mark <step> -- add <step>'s seconds since the last mark to cmd_start's st_times, said once it started.
+start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} ))s"; st_mark=$SECONDS; }
 
 # cmd_start -- THE way an agent starts a session, whoever it is: this runner's `run` pass, an
 # agent launching one for a board row, a reboot restore. Each comes out tagged @dispatch on its
@@ -422,6 +446,7 @@ start_fresh() {
 cmd_start() {
   local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
     resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' hold='' brief cmd label origin acct mode rec size
+  local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
   start_check_args || return
@@ -440,15 +465,18 @@ cmd_start() {
   [ -z "$item" ] || [ -n "$resume" ] || [ "$(agent-queue show "$item" --json 2>/dev/null | jq -r '.mode // empty')" != job ] || { start_job_item "$item" "$harness$model$host$key$session"; return; }
   if [ -n "$item" ] && [ -z "$resume" ]; then
     start_lock_item || return
+    start_mark lock
   fi
-  [ -z "$item" ] || start_load_item || return
+  [ -z "$item" ] || { start_load_item || return; start_mark load; }
   [ -n "$project" ] || { say "start: --project is required"; return 2; }
   if [ -n "$resume" ]; then
     start_resumed || return
   else
     start_fresh || return
   fi
-  [ -z "$ready" ] || start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"
+  [ -z "$ready" ] || { start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"; start_mark ready; }
+  # Each step's seconds, as a kick says its own: a slow start names its slow step (ar-8066).
+  [ -z "$st_times" ] || say "start steps for ${item:-$resume}: $st_times; $(( SECONDS - st_t0 ))s in all"
 
   label="$project: $(cut -c1-60 <<<"${item:-resumed}")"
   [ -z "$agent_work" ] || dispatch_tag "$host" "$server" "$session" "$window" "$target" "$label"

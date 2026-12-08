@@ -214,20 +214,22 @@ EOF2
   assert_line --index 0 --partial 'item-line: gh pr view 42 --json body, then gh pr edit 42 --body-file -'
   assert_line --index 1 --partial 'head: git rev-parse HEAD must equal the PR'
   assert_line --index 2 --partial 'review: fleet-dispatch item-tier ship'
-  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read'
-  assert_line --index 4 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
-  assert_line --index 5 --partial 'checks: gh pr checks 42 --watch'
-  assert_line --index 6 --partial 'fetch: git fetch origin'
-  assert_line --index 7 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 8 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
-  assert_line --index 9 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
-  assert_line --index 10 --partial 'proof: gh pr view 42 --json mergeCommit'
-  assert_line --index 11 --partial 'live: dotfiles-autopull --now .'
-  assert_line --index 12 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 13 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 14 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 15 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
-  assert_line --index 16 --partial 'plan: tick'
+  assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows waits on a second agent'
+  assert_line --index 4 --partial 'pin: git diff --raw origin/<base>...HEAD'
+  assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
+  assert_line --index 6 --partial 'checks: gh pr checks 42 --watch'
+  assert_line --index 7 --partial 'fetch: git fetch origin'
+  assert_line --index 8 --partial 'overlay: on a kblack0610/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
+  assert_line --index 10 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
+  assert_line --index 11 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
+  assert_line --index 12 --partial 'proof: gh pr view 42 --json mergeCommit'
+  assert_line --index 13 --partial 'live: dotfiles-autopull --now .'
+  assert_line --index 14 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
+  assert_line --index 15 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 16 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 17 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
+  assert_line --index 18 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -623,6 +625,87 @@ EOF2
   run submodule_follow deadbeef
   assert_success
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
+}
+
+# pin_gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
+# sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
+# pins_back runs the shipped gate, with origin/main at main, from the current directory.
+pins_back() {
+  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  remote=origin base=main pr=42
+  # The failure line as core.sh prints it, without its record on the pipeline.
+  fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
+  git update-ref refs/remotes/origin/main main
+  pin_gate
+}
+
+# stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
+stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'stale pin'; }
+
+@test "pin: a PR that moves sub back to an ancestor of main's pin is refused, naming both pins (ar-8166)" {
+  sub_fixture
+  stale_pin
+  run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}; merged, the PR would undo submodule work main landed"
+}
+
+@test "pin: a PR that moves sub forward past main's pin passes, fetching the new commit" {
+  sub_fixture
+  git -C "$SANDBOX/subwork" commit -q --allow-empty -m c3
+  C3=$(git -C "$SANDBOX/subwork" rev-parse HEAD)
+  git -C "$SANDBOX/subwork" push -q origin main
+  git merge -q --no-edit main
+  git update-index --cacheinfo "160000,$C3,sub"
+  git commit -q -m 'sub at c3'
+  run pins_back
+  assert_success
+  assert_output ''
+  git -C sub cat-file -e "$C3^{commit}"
+}
+
+@test "pin: a branch merely behind main's pin, never touching it, passes" {
+  sub_fixture
+  run pins_back
+  assert_success
+  assert_output ''
+}
+
+@test "pin: a pin beside main's, neither containing the other, is refused" {
+  sub_fixture
+  git -C sub commit -q --allow-empty -m side
+  git add sub && git commit -q -m 'sub on a side commit'
+  run pins_back
+  assert_failure 1
+  assert_output --partial "which does not contain origin/main's ${C2:0:8}"
+}
+
+@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  run pins_back
+  assert_failure 1
+  assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
+}
+
+@test "pin: a base the head shares no history with stops the landing, so an unread diff never passes" {
+  sub_fixture
+  git checkout -q --orphan lone && git commit -q --allow-empty -m lone && git branch -q -f main lone && git checkout -q pr
+  run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: no merge base of origin/main and HEAD, so the pins HEAD moves cannot be read"
+}
+
+@test "pin: run from a subdirectory, the pin is still read from the toplevel" {
+  sub_fixture
+  stale_pin
+  mkdir deep && cd deep
+  run pins_back
+  assert_failure 1
+  assert_output --partial "sub pins ${C1:0:8}, an ancestor"
 }
 
 @test "--plan on a pointer stub ticks the canonical plan, and the stub's own line beside it (ar-2513)" {

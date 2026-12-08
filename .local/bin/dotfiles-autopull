@@ -20,7 +20,8 @@
 # is never replaced. Stow ignores .claude/skills, so `skill-deploy --quiet` runs beside it (one more
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also runs `cargo build --release` for each Rust tool linked into ~/.local/bin and
-# restarts a running unit named after one whose binary is newer than the unit (agent-web); notes, a
+# restarts a running unit named after one whose binary is newer than the unit (agent-web), then runs
+# the crate's deploy-check when it ships one (deploy_check: agent-web times every tab); notes, a
 # published copy, is rebuilt and republished through notes-bootstrap --build-only. A
 # persistent agentctl runner is one long-lived process that keeps the code it parsed at start, so
 # every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
@@ -53,6 +54,7 @@ SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
+CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
@@ -152,20 +154,40 @@ attach_skills() {
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh" || announce "~: cannot load .local/lib/origin-repo.sh: --now pulls nothing"
 
 # restart_stale <unit> <file> <what>: a running user <unit> that started before <file> last changed
-# still runs the old <what>, so restart it. One line when it restarted or failed.
+# still runs the old <what>, so restart it. One line when it restarted or failed; succeeds only when
+# it restarted the unit.
 restart_stale() {
   local unit="$1" state started built
-  command -v systemctl >/dev/null 2>&1 || return 0
+  command -v systemctl >/dev/null 2>&1 || return 1
   state=$(systemctl --user show "$unit" -p ActiveState --value 2>/dev/null)
-  [ "$state" = active ] || return 0
+  [ "$state" = active ] || return 1
   started=$(systemctl --user show "$unit" -p ActiveEnterTimestamp --value --timestamp=unix 2>/dev/null)
   started=${started#@}
   built=$(stat_mtime "$2")
-  [[ "$started" =~ ^[0-9]+$ && "$built" =~ ^[0-9]+$ ]] && [ "$built" -gt "$started" ] || return 0
+  [[ "$started" =~ ^[0-9]+$ && "$built" =~ ^[0-9]+$ ]] && [ "$built" -gt "$started" ] || return 1
   if systemctl --user restart "$unit" 2>/dev/null; then
     announce "~: restarted $unit on the new $3"
   else
     announce "~: $unit runs an old $3 and its restart failed: systemctl --user restart $unit"
+    return 1
+  fi
+}
+
+# deploy_check <crate> -> one line when the crate ships an executable deploy-check, run once
+# its unit restarted on the new binary: the check proves the new build live (agent-web: every tab
+# of the site drawn within its budget, .local/src/agent-web/deploy-check). Its last line says what
+# it found; a failed check's report goes to the log. It never fails the pass. It runs inside the
+# pass lock on purpose: a restart by the next pass mid-check would time a server that just started.
+deploy_check() {
+  local check="$1/deploy-check" out rc
+  [ -x "$check" ] || return 0
+  out=$(capped "$CHECK_SECS" "$check" 2>&1)
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
+    announce "~: $(printf '%s\n' "$out" | tail -n 1)"
+  else
+    log_report "$check" "$rc" "$out"
+    announce "~: ${1##*/} deploy check failed (exit $rc): $(printf '%s\n' "$out" | tail -n 1); report in ${LOG/#"$HOME"/\~}"
   fi
 }
 
@@ -175,9 +197,11 @@ restart_stale() {
 # so it rebuilds a tool whatever crate the move touched, and is a no-op of about 0.1s per tool when
 # nothing changed; so this runs every pass, moved or not, and a hand pull heals too. All builds share
 # one BUILD_SECS budget, since agent-land waits on them. A failed build leaves the binary on disk in
-# place, and its report goes to the log; a unit older than that binary is restarted either way.
+# place, and its report goes to the log; a unit older than that binary is restarted either way, and
+# a restarted unit's crate deploy-check runs at once, so its cold pass is cold (deploy_check); the
+# check's time is added back to the deadline, so it never comes out of the build budget.
 attach_rust() {
-  local link target crate bin before out rc left deadline
+  local link target crate bin before out rc left deadline at
   deadline=$(($(date +%s) + BUILD_SECS))
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
@@ -204,7 +228,11 @@ attach_rust() {
         announce "~: rebuilt $bin (cargo build --release)"
       fi
     fi
-    restart_stale "$bin.service" "$target" "$bin"
+    if restart_stale "$bin.service" "$target" "$bin"; then
+      at=$(date +%s)
+      deploy_check "$crate"
+      deadline=$((deadline + $(date +%s) - at))
+    fi
   done
   attach_notes "$deadline"
 }

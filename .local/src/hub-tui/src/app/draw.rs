@@ -368,7 +368,7 @@ impl App {
             Tab::Flow => format!(
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Projects => self.projects_hint(),
+            Tab::Projects | Tab::Tasks => self.projects_hint(),
             Tab::Overview | Tab::Agents | Tab::Ops => self.root_hint(tabs),
             Tab::Home => self.home_hint(tabs),
         }
@@ -667,6 +667,7 @@ impl App {
                     (
                         &rail,
                         self.infra.as_ref().is_some_and(|i| i.grafana.is_some()),
+                        self.boards.as_ref().and_then(|b| b.today.as_ref()),
                     ),
                     self.p,
                     now,
