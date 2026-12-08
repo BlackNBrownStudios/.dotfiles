@@ -27,6 +27,7 @@ const NOT_YET_ONE: [(&str, &str); 3] = [
     ),
 ];
 
+/// Every `.rs` source under `dir`, but this file, whose sample impls are not real ones.
 fn sources(dir: &Path, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -35,7 +36,9 @@ fn sources(dir: &Path, out: &mut Vec<String>) {
         let p = e.path();
         if p.is_dir() {
             sources(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
+        } else if p.extension().is_some_and(|x| x == "rs")
+            && p.file_name().is_some_and(|n| n != "one_type.rs")
+        {
             out.extend(std::fs::read_to_string(&p).ok());
         }
     }
@@ -56,7 +59,8 @@ fn row_impls(src: &str) -> Vec<(String, Vec<String>)> {
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
-        let body = rest.get(..rest.len().min(2000)).unwrap_or(rest);
+        // A top-level impl ends at the first brace in column 0.
+        let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
         let Some(cols) = body.split("const COLUMNS").nth(1) else {
             continue;
         };

@@ -1,6 +1,6 @@
 "use strict";
-// Log's Work table: the finished work across every project, live items being Flow's (the done list of
-// hub_core::tasks::all, served by /api/tasks/work). The server applies the day window and the view,
+// Log's Work table: the finished work across every project, live items being Flow's (the finished items of
+// hub_core::tasks::finished, served by /api/tasks/work). The server applies the day window and the view,
 // failed first and then the newest until a header says otherwise; `wday` in Log's URL is the one day
 // parameter (the stepper, the keys and the chart bars write it too), so a filtered view is a link.
 

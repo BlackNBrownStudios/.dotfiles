@@ -262,6 +262,19 @@ pub fn all(src: &Sources) -> Vec<Row> {
     rows
 }
 
+/// Every finished item as a row of its own, one per run: a failed attempt and its retry, a phase
+/// of a plan and an item whose board row is still open each list, and one with no finish stamp
+/// too. [`all`] draws a board row and its item once, so it cannot list the attempts Log > Work
+/// does.
+pub fn finished(items: &[Item]) -> Vec<Row> {
+    let profiles = HashMap::new();
+    items
+        .iter()
+        .filter(|i| i.state == State::Done)
+        .map(|i| item_row(i, &profiles))
+        .collect()
+}
+
 /// The `flow.json` states that list tasks, each with a [`preset`].
 pub const PRESET_STAGES: [&str; 7] = [
     "inbox", "backlog", "queued", "running", "waiting", "review", "done",
@@ -538,6 +551,22 @@ mod tests {
         assert!(Window::parse("30d", today).keeps_at(true, Some("2026-12-01T00:00")));
         let view = View::new::<Row>("stage:done lane:agent status:failed", "", "", "");
         assert_eq!(view.apply(&all_done).len(), 1);
+    }
+
+    #[test]
+    fn finished_lists_every_run_of_a_row_even_an_open_one_and_one_with_no_stamp() {
+        let mut bad = item("bad", State::Done, Some("ar-7"));
+        bad.status = Some("failed".into());
+        bad.finished = Some("2026-12-07T01:00:00Z".into());
+        let mut retry = item("retry", State::Done, Some("ar-7"));
+        retry.finished = Some("2026-12-07T05:00:00Z".into());
+        let timeless = item("timeless", State::Done, None);
+        let live = item("live", State::Running, Some("ar-7"));
+        let rows = finished(&[bad, retry, timeless, live]);
+        let ids: Vec<_> = rows.iter().filter_map(|r| r.item.as_deref()).collect();
+        assert_eq!(ids, ["bad", "retry", "timeless"], "no live item, no merge");
+        assert!(rows.iter().all(|r| r.stage == "done"));
+        assert_eq!(rows[2].done_at(), None);
     }
 
     #[test]

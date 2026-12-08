@@ -1,5 +1,5 @@
 //! Log's Work table: `GET /api/tasks/work`, the finished agent tasks on the one task list
-//! (`hub_core::tasks::all`, ar-8180). The whole finished history is one superset read kept in the
+//! (`hub_core::tasks::finished`, ar-8180). The whole finished history is one superset read kept in the
 //! event cache (the queue's own kept list reaches back a week), narrowed here by the URL's day
 //! window and the table's view, so a keystroke re-reads nothing. A live task is Flow's, so none is
 //! a row here.
@@ -11,7 +11,7 @@ use chrono::NaiveDate;
 use hub_core::queue::{self as hub_queue, Item};
 use hub_core::session_actions::System;
 use hub_core::table::{self, View};
-use hub_core::tasks::{self, Feed, Row, Sources};
+use hub_core::tasks::{self, Row};
 use hub_core::worklog::Window;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -84,14 +84,8 @@ fn attention(rows: &mut [Row]) {
 }
 
 /// The page of rows the window and the view keep, Work's `layout::page_rows` a page.
-fn shown(items: &[Item], feed: &Feed, errors: Vec<String>, q: &Q, today: NaiveDate) -> Value {
-    let mut rows = tasks::all(&Sources {
-        feed,
-        items,
-        inbox: &[],
-        candidates: &[],
-        done_since: 0,
-    });
+fn shown(items: &[Item], errors: Vec<String>, q: &Q, today: NaiveDate) -> Value {
+    let mut rows = tasks::finished(items);
     let window = Window::parse(&q.wday, today);
     rows.retain(|r| window.keeps_at(true, r.done_at()));
     attention(&mut rows);
@@ -125,8 +119,8 @@ fn shown(items: &[Item], feed: &Feed, errors: Vec<String>, q: &Q, today: NaiveDa
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
     let today = chrono::Local::now().date_naive();
-    let (items, board) = tokio::join!(s.work.gathered(), crate::board::kept());
     let mut errors = vec![];
+    let items = s.work.gathered().await;
     let items = match items.as_ref() {
         Ok(i) => i.as_slice(),
         Err(e) => {
@@ -134,18 +128,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
             &[]
         }
     };
-    let blank = Feed {
-        today: today.to_string(),
-        ..Feed::default()
-    };
-    let feed = match board.as_ref().map(|b| b.as_ref()) {
-        Ok(Ok(f)) => f,
-        Ok(Err(e)) | Err(e) => {
-            errors.push(format!("board: {e}"));
-            &blank
-        }
-    };
-    Json(shown(items, feed, errors, &q, today))
+    Json(shown(items, errors, &q, today))
 }
 
 #[cfg(test)]
@@ -170,7 +153,7 @@ mod tests {
     }
 
     fn show(items: &[Item], q: &Q) -> Value {
-        shown(items, &Feed::default(), vec![], q, today())
+        shown(items, vec![], q, today())
     }
 
     #[test]
