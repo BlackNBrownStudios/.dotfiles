@@ -262,8 +262,8 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # which a busy base outruns every time (#916). A head that is itself a merge-up (CATCHUP_WAITS) says so in
 # its line. Before the checks, the same no-push answer holds for a GitHub base without strict checks (a Forgejo
 # head never takes it): a move that changes no file the head changes, can affect no test the head's run
-# picks, and meets a head with no red check returns 0 with nothing pushed, so the head's own run is the gate
-# (ar-6492). A head whose base's new files can affect no test its own run picked (moved_misses_pick) says
+# picks returns 0 with nothing pushed, so the head's own run is the gate (ar-6492), a red one too: that
+# move cannot carry its fix, so a merge-up would only re-run the red (ar-7175). A head whose base's new files can affect no test its own run picked (moved_misses_pick) says
 # so in its line. No head, before or after the gate, lands behind a base whose new commits change a file
 # the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one, since the head's green run never saw the other side's edit
 # to its own files (dotfiles #2962 landed 25s after #2963, both on agent-land and agent_land.bats, and
