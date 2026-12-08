@@ -465,7 +465,7 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
             }
         }
         Value::String(s) => {
-            if let Some(role) = role.filter(|_| !s.trim().is_empty()) {
+            if let Some(role) = role.filter(|_| !s.trim().is_empty() && !is_heading(s)) {
                 out.push(Text {
                     path: path.to_string(),
                     role,
@@ -475,6 +475,13 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
         }
         _ => {}
     }
+}
+
+/// A markdown heading line (`### Infra`) that a briefing's details lay their groups out with:
+/// the words under it are the texts, so the heading alone is no text a person reads.
+fn is_heading(s: &str) -> bool {
+    let t = s.trim_start_matches('#');
+    t.len() < s.len() && s.len() - t.len() <= 6 && t.starts_with(' ')
 }
 
 /// The records `hub ui-text --json` prints, one JSON object per text, stamped `ts` for
@@ -684,6 +691,17 @@ mod tests {
         )));
         assert!(got.contains(&("home.money[0]".into(), Role::Note, "Spent $3".into())));
         assert_eq!(got.len(), 4, "{got:?}");
+    }
+
+    #[test]
+    fn walk_skips_a_heading_line_and_keeps_the_words_under_it() {
+        let page =
+            json!({"details": ["### Infra", "", "- chain-lag tripped at 14:01", "#1 is a tag"]});
+        let got: Vec<String> = walk("briefing", &page)
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        assert_eq!(got, ["- chain-lag tripped at 14:01", "#1 is a tag"]);
     }
 
     /// Fakes of the pages agent-web and the TUI draw, built the way the builders build them.

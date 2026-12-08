@@ -1072,6 +1072,30 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
 }
 
 #[test]
+fn the_summary_line_is_cut_at_the_sub_cap() {
+    let c = Card {
+        version: Some("v0.0.1".into()),
+        last_window: Some(LastWindow {
+            version: "v0.0.0".into(),
+            line: "delivered 3 of 4 rows and the rest moved to the next window by hand".into(),
+        }),
+        progress: prog(276, 314, 239),
+        ..Card::default()
+    };
+    let cap = crate::display::Role::Sub.caps().chars;
+    let s = summary(&c);
+    assert!(s.chars().count() <= cap, "{} chars: {s}", s.chars().count());
+    assert!(s.ends_with("..."), "{s}");
+    assert_eq!(
+        to_json(&Projects {
+            cards: vec![c],
+            ..Projects::default()
+        })["cards"][0]["summary"],
+        s
+    );
+}
+
+#[test]
 fn the_version_eta_nets_out_scope_growth() {
     // 276 open, 239 closed and 99 filed in 28 days: 140 net, so 55.2 days, rounded up.
     assert_eq!(net_eta(276, 239, 99), Some(56));

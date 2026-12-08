@@ -1193,7 +1193,8 @@ pub fn build(
 
 /// A card's one-line progress, the same words on both surfaces, every number named:
 /// `v0.0.1 window 1/84 rows, due 11-22 (4 days left), closed 103 in 7d, 239 in 28d; no target`.
-/// With no window it says `no window`, and the last cut's score when there was one.
+/// With no window it says `no window`, and the last cut's score when there was one. It is a
+/// sub, so it is cut at the sub role's cap with a "..." (a long last-cut line is what runs over).
 pub fn summary(c: &Card) -> String {
     let p = &c.progress;
     let mut s = c.version.clone().unwrap_or_else(|| "no version".into());
@@ -1206,7 +1207,8 @@ pub fn summary(c: &Card) -> String {
         }
     }
     s += &format!(", closed {} in 7d, {} in 28d", p.closed_7d, p.closed_28d);
-    s + "; " + &on_time_words(c)
+    let s = s + "; " + &on_time_words(c);
+    crate::text::cap(&s, crate::display::Role::Sub.caps().chars)
 }
 
 /// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`.
