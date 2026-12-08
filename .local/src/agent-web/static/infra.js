@@ -238,11 +238,13 @@ const INFRA_T = {
 
 // CI runs finished today: hub_core::ci::Day counts the passed, failed and cancelled runs since local
 // midnight (skipped and neutral count in none), so the tiles only draw its fields.
+// The cancelled share beside the pass rate, which leaves a cancel out; a small one reads "<1%", never 0.
+const cancelledNote = (v) => (v == null ? "" : `, ${v > 0 && v < 0.005 ? "<1%" : pct(v)} cancelled`);
 function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
   const tiles = `<div class="kb-tiles roomy">${
-    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass, ${pct(t.cancelled_share)} cancelled`)}${
+    tile(TILE_WORD.ci_runs, t.runs, "var(--c1)", `${pct(t.pass)} pass${cancelledNote(t.cancelled_share)}`)}${
     tile(TILE_WORD.failed_main, t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile(TILE_WORD.failed_branch, t.failed_branch, "var(--b-stalled)")}${
     tile(TILE_WORD.cancelled, t.cancelled, "var(--c-other)")}${

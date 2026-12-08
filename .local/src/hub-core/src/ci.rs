@@ -204,7 +204,9 @@ pub struct Day {
     pub failed_main: u32,
     pub failed_branch: u32,
     pub cancelled: u32,
-    /// `cancelled` of `runs`, shown beside `pass`, which leaves a cancel out: None with no run.
+    /// `cancelled` of `runs` (here `runs` counts the cancels), to four places like `hub ci pass`,
+    /// shown beside `pass`, which leaves a cancel out: None with no run. The hourly series has no
+    /// startup failure, so a day's `bad` is `failure` and `timed_out` only.
     pub cancelled_share: Option<f64>,
     pub local: u32,
     pub local_pass: Option<f64>,
@@ -251,7 +253,7 @@ pub fn day(infra: &Infra, midnight: i64) -> Day {
         failed_branch: bad_of(Some("branch")),
         cancelled,
         cancelled_share: (ok + bad + cancelled > 0)
-            .then(|| f64::from(cancelled) / f64::from(ok + bad + cancelled)),
+            .then(|| (f64::from(cancelled) / f64::from(ok + bad + cancelled) * 1e4).round() / 1e4),
         local: lok + lbad,
         local_pass: share(lok, lbad),
         read: !infra.get("hourly").is_empty() || !infra.get("local_hourly").is_empty(),

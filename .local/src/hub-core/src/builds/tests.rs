@@ -706,6 +706,12 @@ fn a_cancel_is_left_out_of_the_rate_and_shown_as_its_share_beside_it() {
     assert_eq!((tests.runs, tests.green), (2, 1));
     // The control: a workflow with no cancel has a share of zero, not none.
     assert_eq!(app.workflows["Lint"].cancelled_share, Some(0.0));
+    // A workflow whose only runs were skipped has no share at all, not zero.
+    let mut lines = lines;
+    lines.push(timed(6, "Docs", "skipped", 60));
+    let (rows, _) = timed_rows(&lines);
+    let app = &pass_by_repo(&rows, NOW - 86400, NOW, None)["github:Org/app"];
+    assert_eq!(app.workflows["Docs"].cancelled_share, None);
     let none = pass_by_repo(&rows, NOW + 1, NOW + 2, None);
     assert!(none.is_empty(), "no run in the window, no repo row");
 }

@@ -831,9 +831,10 @@ impl Pass {
     }
 }
 
-/// A `Pass` and the runs it leaves out as cancelled: `cancelled_share` is cancelled of passed,
-/// failed and cancelled, none when no run of either. The pass rate stays `verdict`'s (a cancel is
-/// neither); the share says how much of the window was thrown away beside it.
+/// A `Pass` and the runs it leaves out as cancelled. `cancelled_share` is cancelled of the runs
+/// that finished as passed, failed or cancelled (skipped and neutral are in none), so it is
+/// `cancelled / (runs + cancelled)`: `runs` here is the rate's own count and leaves the cancels
+/// out. None when no run was any of the three. The rate stays `verdict`'s (a cancel is neither).
 #[derive(Serialize, Default, Debug, Clone, PartialEq)]
 pub struct Finished {
     #[serde(flatten)]
