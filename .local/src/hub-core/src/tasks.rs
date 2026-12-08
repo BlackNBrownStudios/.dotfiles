@@ -181,6 +181,22 @@ pub struct Row {
     pub session: Option<String>,
     pub pr: Option<String>,
     pub started: Option<String>,
+    /// A finished item's facts, the Log > Work table's: when it finished (local
+    /// `YYYY-MM-DDTHH:MM`), its plan and phase (`Item::plan_label`), its cost in dollars, its first
+    /// PR's page and label, and whether it finished ok with no PR and no report; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub finished: Option<String>,
+    #[serde(skip_deserializing)]
+    pub plan: Option<String>,
+    #[serde(skip_deserializing)]
+    pub cost: Option<f64>,
+    #[serde(skip_deserializing)]
+    pub pr_url: Option<String>,
+    /// `repo#N` of its first PR, then `+N` for each other one.
+    #[serde(skip_deserializing)]
+    pub pr_label: Option<String>,
+    #[serde(skip_deserializing)]
+    pub unproven: bool,
     /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
     /// judge's verdict, and each reason no worker would start it; set by [`all`].
     pub why: Option<String>,
@@ -388,6 +404,14 @@ impl Row {
         }
     }
 
+    /// When a closed task finished: its item's local minute, else the day its row closed. None
+    /// for a task that is not done, or one no day is known for.
+    pub fn done_at(&self) -> Option<&str> {
+        (self.stage == "done" || self.state == "done")
+            .then(|| self.finished.as_deref().or(self.closed.as_deref()))
+            .flatten()
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -407,7 +431,8 @@ impl crate::table::Row for Row {
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
         "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci",
-        "stuck", "status", "start", "why", "blocked", "closed", "answer",
+        "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost",
+        "finished",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
@@ -444,6 +469,8 @@ impl crate::table::Row for Row {
             "owner" => text(self.who()),
             "lane" => text(&self.lane),
             "state" if self.held() => text("held"),
+            // An open row the human parked is no more open work than a held one.
+            "state" if self.parked && self.state == "open" => text("parked"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
@@ -480,6 +507,9 @@ impl crate::table::Row for Row {
             "blocked" => Val::Text(self.blocked.join(", ")),
             "closed" => some(self.closed.as_deref()),
             "answer" => some(self.answer.as_deref()),
+            "plan" => some(self.plan.as_deref()),
+            "cost" => self.cost.map_or(Val::None, Val::Num),
+            "finished" => some(self.finished.as_deref()),
             _ => Val::None,
         }
     }
@@ -1349,9 +1379,15 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 
 pub mod count;
 mod join;
-pub use join::{all, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES};
+#[cfg(test)]
+mod one_type;
+pub use join::{
+    all, finished, preset, stage_counts, stage_of, with_queue, Sources, LABELS, PRESET_STAGES,
+};
 mod sprints;
 pub use sprints::*;
+#[cfg(test)]
+mod parked_tests;
 #[cfg(test)]
 mod tests;
 mod tree;

@@ -712,7 +712,8 @@ struct Totals {
     agent_running: usize,
     agent_queued: usize,
     /// The agent board's open rows no item has picked up: `agent - agent_running - agent_queued`.
-    /// The Flow rail's backlog node and the Candidates heading read this one count.
+    /// The Flow rail's backlog node and the Candidates table's total equal this count: hub-core's
+    /// `tasks::preset("backlog")` keeps the same rows, pinned by the shared agent-board fixture.
     backlog: usize,
     human: usize,
     agent: usize,
@@ -1441,5 +1442,7 @@ fn done_for_dir(
 mod owner_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weigh_tests;
 #[cfg(test)]
 mod windows_tests;

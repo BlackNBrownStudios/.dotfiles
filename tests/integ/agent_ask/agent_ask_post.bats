@@ -213,12 +213,10 @@ load 'common'
   assert_line 'status: pending'
 }
 
-@test "post: a physical action becomes a hold and a sheet row, with no ask; a blocker or resume stays an ask" {
+@test "post: a physical action becomes a hold and a sheet row, with no ask; a resume routes too, its hold carrying the ask; a gate stays an ask" {
   sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] chore(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
-  chmod +x "$BATS_TEST_TMPDIR/hold"
-  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  hold_stub
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
   run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
@@ -227,6 +225,8 @@ load 'common'
   local id; id="$(basename "$f" .md)"
   assert_output ""
   [[ "$stderr" == *"Filed sheet row sh-9 and hold human-$id"* ]]
+  # fleet-dispatch repose_ask reads the hold from this phrase (ar-5747)
+  [[ "$stderr" == *"'agent-hold check human-$id'"* ]]
   assert_called 'notes ptask demo add'
   assert_called "run(demo): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
   assert_not_called 'chore(demo)'
@@ -236,15 +236,28 @@ load 'common'
   run cat "$f"
   assert_line 'status: cancelled'
   assert_line --regexp '^closed_reason: routed at post: .*sheet row sh-9, hold human-'
+  assert_line "routed_hold: human-$id"
   rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
   : > "$NOTES_FIXTURE/calls.log"
-  # negative controls: a resume runs on the answer and a gate is the asker's to read, so each
-  # stays an ask
-  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in the drive?'
+  # a resume runs on the answer, so the hold carries the ask and its release answers it
+  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in the drive?'
+  assert_failure 2
+  id="$(basename "$(the_ask)" .md)"
+  [[ "$stderr" == *"Its release answers ask $id done"* ]]
+  run cat "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output --partial "set human-$id --kind resource --by agent-ask --ask $id "
+  run cat "$(the_ask)"
+  assert_line 'status: cancelled'
+  assert_line "routed_hold: human-$id"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
+  # a resume with no human-only key is never refused, as a plain one is: it stays an ask
+  run "$AGENT_ASK" post --project demo --resume 'echo go' 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
   assert_line 'status: pending'
+  assert [ ! -e "$BATS_TEST_TMPDIR/hold.calls" ]
   rm -rf "$HOME/.agent/asks/demo"
+  # negative control: a gate is the asker's to read, so it stays an ask
   run "$AGENT_ASK" post --project demo --context "$ctx" --kind gate 'plug in the drive?'
   assert_success
   run cat "$(the_ask)"
@@ -281,12 +294,28 @@ load 'common'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
 }
 
-@test "sweep: a pending action ask post left with the human becomes a run row at #high; a resume, a queue hold, no key, a held or unreadable credential or a live asker stays" {
+@test "post: an action on a repo with no sheet of its own routes to its project_board sheet" {
+  sandbox_runner_on ask-judge
+  registry
+  printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
+  printf '%s\n' '- [ ] run(dotfiles): plug in the drive <!-- id:ar-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  hold_stub
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project dotfiles --context $'capability: physical' 'plug in the drive?'
+  assert_failure 2
+  local id; id="$(basename "$(the_ask dotfiles)" .md)"
+  assert_called 'notes ptask agent-runtime add'
+  assert_called "run(dotfiles): plug in the drive? (agent-ask $id; when done: agent-hold release human-$id) #high"
+  refute grep -q 'ptask dotfiles add' "$NOTES_FIXTURE/calls.log"
+  run cat "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output --partial "a row on the agent-runtime sheet"
+}
+
+@test "sweep: a pending action ask post left with the human becomes a run row at #high, one with a resume too; a queue hold, no key, a held or unreadable credential or a live asker stays" {
   sandbox_runner_on ask-judge
   queue_stub
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
-  chmod +x "$BATS_TEST_TMPDIR/hold"
-  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold" AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  hold_stub
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   touch "$NOTES_FIXTURE/locked"
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   local ctx=$'the backup drive is in the drawer\ncapability: physical' id
@@ -315,9 +344,13 @@ load 'common'
     grep -qx 'status: pending' "$(ask_file "$1")"
     rm -rf "$HOME/.agent/asks/demo"
   }
-  # a resume runs on the answer, so the ask is the thing that carries it
+  # a resume routes too: the hold carries the ask, so its release runs the resume
   id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" --resume 'run: echo go' 'plug in the drive?')"
-  stays "$id"
+  run "$AGENT_ASK" sweep demo
+  assert_line --regexp "^demo	$id	routed	"
+  grep -qx "routed_hold: human-$id" "$(ask_file "$id")"
+  grep -q "^set human-$id .*--ask $id " "$BATS_TEST_TMPDIR/hold.calls"
+  rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
   # an action with no human-only key is the agent's, not routed to the human
   id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo 'plug in the drive?')"
   stays "$id"
@@ -365,9 +398,8 @@ load 'common'
 
 @test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
   sandbox_runner_on ask-judge
-  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
-  chmod +x "$BATS_TEST_TMPDIR/hold"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
+  hold_stub
   touch "$NOTES_FIXTURE/locked"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
@@ -444,6 +476,114 @@ load 'common'
   assert_failure 2
   [[ "$stderr" == *"no human-only keys read from $BATS_TEST_TMPDIR/absent.md"* ]]
   [[ "$stderr" == *"Filed sheet row sh-9"* ]]
+}
+
+@test "released: a routed ask's hold release answers it done by hold, once, so its resume runs; refused while the hold stands or for another hold (ar-8190)" {
+  sandbox_runner_on ask-judge
+  hold_stub
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' --resume 'run: echo go' 'plug in the drive?'
+  assert_failure 2
+  local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
+  # the hold still stands: nothing is answered
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"
+  run --separate-stderr "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure 1
+  [[ "$stderr" == *"hold human-$id still stands"* ]]
+  grep -qx 'status: cancelled' "$f"
+  # a hold agent-hold cannot read is not a released one
+  echo 2 > "$BATS_TEST_TMPDIR/hold.rc"
+  run "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure 1
+  grep -qx 'status: cancelled' "$f"
+  # another hold is not this ask's
+  echo 0 > "$BATS_TEST_TMPDIR/hold.rc"
+  run --separate-stderr "$AGENT_ASK" released "$id" human-other
+  assert_failure 1
+  [[ "$stderr" == *"was not routed to hold human-other"* ]]
+  # released: answered done by hold, its delivery queued, and its resume is resumable once
+  run "$AGENT_ASK" released "$id" "human-$id"
+  assert_success
+  run cat "$f"
+  assert_line 'status: answered'
+  assert_line 'answer: done'
+  assert_line 'answered_by: hold'
+  assert_line "answer_note: hold human-$id released: the action is done"
+  assert_line 'delivery: queued'
+  run "$AGENT_ASK" resumable demo
+  assert_output "$id	demo	run: echo go	done"
+  # a second release answers nothing more
+  run "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure 1
+  run grep -c '^answered_at: ' "$f"
+  assert_output 1
+  # negative control: an ask that was never routed is not answered by a hold
+  rm -rf "$HOME/.agent/asks/demo"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo 'plug in the drive?')"
+  run "$AGENT_ASK" released "$id" "human-$id"
+  assert_failure 1
+  grep -qx 'status: pending' "$(ask_file "$id")"
+}
+
+@test "post: a blocker action routes once; a later post on that blocker joins the routed ask while its hold stands, and files anew once it is released (ar-8190)" {
+  sandbox_runner_on ask-judge
+  hold_stub
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --blocker kblack0610/demo:drive --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
+  grep -q "^set human-$id .*--ask $id " "$BATS_TEST_TMPDIR/hold.calls"
+  grep -qx "routed_hold: human-$id" "$f"
+  # the hold stands: a second session on the same blocker joins the routed ask, no second row
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"
+  : > "$NOTES_FIXTURE/calls.log"
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-b "$AGENT_ASK" post --project demo --blocker kblack0610/demo:drive --context 'the nightly backup needs it' 'plug in the drive?'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *"blocker kblack0610/demo:drive is already an action on the human's sheet (ask $id)"*"agent-hold check human-$id"* ]]
+  assert_not_called 'ptask demo add'
+  assert_equal "$(the_ask | wc -l)" 1
+  grep -qx 'claude_session: sid-b' "$f"
+  grep -qx 'status: cancelled' "$f"
+  # negative control: once the hold is gone, the blocker is new work, routed afresh
+  echo 0 > "$BATS_TEST_TMPDIR/hold.rc"
+  run env CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --project demo --blocker kblack0610/demo:drive --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  assert_equal "$(the_ask | wc -l)" 2
+  assert_called 'ptask demo add'
+}
+
+@test "assume-due: a routed ask whose hold is gone is answered done, as its release would; one whose hold stands, or a plain routed ask, is left (ar-8190)" {
+  sandbox_runner_on ask-judge
+  hold_stub
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  local ctx=$'the backup drive is in the drawer\ncapability: physical'
+  run "$AGENT_ASK" post --project demo --context "$ctx" --resume 'run: echo go' 'plug in the drive?'
+  assert_failure 2
+  local f; f="$(the_ask)"
+  run "$AGENT_ASK" post --project other --context "$ctx" 'plug in the drive?'
+  assert_failure 2
+  local plain; plain="$(the_ask other)"
+  # the hold stands: nothing is answered
+  echo 1 > "$BATS_TEST_TMPDIR/hold.rc"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: cancelled' "$f"
+  # the hold is gone (the release's own call failed, or the file went by hand): the pass answers it, once
+  echo 0 > "$BATS_TEST_TMPDIR/hold.rc"
+  run --separate-stderr "$AGENT_ASK" assume-due
+  [[ "$stderr" == *"$(basename "$f" .md) answered done"* ]]
+  run cat "$f"
+  assert_line 'status: answered'
+  assert_line 'answered_by: hold'
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run grep -c '^answered_at: ' "$f"
+  assert_output 1
+  # negative control: a plain routed ask carried no resume or blocker, so it stays cancelled
+  grep -qx 'status: cancelled' "$plain"
 }
 
 @test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {

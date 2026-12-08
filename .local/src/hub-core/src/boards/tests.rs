@@ -36,23 +36,10 @@ fn the_log_view_stamps_every_pr_with_its_project_and_carries_the_grid() {
 }
 
 #[test]
-fn each_bench_session_is_named_by_its_plans_heading_else_its_plans_file_name() {
-    let dir = std::env::temp_dir().join(format!("hub-core-bench-names-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = dir.join("ucp-145.md");
-    std::fs::write(
-        &plan,
-        "# ucp-145: first premium sets, Legends and own heroes\n",
-    )
-    .unwrap();
-    let rec = serde_json::json!({"bench": {"sessions": [
-            {"plan": plan.to_str().unwrap()}, {"plan": "/nowhere/quiet-ocean"}, {"target": "a:1"}]}});
+fn the_log_view_leaves_the_bench_sessions_to_their_own_table_and_keeps_its_headline() {
+    let rec = serde_json::json!({"bench": {"headline": "h", "sessions": [{"target": "a:1"}]}});
     let v = log_view(rec, &chrono::Utc);
-    let ss = &v["bench"]["sessions"];
-    assert_eq!(ss[0]["name"], "ucp-145: first premium sets");
-    assert_eq!(ss[1]["name"], "quiet-ocean");
-    assert_eq!(ss[2]["name"], Value::Null, "no plan, no name");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["bench"], serde_json::json!({"headline": "h"}));
 }
 
 #[test]
@@ -689,6 +676,24 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
+/// ones still page (ar-8001).
+#[test]
+fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
+    let ask = |lv: &str, audit_of: &str| Ask {
+        kind: "approval".into(),
+        judge_level: lv.into(),
+        audit_of: audit_of.into(),
+        ..Ask::default()
+    };
+    for lv in ["self", "repo", "fleet"] {
+        assert!(ask(lv, "").batchable(), "{lv}");
+        assert!(!ask(lv, "d1").batchable(), "an audit of {lv}");
+    }
+    assert!(!ask("critical", "").batchable());
+    assert!(!ask("", "").batchable());
+}
+
 #[test]
 fn parses_ask_rows() {
     let tsv = "Y3g\tbnb\t\tpending\tgate\tShip it?\tapprove|hold\t\t\t\tapprove\nshort\trow\n";
@@ -770,7 +775,7 @@ fn parses_ask_rows() {
     assert!(levelled("self", "gate").batchable());
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
-    assert!(!levelled("fleet", "approval").batchable());
+    assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
     // the title and the level, so a levelled question stays a decision (2026-11-30).
     let a = levelled("fleet", "question");

@@ -218,6 +218,14 @@ pub fn read() -> Result<Option<Pipeline>, String> {
     read_file(&crate::boards::pipeline_snapshot())
 }
 
+/// When the snapshot `read` reads was last written, or None with none: a reader that keeps what it
+/// drew from the snapshot keys it by this.
+pub fn written() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::boards::pipeline_snapshot())
+        .and_then(|m| m.modified())
+        .ok()
+}
+
 /// The stamp: a clock time for today, with the date when the snapshot was last written on an
 /// earlier day, so a writer that stopped cannot pass for a fresh reading.
 pub(crate) fn stamp(epoch: i64, now: i64) -> String {

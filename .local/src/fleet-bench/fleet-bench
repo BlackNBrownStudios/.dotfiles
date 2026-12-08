@@ -104,7 +104,8 @@
 #                                no pool series;
 #                                --check stalled exits 1 when the Sessions stalled hours over the window
 #                                pass stalled_session_hours_max (a session the human holds open is HELD,
-#                                not stalled), naming the top three, 2 on a stale sampler or no bound
+#                                a row a failed source fed is BLIND, neither stalled), naming the top
+#                                three, 2 on a stale sampler or no bound
 #                                (the fleet-bottleneck watch)
 #   fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
@@ -157,7 +158,8 @@
 #   fleet-bench reds [--json] [--days N]
 #                                each red fix queued in the last N days (REDS_DAYS) and what came
 #                                of it: fixing, needs merge, fixed (merged, not red now), still red,
-#                                came back (red again after the merge), alert route (red, but
+#                                came back (red again after the merge, or the same red queued again
+#                                after it), alert route (red, but
 #                                TRIAGE_ROUTES sends it to alert: its watch pages on a KPI no merge
 #                                clears, so reds_unfixed leaves it out), owned (red, but its route is
 #                                owned:<row> or a live quarantine taken after the merge covers it: that
@@ -165,7 +167,9 @@
 #                                with no merge, as when handed to an owner), cleared (ok with no PR)
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
-#                                went red (a red now names it) or recovered (a red named it, now over)
+#                                went red (a red now names it) or recovered (a red named it, now over).
+#                                A looping: line names each red queued again after TRIAGE_CAUSE_BACKS
+#                                or more of its items closed, with its item count
 #                                A cleanup hold it cannot read prints an unreadable: line first
 #                                (on stderr with --json, which still exits 0)
 #   fleet-bench findings [--open|--json|--run]
@@ -209,7 +213,8 @@
 #   fleet-bench landed [--project P] [--days N] [--json]
 #                                the items of a project (default agent-runtime) that landed in the last N days
 #                                (LANDED_DAYS, 14) by kind, by the source of their row and by target (a KPI claim,
-#                                a red, the human's request, the row's #why/, none): share, dollars, held, KPI
+#                                a red, the human's request, the row's #why/, else the ask behind a plan phase or a queue
+#                                item: its plan's, the human's, its board row's, session; none when no ask is recorded): share, dollars, held, KPI
 #                                verdicts and reds fixed behind each
 #   fleet-bench sources [--json] every claude-acct source over BENCH_QUEUE_DAYS: window points used,
 #                                dollars, landed PRs, dollars and PRs per point, and the provider hold a source stands under
@@ -385,7 +390,7 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent (reds_spent)
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
-: "${TRIAGE_CAUSE_BACKS:=2}"        # triage: merged fixes a watch's red came back after in TRIAGE_FIX_DAYS before its trip gets one cause item, not a fresh try (ar-6018)
+: "${TRIAGE_CAUSE_BACKS:=2}"        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
 : "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
 : "${TRIAGE_SPENT_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent}"   # triage: the spent causes, cause TAB row key TAB ask id, rewritten every pass
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
@@ -972,6 +977,8 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check: a chain watch probe's verdict and evidence
+# shellcheck source=../src/fleet-bench/landed-target.sh
+. "$BENCH_BIN/../src/fleet-bench/landed-target.sh"   # LANDED_JQ: ask_target, the target a landed item takes from its plan or its filer
 # shellcheck source=../src/fleet-bench/chain-plans.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_held_note: the plan KPIs and the plans they leave out
 

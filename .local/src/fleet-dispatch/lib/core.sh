@@ -64,7 +64,9 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/accounts.sh
 . "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
-logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
+# logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
+# reader is a chain event (dispatch_event, skip_event), never a logline.
+logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
@@ -500,6 +502,28 @@ lease_guard() {
   return "$rc"
 }
 
+# reads_here -- rc 0 when this machine answers stats and starved: unless another machine holds the fleet lease
+# (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
+# passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
+# current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
+# pipeline_record does: no machine has fresher numbers to read.
+reads_here() {
+  [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
+  fleet-lease held >/dev/null 2>&1
+  [ $? != 1 ]
+}
+
+# holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
+# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one).
+holder_hop() {
+  local holder
+  if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
+    say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
+    return 2
+  fi
+  fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"
+}
+
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
 # (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
 item_repo() {
@@ -564,7 +588,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
@@ -607,7 +631,7 @@ main() {
     verdicts) cmd_verdicts ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
-    starved) cmd_starved ;;
+    starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;

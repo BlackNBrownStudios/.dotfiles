@@ -79,7 +79,7 @@ night_file() {
     "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" \
     "$(gh_run 10 .github/workflows/checks.yml 2025-11-04T10:00:00Z completed success 1 push)"
   feed 2 e1 3 false "$(frec 31 1 false 2025-11-06T11:00:00Z)"
-  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=30'
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.run_id, .source, .complete, (.jobs | map(.name))])' "$JOBS"
@@ -213,7 +213,7 @@ night_file() {
     "$(gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed success 2)" \
     "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z in_progress null)" \
     "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z completed success 2)"
-  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=100"; done
+  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=30"; done
   runs "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)" \
        "$(gh_run 22 .github/workflows/test.yml 2025-11-04T10:05:00Z queued null)" \
     | serve 'repos/o/game/actions/runs?status=queued&per_page=100&page=1'
@@ -224,7 +224,7 @@ night_file() {
   feed 1 e1 1 false ''
   # ar-4126: no listing serves attempt 1 again, so it is read from its attempt, once
   gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed cancelled | serve 'repos/o/game/actions/runs/24/attempts/1'
-  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=100"
+  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=30"
   : > "$GHD/calls"
   SCHEDULES_NOW=1762430700 run "$SUBJECT"
   assert_success
@@ -326,7 +326,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   # two days pass with the lease on another machine: run 40 started and ended, and the feed's window moved past it
   runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-07T08:00:00Z completed success 1 push)" \
     | serve 'repos/o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T14:00:00Z&per_page=100&page=1'
-  echo '{"jobs":[],"total_count":0}' | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[],"total_count":0}' | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30'
   no_gap 2025-11-06T11:00:00Z..2025-11-07T14:00:00Z
   gap_pass 1762606800   # 2025-11-08T13:00Z
   assert_success
@@ -364,7 +364,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
     | serve 'repos/o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T00:30:00Z&per_page=100&page=1'
   runs "$(gh_run 42 .github/workflows/checks.yml 2025-11-07T09:00:00Z completed failure 1 push)" \
     | serve 'repos/o/game/actions/runs?created=2025-11-07T00:30:00Z..2025-11-07T14:00:00Z&per_page=100&page=1'
-  for r in 41 42; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  for r in 41 42; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=30"; done
   no_gap 2025-11-06T11:00:00Z..2025-11-07T14:00:00Z
   # negative control first: with the feed down, the repos wait and ask GitHub for nothing
   touch "$KD/down"
@@ -396,19 +396,19 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_output '[41,42]'
 }
 
-@test "direct: a run of 130 jobs pages through; a page that fails after the first keeps the read jobs as partial" {
+@test "direct: a run of 130 jobs pages through in pages of 30; a page that fails after the first keeps the read jobs as partial" {
   game_files
   runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-04T11:00:00Z completed success 1 push)" \
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" | page1
-  jobs100=$(jq -nc '[range(100) | {id: ., name: "j\(.)", conclusion: "success"}]')
-  jobs30=$(jq -nc '[range(100;130) | {id: ., name: "j\(.)", conclusion: "success"}]')
-  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
-  echo "{\"total_count\":130,\"jobs\":$jobs30}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100&page=2'
-  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=100'
+  # jobs_page <n>: page n of a 130-job attempt, 30 a page
+  jobs_page() { jq -nc --argjson p "$1" '{total_count: 130, jobs: [range(($p - 1) * 30; [$p * 30, 130] | min) | {id: ., name: "j\(.)", conclusion: "success"}]}'; }
+  jobs_page 1 | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30'
+  for p in 2 3 4 5; do jobs_page "$p" | serve "repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30&page=$p"; done
+  jobs_page 1 | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=30'
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.run_id, .complete, (.jobs | length)])' "$JOBS"
-  assert_output '[[30,true,3],[41,false,100],[40,true,130]]'  # 30 is game_files' feed record
+  assert_output '[[30,true,3],[41,false,30],[40,true,130]]'  # 30 is game_files' feed record
   # the partial one is asked again next pass, the complete one is not
   : > "$GHD/calls"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
@@ -424,7 +424,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" \
        "$(gh_run 42 .github/workflows/checks.yml 2025-11-04T11:20:00Z completed success 1 push)" \
        "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:50:00Z completed success 1 push)" | page1
-  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=30"; done
   SCHEDULES_BACKFILL_CALLS=2 run "$SUBJECT"
   assert_success
   run jq -sc 'map(.run_id)' "$JOBS"
@@ -459,6 +459,33 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
   run "$SUBJECT" jobs
   assert_failure 2
+}
+
+@test "a moved repo: its rows under the old slug, in any case, are refiled under the new one, which the ledger lists one of its run ids under" {
+  mkdir -p "$(dirname "$JOBS")"
+  run_row() { printf '{"forge":"github","repo":"%s","id":%s,"attempt":1,"status":"completed","conclusion":"success","created_at":"2025-11-06T0%s:00:00Z"}\n' "$@"; }
+  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":1,"created_at":"2025-11-06T0%s:00:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
+  # run 20 is listed under both slugs, as a pass re-lists a moved repo's runs; 21, 23 (another spelling) and Gone/Repo's 22
+  # only under their old one; the new slug's own record of 20 is incomplete, so the old complete one wins
+  { run_row O/Game 20 1; run_row Old/Game 20 1; run_row Old/Game 21 2; run_row Gone/Repo 22 3; run_row old/game 23 4; } > "$LEDGER"
+  { rec github Old/Game 20 1; rec github Old/Game 21 2; rec github Gone/Repo 22 3; rec forgejo Old/Game 20 4; rec github old/game 23 5
+    rec github O/Game 20 1 | jq -c '.complete = false'; } > "$JOBS"
+  game_files
+  feed 0 e1 1 false ''
+  runs | page1
+  run "$SUBJECT"
+  assert_success
+  assert_output --partial "schedules-sync: refiled Old/Game under O/Game, old/game under O/Game"
+  run jq -sc 'map(select(.id < 30) | [.repo, .id]) | sort' "$LEDGER"
+  assert_output '[["Gone/Repo",22],["O/Game",20],["O/Game",21],["O/Game",23]]'
+  run jq -sc 'map(select(.run_id < 30) | [.forge, .repo, .run_id, .complete]) | sort' "$JOBS"
+  assert_output '[["forgejo","Old/Game",20,true],["github","Gone/Repo",22,true],["github","O/Game",20,true],["github","O/Game",21,true],["github","O/Game",23,true]]'
+  run "$SUBJECT" jobs o/game
+  run jq -c 'map(select(.run_id < 30) | .run_id) | sort' <<<"$output"
+  assert_output '[20,21,23]'
+  # once: the next pass has nothing left to refile
+  run "$SUBJECT"
+  refute_output --partial "refiled"
 }
 
 @test "quarantine: a lane per repo with quarantine.py and quarantine.txt on its base: its report, and the last nightly's KNOWN and now-passing counts" {

@@ -818,7 +818,8 @@ final_item() {
 
 # 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
 # item every trip: fleet-liveness had 12 came-back fixes in 7 days and dotfiles-gate-budget 11.
-@test "triage: a watch whose red came back after two merged fixes in the window gets one cause item, then nothing more" {
+# 2026-12-07: a cause item a day while the last held 24h gave fleet-bottleneck 9 merged fixes in 7 days, still red.
+@test "triage: a red that came back after two closes in the window is a loop: one cause item, then nothing more but one ask" {
   log_triage_setup
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the source each line names'
@@ -870,32 +871,46 @@ final_item() {
   assert_success
   [ ! -s "$PLOG" ]
   refute_output --partial 'queued as red fixes'
-  # its cause item closed and the red is back: never a second cause item, but one final item naming every fix
+  # its cause item closed and the red is back: a loop no fix reaches, so no item at all; spent at once, one ask
   : > "$ITEMS"; fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
   fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" o/r#7 cause
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want final retry:ar-1,ar-3,ar-4 --raw "
-  [ ! -s "$ASKLOG" ]
-  # that final item named a step only the human can take: spent, one ask naming every item, no further item
-  : > "$PLOG"; fix_item ar-5 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' final
-  jq -c 'if .slug == "ar-5" then .note = "capability: sudo-workstation reload the unit as root" else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
+  jq -c 'if .slug == "ar-4" then .note = "the bound counts idle hours" else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
-  grep -q "outlasted ar-1,ar-3,ar-4,ar-5, the last, ar-5" "$ASKLOG"
+  grep -qE "came back after 3 closes in [0-9]+ days \(ar-1,ar-3,ar-4\), then after ar-4, its one root-cause item" "$ASKLOG"
+  grep -q "What ar-4 found: the bound counts idle hours" "$ASKLOG"
   grep -q -- "--blocker fleet-bench/triage:links " "$ASKLOG"
-  # one that held past TRIAGE_PROVES_MAX before this trip leaves room for one new cause item, naming it too
-  : > "$ITEMS"; : > "$ASKLOG"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
+  run cut -f1 "$XDG_STATE_HOME/agentctl/triage-spent"
+  assert_output "$want"
+  # the next pass keeps that ask: no post, no item
+  : > "$ASKLOG"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  [ ! -s "$ASKLOG" ]
+  # an owner that closed cancelled did no root-cause pass: one more owner, no ask
+  : > "$ITEMS"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
   fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
-  fix_item ar-4 "$(date -u -d "@$((T0 - 25200 - 90000))" +%FT%TZ)" o/r#7 cause
+  fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" '' cause
+  jq -c 'if .slug == "ar-4" then .status = "cancelled" else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-4,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  [ ! -s "$ASKLOG" ]
+  : > "$PLOG"
+  # a close with no merge (the red cleared on its own) is a close it came back after too, listed with no PR
+  : > "$ITEMS"; rm -f "$XDG_STATE_HOME/agentctl/triage-spent"
+  fix_item ar-1 "$older" ''; fix_item ar-3 "$old" o/r#6
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200))
+  assert_output "$(printf 'ar-1\t-\t%s\nar-3\to/r#6\t%s' "$older" "$old")"
 }
 
 # ar-4064: one row whose board add failed returned from board_upsert, so the pass queued no red fix.

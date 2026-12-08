@@ -93,10 +93,6 @@ pub(crate) fn without_tags(text: &str, prefix: &str) -> String {
         .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
 }
 
-/// The runner fleet-triage files a watch's red as (`AGENTCTL_NAME=fleet-bench`, `--origin
-/// fleet-bench`): the one writer whose keyed red may bypass ingest ([`Writer::bypass`]).
-const RED_FILER: &str = "fleet-bench";
-
 /// The runner whose pass queues a landed epic's verify (`AGENTCTL_NAME=fleet-dispatch`,
 /// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
 const EPIC_VERIFIER: &str = "fleet-dispatch";
@@ -115,9 +111,6 @@ const INBOX_PLAN: &str = "inbox-plan";
 /// - a person (a human caller with no claude ancestor) writes the row now;
 /// - the two intake runners, inbox-triage and inbox-plan, write the row now: they are the intake,
 ///   told by their systemd unit, which a process cannot rewrite;
-/// - fleet-bench's own shell (no session or item), the runner watch reds are filed as, writes a
-///   row keyed `check(watch): <w>` for a watch on `ingest_bypass` now, uncapped: that red says
-///   ingest itself is broken;
 /// - every other writer (any claude session, the human's own included, a queue item, any other
 ///   runner) leaves its row, on either lane, in the outbox, while inbox-triage reads it. With
 ///   inbox-triage off (`agentctl enabled inbox-triage` exits 1, [`crate::stages::triage_off`])
@@ -301,27 +294,9 @@ impl Writer {
         self.person
     }
 
-    /// The watch on `ingest_bypass` this runner's row is the red of, when it is one: only
-    /// fleet-bench's own shell ([`RED_FILER`], the runner fleet-triage files reds as), keyed
-    /// `check(watch): <w>` as it keys a red (`watch_key`), so neither a session, another runner
-    /// nor the row's title can claim it.
-    pub(super) fn bypass(&self) -> Option<String> {
-        let key = self
-            .key
-            .as_deref()
-            .filter(|_| self.runner && self.name.as_deref() == Some(RED_FILER))?;
-        let watch = key.strip_prefix("check(watch): ")?.split(' ').next()?;
-        if !admission::exempt(admission::INBOX_BYPASS) {
-            return None;
-        }
-        crate::config::ingest_bypass()
-            .into_iter()
-            .find(|w| w == watch)
-    }
-
     /// Whether `row` is fleet-dispatch's verify of a landed epic ([`crate::gate::verify_check`]),
     /// which the evidence gate admits: only from that runner's own shell ([`EPIC_VERIFIER`]), so
-    /// neither a session, another runner nor the row's title can claim it, as [`Writer::bypass`].
+    /// neither a session, another runner nor the row's title can claim it.
     pub(super) fn verifies_epic(&self, row: &str) -> bool {
         self.runner
             && self.name.as_deref() == Some(EPIC_VERIFIER)
@@ -329,13 +304,9 @@ impl Writer {
             && crate::gate::verify_check(row)
     }
 
-    /// The `why` of this writer's `added` event: a row filed while triage was off, or the watch an
-    /// ingest-bypass red names (a runner's red never self-files: it bypasses).
+    /// The `why` of this writer's `added` event: a row filed while triage was off.
     pub(super) fn added_why(&self) -> Option<String> {
-        if self.self_files() {
-            return Some(TRIAGE_OFF.into());
-        }
-        self.bypass().map(|w| format!("ingest-bypass:{w}"))
+        self.self_files().then(|| TRIAGE_OFF.into())
     }
 
     /// The writers the evidence gate holds: a writer filing its own row while triage is off, as
@@ -357,16 +328,13 @@ impl Writer {
     /// writer of new work. Work already on the board passes, each by its row of admission.json: the
     /// person at a terminal (`notes-cap-person`), agent-queue's story row of an item already started
     /// (`notes-cap-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-cap-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted. An ingest-bypass
-    /// red passes by its own row (`notes-inbox-bypass`, [`Writer::bypass`]): it says intake is
-    /// broken, so a full or paused board must not hold it, and its key keeps it to one row.
+    /// [`ORIGIN_PLAN`]), whose plan came in through a row the cap already counted.
     pub(super) fn capped(&self) -> bool {
         let name = self.name.as_deref();
         let skipped = (self.person && admission::exempt(admission::CAP_PERSON))
             || (name == Some(crate::ingest::ORIGIN_STORY)
                 && admission::exempt(admission::CAP_STORY))
-            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN))
-            || self.bypass().is_some();
+            || (name == Some(ORIGIN_PLAN) && admission::exempt(admission::CAP_PLAN));
         !skipped
     }
 

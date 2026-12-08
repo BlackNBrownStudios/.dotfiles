@@ -333,6 +333,8 @@ load 'common'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a held line was asked with no room"
+  # The two lines are still held, so the sweep says so rather than `left 0, held 0` (ar-8223).
+  assert_output --partial 'improvements 0, held 2'
   # Room opens: both are asked again, the line is filed and its repeat joins it.
   settings set intake.backlog_mark 10 >/dev/null
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"

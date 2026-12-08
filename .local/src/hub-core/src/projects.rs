@@ -46,7 +46,7 @@ pub struct Progress {
 
 /// The work standing before a targeted version ships, as notes-cli sums it (`TargetWork`
 /// there): the open version and every later one up to the target.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TargetWork {
     pub open_weight: u32,
@@ -100,8 +100,9 @@ pub struct LastWindow {
     pub line: String,
 }
 
-/// One row of `notes projects --stats --json`: the fields a card shows.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// One row of `notes projects --stats --json`: the fields a card shows. agent-web keeps a read of
+/// them across a restart, so a written one reads back whole (`stats_read_back_whole`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stats {
     pub profile: String,
@@ -146,7 +147,7 @@ pub struct Stats {
 }
 
 /// One epic as `--stats --json` rolls it up: leaves only, by size weight.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EpicRollup {
     pub id: String,
@@ -191,7 +192,7 @@ pub fn safe_name(s: &str) -> bool {
 
 /// The STATUS block's labelled lines as `notes projects --stats --json` sends them
 /// (`status_parts`). The fields are private: they are read once, by [`Status::of`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatusParts {
     done: String,

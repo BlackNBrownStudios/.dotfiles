@@ -144,16 +144,16 @@ rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log
   [[ "$stderr" == *"shellcheck exit 2: sc broke"* ]] || fail "$stderr"
 }
 
-@test "a row the intake hold refuses is held unstamped, so the next run files it; under agentctl the pass is NOOP" {
+@test "a row a paused board refuses is held unstamped, so the next run files it; under agentctl the pass is NOOP" {
   export AGENTCTL_NAME=lint-scout
   cat > "$LINT_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
-echo "intake is closed for every board (the intake hold, x): agent-runtime ..." >&2; exit 6
+echo "agent-runtime is paused for intake (#intake/paused): ..." >&2; exit 6
 E
   run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (backlog mark, pause or hold), filed again next run"
+  assert_output --partial "held by the board's intake (backlog mark or pause), filed again next run"
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = NOOP ]
 }

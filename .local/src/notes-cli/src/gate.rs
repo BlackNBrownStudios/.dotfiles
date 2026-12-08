@@ -1,7 +1,7 @@
 //! Intake is new wants only (the human, 2026-12-06: "I only want the clean necessary rows to come
 //! in for now"). The project `## Inbox` (the human's lines) and the outbox (a session's follow-ups
-//! and improvements) are its one front door, and the backlog mark and the intake hold are the valve
-//! on that door ([`cap_refusal`]); a row held there waits, nothing is lost. These are not intake and
+//! and improvements) are its one front door, and the backlog mark and the per-project pause are the
+//! valve on that door ([`cap_refusal`]); a row held there waits, nothing is lost. These are not intake and
 //! pass the valve, each by its row of admission.json (`notes-cap-*`):
 //! - the person's own words (`--want` on a human channel, a person at a terminal);
 //! - a fault happening now: a `#why/` at level urgent (`notes-cap-urgent`, [`urgent_in`]); a `#why/`
@@ -36,9 +36,9 @@
 //! inbox-triage files it on the first sheet save that drops the backlog under the mark (the human,
 //! 2026-12-07: a daily count held work back while the board drained). A project paused for intake
 //! (`#intake/paused`, set on the Projects tab or by `notes projects --intake`) takes none on its one
-//! board. The `intake` stage's hold (`agent-hold set intake`, the switch flow.json names) is the same
-//! for every board at once, read before the per-project tag. An urgent row or a split the hold or
-//! mark would have refused is logged as a [`PASSED`] event, so the count of passes is read from the
+//! board. No fleet-wide hold closes every board (the human, 2026-12-07: "there should be no intake
+//! hold"); stopping intake everywhere is the inbox runners' `ENABLED`. An urgent row or a split the
+//! pause or mark would have refused is logged as a [`PASSED`] event, so the count of passes is read from the
 //! record. The intake ledger (`~/.agent/intake/<host>/<day>.jsonl`, [`ledger_note`]) stays the
 //! record of what each board took a day (`notes ingest cap`).
 
@@ -503,7 +503,7 @@ pub fn rooms(p: &Profile) -> Result<Vec<Room>> {
         .collect())
 }
 
-/// What a closed or paused board still takes, and where a refused row goes: a row the human asked
+/// What a paused board still takes, and where a refused row goes: a row the human asked
 /// for in this session files with `--want human` (any human channel passes, `asked`); a fault,
 /// security or broken-behaviour row is board work `notes improve` refuses, filed again once the board
 /// reopens; only a session's own nice-to-have waits in its improve list.
@@ -518,16 +518,6 @@ fn still_takes(project: &str) -> String {
 fn paused_why(project: &str) -> String {
     format!(
         "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it {}",
-        still_takes(project)
-    )
-}
-
-/// Why every board is closed (the `intake` stage is held): the per-project pause for all of them, with
-/// the hold's own line and the way back named.
-fn closed_why(project: &str, hold: &str) -> String {
-    let hold = hold.strip_prefix("held: ").unwrap_or(hold);
-    format!(
-        "intake is closed for every board (the intake hold, {hold}; reopen it on the Flow tab, its intake switch, or with `agent-hold release intake`, which takes `--by human` on a hold the human set): {project} {}",
         still_takes(project)
     )
 }
@@ -557,7 +547,7 @@ pub(crate) fn split_refusal(
     valve(p, project, row, None, pending, passes)
 }
 
-/// The valve [`cap_refusal`] names: the hold, the pause and the cap. `passes` is a row the caller
+/// The valve [`cap_refusal`] names: the pause and the cap. `passes` is a row the caller
 /// knows passes it (a split); a row whose `#why/` is urgent passes too.
 fn valve(
     p: &Profile,
@@ -570,9 +560,7 @@ fn valve(
     if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
-    let why = if let Some(hold) = crate::stages::intake_held()? {
-        Some(closed_why(project, &hold))
-    } else if crate::projects::intake_paused(p, project) {
+    let why = if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
         let mark = crate::config::intake_backlog_mark()? as usize;
@@ -589,7 +577,7 @@ fn valve(
     Ok((!pass).then_some(w))
 }
 
-/// The record's action for a row the hold or the cap would have refused and an admission row
+/// The record's action for a row the pause or the cap would have refused and an admission row
 /// passed (`notes-cap-urgent`, `notes-cap-split`): the count of passes is read from the record.
 pub const PASSED: &str = "passed";
 

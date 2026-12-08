@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::links::Link;
+use crate::release_lists;
 
 /// A row's value in one column: what `key:value` matches and what the sort orders.
 #[derive(Debug, Clone, PartialEq)]
@@ -416,7 +417,7 @@ pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
     }
 }
 
-fn phone_table<R: Row>() -> PhoneTable {
+pub(crate) fn phone_table<R: Row>() -> PhoneTable {
     PhoneTable {
         columns: R::COLUMNS,
         lead: R::LEAD,
@@ -450,6 +451,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
     row_tables()
         .into_iter()
         .chain(fleet_tables())
+        .chain(release_lists::phone_tables())
+        .chain(crate::project_lists::phone_tables())
         .chain(cost_tables())
         .collect()
 }
@@ -473,12 +476,10 @@ fn fleet_tables() -> [PhoneTable; 8] {
 fn row_tables() -> Vec<PhoneTable> {
     vec![
         phone_table::<crate::home::Need>(),
-        phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
         phone_table::<crate::boards::Ask>(),
         phone_table::<crate::queue::QueueRow<'static>>(),
-        phone_table::<crate::queue::Candidate>(),
         phone_table::<crate::tasks::Row>(),
         phone_table::<crate::tasks::SprintRow>(),
         phone_table::<crate::project_sprints::Past>(),
@@ -516,6 +517,8 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::sections::Section>(),
         phone_table::<crate::spend_history::SessRow>(),
         phone_table::<crate::worklog::Work>(),
+        phone_table::<crate::log_bench::BenchSession>(),
+        phone_table::<crate::reports::Row>(),
         phone_table::<crate::intake_trace::Line>(),
         phone_table::<crate::machines::Machine>(),
         phone_table::<crate::machines::Pool>(),

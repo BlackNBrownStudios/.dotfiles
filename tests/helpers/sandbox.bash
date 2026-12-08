@@ -182,11 +182,21 @@ sandbox_real_tools() {
 # sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
+# A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
+# the built front copied to $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> linking to it, so the front finds the
+# copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
 sandbox_split_tool() {
+  local front="fleet/target/release/$1"
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
-  ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
+  if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
+    mkdir -p "$SANDBOX/src/${front%/*}"
+    cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
+    ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+  else
+    ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
+  fi
 }
 
 # sandbox_detach_env -> every inherited name a suite must not read as its own: tmux, agentctl, session, notify and transport state
@@ -442,7 +452,8 @@ sandbox_init() {
   mkdir -p "$SANDBOX"/{home,tmp,bin,fixture}
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
-  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known);
+  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known), and
+  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease;
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
@@ -451,6 +462,7 @@ if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]
   [ "$FLEET_LEASE_TOOLS_HOLDER" != none ] || exit 2
   echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
 fi
+[ "$1" != holder ] || [ -z "${FLEET_LEASE_STUB_HOLDER:-}" ] || { echo "$FLEET_LEASE_STUB_HOLDER"; exit 0; }
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
 # tenure: held's answer plus, on the holder, the since-<lease> a test wrote, as the real one prints it
 [ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-$([ "${2:-}" = --lease ] && echo "$3" || echo fleet)" 2>/dev/null

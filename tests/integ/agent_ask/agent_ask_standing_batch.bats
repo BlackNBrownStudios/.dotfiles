@@ -147,7 +147,7 @@ batch_ask() {
   printf '%s' "$id"
 }
 
-@test "batch lists only self, repo and fleet asks that are not approvals or audits" {
+@test "batch lists only self, repo and fleet asks that are not audits: a levelled approval too" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
   local a b c d
@@ -156,12 +156,39 @@ batch_ask() {
   c="$(post demo 'unlevelled?')"
   d="$("$AGENT_ASK" post --project demo --kind approval 'approve d?')"
   printf 'judge_level: repo\n' >> "$(ask_file "$d")"
+  local e f g
+  e="$("$AGENT_ASK" post --project demo --kind approval 'approve e?')"
+  printf 'judge_level: critical\n' >> "$(ask_file "$e")"
+  f="$("$AGENT_ASK" post --project demo --kind approval 'approve f?')"
+  g="$(batch_ask demo fleet 'audit g?' yes)"
+  printf 'audit_of: %s\n' "$a" >> "$(ask_file "$g")"
   run "$AGENT_ASK" batch
   assert_success
   assert_output --partial "$a"
+  assert_output --partial "$d"
   refute_output --partial "$b"
   refute_output --partial "$c"
-  refute_output --partial "$d"
+  refute_output --partial "$e"
+  refute_output --partial "$f"
+  refute_output --partial "$g"
+}
+
+@test "batch --take leaves a batched approval pending, as an agent or as the human, and answers the questions beside it" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  local a q
+  a="$("$AGENT_ASK" post --project demo --kind approval --recommend approve 'approve a?')"
+  printf 'judge_level: fleet\n' >> "$(ask_file "$a")"
+  q="$(batch_ask demo repo 'pick q?' yes)"
+  run "$AGENT_ASK" batch
+  assert_output --partial "$a"
+  run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" batch --take
+  assert_success
+  assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" pending
+  run "$AGENT_ASK" batch --take
+  assert_success
+  assert_equal "$("$AGENT_ASK" show "$a" | sed -n 's/^status: //p')" pending
+  assert_equal "$("$AGENT_ASK" show "$q" | sed -n 's/^status: //p')" answered
 }
 
 @test "batch parks what the last batch listed and nobody answered, and is idempotent within a day" {

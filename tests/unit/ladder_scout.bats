@@ -213,7 +213,7 @@ CAP_ERR="agent-runtime's board is full: 12 rows wait to start, at or over its ma
   export AGENTCTL_NAME=ladder-scout
   FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$CAP_ERR" run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (backlog mark, pause or hold), filed again next run"
+  assert_output --partial "held by the board's intake (backlog mark or pause), filed again next run"
   refute_output --partial "kept as an improvement"
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = NOOP ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"

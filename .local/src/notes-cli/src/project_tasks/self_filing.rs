@@ -82,11 +82,11 @@ impl Writer {
         }
     }
 
-    /// An automated writer, any claude session the human's own included, that is no intake runner
-    /// and no ingest-bypass red: its row is triage's to file. Which way it goes is the one switch,
+    /// An automated writer, any claude session the human's own included, that is no intake runner:
+    /// its row is triage's to file. Which way it goes is the one switch,
     /// whether inbox-triage reads the outbox ([`Writer::inboxes`] or [`Writer::self_files`]).
     pub(super) fn triages(&self) -> bool {
-        self.automated && !self.ingest && self.bypass().is_none()
+        self.automated && !self.ingest
     }
 
     /// A row triage files ([`Writer::triages`]) while inbox-triage reads the outbox: it goes there.

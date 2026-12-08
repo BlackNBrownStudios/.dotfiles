@@ -8,26 +8,31 @@ use crate::cache::Keep;
 /// back the same. One left out holds what does not (a live process list, bytes, a verdict) or
 /// reads cold in well under a second.
 pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
-    let [list, stats] = s.queue.keep();
+    let [list, stats, ever] = s.queue.keep();
     vec![
         &s.home,
         list,
         stats,
+        ever,
         s.alerts.keep(),
         s.schedules.keep(),
         s.session_table.keep(),
         &projects::GATHERED,
         &board::KEPT,
+        &board::STATS,
         &queue::CANDIDATES,
         s.inbox.keep(),
         &costs::LAST,
-        s.work.keep(),
         &settings::LAST,
+        &settings::PROJECTS,
         &settings::APPS,
         &epics::LAST,
         &stages::READ,
         s.jobs.keep(),
         &builds::READ,
+        s.stack.keep(),
+        s.fleet.keep(),
+        s.briefing.keep(),
     ]
 }
 
@@ -105,7 +110,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "briefing", s.briefing.get(home_inputs(s.clone())));
     step!(s, "judge-eval", s.fleet.judge_eval());
     step!(s, "shepherd-stats", s.shepherd.stats());
-    step!(s, "worklog", s.work.gathered());
+    step!(s, "queue-ever", s.queue.ever());
+    step!(s, "outbox-steps", s.steps.steps());
     step!(
         s,
         "intake",
@@ -116,6 +122,7 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "epics", epics::chains());
     step!(s, "ranked", outcomes::kept());
     step!(s, "settings", settings::read());
+    step!(s, "settings-projects", settings::projects_read());
     step!(s, "settings-live", settings::live_read());
     step!(s, "builds", async {
         builds::current(s.queue.items().await).await
@@ -125,6 +132,7 @@ pub(crate) async fn rest(s: Shared) {
     });
     step!(s, "providers", infra::providers());
     step!(s, "stack", s.stack.read());
+    step!(s, "board", board::joined(s.queue.reads().await));
 }
 
 #[cfg(test)]
@@ -148,22 +156,27 @@ mod tests {
             [
                 "alerts",
                 "board",
+                "board-stats",
+                "briefing",
                 "builds",
                 "costs",
                 "epics",
                 "home",
                 "inbox",
                 "jobs",
+                "judge-eval",
                 "projects",
                 "queue",
                 "queue-candidates",
+                "queue-ever",
                 "queue-stats",
                 "schedules",
                 "session-table",
                 "settings",
                 "settings-apps",
+                "settings-projects",
+                "stack",
                 "stages",
-                "worklog",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

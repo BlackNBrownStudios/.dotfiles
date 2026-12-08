@@ -257,7 +257,7 @@ route() {
           # answers are sorted), so one board read after them holds the row: its project and lane,
           # as for any dup, since the CLI may file on a lane the model did not name (`#agent`).
           id="${line_id[$of]:-}"
-          [ -n "$id" ] || { [ -z "${line_held[$of]:-}" ] || HELD=$((HELD + 1)); leave "${line_held[$of]:-dup of line $of, which filed no row}"; continue; }
+          [ -n "$id" ] || { [ -z "${line_held[$of]:-}" ] || held_count "$from" "$text"; leave "${line_held[$of]:-dup of line $of, which filed no row}"; continue; }
           if [ "$DRY" = 1 ]; then
             dest="${line_dest[$of]}"; args=(--dup "$id")
           else

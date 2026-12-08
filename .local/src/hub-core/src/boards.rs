@@ -275,18 +275,17 @@ pub struct Ask {
     /// A review sample: hub-core's Needs you (`home::has_decision`) lists no ask that has one.
     pub audit_of: String,
     /// The answer judge's level (`self`, `repo`, `fleet` or `critical`); empty for an ask it never
-    /// levelled (an approval, a gate sent past it, one judged before levels).
+    /// levelled (a gate sent past it, a floor approval, one judged before levels).
     pub judge_level: String,
 }
 
 impl Ask {
-    /// Whether the daily Decisions batch lists it: a question or gate the judge levelled below
-    /// critical. An approval, an ask with no level and a critical one are not batched, since nothing
-    /// shows they can wait a day, and the needs pager pages them (`agent-ask batch`).
+    /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
+    /// approval is batched like any other kind (the judge scores its level and never answers it).
+    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
+    /// and the needs pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.kind != "approval"
-            && self.audit_of.is_empty()
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
@@ -528,7 +527,7 @@ pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
 }
 
-/// `fleet-dispatch`'s dir: `verdicts.jsonl` and `log.md` (its `FLEET_DISPATCH_DIR`).
+/// `fleet-dispatch`'s dir: `verdicts.jsonl` and its state files (its `FLEET_DISPATCH_DIR`).
 pub fn dispatch_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
@@ -842,19 +841,12 @@ pub fn day_counts(rec: &Value) -> DayCounts {
 /// A day's record as the web Log reads it: every merged and open PR carries its `project`
 /// (`pr_project`, so an older record reads the same), plus `hours` (merges_by_hour) and
 /// `projects` (project_order), so the browser draws the grid and computes neither, and its
-/// `waiting_total` (the count of `waiting`). Each bench session carries `name`, its plan's
-/// (`plans::named`), so a row says what the session works on.
+/// `waiting_total` (the count of `waiting`). The bench's sessions are left out: they are
+/// `log_bench`'s table.
 pub fn log_view<Tz: chrono::TimeZone>(mut rec: Value, tz: &Tz) -> Value {
-    let bench = rec.get_mut("bench").and_then(|b| b.get_mut("sessions"));
-    if let Some(ss) = bench.and_then(Value::as_array_mut) {
-        for s in ss {
-            let name = s["plan"]
-                .as_str()
-                .map(|p| crate::plans::named(&crate::plans::path(p)));
-            if let (Some(o), Some(name)) = (s.as_object_mut(), name) {
-                o.insert("name".into(), name.into());
-            }
-        }
+    // The sessions are the bench table's own read (`log_bench::sessions`), not part of the day.
+    if let Some(o) = rec.get_mut("bench").and_then(Value::as_object_mut) {
+        o.remove("sessions");
     }
     for k in ["merged", "open"] {
         if let Some(a) = rec[k].as_array_mut() {

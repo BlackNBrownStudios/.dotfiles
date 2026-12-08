@@ -154,7 +154,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c 'ptask game --agent add chore(land)' "$NOTES_FIXTURE/calls.log")" 1
 }
 
@@ -207,7 +207,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
   assert_not_called 'ptask game --agent add chore(land)'
-  assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_JOURNAL")" 1
   # NEGATIVE CONTROL: with no live validate item, an ended run goes back for its final landing as before.
   agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
   agent-queue move fix-crash running >/dev/null
@@ -230,7 +230,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
   assert_not_called 'ptask game --agent add chore(land)'
-  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
@@ -326,7 +326,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   refute_output --partial 'agent row'
   run cmd_reap
-  assert_equal "$(grep -c 'could not read PR o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'could not read PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c 'session game-agent-1 gone' "$NOTES_FIXTURE/calls.log")" 0
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   # it has stood DISPATCH_ORPHAN_HOURS: one #red agent row, no page, then nothing more
@@ -348,7 +348,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   pr_item MERGED -
   run cmd_reap
   run cmd_reap
-  assert_equal "$(grep -c 'merged with no merge commit its forge could read' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'merged with no merge commit its forge could read' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
@@ -365,7 +365,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  assert_equal "$(grep -c 'in review: PR o/game#12 merged, its watch still trips' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'in review: PR o/game#12 merged, its watch still trips' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(grep -c -- '--action reaped' "$NOTES_FIXTURE/calls.log")" 1
   [ -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the merge ended the watch's wait"
   # Once the watch reads OK, the next pass closes it ok and ends the wait.
@@ -383,7 +383,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   assert_equal "$(cat "$NOTES_FIXTURE/watch.waits")" 'wait=30'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
-  assert_equal "$(grep -c 'queue item fix-crash left in running for the next pass: its close found a lock busy' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'queue item fix-crash left in running for the next pass: its close found a lock busy' "$FLEET_DISPATCH_JOURNAL")" 1
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a busy lock read as a watch that still trips"
   # NEGATIVE CONTROL: the lock free, the next pass's close is the recheck, and it closes ok.
   echo 0 > "$NOTES_FIXTURE/watch.rc"
@@ -419,7 +419,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
-  grep -q 'evidence commit .* is an ancestor of forgejo/main' "$FLEET_DISPATCH_DIR/log.md" || fail "not proven on forgejo/main"
+  grep -q 'evidence commit .* is an ancestor of forgejo/main' "$FLEET_DISPATCH_JOURNAL" || fail "not proven on forgejo/main"
 }
 
 # ar-2897: fix-ci-ghw's merged: held its PR ref, so merge proof refused it on every pass.
@@ -452,7 +452,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for 600s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
-  grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_DIR/log.md" || fail 'no log line for the lost host'
+  grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
   run item_brief "$it"
   assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
   assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
@@ -549,7 +549,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "a dispatcher cut off re-queued a worker's item"
-  grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_DIR/log.md" || fail 'no log line for the missing witness'
+  grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing witness'
 }
 
 @test "a dotfiles PR a worker landed is pulled into the stowed checkout here, once, though the read repeats the line for two hours (ar-2453)" {
@@ -627,7 +627,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
     [ ! -e "$(rec "$s")" ] || fail "the record of $s outlived its close"
   done
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-opened.md)" status)" failed
-  grep -q 'closed game-agent-landed: the headless run of queue item landed left its run (done)' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'closed game-agent-landed: the headless run of queue item landed left its run (done)' "$FLEET_DISPATCH_JOURNAL"
   # NEGATIVE CONTROL: a close by the record alone would kill a session another run now holds.
   for s in parked taken ended; do assert_not_called "tmux-close -L lab session game-agent-$s"; done
   [ -n "$(qitem review parked)" ] || fail "a replay in review moved its item"
@@ -667,7 +667,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "settled a peer host's item from a store that could not read origin"
-  grep -q 'queue item fix-crash left for the next pass' "$FLEET_DISPATCH_DIR/log.md" || fail 'no log line for the skipped item'
+  grep -q 'queue item fix-crash left for the next pass' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the skipped item'
   rm "$NOTES_FIXTURE/origin-down"
   run cmd_reap
   [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose remote session is gone once origin answered"
@@ -701,14 +701,14 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_not_called 'start --item fix-crash'
 }
 
-@test "reap: a requeued item of the human's keeps add's guards: a low one waits and says so in the dispatch log" {
+@test "reap: a requeued item of the human's keeps add's guards: a low one waits and says so" {
   stub fleet-dispatch 'echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"'
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes from=human priority=low >/dev/null
   run cmd_reap
   assert_success
   assert_not_called 'start --item fix-crash'
-  grep -qF 'start now: fix-crash is low priority' "$FLEET_DISPATCH_DIR"/log.md || fail "wait not logged"
+  assert_output --partial 'fix-crash is low priority, so a dispatch pass starts it in its turn'
 }
 
 @test "reap: a human item requeued after a usage limit is not hand-started into the same limit (negative control)" {
