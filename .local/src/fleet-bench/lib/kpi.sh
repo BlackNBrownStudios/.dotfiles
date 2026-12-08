@@ -28,7 +28,6 @@ ask_kpi() {
   local asks
   asks=$($BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo '{}'; return 0; }
   jq -nc --argjson t "$1" --rawfile a <(printf '%s' "$asks") "$JQ_LIB"'
-    def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank
     [$a | split("\n")[] | select(length > 0) | split("\t")
      | {status: .[3], by: (.[17] // ""), c: (.[11] // ""), a: (.[8] // ""), x: (.[13] // ""),
         chat: (((.[23] // "") | startswith("in session")) or ((.[14] // "") | test("replied in session"))),
@@ -103,36 +102,33 @@ close_start_kpi() {
   [ -s "$BENCH_ROOM_LOG" ] || { echo '{}'; return 0; }
   local since done act
   since=$(( $1 - 28 * 86400 ))
-  done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null | jq -sc .) || { echo '{}'; return 0; }
-  act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || { echo '{}'; return 0; }
+  done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
+  act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
   # bounded: t, s and look are numbers; the items go by --slurpfile
-  jq -nc --argjson t "$1" --argjson s "$since" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile d <(printf '%s\n' "$done") \
-     --slurpfile a <(printf '%s\n' "$act") --slurpfile rl "$BENCH_ROOM_LOG" "$JQ_LIB"'
+  jq -nc --argjson t "$1" --argjson s "$since" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
+     --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
     def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
       | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
-    def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank, as ask_wait_p90_min
-    def open: .r > 0 and .l < .g;
+    def owed: [.r, .g - .l] | min;
+    def open: owed > 0;
     [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), l: .live, g: .target, w: .wake}
      | select(.e != null and .e >= $s and .e <= $t and (.l | numbers) and (.g | numbers))] | sort_by(.e) as $rm
     | ($rm | map(.e)) as $re | ($rm | length) as $n
-    | [$d[0][], $a[0][] | select((.mode // "") != "job") | [.started, .first_started | epoch | numbers] | unique[] | select(. <= $t)] | sort as $st
-    | [$d[0][] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
+    | [$d[], $a[] | select((.mode // "") != "job") | [.started, .first_started | epoch | numbers] | unique[] | select(. <= $t)] | sort as $st
+    | [$d[] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
        | select(.f != null and .b != null and .f > $s and .f <= $t and .f - .b > 120) | .f] | sort
     | map(. as $f | ($re | lb($f)) as $i
-          | first(range($i; $n) | select($re[.] > $f + $look or ($rm[.] | open))) // null
-          | select(. != null and $re[.] <= $f + $look) as $j
-          | {f: $f, j: $j,
-             t0: ([$f, (if $j > $i then $re[$j - 1] else $f end), ($rm[$j].w | numbers // $f)] | max),
-             end: (first(range($j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t)})
-    | group_by(.j) | map(sort_by(.t0) | .[:([$rm[.[0].j] | .r, .g - .l] | min)]) | add // [] | sort_by(.t0)
+          | first(range($i; $n) | select($re[.] <= $f + $look and ($rm[.] | open))) as $j
+          | {f: $f, j: $j, t0: ([$f, (if $j > $i then $re[$j - 1] else $f end), ($rm[$j].w | numbers // $f)] | max)})
+    | group_by(.j) | map(sort_by(.t0) | .[:($rm[.[0].j] | owed)]) | add // [] | sort_by(.t0)
     | reduce .[] as $c ({p: 0, out: []};
-        ([($st | lb($c.t0)), .p] | max) as $k
-        | if $k < ($st | length) and $st[$k] <= $c.end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
-          else .out += [{f: $c.f, gap: ($c.end - $c.t0)}] end)
+        (first(range($c.j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t) as $end
+        | ([($st | lb($c.t0)), .p] | max) as $k
+        | if $k < ($st | length) and $st[$k] <= $end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
+          else .out += [{f: $c.f, gap: ($end - $c.t0)}] end)
     | .out as $g
-    | def w($x): [$g[] | select(.f > $t - $x * 86400) | .gap] ;
-      {close_to_start_p90_s: {"7d": (w(7) | p90 | if . == null then null else round end),
-                              "28d": (w(28) | p90 | if . == null then null else round end), n: (w(7) | length)}}' 2>/dev/null || echo '{}'
+    | def w($x): [$g[] | select(.f > $t - $x * 86400) | .gap];
+      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | p90), "28d": (w(28) | p90), n: ($a | length)}}' 2>/dev/null || echo '{}'
 }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none

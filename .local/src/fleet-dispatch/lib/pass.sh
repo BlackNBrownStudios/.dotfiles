@@ -94,20 +94,21 @@ pass_record() {
 # {ts, runnable, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), live and
 # target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
 # null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
-# DISPATCH_ROOM_KEEP lines it keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
+# DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
 room_record() {
   [ "$DRY" != 1 ] && [ -n "$1" ] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # proof_state_dir, as settle reads it
-  local f n wake=null
+  declare -F proof_state_dir >/dev/null || . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # loaded lazily, as settle does
+  local f ts wake=null
   f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
+  printf -v ts '%(%Y-%m-%dT%H:%M:%S%z)T' -1
   [ "${KICK:-}" = 1 ] && [[ "${KICK_WAKE%% *}" =~ ^[0-9]+$ ]] && wake=${KICK_WAKE%% *}
-  mkdir -p "${f%/*}" 2>/dev/null &&
+  [ -d "${f%/*}" ] || mkdir -p "${f%/*}" 2>/dev/null &&
     # bounded: live, target and wake are numbers; the items come on stdin
-    jq -sc --arg ts "$(date -Is)" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
-      "$RUNNABLE_JQ"'{ts: $ts, runnable: ([.[] | select(.state == "queued" and runnable)] | length),
+    jq -sc --arg ts "$ts" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
+      "$RUNNABLE_JQ"'{ts: $ts, runnable: (map(select(.state == "queued" and runnable)) | length),
         live: $l, target: $g, wake: $w}' <<<"$1" >> "$f" 2>/dev/null || return 0
-  n=$(wc -l < "$f")
-  [ "$n" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
+  [ "${KICK:-}" = 1 ] && return 0   # the trim runs on timed passes, off the kick path
+  [ "$(wc -l < "$f")" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
 }
 
