@@ -518,6 +518,15 @@ pub struct VersionEpics {
     pub total_weight: u32,
 }
 
+/// The department tabs a card of project-map type `kind` sends (`layout::dept_tabs`), owned so a
+/// kept card reads back.
+pub fn card_tabs(kind: Option<&str>) -> Vec<Cow<'static, str>> {
+    crate::layout::dept_tabs(kind)
+        .into_iter()
+        .map(Cow::Borrowed)
+        .collect()
+}
+
 impl Card {
     /// The card's own numbers, before the feed and the queue join in: the one Stats -> Card
     /// mapping, which `build` and `page::status` share. `today` dates the on-time check.
@@ -546,14 +555,11 @@ impl Card {
             versions: version_epics(&s.epics),
             status: Status::of(&s.status, &s.status_parts),
             status_date: s.status_date.clone(),
-            dept_tabs: crate::layout::dept_tabs(
+            dept_tabs: card_tabs(
                 project_map::cached()
                     .and_then(|r| r.kind(r.lookup(&s.name).unwrap_or(&s.name)))
                     .as_deref(),
-            )
-            .into_iter()
-            .map(Cow::Borrowed)
-            .collect(),
+            ),
             ..Card::default()
         }
     }
@@ -1179,11 +1185,10 @@ pub fn build(
     let queue_read = queue.is_some_and(|q| q.errors.is_empty());
     for c in &mut cards {
         c.state = if queue_read {
-            self::state(c, today)
+            self::state(c, today).into()
         } else {
-            ""
-        }
-        .into();
+            "".into()
+        };
     }
     cards.sort_by(|a, b| {
         (b.running.len(), b.waiting, b.progress.closed_7d)
