@@ -89,6 +89,25 @@ alert_setup() {
   grep -q 'HomelabCronJobFailed' "$PLOG"
 }
 
+@test "triage: a loop whose first host cannot be queued gets its owner on the next host, not none" {
+  alert_setup
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  for a in "ar-1 $older deskslim-1" "ar-2 $old razer-laptop"; do
+    set -- $a
+    jq -cn --arg slug "$1" --arg q "$2" --arg t "check(alert): ConvergenceDrift $3 firing" \
+      '{slug: $slug, title: $t, tags: "red alert", state: "done", status: "ok", queued: $q, finished: $q}' >> "$ITEMS"
+  done
+  # deskslim-1's promote fails (its row gone), razer-laptop's goes through
+  printf '#!/usr/bin/env bash\n[[ "$*" != *deskslim-1* ]] || { echo "row gone" >&2; exit 1; }\necho "$*" >> %q\n' "$PLOG" > "$SANDBOX/bin/promote-stub"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial 'could not queue check(alert): ConvergenceDrift deskslim-1'
+  run grep -c 'ConvergenceDrift razer-laptop' "$PLOG"
+  assert_output 1
+  grep -q -- 'cause retry:ar-1,ar-2 --raw ' "$PLOG"
+}
+
 @test "triage: each alert's red loads its rule's system skills, else the watch's system" {
   alert_setup
   export BENCH_SKILLS_DIR="$SANDBOX/skills"

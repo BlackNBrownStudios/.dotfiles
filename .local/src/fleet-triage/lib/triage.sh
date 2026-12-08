@@ -357,7 +357,8 @@ cause_slugs() {
 # cause_loop <items> <cause> <key> <trip>: triage_promote's loop rule for one tripped red. Sets the caller's
 # backs to the closes it came back after when they make it a loop (cause_backs), else empty, and returns 0 to go
 # on (a loop with no owner yet queues its cause item), 1 to queue nothing: its owner is live, its family got one
-# this pass (the caller's owners), or its owner closed with the red back, which adds it to the caller's spent
+# queued this pass (the caller's owners, added once the promote succeeds, so a host whose row cannot be queued
+# leaves the family to its next host), or its owner closed with the red back, which adds it to the caller's spent
 # with its loop ask (triage_spent_ask). An owner that closed cancelled or failed did no root-cause pass, so the
 # first one leaves room for one more owner; a second spends it too.
 cause_loop() {
@@ -374,7 +375,6 @@ cause_loop() {
   fi
   # no owner yet: one for the family this pass, however many of its hosts fire
   [ -z "$fam" ] || [[ "$owners" != *$'\n'"$fam"$'\n'* ]] || return 1
-  [ -z "$fam" ] || owners+="$fam"$'\n'
 }
 
 # cause_final <items> <cause> [trip] -> the newest of the tries cause_tries counts that is tagged `final` (triage
@@ -550,6 +550,7 @@ triage_promote() {
     err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
+    [ -z "$backs" ] || owners+="$(family_prefix "$key")"$'\n'
   done <<<"$1"
   triage_spent_write "$spent"
   echo "$n"

@@ -57,6 +57,14 @@ load 'common'
   assert_line 'looping (queued again after 2 or more closes): watch loop 3'
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
+  # NEGATIVE CONTROL: closes whose PR never merged are no close cause_backs counts, so no loop either
+  watch pend OK -100 normal
+  red_item e done 'check(watch): pend tripped since 2026-11-01, expected: pend' -90000 -86400 r#5 - failed
+  red_item f done 'check(watch): pend tripped since 2026-11-01, expected: pend' -50000 -40000 r#6 - failed
+  red_item g queued 'check(watch): pend tripped since 2026-11-01, expected: pend' -3600 - - -
+  parses 'check(watch): pend tripped since 2026-11-01, expected: pend' check watch 'pend tripped since 2026-11-01, expected: pend'
+  run "$SUBJECT" reds
+  assert_line 'looping (queued again after 2 or more closes): watch loop 3'
   # NEGATIVE CONTROL: two closes followed by a later item are no loop under a bar of three
   TRIAGE_CAUSE_BACKS=3 run "$SUBJECT" reds
   refute_line --partial 'looping'
