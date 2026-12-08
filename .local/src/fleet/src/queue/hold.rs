@@ -585,12 +585,12 @@ impl<'a> Eval<'a> {
             {
                 continue;
             }
+            // A classes row is `<class>\t<rank>\t<what it covers>`: the rank is field 2 alone.
             let rank = ranks
                 .lines()
                 .find_map(|l| {
-                    l.split_once('\t')
-                        .filter(|(c, _)| *c == cls)
-                        .map(|(_, r)| r)
+                    let mut f = l.split('\t');
+                    (f.next() == Some(cls.as_str())).then(|| f.next().unwrap_or(""))
                 })
                 .map_or(9, |r| r.trim().parse().unwrap_or(0));
             let pri = head(&fs_, "priority");
@@ -1033,7 +1033,7 @@ mod tests {
             r#"case $1 in
   check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
   grants) echo ar-9;;
-  classes) printf 'auth\t0\nother\t1\n';;
+  classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
 esac"#,
         );
         let granted = item(&w, "queued", "g", "row: ar:ar-9\n");
