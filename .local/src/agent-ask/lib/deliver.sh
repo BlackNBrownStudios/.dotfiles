@@ -215,13 +215,11 @@ deliver_one() {
 
   # Ends the claim it made only: an answer given meanwhile queued a new delivery, and that one stays.
   # A beside answer's text is spent once it went (--spent): a later delivery reads the answer of its own.
-  if [ -n "$note" ]; then
-    note="$(oneline "$note")"
-    if ask_store delivery-finish ${beside:+--spent} -- "$f" "$stamp" failed "$note"; then
-      echo "agent-ask: $id not delivered: $note" >&2
-    fi
-  else
-    ask_store delivery-finish ${beside:+--spent} -- "$f" "$stamp" done "$(IFS=';'; printf '%s' "${went[*]}" | sed 's/;/; /g')" || true
+  local end=done
+  if [ -n "$note" ]; then end=failed note="$(oneline "$note")"
+  else note="$(IFS=';'; printf '%s' "${went[*]}" | sed 's/;/; /g')"; fi
+  if ask_store delivery-finish ${beside:+--spent} -- "$f" "$stamp" "$end" "$note" && [ "$end" = failed ]; then
+    echo "agent-ask: $id not delivered: $note" >&2
   fi
   return 0
 }

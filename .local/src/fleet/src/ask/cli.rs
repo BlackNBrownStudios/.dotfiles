@@ -28,7 +28,7 @@
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
-use super::{drop, list, reply, set, state};
+use super::{drop, exit_of, list, reply, set, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
@@ -45,9 +45,6 @@ pub const VERBS: &[(&str, crate::front::Verb)] = &[
     ("answer-names", answer_names_verb),
     ("resumable", resumable_verb),
 ];
-
-pub(super) const EX_BAD_CALL: i32 = 2; // mechanism: the exit the bash verbs gave a call with no id
-pub(super) const EX_MISSING: i32 = 1; // mechanism: the exit the bash verbs gave for no such ask
 
 /// The project the current directory belongs to: what a call with no project names.
 fn here() -> String {
@@ -343,12 +340,12 @@ fn dispatch(c: &Call) -> Result<Out, String> {
 /// An io error of a state op: said on stderr, exit 2 for a field refused, else 1.
 fn state_failed(op: &str, e: &std::io::Error) -> Out {
     eprintln!("agent-ask: store: {op}: {e}");
-    let code = if e.kind() == std::io::ErrorKind::InvalidInput {
-        EX_BAD_CALL
-    } else {
-        EX_MISSING
-    };
-    (String::new(), code)
+    (String::new(), exit_of(e))
+}
+
+/// The op's first word, an ask id; empty when none was given (the op says its usage).
+fn id_word(c: &Call) -> &str {
+    c.words.first().map_or("", String::as_str)
 }
 
 /// The ops that write an ask's answer state (state.rs).
@@ -367,14 +364,11 @@ fn state_op(c: &Call) -> Result<Out, String> {
                 },
             )
         }
-        "mark-resumed" => {
-            let id = c.words.first().map_or("", String::as_str);
-            Ok((String::new(), said(state::mark_resumed(&root, id, now))))
-        }
-        "delivery-seen" => {
-            let id = c.words.first().map_or("", String::as_str);
-            Ok((String::new(), said(state::delivery_seen(&root, id))))
-        }
+        "mark-resumed" => Ok((
+            String::new(),
+            said(state::mark_resumed(&root, id_word(c), now)),
+        )),
+        "delivery-seen" => Ok((String::new(), said(state::delivery_seen(&root, id_word(c))))),
         "close-ask" => {
             let status = c.word(0, "a status")?;
             let id = c.words.get(1).map_or("", String::as_str);

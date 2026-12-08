@@ -94,6 +94,12 @@ impl Ask {
         crate::transcript::iso_epoch(self.get("parked_until")).is_some_and(|until| until > now)
     }
 
+    /// Routed to the human's sheet (agent-ask `route_physical`, the bash `is_routed`): cancelled,
+    /// with the hold it stands for named. A hold's release answers it (cmd_released).
+    pub fn routed(&self) -> bool {
+        self.get("status") == "cancelled" && !self.get("routed_hold").is_empty()
+    }
+
     /// The ask's `id:`, else the file name's stem.
     pub fn id_or<'a>(&'a self, path: &'a Path) -> &'a str {
         let id = self.get("id");

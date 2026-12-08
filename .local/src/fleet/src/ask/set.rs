@@ -1,12 +1,55 @@
 //! The ask's field writer: `fm_set`'s rules (frontmatter.sh) for a flat file, in one locked rewrite.
 //! A key's first line is replaced in place and its later repeats dropped, a key the file lacks is
 //! appended at the end, every other line is kept, and the file is replaced by a temp file renamed
-//! over it (drop.rs `rewrite`), so a reader sees the old ask or the new one. An ask is flat
-//! (`FM_FLAT=1`): a `---` line ends nothing.
+//! over it, so a reader sees the old ask or the new one. An ask is flat (`FM_FLAT=1`): a `---`
+//! line ends nothing. The lock and the rewrite here are every native ask writer's (state.rs,
+//! drop.rs): the temp file sits beside the ask (the readers take `*.md` only), so the rename is on
+//! one filesystem and a killed process leaves no cut-short ask.
 
-use super::drop::{locked, rewrite};
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
+
+/// The exclusive lock on `<dir>/.lock` that `fm_set` (frontmatter.sh) takes too, held until the
+/// returned file drops. Blocks until it is free, as `flock 9` did.
+fn lock_dir(dir: &Path) -> io::Result<File> {
+    let f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(".lock"))?;
+    f.lock()?;
+    Ok(f)
+}
+
+/// Run `f` holding the lock of `file`'s project (`.lock` beside it), so a check and the write it
+/// decides are one step. `held`: the caller already holds it (a second flock would wait on itself).
+pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let dir = file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let _lock = if held { None } else { Some(lock_dir(dir)?) };
+    f()
+}
+
+/// Replace `file` with `edit` of its bytes: a temp file beside it, its mode kept, renamed over it.
+/// The caller holds the lock. A missing file is an error and leaves nothing behind.
+pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
+    let text = fs::read(file)?;
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = Path::new(&tmp);
+    let written = (|| {
+        let mut f = File::create(tmp)?;
+        f.write_all(&edit(&text))?;
+        f.set_permissions(fs::metadata(file)?.permissions())?;
+        fs::rename(tmp, file)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    written
+}
 
 /// A key and the value to write for it.
 pub type Pair = (String, String);
@@ -26,7 +69,7 @@ pub fn pairs(words: &[String]) -> Option<Vec<Pair>> {
 
 /// Why `pairs` cannot be written, as fm_set refused: a key that is not one word (empty, or holding a
 /// space or a colon), or a value that spans lines.
-pub fn refused(pairs: &[Pair]) -> Option<String> {
+fn refused(pairs: &[Pair]) -> Option<String> {
     pairs.iter().find_map(|(k, v)| {
         if k.is_empty() || k.chars().any(|c| c.is_whitespace() || c == ':') {
             Some(format!("not a header key: {k}"))
@@ -40,7 +83,7 @@ pub fn refused(pairs: &[Pair]) -> Option<String> {
 
 /// `text` with `pairs` written by fm_set's rules. A key given twice writes its last value, where
 /// its first would go. A line is a key's when it starts with `<key>:` (a space after it or not).
-pub fn with_fields(text: &[u8], pairs: &[Pair]) -> Vec<u8> {
+fn with_fields(text: &[u8], pairs: &[Pair]) -> Vec<u8> {
     let value = |k: &str| {
         pairs
             .iter()

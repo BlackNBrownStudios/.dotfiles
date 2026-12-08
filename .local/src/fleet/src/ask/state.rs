@@ -2,14 +2,13 @@
 //! delivery claim, its finish and the human's `seen`, each a check and its write in one locked
 //! rewrite (set.rs), so no reader sees `status: answered` ahead of its answer and two runs never
 //! claim one delivery. The bash calls these as `store` ops (cli.rs) until the verbs around them are
-//! ported; `mark-resumed` and `delivery-seen` are native verbs. Every change touches the store's
+//! ported. Every change touches the store's
 //! markers here: `.changed`, which fleet-state.path watches, and `.deliver`, which
 //! agent-ask-deliver.path watches (`.config/agent-ask/README.md`, Delivery).
 
-use super::cli::{EX_BAD_CALL, EX_MISSING};
-use super::drop::locked;
 use super::reply::oneline;
-use super::set::{self, Pair};
+use super::set::{self, locked, Pair};
+use super::{exit_of, EX_BAD_CALL, EX_MISSING};
 use crate::clock::{local_iso, stamp_epoch};
 use agent_core::asks::{find, Ask};
 use std::fs::File;
@@ -18,7 +17,7 @@ use std::path::Path;
 
 /// A `delivering` claim this many seconds old died with its run and is taken again, unless
 /// AGENT_ASK_DELIVERY_STALE says otherwise.
-pub const DELIVERY_STALE: i64 = 600; // mechanism: past any delivery's length, so only a dead run's claim is this old
+const DELIVERY_STALE: i64 = 600; // mechanism: past any delivery's length, so only a dead run's claim is this old
 
 /// The queue's one change signal: a post, answer or cancel refreshes the fleet state document (and
 /// the phone) within seconds, not at the next pass. The asks sit a directory down, where a watch on
@@ -39,11 +38,6 @@ fn read(file: &Path) -> io::Result<Ask> {
 
 fn pair(k: &str, v: &str) -> Pair {
     (k.to_string(), v.to_string())
-}
-
-/// The ask was routed to the human's sheet (judge.sh `is_routed`): cancelled, with its hold named.
-fn routed(ask: &Ask) -> bool {
-    ask.get("status") == "cancelled" && !ask.get("routed_hold").is_empty()
 }
 
 /// Record `by`'s `answer` and any `extra` fields (cmd_answer's delivery claim) in one locked
@@ -69,7 +63,7 @@ pub fn record_answer(
         let ask = read(file)?;
         let open = match by {
             "judge" | "agent" => ask.get("status") == "pending",
-            "hold" => routed(&ask),
+            "hold" => ask.routed(),
             _ => true,
         };
         if open {
@@ -87,12 +81,7 @@ pub fn record_answer(
 pub type Said = Result<String, (i32, String)>;
 
 fn failed(id: &str, e: &io::Error) -> (i32, String) {
-    let code = if e.kind() == io::ErrorKind::InvalidInput {
-        EX_BAD_CALL
-    } else {
-        EX_MISSING
-    };
-    (code, format!("agent-ask: {id}: {e}"))
+    (exit_of(e), format!("agent-ask: {id}: {e}"))
 }
 
 /// Close ask `id` with `status` (cancel, the questions panel's drop, the judge's refusals), the
