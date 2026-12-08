@@ -166,23 +166,39 @@ contract_board() {
   row game agent ga-1 "- [ ] fix(game): the jump fix $T <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] fix(game): the jump polish $T <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] fix(game): the combat fix $T <!-- id:ga-3 -->"
+  row game agent ga-4 "- [ ] fix(game): the jump sound $T <!-- id:ga-4 -->"
+  # ga-5 is #requested, which the requested floor's fill reads alone, so it can start before ga-1 and stays ready.
+  row game agent ga-5 "- [ ] fix(game): the jump height $T #requested <!-- id:ga-5 -->"
+  # ga-6 and ga-7 are gated with no verdict to name an area: each is its own (area_key), never ahead of the other.
+  row game agent ga-6 "- [ ] fix(game): a gated one $T #ask/a6 <!-- id:ga-6 -->"
+  row game agent ga-7 "- [ ] fix(game): another gated one $T #ask/a7 <!-- id:ga-7 -->"
+  gate_ask a6 answered judge
+  gate_ask a7 answered judge
   verdict game agent ga-1 dispatch S 1 jump
   verdict game agent ga-2 dispatch S 1 jump
   verdict game agent ga-3 dispatch S 1 combat
+  verdict game agent ga-4 dispatch S 1 jump
+  verdict game agent ga-5 dispatch S 1 jump
   run cmd_row_state --dry-run
   assert_success
   assert_line '  ga-2 (game): waits, owner the row ahead in its area: ga-1 ranks ahead of it in area game/jump, and fill starts one row an area'
-  # NEGATIVE CONTROL: the first row of the area, and a row alone in another, are ready.
+  assert_line '  ga-4 (game): waits, owner the row ahead in its area: ga-1 ranks ahead of it in area game/jump, and fill starts one row an area'
+  # NEGATIVE CONTROL: the first row of the area, a row alone in another, a floor row behind a head no floor takes,
+  # and two rows with no area are ready.
   assert_line '  ga-1 (game): ready, owner dispatch'
   assert_line '  ga-3 (game): ready, owner dispatch'
+  assert_line '  ga-5 (game): ready, owner dispatch'
+  assert_line '  ga-6 (game): ready, owner dispatch'
+  assert_line '  ga-7 (game): ready, owner dispatch'
   assert_line --index -1 'board_unowned_rows=0'
   run cmd_row_state --json --dry-run
-  assert_equal "$(jq -c '[.rows[] | select(.key == "ga-2") | .ahead]' <<<"$output")" '["ga-1"]'
+  assert_equal "$(jq -c '[.rows[] | select(.ahead != null) | [.key, .ahead]]' <<<"$output")" '[["ga-2","ga-1"],["ga-4","ga-1"]]'
   run cmd_fill --dry-run
   assert_success
   assert_line --regexp '^ready +game \(beta\) agent, .*, jump, .*: ga-1 '
   assert_line --regexp '^ready +game \(beta\) agent, .*, combat, .*: ga-3 '
-  refute_output --partial 'ga-2'
+  refute_output --partial 'ga-2 '
+  refute_output --partial 'ga-4 '
 }
 
 @test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) gets a shaping item by route; a briefed M row is ready" {

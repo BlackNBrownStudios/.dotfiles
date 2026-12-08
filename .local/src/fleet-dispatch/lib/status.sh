@@ -732,18 +732,25 @@ unowned_record() {
 # by tag, and <tag>@<row> for a grant) and asks.txt (the open asks, read only when an #rbw/ gate waits, since that
 # gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
 row_state_facts() {
-  local t rbw=''
+  local t rbw='' pin ranked
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
   # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
   # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
   # ahead: picks takes one row a free area, the first in rank (picks_ranked, over the rows all_open lists: none
   # off, planned, gate-waiting or that no worker takes), so each other row of it names that one (ar-8230: two rows
-  # of one free area both read ready on 2026-12-06, and fill promoted only the first).
-  picks_ranked "$(jq -c 'select(.plan != true and (.off // "") == "" and (.gate_wait // "") == "" and (.nobody // "") == "")' "$1/cands.jsonl")" |
-    jq -c "$RANK_JQ"'group_by([.project, area_key])
-      | map(.[0] as $h | .[1:][] | {key: "\(.project)\t\(.key)", value: {ahead: $h.key, ahead_area: .area}}) | from_entries' > "$1/ahead.json" ||
+  # of one free area both read ready on 2026-12-06, and fill promoted only the first). A floor's fill reads only its
+  # own rows (floor_row), so a row a floor takes that its head is not taken by can start first and stays ready: the
+  # floors read here are gated, cleanup, sprint and requested (an ask floor row is a #requested one).
+  pin=$(jq -c 'select(.plan != true and (.off // "") == "" and (.gate_wait // "") == "" and (.nobody // "") == "")' "$1/cands.jsonl") &&
+    ranked=$(picks_ranked "$pin") ||
     { echo "unreadable: picks over the candidates failed"; return 2; }
+  jq -c "$RANK_JQ"'def floors: [if .gated == true then "gated" else empty end, if .cleanup == 0 then "cleanup" else empty end,
+        if .sprint == 0 then "sprint" else empty end, if .req == 0 then "requested" else empty end];
+      group_by([.project, area_key])
+      | map(.[0] as $h | ($h | floors) as $hf | .[1:][] | select(floors - $hf == [])
+          | {key: "\(.project)\t\(.key)", value: {ahead: $h.key, ahead_area: .area}}) | from_entries' <<<"$ranked" > "$1/ahead.json" ||
+    { echo "unreadable: picks over the candidates did not parse"; return 2; }
   # bounded: each project's game names and the active items' areas
   jq -sc --argjson games "$(game_areas < "$1/cands.jsonl")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) --slurpfile ahead "$1/ahead.json" "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by

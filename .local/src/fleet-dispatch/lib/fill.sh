@@ -21,10 +21,11 @@ candidates_drop() {
 # is asked of it, only the tier ceiling, and a `failed` verdict (its session died) still holds it. It
 # keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
 picks() {
-  local cands="$1" room="$2"
+  local cands="$1" room="$2" ranked
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  # bounded: room is one integer
-  picks_ranked "$cands" | jq -c --argjson room "$room" "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room] | .[]'
+  ranked=$(picks_ranked "$cands") || return
+  # The cut loads RANK_JQ alone (area_key, rank): a ROW_JQ def it needs goes in picks_ranked. bounded: room is one integer
+  jq -c --argjson room "$room" "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room] | .[]' <<<"$ranked"
 }
 
 # picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
