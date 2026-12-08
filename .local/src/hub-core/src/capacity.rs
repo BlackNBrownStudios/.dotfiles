@@ -42,6 +42,10 @@ pub struct Capacity {
     pub unlinked: usize,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<String>,
+    /// The last pass's `headroom.json` as read, for the dispatch block (`dispatch_now`): one read
+    /// serves the header and the block. Not part of the header's JSON.
+    #[serde(skip)]
+    pub headroom: Option<Value>,
 }
 
 /// The sources as they were read; a source that failed is `None`, and says so in `errors`.
@@ -158,6 +162,7 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
         live,
         unlinked,
         errors: src.errors,
+        headroom: src.headroom,
     }
 }
 
