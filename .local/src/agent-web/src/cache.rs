@@ -131,6 +131,11 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
             .clone()
     }
 
+    /// What its `ready` event calls it.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
     /// The kept read is stale: the next request answers it and refreshes it behind.
     pub fn outdate(&self) {
         self.outdated.fetch_add(1, Ordering::SeqCst);

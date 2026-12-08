@@ -50,11 +50,11 @@ test("the mark waits for every read out, and names the shown tab", async () => {
 
 test("a read chained on the last one's answer holds the mark off", async () => {
   const p = page();
-  vm.runInContext(`globalThis.chain = (async () => { await api("/api/queue"); await api("/api/queue/candidates"); })()`, p.ctx);
-  await p.answer("/api/queue");
+  vm.runInContext(`globalThis.chain = (async () => { await api("/api/tasks/queued"); await api("/api/tasks/backlog"); })()`, p.ctx);
+  await p.answer("/api/tasks/queued");
   p.frame();
   assert.equal(p.main.dataset.drawn, undefined, "the chained read started before the frame");
-  await p.answer("/api/queue/candidates");
+  await p.answer("/api/tasks/backlog");
   p.frame();
   assert.equal(p.main.dataset.drawn, "home");
 });
