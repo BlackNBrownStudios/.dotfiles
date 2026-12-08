@@ -6,7 +6,7 @@
 // label counted by the reader (`strip`). Firing, Fixes, Watches, History and the spooled pages are
 // each the shared table (table.js), so the server filters, sorts and pages them; a firing row
 // opens what the watch checks, where, what to do and its last probe output, and a rule firing in
-// many places opens its alerts. A source that could not
+// many places opens its alerts, read for that row alone (`alertFull`). A source that could not
 // be read is an error line, never an empty section.
 // Sentinel's and the pager's controls are rows of hub_core::action_table, posted to /api/action:
 // Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
@@ -100,20 +100,36 @@ function alertRow(a) {
 
 // An Alertmanager rule beside its name: its one alert's summary, or how many alerts it has.
 function alertCount(a) {
-  const pages = a.pages || [];
-  if (pages.length > 1) return ` <span class="muted">(${pages.length} alerts)</span>`;
-  const one = pages.length ? shownFull(pages[0].what) : "";
+  if (a.alerts > 1) return ` <span class="muted">(${a.alerts} alerts)</span>`;
+  const one = shownFull(a.page);
   return one && one !== shownFull(a.what) ? ` <span class="muted">${esc(one)}</span>` : "";
 }
 
+// An opened row's words and a rule's alerts are their own read, /api/alerts/row (the list sends
+// what the tables draw), made once per row and list read: { row } once one landed (row null when it
+// stopped firing), { err } when the first failed, else null while it reads.
+function alertFull(a) {
+  const path = `/api/alerts/row?${new URLSearchParams({ source: a.source, what: shownFull(a.what), place: a.place })}`, ask = `${path}@${alst.data?.at}`;
+  if (alst.asked !== ask) {
+    alst.asked = ask;
+    query(path, { stale: 0 }).then(() => alst.render(), () => alst.render());
+  }
+  // A re-read after the list's keeps the last words on the open row until it lands.
+  const got = queryPeek(path);
+  if (got?.data && got.path === path) return { row: got.data.row };
+  return got?.err && got.errPath === path && !got.fetching ? { err: got.err } : null;
+}
+
 function alertDetail(a) {
-  if ((a.pages || []).length) return alertPages(a);
+  const got = alertFull(a), full = got?.row;
+  const said = !got ? `<div class="muted">Reading...</div>` : got.err ? errPanel(got.err) : full ? "" : `<div class="muted">No longer firing.</div>`;
+  if (a.alerts) return alertPages(full || a, said);
   const pr = a.pr_url ? `<div class="cline"><a href="${esc(a.pr_url)}" target="_blank" rel="noopener">Open the fix PR</a></div>` : "";
   const acts = a.source === "sentinel" ? alWatchActs(shownFull(a.what), prRef(a.pr_url)) : "";
-  const ev = a.evidence ? `<pre class="joblog">${esc(a.evidence)}</pre>` : "";
-  const none = a.about || a.place || a.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("Where", esc(a.place)) +
-    kvLine("What to do", esc(a.action)) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
+  const f = full || {}, ev = f.evidence ? `<pre class="joblog">${esc(f.evidence)}</pre>` : "";
+  const none = !full || f.about || f.place || f.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(f.about)) + kvLine("Where", esc(a.place)) +
+    kvLine("What to do", esc(f.action)) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
 }
 
 // A standing hold's one control (hub_core::action_table `hold-release`): its row's text names it.
@@ -153,13 +169,14 @@ function alertsBody(d) {
 }
 
 // An opened rule: what its alerts all say (hub_core::alerts::am_rows), then each place it fires,
-// worst first, with the description and what to do that are that alert's own.
-function alertPages(a) {
+// worst first, with the description and what to do that are that alert's own. `said` is the
+// row read's state while its alerts are not in yet.
+function alertPages(a, said) {
   const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
-  const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
+  const rows = (a.pages || []).map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
-    tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) + `</div></td></tr>`;
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
+    (rows ? tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) : "") + `</div></td></tr>`;
 }
 
 // Fixes: each red the triage queued as a fix in the window, open worst first; the table opens on
@@ -237,9 +254,9 @@ function alertsWatches(d, html) {
 
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
-// The one action waiting on its asks ("name:target") and how many it had, the one in flight, each
-// action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
-const alAct = { ask: "", asks: 0, busy: "", msg: {}, open: "", pr: "" };
+// The one action waiting on its asks ("name:target") and how many it had (one in flight is
+// mutating("al:<key>")), each action's last answer by that key, and the watch whose Resolve form is open with its PR draft.
+const alAct = { ask: "", asks: 0, msg: {}, open: "", pr: "" };
 const alActKey = (name, target) => `${name}:${target || ""}`;
 // `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), to fill Resolve.
 const prRef = (url) => { const m = /\/([^/]+\/[^/]+)\/pulls?\/(\d+)/.exec(url || ""); return m ? `${m[1]}#${m[2]}` : ""; };
@@ -252,8 +269,7 @@ function alActButton(name, target, label = "") {
   if (alAct.ask === key) {
     return `<span class="capask">${alAct.asks > 1 ? "Really?" : "Sure?"} <span class="muted">${esc(d.describe)}</span> <button class="btn sm primary"${a}>Yes</button> <button class="btn sm" data-al-keep>Keep it</button></span>`;
   }
-  const busy = alAct.busy === key;
-  return `<button class="btn sm"${a} title="${esc(d.describe)}"${busy ? " disabled" : ""}>${busy ? "Working..." : esc(label || d.label)}</button>`;
+  return `<button class="btn sm"${a} title="${esc(d.describe)}"${pendingAttrs(`al:${key}`)}>${esc(label || d.label)}</button>`;
 }
 
 // What the last run of this action said: its refusal, or what the CLI printed.
@@ -295,19 +311,18 @@ function alertsSentinel() {
 // again. The page asked already (alActButton), so a row that asks posts its confirm.
 async function alActGo(name, target) {
   const key = alActKey(name, target), params = target ? { target } : {};
-  if (alAct.busy === key) return;
+  if (mutating(`al:${key}`)) return;
   if (name === "resolve") params.pr = alAct.pr.trim();
-  alAct.busy = key; alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
+  alAct.ask = ""; alAct.asks = 0; delete alAct.msg[key];
   alst.render();
   const r = await mutate({
-    action: name, params, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null,
+    action: name, params, pending: `al:${key}`, ask: ACTION_ASKS[abRow(name)?.confirm] > 0 ? true : null,
     invalidates: ["/api/alerts"], say: (m) => { alAct.msg[key] = { ok: false, text: m }; },
   });
   if (r) {
     alAct.msg[key] = { ok: true, text: r.output || `${abRow(name)?.label || name}: done.` };
     if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
   }
-  alAct.busy = "";
   alst.render();
 }
 

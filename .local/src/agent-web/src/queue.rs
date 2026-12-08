@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 
-use crate::cache::{EventCache, Keep, ReadCache};
+use crate::cache::{EventCache, Keep, ReadCache, Same};
 use crate::{bad, failed, ApiResult, Shared};
 
 /// How many days back, today included, the list reads finished items (a link to one opens it).
@@ -47,14 +47,16 @@ pub struct Cache {
     /// day reads again.
     list: EventCache<Read<Vec<Item>>, QUEUE_SECS, String>,
     stats: EventCache<Read<Stats>, QUEUE_SECS>,
+    /// `list --state all` from the first day, Log > Work's superset (`ever`).
+    ever: EventCache<Read<Vec<Item>>, QUEUE_SECS>,
     /// The History fold opened last, kept for its slug (`history`).
     history: EventCache<Read<hub_core::item_history::History>, QUEUE_SECS, String>,
 }
 
 impl Cache {
-    /// Its list and stats, kept across a restart (`warm::kept`).
-    pub(crate) fn keep(&self) -> [&dyn Keep; 2] {
-        [&self.list, &self.stats]
+    /// Its list, stats and all-history list, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> [&dyn Keep; 3] {
+        [&self.list, &self.stats, &self.ever]
     }
 
     pub fn new(events: &broadcast::Sender<String>) -> Self {
@@ -62,23 +64,40 @@ impl Cache {
             list: EventCache::new(events.subscribe(), &KINDS, "queue").at_most_every(QUEUE_EVERY),
             stats: EventCache::new(events.subscribe(), &KINDS, "queue-stats")
                 .at_most_every(QUEUE_EVERY),
+            ever: EventCache::new(events.subscribe(), &KINDS, "queue-ever")
+                .at_most_every(QUEUE_EVERY),
             history: EventCache::new(events.subscribe(), &HISTORY_KINDS, "item-history"),
         }
     }
 
-    async fn stats(&self) -> Read<Stats> {
+    /// Every item of any state, finished history included, what Log > Work narrows by its day
+    /// window. A failed read is answered and read again on the next request. `warm::rest` fills it.
+    pub async fn ever(&self) -> Arc<Read<Vec<Item>>> {
+        let read = || hub_queue::list_since(&System, "all", "2000-01-01");
+        self.ever
+            .get_if((), read, Result::is_ok)
+            .await
+            .unwrap_or_else(|e| Arc::new(Err(e)))
+    }
+
+    async fn stats(&self) -> Kept<Stats> {
         let r = self
             .stats
             .get_if((), || hub_queue::stats(&System), Result::is_ok);
-        r.await.and_then(|s| (*s).clone())
+        r.await
     }
 
-    /// What `pick` takes from the kept list, which is read once for every view of it.
-    async fn pick(&self, pick: impl FnOnce(&[Item]) -> Vec<Item>) -> Read<Vec<Item>> {
+    /// The kept list, read once for every view of it. A new day is a new key, so a new read.
+    async fn list(&self) -> Kept<Vec<Item>> {
         let since = hub_queue::days_ago(DONE_DAYS - 1);
         let key = since.clone();
         let read = move || hub_queue::list_since(&System, "all", &since);
-        let got = self.list.get_if(key, read, Result::is_ok).await?;
+        self.list.get_if(key, read, Result::is_ok).await
+    }
+
+    /// What `pick` takes from the kept list.
+    async fn pick(&self, pick: impl FnOnce(&[Item]) -> Vec<Item>) -> Read<Vec<Item>> {
+        let got = self.list().await?;
         match &*got {
             Ok(items) => Ok(pick(items)),
             Err(e) => Err(e.clone()),
@@ -115,8 +134,13 @@ impl Cache {
     /// `hub_queue::Queue::read` with no flow verdict, as Home and the pipeline line draw it; the
     /// cards add theirs (`verdict`).
     pub async fn queue(&self) -> hub_queue::Queue {
-        let (all, stats) = tokio::join!(self.all(), self.stats());
-        hub_queue::Queue::from_reads(all, stats)
+        self.reads().await.queue()
+    }
+
+    /// The two kept reads `queue` is built from, for a view kept on their identity (`Reads::key`).
+    pub(crate) async fn reads(&self) -> Reads {
+        let (list, stats) = tokio::join!(self.list(), self.stats());
+        Reads { list, stats }
     }
 
     /// Every item active or finished since `DONE_DAYS` ago, the tab's list.
@@ -142,6 +166,45 @@ impl Cache {
     }
 }
 
+/// A read as its cache keeps it: the outer Err is a read that panicked, the inner one agent-queue's.
+type Kept<T> = Result<Arc<Read<T>>, String>;
+
+/// The queue's list and stats reads, each the `Arc` its cache keeps.
+#[derive(Clone)]
+pub(crate) struct Reads {
+    list: Kept<Vec<Item>>,
+    stats: Kept<Stats>,
+}
+
+/// Each read by identity, the part of a view's key the queue adds (`cache::Same`).
+pub(crate) type ReadsKey = (
+    Result<Same<Read<Vec<Item>>>, String>,
+    Result<Same<Read<Stats>>, String>,
+);
+
+impl Reads {
+    pub(crate) fn key(&self) -> ReadsKey {
+        (Same::of_read(&self.list), Same::of_read(&self.stats))
+    }
+
+    /// The list's items, every active one and today's finished ones (`Cache::all`).
+    pub(crate) fn items(&self) -> Read<Vec<Item>> {
+        let today = hub_queue::days_ago(0);
+        let list = self.list.as_ref().map_err(Clone::clone)?;
+        match &**list {
+            Ok(items) => Ok(hub_queue::done_since(items, &today)),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
+    /// `hub_queue::Queue::read` with no flow verdict (`Cache::queue`).
+    pub(crate) fn queue(&self) -> hub_queue::Queue {
+        let stats = self.stats.as_ref().map_err(Clone::clone);
+        let stats = stats.and_then(|s| (**s).clone());
+        hub_queue::Queue::from_reads(self.items(), stats)
+    }
+}
+
 /// A history is the item's chain events (`notes log --item`), written with its queue moves and
 /// the day log.
 const HISTORY_KINDS: [&str; 2] = ["queue", "log"];
@@ -149,15 +212,20 @@ const HISTORY_KINDS: [&str; 2] = ["queue", "log"];
 /// The flow verdict now, off the async workers and beside the items' read (a Prometheus call); a
 /// read that died says so in its one line, so the items still show. The tab and the Queue card read it.
 pub(crate) async fn verdict() -> hub_core::queue_verdict::Verdict {
+    (*kept_verdict().await).clone()
+}
+
+/// `verdict` as its cache keeps it, for a view kept on its identity (the cards).
+pub(crate) async fn kept_verdict() -> Arc<hub_core::queue_verdict::Verdict> {
     let read = crate::cache::off(|| {
         hub_core::queue_verdict::Verdict::read(chrono::Utc::now().timestamp())
     });
     match VERDICT.get_if((), read, |v| v.error.is_none()).await {
-        Ok(v) => (*v).clone(),
-        Err(e) => hub_core::queue_verdict::Verdict {
+        Ok(v) => v,
+        Err(e) => Arc::new(hub_core::queue_verdict::Verdict {
             error: Some(format!("the verdict read died: {e}")),
             ..Default::default()
-        },
+        }),
     }
 }
 
@@ -177,6 +245,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
         .route("/api/tasks", get(crate::tasks::get))
+        .route("/api/dispatch/now", get(crate::dispatch_now::get))
+        .route("/api/tasks/work", get(crate::worklog::get))
         .route("/api/tasks/{stage}", get(crate::tasks::stage))
 }
 

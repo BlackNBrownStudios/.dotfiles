@@ -141,7 +141,8 @@ fn propose(
     inbox: bool,
 ) -> Result<i32> {
     let texts = [d.text.to_string()];
-    let mut block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    let block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    let mut block = crate::agent_sheet::stamp_lane(block, d.lane, &d.proj_dir);
     if d.want.is_some() && d.lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
     }

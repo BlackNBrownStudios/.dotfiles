@@ -156,15 +156,14 @@ worker_wake() {
 # (agent-ask's detach), with --collect: a stop that kills systemd-run before the manager attaches it
 # fails that scope, and the next read pulls again (ar-6516).
 worker_pull_live() {
-  local name=$1 seen=$3 refs dir want ok=1 autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull} wrap=()
+  local name=$1 seen=$3 refs dir want ok=1 autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull}
   refs=$(jq -r 'select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#"))
     | ascii_downcase' <<<"$2" 2>/dev/null | sort -u)
   [ -z "$refs" ] || [ ! -f "$seen" ] || refs=$(grep -vxF -f "$seen" <<<"$refs")
   [ -n "$refs" ] || return 0
-  [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
   for dir in "$PUB" "$PRIV"; do
     want=$(origin_repo "$dir") && cut -d'#' -f1 <<<"$refs" | grep -qxF "${want,,}" || continue
-    "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
+    no_inherit "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1 ||
       { ok=''; say "record: $name: dotfiles-autopull --now $dir failed to start; the next read tries again"; }
   done
   [ -z "$ok" ] || { printf '%s\n' "$refs" >> "$seen" && tail -n 500 "$seen" > "$seen.tmp" && mv "$seen.tmp" "$seen"; }

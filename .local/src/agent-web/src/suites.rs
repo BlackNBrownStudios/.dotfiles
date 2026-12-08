@@ -49,7 +49,7 @@ use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::builds;
-use crate::cache::{failed, off, ReadCache, Same};
+use crate::cache::{failed, off, ReadCache, Same, ViewCache, KEPT_VIEW_SECS};
 
 /// The table view, under the section's own key prefix, and the run to show (a run id).
 #[derive(Deserialize, Default, Clone, PartialEq)]
@@ -430,18 +430,16 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
     }
 }
 
-/// A refresh of a kept key draws the same body but for the flake table's ages, so the TTL only
-/// bounds how long a key nobody asks for again holds the slot, and its name is no read the page
-/// re-reads on. A cold key holds the slot while it draws, a first look at a picked run's `gh`
-/// download included.
-const SHOWN_SECS: u64 = 600; // mechanism: the key, not the TTL, ends a kept view
+/// The view drawn from the ledger, flake and registry reads (`ViewCache`). A refresh of a kept key
+/// draws the same body but for the flake table's ages. A cold key holds the slot while it draws, a
+/// first look at a picked run's `gh` download included.
 type ShownKey = (
     Same<Builds>,
     Option<Same<flake_read::File>>,
     Option<Same<project_map::Registry>>,
     Query,
 );
-static SHOWN: ReadCache<Drawn, SHOWN_SECS, ShownKey> = ReadCache::new("tests-view");
+static SHOWN: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("tests-view");
 
 /// A drawn body, and whether every read under it landed (kept only then).
 struct Drawn {
@@ -478,7 +476,7 @@ struct Sources {
 
 /// `draw` of `src` for `q`, kept in `cache` while each read under it is the same one.
 async fn shown<F>(
-    cache: &ReadCache<Drawn, SHOWN_SECS, ShownKey>,
+    cache: &ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey>,
     src: Sources,
     q: Query,
     draw: impl FnOnce(Sources, Query) -> F + Send + 'static,
@@ -492,8 +490,7 @@ where
         src.registry.as_ref().map(Same::of),
         q.clone(),
     );
-    let read = async move { Ok::<_, String>(draw(src, q).await) };
-    match cache.get_if(key, read, |d| d.settled).await {
+    match cache.get_if(key, draw(src, q), |d| d.settled).await {
         Ok(d) => d.body.clone(),
         Err(e) => failed(&["lanes", "repos"], e),
     }
@@ -1285,7 +1282,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_request_on_the_same_reads_is_not_drawn_again() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        let cache: ReadCache<Drawn, SHOWN_SECS, ShownKey> = ReadCache::new("test");
+        let cache: ViewCache<Drawn, KEPT_VIEW_SECS, ShownKey> = ViewCache::new("test");
         let drawn = Arc::new(AtomicUsize::new(0));
         // A draw that counts itself, settled or not as asked.
         let counted = |settled: bool| {

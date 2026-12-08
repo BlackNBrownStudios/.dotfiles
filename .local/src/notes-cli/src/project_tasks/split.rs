@@ -168,7 +168,11 @@ fn checked_block(
         eprintln!("'{t}' twins open row {twin}: drop the row with --dup {twin}, or split it into rows that are new, so nothing was split");
         return Ok(Err(3));
     }
-    let block = child_block(p, name, dir, content, children)?;
+    // On one sheet a child is done by whoever does its parent.
+    let parent = content.lines().nth(n.saturating_sub(1)).unwrap_or("");
+    let owner = crate::agent_sheet::owner_or(parent, Lane::Human);
+    let block =
+        crate::agent_sheet::stamp_lane(child_block(p, name, dir, content, children)?, owner, dir);
     if let Some(why) = projects::row_findings(&block.join("\n"), lane == Lane::Agent).first() {
         bail!("{why}, so nothing was split");
     }

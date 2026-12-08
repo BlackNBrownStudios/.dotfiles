@@ -17,13 +17,14 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   local ids id
   ids=$( {
     grep -oE 'kind=[a-z-]+(;|$)' "$L/queue.sh" | sed -E 's/kind=//; s/;$//'
-    grep -h 'item_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
+    grep -hE '(item|head)_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
+    grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     sed -n '/^gate_id() {/,/^}/p' "$L/pace.sh" | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
   # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.
-  for id in judge unlisted hold room units pass-cap usage; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
+  for id in judge unlisted hold room units pass-cap usage hidden state; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
   while read -r id; do
     awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
   done <<<"$ids"
@@ -72,4 +73,24 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   assert_line --partial '--from game --id go-13 --why gate=judge judge_call=0123456789ab --by fleet-dispatch -- fix(game): a judge skip'
   refute_output --partial 'writes prod data'
   [ "${#lines[@]}" -eq 2 ] || fail "expected one event per row over two passes, got: $output"
+}
+
+@test "a pass that cannot read the live count and an item hidden on this machine each write one skipped event with their gate" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug mine --priority high "fix the game" >/dev/null
+  rm -f "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'live sessions unreadable'
+  run skipped
+  assert_output 'notes ingest record --stage dispatch --action skipped --from game --item mine --why gate=state --by fleet-dispatch -- fix the game'
+  # The state reads again and the project is a client's, hidden here: one more event, for the hidden gate.
+  fleet_state 0
+  jq '. + {clients: {acme: {profile: "acmework"}}} | .trackers.game.client = "acme"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
+  export PROJECT_MACHINE_PROFILE=personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run skipped
+  assert_line --index 1 --partial '--item mine --why gate=hidden --by fleet-dispatch -- mine'
+  [ "${#lines[@]}" -eq 2 ] || fail "expected two skipped events, got: $output"
 }

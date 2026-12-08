@@ -29,6 +29,7 @@ pub mod costs;
 pub mod count_line;
 pub mod deliverables;
 pub mod departments;
+pub mod dispatch_now;
 pub mod display;
 pub mod epics;
 pub mod fix_owner;

@@ -76,7 +76,7 @@ fj_pr_json() {
   assert_output --partial 'requeued queue item idle (game-agent-2 ended: waiting with no ask, PR or report)'
   [ -n "$(qitem queued idle)" ] || fail "a waiting item with no ask was not requeued"
   assert_equal "$(qfield "$(qitem queued idle)" note)" 'session game-agent-2 ended: waiting with no ask, PR or report; requeued'
-  grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_JOURNAL"
   # A pending ask on an item with no row leaves it in waiting/, where the answer moves it, never queued/
   # (ar-7309); a review item with no PR stays in review.
   refute_output --partial 'queue item blocked'
@@ -168,11 +168,11 @@ OUT
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
   run grep -c 'ptask .* done ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  grep -q 'row left started, no merge proof' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  grep -q 'row left started, no merge proof' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # ar-2897: every later pass found the same and logged it again; now once, and no row yet
   run close_row fix-crash
   run close_row fix-crash
-  assert_equal "$(grep -c 'row left started, no merge proof' "$FLEET_DISPATCH_DIR"/log.md)" 1
+  assert_equal "$(grep -c 'row left started, no merge proof' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'notes --profile bnb ptask game --agent add'
 }
 
@@ -184,16 +184,16 @@ OUT
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s) (gm-7, gm-8)' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged: $(cat "$FLEET_DISPATCH_DIR"/log.md)"
+  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s) (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   run close_row fix-crash
   run close_row fix-crash
-  assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_DIR"/log.md)" 1
+  assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'notes --profile bnb ptask game --agent add'
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row moved"
   # The error changing (a child closed) is the same fact: no new line.
   echo 'error: fix crash has 1 open child row(s) (gm-8); finish them first' > "$NOTES_FIXTURE/ptask.done.fail"
   run close_row fix-crash
-  assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_DIR"/log.md)" 1
+  assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   # Past the orphan window it reaches the agent board as a red once.
   DISPATCH_ORPHAN_HOURS=0
   run close_row fix-crash
@@ -317,14 +317,14 @@ OUT
   agent-queue set fix-gh pr=Kblack0610/audio#12 >/dev/null
   run cmd_reap
   grep -q '^gh pr view 12 -R Kblack0610/audio' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for a GitHub-cased ref"
-  grep -q 'queue item fix-gh left: could not read PR Kblack0610/audio#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  grep -q 'queue item fix-gh left: could not read PR Kblack0610/audio#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # NEGATIVE CONTROL: a map host not on SO_FORGEJO_HOSTS is never called; the ref stays gh's, as an unlisted remote's does.
   rm -f "$NOTES_FIXTURE/fj.urls"
   started_item fix-host lab:audio-agent-3 run '' human running audio
   agent-queue set fix-host pr=kblack0610/audio#12 >/dev/null
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap
   [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "an unlisted map host was called"
-  grep -q 'queue item fix-host left: could not read PR kblack0610/audio#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  grep -q 'queue item fix-host left: could not read PR kblack0610/audio#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
 }
 
 @test "reap: a Forgejo PR on a host not listed is never asked (no token leaves) and the item is left; a bare pr: needs its Item stamp" {
@@ -332,7 +332,7 @@ OUT
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "an unlisted host was called"
-  grep -q 'queue item fix-crash left: could not read PR o/game#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  grep -q 'queue item fix-crash left: could not read PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # a bare number is read from the project's checkout, and only a PR whose body stamps the item counts
   agent-queue set fix-crash pr=12 >/dev/null
   fj_pr merged "$OID" 'Item: other-item'
@@ -405,7 +405,7 @@ OUT
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   assert_called "tmux-close -L lab session game-agent-1"
-  grep -q 'closed game-agent-1: queue item fix-crash was handed off' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'closed game-agent-1: queue item fix-crash was handed off' "$FLEET_DISPATCH_JOURNAL"
   # The same handoff with its tmux server gone and a lost pane record holding the session: restore owes it nothing.
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
@@ -607,7 +607,7 @@ OUT
   assert_equal "$(agent-queue show twin --json | jq -r '[.state, .fix_tries // "", .note] | join("|")')" 'review||PR o/game#12 is worked by queue item fix-crash'
   run cmd_reap
   refute_output --partial 'fix-ci queue item twin'
-  assert_equal "$(grep -c 'queue item twin: PR o/game#12 red .*, left to queue item fix-crash' "$LOG")" 1
+  assert_equal "$(grep -c 'queue item twin: PR o/game#12 red .*, left to queue item fix-crash' "$FLEET_DISPATCH_JOURNAL")" 1
   # NEGATIVE CONTROL: on a PR of its own, the twin gets its owner
   agent-queue set twin pr=o/game#13 >/dev/null
   run cmd_reap
@@ -663,6 +663,7 @@ OUT
   assert_equal "$(grep -c 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)' <<<"$out")" 1
   refute grep -q 'held: intake' <<<"$out"
   assert_equal "$(grep -c 'ptask game --agent add ' "$NOTES_FIXTURE/calls.log")" 1   # the board was asked once, not parked
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" "$h1 fix"
   run cmd_stopped
   refute_output --partial 'Stalled since'
   printf '6\ngame is paused for intake\n' > "$NOTES_FIXTURE/refuse.game"
@@ -884,7 +885,7 @@ OUT
   done
   assert_output --partial 'failed queue item tk'
   assert_equal "$(agent-queue show tk --json | jq -r .takeover_tries)" 2
-  grep -q "queue item tk requeued from branch work at ${WORK:0:12} (takeover 2 of 2)" "$FLEET_DISPATCH_DIR"/log.md || fail "second takeover not logged"
+  grep -q "queue item tk requeued from branch work at ${WORK:0:12} (takeover 2 of 2)" "$FLEET_DISPATCH_JOURNAL" || fail "second takeover not logged"
 }
 
 @test "reap: takeover: a branch with nothing to land, or one its checkout cannot fetch, fails the item as before" {
@@ -906,7 +907,7 @@ OUT
   assert_output --partial 'review queue item tk (PR o/game#7 open'
   refute_output --partial 'takeover queue item'
   assert_equal "$(agent-queue show tk --json | jq -r '[.state, .pr] | join("|")')" "review|o/game#7"
-  grep -qF "its branch's PR o/game#7 recorded" "$FLEET_DISPATCH_DIR"/log.md || fail "recorded PR not logged"
+  grep -qF "its branch's PR o/game#7 recorded" "$FLEET_DISPATCH_JOURNAL" || fail "recorded PR not logged"
   assert_equal "$(grep -c 'action reaped --from game --item tk' "$NOTES_FIXTURE/calls.log")" 1
 }
 
