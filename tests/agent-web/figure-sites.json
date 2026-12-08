@@ -27,6 +27,7 @@
   {"file":".local/src/agent-ask/lib/post.sh","by":"keeps: counts one ask's own text, sessions or delivery, no fleet figure","fns":{"detach_session":1}},
   {"file":".local/src/agent-ask/lib/deliver.sh","by":"keeps: counts one ask's own text, sessions or delivery, no fleet figure","fns":{"deliver_one":2}},
   {"file":".local/src/agent-ask/lib/due.sh","by":"keeps: counts one ask's own text, sessions or delivery, no fleet figure","fns":{"delay_rows":2,"told_at_post":1,"out":1}},
+  {"file":".local/src/agent-ask/lib/due.sh","by":"keeps: the attempt cap of one assume-due routing pass (ROUTE_PER_PASS), loop bookkeeping, no fleet figure","fns":{"route_actions":1}},
   {"file":".local/src/agent-ask/lib/core.sh","by":"keeps: counts one ask's own text, sessions or delivery, no fleet figure","fns":{"word_in":1}},
   {"file":".local/src/agent-ask/lib/judge.sh","by":"keeps: counts one ask's own text, sessions or delivery, no fleet figure","fns":{"answer_picks":1}},
   {"file":".local/src/agent-ask/lib/answer.sh","by":"keeps: counts one ask's own text, sessions or delivery, no fleet figure","fns":{"cmd_settle_session":3}},
