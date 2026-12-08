@@ -9,13 +9,18 @@
 BACKUP_RETRY_S=1800
 
 # backup_due: whether this sync tries backup. One with no failure streak always; one in a streak
-# once per BACKUP_RETRY_S, timed by the backup-tried stamp, so a backup that refuses every push
-# stops holding the lock.
+# once per BACKUP_RETRY_S, timed by the backup-tried stamp that track_backup sets when a streak
+# starts. Decided once per sync (BACKUP_DUE), so a second round, which a merge retry or an origin
+# merge that moved HEAD runs, keeps the first round's answer.
 backup_due() {
   local tried="$SYNC_DIR/backup-tried"
-  [ -f "$BACKUP_FAILS" ] || return 0
-  [ -z "$(find "$tried" -mmin "-$((BACKUP_RETRY_S / 60))" 2>/dev/null)" ] || return 1
-  touch "$tried"
+  if [ -z "${BACKUP_DUE:-}" ]; then
+    BACKUP_DUE=0
+    if [ -f "$BACKUP_FAILS" ]; then
+      if [ -n "$(find "$tried" -mmin "-$((BACKUP_RETRY_S / 60))" 2>/dev/null)" ]; then BACKUP_DUE=1; else touch "$tried"; fi
+    fi
+  fi
+  return "$BACKUP_DUE"
 }
 
 # sync_paced <remote>: sync_one, except a failing backup not yet due while origin takes writes,

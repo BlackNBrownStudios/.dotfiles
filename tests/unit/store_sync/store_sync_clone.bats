@@ -898,8 +898,8 @@ EOF
   local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
   printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
   chmod +x "$BACKUP/hooks/pre-receive"
+  # The sync that starts the streak tries backup; the next one already waits.
   echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  echo 2 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
   local tries; tries=$(wc -l < "$R/backup-tries")
   echo 3 > "$SANDBOX/n/today.md"
   run notes_on n

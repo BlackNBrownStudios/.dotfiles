@@ -152,7 +152,7 @@ track_backup() {
     return 0
   fi
   now=$(date +%s)
-  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; return 0 ;; esac
+  case "$first" in '' | *[!0-9]*) echo "$now" > "$BACKUP_FAILS"; touch "$SYNC_DIR/backup-tried"; return 0 ;; esac
   [ -z "$paged" ] && [ $((now - first)) -ge "$BACKUP_ALERT_AFTER_S" ] || return 0
   notify high "The $STORE_NAME store's backup has not taken a write on $HOST_TAG for $(( (now - first) / 60 )) minutes, so the off-site copy is going stale. See $LOG"
   echo "$first paged" > "$BACKUP_FAILS"

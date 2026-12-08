@@ -14,15 +14,6 @@ wt_archive_refs_clear() {
   git -C "$1" for-each-ref --format='delete %(refname)' "$WT_ARCHIVE_REFS/" | git -C "$1" update-ref --stdin
 }
 
-# cmd_archive <path> -- save a held tree's work to a verified bundle, then remove the tree: the
-# end of a tree nobody is in whose work exists nowhere else (README "Worktree states", held).
-# Uncommitted changes, untracked files included and ignored ones (Library/, builds, .env) not,
-# go into the archive commit through a temporary index, so the tree's own index is not touched.
-# The bundle holds that commit and its history minus what any remote has, at
-# $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle; `wt revive <bundle>` puts it back. The tree
-# goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
-# claimed, a submodule holds work, a nested repo is no submodule), 2 when its state cannot be read or the bundle could not be
-# written or verified.
 # bundle_fits <file> <name>: rc 3, and says so, when the bundle is over the archive's cap. The
 # archive is in the agent store, whose backup (GitHub) refuses a file over 100 MB, and a refused
 # file fails every later push: on 2026-12-08 two 160 MB bundles (a whole repo's history, none of it
@@ -35,6 +26,15 @@ bundle_fits() {
   return 3
 }
 
+# cmd_archive <path> -- save a held tree's work to a verified bundle, then remove the tree: the
+# end of a tree nobody is in whose work exists nowhere else (README "Worktree states", held).
+# Uncommitted changes, untracked files included and ignored ones (Library/, builds, .env) not,
+# go into the archive commit through a temporary index, so the tree's own index is not touched.
+# The bundle holds that commit and its history minus what any remote has, at
+# $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle; `wt revive <bundle>` puts it back. The tree
+# goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
+# claimed, a submodule holds work, a nested repo is no submodule, the bundle is over the cap), 2 when its state cannot be read or the bundle could not be
+# written or verified.
 cmd_archive() {
   local path name work rc occ main repo out sub lock
   [ ! -L "${1:?usage: wt archive <path>}" ] || panel_die "not a worktree: $1 is a symlink"
