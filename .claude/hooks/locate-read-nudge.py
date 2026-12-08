@@ -24,7 +24,7 @@ NUDGE = (
 )
 
 
-def decide(data):
+def nudge_text(data):
     """The nudge for this call, or None when it reads nothing an earlier grep located."""
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "src", "claude-recall")
     if lib not in sys.path:
@@ -41,7 +41,7 @@ def decide(data):
 def main():
     try:
         mode = hooklib.hook_mode("locate-read-nudge")
-        text = None if mode == "off" else decide(json.load(sys.stdin))
+        text = None if mode == "off" else nudge_text(json.load(sys.stdin))
         if text and mode == "report":
             hooklib.log_would_deny("locate-read-nudge", text)
         elif text:
