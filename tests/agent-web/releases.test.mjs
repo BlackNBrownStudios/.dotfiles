@@ -626,8 +626,8 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   const act = (workflow, state, jobs, href) => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, jobs_note: "" });
   relpage = { asked: "2", errors: [], page: {
     project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: "11-05", app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
+    cut: { label: "The cut", actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
     stages: [
-      { label: "The cut", before_tag: true, actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
       { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9")] },
       { label: "Started by a run", actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
     ],

@@ -722,7 +722,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
 /// (`without_args`). A cut's name carries its version and commit (`Cut v0.5.8 at <sha>`), so
 /// every cut is `Cut`.
 pub fn timed_as(workflow: &str, path: &str) -> String {
-    if crate::release_graph::cut_tag(workflow).is_some() {
+    if crate::release_graph::cut_version(workflow).is_some() {
         return "Cut".into();
     }
     if path.starts_with("dynamic/dependabot/") {

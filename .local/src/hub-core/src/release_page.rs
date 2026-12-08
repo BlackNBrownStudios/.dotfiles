@@ -97,8 +97,6 @@ pub struct Channel {
 pub struct Stage {
     pub label: String,
     pub actions: Vec<Action>,
-    /// Drawn before the tag: the cut run that made it.
-    pub before_tag: bool,
 }
 
 /// One workflow's run in a cut, timed against the nearest older cut that ran the same workflow.
@@ -149,7 +147,9 @@ pub struct Page {
     pub tag: String,
     pub sha: String,
     pub at_text: String,
-    /// The cut, then the runs by what started them; empty stages are left out.
+    /// The cut run that made the tag, drawn before it; none when the ledger has none.
+    pub cut: Option<Stage>,
+    /// The runs after the tag, by what started them; empty stages are left out.
     pub stages: Vec<Stage>,
     pub channels: Vec<Channel>,
     /// Why there is no channel stage: the app declares none.
@@ -172,7 +172,7 @@ pub struct Page {
 /// started (a push of it, a dispatch on it) stage 1, another run (a `workflow_run` trigger, or
 /// an upload titled `... of <run id>`) stage 2.
 fn depth(r: &Run) -> usize {
-    if crate::release_graph::cut_tag(&r.workflow).is_some() {
+    if is_cut(r) {
         return 0;
     }
     let of_run = r
@@ -187,29 +187,32 @@ fn depth(r: &Run) -> usize {
 
 const STAGES: [&str; 3] = ["The cut", "Started by the tag", "Started by a run"];
 
+fn is_cut(r: &Run) -> bool {
+    crate::release_graph::cut_version(&r.workflow).is_some()
+}
+
 /// The newest attempt of each run joined to `tag` of `project`, oldest start first. Every cut
 /// run of the tag is one cut: a retry stands for the failed one before it, as an attempt does.
 pub(crate) fn runs_of<'a>(runs: &'a [Run], project: &str, tag: &str) -> Vec<&'a Run> {
-    let mut newest: HashMap<(&str, &str, u64), &Run> = HashMap::new();
+    // Keyed by forge, repo and run id (0 for every cut run), ranked by attempt or a cut's start.
+    type Newest<'r> = HashMap<(&'r str, &'r str, u64), ((i64, u64), &'r Run)>;
+    let mut newest: Newest = HashMap::new();
     for r in runs.iter().filter(|r| {
         r.release
             .as_ref()
             .is_some_and(|x| x.project == project && x.tag == tag)
     }) {
-        let cut = depth(r) == 0;
-        let e = newest
-            .entry((&r.forge, &r.repo, if cut { 0 } else { r.id }))
-            .or_insert(r);
-        let newer = if cut {
-            (r.started, r.id) > (e.started, e.id)
+        let (id, rank) = if is_cut(r) {
+            (0, (r.started, r.id))
         } else {
-            r.attempt > e.attempt
+            (r.id, (i64::from(r.attempt), 0))
         };
-        if newer {
-            *e = r;
+        let e = newest.entry((&r.forge, &r.repo, id)).or_insert((rank, r));
+        if rank > e.0 {
+            *e = (rank, r);
         }
     }
-    let mut out: Vec<&Run> = newest.into_values().collect();
+    let mut out: Vec<&Run> = newest.into_values().map(|(_, r)| r).collect();
     out.sort_by_key(|r| (depth(r), r.started, r.id));
     out
 }
@@ -221,24 +224,38 @@ fn untagged(app: &App, runs: &[Run], want: &str) -> Option<Shipment> {
     if app.history.iter().any(|s| s.tag == tag) || runs_of(runs, &app.project, &tag).is_empty() {
         return None;
     }
-    let none = || "not tagged".to_string();
+    const NONE: &str = "not tagged";
     Some(Shipment {
         tag,
         version: want.into(),
         at_text: "not yet".into(),
-        reached_text: none(),
-        prs_text: none(),
-        rows_text: none(),
+        reached_text: NONE.into(),
+        prs_text: NONE.into(),
+        rows_text: NONE.into(),
         ..Default::default()
     })
 }
 
+/// The version asked and the app's cuts of it ([`cuts_of`]), the untagged one ([`untagged`])
+/// first, kept in `gap`: a later cut of the version would have made its tag.
+fn cuts_drawn<'a>(
+    app: &'a App,
+    runs: &[Run],
+    version: &str,
+    gap: &'a mut Option<Shipment>,
+) -> (String, Vec<&'a Shipment>) {
+    let (want, tagged) = cuts_of(app, version);
+    *gap = untagged(app, runs, &want);
+    let gap: &'a Option<Shipment> = gap;
+    (want, gap.iter().chain(tagged).collect())
+}
+
 /// The run ids a page of `version` can draw: what the caller reads from the job archive.
 pub fn run_keys(app: &App, runs: &[Run], version: &str) -> Vec<RunKey> {
-    let (want, cuts) = cuts_of(app, version);
-    let gap = untagged(app, runs, &want);
-    gap.iter()
-        .chain(cuts)
+    let mut gap = None;
+    cuts_drawn(app, runs, version, &mut gap)
+        .1
+        .into_iter()
         .flat_map(|s| runs_of(runs, &app.project, &s.tag))
         .map(Run::key)
         .collect()
@@ -448,15 +465,13 @@ fn reached_word(x: &Reached) -> String {
     }
 }
 
-/// A cut's runs as its stages ([`depth`]), with no empty one.
-fn stages_of(rs: &[&Run], records: &HashMap<RunKey, Record>) -> Vec<Stage> {
+/// A cut's runs as its stages ([`depth`]): the cut run's, then the rest, with no empty one.
+fn stages_of(rs: &[&Run], records: &HashMap<RunKey, Record>) -> (Option<Stage>, Vec<Stage>) {
     let mut stages: Vec<Stage> = STAGES
         .iter()
-        .enumerate()
-        .map(|(i, l)| Stage {
+        .map(|l| Stage {
             label: (*l).into(),
             actions: vec![],
-            before_tag: i == 0,
         })
         .collect();
     for r in rs {
@@ -465,7 +480,9 @@ fn stages_of(rs: &[&Run], records: &HashMap<RunKey, Record>) -> Vec<Stage> {
             .push(action(r, records.get(&r.key())));
     }
     stages.retain(|s| !s.actions.is_empty());
-    stages
+    let first = stages.first().is_some_and(|s| s.label == STAGES[0]);
+    let cut = first.then(|| stages.remove(0));
+    (cut, stages)
 }
 
 /// `version` of `app` (`0.5.3`, or one cut's tag to draw that cut) as its page, or None when no
@@ -476,10 +493,8 @@ pub fn build(
     records: &HashMap<RunKey, Record>,
     version: &str,
 ) -> Option<Page> {
-    let (want, tagged) = cuts_of(app, version);
-    // A cut that made no tag is the newest: a later cut of the version would have made it.
-    let gap = untagged(app, runs, &want);
-    let cuts: Vec<&Shipment> = gap.iter().chain(tagged).collect();
+    let mut gap = None;
+    let (want, cuts) = cuts_drawn(app, runs, version, &mut gap);
     let shown = cuts
         .iter()
         .find(|s| s.tag == version || s.tag == format!("v{version}"))
@@ -500,7 +515,7 @@ pub fn build(
     workflows.sort();
     let workflows: Vec<String> = workflows.into_iter().map(|(_, _, w)| w).collect();
     let mine = &by_cut[cuts.iter().position(|s| s.tag == shown.tag)?];
-    let stages = stages_of(mine, records);
+    let (cut, stages) = stages_of(mine, records);
     let declared: Vec<_> = app.channels.iter().filter(|c| !c.implicit).collect();
     let channels = declared
         .iter()
@@ -534,6 +549,7 @@ pub fn build(
         tag: shown.tag.clone(),
         sha: shown.sha.clone().unwrap_or_default(),
         at_text: shown.at_text.clone(),
+        cut,
         stages,
         channels_note: if declared.is_empty() {
             "the app declares no channel".into()
@@ -557,7 +573,7 @@ pub fn lines(p: &Page) -> Vec<String> {
         "Release {} {}: {} tagged {}",
         p.project, p.version, p.tag, p.at_text
     )];
-    for s in &p.stages {
+    for s in p.cut.iter().chain(&p.stages) {
         out.push(format!("  {}", s.label));
         for a in &s.actions {
             out.push(format!(
@@ -950,23 +966,29 @@ mod tests {
             timed_run(3, "Release builds of v0.5.8", "v0.5.8", t + 105, 5, 600, 1),
         ];
         let p = build(&a, &runs, &HashMap::new(), "0.5.8").unwrap();
-        let drawn: Vec<(&str, bool, Vec<&str>)> = p
-            .stages
+        let drawn: Vec<(&str, Vec<&str>)> = p
+            .cut
             .iter()
+            .chain(&p.stages)
             .map(|s| {
                 let states = s.actions.iter().map(|x| x.state.as_str()).collect();
-                (s.label.as_str(), s.before_tag, states)
+                (s.label.as_str(), states)
             })
             .collect();
         assert_eq!(
             drawn,
             vec![
-                ("The cut", true, vec!["green"]),
-                ("Started by the tag", false, vec!["green"]),
+                ("The cut", vec!["green"]),
+                ("Started by the tag", vec!["green"]),
             ],
             "the retry stands for the failed cut"
         );
-        assert_eq!(p.stages[0].actions[0].workflow, "Cut");
+        assert_eq!(
+            p.stages.len(),
+            1,
+            "the cut is drawn before the tag, not after"
+        );
+        assert_eq!(p.cut.as_ref().unwrap().actions[0].workflow, "Cut");
         assert_eq!(p.workflows, vec!["Cut", "Release builds"]);
         assert_eq!(p.cuts[0].state, "green");
         // The retry began at t+60; the builds ended at t+710.
@@ -989,8 +1011,11 @@ mod tests {
         let failed = vec![lost];
         let p = build(&a, &failed, &HashMap::new(), "0.5.9").expect("a failed cut is a page");
         assert_eq!((p.tag.as_str(), p.at_text.as_str()), ("v0.5.9", "not yet"));
-        assert_eq!(p.stages[0].label, "The cut");
-        assert_eq!(p.stages[0].actions[0].state, "red");
+        let cut = p.cut.as_ref().unwrap();
+        assert_eq!(
+            (cut.label.as_str(), cut.actions[0].state.as_str()),
+            ("The cut", "red")
+        );
         assert_eq!(p.cuts.len(), 1);
         assert_eq!(
             (p.cuts[0].tag.as_str(), p.cuts[0].state.as_str()),

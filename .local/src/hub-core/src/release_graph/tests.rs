@@ -499,11 +499,11 @@ fn a_run_joins_the_tag_its_title_or_log_names_and_an_upload_the_run_it_uploads()
 
 #[test]
 fn a_cut_run_name_names_the_tag_the_cut_makes() {
-    assert_eq!(cut_tag("Cut v0.5.8 at 5ea684e1"), Some("v0.5.8".into()));
-    assert_eq!(cut_tag("Cut v0.0.0-test"), Some("v0.0.0-test".into()));
-    assert_eq!(cut_tag("Cut"), None, "a cut from before the run name");
-    assert_eq!(cut_tag("Cut vv0.5.5"), None, "a version not X.Y.Z");
-    assert_eq!(cut_tag("Cut views"), None);
+    assert_eq!(cut_version("Cut v0.5.8 at 5ea684e1"), Some("0.5.8"));
+    assert_eq!(cut_version("Cut v0.0.0-test"), Some("0.0.0-test"));
+    assert_eq!(cut_version("Cut"), None, "a cut from before the run name");
+    assert_eq!(cut_version("Cut vv0.5.5"), None, "a version not X.Y.Z");
+    assert_eq!(cut_version("Cut views"), None);
 }
 
 /// cut.yml's run name (`Cut v<version>[ at <sha>]`, ucp#3567) joins the tag the cut made; a cut

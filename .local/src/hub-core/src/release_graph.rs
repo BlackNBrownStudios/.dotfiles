@@ -362,11 +362,12 @@ enum Named {
     Cut(String),
 }
 
-/// The tag a cut run makes, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567): `v0.5.8`.
-pub(crate) fn cut_tag(title: &str) -> Option<String> {
+/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567):
+/// `0.5.8`, whose tag is `v0.5.8`.
+pub(crate) fn cut_version(title: &str) -> Option<&str> {
     let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
     word.starts_with(|c: char| c.is_ascii_digit())
-        .then(|| format!("v{word}"))
+        .then_some(word)
 }
 
 /// What a run name names after its last ` of `: a tag (`Release builds of v0.5.0`) or, all
@@ -762,7 +763,7 @@ impl<'a> Graph<'a> {
     /// `run-name:`, never a commit message), else its log's.
     fn named(&self, r: &Run) -> Option<Named> {
         titled(&r.workflow)
-            .or_else(|| cut_tag(&r.workflow).map(Named::Cut))
+            .or_else(|| cut_version(&r.workflow).map(|v| Named::Cut(format!("v{v}"))))
             .or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
     }
 

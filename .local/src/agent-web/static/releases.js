@@ -464,8 +464,8 @@ function relPipeline(p, tag = "h2") {
     `${p.sha ? `<div class="muted">${esc(p.sha.slice(0, 9))}</div>` : ""}</div></div>`;
   const col = (s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`;
   // The cut run that made the tag is drawn before it.
-  const cut = p.stages.filter((s) => s.before_tag).map(col).join("");
-  const stages = p.stages.filter((s) => !s.before_tag).map(col).join("") ||
+  const cut = p.cut ? col(p.cut) : "";
+  const stages = p.stages.map(col).join("") ||
     `<div class="rcol"><div class="muted">Runs</div><div class="rjob muted">no run of this cut in the ledger</div></div>`;
   const chans = `<div class="rcol"><div class="muted">Channels</div>` + (p.channels_note ? `<div class="rjob muted">${esc(p.channels_note)}</div>` : "") +
     p.channels.map((c) => `<div class="rjob${c.reached ? " green" : ""}"><b>${esc(c.id)}</b><div class="${c.reached ? "" : "muted"}">${esc(c.text)}</div></div>`).join("") + `</div>`;
