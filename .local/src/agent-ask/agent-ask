@@ -23,7 +23,11 @@
 #     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
 #     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
 #     physical one, or a credential we do not hold) becomes a hold plus a `run(` human-sheet row
-#     at #high, with no ask (exit 2, the hold on stderr). sweep routes one post left pending.
+#     at #high, with no ask (exit 2, the hold on stderr). sweep routes one post left pending. One
+#     with a resume or a blocker routes too: its hold carries it, and a later post on that blocker
+#     joins it (exit 2).
+#   agent-ask released <id> <hold>      a routed ask's hold was released: answer it `done`, once, so
+#                                       its resume runs (agent-hold release calls it)
 #   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
 #   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
 #   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
@@ -483,6 +487,7 @@ case "$sub" in
   check)        cmd_check "$@" ;;
   resumable)    cmd_resumable "$@" ;;
   mark-resumed) cmd_mark_resumed "$@" ;;
+  released) cmd_released "$@" ;;
   settle-session) cmd_settle_session "$@" ;;
   judge)        cmd_judge "$@" ;;
   precedents)   cmd_precedents "$@" ;;
