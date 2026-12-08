@@ -40,7 +40,7 @@ fn work_when(when: &str, today: &str) -> String {
 }
 
 fn work_row(r: &Work, today: &str, p: Palette) -> Vec<Cell> {
-    let st = match r.state {
+    let st = match &*r.state {
         "failed" => p.bad(),
         "done" => p.good(),
         _ => p.dim(),
@@ -51,7 +51,7 @@ fn work_row(r: &Work, today: &str, p: Palette) -> Vec<Cell> {
         None => "".into(),
     };
     vec![
-        cell(r.state, st),
+        cell(&*r.state, st),
         cell(work_when(r.when.as_deref().unwrap_or(""), today), p.dim()),
         r.project.as_str().into(),
         r.what.text().replace(['\t', '\n'], " ").into(),
@@ -296,7 +296,7 @@ mod tests {
 
     fn work_row_of(state: &'static str, when: &str, what: &str) -> Work {
         Work {
-            state,
+            state: state.into(),
             when: Some(when.into()),
             project: "notes".into(),
             what: hub_core::display::Shown::name(what),

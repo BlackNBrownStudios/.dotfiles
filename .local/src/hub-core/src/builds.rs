@@ -103,9 +103,10 @@ pub struct Run {
     pub id: u64,
     pub attempt: u32,
     pub workflow: String,
+    /// The words below are set after the read (`time`, the release graph's join), so a ledger
+    /// row never carries them; a kept read does, and reads back whole.
     /// The workflow it pools under (`timed_as`), set by `time`: the WORKFLOW cell, so a run's
     /// own arguments in its name (`only P.Yard`, a run id) stay on its record, not the table.
-    #[serde(skip_deserializing)]
     pub name: String,
     /// The workflow's file in the repo (`.github/workflows/tests.yml`), when the forge gives one.
     pub path: String,
@@ -129,36 +130,27 @@ pub struct Run {
     /// unknown, never $0.
     pub cost_usd: Option<f64>,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
-    #[serde(skip_deserializing)]
     pub prs: Vec<u64>,
     /// The session working on the branch, else the one whose item landed its PR (several are
     /// joined with a comma); empty for a run no session owns, which is drawn `-`.
-    #[serde(skip_deserializing)]
     pub owner: String,
     /// The release it deployed or ran on its tag for (`release_graph::Graph::release`).
-    #[serde(skip_deserializing)]
     pub release: Option<crate::release_graph::RunRelease>,
     /// `running`, `queued`, `green`, `red` or `other` (cancelled, skipped).
-    #[serde(skip_deserializing)]
     pub state: String,
-    #[serde(skip_deserializing)]
     pub level: Level,
     /// When it started (queued: when it was created), unix seconds.
-    #[serde(skip_deserializing)]
     pub started: i64,
     /// How long it ran; a queued run's wait; a running one's time so far.
-    #[serde(skip_deserializing)]
     pub took: Option<i64>,
     /// What its workflow usually takes (`time`); none below `USUAL_MIN` finished runs.
-    #[serde(skip_deserializing)]
     pub usual: Option<Usual>,
     /// A running run's expected end: its start plus the usual median, unix seconds.
-    #[serde(skip_deserializing)]
     pub eta: Option<i64>,
 }
 
 /// A workflow's median and 90th-percentile run time in seconds, over its finished runs.
-#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Usual {
     pub median: i64,
     pub p90: i64,
@@ -333,7 +325,7 @@ impl Row for Run {
 }
 
 /// How the runs divide: what the section's summary and Infra's line count.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Counts {
     pub total: usize,
     pub running: usize,
@@ -386,7 +378,7 @@ impl Counts {
 }
 
 /// The section's one read. `at` is when the collector last finished a pass (0 when it never has).
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Builds {
     pub at: i64,
     pub counts: Counts,
@@ -831,12 +823,41 @@ impl Pass {
     }
 }
 
+/// A `Pass` and the runs it leaves out as cancelled. `cancelled_share` is cancelled of the runs
+/// that finished as passed, failed or cancelled (skipped and neutral are in none), so it is
+/// `cancelled / (runs + cancelled)`: `runs` here is the rate's own count and leaves the cancels
+/// out. None when no run was any of the three. The rate stays `verdict`'s (a cancel is neither).
+#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+pub struct Finished {
+    #[serde(flatten)]
+    pub counted: Pass,
+    pub cancelled: usize,
+    pub cancelled_share: Option<f64>,
+}
+
+impl std::ops::Deref for Finished {
+    type Target = Pass;
+    fn deref(&self) -> &Pass {
+        &self.counted
+    }
+}
+
+impl Finished {
+    fn add(&mut self, conclusion: Option<&str>) {
+        self.counted.add(conclusion);
+        self.cancelled += usize::from(conclusion == Some("cancelled"));
+        let ran = self.counted.runs + self.cancelled;
+        self.cancelled_share =
+            (ran > 0).then(|| (self.cancelled as f64 / ran as f64 * 1e4).round() / 1e4);
+    }
+}
+
 /// One repo's pass rate over a window, whole and per workflow (`timed_as`).
 #[derive(Serialize, Default, Debug, Clone, PartialEq)]
 pub struct RepoPass {
     #[serde(flatten)]
-    pub all: Pass,
-    pub workflows: BTreeMap<String, Pass>,
+    pub all: Finished,
+    pub workflows: BTreeMap<String, Finished>,
 }
 
 /// The pass rate of every repo's runs created in `[since, until)`, keyed `<forge>:<repo>`, on

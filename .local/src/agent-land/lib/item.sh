@@ -322,8 +322,11 @@ record_closed_row() {
 # gates it. It goes into the queue as agent-land's own pull (never held by the cap): a board-only add from a dispatched session goes to the outbox, where triage kept it in
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
+# A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
+# tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
+# added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
 deploy_steps() {
-  local text step slug project steps=() repo=${pr_ref%#*}
+  local text step slug project tags at steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
@@ -333,11 +336,16 @@ deploy_steps() {
   [ "${#steps[@]}" -gt 0 ] || return 0
   project=$(jq -r '.project // empty' <<<"$it")
   for step in "${steps[@]}"; do
-    # the repo last: agent-queue cuts a slug at 40 characters
-    slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
-    merge_step_add deploy "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
+    tags=needs:cluster
+    # the at: shape agent-queue's check_tags takes (lib/gates.sh): one it would refuse stays in the step, ungated, so the step is never lost
+    if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
+      at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
+    fi
+    # the repo last: agent-queue cuts a slug at 40 characters; the hash is of the step alone, so moving its at: adds none twice
+    slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
+    merge_step_add deploy "$slug" "$tags" "$step" "chore(deploy): $step (left by $pr_ref)" \
       "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed."
   done
 }
@@ -421,11 +429,13 @@ after_merge_steps() {
 
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
+# The title's area is deploy, not after-merge: `notes ptask` links a row to its area system's standing epic, and
+# after-merge is no system (hc-1842).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
 }
 
@@ -440,7 +450,7 @@ merge_step_add() {
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags $3 '$5'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3' '$5'" >&2; fi ;;
   esac
 }
 

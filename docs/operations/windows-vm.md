@@ -64,7 +64,7 @@ NAT is enough for BSNEE. To publish from BrightAuthor straight to players on the
 
 ### Games
 
-Try Steam/Proton on the host first (ProtonDB lists each game). Games that only fail on Linux because of kernel anti-cheat usually also refuse to run in a VM. GPU passthrough of the RTX 4060 Ti would take `ask-local` down while the VM runs (that card serves `llama-server`, [local-llm.md](local-llm.md)), so it is not set up here.
+Try Steam/Proton on the host first (ProtonDB lists each game). Battle.net and World of Warcraft run on the host: [battlenet.md](battlenet.md). Games that only fail on Linux because of kernel anti-cheat usually also refuse to run in a VM. GPU passthrough of the RTX 4060 Ti would take `ask-local` down while the VM runs (that card serves `llama-server`, [local-llm.md](local-llm.md)), so it is not set up here.
 
 ## Troubleshooting
 

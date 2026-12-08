@@ -25,7 +25,9 @@ let body = {};
 let cl = {};
 let builds = {};
 let detail = {};
-let status = {};
+// What /api/releases/app answers for the app's page (hub_core::releases::status): all well.
+const STATUS = { level: "ok", banner: "Operational", newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], incidents: [] };
+let status = STATUS;
 let lanes = {};
 let relpage = {};
 let verpage = {};
@@ -56,10 +58,14 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js", "ci.js", "schedules.js", "releases.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx);
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js", "ci.js", "schedules.js", "releases.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx);
 const run = (src) => vm.runInContext(src, ctx);
 const relst = run("relst");
-const settled = () => new Promise((r) => setImmediate(r));
+// A read lands over a few ticks (fetch, json, the query cache's tell): let them all run.
+const settled = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+// Each test reads afresh: what an earlier one read is dropped. Not QUERY.clear(): a new entry's rev
+// starts at 0 again, and the tab, which took the old entry at the same rev, would skip its answer.
+const forget = () => run("for (const e of QUERY.values()) Object.assign(e, { data: undefined, err: null, errPath: null, path: null, at: 0, stale: true })");
 
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = {
@@ -111,7 +117,7 @@ const target = (attrs, tr = null, ch = null) => ({
 const show = (d = data()) => {
   run("st.tab = 'releases'; st.page = ''; relCh = null");
   Object.assign(relst, { data: d, err: null, sel: null });
-  Object.assign(run("relcl"), { project: null, data: null, err: null });
+  Object.assign(run("relcl"), { project: null, tag: "", data: null, err: null });
   run("relst.render()");
 };
 const APP = { dataset: { key: "binks" } };
@@ -120,12 +126,14 @@ const clickApp = () => fire("click", { type: "click", target: target({}, APP) })
 // whose changelog is read once it lands.
 const PAGE = { app: binks, app_links: { project: "#projects/binks" } };
 const page = async (d = data(PAGE), name = "binks", log = changelog()) => {
+  forget();
   run(`st.tab = 'releases'; st.arg = 'apps'; st.page = 'apps/${name}'; relCh = null; relOpened = null`);
-  Object.assign(run("relcl"), { project: null, data: null, err: null });
+  Object.assign(run("relcl"), { project: null, tag: "", data: null, err: null });
+  Object.assign(relst, { data: null, err: null });
   // The server echoes the app it was asked for (releases::Shown::asked).
   [body, cl] = [{ asked: name, ...d }, log];
   asked.length = 0;
-  await relst.refresh();
+  await run("TABS.releases.show()");
   await settled();
 };
 const clickChannel = (id) => fire("click", { type: "click", target: target({}, null, { dataset: { ch: `binks|${id}` } }) });
@@ -197,7 +205,8 @@ test("the router opens an app's page on the Apps inner tab", () => {
 test("an app's page reads its app, heads it with the way back and its Projects card, and replaces the table", async () => {
   run("st.views.releases = 's=attention'");
   await page();
-  assert.deepEqual(asked, ["/api/releases?s=attention&app=binks", "/api/releases/changelog?project=binks"]);
+  // One show reads each of the page's paths once: the table, its status, its flags and, once the app lands, its changelog.
+  assert.deepEqual([...asked].sort(), ["/api/releases/app?app=binks", "/api/releases/changelog?project=binks", "/api/releases?s=attention&app=binks", "/api/settings/apps?app=binks"].sort());
   const b = box.innerHTML;
   assert.match(b, /^<div class="seg fseg istrip kb-scroll" role="tablist">/, "the strip stays on top");
   assert.match(b, /<div class="bhead"><span>Releases \/ <b>binks<\/b> <span class="bad">drift<\/span><\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div>/);
@@ -237,18 +246,25 @@ test("an app page whose first read failed says why, never that it shows the last
   run("relst.err = null; relst.render()");
 });
 
-test("reopening an app's page reads its changelog again, so a tag that landed meanwhile shows", async () => {
+test("reopening an app's page reads its changelog again once it is older than the stale time, so a tag that landed meanwhile shows", async () => {
   await page();
-  run("st.page = ''");
-  [body] = [data()];
-  await relst.refresh();
-  await settled();
-  run("st.page = 'apps/binks'");
-  [body] = [{ asked: "binks", ...data(PAGE) }];
-  asked.length = 0;
-  await relst.refresh();
-  await settled();
-  assert.deepEqual(asked, ["/api/releases?app=binks", "/api/releases/changelog?project=binks"]);
+  const reopen = async () => {
+    run("st.page = ''");
+    [body] = [data()];
+    await run("TABS.releases.show()");
+    await settled();
+    run("st.page = 'apps/binks'");
+    [body] = [{ asked: "binks", ...data(PAGE) }];
+    asked.length = 0;
+    await run("TABS.releases.show()");
+    await settled();
+  };
+  await reopen();
+  assert.ok(!asked.some((u) => u.includes("changelog")), `within the stale time the kept changelog draws: ${asked.join(" ")}`);
+  assert.match(box.innerHTML, /<b>Changelog<\/b> <select class="rel-tag"/);
+  run("for (const e of QUERY.values()) e.at -= 60e3");
+  await reopen();
+  assert.ok(asked.includes("/api/releases/changelog?project=binks"), asked.join(" "));
 });
 
 test("an app's page lists its headline env's channels, the other envs in a fold that starts open", async () => {
@@ -528,7 +544,7 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   run("relst.render()");
   assert.match(box.innerHTML, /<h2 class="sec">Status<\/h2><div class="empty">reading\.\.\.<\/div>/, "no status read yet says reading, never Operational");
   Object.assign(run("st"), { page: "", arg: "" });
-  status = {};
+  status = STATUS;
   run("TABS.releases").show();
   await settled();
 });
@@ -623,11 +639,7 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
     prs_text: "#12", rows_text: "ar-7", note: { role: "note", text: "" },
   } };
   await page(data(PAGE), "binks/2");
-  run("rlst.page = st.page");
-  asked.length = 0;
-  await run("refreshRelease()");
-  await settled();
-  assert.deepEqual(asked, ["/api/releases/release?app=binks&version=2"]);
+  assert.deepEqual(asked.filter((u) => u.startsWith("/api/releases/")), ["/api/releases/release?app=binks&version=2"], "the show reads the release, never the app's status");
   const b = box.innerHTML;
   assert.match(b, /Releases \/ binks \/ <b>2<\/b> <span class="bad">red<\/span><\/span><a class="btn sm" href="#releases\/apps\/binks">binks<\/a>/);
   assert.match(b, /<div class="rcol"><div class="muted">Tag<\/div><div class="rjob"><b>binks-v2<\/b><div class="muted">tagged 11-05<\/div><div class="muted">abcdef012<\/div>/);
@@ -647,9 +659,6 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
 test("a release page whose first read failed says why, never that it shows the last read of another release", async () => {
   relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: "11-05", app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: "", workflows: [], cuts: [], prs_text: "", rows_text: "", note: { role: "note", text: "" } } };
   await page(data(PAGE), "binks/2");
-  run("rlst.page = st.page");
-  await run("refreshRelease()");
-  await settled();
   run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
   const b = box.innerHTML;
   assert.match(b, /Releases \/ binks \/ 3<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
@@ -850,7 +859,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   assert.match(h, /Flags <span class="n">0<\/span>.*No flag file sits beside this app's channels in o\/home-config\..*Releases &gt; Flags<\/a> lists every app's/s);
   assert.doesNotMatch(h, /data-flip=/);
   appFlagsNow = noFlags;
-  status = {};
+  status = STATUS;
   Object.assign(run("st"), { page: "", arg: "" });
   run("TABS.releases").show();
   await settled();

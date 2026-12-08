@@ -255,7 +255,7 @@ fn needs_count_the_rows_home_counts() {
     assert_eq!(home.waiting().count, 4);
     assert_eq!(
         needs[0],
-        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4)"
+        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4, Sessions 1, Decide 0, Parked 0)"
     );
     assert!(needs[1].starts_with("dotfiles 1"), "{}", needs[1]);
 }
@@ -449,7 +449,6 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         &Default::default(),
         &[],
     );
-    let board = crate::tasks::Feed::default();
     let costs = read_costs();
     let releases = crate::releases::Releases::default();
     let schedules = crate::schedules::Schedules::default();
@@ -459,7 +458,8 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let prs = merged(3);
     cards.extend(crate::cards::grid(&crate::cards::Reads {
         sessions: Some(Ok(&sessions)),
-        board: Some(Ok(&board)),
+        waits: Some(Ok(&home.waiting_sessions())),
+        board: Some(Ok(&Default::default())),
         queue: Some(Ok(&q)),
         merged: Some(&prs),
         now: NOW,
@@ -869,8 +869,8 @@ fn projects_head_counts_in_flight_then_names_the_first_two() {
         ..Projects::default()
     };
     let mut p = p;
-    p.cards[0].state = crate::projects::AT_RISK;
-    p.cards[1].state = crate::projects::ON_TRACK;
+    p.cards[0].state = crate::projects::AT_RISK.into();
+    p.cards[1].state = crate::projects::ON_TRACK.into();
     let levels: Vec<Level> = projects(&p).iter().map(|r| r.level).collect();
     assert_eq!(
         levels,

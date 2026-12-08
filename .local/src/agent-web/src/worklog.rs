@@ -1,7 +1,7 @@
 //! Log's Work table: one superset read (`hub_core::worklog`) kept in the event cache, narrowed
 //! here by the URL's day window and the table's view, so a keystroke re-reads nothing.
 
-use crate::cache::EventCache;
+use crate::cache::{EventCache, Keep};
 use axum::extract::{Query, State};
 use axum::Json;
 use chrono::NaiveDate;
@@ -11,6 +11,7 @@ use hub_core::worklog::{self, Gathered, Window, Work};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::Shared;
@@ -19,6 +20,10 @@ use crate::Shared;
 const KINDS: [&str; 2] = ["queue", "log"];
 /// The backstop for a read no event outdated, should the watcher be down.
 const READ_FOR_SECS: u64 = 30;
+/// The gather took 18 s at the median on razer, so the floor sits just under the TTL
+/// (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const READ_EVERY: Duration = Duration::from_secs(20);
 
 /// The view keys carry the table's `w` prefix (table.js), the same in the URL and here.
 #[derive(Deserialize, Default)]
@@ -40,8 +45,13 @@ pub struct Q {
 pub struct Cache(EventCache<Gathered, READ_FOR_SECS>);
 
 impl Cache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        Cache(EventCache::new(events, &KINDS, "worklog"))
+        Cache(EventCache::new(events, &KINDS, "worklog").at_most_every(READ_EVERY))
     }
 }
 
@@ -95,7 +105,7 @@ mod tests {
 
     fn row(state: &'static str, when: &str, project: &str) -> Work {
         Work {
-            state,
+            state: state.into(),
             when: Some(when.into()),
             project: project.into(),
             what: hub_core::display::Shown::name("w"),

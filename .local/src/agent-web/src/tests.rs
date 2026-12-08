@@ -2,143 +2,25 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
-/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
-/// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 26] = [
-    "actions",
-    "agents",
-    "alerts",
-    "briefing",
-    "builds",
-    "costs",
-    "epics",
-    "home",
-    "infra",
-    "intake",
-    "judge-eval",
-    "projects",
-    "providers",
-    "queue",
-    "queue-stats",
-    "ranked",
-    "releases-card",
-    "schedules",
-    "session-table",
-    "settings",
-    "settings-live",
-    "shepherd-stats",
-    "stack",
-    "suites-newest",
-    "watch",
-    "worklog",
-];
-/// The caches read on their first open, and why that is fine. Times are each tab's first open
-/// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
-/// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 14] = [
-        (
-            "reports",
-            "Reports, a `notes report list` of local files; the nav badge reads it on page load",
-        ),
-        ("departments", "Projects Coverage, 1492 ms cold"),
-        ("stages", "Projects Ladder, 678 ms cold"),
-        (
-            "suites",
-            "Infra Tests on a run other than a lane's newest, 767 ms cold; each lane's newest is `suites-newest`, read by `keep_newest` when a run lands",
-        ),
-        ("jobs", "Infra Jobs, 619 ms cold"),
-        ("pipelines", "Infra Pipelines, 546 ms cold"),
-        (
-            "queue-candidates",
-            "Queue's Candidates fold, read when it opens",
-        ),
-        (
-            "releases-checks",
-            "Releases' CHECKS cell, two VictoriaMetrics calls, kept 30 s; the page re-reads every minute",
-        ),
-        (
-            "project-checks",
-            "a project page's checks line, one app's groups; the same two calls, kept 30 s",
-        ),
-        (
-            "settings-apps",
-            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
-        ),
-        ("session-capacity", "Sessions' header, read with the table"),
-        ("session-page", "one per session, keyed by the one opened"),
-        (
-            "machine-page",
-            "one per name: nothing to warm before a name is opened",
-        ),
-        (
-            "sprints-across",
-            "one per project, keyed by the Sprint tab opened; its open window draws without it",
-        ),
-    ];
-/// Like `machine-page`: a page per name.
-const PER_NAME: [&str; 2] = ["pool-page", "app-page"];
-
-/// The name each `ReadCache::new`, `EventCache::new` and `infra::Pages::new` in `text` is
-/// given: its last string literal before the `")` that closes it.
-fn cache_names(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for pat in ["Cache::new(", "Pages::new("] {
-        for (at, _) in text.match_indices(pat) {
-            let rest = &text[at..];
-            let Some(end) = rest.find("\")") else {
-                continue;
-            };
-            if rest[..end].contains(';') {
-                continue; // no literal name before the statement ended
-            }
-            let Some(open) = rest[..end].rfind('"') else {
-                continue;
-            };
-            out.push(rest[open + 1..end].to_string());
-        }
-    }
-    out
-}
-
-/// Stack's tab (#2455) shipped with a cache `warm::rest` did not fill: 3.6 to 6.7 s on the first open
-/// after each restart, and agent-web restarts on every landing. A new cache now lands in one of
-/// the lists above, so whoever adds it decides.
-#[test]
-fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
-    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    let mut found = std::collections::BTreeSet::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        // cache.rs's own tests name throwaway caches.
-        if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("cache.rs") {
-            found.extend(cache_names(&std::fs::read_to_string(&p).unwrap()));
-        }
-    }
-    assert!(found.len() > 25, "the scan found the caches: {found:?}");
-    let listed: std::collections::BTreeSet<String> = WARMED
-        .iter()
-        .chain(ON_OPEN.iter().map(|(n, _)| n))
-        .chain(PER_NAME.iter())
-        .map(|n| n.to_string())
-        .collect();
-    let unlisted: Vec<_> = found.difference(&listed).collect();
-    assert!(
-            unlisted.is_empty(),
-            "fill these in warm::rest (or warm::sidebar) and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
-        );
-    let gone: Vec<_> = listed.difference(&found).collect();
-    assert!(
-        gone.is_empty(),
-        "listed but no cache has that name: {gone:?}"
-    );
-    // Negative control: a new tab's cache, in each form, is found. `NEW` is spliced in at run
-    // time so this file's own text holds no cache for the scan above to find.
-    let new_tab = r#"static READ: ReadCache<Tab, 60> = ReadCache::NEW("new-tab");
-            Cache(EventCache::NEW(events.subscribe(), &KINDS, "new-feed"))
-            machines: infra::Pages::NEW("new-page"),
-            fleet: fleet::Cache::NEW(events.subscribe()),"#
-        .replace("NEW", "new");
-    assert_eq!(cache_names(&new_tab), ["new-tab", "new-feed", "new-page"]);
+/// `new_state` over its own event channel, as `main` builds it: what `app_on` routes, and what a
+/// test of the state alone (`warm::kept`) reads.
+pub(crate) fn state(
+    sessions: auth::Sessions,
+    sites: Arc<sites::Sites>,
+    phone: phone::Config,
+) -> AppState {
+    let (events, _) = broadcast::channel(16);
+    let (stop, stopping) = watch::channel(false);
+    std::mem::forget(stop);
+    new_state(
+        auth::OAuth::for_test(BASE),
+        sessions,
+        sites,
+        phone,
+        events,
+        stopping,
+        WatchOff::default(),
+    )
 }
 
 /// The response headers `path` gets from `app` when the browser takes br.
@@ -248,6 +130,29 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
     assert!(out.ends_with("answered"), "{out}");
     server.await.unwrap().unwrap();
+}
+
+#[test]
+fn a_view_on_home_leaves_the_decisions_whole() {
+    let state = serde_json::json!({
+        "sessions": [
+            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
+            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
+        ],
+    });
+    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
+    home.decisions = home.needs.split_off(1);
+    let q = HomeQuery {
+        q: "project:zzz".into(),
+        ..Default::default()
+    };
+    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
+    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        out["decisions"].as_array().unwrap().len(),
+        1,
+        "a search on Needs you does not narrow the Decide fold"
+    );
 }
 
 #[test]
@@ -385,6 +290,52 @@ fn only_a_dir_directly_under_projects_is_a_new_project() {
     ));
     let modify = EventKind::Modify(ModifyKind::Any);
     assert!(!is_new_project(&modify, &projects.join("-new"), projects));
+}
+
+/// A queue move is several file events; the pages and the caches of its kind hear it once.
+#[test]
+fn a_burst_of_file_events_goes_out_once_per_kind() {
+    let t0 = tokio::time::Instant::now();
+    let mut b = Burst::default();
+    assert!(b.due.is_none(), "nothing gathered, nothing due");
+    for (i, m) in ["queue", "queue", "asks", "queue", "asks"]
+        .iter()
+        .enumerate()
+    {
+        b.push(
+            format!(r#"{{"kind":"{m}"}}"#),
+            t0 + Duration::from_millis(i as u64 * 100),
+        );
+    }
+    assert_eq!(
+        b.due,
+        Some(t0 + BURST),
+        "the window opens at the first and does not move"
+    );
+    assert_eq!(b.take(), [r#"{"kind":"queue"}"#, r#"{"kind":"asks"}"#]);
+    assert!(b.due.is_none() && b.take().is_empty(), "sent once");
+}
+
+/// A file event between tries does not push the retry back: the deadline is set once.
+#[tokio::test(start_paused = true)]
+async fn a_watch_retry_keeps_its_deadline_through_events() {
+    let mut r = Retry::default();
+    assert_eq!(r.due(false), None, "nothing failing, nothing due");
+    let first = r.due(true).unwrap();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_eq!(
+        r.due(true),
+        Some(first),
+        "an event meanwhile keeps the deadline"
+    );
+    tokio::time::advance(WATCH_RETRY_FIRST).await;
+    r.fired(false);
+    let now = tokio::time::Instant::now();
+    assert_eq!(
+        r.due(true),
+        Some(now + WATCH_RETRY_FIRST * 2),
+        "a failed try doubles"
+    );
 }
 
 /// A path that cannot be watched comes back as failed and does not stop the others; the
@@ -841,9 +792,6 @@ mod phone_routes {
         notes: &str,
         sites: Arc<sites::Sites>,
     ) -> (Router, String) {
-        let (events, _) = broadcast::channel(16);
-        let (stop, stopping) = watch::channel(false);
-        std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
         let cookie = format!(
@@ -851,17 +799,13 @@ mod phone_routes {
             auth::SESSION_COOKIE,
             sessions.create("kblack0610").unwrap()
         );
-        let state = Arc::new(new_state(
-            auth::OAuth::for_test(BASE),
+        let state = Arc::new(state(
             sessions,
             sites,
             phone::Config::new(
                 token.map(String::from),
                 &stubs().join(notes).to_string_lossy(),
             ),
-            events,
-            stopping,
-            WatchOff::default(),
         ));
         (router(state), cookie)
     }
@@ -1240,7 +1184,7 @@ mod hosts {
     }
 
     #[tokio::test]
-    async fn the_directory_lists_the_systems_by_section_and_says_why_with_no_list() {
+    async fn the_directory_is_one_table_narrowed_by_section_and_says_why_with_no_list() {
         let (app, cookie) = app();
         let (code, _, body) = send(
             &app,
@@ -1252,13 +1196,34 @@ mod hosts {
         .await;
         assert_eq!(code, StatusCode::OK, "{body}");
         let d: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let titles: Vec<&str> = d["sections"]
+        let mut titles: Vec<&str> = d["rows"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| s["title"]["text"].as_str().unwrap())
+            .map(|r| r["section"].as_str().unwrap())
             .collect();
+        titles.dedup();
         assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
+        assert_eq!(d["table"]["facets"][0]["key"], "section", "{body}");
+        let (_, _, ops) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/api/directory?q=section:%3Dops",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        let ops: serde_json::Value = serde_json::from_str(&ops).unwrap();
+        let shown: Vec<&str> = ops["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["section"].as_str().unwrap())
+            .collect();
+        assert!(
+            !shown.is_empty() && shown.iter().all(|s| *s == "Ops"),
+            "the view narrows on the server: {shown:?}"
+        );
         assert!(!body.contains("ntfy"), "an api host is not listed: {body}");
         let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
         let (code, _, body) = send(
@@ -1498,3 +1463,4 @@ fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
     }
 }
 mod handoff;
+mod warm_list;

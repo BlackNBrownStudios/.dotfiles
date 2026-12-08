@@ -210,24 +210,31 @@ wt_nothing_only_here() {
 # (ar-3220). On a failure it prints git's cause, its first fatal: or error: line (else its last line:
 # a refused key, a 401, no route, a timeout), and returns 1, so the caller's warning tells an auth
 # fault from a network one. A fetch that succeeds passes any warning git printed on to stderr.
+# Fetches by wt of one repo take turns on fetch-<repo>.lock: since `wt new` lets the repo lock go at
+# its slot claim, a dispatch round runs several at once, and four racing fetches can lose the race
+# twice (ar-4935). git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn.
 wt_fetch() {
   local main="$1" secs="$2" err rc
   shift 2
-  for _ in 1 2; do
-    rc=0
-    err=$(host_creds timeout "$secs" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null) || rc=$?
-    if [ "$rc" -eq 0 ]; then
-      [ -z "$err" ] || printf '%s\n' "$err" >&2
-      return 0
+  mkdir -p "$WT_LOCK_DIR" 2>/dev/null
+  {
+    ! command -v flock >/dev/null 2>&1 || flock 9 # no flock (macOS): the retry below covers a race
+    for _ in 1 2; do
+      rc=0
+      err=$(host_creds timeout "$secs" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null 9>&-) || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        [ -z "$err" ] || printf '%s\n' "$err" >&2
+        return 0
+      fi
+      case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
+    done
+    if [ "$rc" -eq 124 ]; then
+      echo "timed out after ${secs}s"
+    else
+      printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
     fi
-    case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
-  done
-  if [ "$rc" -eq 124 ]; then
-    echo "timed out after ${secs}s"
-  else
-    printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
-  fi
-  return 1
+    return 1
+  } 9>"$WT_LOCK_DIR/fetch-$(wt_repo_name "$main").lock"
 }
 
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:

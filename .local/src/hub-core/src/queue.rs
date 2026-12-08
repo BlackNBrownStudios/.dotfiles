@@ -110,14 +110,16 @@ pub fn section_chip(section: &str) -> Option<&'static str> {
 pub struct Item {
     pub slug: String,
     pub state: State,
-    /// The `title:` header as agent-queue prints it, empty when the item has none; read, never
-    /// sent: `parse` words `title` from it.
-    #[serde(default, rename = "title", skip_serializing)]
+    /// The `title:` header as agent-queue prints it (its `title` key, which `parse` reads in as
+    /// `header`), empty when the item has none: `parse` words `title` from it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub header: String,
     /// What the item is, in a few words: the `title:` header when it has one, else the task's
-    /// (`title()`), so every view shows the same words; set by `parse`.
+    /// (`title()`), so every view shows the same words; set by `parse`, and read back from what
+    /// an item wrote (agent-web keeps its list across a restart).
     #[serde(
-        skip_deserializing,
+        default,
+        deserialize_with = "crate::display::read::name",
         skip_serializing_if = "crate::display::Shown::is_empty"
     )]
     pub title: crate::display::Shown,
@@ -889,7 +891,7 @@ pub enum Closed {
 /// The items closed since a local midnight, one count per slug: a slug that shipped once is
 /// shipped however many runs it took. `agent-queue stats` .recent `shipped_today` and
 /// `checks_today` count by the same rule, for the waybar chip.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoneToday {
     pub shipped: usize,
     pub checks: usize,
@@ -1012,7 +1014,8 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
     let home = crate::plans::home();
     jsonl
         .lines()
-        .filter_map(|l| serde_json::from_str::<Item>(l).ok())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| serde_json::from_value::<Item>(as_header(v)).ok())
         .map(|mut i| {
             let head = i.header.trim().is_empty().then(|| headline(&i.task).0);
             let title = head.as_deref().unwrap_or(i.header.trim());
@@ -1027,6 +1030,14 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
             i
         })
         .collect()
+}
+
+/// agent-queue's `title` key is the item's `header`: `title` is the words `parse` makes of it.
+fn as_header(mut v: Value) -> Value {
+    if let Some(head) = v.as_object_mut().and_then(|o| o.remove("title")) {
+        v["header"] = head;
+    }
+    v
 }
 
 /// `own` [`crate::text::clean`] and capped at `TITLE_MAX` chars, else the task's first sentence
