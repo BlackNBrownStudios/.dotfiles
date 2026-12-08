@@ -30,13 +30,27 @@ async fn get_lanes(
 ) -> ApiResult<Json<Value>> {
     let queue = s.queue.queue().await;
     tokio::task::spawn_blocking(move || {
-        let p = hub_core::pipeline::read();
-        let l = lanes::lanes(Some(&queue), p.as_ref().ok().and_then(Option::as_ref));
-        shown(l, p.err(), &q)
+        let (l, err) = joined(&queue, hub_core::pipeline::read());
+        shown(l, err, &q)
     })
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// The lanes of the live queue and the record, or why there are none: an unread queue lists no
+/// items, which is an error, never a table of nothing live.
+fn joined(
+    queue: &hub_core::queue::Queue,
+    p: Result<Option<hub_core::pipeline::Pipeline>, String>,
+) -> (Option<Lanes>, Option<String>) {
+    if !queue.errors.is_empty() {
+        return (None, Some(queue.errors.join("; ")));
+    }
+    match p {
+        Ok(p) => (lanes::lanes(Some(queue), p.as_ref()), None),
+        Err(e) => (None, Some(e)),
+    }
 }
 
 /// The page of rows the view keeps, with the stage columns' labels; with the record unread, no rows
@@ -44,12 +58,12 @@ async fn get_lanes(
 fn shown(l: Option<Lanes>, err: Option<String>, q: &HashMap<String, String>) -> Value {
     let k = Keys::of(q, PRE);
     let Some(l) = l else {
-        let (_, table) = k.cut::<lanes::LaneRow>(&[], hub_core::layout::FOLD_ROWS);
+        let (_, table) = k.cut::<lanes::LaneRow>(&[], hub_core::layout::page_rows("lanes"));
         let why = err.unwrap_or_else(|| "the snapshot has no lanes yet".into());
-        return json!({ "rows": [], "cols": [], "unrecorded": 0, "error": why, "table": table });
+        return json!({ "rows": [], "cols": [], "error": why, "table": table });
     };
-    let (rows, table) = k.cut(&l.rows, hub_core::layout::FOLD_ROWS);
-    json!({ "rows": rows, "cols": l.cols, "unrecorded": l.unrecorded, "error": null, "table": table })
+    let (rows, table) = k.cut(&l.rows, hub_core::layout::page_rows("lanes"));
+    json!({ "rows": rows, "cols": l.cols, "as_of": l.as_of, "unrecorded": l.unrecorded, "newer": l.newer, "error": null, "table": table })
 }
 
 #[cfg(test)]
@@ -72,7 +86,7 @@ mod tests {
         let l = Lanes {
             cols: vec!["up next".into()],
             rows: vec![row("a", "agent-runtime", 90), row("b", "binks", 30)],
-            unrecorded: 0,
+            ..Lanes::default()
         };
         let q = HashMap::from([("lq".to_string(), "project:binks".to_string())]);
         let v = shown(Some(l), None, &q);
@@ -87,5 +101,12 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(v["error"], "snapshot cannot be read");
+        // NEGATIVE CONTROL: an unread queue is an error too, though the record was read.
+        let q = hub_core::queue::Queue {
+            errors: vec!["queue unreadable".into()],
+            ..Default::default()
+        };
+        let (l, err) = joined(&q, Ok(Some(hub_core::pipeline::Pipeline::default())));
+        assert_eq!((l, err.as_deref()), (None, Some("queue unreadable")));
     }
 }

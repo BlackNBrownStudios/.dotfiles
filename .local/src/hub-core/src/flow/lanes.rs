@@ -30,8 +30,13 @@ pub struct LaneRow {
 pub struct Lanes {
     pub cols: Vec<String>,
     pub rows: Vec<LaneRow>,
-    /// Live items the record holds no lane for: a writer skipped the record.
+    /// When the record was read (the snapshot's `as_of`, epoch seconds): every row's step and
+    /// minutes are as of then, not now.
+    pub as_of: Option<i64>,
+    /// Live items queued before `as_of` that the record holds no lane for: a writer skipped it.
     pub unrecorded: usize,
+    /// Live items queued after `as_of` (or with no queued time): the next snapshot draws them.
+    pub newer: usize,
 }
 
 impl Row for LaneRow {
@@ -64,7 +69,8 @@ impl Row for LaneRow {
 
 /// The lanes of the items live in `queue`; None until both the queue and the record are read.
 pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
-    let (queue, record) = (queue?, p?.lanes.as_ref()?);
+    let p = p?;
+    let (queue, record) = (queue?, p.lanes.as_ref()?);
     let by_slug: HashMap<&str, _> = record.iter().map(|l| (l.item.as_str(), l)).collect();
     let live: Vec<_> = (queue.items.iter())
         .filter(|i| i.state != State::Done)
@@ -91,11 +97,26 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
             .cmp(&a.here_min)
             .then_with(|| a.slug.cmp(&b.slug))
     });
+    let drawn: std::collections::HashSet<&str> = rows.iter().map(|r| r.slug.as_str()).collect();
+    let missing = live.iter().filter(|i| !drawn.contains(i.slug.as_str()));
+    let newer = missing
+        .clone()
+        .filter(|i| !before(i.queued.as_deref(), p.as_of))
+        .count();
     Some(Lanes {
         cols: IN_FLIGHT.iter().map(|s| super::step_label(s)).collect(),
-        unrecorded: live.len() - rows.len(),
+        as_of: p.as_of,
+        unrecorded: missing.count() - newer,
+        newer,
         rows,
     })
+}
+
+/// Whether an item queued at `queued` (RFC 3339) was in the queue when the record was read at
+/// `as_of`; unknown either way counts as not, so a missing time never reads as a writer fault.
+fn before(queued: Option<&str>, as_of: Option<i64>) -> bool {
+    let at = queued.and_then(|q| chrono::DateTime::parse_from_rfc3339(q.trim()).ok());
+    matches!((at, as_of), (Some(t), Some(a)) if t.timestamp() <= a)
 }
 
 #[cfg(test)]
@@ -108,6 +129,7 @@ mod tests {
         Item {
             slug: slug.into(),
             state,
+            queued: Some("2026-12-08T10:00:00Z".into()),
             project: "agent-runtime".into(),
             ..Item::default()
         }
@@ -129,7 +151,11 @@ mod tests {
                 item("a", State::Running),
                 item("b", State::Review),
                 item("gone", State::Done),
-                item("new", State::Queued),
+                item("old", State::Queued),
+                Item {
+                    queued: Some("2026-12-08T12:00:00Z".into()),
+                    ..item("new", State::Queued)
+                },
             ],
             ..Queue::default()
         };
@@ -140,6 +166,8 @@ mod tests {
                 lane("gone", "review", 900, &[("review", 60)]),
                 lane("stale", "queued", 9000, &[("queued", 1440)]),
             ]),
+            // 2026-12-08T11:00:00Z: "old" was queued before the read, "new" after it.
+            as_of: Some(1_796_727_600),
             ..Pipeline::default()
         };
         let l = lanes(Some(&q), Some(&p)).unwrap();
@@ -153,9 +181,16 @@ mod tests {
             got,
             [("b", 240, vec![0, 0, 60, 0]), ("a", 30, vec![30, 30, 0, 0])]
         );
-        // A live item with no lane is counted, a record lane with no live item is not drawn.
-        assert_eq!((l.cols.len(), l.unrecorded), (4, 1));
+        // A live item with no lane is counted, as skipped only when it predates the read; a
+        // record lane with no live item is not drawn.
+        assert_eq!((l.cols.len(), l.unrecorded, l.newer), (4, 1, 1));
         // NEGATIVE CONTROL: an unread record is no table, never an empty one.
         assert_eq!(lanes(Some(&q), Some(&Pipeline::default())), None);
+    }
+
+    #[test]
+    fn the_stage_columns_are_the_in_flight_steps_in_order() {
+        // `min` is indexed by IN_FLIGHT, and the table's columns name it by key: one order.
+        assert_eq!(&LaneRow::COLUMNS[4..], IN_FLIGHT);
     }
 }

@@ -214,14 +214,14 @@ test("a state draws its strip lines under its sublines, and a state with none dr
 
 test("the lanes fold lists each live item's time per stage on the shared table, a row opening its item, and says when unread", () => {
   const cols = ["title", "project", "step", "here", "queued", "running", "review", "waiting"].map((key) => ({ key }));
-  const lanes = { cols: ["up next", "running", "on a PR", "waiting"], unrecorded: 1, error: null,
+  const lanes = { cols: ["up next", "running", "on a PR", "waiting"], as_of: null, unrecorded: 1, newer: 2, error: null,
     rows: [{ slug: "b", title: "Fix <b>", project: "agent-runtime", step: "review", label: "on a PR", here_min: 240, min: [0, 0, 60, 0] }],
     table: { ...noRows().table, total: 1, shown: 1, columns: cols } };
   run(`lnt.data = ${JSON.stringify(lanes)}; lnt.err = null; qst.open = { lanes: true }`);
   const html = drawStrip(rail());
   assert.match(html, /Items by time in stage, 1/);
   assert.match(html, /<tr><td><a href="#flow\/b">Fix &lt;b&gt;<\/a><\/td><td>agent-runtime<\/td><td>on a PR<\/td><td class="n">4h00m<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">1h00m<\/td><td class="n"><\/td><\/tr>/);
-  assert.match(html, /1 live item with no lane in the record\./);
+  assert.match(html, /2 live items queued since then, 1 live item missing from the record\./);
   // NEGATIVE CONTROL: an unread record says why, never an empty table.
   run(`lnt.data = ${JSON.stringify({ ...lanes, rows: [], error: "snapshot cannot be read" })}`);
   const bad = drawStrip(rail());

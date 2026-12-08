@@ -259,16 +259,26 @@ const laneCells = {
   title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}">${esc(x.title || x.slug)}</a></td>`,
   project: (x) => `<td>${esc(x.project)}</td>`,
   step: (x) => `<td>${esc(x.label)}</td>`,
-  here: (x) => `<td class="n">${esc(ageMin(x.here_min))}</td>`,
+  here: (x) => `<td class="n">${esc(dur(x.here_min))}</td>`,
   ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, (x) => `<td class="n">${x.min[i] ? esc(dur(x.min[i])) : ""}</td>`])),
 };
 const lnt = tblTab({
   tab: "flow", id: "flow-ln", el: "flow-lanes", on: "flow", pre: "l", api: LANES_API,
-  hint: "search, or project:dotfiles step:review",
-  head: (t) => (t.data?.unrecorded ? `<div class="cline muted">${t.data.unrecorded} live item${t.data.unrecorded === 1 ? "" : "s"} with no lane in the record.</div>` : ""),
+  hint: "search, or project:dotfiles step:running",
+  head: (t) => lanesNote(t.data),
   body: (t) => tableRows(t.data, () => laneLabels(t.data), laneCells, "No live item in the record."),
   render: () => lanesPaint(),
 });
+
+// Over the bar: when the record was read (each row's step and minutes are as of then, `here` its
+// whole stay so far, the stage columns the last 24h), then the live items it does not hold yet.
+const plural = (n, w) => `${n} live item${n === 1 ? "" : "s"} ${w}`;
+function lanesNote(d) {
+  if (!d) return "";
+  const at = d.as_of ? `As of ${clock(d.as_of * 1000)}: here is the whole stay, each stage the last 24h.` : "";
+  const miss = [d.newer && plural(d.newer, "queued since then"), d.unrecorded && plural(d.unrecorded, "missing from the record")].filter(Boolean).join(", ");
+  return at || miss ? `<div class="cline muted">${esc([at, miss && miss + "."].filter(Boolean).join(" "))}</div>` : "";
+}
 
 // The fold: its table once read, else why it was not (an unread record is never an empty table).
 function lanesFold(open) {
