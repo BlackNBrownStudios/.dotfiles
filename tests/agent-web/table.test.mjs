@@ -226,8 +226,9 @@ test("every literal hand-written table header names a lead, a glance once it has
     // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
     assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
   }
-  // About two dozen literal headers today: far fewer means the pattern stopped matching, not that they went.
-  assert.ok(seen >= 20, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
+  // 19 literal headers on 2026-12-07, falling as the plan why-the-fruck-ddi-tidy-star moves lists onto
+  // the shared table: far fewer means the pattern stopped matching, not that they went.
+  assert.ok(seen >= 15, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
 });
 
 test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {

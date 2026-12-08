@@ -762,7 +762,8 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const history = { why: null, month: "Nov $1,579/day vs Oct $1,102/day (+43%)", last_day: "11-09 $1,312 vs 7d median $1,120 (+17%)",
     rows: [p("year", "2026", "$61,300", 54, "$1,135", "$2.40", "-", "38%"), p("month", "2026-11", "$14,210", 9, "$1,579", "$2.51", "+43%", "21%"),
       p("day", "11-09", "$1,312", 1, "$1,312", "-", "+69%", "21%")],
-    older: 3, missing: 2, stale: false, note: "est. is the share priced from tokens", chart, months: [bar("2026-11", 130, 80, 50)] };
+    older: 3, missing: 2, stale: false, note: "est. is the share priced from tokens", chart, months: [bar("2026-11", 130, 80, 50)],
+    table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
   const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: "2026-11-09: 2 sessions, $95 of the day's $100", outside: "", groups: [], in_group: "" }),
     rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: "$95",
