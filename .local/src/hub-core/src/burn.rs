@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::prom::Series;
+use crate::table::Summary;
 use crate::vocab::Level;
+
+mod table;
 
 /// Where the dispatch hold is explained (the Sessions header), as `costs::spend_badge` names Costs.
 pub fn hold_badge() -> String {
@@ -371,6 +374,9 @@ pub struct Burn {
     pub allowance: Option<Allowance>,
     /// What each term on the section means, in the order the surfaces print it.
     pub legend: &'static [(&'static str, &'static str)],
+    /// The top-level rows' summary once a surface asks for a view (`view`): the web's Burn table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
 }
 
 /// The allowance in force on the headline: `400` and `default`, or `300` and `to Tue 22:00`.
