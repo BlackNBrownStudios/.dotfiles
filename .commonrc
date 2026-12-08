@@ -206,7 +206,7 @@ refs() {  # refs root
 # `today` is now profile-aware: `notes today` creates/carries-forward, `notes path`
 # resolves the correct daily file for whichever profile this machine uses.
 alias today='ensure_daily_note && nvim "$(notes path)"'
-# `kt` is the short form of `today`: it runs `ensure_daily_note` (creates today's note if missing), then opens the path `notes path` prints.
+# `kt`: short for `today`.
 alias kt=today
 alias kw="nvim ~/.notes/knowledge"
 # Standing backlogs (tidies done items into ## Done on open) + zettel quick-create
