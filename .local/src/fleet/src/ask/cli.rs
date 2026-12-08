@@ -384,6 +384,22 @@ fn state_op(c: &Call) -> Result<Out, String> {
                 said(state::close_ask(&root, status, id, reason, now)),
             ))
         }
+        "queue-changed" => {
+            state::queue_changed(&root);
+            Ok((String::new(), 0))
+        }
+        "delivery-changed" => {
+            state::delivery_changed(&root);
+            Ok((String::new(), 0))
+        }
+        _ => delivery_op(c),
+    }
+}
+
+/// The ops that claim and end an answer's delivery (state.rs).
+fn delivery_op(c: &Call) -> Result<Out, String> {
+    let now = clock::now();
+    match c.op.as_str() {
         "delivery-claim" => {
             let file = Path::new(c.word(0, "a file")?);
             Ok(
@@ -406,19 +422,11 @@ fn state_op(c: &Call) -> Result<Out, String> {
             }
             let spent = c.flag("--spent").is_some();
             Ok(
-                match state::finish_delivery(&root, file, stamp, end, note, spent, now) {
+                match state::finish_delivery(&asks::root(), file, stamp, end, note, spent, now) {
                     Ok(ended) => (String::new(), i32::from(!ended)),
                     Err(e) => state_failed(&c.op, &e),
                 },
             )
-        }
-        "queue-changed" => {
-            state::queue_changed(&root);
-            Ok((String::new(), 0))
-        }
-        "delivery-changed" => {
-            state::delivery_changed(&root);
-            Ok((String::new(), 0))
         }
         _ => reply_op(c),
     }
