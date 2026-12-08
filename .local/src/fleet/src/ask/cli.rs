@@ -300,6 +300,25 @@ fn dispatch(c: &Call) -> Result<Out, String> {
             let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
             Ok((format!("{}\n", ask.decision_line(said)), 0))
         }
+        "drop" => {
+            let file = c.word(0, "a file")?;
+            let keys = &c.words[1..];
+            let held = c.flag("--held").is_some();
+            Ok(match drop::drop_keys(Path::new(file), keys, held) {
+                Ok(()) => (String::new(), 0),
+                Err(e) => {
+                    eprintln!("agent-ask: store: drop {file}: {e}");
+                    (String::new(), EX_MISSING)
+                }
+            })
+        }
+        _ => reply_op(c),
+    }
+}
+
+/// The ops that read a reply (`reply.rs`), and the error for an op no table knows.
+fn reply_op(c: &Call) -> Result<Out, String> {
+    match c.op.as_str() {
         "not-an-answer" => Ok((
             String::new(),
             i32::from(!reply::not_an_answer(c.word(0, "text")?)),
@@ -321,18 +340,6 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                     Err((code, why)) => (format!("{why}\n"), code),
                 },
             )
-        }
-        "drop" => {
-            let file = c.word(0, "a file")?;
-            let keys = &c.words[1..];
-            let held = c.flag("--held").is_some();
-            Ok(match drop::drop_keys(Path::new(file), keys, held) {
-                Ok(()) => (String::new(), 0),
-                Err(e) => {
-                    eprintln!("agent-ask: store: drop {file}: {e}");
-                    (String::new(), EX_MISSING)
-                }
-            })
         }
         op => Err(format!("no op {op}")),
     }
