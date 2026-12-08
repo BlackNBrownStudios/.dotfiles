@@ -538,25 +538,24 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
-  # A queued row is the agent's: off the human sheet, and #owner/agent when it was tagged the human's (ar-7683).
-  row_owner_set "$line" "$lane"
-  [ "$lane" != human ] && [ "$OWNER" != human ] || ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" "$lane" || lane=agent
+  ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" "$lane" "$line" || lane=agent
   promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"; echo "queued $project: $id"
 }
 
-# to_agent_lane <profile> <project> <id> <what> <sheet> -- a human-owned row that is now agent work (queued by
+# to_agent_lane <profile> <project> <id> <what> <sheet> <row line> -- a human-owned row that is now agent work (queued by
 # promote, or answered by the human) becomes the agent's, its id kept. On the human sheet it moves to the project's
 # agent board (notes re-points an active item's lane, agent-queue rehome, and retags an #owner/ tag), so no agent
 # works a row on the human sheet and the H count holds only what waits on the human (ar-7495). On the agent board
-# (tagged #owner/human) it moves nowhere, so its tag flips in place (ptask owner, ar-7683). A row notes will not
-# move or retag stays as it is, said as "<what>, but ..."; exit 1.
+# (tagged #owner/human) it moves nowhere, so its tag flips in place (ptask owner, ar-7683); one already the agent's
+# there is left as it is. A row notes will not move or retag stays as it is, said as "<what>, but ..."; exit 1.
 to_agent_lane() {
   if [ "$5" = human ]; then
     np "$1" ptask "$2" lane agent "$3" >/dev/null 2>&1 </dev/null && return 0
     say "$4, but notes would not move $3 to the $2 agent board"
-  else
+  elif row_human_owned "$6"; then
     np "$1" ptask "$2" owner "$3" agent >/dev/null 2>&1 </dev/null && return 0
     say "$4, but notes would not retag $3 #owner/agent"
+  else return 0
   fi
   return 1
 }
@@ -715,7 +714,7 @@ take_approved_rows() {
     why=$(jq -r --argjson keys "$keys" 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
-    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" ||
+    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" "$raw" ||
       logline "take_approved_rows: human row $id is answered, moved to the $pj agent board"
   done 3<<<"$rows"
 }
@@ -789,12 +788,10 @@ t3_rows() {
         n=$(( n + 1 ))
         case "$text" in '- [ ]'*) ;; *) continue ;; esac
         [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
-        # A row the human owns (#owner/human) is the human's on any sheet (ar-7683).
-        row_owner_set "$text" agent; [ "$OWNER" = agent ] || continue
         row_tier_set "$text"; t=$TIER
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }
-        re_icase "${body%%<!--*}" "$DISPATCH_T3_SKIP" && continue
+        re_icase "${body%%<!--*}" "$DISPATCH_T3_SKIP" || row_human_owned "$body" && continue   # human-merge, or the human's
         [ -z "${PLN["$name"$'\t'agent$'\t'"$key"]:-}" ] || continue
         row_off_set "$name" "$key" "$text"; [ -z "$OFF" ] || continue
         gates=${GAT["$name"$'\t'agent$'\t'"$key"]:-}

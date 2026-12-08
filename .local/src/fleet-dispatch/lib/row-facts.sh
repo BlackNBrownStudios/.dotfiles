@@ -536,7 +536,8 @@ judged_keys() {
 # shows it as blocked, and so a row with a gate not yet clear (gate_wait), shown as its `gate_wait`;
 # an agent-owned row (`owner`: its #owner/ tag, else its sheet) whose gates all cleared is `gated`: committed
 # work, which picks takes with no verdict (a human-owned row is still judged, since only the verdict says the
-# human's row is agent work). `lane` is the sheet the row sits on. When the
+# human's row is agent work). `owner` also picks the worker (ar-7683); `lane` is the sheet the row sits on, the
+# verdict key and where every write goes. When the
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
 # REQUESTED_ONLY, GATED_ONLY, SPRINT_ONLY, ASK_ONLY and FLOOR_PROJECTS (fill_day's floors) read only their rows (floor_row), in the projects
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
@@ -582,9 +583,6 @@ cmd_candidates() {
           [ -n "$key" ] || continue
           case "$text" in '- [ ]'*) ;; *) continue ;; esac
           [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
-          # Who does the row is its #owner/ tag, else the sheet (ar-7683): it picks the worker and makes cleared gates
-          # committed work. $lane stays the sheet, the verdict key and where every write goes.
-          row_owner_set "$text" "$lane"; own=$OWNER
           plan=${PLN["$name"$'\t'"$lane"$'\t'"$key"]:-0}
           [ "$plan" = 0 ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_off_set "$name" "$key" "$text"; off=$OFF kind=$KIND
@@ -592,7 +590,7 @@ cmd_candidates() {
           gates=${GAT["$name"$'\t'"$lane"$'\t'"$key"]:-}
           gwait=''; [ -z "$gates" ] || gwait=$(gate_wait "$gates" "$key")
           [ -z "$gwait" ] || [ "${SUGGEST:-0}" = 1 ] || continue
-          fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
+          row_owner_set "$text" "$lane"; own=$OWNER fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
           ! floor_pass || floor_row "$name" "$text" "$fgates" "$key" || continue
           nobody=''
           if [ -n "$poff" ] || ! row_worker "$table" "$own" "$text"; then
