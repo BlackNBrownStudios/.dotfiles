@@ -382,7 +382,8 @@ cmd_usage_source() {
 cmd_source_host() { source_host "${1:?usage: claude-acct source-host <name>}"; }
 
 # check usage: can every account be read? A failed read sends every start to the default account
-# without a word, which is how the 2026-10-30 API change went two days unseen.
+# without a word, which is how the 2026-10-30 API change went two days unseen. `check tokens` is the
+# binary's own (the fleet crate's src/acct/token.rs) and never reaches here.
 cmd_check() {
     local rows
     case "${1:-}" in
@@ -437,7 +438,6 @@ cmd_check() {
                 elif .under != [] then "under-used near its reset: \(.under | join("; "))"
                 else "no source under-used near its reset (\(.n) sources)" end' <<< "$rows"
             [[ "$(jq '.missing == [] and .n > 0 and .under == []' <<< "$rows")" == true ]] ;;
-        tokens) check_tokens ;;
         *) echo "usage: claude-acct check usage|pace|underuse|tokens [source...]" >&2; return 2 ;;
     esac
 }
