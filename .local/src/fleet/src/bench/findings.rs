@@ -35,15 +35,17 @@ fn num_of(v: &Value) -> Option<f64> {
     }
 }
 
-/// jq's `tonumber` on a string: `None` where it fails (a space, a hex or a word) or reads `nan`.
+/// jq's `tonumber` on a string: `None` where it fails (a space, a hex, a word other than inf or
+/// infinity) or reads `nan`; an overflow is an infinity, as jq reads it.
 fn tonum(s: &str) -> Option<f64> {
     let digits = s
         .bytes()
         .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
-    (!s.is_empty() && digits)
+    let word = s.strip_prefix(['+', '-']).unwrap_or(s).to_ascii_lowercase();
+    (!s.is_empty() && (digits || word == "inf" || word == "infinity"))
         .then(|| s.parse::<f64>().ok())
         .flatten()
-        .filter(|x| x.is_finite())
+        .filter(|x| !x.is_nan())
 }
 
 /// `round1`: one decimal, a half away from zero as jq's `round`.
@@ -135,21 +137,24 @@ pub fn limits(defaults: &Value, overrides: &Value) -> Result<Value, String> {
 }
 
 /// finding_facts: everything the rules read, as one object. `prom` is the three snapshots, now
-/// and one and two samples back (null when unreadable); `merges` the merge_rows text ("!project"
+/// and one and two samples back (null when unreadable), and any other count fails it; `merges` the merge_rows text ("!project"
 /// for one unread); `progress` the session samples. Demand is the time average of live sessions,
 /// so a straggler on an empty project is not a full load. A sample that is no object, or a live
 /// one with no project, fails it, as jq's `.epoch` and `from_entries` did.
 pub fn facts(
     t: i64,
     every: f64,
-    mut prom: Vec<Value>,
+    prom: Vec<Value>,
     merges: &str,
-    progress: &[Value],
+    progress: impl IntoIterator<Item = Result<Value, String>>,
 ) -> Result<Value, String> {
-    prom.resize(3, Value::Null);
+    if prom.len() != 3 {
+        return Err(format!("prom: {} snapshots, not 3", prom.len()));
+    }
     let (unfetched, merged) = merge_facts(merges)?;
-    let mut live: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    let mut live: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for p in progress {
+        let p = p?;
         if !matches!(p, Value::Obj(_) | Value::Null) {
             return Err("progress: a sample is not an object".into());
         }
@@ -160,10 +165,10 @@ pub fn facts(
                 .at("project")
                 .as_str()
                 .ok_or("progress: a live sample has no project")?;
-            live.entry(proj.to_string()).or_default().push(e);
+            live.entry(proj.to_string()).or_default().push(e.clone());
         }
     }
-    let avg = |es: &[&Value], span: i64| {
+    let avg = |es: &[Value], span: i64| {
         let n = es
             .iter()
             .filter(|e| vs_num(e, (t - span) as f64).is_gt())
@@ -923,6 +928,10 @@ mod tests {
             ("1e", None),
             ("0x10", None),
             ("nan", None),
+            ("1e400", Some(f64::INFINITY)),
+            ("-Infinity", Some(f64::NEG_INFINITY)),
+            ("inf", Some(f64::INFINITY)),
+            ("infx", None),
         ] {
             assert_eq!(tonum(s), want, "{s:?}");
         }
@@ -950,14 +959,19 @@ mod tests {
     }
 
     #[test]
-    fn facts_pad_prom_and_average_live_sessions_per_project() {
+    fn facts_take_three_snapshots_and_average_live_sessions_per_project() {
         let progress = [
             v(r#"{"epoch":1799999400,"project":"a","bucket":"WORKING"}"#),
             v(r#"{"epoch":1799990000,"project":"a","bucket":"STALLED"}"#),
             v(r#"{"epoch":1799999400,"project":"b","bucket":"DONE"}"#),
             v(r#"{"epoch":1700000000,"project":"c","bucket":"WORKING"}"#),
         ];
-        let f = facts(T, 600.0, vec![], "!x\na\t1799990000\n", &progress).expect("facts");
+        let none = || vec![Value::Null; 3];
+        assert!(
+            facts(T, 600.0, vec![Value::Null; 2], "", ok(&[])).is_err(),
+            "a missing snapshot"
+        );
+        let f = facts(T, 600.0, none(), "!x\na\t1799990000\n", ok(&progress)).expect("facts");
         assert_eq!(f.at("prom").to_json(), "[null,null,null]");
         assert_eq!(f.at("unfetched").to_json(), r#"["x"]"#);
         assert_eq!(f.at("merges").to_json(), r#"{"a":[1799990000]}"#);
@@ -973,10 +987,14 @@ mod tests {
             &Value::Null,
             "a DONE sample is not live"
         );
-        assert!(facts(T, 600.0, vec![], "a\tnot-a-time\n", &[]).is_err());
-        assert!(facts(T, 600.0, vec![], "", &[v("1")]).is_err());
+        assert!(facts(T, 600.0, none(), "a\tnot-a-time\n", ok(&[])).is_err());
+        assert!(facts(T, 600.0, none(), "", ok(&[v("1")])).is_err());
         let nameless = v(r#"{"epoch":1799999400,"bucket":"WORKING"}"#);
-        assert!(facts(T, 600.0, vec![], "", &[nameless]).is_err());
+        assert!(facts(T, 600.0, none(), "", ok(&[nameless])).is_err());
+    }
+
+    fn ok(vs: &[Value]) -> Vec<Result<Value, String>> {
+        vs.iter().cloned().map(Ok).collect()
     }
 
     /// Three snapshots with one host at `loads` over 16 cores, and every required series.

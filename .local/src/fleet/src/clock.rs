@@ -95,7 +95,8 @@ pub fn local_iso(t: i64) -> String {
     )
 }
 
-/// jq's `strflocaltime("%a %H:%M")` for `t` (the C locale's day names): `Mon 13:00`.
+/// jq's `strflocaltime("%a %H:%M")` for `t` with English day names, as the C and en_US locales the
+/// fleet runs in print them (jq follows LC_TIME): `Mon 13:00`.
 pub fn local_hm(t: i64) -> String {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let tm = broken_down(t, true);

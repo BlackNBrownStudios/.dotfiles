@@ -178,8 +178,16 @@ fn op_facts(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
     let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
     let merges = text_of(Some(need(c, "--merges")?))?;
-    let (prom, progress) = (values_of(c, "--prom")?, values_of(c, "--progress")?);
-    let f = findings::facts(t, every as f64, prom, &merges, &progress).map_err(Fail::Read)?;
+    let (prom, progress) = (
+        values_of(c, "--prom")?,
+        text_of(Some(need(c, "--progress")?))?,
+    );
+    // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
+    let rows = json::stream(&progress).map(|r| {
+        r.map(|(v, _)| v)
+            .map_err(|_| "--progress: not JSON".to_string())
+    });
+    let f = findings::facts(t, every as f64, prom, &merges, rows).map_err(Fail::Read)?;
     print_lines(&[f])
 }
 
@@ -210,9 +218,7 @@ fn op_open(c: &Call) -> Result<(), Fail> {
     let t = whole::<i64>(c, "--now")?;
     // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
     let last = std::fs::read_to_string(need(c, "--pass")?).ok();
-    let last = last
-        .and_then(|s| s.trim_end_matches('\n').parse().ok())
-        .unwrap_or(0);
+    let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     let store = values_of(c, "--store")?;
     print_lines(&findings::open(&store, t, last, &limits_of(c)?))
 }

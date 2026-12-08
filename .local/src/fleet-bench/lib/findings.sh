@@ -85,7 +85,7 @@ finding_facts() {
   s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
     || s0='null' s1='null' s2='null'
   bench_store finding-facts --now "$t" --every "$FINDING_SAMPLE_S" --prom <(printf '%s\n' "$s0" "$s1" "$s2") \
-    --merges <(merge_rows "$t") --progress <(progress_cat)
+    --merges <(merge_rows "$t") --progress <(progress_cat $((t - 86400)))
 }
 
 # finding_rows <facts> [limits] -> one object per rule firing now. Pure: the same facts give the same rows. The rules
@@ -105,13 +105,15 @@ finding_stamp() {
 finding_blind() { bench_store finding-blind --scope "$1" --source "$2" --conclusion "$3"; }
 
 # findings_run <now>: evaluate and append. Never fails the sample that calls it, and a failed evaluation
-# leaves a row, because no rows is what a healthy pass looks like.
+# leaves a row, because no rows is what a healthy pass looks like. When not even the blind row can be
+# made (the binary is missing or older than these ops), no pass is recorded, so the store reads stale.
 findings_run() {
   local facts rows lim
   mkdir -p "$DIR"
   lim=$(finding_limits) || lim=''
   { [ -n "$lim" ] && facts=$(finding_facts "$1") && [ -n "$facts" ] && rows=$(finding_rows "$facts" "$lim" | finding_stamp "$1" "$lim"); } \
-    || rows=$(finding_blind findings "fleet-bench" "the rules could not be evaluated, so nothing here is a healthy read" | finding_stamp "$1" "$lim")
+    || { rows=$(finding_blind findings "fleet-bench" "the rules could not be evaluated, so nothing here is a healthy read" | finding_stamp "$1" "$lim") && [ -n "$rows" ]; } \
+    || return 0
   [ -z "$rows" ] || printf '%s\n' "$rows" >> "$FINDINGS"
   printf '%s\n' "$1" > "$FINDINGS_PASS"
 }
@@ -132,7 +134,7 @@ cmd_findings() {
     *) say "usage: fleet-bench findings [--open|--json|--run]"; return 2 ;;
   esac
   local rows
-  rows=$(findings_open "$(now)")
+  rows=$(findings_open "$(now)") || { say "findings: the store could not be read, so this is no healthy read"; return 1; }
   [ -n "$rows" ] || { echo "findings: none open"; return 0; }
   jq -r "$JQ_LIB"'[.decision_class, .rule, .scope, "since \(.episode | hm)", .conclusion + (if .cost != "" then " (\(.cost))" else "" end)] | @tsv' <<<"$rows" |
     awk -F'\t' '{ printf "%-8s %-15s %-24s %-15s %s\n", $1, $2, $3, $4, $5 }'
