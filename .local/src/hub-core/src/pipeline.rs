@@ -126,7 +126,6 @@ pub struct Step {
     pub out_24h: Option<u64>,
     /// Minutes of work the step held in the last 24h, stock times wait (notes-cli `steps`
     /// `work_min_24h`): the Flow head's bottleneck is the in-flight step with the most.
-    #[serde(default)]
     pub work_min_24h: Option<f64>,
     pub bound: Option<f64>,
     pub ratio: Option<f64>,

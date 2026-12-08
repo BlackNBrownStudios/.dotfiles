@@ -24,6 +24,9 @@ fn the_step_that_held_the_most_work_heads_the_rail_over_an_older_item() {
         }],
         ..Step::default()
     });
+    for s in p.steps.iter_mut() {
+        s.work_min_24h.get_or_insert(0.0);
+    }
     let r = build(Some(&queue()), Some(p), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
@@ -33,12 +36,15 @@ fn the_step_that_held_the_most_work_heads_the_rail_over_an_older_item() {
             "review"
         )
     );
-    // Waiting's work opens running, the state it is a part of.
+    // Waiting's work opens running, the state it is a part of. Under an hour reads in minutes, and
+    // with steps unreported there is no share to give.
     let mut p = pipe(0.5);
     let w = p.steps.iter_mut().find(|s| s.step == "waiting").unwrap();
-    w.work_min_24h = Some(120.0);
+    w.work_min_24h = Some(20.0);
     let r = build(Some(&queue()), Some(p), &stages());
-    assert_eq!(r.head.as_ref().map(|h| h.key.as_str()), Some("running"));
+    let h = r.head.as_ref().unwrap();
+    assert_eq!(h.key, "running");
+    assert!(h.text.ends_with(", 20m of work in 24h."), "{}", h.text);
     // NEGATIVE CONTROL: a snapshot with no work minutes names no step by work.
     let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
     assert!(r.head.as_ref().is_none_or(|h| !h.text.contains("of work")));
