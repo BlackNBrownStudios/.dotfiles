@@ -932,6 +932,57 @@ fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
     Some((1, score, head(text, Level::Warn, &n.key)))
 }
 
+/// The steps past the board that the head weighs by the work they held: the queue's states, so
+/// a board or inbox that is a store by design never heads the rail for its size alone.
+const IN_FLIGHT: [&str; 4] = ["queued", "running", "review", "waiting"];
+
+/// The entry a step opens: waiting is a part of running (flow.json gives it no chip).
+fn entry_of(step: &str) -> &str {
+    if step == "waiting" {
+        "running"
+    } else {
+        step
+    }
+}
+
+/// The bottleneck by work held (the human, 2026-12-08: "most hours lost"): of the in-flight
+/// steps, the one whose items sat the most minutes in the last 24h (notes-cli `work_min_24h`,
+/// stock times wait), with its share and first reason. Under a red claim, over an amber bound.
+/// None when the snapshot carries no work minutes, so an older snapshot keeps the bound's head.
+/// `Bottleneck: on a PR, 60 items, 412h of work in 24h (41%): land failed, checks: gate (31).`
+fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
+    let p = p?;
+    let held: Vec<(&str, &Step, f64)> = IN_FLIGHT
+        .iter()
+        .filter_map(|k| {
+            let s = p.step(k)?;
+            Some((*k, s, s.work_min_24h?))
+        })
+        .collect();
+    let total: f64 = held.iter().map(|h| h.2).sum();
+    let (key, s, min) =
+        held.into_iter()
+            .filter(|h| h.2 > 0.0)
+            .fold(None, |b: Option<(&str, &Step, f64)>, h| match b {
+                Some(b) if b.2 >= h.2 => Some(b),
+                _ => Some(h),
+            })?;
+    let mut parts = vec![step_label(key)];
+    parts.extend(s.wip.map(|n| format!("{n} items")));
+    parts.push(format!(
+        "{}h of work in 24h ({}%)",
+        (min / 60.0).round(),
+        (min / total * 100.0).round()
+    ));
+    let tone = if past_bound(s) {
+        Level::Warn
+    } else {
+        Level::Neutral
+    };
+    let text = bottleneck(&parts.join(", "), first_reason(key, s));
+    Some((1, f64::MAX / 2.0, head(text, tone, entry_of(key))))
+}
+
 /// An entry's verdict lines: a red line after a held link and a stopped state, an amber one last.
 fn said_ranks<'a>(
     key: &'a str,
@@ -972,6 +1023,7 @@ fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>)
         all.extend(said_ranks(&n.key, &n.label, &n.said));
     }
     all.extend(parts.iter().cloned());
+    all.extend(work_rank(p));
     // The first of the highest rank and order wins, so flow order breaks a tie.
     let mut best: Option<Ranked> = None;
     for c in all {
@@ -1355,3 +1407,5 @@ impl Rail {
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod work_tests;
