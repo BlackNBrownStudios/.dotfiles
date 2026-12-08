@@ -246,7 +246,8 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   el     the id of the element it draws into (id), and `on` the one its listener sits on (el);
 //          scroller: the scrolling parent whose scrollTop a whole draw keeps
 //   pre    the view keys' prefix (tblParams), for a tab's second table; its block carries data-tbl
-//   api    the path read through query.js with the view keys, plus what params(p, t) adds; with no
+//   api    the path read through query.js with the view keys, plus what params(p, t) adds (a function
+//          gives it at read time, and that table is not a key tblReads subscribes to); with no
 //          api the tab reads itself and `refresh` is that read. tblReads makes its tab's reads
 //   hint   the search box's placeholder; wait: what shows before the first read, under lead(), the
 //          html that leads the tab on that path too (an inner strip); tiles(t): the tab's own
@@ -282,15 +283,18 @@ function tblTab(o) {
   // The path the URL's view reads (o.api), null with none, and an answer taken from query.js
   // (queryPeek's shape): a failed re-read keeps the last rows and says why above them. `q` is the
   // view the rows were read under.
-  t.path = () => { if (!o.api) return null; const q = qs(); return o.api + (q ? "?" + q : ""); };
+  // `api` may be a function (a table whose path names what is open): it gives the path at read time,
+  // and the table is no key tblReads subscribes to.
+  const base = () => (typeof o.api === "function" ? o.api() : o.api);
+  t.path = () => { const a = base(); if (!a) return null; const q = qs(); return a + (q ? "?" + q : ""); };
   t.take = (p) => {
     if (!p) return;
-    if (p.data !== undefined) { t.data = p.data; t.q = p.path.slice(o.api.length + 1); }
+    if (p.data !== undefined) { t.data = p.data; t.q = p.path.slice(base().length + 1); }
     t.err = p.err;
     if (p.data !== undefined && !p.err && o.got) o.got(t);
   };
   t.tab = o.tab;
-  t.api = o.api;
+  t.api = typeof o.api === "function" ? null : o.api;
   t.shown = shown;
   t.after = () => { if (o.after) o.after(t); };
   // Read again whatever its age (a view change, a write), then draw what it holds when it was read

@@ -626,7 +626,7 @@ for (const kind of Object.keys(P_LISTS)) {
   P_LIST_T[kind] = tblTab({
     tab: "projects", id, el: id, pre: P_LIST_PRE[kind], hint: spec.hint, wait: "Reading the page...",
     shown: () => !!pListAt(kind),
-    get api() { return `/api/projects/${encodeURIComponent(spec.dept ? pst.open : pName())}/lists/${kind}`; },
+    api: () => `/api/projects/${encodeURIComponent(spec.dept ? pst.open : pName())}/lists/${kind}`,
     params: (p, t) => { t.asked = pListKey(kind); if (spec.dept) p.set("dept", pst.dept); },
     // An answer for a project or chip no longer open is dropped, and the move that replaced it reads again.
     got: (t) => { if (t.asked === pListKey(kind)) t.have = t.asked; else t.data = null; },
