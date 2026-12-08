@@ -3,7 +3,8 @@
 # use from /proc/stat and 1-minute load from /proc/loadavg, so both still show when Prometheus
 # is down; the class (ok, warn, critical by load per core) lets the theme turn this half red.
 # A gold ! follows it when any OTHER machine is hot. The hover is every machine's load, CPU, memory and
-# temperature from the cc:host_* rules, worst load per core first.
+# temperature from the cc:host_* rules, worst load per core first. A near-idle machine folds
+# into the idle line but keeps its load and memory there, so every machine shows both.
 #
 # Missing values read -, never 0: the temperature rule only reads coretemp/k10temp, so
 # the Macs and Pis have no temp at all.
@@ -104,8 +105,8 @@ mapfile -t rows < <(jq -r --arg self "${CC_SELF:-}" --argjson ht "$HOT_TEMP" --a
 
 width=4 idle_hosts=() shown=()
 for row in "${rows[@]}"; do
-  IFS='|' read -r h _ _ _ _ _ _ _ _ idle <<< "$row"
-  if [ "$idle" = 1 ]; then idle_hosts+=("$h"); continue; fi
+  IFS='|' read -r h lc _ mem _ _ _ _ _ idle <<< "$row"
+  if [ "$idle" = 1 ]; then idle_hosts+=("$h $lc $mem"); continue; fi
   shown+=("$row")
   ((${#h} > width)) && width=${#h}
 done
@@ -122,12 +123,13 @@ for row in "${shown[@]}"; do
   printf -v line "%-${width}s  %s %4s %4s %s" "$h" "$lc" "$cpu" "$mem" "$temp"
   body+=$'\n'"$line"
 done
-# Four names a line, so the folded k3s pis do not stretch the tooltip across the screen.
+# Three machines a line (name load/cores mem), so the folded k3s pis do not stretch the
+# tooltip across the screen.
 if ((${#idle_hosts[@]})); then
   mapfile -t idle_hosts < <(printf '%s\n' "${idle_hosts[@]}" | sort)
   line="idle:"
   for i in "${!idle_hosts[@]}"; do
-    ((i > 0 && i % 4 == 0)) && { body+=$'\n'"${line%,}"; line="     "; }
+    ((i > 0 && i % 3 == 0)) && { body+=$'\n'"${line%,}"; line="     "; }
     line+=" ${idle_hosts[$i]},"
   done
   body+=$'\n'"${line%,}"
