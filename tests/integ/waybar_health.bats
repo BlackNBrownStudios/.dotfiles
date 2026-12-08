@@ -130,7 +130,7 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
   assert_output --partial "heal flapping: reason on the fleet lease holder"
 }
 
-@test "a hub that fails or is absent says it gave no answer, never the workstation" {
+@test "a hub that fails or is absent says it gave no answer, never the lease holder line" {
   feed o=1 d:queue=1 w:queue:heal_flapping=1
   reasons heal_flapping='flapped 4 times'
   HUB_FAIL=1 run "$MODULE"
@@ -139,6 +139,7 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
   HUB="$FX/missing" run "$MODULE"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_output --partial "heal flapping: hub gave no answer"
+  refute_output --partial "lease holder"
 }
 
 @test "the hub is not asked when no watch is tripped" {

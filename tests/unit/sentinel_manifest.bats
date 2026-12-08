@@ -388,7 +388,7 @@ what: >-
   dotfiles-drift reports nothing: no repo behind origin/main, no mirror adrift.
 why: >-
   A merged file goes live only when the tree is on that commit AND stow has run.
-where: ~/.dotfiles and the ~/.dotfiles-private overlay, on this workstation
+where: ~/.dotfiles and the ~/.dotfiles-private overlay, on the machine that runs the check
 action: >-
   Run `dotfiles-drift` for the itemised report; it prints the remedy per finding.
 system: [deploy, tests]
