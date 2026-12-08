@@ -293,7 +293,7 @@ EOF
   DRY=0 JUDGE_RC='' fill_day 2
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
-  grep -q 'fill held: this store could not be brought up to origin' "$LOG" || fail "the hold is not in the dispatch log"
+  grep -q 'fill held: this store could not be brought up to origin' "$FLEET_DISPATCH_JOURNAL" || fail "the hold is not in the journal"
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
   BOARD_FRESH='' DRY=1 JUDGE_RC='' run fill_day 2
   assert_success

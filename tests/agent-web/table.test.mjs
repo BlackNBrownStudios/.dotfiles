@@ -575,7 +575,8 @@ const OFF_TABLE_ALLOW = {
   "projects.js": { n: 7, why: P(4) },
   "releases.js": { n: 9, why: P(5) },
   "reports.js": { n: 1, why: P(2) },
-  "settings.js": { n: 2, why: `${P(8)} done: an opened setting's schedule and history are detail inside one record, as an opened queue item's History is` },
+  "settings.js": { n: 1, why: `${P(8)}: Recent changes` },
+  "setrow.js": { n: 1, why: "plan wher-is-my-human-tidy-charm: a group's setting rows, a fixed list with no view to change; moved from settings.js's fold per key" },
   "watch.js": { n: 2, why: `${P(8)}: one session's PRs and blockers, detail of its card on Sessions` },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;

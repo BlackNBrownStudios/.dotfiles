@@ -103,7 +103,7 @@ $("flow").addEventListener("click", (e) => {
 // The dispatch groups, then the projects.
 function dispatchControls(d) {
   const groups = d.groups.filter((g) => g.inner === "dispatch").map((g) =>
-    secHead("", g.title.text, g.items.length, "", "h3") + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("");
+    secHead("", g.title.text, g.items.length, "", "h3") + setTable(g.items, settingsRowOpts())).join("");
   return groups + dispatchProjects(d.projects);
 }
 
