@@ -147,8 +147,13 @@ async fn answer(
 /// by `wrote`, and so is Home.
 fn written(s: &Shared, on: Record) {
     match on {
-        // agent-hold writes its own dir; Settings' live switches show the holds.
-        Record::Hold => crate::settings::live_written(),
+        // agent-hold writes its own dir; Settings' live switches and Alerts' hold rows show it.
+        Record::Hold => {
+            crate::settings::live_written();
+            s.alerts.written();
+        }
+        // A recheck, resolve or pass writes the watches' state, which Alerts shows.
+        Record::Watch | Record::Sentinel => s.alerts.written(),
         // A budget raise or a run writes agentctl's state, which Costs and Settings show.
         Record::Runner | Record::Runners => crate::settings::written(),
         // A sprint lock, stage, target or version: the Settings page shows the project's stage.

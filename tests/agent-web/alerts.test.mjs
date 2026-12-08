@@ -33,8 +33,22 @@ const ctx = vm.createContext({
   clearInterval() {},
   location: { pathname: "/", hash: "" },
   history: { replaceState() {} },
-  fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "" }),
+  fetch: async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => rowRead(url) || {}, text: async () => "" }),
 });
+// The server's firing rows whole, the last `show`'s: the list sends them slim (alerts::FiringRow),
+// and an opened row reads its own, /api/alerts/row (alerts::row).
+let served = [];
+function rowRead(url) {
+  const [path, qs] = String(url).split("?");
+  if (path !== "/api/alerts/row") return null;
+  const q = new URLSearchParams(qs);
+  return { at: NOW, row: served.find((a) => a.source === q.get("source") && a.what.text === q.get("what") && a.place === q.get("place")) || null };
+}
+const slim = ({ about, action, evidence, pages, ...a }) => ({ ...a, ...(pages?.length ? { alerts: pages.length } : {}), ...(pages?.length === 1 ? { page: pages[0].what } : {}) });
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+// The open row's read in flight (alerts.js `alertFull`); the tab redraws in its own reaction,
+// attached first, so the row is drawn once this resolves.
+const rowLanded = () => Promise.resolve(run('QUERY.get("/api/alerts/row")?.fetching')).catch(() => {});
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "alerts.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const alst = run("alst");
@@ -76,7 +90,7 @@ const data = (o = {}) => ({
   fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
   watches_table: watchesTable, history_table: historyTable, ...o,
 });
-const show = (d, inner = "") => { run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`); Object.assign(alst, { data: d, err: null, sel: null }); for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k]; run("alst.render()"); return box.innerHTML; };
+const show = (d, inner = "") => { served = d.rows; d = { ...d, rows: d.rows.map(slim) }; run(`st.tab = 'alerts'; st.arg = ${JSON.stringify(inner)}`); Object.assign(alst, { data: d, err: null, sel: null }); ctx.__shown = d; run("querySet(alst.path(), __shown)"); for (const k of Object.keys(run("alertsOpen"))) delete run("alertsOpen")[k]; run("alst.render()"); return box.innerHTML; };
 
 test("the sections come in the layout's order, each open: the strip, then one inner tab each, health with firing", () => {
   const h = show(data());
@@ -114,7 +128,7 @@ test("an old #alerts/<section> link opens the inner tab holding it", () => {
   assert.match(h, /<div data-in="firing" hidden><details class="sec-d" data-k="health" id="sec-health"/);
 });
 
-test("a rule firing in many places is one row with its count, and opens its alerts with their own text", () => {
+test("a rule firing in many places is one row with its count, and opens its alerts with their own text", async () => {
   const page = (img, sev) => alert(`CVEs in ${img}`, { source: "alertmanager", sev, state: "firing", place: `image=${img}`, about: `${img} has 3`, action: "routed to ntfy" });
   const rule = alert("HomelabCriticalVulnerability", { source: "alertmanager", state: "firing", about: "", action: "routed to ntfy", pages: [page("postgres", "high"), page("nginx", "normal")] });
   const c = { ...counts, firing: 1, alertmanager: 1, alertmanager_alerts: 2 };
@@ -123,7 +137,10 @@ test("a rule firing in many places is one row with its count, and opens its aler
   assert.ok(!h.includes("image=nginx"), "its alerts start closed");
   const tr = { dataset: { key: "alertmanager|HomelabCriticalVulnerability|" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  assert.match(box.innerHTML, /Reading\.\.\./, "its alerts are their own read");
+  await rowLanded();
   const o = box.innerHTML;
+  assert.ok(!o.includes("Reading..."), "read once opened");
   assert.match(o, /<b>What to do<\/b> routed to ntfy/);
   assert.ok(o.indexOf("image=postgres") < o.indexOf("image=nginx"), "the reader's order");
   assert.match(o, /<td class="wrap">CVEs in nginx<div class="muted">nginx has 3<\/div><\/td><td class="wrap muted">image=nginx<\/td>/);
@@ -154,11 +171,11 @@ test("a standing hold's row opens to Release, which runs the hold-release action
   let answer = null, server = withHold;
   const json = (status, body) => ({ ok: status === 200, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => (typeof body === "string" ? body : "") });
   ctx.fetch = (url, init) => {
+    if (rowRead(url)) return Promise.resolve(json(200, rowRead(url)));
     if (!init?.method || init.method === "GET") { reads.push(url); return Promise.resolve(json(200, server)); }
     asked.push([url, init?.body]); return new Promise((done) => { answer = done; });
   };
   const reply = (status, body) => answer(json(status, body));
-  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
   const attrs = {};
   const btn = { dataset: { hrel: "dispatch", pending: "hold:dispatch" }, tagName: "BUTTON", disabled: false, getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, insertAdjacentHTML() {}, querySelector: () => null };
   drawn.push(btn);
@@ -223,18 +240,26 @@ test("health names every domain, the red first, and lists no component row", () 
   assert.match(none, read, "the read time stays with no health");
 });
 
-test("a firing row shows its owner as a link to its queue item, and opens what the watch says", () => {
+test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
   show(data());
   assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");
   assert.match(box.innerHTML, /<span class="cchip bad">error<\/span>/);
   assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the detail starts closed");
   const tr = { dataset: { key: "sentinel|playground-nightly|GitHub, unity" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
+  assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the list did not send the words");
+  await rowLanded();
   const h = box.innerHTML;
   assert.match(h, /<b>What it checks<\/b> the nightly on main/);
   assert.match(h, /<b>Where<\/b> GitHub, unity/);
   assert.match(h, /<b>What to do<\/b> read the run/);
   assert.match(h, /<pre class="joblog">PlayMode 2 failed<\/pre>/);
+  // The next list read re-reads the open row, and its words stay on while that read runs.
+  alst.data = { ...alst.data, at: NOW + 60 };
+  run("alst.render()");
+  assert.match(box.innerHTML, /<pre class="joblog">PlayMode 2 failed<\/pre>/, "no flash of Reading...");
+  assert.ok(!box.innerHTML.includes("Reading..."));
+  await rowLanded();
 });
 
 test("a source that failed is an error line, and nothing firing says so", () => {

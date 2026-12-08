@@ -221,7 +221,8 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Inbox { .. }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. },
+            | PtaskCmd::Redate { dry_run: true, .. }
+            | PtaskCmd::OneSheet { apply: false },
         ) => None,
         Some(_) => Some(project_tasks::lock(prof)?),
     })
@@ -242,7 +243,7 @@ fn cmd_ptask(
     let pick = |query: &[String]| -> anyhow::Result<Pick> {
         let pick = Pick::new(&query.join(" "), exact)?;
         match &sheet {
-            Some(sheet) => pick.resolve_in(sheet),
+            Some(sheet) => pick.resolve_owned(sheet, lane),
             None => Ok(pick),
         }
     };
@@ -273,6 +274,7 @@ fn cmd_ptask(
         PtaskCmd::Owner { id, who } => {
             project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
+        PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -343,8 +345,8 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => unreachable!("routed by cmd_ptask"),
-        PtaskCmd::Lane { .. } | PtaskCmd::Owner { .. } => unreachable!("routed by cmd_ptask"),
+        // File, Edit, Lane, Owner and OneSheet each have their own route in `cmd_ptask`.
+        _ => unreachable!("routed by cmd_ptask"),
     }
 }
 
