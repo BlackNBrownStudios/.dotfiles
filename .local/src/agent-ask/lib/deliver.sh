@@ -493,7 +493,7 @@ file_board_row() {
   local f="$1" text="$2" want="${3:-}" project profile board q rc=0
   project="$(field "$f" project)"; profile="$(field "$f" profile)"
   [ -n "$project" ] || { echo "it names no project, so no board row carries it"; return 1; }
-  board="$(project_board "$project" 2>/dev/null)"; board="${board:-$project}"
+  board="$(ask_board "$project")"
   q="$(board_text "$text")"
   notes ptask ${profile:+--profile "$profile"} "$board" --agent add \
     "chore(ask): $q (ask $(field "$f" id)) #size/s" --origin agent-ask ${want:+--want "$want"} >/dev/null 2>&1 || rc=$?

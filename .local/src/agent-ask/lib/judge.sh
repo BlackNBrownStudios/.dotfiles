@@ -377,13 +377,13 @@ capability_unkeyed() {
 # An ask with a resume or a blocker has work to start on the answer, so its hold carries it (`set
 # --ask`): the release answers it `done` (agent-ask released), which runs the resume and tells each
 # session on the blocker, and a later post on that blocker joins it (blocker_ask). Prints what was
-# filed on stderr, nothing on stdout. Fails, filing no hold, when the sheet row cannot be added (no
-# sheet for the project), and the ask stays the human's. The sheet is the one project_board names (dotfiles -> agent-runtime): a repo with no sheet of its own takes no row.
+# filed on stderr, nothing on stdout. The sheet is ask_board's (dotfiles -> agent-runtime). Fails,
+# filing no hold, when `notes ptask add` refuses the row (any exit but 0 or 4), and the ask stays the human's.
 # The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
 route_physical() {
   local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0 carry=() then=""
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
-  board="$(project_board "$project" 2>/dev/null)"; board="${board:-$project}"
+  board="$(ask_board "$project")"
   q="$(board_text "$(field "$f" question)")"
   hold="human-$id"
   if [ -n "$(field "$f" resume)$(field "$f" blocker)" ]; then
