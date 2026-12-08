@@ -279,6 +279,10 @@ fn a_board_file_change_reads_the_boards_only_where_they_are_drawn() {
     let mut h = app(Tab::Home);
     h.handle(Msg::BoardFiles);
     assert!(h.boards_read.busy && !h.boards_stale);
+    // Flow's done detail draws today's merges by hour from the day record.
+    let mut f = app(Tab::Flow);
+    f.handle(Msg::BoardFiles);
+    assert!(f.boards_read.busy && !f.boards_stale, "Flow");
     let mut i = app(Tab::Infra);
     i.handle(Msg::BoardFiles);
     i.go(Tab::Log);
@@ -1237,4 +1241,19 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
     // A read for a pane since reopened is dropped.
     a.handle(Msg::Log(gen + 5, Ok("stale".into())));
     assert!(!screen(&mut a, 60, 20).contains("stale"));
+}
+
+/// Tab and Shift-Tab step every tab in layout order, so the off-bar roots are a key away: from
+/// Projects, Tab opens Agents; from Alerts, Shift-Tab opens Ops.
+#[test]
+fn tab_reaches_the_off_bar_site_roots() {
+    let mut a = app(Tab::Projects);
+    a.handle(arrow(KeyCode::Tab));
+    assert_eq!(a.tab, Tab::Agents);
+    a.handle(arrow(KeyCode::Tab));
+    assert_eq!(a.tab, Tab::Flow);
+    let mut a = app(Tab::Alerts);
+    a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Ops);
+    assert!(a.boards_shown(), "a root draws cards over the boards read");
 }

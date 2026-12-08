@@ -401,7 +401,7 @@ async function relBuildQueue() {
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
   b.busy = true; b.done = ""; relSay(""); dialogSay(REL_DLG, "", true, "Queueing...");
   try {
-    const out = await post("/api/queue", { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run });
+    const out = await mutate({ route: "/api/queue", params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/queue", "/api/flow"], throws: true });
     b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
@@ -519,7 +519,7 @@ async function flagsFlip(key, to) {
   if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
   flst.busy = key; flst.msg[key] = "";
   relst.render();
-  try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
+  try { await mutate({ route: "/api/settings/apps/set", params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
   flst.busy = "";
   if (relPage()) refreshAppFlags(); else flagsRefresh();

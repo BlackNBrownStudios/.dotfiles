@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_sheet::Lane;
 
 struct Sandbox {
     root: PathBuf,
@@ -1141,7 +1142,7 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
         - [ ] decide(a): ask row <!-- ask:abc id:t-9 -->\n\
         - [x] fix(a): closed <!-- pr:1 -->\n\
         \x20 - [ ] fix(a): a child row <!-- id:t-10 -->\n";
-    let f = unbriefed_finding(sheet).unwrap();
+    let f = unbriefed_finding(sheet, Lane::Agent).unwrap();
     assert!(
         f.starts_with(
             "3 open row(s) with no brief (a `goal:` and a `check:` detail line; first: line 5;"
@@ -1149,7 +1150,7 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
         "{f}"
     );
     let ok = "- [ ] fix(a): fine <!-- id:t-1 -->\n  goal: g\n  check: c\n";
-    assert_eq!(unbriefed_finding(ok), None);
+    assert_eq!(unbriefed_finding(ok, Lane::Agent), None);
 }
 
 // A brief may hold a paragraph break; a nested child's brief is not the parent's; a title that
@@ -1157,19 +1158,91 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
 #[test]
 fn unbriefed_reads_the_whole_block_and_only_the_rows_own_lines() {
     let blank = "- [ ] fix(a): spaced <!-- id:t-1 -->\n  goal: g\n\n  check: c\n";
-    assert_eq!(unbriefed_finding(blank), None);
+    assert_eq!(unbriefed_finding(blank, Lane::Agent), None);
     let nested = "- [ ] fix(a): parent <!-- id:t-2 -->\n  - [ ] fix(a): child <!-- id:t-3 -->\n    goal: g\n    check: c\n";
-    assert!(unbriefed_finding(nested)
+    assert!(unbriefed_finding(nested, Lane::Agent)
         .unwrap()
         .starts_with("1 open row(s)"));
     let mention = "- [ ] fix(sentinel): stop alerts that flipped red twice <!-- id:t-4 -->\n";
-    assert!(unbriefed_finding(mention)
+    assert!(unbriefed_finding(mention, Lane::Agent)
         .unwrap()
         .starts_with("1 open row(s)"));
     let red = "- [ ] chore(a): sentinel flipped red Tue, expected: up <!-- id:t-5 -->\n";
-    assert_eq!(unbriefed_finding(red), None);
+    assert_eq!(unbriefed_finding(red, Lane::Agent), None);
 }
 
 /// The renumber of an open version a feature closed in, split out of this file for its length.
 #[path = "renumber_tests.rs"]
 mod renumber_tests;
+
+/// Doctor reads a row's owner (`#owner/`, else its sheet) for the brief and capability counts,
+/// lists a bad or second owner tag, and counts owners while any row is owned only by its sheet.
+#[test]
+fn doctor_reads_each_rows_owner_for_its_brief_capability_and_count() {
+    let s = sandbox("owners");
+    let dir = s.p.projects.as_ref().unwrap().join("demo");
+    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::write(
+        dir.join("README.md"),
+        "# demo\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] epic(a): menus #owner/human <!-- id:dm-1 -->\n\
+         - [ ] fix(a): the human's #normal #of/dm-1 <!-- id:dm-2 -->\n\
+         \x20 capability: physical\n\
+         - [ ] fix(a): no key #normal #of/dm-1 <!-- id:dm-3 -->\n\
+         - [ ] decide(a): which one #normal #of/dm-1 <!-- id:dm-4 -->\n\
+         - [ ] fix(a): the agent's on the sheet #owner/agent #normal #of/dm-1 <!-- id:dm-5 -->\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("agent/README.md"),
+        "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(a): handed back #owner/human #normal #of/dm-1 <!-- id:dm-6 -->\n\
+         - [ ] fix(a): briefed #owner/agent #owner/bob #normal #of/dm-1 <!-- id:dm-7 -->\n\
+         \x20 goal: g\n\
+         \x20 check: c\n",
+    )
+    .unwrap();
+    let f = shape_findings(&dir, "demo", &Overlays::default());
+    let has = |s: &str| f.iter().any(|l| l.starts_with(s));
+    let no_key = "human-owned open row(s) with no `capability: <key>` line";
+    // dm-3 has no key; dm-2 has one, dm-1 is an epic and dm-4 a decision.
+    assert!(has(&format!("sheet 1 {no_key} (first: line 8;")), "{f:?}");
+    // The agent board's row handed to the human is the human's.
+    assert!(
+        has(&format!("agent board 1 {no_key} (first: line 5;")),
+        "{f:?}"
+    );
+    // dm-5 is the agent's though it sits on the sheet; dm-6 is the human's, dm-7 briefed.
+    assert!(has("sheet 1 open row(s) with no brief (a `goal:` and a `check:` detail line; first: line 10;"), "{f:?}");
+    assert!(
+        !f.iter()
+            .any(|l| l.starts_with("agent board") && l.contains("no brief")),
+        "{f:?}"
+    );
+    for want in [
+        "agent board line 6: 2 #owner/ tags, keep one",
+        "agent board line 6: #owner/bob names no owner (#owner/human or #owner/agent)",
+        "owners: 5 human, 2 agent, 3 of them by their sheet with no #owner/ tag (`notes ptask demo owner <id> human|agent` tags one)",
+    ] {
+        assert!(f.contains(&want.to_string()), "{want}: {f:?}");
+    }
+    // NEGATIVE CONTROL: every row reaches the epic dm-1, so no rootless line.
+    assert!(!f.iter().any(|l| l.contains("reach no epic")), "{f:?}");
+}
+
+/// The owner count is listed while any open row is owned only by its sheet, and goes quiet once
+/// every open row carries its tag.
+#[test]
+fn the_owner_count_goes_quiet_once_every_open_row_is_tagged() {
+    let mut o = Owners::default();
+    o.count(
+        "## Tasks\n- [ ] fix(a): x #owner/agent\n- [x] fix(a): closed\n",
+        Lane::Human,
+    );
+    assert_eq!(o.finding("demo"), None);
+    o.count("## Tasks\n- [ ] fix(a): y\n", Lane::Agent);
+    assert!(o
+        .finding("demo")
+        .unwrap()
+        .starts_with("owners: 0 human, 2 agent, 1 of them"));
+}

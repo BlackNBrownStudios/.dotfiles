@@ -17,6 +17,9 @@ function tblParams(query, pre = "") {
   for (const k of TBL_KEYS.map((k) => pre + k)) if (p.get(k)) out.set(k, p.get(k));
   return out;
 }
+// Every one of `pres`' view keys in `query`, for one read that serves several tables (a record
+// page's lists, each under its own prefix).
+const tblViews = (query, pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(query, pre)])).toString();
 
 // The URL query with the patch (tblPatch's plain keys) applied to one table's keys; a blank value
 // drops its key, so the plain view is bare. Any change but a page pick opens page 1, whoever sets it.
@@ -154,7 +157,7 @@ function tblHead(t, labels, fixed = false) {
 // One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
 // list with no view to change; "" for a key/value table with no header) and its rows, one string or
 // a list of row strings. `cls` adds the
-// table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
+// table's own class (`rrep`), `id` names it. A table outside a panel (in a fold, a cell, a
 // card) is this alone; every data table a page draws comes from here or tblPanel, and
 // tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.
 function tblTable(head, rows, cls = "", id = "") {
@@ -168,6 +171,19 @@ function tblTable(head, rows, cls = "", id = "") {
 function tblPanel(head, rows, cls = "", o = {}) {
   const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
   return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+}
+
+// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
+// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
+// read (Space's classes); `attrs(r, i)` is what a row's <tr> carries past its tag (a row that opens
+// something).
+function tableRows(d, labelsOf, cells, empty, attrs = () => "") {
+  const t = d.table, rows = d.rows;
+  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
+  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
+  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
+  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
+    `<tr${attrs(r, i)}>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
@@ -190,6 +206,8 @@ const tblLinks = (t, i) => t?.links?.[i] || {};
 // `tl` styles it as its text until hover or focus (app.css).
 const tblLink = (href, text, cls = "") => href ? `<a class="tl${cls ? " " + cls : ""}" href="${esc(href)}"${/^https?:/.test(href) ? ' target="_blank" rel="noopener"' : ""}>${esc(text)}</a>` : text ? (cls ? `<span class="${cls}">${esc(text)}</span>` : esc(text)) : "-";
 
+// The pause in typing a search waits for before it reads: a UI debounce, not a poll.
+const TBL_SEARCH_MS = 250;
 // The view patch an event on the bar or a header asks for, or null when it is not one of theirs.
 function tblPatch(e) {
   const t = e.target;
@@ -260,16 +278,33 @@ function tblTab(o) {
     if ($(id + "-stale")) paint($(id + "-stale"), stalePanel(t.err));
     if (o.tail) paint($(id + "-tail"), o.tail(t), open());
   };
-  t.refresh = o.refresh || coalesce(async () => {
-    const p = tblParams(st.views[o.tab], pre);
-    if (o.params) o.params(p, t);
-    const q = t.q = p.toString();
+  const qs = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString(); };
+  // The path the URL's view reads (o.api), and an answer taken from query.js (queryPeek's shape):
+  // a failed re-read keeps the last rows and says why above them.
+  t.path = () => { const q = qs(); return o.api + (q ? "?" + q : ""); };
+  t.take = (p) => {
+    if (!p) return;
+    if (p.data !== undefined) t.data = p.data;
+    t.err = p.err;
+    if (p.data !== undefined && !p.err && o.got) o.got(t);
+  };
+  t.refresh = o.refresh || (o.query ? async () => {
+    // A table on the read layer (query.js): read again whatever its age, then draw what it holds.
+    const path = t.path();
+    t.q = qs();
+    queryStale(path);
+    await query(path, { stale: 0 }).catch(() => null);
+    t.take(queryPeek(path));
+    t.render();
+    if (o.after) o.after(t);
+  } : coalesce(async () => {
+    const q = t.q = qs();
     try { t.data = await api(o.api + (q ? "?" + q : "")); t.err = null; if (o.got) o.got(t); } catch (e) { t.err = e.message; }
     t.render();
     if (o.after) o.after(t);
-  });
+  }));
   // Whether the URL's view is not the one last read: a link changed it while the table sat unread.
-  t.moved = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString() !== t.q; };
+  t.moved = () => qs() !== t.q;
   // A refresh must not take the search box or an open dropdown from under the human: with focus
   // in the bar only what is around the control repaints. False when focus is elsewhere.
   t.repaint = () => {
@@ -325,11 +360,20 @@ function tblTab(o) {
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked
   // sort or day dropdown lets go of focus, so the answer redraws it; a facet's menu is reopened.
+  // A search reads once typing pauses (TBL_SEARCH_MS), so a keystroke never starts a read alone.
+  // A pick made while a search waits takes the search with it.
+  let typing = null, typed = null;
   for (const ev of ["input", "change", "click"]) $(o.on || elId).addEventListener(ev, (e) => {
     if (tblOf(e) !== pre || !shown()) return;
-    const v = tblPatch(e);
+    let v = tblPatch(e);
     if (!v) return;
     if (e.type === "change" && tblDropdown(e.target)) e.target.blur?.();
+    if (typing !== null) { clearTimeout(typing); typing = null; v = { ...typed, ...v }; }
+    if (e.type === "input" && "q" in v) {
+      typed = v;
+      typing = setTimeout(() => { typing = null; if (shown()) t.view(typed); }, TBL_SEARCH_MS);
+      return;
+    }
     t.view(v);
   });
   return t;
