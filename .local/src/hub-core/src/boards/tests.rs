@@ -770,7 +770,11 @@ fn parses_ask_rows() {
     assert!(levelled("self", "gate").batchable());
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
-    assert!(!levelled("fleet", "approval").batchable());
+    for lv in ["self", "repo", "fleet"] {
+        assert!(levelled(lv, "approval").batchable(), "{lv}");
+    }
+    assert!(!levelled("critical", "approval").batchable());
+    assert!(!levelled("", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
     // the title and the level, so a levelled question stays a decision (2026-11-30).
     let a = levelled("fleet", "question");

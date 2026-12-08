@@ -46,7 +46,9 @@ cmd_precedents() {
 }
 
 # judge <id>: what the answer judge would do with this ask. Shadow only: it records its call
-# and never answers. Runs once per ask; an approval is the human's without a model call. Every
+# and never answers. Runs once per ask. An approval is the human's whatever the verdict says: it is
+# scored for its level only (so a levelled one joins the daily Decisions batch, cmd_batch), recorded
+# `human` with rule `gate`, and never given a take-recommend, an answer or a join. Every
 # outcome is recorded: `judge` is human, take-recommend, answer:<text>, or error when the call
 # failed or its reply was not a full score; `judge_rule` is what decided it, `judge_type` the
 # kind of question, `judge_met` the criteria that held, `judge_reason` the why, `judge_evidence`
@@ -58,12 +60,8 @@ cmd_judge() {
   # A pending ask is scored every time: a verdict made under an older policy must not pin it.
   # An answered one keeps the verdict judge-eval scores it on.
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask: $id is $(field "$f" status); only a pending ask is judged" >&2; return 1; }
-  if [ "$(field "$f" kind)" = approval ]; then
-    # shellcheck disable=SC2086 # a word list
-    drop_field "$f" $VERDICT_FIELDS
-    judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
-    return 0
-  fi
+  local approval=false
+  [ "$(field "$f" kind)" != approval ] || approval=true
   # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
   # one that carries set: is the human's too (ask_sets_words).
   local policy floor; policy="$(judge_conf PROMPT "")"
@@ -76,6 +74,12 @@ cmd_judge() {
   # A switched-off judge (runner.ask-judge.ENABLED not yes) makes no call: the verdict the ask already
   # has stands, and nothing is dropped. The two rules above need no call and apply either way.
   if ask_runner_off ask-judge; then
+    if $approval; then
+      # shellcheck disable=SC2086 # a word list
+      drop_field "$f" $VERDICT_FIELDS
+      judge_record "$f" human gate "an approval is the human's by rule; the judge is off, so it has no level" ""
+      return 0
+    fi
     echo "agent-ask: judge is off for $id (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)" >&2
     return "$EX_BUDGET"   # 75, as agentctl-run exits for an off runner
   fi
@@ -145,7 +149,9 @@ Return the verdict in the structured output."
   fi
   rule=$(jq -r .rule <<<"$verdict"); answer=$(jq -r .answer <<<"$verdict")
   call=human
-  if [ "$(jq -r .answerable <<<"$verdict")" = true ]; then
+  # An approval is never answered: only its level is kept, under the gate rule judge-eval leaves out.
+  if $approval; then rule=gate
+  elif [ "$(jq -r .answerable <<<"$verdict")" = true ]; then
     if [ -n "$answer" ]; then call="answer:$(oneline "$answer")"
     elif [ -n "$(field "$f" recommend)" ]; then call=take-recommend
     else rule=grounded   # nothing to take: no recommendation and no answer of its own
@@ -166,13 +172,16 @@ Return the verdict in the structured output."
     ho=(judge_human_only true judge_human_only_evidence "$(oneline "$(jq -r .human_only_evidence <<<"$verdict")")")
   fields+=(judge_level "$level" judge_level_evidence "$(oneline "$lev_ev")" judge_level_raised "$raised" "${ho[@]}")
   settled=$(jq -r .settled_by <<<"$verdict")
+  ! $approval || settled=""
   [ -z "$settled" ] || fields+=(judge_settled_by "$(oneline "$settled")")
   [ -z "$said_in" ] && [ -z "$(field "$f" judge_human_said)" ] || fields+=(judge_human_said "${said_in:+$(grep -c '^- ' <<<"$said_in") lines}")
-  judge_record "$f" "$call" "$rule" "$(jq -r .reason <<<"$verdict")" "$cid" "${fields[@]}"
+  local reason; reason="$(jq -r .reason <<<"$verdict")"
+  ! $approval || reason="an approval is the human's by rule; scored for its level only: $reason"
+  judge_record "$f" "$call" "$rule" "$reason" "$cid" "${fields[@]}"
   # A human fact the human may already have told: judged once more with what mem0 and the
   # project's lessons hold on it. The second verdict replaces the first; a second call that fails,
   # or that the guard ends (judge_guarded), leaves the first as it was ($f.first).
-  if [ -z "$said_in" ] && [ "$call" = human ] && [ "$(jq -r .type <<<"$verdict")" = human_fact ]; then
+  if ! $approval && [ -z "$said_in" ] && [ "$call" = human ] && [ "$(jq -r .type <<<"$verdict")" = human_fact ]; then
     local said
     said="$(human_said "$f")"
     [ -n "$said" ] || return 0
@@ -542,8 +551,9 @@ standing_pass() {
 
 # cmd_batch [--take]: the daily Decisions batch, the asks the briefing lists once a day with the
 # recommendation picked (hub-core briefing.rs `decisions`). A batchable ask is a pending question or
-# gate the judge levelled below critical (self, repo or fleet): an ask with no level, an approval and
-# a critical one stay in Needs you and page, since nothing proves they can wait a day.
+# gate or approval the judge levelled below critical (self, repo or fleet): an ask with no level and a
+# critical one stay in Needs you and page, since nothing proves they can wait a day. An approval is
+# listed but never answered by the judge: it is still the human's, only batched.
 #   agent-ask batch           the once-a-day pass (agentctl-briefing, before its reader): park each ask
 #                             the last batch listed that is still pending, for its PARK_DAYS (the days
 #                             park.conf gives for its item's priority), never answering it, then list
@@ -592,7 +602,7 @@ cmd_batch() {
   mkdir -p "$(dirname "$AGENT_ASK_BATCH")" || return 1
   tmp="$(mktemp "$AGENT_ASK_BATCH.XXXXXX")" || return 1
   cmd_list --all --pending | awk -F'\t' -v day="$today" '
-    $33 == "" && $5 != "approval" && ($34 == "self" || $34 == "repo" || $34 == "fleet") {
+    $33 == "" && ($34 == "self" || $34 == "repo" || $34 == "fleet") {
       q = $6; gsub(/[\t\n]/, " ", q); print day "\t" $1 "\t" $2 "\t" $11 "\t" substr(q, 1, 300) }' > "$tmp" || { rm -f "$tmp"; return 1; }
   mv "$tmp" "$AGENT_ASK_BATCH"
   echo "agent-ask batch: cut today's batch, parked what the last one left open that the batch had not parked before" >&2
