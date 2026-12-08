@@ -175,6 +175,21 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   export BUNDLE HEAD_OID
 }
 
+@test "archive keeps a tree whose bundle is over the archive's size cap" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive" WT_ARCHIVE_MAX_BYTES=10
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b big origin/main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  run cmd_archive "$wt"
+  assert_failure 1
+  assert_output --partial "over the archive's"
+  [ -d "$wt" ]
+  [ -z "$(ls "$SANDBOX"/archive/repo/ 2>/dev/null)" ]
+}
+
 @test "gc ends an orphan daemon and reaps the tree it pinned" {
   orphan_tree
   run cmd_gc
@@ -731,23 +746,6 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" dirty
   assert_equal "$(git -C "$MAIN" for-each-ref refs/wt-archive)" ''
   assert_equal "$(ls "$SANDBOX/archive/repo")" ''
-}
-
-@test "archive keeps the tree and no bundle when the bundle is over the store's size cap (ar-3439)" {
-  make_repo
-  export WT_ARCHIVE_DIR="$SANDBOX/archive" WT_ARCHIVE_MAX_MB=1
-  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
-  head -c 3145728 /dev/urandom > "$WT_ROOT/repo-agent-1/blob.bin" # random, so the pack does not shrink it
-  run cmd_archive "$WT_ROOT/repo-agent-1"
-  assert_failure 1
-  assert_output --regexp 'kept repo-agent-1: its bundle is [0-9]+ MB, over the 1 MB a store file may be'
-  [ -f "$WT_ROOT/repo-agent-1/blob.bin" ]
-  assert_equal "$(git -C "$MAIN" for-each-ref refs/wt-archive)" ''
-  assert_equal "$(ls "$SANDBOX/archive/repo")" ''
-
-  WT_ARCHIVE_MAX_MB=5 run cmd_archive "$WT_ROOT/repo-agent-1" # control: under the cap it archives
-  assert_success
-  [ ! -e "$WT_ROOT/repo-agent-1" ]
 }
 
 @test "bundle-state names a bundle whose commit is on no remote and no merged PR unlanded, and leaves no ref behind" {

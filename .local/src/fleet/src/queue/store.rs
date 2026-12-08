@@ -5,8 +5,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-/// The active states, in the order a lookup reads them.
-const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+/// The active states, in the order a lookup and a listing read them.
+pub const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
 
 /// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
 /// for no such line or no readable file.
@@ -82,7 +82,7 @@ pub fn newest_done(files: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> 
 }
 
 /// The day dirs under `<dir>/done`.
-fn done_days(dir: &Path) -> Vec<PathBuf> {
+pub fn done_days(dir: &Path) -> Vec<PathBuf> {
     let done = dir.join("done");
     names(&done)
         .into_iter()

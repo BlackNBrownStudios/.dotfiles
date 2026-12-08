@@ -803,27 +803,6 @@ EOF
   assert_equal "$(show "$BACKUP" queue/item.md)" "state: done"
 }
 
-@test "a backup that refuses a push for anything but being behind gets one try a sync, and origin still takes the write (ar-3439)" {
-  # GitHub refused two 160 MB worktree bundles, and each of the 3 rounds re-packed them under the lock (2026-12-08)
-  peer a
-  printf '#!/bin/sh\necho try >> "%s"\necho "remote: error: File big.bundle is 156.07 MB; this exceeds the limit" >&2\nexit 1\n' \
-    "$SANDBOX/backup.tries" > "$BACKUP/hooks/pre-receive"
-  chmod +x "$BACKUP/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_success
-  assert_output --regexp 'COMPLETE: origin at [0-9a-f]+, backup failed: '
-  assert_equal "$(wc -l < "$SANDBOX/backup.tries")" 1
-  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
-  # negative control: a backup behind another machine's push is still merged and pushed in the next round
-  rm "$BACKUP/hooks/pre-receive"; peer b
-  echo 'state: b' > "$SANDBOX/b/queue/other.md"; on b --now
-  echo 'state: again' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_success
-  assert_output --partial 'backup at'
-}
-
 @test "a conflict with backup skips backup but still lands the write on origin" {
   peer a; peer b
   mv "$ORIGIN" "$R/origin.down"
@@ -906,11 +885,32 @@ EOF
   assert_equal "$(pages)" 1
   grep -q 'agent-notify.*-p high.*has not taken a write.*for 6[0-9] minutes' "$NOTES_FIXTURE/calls.log"
   rm "$BACKUP/hooks/pre-receive"
+  touch -d '-31 minutes' "${fails%/*}/backup-tried"
   run notes_on n
   assert_output --partial "backup at"
   assert_equal "$(pages)" 2
   grep -q 'agent-notify.*-p normal.*took HEAD again' "$NOTES_FIXTURE/calls.log"
   [ ! -e "$fails" ]
+}
+
+@test "a backup that keeps refusing HEAD is retried once per half hour, and origin still syncs" {
+  notes_clone n
+  local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  # The sync that starts the streak tries backup; the next one already waits.
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  echo 3 > "$SANDBOX/n/today.md"
+  run notes_on n
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min"
+  assert_equal "$(show "$ORIGIN" today.md)" "3"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # Past the half hour the next sync tries backup again.
+  touch -d '-31 minutes' "$tried"
+  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a backup conflict pages once while origin keeps syncing" {

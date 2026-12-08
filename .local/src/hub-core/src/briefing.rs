@@ -115,7 +115,7 @@ pub struct Briefing {
     /// The overview's headline: needs, and what yesterday landed.
     pub overview: String,
     pub needs: Vec<String>,
-    /// The daily batch: each ask below critical and each plan approval, with its pick, then the
+    /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
     /// one-reply line. Empty when none waits. The overview only (`markdown`).
     pub decisions: Vec<String>,
     /// Overview sections, one markdown bullet body per line.
@@ -346,7 +346,7 @@ fn decision_line(n: &Need, now: i64) -> String {
 }
 
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
-/// levelled below critical, a plan approval), in Home's rank order, one line each with its pick,
+/// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
 /// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
 /// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
 /// ask is listed here each day until it is answered or closed.
