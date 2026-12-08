@@ -8,7 +8,7 @@ Install Termux, Termux:Boot and Termux:Widget from one source (F-Droid or the Te
 
 ```
 pkg install -y git
-git clone --depth 1 https://github.com/Kblack0610/.dotfiles ~/.dotfiles
+git clone --depth 1 https://github.com/kblack0610-lab/.dotfiles ~/.dotfiles
 ~/.dotfiles/.local/bin/termux-fleet-onboard
 ```
 
@@ -27,6 +27,8 @@ pkg upgrade
 ## The extra-keys row
 
 The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (`NXT` on SES, `C-u` on UP, `C-d` on DOWN) shows only while sliding. CPY opens tmux copy mode, where those two swipes scroll half a page. NTS opens today's daily note on the workstation's hub (Prefix+C-n); the notes icon on the home screen resumes the hub as you left it. There is no `-` or `/` key; type them on the soft keyboard. Volume-Up + Q hides the row when a hardware keyboard is attached.
+
+Before landing an edit to the profile, `tests/unit/termux_profile.bats` loads it the way Termux does: a property Termux does not read, a value out of range, an unknown key name or an extra-keys row that does not parse fails it. On the phone each of those is silent: Termux skips the property or shows the stock row.
 
 ## Reach the phone from the workstation
 
