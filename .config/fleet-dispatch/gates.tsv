@@ -25,4 +25,4 @@ pace	item	the fleet is at its pace target
 pass-cap	item	the pass started DISPATCH_PER_PASS items, its cap
 no-route	item	no source with room may run the item
 hidden	item	the item's project is a client's work project hidden on this machine
-state	item	the fleet state document is unreadable, so the pace target cannot be read
+state	item	the live session count is unreadable (the fleet state document or the run types check), so the pace target cannot be read

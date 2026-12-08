@@ -91,6 +91,6 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run skipped
-  assert_line --index 1 --partial '--item mine --why gate=hidden --by fleet-dispatch'
+  assert_line --index 1 --partial '--item mine --why gate=hidden --by fleet-dispatch -- mine'
   [ "${#lines[@]}" -eq 2 ] || fail "expected two skipped events, got: $output"
 }
