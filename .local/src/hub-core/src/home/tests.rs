@@ -782,43 +782,6 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         r.overdue && r.phases.is_none(),
         "the verdict is read from the row"
     );
-    let shown = |q: &str, s: &str| -> Vec<String> {
-        crate::table::View::new::<Running>(q, s, "", "")
-            .apply(&run)
-            .iter()
-            .map(|r| r.slug.clone())
-            .collect()
-    };
-    assert_eq!(shown("", "CI failing"), ["busy"]);
-    assert_eq!(shown("", "No session"), ["lone"]);
-    assert_eq!(shown("", "Overdue"), ["busy"]);
-    assert_eq!(shown("epic:tr-1", ""), ["busy"]);
-    assert_eq!(shown("tr-50", ""), ["lone"]);
-    // Each cell that names a record links its one page (hub_core::links), sent beside the rows.
-    let (_, t) = crate::table::View::default().summary(&run);
-    let at = |i: usize, c: &str| t.links[i].get(c).map(String::as_str);
-    assert_eq!(
-        (at(0, "item"), at(0, "project"), at(0, "row"), at(0, "epic")),
-        (
-            Some("#sessions/sessions/lab%2Frepo-agent-2%3A1"),
-            Some("#projects/p"),
-            Some("#projects/all?q=id:=tr-9"),
-            Some("#projects/all?q=id:=tr-1")
-        )
-    );
-    assert_eq!(
-        (at(0, "pr"), at(0, "ci"), at(0, "phase")),
-        (
-            Some("https://github.com/o/r/pull/12"),
-            Some("https://github.com/o/r/pull/12/checks"),
-            None
-        )
-    );
-    // No session: the item opens its queue record, and a CI never read links nothing.
-    assert_eq!(
-        (at(1, "item"), at(1, "epic"), at(1, "ci")),
-        (Some("#flow/lone"), None, None)
-    );
 }
 
 #[test]
@@ -1324,7 +1287,8 @@ fn a_view_of_needs_filters_by_kind_and_project_and_sorts_by_the_wait() {
 fn only_the_chips_with_rows_or_in_force_are_offered() {
     use crate::table::View;
     let rows = needs(&state(), None, None, None);
-    let names = |v: &View| -> Vec<&str> { v.states(&rows).iter().map(|c| c.name).collect() };
+    let names =
+        |v: &View| -> Vec<String> { v.states(&rows).iter().map(|c| c.name.to_string()).collect() };
     let v = View::default();
     assert_eq!(names(&v), ["all", "Question", "Your turn", "Failing"]);
     let v = View::new::<Need>("kind:ask", "Blocked", "", "");

@@ -279,6 +279,15 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   assert_line --index 1 --regexp ' set 300 from .* until .*, by hand$'
   assert_line --index 2 --regexp ' end, by hand$'
   [ "${#lines[@]}" = 3 ]
+  # no KEY: every key's sets and ends, oldest first, each line naming its key
+  run --separate-stderr "$ST" history --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | [.key, .op]]' <<<"$output")" \
+    "[[\"$K\",\"set\"],[\"pace.RESERVE_PCT\",\"set\"],[\"$K\",\"set\"],[\"$K\",\"end\"]]"
+  run "$ST" history
+  assert_success
+  assert_line --index 1 --regexp ' pace\.RESERVE_PCT set 5 standing, by hand$'
+  [ "${#lines[@]}" = 4 ]
   # a key never set has nothing recorded
   rm -f "$SANDBOX/history.jsonl"
   run "$ST" history $K --json

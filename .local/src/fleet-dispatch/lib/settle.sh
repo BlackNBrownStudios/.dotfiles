@@ -177,7 +177,7 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # agent row (#red, so fix-red works it) says what to do, then nothing more while it stands; no
 # human-sheet row and no page (ar-4765: a stuck item is the fleet's to fix, and triage asks the human
 # only for a step a final item names as theirs). A refused row is filed again on the next pass (file_row says each
-# refusal on stderr); a held one counts as filed, and stall_flush files it once intake reopens. $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
+# refusal on stderr). $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {
   local f="$DIR/stuck/$1" first='' filed=0 was='' now where
@@ -222,7 +222,7 @@ reap_close_ok() {
   return 1
 }
 
-# file_row <human|agent> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
+# file_row <human|agent|escalate> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
 # the agent board) of the board the item came from, else of the board project_board names for its
 # project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", the form
 # follow_moved_gates reads from a drop reason). Each caller's stamp files a row once; from the
@@ -230,17 +230,17 @@ reap_close_ok() {
 # notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
 # from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first
 # line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
-# While intake is held no board is asked: the row waits in stall_row and the answer starts "held:", which each
-# caller takes as filed (its stamp stays), so it is said once and stall_flush files it when intake reopens.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
 # board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
+# An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
+# valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
+# valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).
 file_row() {
   local prof sheet row b out re id='' rc=0 lane=() why=() what=sheet det=() l ef err=''
   [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
   for l in "${@:4}"; do [ -z "$l" ] || det+=(--detail "$l"); done
   IFS=$'\x1f' read -r prof sheet < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
-  if intake_held; then stall_row "$2" "$3"; return 0; fi
   row=$(item_board_row "$2")
   if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
   else b=$(project_board "$sheet"); sheet=${b:-$sheet}
@@ -251,54 +251,17 @@ file_row() {
   out=${out%%$'\n'*}   # the new row is the first line notes prints; a detail line under it may carry another id
   re='<!-- id:([A-Za-z0-9_-]+)'
   [[ $out =~ $re ]] && id=${BASH_REMATCH[1]}
+  if [ "$rc" = 6 ] && [ "$1" = escalate ]; then
+    say "the $sheet board did not take the escalation (notes exit 6${err:+: ${err:0:300}}), so it goes to the human sheet: $3"
+    echo "$(file_row human "${@:2}") (the $sheet board refused it: notes exit 6)"
+    return
+  fi
   case "$rc" in
-    0|3|4) rm -f "$(stall_file "$2" "$3")" ;;&
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
     *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
   esac
-}
-
-# intake_held -> 0 while the human's intake hold stands (stage_held intake). A switch that cannot be read is no
-# hold here: stage_held reads one as held to stop its stage, but a row parked on it would wait for a release
-# nobody can give, so file_row asks the board and notes decides.
-intake_held() { local h; h=$(stage_held intake) && [[ $h != *"cannot be read" ]]; }
-
-# stall_file <item json> <row> -> $DIR/stalled/<slug>.<sum of the row's kind, the text before its first colon>:
-# one record per item and kind, so reap_stuck's row and own_parked_pr's on one item do not overwrite each other.
-stall_file() { printf '%s/stalled/%s.%s\n' "$DIR" "$(jq -r .slug <<<"$1")" "$(cksum <<<"${2%%:*}" | cut -d' ' -f1)"; }
-
-# stall_row <item json> <row> -- intake is held (intake_held, the human's hold that only they release), so the
-# row file_row would file waits here, not on a board that refuses it every pass (notes exit 6; 2026-12-06: rows
-# for ucp#3693 and fin-8 were refused 23 times each, said only on stderr). The record keeps the first epoch and
-# the row; `fleet-dispatch stopped` lists it (stall_stopped) and the item's note says it. The caller takes the
-# "held:" answer as filed, so it comes once per row; stall_flush files it after the hold lifts.
-stall_row() {
-  local f first=''
-  f=$(stall_file "$1" "$2")
-  read -r first 2>/dev/null < "$f"
-  mkdir -p "${f%/*}" && printf '%s\n%s\n' "${first:-$(date +%s)}" "$2" > "$f"
-  agent-queue set "$(jq -r .slug <<<"$1")" "note=intake is held, so its row waits in fleet-dispatch stopped: ${2%% #*}" >/dev/null
-  echo "held: intake is closed, so the row waits in fleet-dispatch stopped"
-}
-
-# stall_flush -- after each reap: a held row whose item is done is dropped, and once intake is free each other
-# one goes to its board (file_row clears its record when a board takes it; a refusal is said there and tried
-# again next reap). An item agent-queue cannot read keeps its record, since a failed read is not a closed item.
-stall_flush() {
-  local f slug it held=0 where
-  [ -d "$DIR/stalled" ] || return 0
-  intake_held && held=1
-  for f in "$DIR"/stalled/*; do
-    [ -e "$f" ] || continue
-    slug=${f##*/} slug=${slug%.*}
-    it=$(agent-queue show "$slug" --json 2>/dev/null) || continue
-    if [ "$(jq -r .state <<<"$it")" = done ]; then rm -f "$f"; continue; fi
-    [ "$held" = 0 ] || continue
-    where=$(file_row agent "$it" "$(sed -n 2p "$f")")
-    logline "queue item $slug: intake reopened, so its held row went to its board: $where"
-  done
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
@@ -1321,7 +1284,6 @@ cmd_reap() {
   }
   pass_mark "reap wait"
   reap_once || rc=$?
-  stall_flush
   exec {fd}>&-
   return "$rc"
 }

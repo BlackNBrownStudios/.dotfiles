@@ -125,7 +125,9 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           carries no tag, read its log once and append the TAG: (or RUN_ID:, the
                           run a Steam upload ships) it names to SCHEDULES_RUN_TAGS
                           (run-tags.jsonl beside the ledger), which the hub's release graph joins;
-                          the ledger is never rewritten. Exit 1 when a log could not be read
+                          the ledger is never rewritten. Exit 1 when a log could not be read.
+                          Each pass does the same, within its budget, for every repo whose tracker
+                          names release workflows (buildWorkflows, deployWorkflows mapped to targets)
 
 Each pass also refreshes the PR store, SCHEDULES_PRS_DIR (else the prs store), one file per repo of the
 list (a prs-only repo is read for this alone: no runs, schedules or quarantine), <owner>__<repo>.jsonl (Forgejo: <host>__<owner>__<repo>.jsonl), one JSON row per PR each time
@@ -262,7 +264,7 @@ from schedules_sync.ledger import (
     stale_open,
     write_ledger,
 )
-from schedules_sync.nightly import oldest_open, pending, quarantine_pass, repo_failed, run_tags, runs, sync_repo, work
+from schedules_sync.nightly import after_ledger, oldest_open, pending, repo_failed, run_tags, runs, sync_repo, work
 from schedules_sync.prs import pr_stale, prs, prune_prs, prune_sync, sync_prs, sync_prs_cmd
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
 
@@ -470,7 +472,7 @@ def main(argv):
         if has_prs(forge, repo) and pr_bad(forge, repo, host, finished=finished):
             bad += 1
     write_json(STATE, {"generated_at": iso(t), "repos": out})
-    quarantine_pass(repos, last, t, spent)
+    after_ledger(repos, last, t, spent)
     print(STATE)
     return 1 if bad else 0
 

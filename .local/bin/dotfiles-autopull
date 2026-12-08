@@ -21,8 +21,9 @@
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also runs `cargo build --release` for each Rust tool linked into ~/.local/bin or by a
 # link the checkout tracks (agent-queue), first, since the deploy prunes a home link into a link that
-# dangles until its crate is built, and restarts a running unit named after one whose binary is newer than the unit (agent-web), then runs
-# the crate's deploy-check when it ships one (deploy_check: agent-web times every tab); notes, a
+# dangles until its crate is built, and restarts a running unit named after one whose binary is newer
+# than the unit (agent-web), then runs the crate's deploy-check when it ships one (deploy_check:
+# agent-web times every tab); notes, a
 # published copy, is rebuilt and republished through notes-bootstrap --build-only. A
 # persistent agentctl runner is one long-lived process that keeps the code it parsed at start, so
 # every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
@@ -194,18 +195,19 @@ deploy_check() {
   fi
 }
 
-# rust_targets -> the built binary path of each Rust tool, once: a link in ~/.local/bin into
-# <public checkout>/.local/src/<crate>/target/release/<bin> (build_local_rust_tools writes them), and
-# each of the checkout's crate_links (agent-queue), which dangles until its crate is built.
+# rust_targets -> the built binary path of each Rust tool, once: each of the checkout's crate_links
+# (agent-queue) first, since it dangles until its crate is built and the build budget is shared, then
+# a link in ~/.local/bin into <public checkout>/.local/src/<crate>/target/release/<bin>
+# (build_local_rust_tools writes them).
 rust_targets() {
   local link target
   {
+    crate_links "${REPOS[0]}" | cut -f2
     for link in "$BIN_DIR"/*; do
       [ -L "$link" ] || continue
       target=$(readlink "$link")
       case $target in "${REPOS[0]}"/.local/src/*/target/release/*) printf '%s\n' "$target" ;; esac
     done
-    crate_links "${REPOS[0]}" | cut -f2
   } | awk '!seen[$0]++'
 }
 
