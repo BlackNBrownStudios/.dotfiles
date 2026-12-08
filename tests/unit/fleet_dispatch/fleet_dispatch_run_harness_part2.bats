@@ -475,6 +475,35 @@ load 'fleet_dispatch_run_harness'
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }
 
+# ar-7915: a pass wrote hosts.json only at its end, so a cleared store conflict stayed on the bar for a 23-minute pass.
+@test "a kick that probed the workers rewrites the hosts snapshot, each row with a numeric probed epoch; a kick beside a pass leaves it" {
+  route_ready
+  acct main:ok
+  # The probe's ninth field is the worker's clock when it answered (`date +%s` after btime).
+  worker '2.0 16 1 50 0 1 - 1764640000 1764650000'
+  fleet_state 0
+  export FLEET_HOST=state
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  # A pass first, for the headroom and failure rates the kick's rows reuse; then a snapshot no probe wrote.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  echo '[]' > "$snap"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
+  assert_equal "$(jq -c '.[0].probed' "$snap")" 1764650000
+  jq -e 'all(.[]; .probed | type == "number")' "$snap" >/dev/null || fail "a row has no numeric probed: $(cat "$snap")"
+  # The kick read no queue for the rates: they are the last snapshot's, here the [] it replaced.
+  assert_equal "$(jq -c 'map(.fails)' "$snap")" '[null,null]'
+  # Negative control: a kick beside a pass outside its start phase (the mark names the kick itself, exec'd under the
+  # held lock) probes and may start, but leaves the snapshot to the pass's own write.
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  echo '[]' > "$snap"
+  run flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.beside-open"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
+  refute_output --partial 'a pass is in its start phase'
+  assert_equal "$(cat "$snap")" '[]'
+}
+
 # ar-7337: the bar's line under each worker (firing alerts, 7-day failure rate, last boot, why) reads this snapshot, never ssh.
 # done_on <slug> <host> <outcome> [finished] -- a finished item that ran on <host>, in the queue's done/ for today.
 done_on() {

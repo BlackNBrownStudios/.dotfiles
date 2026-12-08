@@ -631,7 +631,7 @@ main() {
     verdicts) cmd_verdicts ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
-    starved) cmd_starved ;;
+    starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;
