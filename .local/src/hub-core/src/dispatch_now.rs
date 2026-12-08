@@ -178,20 +178,22 @@ fn binding_of(h: &Value) -> Option<&'static str> {
     }
 }
 
-/// Every limit the last pass judged, from its `headroom.json`.
-pub fn limits(h: &Value) -> Vec<Limit> {
-    let bound = binding_of(h);
-    let mk = |key: &str, label: &str, now: String, cap: String, room: Option<String>, note: &str| Limit {
+fn row(key: &str, label: &str, now: String, cap: String, room: Option<String>, note: &str) -> Limit {
+    Limit {
         key: key.into(),
         label: label.into(),
         now,
         cap,
         room,
-        binding: bound == Some(key),
+        binding: false,
         note: note.into(),
-    };
-    let mut out = vec![
-        mk(
+    }
+}
+
+/// The limits every pass judges.
+fn fixed_limits(h: &Value) -> Vec<Limit> {
+    vec![
+        row(
             "pace",
             "Pace",
             format!("{} live", num(&h["total_live"])),
@@ -199,7 +201,7 @@ pub fn limits(h: &Value) -> Vec<Limit> {
             None,
             "live Claude sessions against the target",
         ),
-        mk(
+        row(
             "units",
             "Run units",
             num(&h["live_runs"]),
@@ -207,7 +209,7 @@ pub fn limits(h: &Value) -> Vec<Limit> {
             h["slots_free"].as_i64().map(|n| n.to_string()),
             "heavy 2, light 1",
         ),
-        mk(
+        row(
             "load",
             "Load",
             num(&h["load"]),
@@ -215,7 +217,7 @@ pub fn limits(h: &Value) -> Vec<Limit> {
             h["load_room"].as_f64().map(|_| num(&h["load_room"])),
             "the pace reads the lower of the 1-minute load and the busy cores",
         ),
-        mk(
+        row(
             "floor",
             "Run floor",
             num(&h["floor_live"]),
@@ -223,7 +225,7 @@ pub fn limits(h: &Value) -> Vec<Limit> {
             None,
             "under it a start passes the weekly pace",
         ),
-        mk(
+        row(
             "red",
             "Red floor",
             num(&h["red_live"]),
@@ -231,28 +233,31 @@ pub fn limits(h: &Value) -> Vec<Limit> {
             None,
             "under it a red passes the pace, load and fleet-assess",
         ),
-    ];
-    let per_pass = h["per_pass"].as_i64().unwrap_or(0);
-    if per_pass > 0 {
-        let mut l = mk(
-            "per_pass",
-            "Per pass",
-            num(&h["could_start"]),
-            per_pass.to_string(),
-            None,
-            "starts one pass may take",
-        );
-        l.binding = h["per_pass_limited"] == true;
-        out.push(l);
-    }
-    if let Some(projects) = h["project_share"]["projects"].as_object() {
-        let hours = num(&h["project_share"]["hours"]);
-        let total = num(&h["project_share"]["total"]);
-        let mut names: Vec<_> = projects.keys().collect();
-        names.sort();
-        for name in names {
+    ]
+}
+
+/// The per-pass cap, when the conf sets one (0 is none).
+fn per_pass_limit(h: &Value) -> Option<Limit> {
+    let cap = h["per_pass"].as_i64().filter(|n| *n > 0)?;
+    let mut l = row("per_pass", "Per pass", num(&h["could_start"]), cap.to_string(), None, "starts one pass may take");
+    l.binding = h["per_pass_limited"] == true;
+    Some(l)
+}
+
+/// One row per project the share cap counts.
+fn share_limits(h: &Value) -> Vec<Limit> {
+    let Some(projects) = h["project_share"]["projects"].as_object() else {
+        return Vec::new();
+    };
+    let hours = num(&h["project_share"]["hours"]);
+    let total = num(&h["project_share"]["total"]);
+    let mut names: Vec<_> = projects.keys().collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
             let p = &projects[name];
-            let mut l = mk(
+            let mut l = row(
                 "share",
                 &format!("Share: {name}"),
                 format!("{} of {total}", num(&p["n"])),
@@ -261,19 +266,25 @@ pub fn limits(h: &Value) -> Vec<Limit> {
                 &format!("items started in {hours}h"),
             );
             l.binding = p["full"] == true;
-            out.push(l);
-        }
+            l
+        })
+        .collect()
+}
+
+/// Every limit the last pass judged, from its `headroom.json`, the one that held it marked. A hold
+/// that is no limit (an account, fleet-assess) is a row of its own.
+pub fn limits(h: &Value) -> Vec<Limit> {
+    let bound = binding_of(h);
+    let mut out = fixed_limits(h);
+    for l in &mut out {
+        l.binding = bound == Some(l.key.as_str());
     }
+    out.extend(per_pass_limit(h));
+    out.extend(share_limits(h));
     if bound == Some("gate") {
-        out.push(Limit {
-            key: "gate".into(),
-            label: "Gate".into(),
-            now: h["held"].as_str().unwrap_or_default().into(),
-            cap: String::new(),
-            room: None,
-            binding: true,
-            note: String::new(),
-        });
+        let mut l = row("gate", "Gate", h["held"].as_str().unwrap_or_default().into(), String::new(), None, "");
+        l.binding = true;
+        out.push(l);
     }
     out
 }

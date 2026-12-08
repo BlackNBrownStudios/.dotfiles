@@ -7,12 +7,18 @@
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::get as read;
+use axum::{Json, Router};
 use hub_core::dispatch_now::{self, DispatchNow};
 use serde_json::Value;
 
 use crate::cache::off;
 use crate::{bad, ApiResult, Shared};
+
+/// The block's one route.
+pub fn routes() -> Router<Shared> {
+    Router::new().route("/api/dispatch/now", read(get))
+}
 
 /// Why the headroom file is not there, in the header read's own words.
 fn headroom_error(errors: &[String]) -> String {
