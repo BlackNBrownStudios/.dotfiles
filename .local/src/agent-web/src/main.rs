@@ -23,6 +23,7 @@ mod cli;
 mod costs;
 mod deliverables;
 mod departments;
+mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
 mod feed;
@@ -330,6 +331,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
+        .route("/api/dispatch/now", get(dispatch_now::get))
         .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))

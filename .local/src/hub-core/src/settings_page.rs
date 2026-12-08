@@ -152,6 +152,8 @@ pub struct ProjectRow {
     pub prio: &'static str,
     /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
     pub focus_until: String,
+    /// Its open rows (`progress.open`), what a project dispatch leaves waiting has queued up.
+    pub open: u32,
 }
 
 impl ProjectRow {
@@ -445,6 +447,7 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                 } else {
                     String::new()
                 },
+                open: s.progress.open,
             })
             .collect(),
         Err(error) => {

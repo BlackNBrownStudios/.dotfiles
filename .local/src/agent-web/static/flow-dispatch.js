@@ -4,6 +4,9 @@
 // hub_core::settings_page::DISPATCH_GROUPS names (dispatch, class mix, row kinds), edited as on
 // Settings, then each project's dispatch switch, share and focus. The fleet-wide switch is the
 // dispatch hold, the panel's own Hold button above; Reap and Restore are the link's actions there.
+// Above them all, "Dispatch now" (/api/dispatch/now, hub_core::dispatch_now): the last pass, each
+// limit it judged with the binding one marked, the queue's counts and the projects dispatch leaves
+// waiting.
 // The writes are settings.js's (`settingsSend`, `settingsProjectSet`, ...); its render repaints this
 // panel while Flow shows. The read happens only while the panel is picked (dashboards rule 10).
 
@@ -40,6 +43,64 @@ function dispatchProjects(g) {
     `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
 
+
+// "Dispatch now": the picture of the last pass. Read only while this panel is picked (queue.js
+// flowQ), at Flow's pace. A source that failed says so in its own line and leaves the rest.
+const dnow = { data: null, err: null };
+const DNOW_PATH = "/api/dispatch/now";
+// An outcome's hue (dashboards rule 5): a held pass is amber, a failed one red, a quiet one grey.
+const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", STALLED: "bad" };
+const DNOW_WAITS = { off: "starts none of its rows", backfill: "taken once no other board has a row" };
+
+function dnowPass(d) {
+  if (d.pass_error) return errPanel(d.pass_error, { card: true });
+  const p = d.last_pass;
+  if (!p) return `<div class="muted">No dispatch pass is recorded on this machine.</div>`;
+  const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : p.at;
+  const why = p.reason || (p.gate ? `stopped at ${p.gate}` : "");
+  return `<div><span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome)}</span> <span class="muted">${esc(when)}${p.started ? `, started ${p.started}` : ""}</span></div>` +
+    (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
+}
+
+// Ready and held are the rail's own counts (hub_core::queue::Queued): `-` when agent-queue sent none.
+const dnowCounts = (c) => {
+  const n = (v) => (v == null ? "-" : v);
+  return `${n(c.ready)} ready, ${n(c.held)} held by a gate, ${c.asks} waiting on an ask`;
+};
+
+function dnowLimits(d) {
+  if (d.limits_error) return errPanel(d.limits_error, { card: true });
+  const head = `<tr><th data-role="lead">limit</th><th>now</th><th>cap</th><th title="what is left under the cap">room</th><th></th></tr>`;
+  const rows = d.limits.map((l) => `<tr${l.binding ? ' class="warn"' : ""}><td class="n">${esc(l.label)}</td><td class="n">${esc(l.now)}</td><td class="n muted">${esc(l.cap || "-")}</td>` +
+    `<td class="n muted">${esc(l.room ?? "-")}</td><td>${l.binding ? '<span class="warn" title="what held the last pass">binding</span>' : `<span class="muted">${esc(l.note)}</span>`}</td></tr>`);
+  return tblPanel(head, rows);
+}
+
+function dnowWaiting(d) {
+  if (!d.waiting.length) return "";
+  const head = `<tr><th data-role="lead">project</th><th>dispatch</th><th title="its open rows">open</th><th></th></tr>`;
+  const rows = d.waiting.map((w) => `<tr><td class="n">${esc(w.project)}</td><td class="${w.dispatch === "off" ? "warn" : "muted"}" title="${esc(DNOW_WAITS[w.dispatch] || "")}">${esc(w.dispatch)}</td>` +
+    `<td class="n">${w.open}</td><td><a href="${hrefTo("section", "flow/controls")}" data-dnow-pick="${esc(w.project)}">switch</a></td></tr>`);
+  return secHead("", "Not taken now", d.waiting.length, "", "h3") + tblPanel(head, rows);
+}
+
+function dispatchNow() {
+  if (!dnow.data) return readPanel(dnow.err, "Reading the dispatch picture...");
+  const d = dnow.data;
+  return stalePanel(dnow.err) + secHead("", "Dispatch now", "", d.held ? "warn" : "", "h3") +
+    `<div class="panel">${dnowPass(d)}${d.held ? `<div class="warn">Held: ${esc(d.held)}</div>` : ""}` +
+    (d.counts ? `<div>${esc(dnowCounts(d.counts))}</div>` : errPanel(d.counts_error)) + `</div>` +
+    secHead("", "Limits", d.limits.length, "", "h3") + dnowLimits(d) + dnowWaiting(d);
+}
+
+// A project's name in the block puts it in the switch table's search, so its own row is the one shown.
+$("flow").addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[data-dnow-pick]");
+  if (!a) return;
+  e.preventDefault();
+  controlsT.view({ q: a.dataset.dnowPick });
+});
+
 // The dispatch groups, then the projects.
 function dispatchControls(d) {
   const groups = d.groups.filter((g) => g.inner === "dispatch").map((g) =>
@@ -47,9 +108,10 @@ function dispatchControls(d) {
   return groups + dispatchProjects(d.projects);
 }
 
+// The picture reads on its own source, so a settings read that failed leaves it drawn.
 function dispatchInner() {
-  return !sset.data ? readPanel(sset.err, "Reading the settings...")
-    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : dispatchControls(sset.data));
+  return dispatchNow() + (!sset.data ? readPanel(sset.err, "Reading the settings...")
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : dispatchControls(sset.data)));
 }
 
 // settings.js's render calls this while Flow shows: the panel repaints in place, and the field in

@@ -699,12 +699,12 @@ $("flow").addEventListener("keydown", (e) => {
 });
 
 // Flow's reads, all at once: the table, the rail, the projects the add form picks from (once), and
-// the picked panel's rows (Candidates, the inbox, the intake's hours, the settings intake and dispatch edit). A panel the
+// the picked panel's rows (Candidates, the inbox, the intake's hours, the settings intake and dispatch edit, and the dispatch picture). A panel the
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath()],
-  keys: ["/api/queue", "/api/flow", "/api/queue/projects", "/api/queue/candidates", "/api/outbox/review", "/api/log/intake/hours", "/api/settings"],
+    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), qDispatchShown() && DNOW_PATH],
+  keys: ["/api/queue", "/api/flow", "/api/queue/projects", "/api/queue/candidates", "/api/outbox/review", "/api/log/intake/hours", "/api/settings", "/api/dispatch/now"],
   got(p, path) {
     if (p.key === "/api/queue") return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
@@ -713,6 +713,7 @@ const flowQ = queryTab("flow", {
     if (p.key === "/api/outbox/review") return tri.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }
     if (p.key === "/api/settings") { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; }
+    if (p.key === "/api/dispatch/now") { if (p.data !== undefined) dnow.data = p.data; dnow.err = p.err; }
   },
   draw() {
     renderQueue();
@@ -724,7 +725,7 @@ const flowQ = queryTab("flow", {
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch
   // writes the candidates' snapshot. Outbox lines move in bursts: the panels wait for quiet.
   kinds: { queue: ["/api/queue", "/api/flow"], candidates: ["/api/queue/candidates"], settings: ["/api/settings"] },
-  ms: FLOW_REFRESH_MS, every: ["/api/flow"],
+  ms: FLOW_REFRESH_MS, every: ["/api/flow", "/api/dispatch/now"],
 });
 
 TABS.flow = {

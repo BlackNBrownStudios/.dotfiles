@@ -199,6 +199,7 @@ const QUERY_READY = {
   "/api/shepherd": ["shepherd-stats"],
   "/api/sessions/table": ["session-table", "agents", "queue"],
   "/api/sessions/capacity": ["session-capacity"],
+  "/api/dispatch/now": ["session-capacity", "queue", "queue-stats", "settings"],
   "/api/sessions/snapshot": ["session-snapshot"],
   "/api/watch": ["watch"],
   "/api/outcomes": ["ranked"],
