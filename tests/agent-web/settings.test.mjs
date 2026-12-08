@@ -87,8 +87,15 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-// `arg` is the inner tab shown: only it is drawn.
-const show = (p, arg = "") => { now = p; run(`st.tab = 'settings'; st.arg = '${arg}'`); Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
+// `arg` is the inner tab shown: only it is drawn. The page is query.js's answer, as a read leaves
+// it, so a write's invalidates and an event mark it stale.
+const show = (p, arg = "") => {
+  now = p; ctx.__p = served(p);
+  run(`st.tab = 'settings'; st.arg = '${arg}'; querySet(settingsPath(), __p)`);
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  run("settingsRender()");
+  return box.innerHTML;
+};
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -271,6 +278,7 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 test("each inner tab draws and reads only its own source, and each read runs only while its tab shows", async () => {
   nowLive = live();
   show(page([item()]));
+  run(`QUERY.delete("/api/settings")`); // never read yet
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
@@ -779,4 +787,17 @@ test("Flow's two project tables read /api/settings with their own view keys", as
   await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
   run("st.views.flow = ''; st.tab = 'settings'");
+});
+
+test("a prio set here marks Projects' list stale too (its cards show the prio); another field marks only the registry", async () => {
+  show(page([item()]));
+  answer = () => done;
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "prio", "focus")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), true, "Projects reads again on its next show");
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "intake", "off")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), false);
 });

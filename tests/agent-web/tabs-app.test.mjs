@@ -100,3 +100,102 @@ test("an opened project's page is the kept page at once while its one read runs,
   await p.answer({ "/api/projects/keptproj/page": { next_says: "fresh gate" } });
   assert.equal(p.run(`pst.page.keptproj.data.next_says`), "fresh gate", "an open reads it again and takes the answer");
 });
+
+test("a null session-options answer is no accounts, never a throw", async () => {
+  const p = page();
+  p.run("var __warned = []; console = { ...console, warn: (e) => __warned.push(String(e && e.message || e)) }");
+  await p.answer({ "/api/session-options": null });
+  assert.deepEqual(JSON.parse(p.run("JSON.stringify(st.accounts)")), []);
+  assert.deepEqual(JSON.parse(p.run("JSON.stringify(__warned.filter((w) => /accounts/.test(w)))")), [], "nothing warned about the answer");
+});
+
+// The open conversation, read whole at end 2 (app.js load), ready for new events (loadNewer).
+async function convo() {
+  const p = page();
+  await p.answer({});
+  p.run(`st.sel = { target: "hub/a:1", session: "s1" }; st.view = "transcript"; load()`);
+  await p.answer({ "/api/transcript": { start: 0, end: 2, events: [] } });
+  return p;
+}
+const NEWER = (at) => `/api/transcript?t=hub%2Fa%3A1&after=${at}`;
+
+test("new events read from the last end drawn: a storm while one read is out costs one more read, from where that one ended", async () => {
+  const p = await convo();
+  const from = p.sent.length;
+  p.run("loadNewer(); loadNewer(); loadNewer()");
+  await p.settle();
+  assert.deepEqual(p.reads(from), [NEWER(2)], "one read out for three events");
+  await p.answer({ [NEWER(2)]: { start: 2, end: 4, events: [] }, [NEWER(4)]: { start: 4, end: 4, events: [] } });
+  assert.deepEqual(p.reads(from), [NEWER(2), NEWER(4)], "one trailing read from the end the first brought, then none");
+  assert.equal(p.run("st.end"), 4);
+  p.run("loadNewer()");
+  await p.settle();
+  assert.deepEqual(p.reads(from).slice(2), [NEWER(4)], "the next event reads again from the end drawn");
+});
+
+test("a failed read of new events says so under the conversation, and the next read that lands clears it", async () => {
+  const p = await convo();
+  p.run("loadNewer()");
+  await p.answer({ [NEWER(2)]: 500 });
+  assert.match(p.el("newer-err").innerHTML, /Newer events not read/);
+  p.run("loadNewer()");
+  await p.answer({ [NEWER(2)]: { start: 2, end: 3, events: [] } });
+  assert.equal(p.el("newer-err").innerHTML, "");
+  assert.equal(p.run("st.end"), 3);
+});
+
+test("a read of new events never takes the whole conversation's entry, its path or its read out", async () => {
+  const p = await convo();
+  p.run("loadNewer()");
+  await p.settle();
+  assert.equal(p.run(`queryPeek("/api/transcript").path`), "/api/transcript?t=hub%2Fa%3A1", "the whole read's entry keeps its own path");
+  assert.equal(p.run(`queryPeek("/api/transcript").fetching`), 0, "and no read of another path is out on it");
+});
+
+// A one-off read beside a tab's view has its own entry (query.js `#name`): Daily's kept note and
+// the Board's view never become a report's body or one row's lookup.
+test("a report's body read never takes Daily's /api/focus: Daily's read out lands and its kept note stays its own", async () => {
+  const p = page();
+  await p.answer({});
+  p.run(`query("/api/focus?t=daily", { stale: 0, keep: true })`);
+  p.run(`readBody({ id: "r1", target: "journal/refs/r1" })`);
+  await p.answer({ "/api/focus?t=daily": { note: {}, sections: [] }, "/api/focus?t=journal": { note: {}, sections: [{ title: null, markdown: "report body" }] } });
+  assert.equal(p.run(`queryPeek("/api/focus").path`), "/api/focus?t=daily");
+  assert.equal(JSON.parse(p.store.get("aw:kept::/api/focus")).path, "/api/focus?t=daily", "the browser keeps Daily's note, not the report");
+  assert.match(p.run(`rps.body.r1.html`), /report body/);
+});
+
+test("Home's one-row lookup never takes the Board's /api/board view", async () => {
+  const p = page();
+  await p.answer({});
+  p.run(`query("/api/board?q=state%3Aopen", { stale: 0, keep: true }); hst.close["t-1"] = { why: "done" }; closeSheetRow("t-1", "p")`);
+  await p.answer({ "/api/board?q=state": { rows: [{ id: "b-1" }] }, "/api/board?q=id": { rows: [] } });
+  assert.equal(p.run(`queryPeek("/api/board").path`), "/api/board?q=state%3Aopen");
+  assert.equal(p.run(`queryPeek("/api/board").data.rows[0].id`), "b-1");
+  assert.match(p.run(`hst.close["t-1"].err`), /not open/, "the lookup still found no open row");
+});
+
+test("parking an ask drops its row from a copy: the answer the Parked list drew from is never changed in place", async () => {
+  const p = page();
+  await p.answer({});
+  p.run(`askst.open = true; pkd.refresh()`);
+  const table = { total: 2, shown: 2, q: "", state: "", facets: [], states: [], columns: [] };
+  await p.answer({ "/api/asks/parked": { rows: [{ id: "a1", question: "q1" }, { id: "a2", question: "q2" }], table } });
+  p.run(`var __was = queryPeek("/api/asks/parked").data; parkAsk("a1", false)`);
+  await p.settle();
+  assert.deepEqual(JSON.parse(p.run(`JSON.stringify(__was.rows.map((a) => a.id))`)), ["a1", "a2"], "the answer read is as it came");
+  assert.equal(p.run(`__was.table.total`), 2);
+  assert.deepEqual(JSON.parse(p.run(`JSON.stringify(pkd.data.rows.map((a) => a.id))`)), ["a2"], "the list drawn lost the row");
+  assert.equal(p.run(`pkd.data.table.total`), 1);
+});
+
+// Guard, not a fix: the outbox doc stays live (outbox.js sync says why a kept copy cannot work).
+test("the outbox doc is read live and never kept in this browser", async () => {
+  const p = page();
+  await p.answer({});
+  p.run("sync()");
+  await p.settle();
+  assert.ok(p.waiting().includes("/api/outbox"), "the doc is read");
+  await p.answer({ "/api/outbox": { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" } });
+  assert.deepEqual([...p.store.keys()].filter((k) => k.endsWith(":/api/outbox")), []);
+});

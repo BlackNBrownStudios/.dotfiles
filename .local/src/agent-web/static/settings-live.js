@@ -218,7 +218,8 @@ async function settingsLiveRefresh() {
   settingsRender();
 }
 
-// A write: busy until it answers, the refusal under its section, then the switches are read again.
+// A write: busy until it answers, the refusal under its section, then the switches are read again
+// (mutate's invalidates).
 // `undo` is the write an Undo posts: its own body, and no toast of its own.
 async function settingsLiveAct(kind, arg, undo = null) {
   const sec = liveSection(kind), was = slive.data;
@@ -229,7 +230,8 @@ async function settingsLiveAct(kind, arg, undo = null) {
   try {
     const body = undo ? undo.body : liveReq(kind, arg);
     const action = LIVE_ACTIONS[undo ? undo.kind : kind];
-    await mutate(action ? { action, params: body, ask: true, throws: true } : { route: `/api/settings/${LIVE_ROUTES[kind]}`, params: body, throws: true });
+    const reread = ["/api/settings/live"];
+    await mutate(action ? { action, params: body, ask: true, invalidates: reread, throws: true } : { route: `/api/settings/${LIVE_ROUTES[kind]}`, params: body, invalidates: reread, throws: true });
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
@@ -245,7 +247,6 @@ async function settingsLiveAct(kind, arg, undo = null) {
   catch (e) { slive.msg[sec] = e.message; }
   slive.busy = "";
   settingsRender();
-  settingsLiveRefresh();
 }
 
 // The first click of a dangerous button asks, its Yes sends; any other click drops the ask.

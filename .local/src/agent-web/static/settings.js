@@ -157,12 +157,11 @@ async function settingsPromote(key) {
   sset.busy = key; sset.msg[key] = "";
   settingsRender();
   try {
-    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, throws: true });
+    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, invalidates: ["/api/settings"], throws: true });
     if (r) sset.said[key] = r.output || "Promote ran.";
   } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
-  settingsRefresh();
 }
 
 // Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet; intake's and
@@ -220,22 +219,23 @@ async function settingsHistoryLoad(key) {
   settingsRender();
 }
 
-// A write: busy for its span, then the draft and history are dropped and the page is read again.
+// A write: busy for its span, then the draft and history are dropped and the registry is read again
+// (mutate's invalidates: whichever tab shows it, here or Flow's panels).
 async function settingsAct(key, path, body, done) {
   sset.busy = key; sset.msg[key] = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await mutate({ route: path, params: body, throws: true }); if (done) done(); delete sset.hist[key]; }
+  try { await mutate({ route: path, params: body, invalidates: ["/api/settings"], throws: true }); if (done) done(); delete sset.hist[key]; }
   catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
-  settingsRefresh();
 }
 
 // The pick's words as the route takes them: `normal` clears the focus, `focus` takes notes' default length, `focus:H` sets H hours.
 const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsWith("focus:") ? { prio: "focus", hours: Number(v.slice(6)) } : { prio: "focus" });
 
-// A project switch: busy for its write, then the page is read again; a refusal is shown above the table.
+// A project switch: busy for its write, then the registry is read again (and Projects' list, which a
+// prio moves); a refusal is shown above the table.
 async function settingsProjectSet(key, field, value) {
   if (field === "prio" && value === "keep") return;
   const [profile, name] = key.split("/");
@@ -243,12 +243,11 @@ async function settingsProjectSet(key, field, value) {
   sset.busy = "p:" + key; sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, throws: true });
-    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, throws: true });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, invalidates: ["/api/settings", "/api/projects"], throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, invalidates: ["/api/settings"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   sset.busy = "";
   settingsRender();
-  settingsRefresh();
 }
 
 function settingsSend(key) {

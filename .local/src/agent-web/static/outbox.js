@@ -103,7 +103,10 @@ async function putOutbox(base, text) {
 // One read or write at a time: a reply from an older state merged after a newer one would bring
 // back lines the sweep took. Asked again while one runs, it runs once more after, so a burst of
 // changes is one trailing save (no timer). The doc is read fresh each time and never kept in this
-// browser: its hash is the base a save names.
+// browser (no queryTab, no `keep`): a box drawn from a kept copy would show lines the sweep has
+// since taken as the reader's own, and the next save would put them back. Its hash is the base a
+// save names, and query.js owns neither that order nor the merge, so this loop is the doc's one
+// path for reads and writes (tabs-app.test.mjs checks no copy is kept).
 let syncing = null, syncAgain = false;
 function sync() {
   if (syncing) { syncAgain = true; return syncing; }

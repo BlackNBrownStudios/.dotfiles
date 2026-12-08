@@ -73,7 +73,7 @@ A **fleet worker's sessions** (razer-laptop and any other host in home-config's 
 
 ### Reads and writes in the page
 
-`static/query.js` is the one read layer in the browser, a plain-JS TanStack Query. A key is a path less its query string; each key holds one answer, its time, the read in flight and the last error.
+`static/query.js` is the one read layer in the browser, a plain-JS TanStack Query. A key is a path less its query string; each key holds one answer, its time, the read in flight and the last error. A `#name` after the path names a second key for the same route, never sent: a one-off read beside a tab's view (a report's body beside Daily's note, `#report`; Home's one-row lookup beside the Board, `#row`; the conversation's newer events, `#newer`) never takes that view's answer, kept copy or read in flight.
 
 - `query(path, {stale, keep})`: one fetch per key at a time; an answer younger than `stale` (default `QUERY_STALE_MS`, 30 s) comes from memory, and `keep` saves it in localStorage (one key per path and build, under 300 KB; the last build's go at load).
 - `queryPeek(path)`: what the key holds now, `{data, at, err, fetching, path, kept}`, from memory or else from what was kept; null when nothing is.
@@ -88,7 +88,7 @@ A failed read keeps the last answer and puts the reason in `err`, which the tab 
 - `button` is disabled with a spinner and `aria-busy="true"` in the click itself, until the write settles. The same write in flight (a double click) sends nothing, unless `repeat` (a keystroke).
 - `patch: {key: fn}` changes a kept key at once through `queryPatch`; a failure puts it back and says why in `say`, or in the page's write toast when there is no `say` (`throws` hands it to the caller's own `catch`).
 - `into: {key: fn(copy, answer)}` writes the record the route answered into the key with `querySet`. Records come from `POST /api/queue` and `/api/queue/bump` (`item`), `POST /api/action/<name>` (`record`, the output when it is JSON, and `item` for a queue item) and the `PUT /api/focus` and `/api/outbox` doc (`base`, where a 409 answers the doc as it is now). `POST /api/board` answers no record, so a board write patches and invalidates.
-- `invalidates` marks only those keys stale with `queryStale`, on success and on failure; nothing else reads again. A tab not on `query.js` yet passes its own re-read as a function.
+- `invalidates` marks only those keys stale with `queryStale`, on success and on failure: a tab showing one reads it again, the others on their next show, and nothing else is read. `patch` and `invalidates` take query keys only, never a tab's own re-read (`text.test.mjs` refuses a function).
 
 ## Auth
 

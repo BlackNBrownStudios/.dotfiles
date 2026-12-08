@@ -282,7 +282,8 @@ function sheetClose(n) {
 }
 
 // Read the row fresh off the board by its id, so a row changed since Home drew it fails the write
-// instead of closing the wrong line, then close it and read Home again.
+// instead of closing the wrong line, then close it and read Home again. The read has its own entry
+// (`#row`), so it never takes the Board's view of /api/board.
 async function closeSheetRow(id, project) {
   const c = hst.close[id] ??= {};
   if (c.busy) return;
@@ -291,7 +292,7 @@ async function closeSheetRow(id, project) {
   if (!v) { c.err = CLOSE_NEED[how]; renderHome(); return; }
   c.busy = true; c.err = ""; renderHome();
   try {
-    const got = await query(`/api/board?q=${encodeURIComponent(`id:=${id}`)}`, { stale: 0 });
+    const got = await query(`/api/board?q=${encodeURIComponent(`id:=${id}`)}#row`, { stale: 0 });
     const r = (got.rows || []).find((x) => x.id === id && (x.project || "") === project && x.state !== "done");
     if (!r) throw new Error(`${id} is not open on the ${project || "its"} sheet any more. Refresh, or close it on Projects' Board.`);
     await mutate({ route: "/api/board", params: { verb, [how]: v, ...rowTarget(r) }, invalidates: ["/api/board", "/api/projects"], throws: true });
