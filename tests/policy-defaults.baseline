@@ -127,7 +127,6 @@
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
-.local/lib/session-outcomes.sh SO_FORGEJO_GATE_WAIT
 .local/lib/session-outcomes.sh SO_REWORK_DAYS
 .local/lib/session-outcomes.sh SO_REWORK_VERIFY_DAYS
 .local/lib/store-auth.sh PROBE_TIMEOUT

@@ -10,6 +10,9 @@
 # one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
 # (host_creds: wt, dotfiles-autopull), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
+# The forge rules (forge_*, so_forgejo_hosts, so_forgejo_remote, so_forge_remote) are one-line calls of
+# fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
+# never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
 # (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, agent-queue, dotfiles-autopull, fleet-bench,
@@ -104,94 +107,55 @@ origin_store_name() {
   store_name "$host" "$repo"
 }
 
+# fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
+# fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every
+# function below is one call of it. The env seams it reads are exported to it here, since callers set
+# them as plain variables: SO_FORGEJO_HOSTS, AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_FORGEJO_TOKEN (a
+# token so_forgejo_auth read), SO_CURL, SO_RBW, SO_FORGEJO_ENTRY and SO_FORGEJO_GATE_WAIT. A link
+# dotfiles-autopull has not built yet exits 127, and says so.
+fleet_forge() (
+  bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
+  [ -x "$bin" ] || { echo "fleet-forge is not built at $bin: cargo build --release --manifest-path ${bin%/bin/fleet-forge}/src/fleet/Cargo.toml (dotfiles-autopull builds it)" >&2; exit 127; }
+  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_FORGEJO_TOKEN SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT
+  exec "$bin" "$@"
+)
+
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
 # says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
-# working tree, or on a fetched default branch of a non-GitHub remote, since a branch cut from a
-# GitHub copy the mirror has not reached lacks it (gungan-speak#16, hc-1694). forge-guard.py's
-# canonical() is the same rule.
-forge_marked() {
-  local markers=(.forgejo/workflows/mirror-to-github.yaml .forgejo/workflows/mirror-to-github.yml) rn ref
-  [ -n "$1" ] || return 1
-  [ -f "$1/${markers[0]}" ] || [ -f "$1/${markers[1]}" ] && return 0
-  [ -d "$1" ] || return 1
-  for rn in $(git -C "$1" remote 2>/dev/null); do
-    host_is_github "$(url_host "$(git -C "$1" remote get-url --push "$rn" 2>/dev/null)")" && continue
-    for ref in $(git -C "$1" for-each-ref --format='%(refname)' "refs/remotes/$rn/HEAD" "refs/remotes/$rn/main" "refs/remotes/$rn/master" 2>/dev/null); do
-      [ -n "$(git -C "$1" ls-tree --name-only "$ref" -- "${markers[@]}" 2>/dev/null)" ] && return 0
-    done
-  done
-  return 1
-}
+# working tree, or on a fetched default branch of a non-GitHub remote (gungan-speak#16, hc-1694).
+# forge-guard.py's canonical() is the same rule.
+forge_marked() { fleet_forge marked "$1"; }
 
-# forge_repo_name <checkout> -> the repo's name on its GitHub mirror (the key of its failover state):
-# the last path part of the first remote on github.com, else the name of the main checkout's directory,
-# so every worktree of a repo reads one state file. forge-guard.py's repo_name is the same rule.
-forge_repo_name() {
-  local rn url
-  for rn in $(git -C "$1" remote 2>/dev/null); do
-    url=$(git -C "$1" remote get-url --push "$rn" 2>/dev/null) || continue
-    case "$(url_host "$url")" in github.com|ssh.github.com|github.com-*) url_repo "$url" | sed 's#.*/##'; return 0 ;; esac
-  done
-  local main
-  main=$(main_checkout "$1") || return 1
-  basename "$main"
-}
+# forge_repo_name <checkout> -> the repo's name on its GitHub mirror (the key of its failover state),
+# else the main checkout's directory name. forge-guard.py's repo_name is the same rule.
+forge_repo_name() { fleet_forge repo-name "$1"; }
 
 # forge_failover_file <checkout> -> the path of the repo's failover state file. Its one writer is
 # forge-failover; it exists exactly while the repo lands on GitHub.
-forge_failover_file() { printf '%s/%s\n' "${FORGE_STATE_DIR:-$HOME/.local/state/forge}" "$(forge_repo_name "$1")"; }
+forge_failover_file() { fleet_forge failover-file "$1"; }
 
 # forge_failover_on <checkout> -- exit 0 while forge-failover has the repo landing on GitHub.
-# An empty or missing state directory answers without a git call: every reader asks per checkout.
-forge_failover_on() { compgen -G "${FORGE_STATE_DIR:-$HOME/.local/state/forge}/*" >/dev/null && [ -f "$(forge_failover_file "$1")" ]; }
+forge_failover_on() { fleet_forge failover-on "$1"; }
 
 # forge_canonical <checkout> -- exit 0 when the repo's canonical forge is Forgejo: it commits the
-# mirror workflow, the marker forge-guard.py reads (home-config), and forge-failover is not on. With
-# failover on, every reader (agent-land, forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
-forge_canonical() { forge_marked "$1" && ! forge_failover_on "$1"; }
+# mirror workflow and forge-failover is not on. With failover on, every reader (agent-land,
+# forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
+forge_canonical() { fleet_forge canonical "$1"; }
 
-# so_forgejo_hosts - the Forgejo hosts a lookup may send the token to, space-separated:
+# so_forgejo_hosts - the Forgejo hosts a lookup may send the token to, space-separated, no newline:
 # SO_FORGEJO_HOSTS when set (even empty), else the private nightly-measure runner conf's. A host
 # comes from transcript text, so one not listed is never called.
-so_forgejo_hosts() {
-  if [ -n "${SO_FORGEJO_HOSTS+set}" ]; then printf '%s' "$SO_FORGEJO_HOSTS"; return; fi
-  # shellcheck source=/dev/null # the private runner conf
-  ( . "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/nightly-measure.conf" 2>/dev/null
-    printf '%s' "${SO_FORGEJO_HOSTS:-}" ) || true
-}
+so_forgejo_hosts() { fleet_forge hosts; }
 
 # so_forgejo_remote CHECKOUT [REMOTE...] - "<remote> HOST/OWNER/REPO" of the first REMOTE (default:
 # each of the checkout's remotes) whose URL is on a host so_forgejo_hosts lists; rc 1 when none is.
-so_forgejo_remote() {
-  local dir="$1" name url host hosts
-  shift
-  hosts=" $(so_forgejo_hosts) "
-  [ -n "${hosts// /}" ] || return 1
-  # shellcheck disable=SC2046 # one remote name a word
-  [ $# -gt 0 ] || set -- $(git -C "$dir" remote 2>/dev/null)
-  for name; do
-    url="$(git -C "$dir" remote get-url "$name" 2>/dev/null)" || continue
-    host="$(url_host "$url")"
-    [ -n "$host" ] && [[ "$hosts" == *" $host "* ]] || continue
-    printf '%s %s/%s\n' "$name" "$host" "$(url_repo "$url")"
-    return 0
-  done
-  return 1
-}
+so_forgejo_remote() { fleet_forge forgejo-remote "$@"; }
 
 # so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
 # forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror
 # marker, forge_canonical, or its origin is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
 # other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
-so_forge_remote() {
-  local top
-  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || top=''
-  if forge_canonical "$top"; then
-    so_forgejo_remote "$1" || return 2
-  else
-    so_forgejo_remote "$1" origin || return 1
-  fi
-}
+so_forge_remote() { fleet_forge forge-remote "$1"; }
 
 # github_over_https -- route this process's git traffic for github.com over HTTPS, so the gh
 # credential helper (its token is in ~/.config/gh/hosts.yml, readable with nobody logged in)

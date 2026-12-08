@@ -6,6 +6,7 @@ pub mod acct;
 pub mod ask;
 pub mod call;
 pub mod clock;
+pub mod forge;
 pub mod hash;
 pub mod json;
 pub mod queue;
