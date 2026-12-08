@@ -11,3 +11,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "agent-queue"
 path = "src/bin/agent-queue.rs"
+
+[[bin]]
+name = "claude-acct"
+path = "src/bin/claude-acct.rs"
