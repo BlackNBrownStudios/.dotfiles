@@ -626,23 +626,32 @@ hosts_write() {
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
-# cmd_hosts [--json] -- who holds the fleet lease (fleet-lease status), then each worker in the
-# roster, as a pass would read it now.
+# cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the
+# roster, as a pass would read it now. The workers' rows are the last pass's (HOSTS_SNAP) while it is younger than
+# DISPATCH_KEPT_MIN: a read now probes every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That
+# kept read has no lease status, no stuck count (the pass runs no ssh for it) and no unplaceable items; --live reads now.
 cmd_hosts() {
-  local rows queue cap
-  fleet_roster_fetch
-  fleet_hosts >/dev/null
-  [ "${1:-}" = --json ] || fleet-lease status 2>&1
+  local a json='' now='' rows queue cap
+  for a in "$@"; do case $a in --json) json=1 ;; --live) now=1 ;; esac; done
+  if [ -n "$now" ] || ! rows=$(kept_read "$HOSTS_SNAP" '.[] | select(.holder != true)'); then
+    now=1
+    fleet_roster_fetch
+    fleet_hosts >/dev/null
+    [ -n "$json" ] || fleet-lease status 2>&1
+  fi
   cap=$(holder_cap)
-  [ "${1:-}" = --json ] || [ -z "$cap" ] || ! fleet-lease held >/dev/null 2>&1 ||
+  [ -n "$json" ] || [ -z "$cap" ] || ! fleet-lease held >/dev/null 2>&1 ||
     say "$FLEET_HOST holds the lease and runs at most $cap run units of its own, or the pace target when that is lower (DISPATCH_HOLDER_MAX_LIVE); the rest place on the workers"
-  probe_hosts "$(live_runs)"
-  queue=$(agent-queue list --json --state active 2>/dev/null)
-  rows=$(host_rows "$queue")
-  [ -n "$rows" ] || { [ "${1:-}" = --json ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
-  if [ "${1:-}" = --json ]; then printf '%s\n' "$rows"
+  if [ -n "$now" ]; then
+    probe_hosts "$(live_runs)"
+    queue=$(agent-queue list --json --state active 2>/dev/null)
+    rows=$(host_rows "$queue")
+  fi
+  [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
+  if [ -n "$json" ]; then printf '%s\n' "$rows"
   else printf '%s\n' "$rows" | jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live) free\t\(if .why == "" then "open" else .why end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)\(if (.booked_why // "") != "" then "; \(.booked_why), so its room is the whole-machine check" elif (.booked.cpu // 0) > 0 or (.booked.mem_pct // 0) > 0 then "; its k3s pods book \(.booked.cpu) cores and \(.booked.mem_pct)% of its memory" else "" end)"'
-    unplaced <<<"$queue"; fi
+    if [ -n "$now" ]; then unplaced <<<"$queue"; else kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'; fi
+  fi
 }
 
 # unplaced_lacking <roster json array> <dir> -> the workers listing <dir> that have no checkout of it, when every

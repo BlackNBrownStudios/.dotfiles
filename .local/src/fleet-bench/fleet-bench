@@ -29,12 +29,14 @@
 #                                pending asks in hub Home's order (hub needs --json), the ones
 #                                holding a live session listed first; --write also writes
 #                                asks.md and prints one line (hub needs --page pages them)
-#   fleet-bench ledger [--json|--check|--launches DIR...|--unlisted]
+#   fleet-bench ledger [--json|--check|--launches DIR...|--unlisted] [--live]
+#                                the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min); --live reads now
 #                                runners, timers, direct headless launches, verdict words,
 #                                asks, open board rows; --check fails when one may only shrink grew,
 #                                or on --unlisted's lines: a launch file with no row in the PIPELINES.md
 #                                launch table (LEDGER_PIPELINES), or a row whose file no longer launches
-#   fleet-bench rules [--json|--check|--scenarios|--gates [BASE]|--changed SINCE|--new [--days N|--since T] [--until D] [--json|--line]]
+#   fleet-bench rules [--json|--check|--scenarios|--gates [BASE]|--changed SINCE|--new [--days N|--since T] [--until D] [--json|--line]] [--live]
+#                                the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min); --live reads now
 #                                the rule register (RULES_REGISTER): kinds, confidence, actions, and each
 #                                rule's number re-measured; --check fails when one moved against its
 #                                recorded confidence, its measure died, or a rule's text left its source,
@@ -54,7 +56,8 @@
 #                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
 #                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
 #                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
-#   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]
+#   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
+#                                the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min); --live reads now
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
 #                                close_to_start_p90_s from BENCH_ROOM_LOG and the queue,
@@ -976,6 +979,8 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check: a chain watch probe's verdict and evidence
 # shellcheck source=../src/fleet-bench/landed-target.sh
 . "$BENCH_BIN/../src/fleet-bench/landed-target.sh"   # LANDED_JQ: ask_target, the target a landed item takes from its plan or its filer
+# shellcheck source=../src/fleet-bench/kept.sh
+. "$BENCH_BIN/../src/fleet-bench/kept.sh"   # kept: kpi, rules and ledger answered from their last run
 # shellcheck source=../src/fleet-bench/chain-plans.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_held_note: the plan KPIs and the plans they leave out
 

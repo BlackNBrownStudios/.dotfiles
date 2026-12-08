@@ -284,10 +284,10 @@ main() {
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;
-    ledger) shift; cmd_ledger "$@" ;;
-    rules) shift; cmd_rules "$@" ;;
+    ledger) shift; kept ledger "$@" ;;
+    rules) shift; kept rules "$@" ;;
     gates) shift; cmd_gates "$@" ;;
-    kpi) shift; cmd_kpi "$@" ;;
+    kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
     inflow) shift; cmd_inflow "$@" ;;
