@@ -226,8 +226,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
-  cap_load
-  local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -277,6 +276,7 @@ pass() {
     lines="$(project_inbox "$p")" || { rc=1; continue; }
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
+  held_waiting "$all" "$rec" || return 1   # counts the cap-held lines the fresh filter drops next (held.sh)
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
   leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
@@ -314,7 +314,7 @@ pass() {
 # inbox page and the proof.
 sweep() {
   local k before rc=0 verdict
-  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0
+  FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0; HELD_LINES=()
   HOLD_WAKE=""
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.

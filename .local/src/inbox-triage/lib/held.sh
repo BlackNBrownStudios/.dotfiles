@@ -4,10 +4,35 @@
 # chain event log's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses,
 # and agentctl-inbox-plan (cap_blocked); both set REASONS_TSV and source admission-table.sh.
 
+declare -gA HELD_LINES=()   # the lines counted held this sweep, by from, TAB, text (held_count); sweep resets it
+
+# held_count <from> <text>: one line counted held once a sweep, whichever pass or sweep step finds it,
+# so identical lines of one inbox count once.
+held_count() {
+  local k="$1"$'\t'"$2"
+  [ -z "${HELD_LINES[$k]:-}" ] || return 0
+  HELD_LINES[$k]=1; HELD=$((HELD + 1))
+}
+
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
-# `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
+# `held: <why>` and counted in left and held alike (a line held in an earlier sweep is counted held only: held_waiting). <why> starts `cap <board>:`, which pass reads to skip the line
 # while that board has no room and ask it again once it has (QUEUE.md "Admission").
-hold() { HELD=$((HELD + 1)); HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; }
+hold() { held_count "$1" "$2"; HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; }
+
+# held_waiting <lines json> <record_seen's json>: counts held (held_count) each of the sweep's lines
+# (objects with from and text) that a daily quota held in an earlier sweep and still holds (its held
+# map). They are not asked again while the board has no room, so the fresh filter skips them and the
+# sweep would report `left 0, held 0` over a full inbox (ar-8223); pass calls this before that filter.
+held_waiting() {
+  local from text out r=0
+  out="$(mktemp)" || return 1   # a file, since a command substitution drops the NUL record ends
+  jq -j --slurpfile rec <(printf '%s' "$2") '($rec[0].held // {}) as $held | .[] | select($held[.from + "\t" + .text])
+    | .from, "\u001f", .text, "\u0000"' <<<"$1" >"$out" || { say "the held lines did not read"; r=1; }
+  while IFS=$'\x1f' read -r -d '' from text; do
+    held_count "$from" "$text"
+  done <"$out"
+  rm -f -- "$out"; return "$r"
+}
 
 # cap_load: every board's room under the daily cap today (`notes ingest cap`), read into CAP_ROOMS
 # as {cap, room: {board: n}}; a board with no line has the whole cap. Unread, CAP_ROOMS is empty
@@ -76,18 +101,19 @@ urgent_rows() {
   done
 }
 
-# record_seen <script>...: the chain event log read for pass, {seen, near}. seen: the lines left or
+# record_seen <script>...: the chain event log read for pass, {seen, near, held}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before any <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
 # waits while that board has no room (read by cap_load before this) and is asked again once it has,
 # whenever the script changed. A line left for the planner (`plan: `, leave_for_plan) is the
 # planner's until it plans the line (a later `planned` record of the same words), so no sweep asks
-# it again; the same words typed again after that are new. near: for an outbox line asked
+# it again; the same words typed again after that are new. held: the seen lines whose newest record
+# is a cap hold the board still has no room for. near: for an outbox line asked
 # again, the projects the lines written beside it were filed to (they left the outbox with their
 # rows), from its newest left record that names them.
 record_seen() {
-  local since f none='{"seen": {}, "near": {}}'
+  local since f none='{"seen": {}, "near": {}, "held": {}}'
   since="$(for f in "$@"; do stat -c %Y "$(readlink -f "$f")" 2>/dev/null; done | sort -n | tail -1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
@@ -100,6 +126,8 @@ record_seen() {
                else select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full elif (.why // "" | startswith("plan: ")) then true else ((.ts | epoch) // 0) >= $since end))
                | {key: ((.from // "") + "\t" + .text), value: true} end] | from_entries | with_entries(select(.value))),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
-               | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \
+               | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries),
+       held: ([$r[] | {key: ((.from // "") + "\t" + .text),
+                       value: (.action == "left" and (.why // "" | startswith("held: cap ")) and full)}] | from_entries | with_entries(select(.value)))}' "$RECORD" \
     || { say "the chain event log did not parse; every line is asked as new"; echo "$none"; }
 }
