@@ -49,8 +49,10 @@ tokio::task_local! {
 }
 
 /// Runs a request's handler, and says whether any cache answered it a kept read that a write
-/// this server made since has outdated: the answer may not hold that write yet. A read in a task
-/// of its own counts only when its task says so (`within`); a refresh behind never does.
+/// this server made since has outdated: the answer may not hold that write yet. Any write counts,
+/// not only one to the asked key, so the page holds a settled write a little longer at worst. A
+/// read in a task of its own counts only when its task says so (`within`); the reads inside a
+/// cache's own refresh (a kept read built from other caches, a project page) never do.
 pub async fn stamped<F: Future>(handler: F) -> (F::Output, bool) {
     READ_BEFORE_WRITE
         .scope(Cell::new(false), async {

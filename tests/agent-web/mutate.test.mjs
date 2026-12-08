@@ -141,6 +141,26 @@ test("after a write settles, a read the server answered from before it shows the
   assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "blocked", "the server's value shows");
 });
 
+test("a later write's record goes over an earlier settled patch, and both hold over a read from before them", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.one = mutate({ route: "/api/board", params: { id: "a" }, patch: ${patchA} })`);
+  await p.settle();
+  await p.answer(200, { out: "ok" });
+  p.run(`globalThis.two = mutate({ route: "/api/board/close", params: { id: "a" }, into: { "/api/board": (d, r) => { d.rows[0].state = r.state; return d; } } })`);
+  await p.settle();
+  await p.answer(200, { state: "done" });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "done", "the record of the later write shows");
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "todo" }, { id: "b", state: "todo" }] }, { "x-before-write": "1" });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "done", "and holds over a read from before both writes");
+  p.run(`query("/api/board", { stale: 0 })`);
+  await p.settle();
+  await p.answer(200, { rows: [{ id: "a", state: "archived" }] });
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "archived", "a read from after them shows the server's value");
+});
+
 test("a write's record goes in under the patch of another write still in flight, which applies once", async () => {
   const p = page();
   p.hold("/api/queue", { n: 0, items: [] });

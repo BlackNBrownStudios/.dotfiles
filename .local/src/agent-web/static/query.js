@@ -71,13 +71,14 @@ function queryTell(e) {
   e.rev = ++queryRev;
   queryEach((t) => t.tell(e));
 }
-// What a key shows for an answer v: v with the patches on top (queryPatch), each on a copy. The
-// patch of a settled write stays on until a read the server answered from after the write lands,
-// as its cache answers the copy it kept from before (READ_BEFORE_WRITE) while it refreshes. v with
-// the settled patches is the base: an undo goes back to it and a write's own record (mutateInto) is
-// built on it; the patches of writes in flight go on top of it.
-function queryPinned(e, v, read) {
-  if (read && !READ_BEFORE_WRITE.has(v)) e.pins = e.pins.filter((p) => !p.settled);
+// What a key shows for an answer v: v with the patches on top (queryPatch, queryHold), each on a
+// copy. A settled write's patch and record stay on until a read that started after it settled
+// lands with an answer the server read after the write: its cache answers the copy it kept from
+// before (READ_BEFORE_WRITE) while it refreshes. `from` is a landing read's start (queryClock), 0
+// for any other answer. v with the settled patches is the base: an undo goes back to it and a
+// write's own record is built on it; the patches of writes in flight go on top of it.
+function queryPinned(e, v, from = 0) {
+  if (from && !READ_BEFORE_WRITE.has(v)) e.pins = e.pins.filter((p) => !(p.settled && p.at < from));
   e.base = e.pins.filter((p) => p.settled).reduce((d, p) => queryApply(p.fn, d), v);
   return e.pins.filter((p) => !p.settled).reduce((d, p) => queryApply(p.fn, d), e.base);
 }
@@ -95,7 +96,7 @@ function queryFetch(e, path) {
       const v = await api(path.split("#")[0]);
       // A newer read or a querySet owns the entry now: this answer is its caller's alone.
       if (seq !== e.seq) return v;
-      Object.assign(e, { path, data: queryPinned(e, v, true), at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
+      Object.assign(e, { path, data: queryPinned(e, v, from), at: Date.now(), from, kept: false, err: null, errPath: null, stale: e.staleAt > from, fetching: null, fetchPath: null, fetchFrom: 0 });
       if (e.keep) keptWrite(e);
       queryTell(e);
       return v;
@@ -167,7 +168,7 @@ function queryPatch(path, fn) {
   return {
     settle() {
       if (pin.settled || !e.pins.includes(pin)) return;
-      pin.settled = true;
+      Object.assign(pin, { settled: true, at: ++queryClock });
       e.base = queryApply(fn, e.base);
     },
     undo() {
@@ -181,6 +182,16 @@ function queryPatch(path, fn) {
       queryTell(e);
     },
   };
+}
+
+// queryHold(path, fn): a settled write's own record (mutate's into): fn(copy) builds it on the
+// base, under the patches of writes in flight, and it stays on top of the answers the server read
+// before the write, as a settled patch does. fn sets or drops, as a patch's does. Returns what the
+// key shows.
+function queryHold(path, fn) {
+  const e = queryEntry(path), v = e.pins.length ? e.base : e.data;
+  e.pins.push({ fn, settled: true, at: ++queryClock });
+  return queryPut(e, path, queryPinned(e, v));
 }
 
 // queryFresh(path, opts): a Promise of an answer whose read started after this call, for a caller

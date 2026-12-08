@@ -236,6 +236,13 @@ test("after a write settles, an answer the server read before it keeps the write
   p.q("/api/x", { stale: 0 });
   await p.answer("/api/x", { n: 1, m: "e" }, BEFORE_WRITE);
   assert.deepEqual(p.peek("/api/x").data, { n: "A", m: "e" });
+  // A read that started before the write settled may have been answered before the server's write:
+  // unstamped and still old, it keeps the write on top too.
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, m: "W" }))`);
+  p.q("/api/x", { stale: 0 });
+  p.run("pin.settle()");
+  await p.answer("/api/x", { n: 1, m: "f" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 1, m: "W" }, "a read from before the settle drops no settled write");
 });
 
 test("a failed re-read keeps the last answer and says why beside it", async () => {
