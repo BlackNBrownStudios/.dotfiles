@@ -24,6 +24,11 @@
 //! `flake_read::FLAKE_STALE_SECS` or one that does not parse shows its line above the table; no file
 //! draws nothing. The file is 16 MB, so it is parsed once per change (`flake_read::read`), and its
 //! change wakes the section as the ledger's does (`Paths::is_ledger_file`).
+//!
+//! The drawn body is kept for the reads it was drawn from (`SHOWN`): the ledger read, the flake
+//! file and the registry, each by identity, and the view keys. A reload, a second tab or the poll
+//! inside one ledger read answers it without drawing again; a lane that failed to load or a flake
+//! file that did not read is shown and drawn again on the next request.
 
 use std::sync::Arc;
 
@@ -43,10 +48,10 @@ use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::builds;
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, ReadCache, Same};
 
 /// The table view, under the section's own key prefix, and the run to show (a run id).
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Query {
     pub tq: String,
@@ -424,6 +429,25 @@ pub async fn keep_newest(items: (Vec<Item>, Option<String>)) {
     }
 }
 
+/// A refresh of a kept key draws the same body but for the flake table's ages, so the TTL only
+/// bounds how long a key nobody asks for again holds the slot, and its name is no read the page
+/// re-reads on. A cold key holds the slot while it draws, a first look at a picked run's `gh`
+/// download included.
+const SHOWN_SECS: u64 = 600; // mechanism: the key, not the TTL, ends a kept view
+type ShownKey = (
+    Same<Builds>,
+    Option<Same<flake_read::File>>,
+    Option<Same<project_map::Registry>>,
+    Query,
+);
+static SHOWN: ReadCache<Drawn, SHOWN_SECS, ShownKey> = ReadCache::new("tests-view");
+
+/// A drawn body, and whether every read under it landed (kept only then).
+struct Drawn {
+    body: String,
+    settled: bool,
+}
+
 /// The view `q` asks for.
 pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
     let b = match builds::current(items).await {
@@ -436,7 +460,51 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
             error: Some(e),
             ..Default::default()
         });
-    let registry = project_map::cached();
+    let sources = Sources {
+        builds: b,
+        flake,
+        registry: project_map::cached(),
+    };
+    shown(&SHOWN, sources, q, draw).await
+}
+
+/// What a view is drawn from, each a kept read.
+struct Sources {
+    builds: Arc<Builds>,
+    flake: Reading,
+    registry: Option<Arc<project_map::Registry>>,
+}
+
+/// `draw` of `src` for `q`, kept in `cache` while each read under it is the same one.
+async fn shown<F>(
+    cache: &ReadCache<Drawn, SHOWN_SECS, ShownKey>,
+    src: Sources,
+    q: Query,
+    draw: impl FnOnce(Sources, Query) -> F + Send + 'static,
+) -> String
+where
+    F: std::future::Future<Output = Drawn> + Send + 'static,
+{
+    let key = (
+        Same::of(&src.builds),
+        src.flake.file.as_ref().map(Same::of),
+        src.registry.as_ref().map(Same::of),
+        q.clone(),
+    );
+    let read = async move { Ok::<_, String>(draw(src, q).await) };
+    match cache.get_if(key, read, |d| d.settled).await {
+        Ok(d) => d.body.clone(),
+        Err(e) => failed(&["lanes", "repos"], e),
+    }
+}
+
+/// The view `q` asks for, drawn from `src`.
+async fn draw(src: Sources, q: Query) -> Drawn {
+    let Sources {
+        builds: b,
+        flake,
+        registry,
+    } = src;
     let runs = junit::pickable(&b, registry.as_deref());
     let ids = run_ids(&q.trun);
     let (repo, why) = choose_repo(&runs, &q.trepo, &ids);
@@ -471,7 +539,8 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
             errors,
         });
     }
-    render(
+    let settled = flake.error.is_none() && read.iter().all(|l| l.errors.is_empty());
+    let body = render(
         &Read {
             builds: &b,
             flake: &flake,
@@ -481,7 +550,8 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
             errors: why.into_iter().chain(lost).collect(),
         },
         &q,
-    )
+    );
+    Drawn { body, settled }
 }
 
 #[derive(Serialize)]
@@ -1209,5 +1279,53 @@ mod tests {
         assert_eq!(v["error"], serde_json::Value::Null);
         assert_eq!(v["repo"], serde_json::Value::Null);
         assert!(v["rows"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_second_request_on_the_same_reads_is_not_drawn_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache: ReadCache<Drawn, SHOWN_SECS, ShownKey> = ReadCache::new("test");
+        let drawn = Arc::new(AtomicUsize::new(0));
+        // A draw that counts itself, settled or not as asked.
+        let counted = |settled: bool| {
+            let n = drawn.clone();
+            move |_: Sources, _: Query| async move {
+                let body = n.fetch_add(1, SeqCst).to_string();
+                Drawn { body, settled }
+            }
+        };
+        let b = Arc::new(Builds::default());
+        let of = |b: &Arc<Builds>| Sources {
+            builds: b.clone(),
+            flake: Reading::default(),
+            registry: None,
+        };
+        let q = Query::default();
+        let first = shown(&cache, of(&b), q.clone(), counted(true)).await;
+        let again = shown(&cache, of(&b), q.clone(), counted(true)).await;
+        assert_eq!((first.as_str(), again.as_str()), ("0", "0"));
+        assert_eq!(drawn.load(SeqCst), 1, "the same reads and view draw once");
+        // negative controls: a refreshed ledger read is a new key, and an unsettled draw (a lane
+        // that failed to load) is shown and drawn again behind the next request.
+        let fresh = Arc::new(Builds::default());
+        assert_eq!(
+            shown(&cache, of(&fresh), q.clone(), counted(false)).await,
+            "1"
+        );
+        assert_eq!(drawn.load(SeqCst), 2, "a new ledger read draws again");
+        let (tx, behind) = tokio::sync::oneshot::channel();
+        let redraw = move |_: Sources, _: Query| async move {
+            let _ = tx.send(());
+            Drawn {
+                body: "redrawn".into(),
+                settled: true,
+            }
+        };
+        let late = shown(&cache, of(&fresh), q.clone(), redraw).await;
+        assert_eq!(late, "1", "the unsettled body is answered once more");
+        // a refresh never started drops the sender, so this fails rather than hangs
+        behind
+            .await
+            .expect("an unsettled body is drawn again behind the request");
     }
 }

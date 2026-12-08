@@ -201,13 +201,23 @@ async fn grid(
         source(wait, "infra", async move { s1.infra.infra().await }),
         source(wait, "queue", async move { s2.queue.queue().await }),
         source(wait, "queue-verdict", crate::queue::verdict()),
-        source(wait, "session-table", async move { s3.session_table.read(&s3).await }),
-        source(wait, "alerts", async move { s4.alerts.read(&s4.infra).await }),
+        source(wait, "session-table", async move {
+            s3.session_table.read(&s3).await
+        }),
+        source(
+            wait,
+            "alerts",
+            async move { s4.alerts.read(&s4.infra).await }
+        ),
         source(wait, "costs", crate::costs::read()),
-        source(wait, "schedules", async move { s5.schedules.read(&s5.alerts).await }),
+        source(wait, "schedules", async move {
+            s5.schedules.read(&s5.alerts).await
+        }),
         source(wait, "projects", crate::projects::kept()),
         source(wait, "board", crate::board::kept()),
-        source(wait, "home", async move { s6.home.get((), crate::HomeParts::read).await }),
+        source(wait, "home", async move {
+            s6.home.get((), crate::HomeParts::read).await
+        }),
     );
     let (sessions, alerts, costs, schedules) =
         (flat(sessions), flat(alerts), flat(costs), flat(schedules));
@@ -252,12 +262,12 @@ async fn grid(
     // A worker that died is a failed read, said on the Queue card, never no bottleneck.
     let pipeline = pipeline.and_then(|r| r);
     let grid = cards::grid(&cards::Reads {
-        sessions: sessions
-            .as_ref()
-            .map(|r| r.as_ref().map(|r| r.rows.as_slice()).map_err(String::as_str)),
-        waits: waits
-            .as_ref()
-            .map(|w| w.as_ref().map_err(|e| e.as_str())),
+        sessions: sessions.as_ref().map(|r| {
+            r.as_ref()
+                .map(|r| r.rows.as_slice())
+                .map_err(String::as_str)
+        }),
+        waits: waits.as_ref().map(|w| w.as_ref().map_err(|e| e.as_str())),
         silent: sessions
             .as_ref()
             .and_then(|r| r.as_ref().ok())
@@ -326,7 +336,11 @@ mod tests {
             source(wait, "costs", never),
             source(wait, "schedules", schedules)
         );
-        assert_eq!(at.elapsed(), Duration::from_secs(1), "answered at the bound");
+        assert_eq!(
+            at.elapsed(),
+            Duration::from_secs(1),
+            "answered at the bound"
+        );
         let (costs, schedules) = (flat(costs), flat(schedules));
         assert!(costs.is_none() && schedules.is_some());
         let all = cards::grid(&cards::Reads {

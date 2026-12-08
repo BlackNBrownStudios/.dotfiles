@@ -38,7 +38,7 @@ const REDS_EVERY: Duration = Duration::from_secs(60);
 const KINDS: [&str; 1] = ["queue"];
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
 /// A flush that writes no ledger line shows inside this.
-const PENDING_SECS: u64 = 60;
+const PENDING_SECS: u64 = 60; // mechanism: a backstop to the actions event, which clears it
 const PENDING_KINDS: [&str; 1] = ["actions"];
 
 /// Each table's view-key prefix, the same keys the page keeps in its URL (`Keys::of`). Five tables
@@ -107,7 +107,8 @@ impl Cache {
     /// The tab as `q` views it.
     pub async fn get(&self, infra: &infra::Cache, q: HashMap<String, String>) -> String {
         // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
-        let (read, pending) = tokio::join!(self.read(infra), self.pending(|| alerts::pending(&System)));
+        let (read, pending) =
+            tokio::join!(self.read(infra), self.pending(|| alerts::pending(&System)));
         match read {
             Ok(mut a) => {
                 alerts::with_pending(&mut a, pending);
