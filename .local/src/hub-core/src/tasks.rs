@@ -156,6 +156,36 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
+    /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
+    /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
+    /// the feed.
+    #[serde(skip_deserializing)]
+    pub stage: String,
+    /// Who put it there: a queue item's `from:` word (`human`, `board`, `shepherd`), or an inbox
+    /// line's source (`red`, `follow-up`, `capture`, `human`); set by [`all`].
+    #[serde(skip_deserializing)]
+    pub source: Option<String>,
+    /// The account the item ran on; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub account: Option<String>,
+    /// The slug of the queue item that works the task; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub item: Option<String>,
+    /// That item's session, PR and start stamp; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub session: Option<String>,
+    #[serde(skip_deserializing)]
+    pub pr: Option<String>,
+    #[serde(skip_deserializing)]
+    pub started: Option<String>,
+    /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
+    /// judge's verdict, and each reason no worker would start it; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub why: Option<String>,
+    #[serde(skip_deserializing)]
+    pub verdict: Option<String>,
+    #[serde(skip_deserializing)]
+    pub blocked: Vec<String>,
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -308,6 +338,16 @@ impl Row {
         )
     }
 
+    /// The task's key, the one every view and its page open it by: the board row's id, else its
+    /// queue item's slug, else an inbox line's raw text.
+    pub fn key(&self) -> &str {
+        self.id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(self.item.as_deref())
+            .unwrap_or(&self.raw)
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -325,7 +365,8 @@ impl Row {
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane",
-        "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage",
+        "source", "worker", "account",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent board, and
     // the epics; then every lane's tasks, open and closed, and the slices of them.
@@ -375,6 +416,11 @@ impl crate::table::Row for Row {
             "tag" if self.tags.is_empty() => Val::None,
             "tag" => Val::Text(self.tags.join(" ")),
             "rows" => self.children.map_or(Val::None, |c| Val::Text(c.words())),
+            "stage" if self.stage.is_empty() => Val::None,
+            "stage" => text(&self.stage),
+            "source" => some(self.source.as_deref()),
+            "worker" => some(self.worker.as_deref()),
+            "account" => some(self.account.as_deref()),
             _ => Val::None,
         }
     }
@@ -415,7 +461,12 @@ impl crate::table::Row for Row {
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
-        format!("{}/{project}\n{}", self.profile, self.raw).to_lowercase()
+        let line = if self.raw.is_empty() {
+            &self.text
+        } else {
+            &self.raw
+        };
+        format!("{}/{project}\n{line}", self.profile).to_lowercase()
     }
 
     /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
@@ -1480,6 +1531,8 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 }
 
 pub mod count;
+mod join;
+pub use join::{all, Sources, LABELS};
 #[cfg(test)]
 mod tests;
 pub mod waiting;
