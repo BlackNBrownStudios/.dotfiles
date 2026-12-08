@@ -64,9 +64,10 @@ cmd_judge() {
     judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
     return 0
   fi
-  # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
+  # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
+  # one that carries set: is the human's too (ask_sets_words).
   local policy floor; policy="$(judge_conf PROMPT "")"
-  if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+  if floor="$(human_floor "$(ask_text "$f")" "$f")" || floor="$(ask_sets_words "$f")"; then
     # shellcheck disable=SC2086 # a word list
     drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
@@ -205,12 +206,18 @@ human_said() {
 # succeed. A service we run is a row of home-config's credentials table (its first table, the
 # Service cell's first word, whole-word and case-blind), and the mint is its Admin path cell. An
 # rbw item is named whole, and only a specific name (one with a - . / _ or a digit) counts, so a
-# bare vendor word such as github never stands for one. A locked or absent vault is no match: rbw
-# is asked whether it is unlocked first, so post never opens an unlock prompt.
+# bare vendor word such as github never stands for one. rbw is asked whether it is unlocked first,
+# so post never opens an unlock prompt. Returns 0 when held, 1 when both checks looked and found
+# none, 2 when one could not look (the doc unreadable, the vault locked or absent, or `rbw list`
+# failed): an unseen credential is neither held nor free, so a caller that routes it to the human
+# acts on 1 alone (credential_unheld).
 held_credential() {
-  local text="$1" svc admin name
-  [ -r "$AGENT_ASK_CREDENTIALS_DOC" ] ||
-    echo "agent-ask post: $AGENT_ASK_CREDENTIALS_DOC unreadable; no service we run is checked (HOME_CONFIG)" >&2
+  local text="$1" svc admin name list unseen=1
+  if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
+    unseen=0
+  else
+    echo "agent-ask post: $AGENT_ASK_CREDENTIALS_DOC unreadable; no service we run is checked, and a credential ask is not routed to a row (HOME_CONFIG)" >&2
+  fi
   if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
     while IFS=$'\t' read -r svc admin; do
       [ -n "$svc" ] && grep -qiwF -- "$svc" <<<"$text" || continue
@@ -225,15 +232,23 @@ held_credential() {
       }' "$AGENT_ASK_CREDENTIALS_DOC")
   fi
   # shellcheck disable=SC2086 # a word list
-  timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1 || return 1
+  timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1 || return 2
   # shellcheck disable=SC2086 # a word list
+  list="$(timeout 5 $AGENT_ASK_RBW_CMD list 2>/dev/null)" || return 2
   while IFS= read -r name; do
     [[ "$name" =~ [-./_0-9] && ${#name} -ge 4 ]] || continue
     grep -qiwF -- "$name" <<<"$text" || continue
     printf 'a credential we hold in rbw: rbw get %s\n' "$name"
     return 0
-  done < <(timeout 5 $AGENT_ASK_RBW_CMD list 2>/dev/null)
-  return 1
+  done <<<"$list"
+  return $((1 + unseen))
+}
+
+# credential_unheld <text>: both checks of held_credential looked and none holds the credential.
+credential_unheld() {
+  local rc=0
+  held_credential "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # post_settle <file> <kind> <extra> <wait>: what settles a judged ask before any answer of the
@@ -255,19 +270,22 @@ post_settle() {
 # route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
 # 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
 # for every other post) for a credential we hold, an action ask that names no human-only capability
-# key, or a physical action, 1 when the ask is not routed. <extra> is non-empty for
+# key, or an action (a physical one, or a credential both checks looked at and found unheld: a sheet row, route_physical),
+# 1 when the ask is not routed. <extra> is non-empty for
 # a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
 # answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
 route_knowledge() {
-  local f="$1" held type keys
+  local f="$1" held type keys held_rc=0
   [ "$2" = question ] && [ -z "$3" ] || return 1
   type="$(field "$f" judge_type)"
   case "$type" in
     credential_or_account)
       # The question only: the context of an ask for an outside account often names a
       # service we run, and a refusal there would keep the real ask from the human.
-      if held="$(held_credential "$(field "$f" question)")" &&
-          close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null; then
+      held="$(held_credential "$(field "$f" question)")" || held_rc=$?
+      if [ "$held_rc" -eq 0 ]; then
+        # A held credential is never a human row: when the close fails the ask stays as it is.
+        close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null || return 1
         echo "agent-ask post: no ask filed: this asks for $held. If the credential you need is another service's, name only that one in the ask." >&2
         return 2
       fi ;;
@@ -281,8 +299,37 @@ route_knowledge() {
         return 2
       fi ;;
   esac
-  [ "$type" = human_physical_action ] && route_physical "$f" && return 2
+  case "$type" in
+    human_physical_action) route_physical "$f" post && return 2 ;;
+    # A credential no check could see is not known unheld, so only one both checks cleared is routed.
+    credential_or_account) [ "$held_rc" -eq 1 ] && route_physical "$f" post && return 2 ;;
+  esac
   return 1
+}
+
+# reroute_action <file>: the same route for a pending action ask that post left with the human (the
+# hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
+# and rejudge call it. A plain question only, as at post, and one no queue item waits on (its answer
+# releases that work, so the ask stays) and one no live session asked (it may be waiting on the ask). It refuses nothing: an unkeyed action, a held credential,
+# an unreadable queue, or a credential no check could see (held_credential rc 2) leave the ask as it is, since no asker is at the other end of a refusal.
+# Succeeds when the ask was routed.
+reroute_action() {
+  local f="$1" keys
+  [ "$(field "$f" status)" = pending ] && ! is_parked "$f" || return 1
+  [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" blocker)$(field "$f" audit_of)$(field "$f" resume)" ] || return 1
+  case "$(field "$f" judge_type)" in
+    human_physical_action) ;;
+    credential_or_account) credential_unheld "$(field "$f" question)" || return 1 ;;
+    *) return 1 ;;
+  esac
+  # A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
+  local sid
+  while IFS= read -r sid; do [ -z "$(live_row "$sid")" ] || return 1; done < <(ask_sessions "$f")
+  load_queue_asks
+  [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$(field "$f" id)" || return 1
+  keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
+  ! capability_unkeyed "$f" "$keys" >/dev/null 2>&1 || return 1
+  route_physical "$f" sweep
 }
 
 # capability_unkeyed <file> <keys>: when the ask's context names none of <keys> (the human-only
@@ -307,13 +354,15 @@ capability_unkeyed() {
   printf 'capability %s is no key of the human-only table\n' "$(head -n1 <<<"$named")"
 }
 
-# route_physical <file>: a physical action is no decision, so the pending ask becomes a row on the
-# project's human sheet and a resource hold `human-<id>` the waiting work checks (agent-hold check),
-# and is cancelled. Prints what was filed on stderr, nothing on stdout. Fails, filing no hold,
-# when the sheet row cannot be added (no sheet for the project), and the ask stays the human's.
+# route_physical <file> <when>: an action is no decision, so the pending ask becomes a `run(` row at
+# `#high` on the project's human sheet, which Needs you counts under To do (a `chore(` row with no
+# priority was never counted), and a resource hold `human-<id>` the waiting work checks (agent-hold
+# check), and is cancelled "routed at <when>" (post or sweep). Prints what was filed on stderr,
+# nothing on stdout. Fails, filing no hold, when the sheet row cannot be added (no sheet for the
+# project), and the ask stays the human's.
 # The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
 route_physical() {
-  local f="$1" id project profile board q hold row rid rc=0
+  local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
   board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
   q="$(board_text "$(field "$f" question)")"
@@ -323,26 +372,26 @@ route_physical() {
   # shellcheck disable=SC2086 # a word list
   if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask \
       "the human must: $q (agent-ask $id, a row on the $project sheet); release when done" >/dev/null 2>&1; then
-    echo "agent-ask post: a physical action, but hold $hold could not be set; the ask stays with the human" >&2
+    echo "agent-ask $when: an action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
-  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "chore($project): $q (agent-ask $id; when done: agent-hold release $hold)" 2>/dev/null)" || rc=$?
+  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>/dev/null)" || rc=$?
   # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
   if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask post: a physical action, but no row could be added to the $project sheet; the ask stays with the human" >&2
+    echo "agent-ask $when: an action, but no row could be added to the $project sheet; the ask stays with the human" >&2
     return 1
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
   [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
-  if ! close_ask cancelled "$id" "routed at post: a physical action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+  if ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask post: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
+    echo "agent-ask $when: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  echo "agent-ask post: no ask filed: a physical action is the human's to do, not to decide. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+  echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
 }
 
 ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }
@@ -364,7 +413,7 @@ standing_order_for() {
   [ -z "$(field "$f" audit_of)" ] && [ -z "$(field "$f" resume)" ] || return 1
   [ "$(field "$f" judge_level)" != critical ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   case "$(field "$f" judge_rule)" in external|knowledge) return 1 ;; esac
-  ! human_floor "$(ask_text "$f")" "$f" >/dev/null || return 1
+  ! human_floor "$(ask_text "$f")" "$f" >/dev/null && ! ask_sets_words "$f" >/dev/null || return 1
   key="$(field "$f" project)/$kind/$(ask_shape "$(field "$f" question)")"
   while IFS= read -r row; do
     [ "${row%=*}" = "$key" ] || continue

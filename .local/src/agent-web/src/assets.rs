@@ -103,6 +103,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
+    ("tasks.js", JS, include_bytes!("../static/tasks.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",
@@ -544,6 +545,29 @@ mod tests {
     }
 
     #[test]
+    fn the_runner_page_headers_are_hub_cores_columns() {
+        // Rule 8: each list on a runner's page draws the columns hub_core sorts and filters, in
+        // its order; the runs leave out what every row of one runner shares (its name, source, host).
+        use hub_core::fleet::{Call, Cell, Outcome, Score};
+        use hub_core::table::Row;
+        let keys = |name: &str| col_keys(FLEET_JS, &format!("const {name} = {{"));
+        assert_eq!(keys("ACT_COLS"), Outcome::COLUMNS);
+        assert_eq!(keys("CALL_COLS"), Call::COLUMNS);
+        assert_eq!(keys("EVAL_COLS"), Score::COLUMNS);
+        assert_eq!(keys("CELL_COLS"), Cell::COLUMNS);
+        let runs = keys("RUNS_COLS");
+        let job: Vec<&str> = hub_core::jobs::Job::COLUMNS
+            .iter()
+            .copied()
+            .filter(|c| runs.contains(c))
+            .collect();
+        assert_eq!(
+            runs, job,
+            "every run column is the Job table's, in its order"
+        );
+    }
+
+    #[test]
     fn the_project_headers_are_hub_cores_columns() {
         // Rule 8, as above; `"7d"` is a quoted key, so quotes come off each key here.
         use hub_core::table::Row;
@@ -860,10 +884,6 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let prefixes = |t: &[(&str, &str)]| {
-            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
-            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
-        };
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
         [
@@ -875,6 +895,25 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            (
+                "infra.js",
+                "PROV_PRE",
+                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
+        ]
+        .into_iter()
+        .chain(view_keys())
+        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
+        .collect()
+    }
+
+    /// The pages' table-name -> view-key prefix maps, each written once beside its route.
+    fn view_keys() -> [(&'static str, &'static str, String); 4] {
+        let prefixes = |t: &[(&str, &str)]| {
+            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
+            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
+        };
+        [
             ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
             (
                 "infra.js",
@@ -887,14 +926,11 @@ mod tests {
                 prefixes(&crate::infra::POOL_TABLES),
             ),
             (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+                "fleet.js",
+                "RUNNER_TABLES",
+                prefixes(&crate::fleet::RUNNER_TABLES),
             ),
         ]
-        .into_iter()
-        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
-        .collect()
     }
 
     /// `text` with the declaration of `name` swapped for `new`: from its `const` line to the first

@@ -6,7 +6,7 @@
 #       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
-#       A --running add (or a session's own claim) from a worktree session on a machine that is not the fleet lease holder records `host:` too, so the holder's reap checks that worker's tmux (hand_host).
+#       A --running add (or a session's own claim) on a machine that is not the fleet lease holder records `host:` too, with or without a worktree session, so the holder's reap checks that worker's tmux or Claude processes, not its own (hand_host).
 #       A headless Claude run (`claude -p`) is never the human: its add goes to the board and never starts at add, and its
 #       --want is refused (caller_headless, lib/caller.sh: the kind is `agent-panel caller`'s, never an env var's).
 #       --want names the channel a human's want came in by (`notes ptask add --want`): its story row gets #requested from
@@ -680,7 +680,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
   ($outboxed + [$board.rows[].details[]? | select(startswith("item: ")) | ltrimstr("item: ")]) as $waiting
   | ($items | map(select(.row) | (body) as $b | . + {open: (.state != "done"), lines: $b, n: ($b | join("\n") | norm)})
     | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $by
-  | (($board.rows[] | select(.lane == "agent" and all(.details[]; test("^(full|was):"))))
+  | (($board.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and all(.details[]; test("^(full|was):"))))
       | (.raw | norm) as $t | ([.raw, .details[]] | map(held | select(. != ""))) as $on | (.project + ":" + .id) as $key | ($by[$key] // []) as $all
       | ($all | map(select(.n != $t and (. as $i | $t | contains($i.n) | not) and (.n | length) > ($t | length) + 20
             and (.lines | novel($on) | join("\n") | norm | length) > 20))

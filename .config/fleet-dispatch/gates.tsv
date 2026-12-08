@@ -5,7 +5,7 @@ waits	row	the row waits on a gate tag (#after/, #pr/, a check) or an area anothe
 human	row	the row waits on the human: an open ask, rbw, or its line on the decision sheet
 shaping	row	the row needs shaping first (#plan, size L or XL, no brief)
 parent	row	the row has open child rows
-project-off	row	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off)
+project-off	row	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off), or backfill while another board has a row that qualifies (#dispatch/backfill)
 unlisted	row	dispatch lists no candidate for the row: its project is unlisted, or its kind, tier or worker is off
 hold	item	the dispatch stage is held (agent-hold dispatch)
 restore	item	a restore walk is reopening sessions

@@ -57,6 +57,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tasks;
 mod widget;
 mod worklog;
 
@@ -166,6 +167,9 @@ const AGENTS_SECS: u64 = 15;
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
 /// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
 const HOME_SECS: u64 = 30;
+/// Home's parts took 2.7 s at the median on razer: four times that (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const HOME_EVERY: Duration = Duration::from_secs(10);
 /// The Watch tab's sources: the fleet state and shepherd log (`classify`), and asks.
 const WATCH_KINDS: [&str; 2] = ["watch", "asks"];
 /// A session's status in the fleet state moves without an event too, so not kept past this.
@@ -215,7 +219,8 @@ fn new_state(
         fleet: fleet::Cache::new(events.subscribe()),
         shepherd: shepherd::Cache::new(events.subscribe()),
         live: cache::EventCache::new(events.subscribe(), &AGENTS_KINDS, "agents"),
-        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home"),
+        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home")
+            .at_most_every(HOME_EVERY),
         watch: cache::EventCache::new(events.subscribe(), &WATCH_KINDS, "watch"),
         events,
         watch_off,
@@ -531,7 +536,9 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.watch.clear();
         s.inbox.clear();
         projects::GATHERED.clear();
+        projects::written();
         board::KEPT.clear();
+        sprints::clear();
     }
     res
 }
@@ -1041,6 +1048,7 @@ async fn home_inputs(
 /// Home's reads that no other tab keeps: the fleet state with its live asks and the open
 /// proposals. `home_read` joins them with the queue, infra and board caches on each request, so
 /// Home is as fresh as the freshest of them and never caches another cache.
+#[derive(Serialize, Deserialize)]
 struct HomeParts {
     state: serde_json::Value,
     open: Result<Vec<hub_core::proposals::Proposal>, String>,
@@ -1347,7 +1355,10 @@ async fn tests_cases(
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
-async fn alerts_board(State(s): State<Shared>, Query(q): Query<alerts::Query>) -> Response {
+async fn alerts_board(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         s.alerts.get(&s.infra, q).await,

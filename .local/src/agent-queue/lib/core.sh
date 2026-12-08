@@ -160,17 +160,17 @@ hand_start() {
 # this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
 this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 
-# hand_host <session> -- this machine's fleet name when a session was recorded here, this machine is a
-# fleet worker (in the roster) and not the lease holder; else nothing. The session hand_start records
-# lives in this machine's tmux, and the holder's fleet-dispatch reap checks a session on its own tmux
-# unless the item says `host:` (as a dispatched item on a worker does): without it a live session on a
-# worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh 2026-11-23). `fleet-lease held`
-# exit 1 (another machine holds it, or this one never may) says non-holder; 2, no holder known, records
-# none. The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since
-# reap reads an unlisted host as a gone session.
+# hand_host -> this machine's fleet name when it is a fleet worker (in the roster) and not the lease holder;
+# else nothing. The item's run is on this machine, in a tmux session hand_start records or only as the Claude
+# ids it claims (a hub window, the main checkout), and the holder's fleet-dispatch reap reads an item with no
+# `host:` as its own: a live session on a worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh
+# 2026-11-23), and one with no tmux session was read by the holder's own agent-panel and processes, so
+# razer-laptop settled four live workstation sessions on 2026-12-07 and started a second session on one
+# (ar-4935 P3). `fleet-lease held` exit 1 (another machine holds it, or this one never may) says non-holder;
+# 2, no holder known, records none. The roster test keeps a host the reap cannot reach (one not in the
+# roster) off the item, since reap reads an unlisted host as a gone session.
 hand_host() {
   local rc=0 me
-  [ -n "${1:-}" ] || return 0
   fleet-lease held >/dev/null 2>&1 || rc=$?
   [ "$rc" = 1 ] || return 0
   me="$(this_host)"

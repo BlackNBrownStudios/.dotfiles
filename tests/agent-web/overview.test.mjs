@@ -65,7 +65,7 @@ const directory = () => dirAnswer([
 ]);
 const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
-  run("st.tab = 'kblab'");
+  run("st.tab = 'kblab'; queryStale(() => true)");
   run("TABS.kblab").show();
   await settled(); await settled();
   return box.innerHTML;
@@ -73,7 +73,7 @@ const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
 // A site root, as draw() opens the Overview.
 const drawRoot = async (id, d, secs = sections()) => {
   vitalsNow = d; secsNow = secs; reads.length = 0;
-  run(`st.tab = '${id}'`);
+  run(`st.tab = '${id}'; queryStale(() => true)`);
   run(`TABS.${id}`).show();
   await settled(); await settled();
   return box.innerHTML;
@@ -205,9 +205,9 @@ test("a hub-core site with no host in the list is named as not read", async () =
 
 test("a failed Directory read says why and keeps the last list", async () => {
   await draw(answer(vitals()), sections(), directory());
-  run("ovst.dirErr = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
+  run("dirT.err = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
   assert.match(box.innerHTML, /no site list set, so there is no Directory\., showing the last read/);
   assert.match(box.innerHTML, /Jellyfin/);
-  run("ovst.dir = null; drawOverview()");
+  run("dirT.data = null; drawOverview()");
   assert.doesNotMatch(box.innerHTML, /Jellyfin|showing the last read/);
 });

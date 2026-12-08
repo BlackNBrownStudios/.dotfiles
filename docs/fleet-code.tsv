@@ -1132,6 +1132,8 @@ fleet-dispatch	own_record	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_orphan	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	row_done_items	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	promote_cut	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	orphan_settle	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	unstart_orphans	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	reap_reconcile	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	ask_failed_rows	.local/src/fleet-dispatch/lib/reconcile.sh

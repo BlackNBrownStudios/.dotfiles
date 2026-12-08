@@ -67,7 +67,7 @@ asks_line() {
     | $head + join("; ") + $tail' <<<"$1"
 }
 
-# The page for these asks is hub's (`hub needs --page`, after every fleet-state pass).
+# The page for these asks is hub's (`hub needs --page` in hub-needs-page.service, after every fleet-state pass).
 cmd_asks() {
   local mode="${1:-}" rows out
   case "$mode" in ""|--write) ;; *) say "usage: fleet-bench asks [--write]"; return 2 ;; esac
