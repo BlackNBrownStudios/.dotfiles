@@ -4,7 +4,7 @@
 //! lines since the page last read comes back as 409 with the current doc for the page to merge.
 //! `GET /api/outbox/handled` is the same page's "Handled today": what intake did with its lines today
 //! (`hub_core::outbox::Step`), a table on the shared table under the `h` prefix, kept in an event
-//! cache like the review's.
+//! cache like `ReviewCache`.
 //! `ReviewCache` keeps the read of Flow's inbox (`hub_core::intake_review`): every line waiting in
 //! the outbox and the projects' inboxes, which the task list joins (`tasks::stage`, the inbox
 //! stage). The read is kept in an event cache, so a keystroke in the search re-reads nothing.

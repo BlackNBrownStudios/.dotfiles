@@ -227,7 +227,7 @@ const QUERY_READY = {
   "/api/fleet": ["judge-eval"],
   "/api/fleet/runner": ["judge-eval"],
   "/api/actions": ["actions", "queue", "alerts"],
-  "/api/tasks/work": ["worklog", "board"],
+  "/api/tasks/work": ["queue-ever", "board"],
   "/api/log/intake": ["intake"],
   "/api/log/bench": ["log-bench"],
   "/api/outbox/handled": ["outbox-steps"],
