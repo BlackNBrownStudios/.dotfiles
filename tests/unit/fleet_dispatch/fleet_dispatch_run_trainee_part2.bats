@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # The second of four files of fleet_dispatch_run_trainee.bats (see its header), split so CI shards can spread them (ar-5740).
-# The setup and fixtures both use are in fleet_dispatch_run_trainee.bash beside it.
+# The setup and fixtures all four use are in fleet_dispatch_run_trainee.bash beside them.
 # shard-seconds: 143 (measured, main run 45582720158; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_trainee'
