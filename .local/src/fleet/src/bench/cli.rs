@@ -45,8 +45,20 @@
 //! - `asks-page --last TEXT`: the digest page, the sessions sampled at TEXT.
 //! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
 //! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
+//!
+//! The rules ops (ledger.sh's register math over what it gathered):
+//!
+//! - `rules-states --register FILE --globals LIST`: the register's rows with their facts and
+//!   derived fields, as a pretty array, from the facts on stdin (a line a row: anchored, value,
+//!   limited, enforcer and why, joined by U+001F).
+//! - `rules-problems --today DATE`, `rules-summary`, `rules-scenarios` (exit 1 when a scenario is
+//!   stale) and `rules-prose-problems --baseline FILE`: that array, read on stdin, as the lines
+//!   `rules --check` and `rules` print.
+//! - `ledger-json`: the counts on stdin as `ledger --json`'s object.
+//! - `ledger-check --baseline FILE --keys LIST`: the counts on stdin over the baseline, a line a
+//!   count that grew or has no number, tagged `o ` (stdout) or `s ` (said).
 
-use super::{board, flow, kpi, ledger, outcomes, reds};
+use super::{board, flow, kpi, ledger, outcomes, reds, rules};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -57,6 +69,8 @@ pub use crate::call::EX_USAGE;
 enum Fail {
     Usage(String),
     Read(String),
+    /// Exit 1 with nothing to say: the op's answer, as a `grep -q` or a test gives it.
+    No,
 }
 
 impl From<String> for Fail {
@@ -169,6 +183,19 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         op if op.starts_with("reds-") => reds_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
+        op if op.starts_with("rules-") => rules_op(c)?,
+        "ledger-json" => {
+            flags_only(c, &[])?;
+            print(&(rules::ledger_json(&stdin_text()?)?.to_pretty() + "\n"))?;
+        }
+        "ledger-check" => {
+            flags_only(c, &["--baseline", "--keys"])?;
+            let (f, keys) = (need(c, "--baseline")?, need(c, "--keys")?);
+            let base = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+            let base = String::from_utf8_lossy(&base);
+            let lines = rules::ledger_check(&stdin_text()?, &base, keys)?;
+            print(&lines.iter().map(|l| l.clone() + "\n").collect::<String>())?;
+        }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
@@ -405,6 +432,64 @@ fn asks_op(c: &Call) -> Result<(), Fail> {
     print(&text.map_err(Fail::Read)?)
 }
 
+/// The rows rules-states printed, read from stdin.
+fn stdin_states() -> Result<Vec<json::Value>, Fail> {
+    match stdin_value()? {
+        json::Value::Arr(a) => Ok(a),
+        _ => Err(Fail::Read("stdin is not the rules' array".into())),
+    }
+}
+
+fn lines(l: &[String]) -> String {
+    l.iter().map(|l| l.clone() + "\n").collect()
+}
+
+fn rules_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "rules-states" => {
+            flags_only(c, &["--register", "--globals"])?;
+            let globals = need(c, "--globals")?;
+            let register = values_flag(c, "--register")?;
+            let home = std::env::var("HOME").unwrap_or_default();
+            let rows = rules::states(&register, &stdin_text()?, globals, &home);
+            print(&(json::Value::Arr(rows.map_err(Fail::Read)?).to_pretty() + "\n"))
+        }
+        "rules-problems" => {
+            flags_only(c, &["--today"])?;
+            let today = need(c, "--today")?;
+            let (out, err) = rules::problems(&stdin_states()?, today);
+            print(&lines(&out))?;
+            err.map_or(Ok(()), |e| Err(Fail::Read(e)))
+        }
+        "rules-summary" => {
+            flags_only(c, &[])?;
+            print(&lines(&rules::summary(&stdin_states()?)))
+        }
+        "rules-scenarios" => {
+            flags_only(c, &[])?;
+            let (out, ok) = rules::scenarios(&stdin_states()?);
+            print(&lines(&out))?;
+            if ok {
+                Ok(())
+            } else {
+                Err(Fail::No)
+            }
+        }
+        "rules-prose-problems" => {
+            flags_only(c, &["--baseline"])?;
+            let path = need(c, "--baseline")?;
+            let text = std::fs::read(path)
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).into_owned());
+            let line = rules::prose_problems(&stdin_states()?, text.as_deref(), path);
+            print(&lines(
+                &line.map_err(Fail::Read)?.into_iter().collect::<Vec<_>>(),
+            ))
+        }
+        op => Err(Fail::Usage(format!("no op {op}"))),
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &["--text", "--hourly"])
         .map_err(Fail::Usage)
@@ -419,6 +504,7 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("fleet-bench: store: {e}");
             1
         }
+        Err(Fail::No) => 1,
     }
 }
 
@@ -464,6 +550,25 @@ mod tests {
             "needs the rows"
         );
         assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
+        assert_eq!(run_args(&["rules-nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["rules-states", "--register", "/r"]),
+            EX_USAGE,
+            "needs --globals"
+        );
+        assert_eq!(run_args(&["rules-problems"]), EX_USAGE, "needs --today");
+        assert_eq!(run_args(&["rules-summary", "--x", "1"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["rules-prose-problems"]),
+            EX_USAGE,
+            "needs --baseline"
+        );
+        assert_eq!(
+            run_args(&["ledger-check", "--keys", "a"]),
+            EX_USAGE,
+            "needs --baseline"
+        );
+        assert_eq!(run_args(&["ledger-json", "x"]), EX_USAGE);
     }
 
     /// A scratch dir with an empty file and a file that is not JSON, and their paths.
