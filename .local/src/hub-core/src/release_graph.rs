@@ -9,8 +9,8 @@
 //! - release -> channels: a Deployment's version, else its commit; or the pin; or what the
 //!   channel reads live ([`reached`]).
 //! - run -> release: the Deployment whose URL names the run, else a run on the tag itself, else
-//!   the tag its run name names (`Release builds of <tag>`, `Steam (<game> of <run id>)`) or its log
-//!   named (`run-tags.jsonl`, [`RunTag`]).
+//!   the tag its run name names (`Release builds of <tag>`, `Steam (<game> of <run id>)`, a cut's
+//!   `Cut v<version>`) or its log named (`run-tags.jsonl`, [`RunTag`]).
 //! - run -> PR: a run on a PR's merge commit, else on its branch while it was open.
 //! - PR -> item -> row and session: the item whose `pr:` names it.
 //! - run -> owner: the live session on its branch, else the session of its PR's item.
@@ -353,11 +353,23 @@ pub struct RunTag {
     pub of: Option<u64>,
 }
 
-/// What a run names as its release: a tag, or another run whose tag it carries.
+/// What a run names as its release: a tag, another run whose tag it carries, or the tag a cut
+/// makes, which a failed cut never made.
 #[derive(Debug, Clone, PartialEq)]
 enum Named {
     Tag(String),
     Run(u64),
+    Cut(String),
+}
+
+/// The version a cut run cuts, from cut.yml's `run-name` (`Cut v0.5.8 at <sha>`, ucp#3567):
+/// `0.5.8`, whose tag is `v0.5.8`. The version is `X.Y.Z`, with any `-suffix` kept.
+pub(crate) fn cut_version(title: &str) -> Option<&str> {
+    let word = title.strip_prefix("Cut v")?.split_whitespace().next()?;
+    let core = word.split_once('-').map_or(word, |(c, _)| c);
+    let parts: Vec<&str> = core.split('.').collect();
+    let numeric = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    (parts.len() == 3 && parts.iter().all(numeric)).then_some(word)
 }
 
 /// What a run name names after its last ` of `: a tag (`Release builds of v0.5.0`) or, all
@@ -749,14 +761,19 @@ impl<'a> Graph<'a> {
         names.join(", ")
     }
 
-    /// What a run names as its release: its run name's tag or run (the workflow's `run-name:`,
-    /// never a commit message), else its log's.
+    /// What a run names as its release: its run name's tag, run or cut (the workflow's
+    /// `run-name:`, never a commit message), else its log's.
     fn named(&self, r: &Run) -> Option<Named> {
-        titled(&r.workflow).or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
+        titled(&r.workflow)
+            .or_else(|| cut_version(&r.workflow).map(|v| Named::Cut(format!("v{v}"))))
+            .or_else(|| self.logged.get(&(repo_key(&r.repo), r.id)).cloned())
     }
 
     /// run -> release, the run's own: the Deployment whose URL names the run, else a run on one
-    /// of the line's tags (a tag push), else the line's tag its name or log names.
+    /// of the line's tags (a tag push), else the line's tag its name or log names. A cut run
+    /// joins the tag it made; one that made none (it failed) joins that tag of its repo's one
+    /// release line all the same, so a failed cut shows on the release page; with several
+    /// release lines in the repo (a monorepo) it joins none and is not shown.
     pub fn release(&self, r: &Run) -> Option<RunRelease> {
         self.own(r, self.named(r).as_ref())
     }
@@ -776,8 +793,23 @@ impl<'a> Graph<'a> {
         };
         on(&r.branch).or_else(|| match named? {
             Named::Tag(t) => on(t),
+            Named::Cut(t) => on(t).or_else(|| {
+                Some(RunRelease {
+                    project: self.cut_line(&repo)?,
+                    tag: t.clone(),
+                })
+            }),
             Named::Run(_) => None,
         })
+    }
+
+    /// The project of `repo`'s one `release` line, the line its cuts tag; none with several.
+    fn cut_line(&self, repo: &str) -> Option<String> {
+        let mut of = self.i.lines.iter().filter(|(_, l)| {
+            l.line == "release" && l.repo.as_deref().map(repo_key).as_deref() == Some(repo)
+        });
+        let (project, _) = of.next()?;
+        of.next().is_none().then(|| project.clone())
     }
 
     /// Each run's PRs, owner and release. A run with no release of its own that uploads another
