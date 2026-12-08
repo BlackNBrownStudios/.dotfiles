@@ -1343,7 +1343,7 @@ fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet()
 // story, siblings in sheet order, then the rows under no epic; done rows and other projects'
 // parents never place an open row.
 /// Two epics with a story and a subtask, loose rows, a row under a closed epic, one under a
-/// parent on no sheet, a cycle of `#of/` links and another project's row.
+/// parent on no sheet, one under a plain row, a cycle of `#of/` links and another project's row.
 fn tree_feed() -> Feed {
     let fake = Fake {
         out: Ok(r#"{"today":"2026-12-07","rows":[
@@ -1358,6 +1358,8 @@ fn tree_feed() -> Feed {
                 {"project":"ar","lane":"agent","id":"ar-11","section":"next","rank":6,"text":"feat(z): under a closed epic","parent":"ar-10"},
                 {"project":"ar","lane":"agent","id":"ar-12","section":"next","rank":7,"text":"fix(c): loop a","parent":"ar-13"},
                 {"project":"ar","lane":"agent","id":"ar-13","section":"next","rank":8,"text":"fix(c): loop b","parent":"ar-12"},
+                {"project":"ar","lane":"agent","id":"ar-14","section":"next","rank":5,"text":"fix(d): plain root"},
+                {"project":"ar","lane":"agent","id":"ar-15","section":"next","rank":2,"text":"fix(d): under a plain root","parent":"ar-14"},
                 {"project":"ab","lane":"agent","id":"ab-1","section":"next","rank":1,"text":"fix(o): another project"}],
                 "done":[
                 {"project":"ar","lane":"human","id":"ar-10","type":"epic","section":"done","state":"done","text":"epic(z): shipped"},
@@ -1390,12 +1392,15 @@ fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
         ("ar-11", 1),
         ("ar-9", 0),
         ("ar-8", 0),
+        ("ar-14", 0),
+        ("ar-15", 1),
         ("ar-12", 0),
         ("ar-13", 0),
     ];
     let got: Vec<(&str, usize)> = tree.iter().map(|(i, d)| (i.as_str(), *d)).collect();
     // A closed epic is not on the chip, but its open row still hangs one level under it; a parent
-    // in no sheet or a cycle of #of/ links leaves a row loose.
+    // in no sheet or a cycle of #of/ links leaves a row loose, and a row under a loose row lists
+    // with it, not in the epics' run.
     assert_eq!(got, want);
     // NEGATIVE CONTROL: a sort the human picks wins over the tree's own order.
     let by_id: Vec<String> = View::new::<Row>("", "tree", "id", "asc")

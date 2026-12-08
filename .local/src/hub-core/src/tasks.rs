@@ -350,7 +350,6 @@ impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
-        "tree",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.

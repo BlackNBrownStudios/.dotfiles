@@ -99,8 +99,9 @@ pub trait Row {
     /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
     /// for a table whose rows carry no `tone` of their own.
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
-    /// A chip that opens in a column's order, ascending, instead of the table's own: one
-    /// `(chip, column)` each (Board's `tree`). A sort the human picks still wins.
+    /// A chip that opens in a `rank` key's order, ascending, instead of the table's own: one
+    /// `(chip, key)` each (Board's `tree`); the key need not be a column. A sort the human picks
+    /// still wins.
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[];
 
     fn val(&self, col: &str) -> Val;

@@ -181,7 +181,6 @@ const bDash = (v) => esc(v == null || v === "" ? "-" : v);
 // or "" when it is under none.
 const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i).epic, r.epic || r.parent) : "";
 
-
 // One line of the table, and the opened record under it. The title cell holds the row's title
 // and what the title leaves out (hub_core::text::title); the epic cell opens the epic. The
 // opened row has the whole line.

@@ -75,43 +75,51 @@ impl Feed {
 
     /// Give every row its `depth` and `tree` key: per project, the epics' trees first in sheet
     /// order, each row under its parent by the `parent` link (`#of/`), siblings in sheet order
-    /// (section, then rank), then the rows under no parent. A parent in another project, or on no
-    /// sheet, or a cycle of links, leaves the row a root of its own.
+    /// (section, then rank), then the loose rows, each with the rows under it. A parent in another
+    /// project or profile, or on no sheet, or a cycle of links, leaves the row a root of its own.
     fn tree_order(&mut self) {
-        type Key = (String, String);
+        type Key = (String, String, String);
         let place = |r: &Row| {
             let (section, rank) = r.sheet_key();
             format!("{section:02}{rank:020}")
         };
+        // A closed epic leaves the epics section but keeps its type, and its open rows its tree.
+        let epic = |r: &Row| r.is_epic() || r.r#type.as_deref() == Some("epic");
         let at = |r: &Row| -> Option<Key> {
             Some((
+                r.profile.clone(),
                 r.project.as_deref()?.to_lowercase(),
                 r.id.as_deref()?.to_lowercase(),
             ))
         };
-        let nodes: std::collections::HashMap<Key, (Option<String>, String)> = self
+        let nodes: std::collections::HashMap<Key, (Option<String>, String, bool)> = self
             .rows
             .iter()
             .chain(&self.done)
-            .filter_map(|r| Some((at(r)?, (r.parent.clone(), place(r)))))
+            .filter_map(|r| Some((at(r)?, (r.parent.clone(), place(r), epic(r)))))
             .collect();
         for r in self.rows.iter_mut().chain(&mut self.done) {
             let project = r.project.as_deref().unwrap_or_default().to_lowercase();
             let mut path = vec![place(r)];
             let mut up = r.parent.clone();
+            // A tree under an epic lists before the loose rows; one under a plain row stays with it.
+            let mut epic_root = epic(r);
             while let Some(id) = up.take() {
                 if path.len() > TREE_LINKS {
                     // A cycle of `#of/` links: the row is a root of its own.
                     path.truncate(1);
+                    epic_root = epic(r);
                     break;
                 }
-                if let Some((next, p)) = nodes.get(&(project.clone(), id.to_lowercase())) {
+                let key = (r.profile.clone(), project.clone(), id.to_lowercase());
+                if let Some((next, p, epic)) = nodes.get(&key) {
                     path.push(p.clone());
                     up = next.clone();
+                    epic_root = *epic;
                 }
             }
             r.depth = path.len() - 1;
-            let loose = r.depth == 0 && !r.is_epic();
+            let loose = !epic_root;
             path.reverse();
             r.tree = format!(
                 "{}/{project}/{}/{}",
