@@ -2,7 +2,6 @@
 # fleet-dispatch, reap: the row of an ended item (merge proof, orphans, shared sessions) and the ask and #after gates it settles.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 74 (estimated from the 215 s its source file measured over 87 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

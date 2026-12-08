@@ -196,10 +196,14 @@ pick_stop() {
 
 # start_round_run -- launch every item start_round_pick picked at once (start_item_launch, each in its own
 # subshell), then replay each one's output and finish it in pick order (start_round_one). rc 1 when
-# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops.
+# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops. Then each worker a
+# launch started on pulls its store once for all of them (worker_store_pull), the workers at once, after the round's
+# start lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is now
+# the round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close).
 start_round_run() {
-  local d i rc stop=0
+  local d i rc stop=0 h
   local -a pids
+  local -A pull=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
@@ -213,9 +217,22 @@ start_round_run() {
     wait "${pids[i]}"; rc=$?
     cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
     start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
+    [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || pull[${r_host[i]}]+=" ${r_slug[i]}"
   done
   rm -rf "$d"
+  pids=()
+  for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" & pids+=("$!"); done
+  [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
   [ "$stop" = 0 ]
+}
+
+# round_pull <host> <slugs> -- worker_store_pull for a round's starts on <host>, saying its seconds: the start step
+# line of a round's start leaves its pull out.
+round_pull() {
+  local t=$SECONDS
+  # shellcheck disable=SC2086 # the slugs split into words
+  worker_store_pull "$1" $2
+  say "start: store pull on $1 for${2}: $(( SECONDS - t ))s"
 }
 
 # start_round_one <i> <rc> <cause> -- finish round item <i> of start_items, whose launch exited <rc> saying <cause>
@@ -682,8 +699,10 @@ prep_floor() {
 # start_item_launch <i> <dir> -- launch round item <i> (start_items' r_* arrays) through start_run, run in a
 # background subshell beside the round's other launches: its stdout, stderr and START_CAUSE go to <dir>/<i>.out,
 # .err and .cause for start_items to replay in pick order; its exit is start_run's. A dry run launches nothing.
+# START_PULL leaves the worker's store pull to start_round_run, once a worker for the round.
 start_item_launch() {
-  local i=$1 d=$2 rc=0
+  # shellcheck disable=SC2034 # start_fresh reads it
+  local i=$1 d=$2 rc=0 START_PULL=round
   {
     if [ "$DRY" = 1 ]; then :
     elif [ "${r_harness[i]}" = claude ]; then
