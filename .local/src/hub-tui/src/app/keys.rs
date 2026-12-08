@@ -4,6 +4,13 @@ use super::*;
 
 impl App {
     pub(super) fn go(&mut self, t: Tab) {
+        // The Tasks list is agent-web's; the TUI's all-tasks list is Projects' Board.
+        let t = if t == Tab::Tasks {
+            self.pv.show_board(&mut self.tv);
+            Tab::Projects
+        } else {
+            t
+        };
         self.tab = t;
         self.scroll = 0;
         self.infra_open = None;

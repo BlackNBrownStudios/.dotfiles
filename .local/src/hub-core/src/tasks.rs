@@ -388,7 +388,8 @@ impl crate::table::Row for Row {
         "done",
     ];
     const FACETS: &'static [&'static str] = &[
-        "section", "type", "area", "epic", "project", "lane", "priority", "state",
+        "section", "type", "area", "epic", "project", "lane", "priority", "state", "stage",
+        "source",
     ];
     // A row link (`links::Kind::Row`, `id:=<id>`) opens the row on the default chip, open epic or not.
     const PIN: &'static str = "id";
@@ -435,6 +436,11 @@ impl crate::table::Row for Row {
     /// is not work that can start, so it lists on `held`. An `id:=` term still finds any row, epic,
     /// held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
+        // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
+        // an epic, a deliverable with its own chip, stays off it.
+        if !self.stage.is_empty() {
+            return !self.is_epic();
+        }
         self.lane == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 

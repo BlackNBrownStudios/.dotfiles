@@ -63,6 +63,13 @@ pub fn parse(s: &str) -> Option<Req> {
     {
         return Some((Tab::parse(to)?, Some(arg)));
     }
+    // The Tasks list is agent-web's; the TUI's all-tasks list is Projects' Board, searched.
+    if tab == Tab::Tasks {
+        return Some((
+            Tab::Projects,
+            Some(format!("board {asked}").trim().to_string()),
+        ));
+    }
     Some((tab, q))
 }
 
@@ -260,6 +267,12 @@ mod tests {
             Some((Tab::Projects, Some("board".into()))),
             "the old Board tab is Projects' Board inner tab"
         );
+        assert_eq!(
+            parse("tasks stage:running"),
+            Some((Tab::Projects, Some("board stage:running".into()))),
+            "the web's Tasks tab is Projects' Board here"
+        );
+        assert_eq!(parse("tasks"), Some((Tab::Projects, Some("board".into()))));
         assert_eq!(parse("nonsense bnb/demo"), None);
     }
 
