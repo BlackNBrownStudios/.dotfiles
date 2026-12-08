@@ -44,8 +44,6 @@ pub const CAP_SPLIT: &str = "notes-cap-split";
 pub const CAP_EPIC: &str = "notes-cap-epic";
 /// The cap's count: a `--dup` joins an open row.
 pub const CAP_DUP: &str = "notes-cap-dup";
-/// Ingest itself: fleet-bench's own red for a watch on `ingest_bypass`, which files past the outbox and the cap.
-pub const INBOX_BYPASS: &str = "notes-inbox-bypass";
 
 /// The ids of the active rows.
 #[derive(Debug, Default, PartialEq)]
@@ -168,7 +166,6 @@ mod tests {
             CAP_SPLIT,
             CAP_EPIC,
             CAP_DUP,
-            INBOX_BYPASS,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }
