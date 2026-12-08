@@ -29,7 +29,7 @@ const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], sin
 // same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
 // so a filter or a page change keeps them; `busy` names the action running.
 const tri = tblTab({
-  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review", query: true,
+  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review",
   hint: "search, or project:dotfiles source:red -lane:agent",
   shown: () => st.tab === "flow" && !!$("q-inbox"),
   state: { approved: new Set(), busy: "", said: null, built: false, timer: null },
@@ -121,30 +121,31 @@ function triRender() {
   paint(el, triHtml());
 }
 
-// One action-table row through mutate, after `ask` when the row asks first; then reads the review again
-// and says what the CLI printed or why it refused.
+// One action-table row through mutate, after `ask` when the row asks first; the review is read again
+// (mutate's invalidates) and the panel says what the CLI printed or why it refused.
 async function triRun(name, params, ask) {
   tri.busy = name; tri.said = null;
   triRender();
   try {
-    const r = await mutate({ action: name, params, ask, throws: true });
+    const r = await mutate({ action: name, params, ask, invalidates: ["/api/outbox/review"], throws: true });
     if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   tri.busy = "";
-  await triRead();
+  triRender();
 }
 
-// A project's inbox switched through Settings' writer, `notes projects` under it; then a read.
+// A project's inbox switched through Settings' writer, `notes projects` under it; the review and the
+// registry are read again.
 async function triSet(key, value) {
   const [profile, name] = key.split("/");
   tri.busy = "inbox"; tri.said = null;
   triRender();
   try {
-    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, throws: true });
+    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, invalidates: ["/api/outbox/review", "/api/settings"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   tri.busy = "";
-  await triRead();
+  triRender();
 }
 
 // What each row button asks and runs, [row, params, ask]; a prompt said no to runs nothing (null).

@@ -197,6 +197,8 @@ cpuset_count() {
   awk -v s="$1" 'BEGIN { n = split(s, r, ","); for (i = 1; i <= n; i++) c += split(r[i], e, "-") == 2 ? e[2] - e[1] + 1 : 1; print c }'
 }
 
+# probe_hosts <live_runs> [worker] -- one ssh to each placed worker; with <worker>, only that one, placed or not
+# (hand_host_why: a hand start asks the one worker it names).
 probe_hosts() {
   local name place max listed bad repos out h ready why answers mode
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
@@ -208,7 +210,8 @@ probe_hosts() {
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
   while IFS='|' read -r name place max listed bad repos; do
-    [ "$place" = true ] || continue
+    [ -z "${2:-}" ] || [ "$name" = "$2" ] || continue
+    [ "$place" = true ] || [ -n "${2:-}" ] || continue
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     mode=_; [ -z "${HOST_KIT[$name]+x}" ] || mode=kept listed=''
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
@@ -285,6 +288,15 @@ host_why() {
     echo "$1: load $load on $acores ${agent}cores is over the $MAX_LOAD pace"
   fi
   return 0
+}
+
+# hand_host_why <host> <item json> -> why a hand start of the item on that worker would overfill it, or nothing:
+# host_why's own answer (its fleet_max_live units, its memory floor, its pace), from a probe of that one worker
+# now, as a pass reads it. A pass's start is placed by host_why already, so only a hand start asks. About 29 hand
+# starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
+hand_host_why() {
+  probe_hosts "$(live_runs)" "$1"
+  host_why "$1" "$(weight_units "$(jq -r '.weight // "light"' <<<"$2")")"
 }
 
 # host_cores <name> <nproc> -> the cores a worker's pace divides by: its agent_cores, else the nproc its probe read.

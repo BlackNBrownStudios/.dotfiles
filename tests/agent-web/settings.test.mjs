@@ -47,7 +47,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "ci.js", "actions.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -87,8 +87,15 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-// `arg` is the inner tab shown: only it is drawn.
-const show = (p, arg = "") => { now = p; run(`st.tab = 'settings'; st.arg = '${arg}'`); Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
+// `arg` is the inner tab shown: only it is drawn. The page is query.js's answer, as a read leaves
+// it, so a write's invalidates and an event mark it stale.
+const show = (p, arg = "") => {
+  now = p; ctx.__p = served(p);
+  run(`st.tab = 'settings'; st.arg = '${arg}'; querySet(settingsPath(), __p)`);
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  run("settingsRender()");
+  return box.innerHTML;
+};
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -268,27 +275,29 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   run("st.arg = ''");
 });
 
-test("each inner tab draws and reads only its own source, and each poll runs only while its tab shows", async () => {
+test("each inner tab draws and reads only its own source, and each read runs only while its tab shows", async () => {
   nowLive = live();
   show(page([item()]));
+  run(`QUERY.delete("/api/settings")`); // never read yet
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
   await tick(); await tick();
   assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
   assert.doesNotMatch(box.innerHTML, /data-in="switches"/, "Fleet draws no other part");
-  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"]]) {
+  // Watches shares Switches' read, which is still fresh: it draws from it and reads nothing.
+  for (const [id, want, sec] of [["switches", ["/api/settings/live"], "settings-switches"], ["watches", [], "settings-watches"]]) {
     asked = [];
     run(`innerGo("settings", "${id}")`);
     await tick(); await tick();
-    assert.deepEqual(reads(), [url], `${id} reads ${url} alone`);
+    assert.deepEqual(reads(), want, `${id} reads ${want.join() || "nothing"} alone`);
     assert.match(box.innerHTML, new RegExp(`<div data-in="${id}"><h2 class="sec" id="sec-${sec}"`));
     assert.equal((box.innerHTML.match(/<div data-in=/g) || []).length, 1, `${id} draws only itself`);
   }
   run(`innerGo("settings", "fleet")`);
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false);
   run(`innerGo("settings", "watches")`);
-  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live poll keeps running on Watches");
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live read keeps running on Watches");
   run("st.tab = 'stack'");
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false, "and stops once the tab is left");
   run("st.tab = 'settings'; st.arg = ''");
@@ -778,4 +787,17 @@ test("Flow's two project tables read /api/settings with their own view keys", as
   await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
   run("st.views.flow = ''; st.tab = 'settings'");
+});
+
+test("a prio set here marks Projects' list stale too (its cards show the prio); another field marks only the registry", async () => {
+  show(page([item()]));
+  answer = () => done;
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "prio", "focus")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), true, "Projects reads again on its next show");
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "intake", "off")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), false);
 });
