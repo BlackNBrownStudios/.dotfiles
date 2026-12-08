@@ -77,13 +77,6 @@ defaults:
   run:
     shell: bash -e {0}
 
-# How many times a pool shard's load a hosted shard carries: the weights job turns a tier's pool
-# seats into up to this many pool shards each (tests/shard.sh --matrix), and each shard's split
-# loads a pool shard at 1/this of a hosted one (tests/shard.sh lpt; the measured ratios are at the
-# fast job's "The shard's files" step).
-env:
-  SHARD_HOSTED_SPEED: 3
-
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
@@ -470,6 +463,7 @@ jobs:
           PICKED: ${{ needs.weights.outputs.picked }}
           WEIGHTS_TABLE: ${{ needs.weights.outputs.table }}
           SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}
+          SHARD_HOSTED_SPEED: 3
         run: |
           if [ -n "$WEIGHTS_TABLE" ]; then
             printf '%s\n' "$WEIGHTS_TABLE" >"$RUNNER_TEMP/weights.tsv"

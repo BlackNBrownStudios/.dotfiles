@@ -34,10 +34,7 @@
 #                                   (the earlier tier on a tie) and taking that tier's last hosted
 #                                   shard; unset or empty, every shard is pool; with $SHARD_FORK
 #                                   non-empty, every shard is hosted (a fork's code never runs on the
-#                                   home pool); a tier's pool seats then become up to $SHARD_HOSTED_SPEED
-#                                   pool shards each, no more than its uncapped count (one per
-#                                   $SHARD_SECONDS) needs, since a pool shard carries 1/speed of a
-#                                   hosted one's load; pool_shards is the tier's pool count, for the split above
+#                                   home pool); pool_shards is the tier's pool count, for the split above
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
@@ -179,12 +176,9 @@ lpt() {
 matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
-  local picked arg tier max files total n u i t sep="" seats best runner kind fits=0 run=0 speed=${SHARD_HOSTED_SPEED:-1}
-  local -a tiers=() ns=() us=() ks=() kinds=()
+  local picked arg tier max files total n i t sep="" seats best runner kind fits=0 run=0
+  local -a tiers=() ns=() ks=() kinds=()
   [[ ${SHARD_HOSTED_FREE-} =~ ^([0-9]+)?$ ]] || die "SHARD_HOSTED_FREE '$SHARD_HOSTED_FREE' is not a whole number of runners"
-  if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
-    die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
-  fi
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
   shift
@@ -197,20 +191,19 @@ matrix() {
     [ "$tier" != editors ] || [ -n "$files" ] || continue
     kind=lean
     [ "$tier" != editors ] || kind=editors
-    total=0 n=1 u=1
+    total=0 n=1
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
     # its 1 s median would size a full pick to a shard or two that run into the job's cap.
     if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$(pfx "$tier")" '!/^#/ && substr($2, 1, length(tier)) == tier { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
-      n=$max u=$max
+      n=$max
     elif [ -n "$files" ]; then
       total=$(weigh "$tier" "$files" | awk -F'\t' '{ s += $1 } END { printf "%.0f", s }')
-      u=$(((total + SHARD_SECONDS - 1) / SHARD_SECONDS))
-      ((u >= 1)) || u=1
-      n=$u
+      n=$(((total + SHARD_SECONDS - 1) / SHARD_SECONDS))
+      ((n >= 1)) || n=1
       ((n <= max)) || n=$max
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
-    tiers+=("$tier") ns+=("$n") us+=("$u") ks+=(0) kinds+=("$kind") run=$((run + n))
+    tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") run=$((run + n))
   done
   # The pool seats: the shards past the hosted slots free right now. Why: GitHub's hosted cap is
   # one for the whole account, and the old split (CI_POOL_SHARDS, a fixed pool count per run) gave
@@ -235,22 +228,6 @@ matrix() {
     ((ns[best] - ks[best] > 0)) || break
     ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
   done
-  # A tier's pool seats become up to speed pool shards each, no more than its uncapped count
-  # needs. Why: <max> counts hosted shards, and a pool shard runs on one core at 1/speed of a hosted
-  # one's pace. With all 39 shards of a full pick on the pool, each unit shard carried 689 of the
-  # pick's 22039 predicted seconds and 17 of them hit the job's 10-minute cap on both tries of
-  # PR #4893 (run 47910697827, 2026-12-07).
-  for t in "${!tiers[@]}"; do
-    ((ks[t] > 0)) || continue
-    n=$(awk -v k="${ks[t]}" -v v="$speed" 'BEGIN { printf "%d", k * v }')
-    u=$((us[t] - (ns[t] - ks[t])))
-    ((u >= ks[t])) || u=${ks[t]}
-    ((n <= u)) || n=$u
-    ((n >= ks[t])) || n=${ks[t]}
-    run=$((run + n - ks[t])) ns[t]=$((ns[t] + n - ks[t])) ks[t]=$n
-  done
-  # GitHub runs at most 256 jobs of one matrix and fails the run past that.
-  ((run <= 256)) || die "the matrix has $run shards, past GitHub's 256 jobs a matrix: lower a <max> or SHARD_HOSTED_SPEED"
   [ -z "${SHARD_HOSTED_FREE-}" ] || [ -n "${SHARD_FORK-}" ] || {
     seats=0
     for t in "${!tiers[@]}"; do seats=$((seats + ks[t])); done
