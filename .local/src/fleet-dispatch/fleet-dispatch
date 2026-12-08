@@ -30,7 +30,7 @@
 #                                    unowned rows first, and board_unowned_rows=N; rc 1 above that KPI bar, rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
-#                                    one line per held stage of flow.json (promote, dispatch, land, intake)
+#                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on

@@ -260,7 +260,7 @@ pub struct Link {
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
-    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`).
+    /// The agent-hold resource its switch writes (`hold-set`, `hold-release`); empty when it has no switch.
     pub hold: String,
     /// What a click on its switch does.
     pub switch: Toggle,
@@ -301,7 +301,7 @@ impl LinkState {
 
 /// A link's switch: `hold` while it runs, `release` while a hold the human may lift stops it,
 /// `locked` while a session's claim stops it (its holder releases it), and `none` while a gate
-/// paused it or its holds cannot be read, since a hold would change nothing it shows.
+/// paused it, its holds cannot be read or it names no hold, since a hold would change nothing it shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {

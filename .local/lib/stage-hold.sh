@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # This file is SOURCED, never executed, so it carries a shell directive rather than a shebang.
 #
-# stage-hold.sh - a pipeline stage's switch. Each stage of the stage registry (`flow.json`) names one
-# agent-hold resource, its `hold`, and that hold is the stage's only switch: it records who, why, since and
+# stage-hold.sh - a pipeline stage's switch. Each stage of the stage registry (`flow.json`) but intake names one
+# agent-hold resource, its `hold` (a stage that names none, or is not an arrow, reads as held here), and that hold is the stage's only switch: it records who, why, since and
 # until, and Home and Alerts already show it (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # The registry is $AGENT_FLOW_FILE, else ~/.config/agentctl/flow.json, as notes-cli reads it. The check runs
 # $STAGE_HOLD_BIN, else the agent-hold on PATH (agent-land points it at its own HOLD_BIN).
@@ -36,4 +36,4 @@ stage_held() {
 
 stage_free() { ! stage_held "$@" >/dev/null; }
 
-stage_ids() { jq -r '.arrows[] | select((.hold // "") != "") | .id' "$(stage_file)" 2>/dev/null; }
+stage_ids() { jq -r '.arrows[] | select((.hold | strings | length) > 0) | .id' "$(stage_file)" 2>/dev/null; }

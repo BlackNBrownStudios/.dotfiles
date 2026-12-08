@@ -46,7 +46,7 @@ pub struct ArrowDef {
     /// Who moves work along it, in the registry's words: what its hold stops.
     #[serde(default)]
     pub owner: String,
-    /// What goes through while its hold stands (intake: the human's own adds), when anything does.
+    /// What goes through while its hold stands, when anything does.
     #[serde(default)]
     pub passes: Option<String>,
     /// What the arrow is for, in a sentence: its Flow panel says it under the title.
