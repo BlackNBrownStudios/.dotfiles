@@ -630,6 +630,27 @@ OUT
   refute_output --partial 'fix-crash'
 }
 
+# ar-8163 (2026-12-04): dotfiles#4542's escalation met the agent-runtime board's full daily cap (notes exit 6) and was "not filed" every pass.
+@test "reap: a spent PR whose agent board's daily cap is full goes to the human sheet once, never 'not filed'" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  printf '6\ngame has taken its 10 new agent rows for today\n' > "$NOTES_FIXTURE/refuse.game.agent"
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  refute_output --partial 'not filed'
+  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game sheet (the game board refused it: notes exit 6))'
+  assert_output --partial 'fleet-dispatch: the game board did not take the escalation (notes exit 6: game has taken its 10 new agent rows for today), so it goes to the human sheet'
+  assert_called "notes --profile bnb ptask game add fix(ci): PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
+  # filed once: the stamp holds, so the next pass asks no board
+  fix_ended "$h1" FAIL; run cmd_reap
+  refute_output --partial 'fix-crash'
+  assert_equal "$(grep -c 'ptask game add fix(ci)' "$NOTES_FIXTURE/calls.log")" 1
+  # NEGATIVE CONTROL: a reap_stuck row is no escalation, so the same refusal leaves it for the next pass
+  run file_row agent "$(agent-queue show fix-crash --json)" "chore(x): probe"
+  assert_output --partial 'not filed: the game board did not take the row (notes exit 6)'
+}
+
 # 2026-12-06: with intake held, ucp#3693's and fin-8's rows were refused 23 times each (notes exit 6), said only on stderr.
 hold_intake() { stub agent-hold '[ "$2" != intake ] || { echo "held: intake since 2026-12-05T11:22 by human: board cleanup"; exit 1; }'; }
 
@@ -657,6 +678,26 @@ hold_intake() { stub agent-hold '[ "$2" != intake ] || { echo "held: intake sinc
   assert_equal "$(grep -c 'queue item fix-crash: intake reopened, so its held row went to its board: on the game board' "$LOG")" 1
   run cmd_stopped
   refute_output --partial 'Stalled since'
+}
+
+@test "reap: an escalation held while intake was closed keeps its human-sheet fallback when the reopened board's cap is full (ar-8163)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  hold_intake
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  assert_output --partial 'held: intake is closed'
+  printf '6\ngame has taken its 10 new agent rows for today\n' > "$NOTES_FIXTURE/refuse.game.agent"
+  stub agent-hold 'exit 0'
+  run cmd_reap
+  assert_equal "$(grep -c 'queue item fix-crash: intake reopened, so its held row went to its board: on the game sheet (the game board refused it: notes exit 6)' "$LOG")" 1
+  assert_called "notes --profile bnb ptask game add fix(ci): PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch"
+  run cmd_stopped
+  refute_output --partial 'Stalled since'
+  # NEGATIVE CONTROL: a record written before ar-8163 (no side line) is an agent row, refused as before
+  printf '%s\n%s\n' "$(date +%s)" 'chore(x): old probe' > "$FLEET_DISPATCH_DIR/stalled/fix-crash.1"
+  run cmd_reap
+  assert_equal "$(grep -c 'intake reopened, so its held row went to its board: not filed' "$LOG")" 1
 }
 
 @test "reap: a held row whose item closed is dropped, never filed" {

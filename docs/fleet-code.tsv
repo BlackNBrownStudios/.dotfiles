@@ -311,6 +311,7 @@ agent-land	review_status	.local/src/agent-land/lib/gates.sh
 agent-land	worked_item	.local/src/agent-land/lib/gates.sh
 agent-land	review_verdict	.local/src/agent-land/lib/gates.sh
 agent-land	covers	.local/src/agent-land/lib/gates.sh
+agent-land	pin_gate	.local/src/agent-land/lib/gates.sh
 agent-land	shape_gate	.local/src/agent-land/lib/gates.sh
 agent-land	watch_gate	.local/src/agent-land/lib/gates.sh
 agent-land	unlisted_repo	.local/src/agent-land/lib/gates.sh
@@ -1133,6 +1134,8 @@ fleet-dispatch	own_record	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_orphan	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	row_done_items	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	promote_cut	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	orphan_settle	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	unstart_orphans	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	reap_reconcile	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	ask_failed_rows	.local/src/fleet-dispatch/lib/reconcile.sh

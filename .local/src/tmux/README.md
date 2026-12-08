@@ -422,7 +422,7 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 |---|---|---|---|
 | 1 | resolve the repo, take `~/.local/state/wt/new-<repo>.lock` | background | instant |
 | 2 | `wt: finding a free <repo> slot...` | status line | instant |
-| 3 | `wt_next_slot`: walk agent-1, 2, ... and take the first idle one | background | 0.7s (was 4.5 to 9s, #463) |
+| 3 | `wt_next_slot`: walk agent-1, 2, ... and take the first idle one; claim it (`slot-<name>.claim`, held to exit) and let the repo lock go, so the next `wt new` of the repo picks while this one fetches | background | 0.7s (was 4.5 to 9s, #463) |
 | 4 | `wt: recycle\|fresh <name>, opening it`, create the session, switch to it | status line, then the new session | instant |
 | 5 | `git fetch origin` on the main checkout | the new session's first pane | 2.8s, network |
 | 6 | `git switch -c agent-N-<stamp> origin/<trunk>` in the worktree | pane | 0.2s |

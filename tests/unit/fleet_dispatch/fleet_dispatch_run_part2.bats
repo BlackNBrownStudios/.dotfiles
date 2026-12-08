@@ -39,6 +39,29 @@ load 'run'
   assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'7\t0'
 }
 
+# ar-8000: a STALLED session the shepherd paged after a failed takeover (fleet-sessions' takeover_paged) waits on the human
+# until it acts, as a NEEDS one does, and holds no pace slot; nothing closes it, so it would hold one for hours.
+@test "a STALLED session paged after a failed takeover holds no pace slot; one not paged, or a stale mark off STALLED, still counts (ar-8000)" {
+  two_items
+  export DISPATCH_PER_PASS=0 DISPATCH_TARGET_AWAY=9
+  . "$REPO_ROOT/.local/lib/fleet-live.sh"
+  fleet_state 4
+  jq -c '.sessions += [{target: "lab/paged", bucket: "STALLED", takeover_paged: true}, {target: "lab/stalled", bucket: "STALLED", takeover_paged: false}]' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  assert_equal "$(fleet_live_count "$FLEET_STATE_FILE")" 5
+  assert_equal "$(jq -c "$LIVE_JQ | [.live, .needs, (.idle | map(select(startswith(\"lab/paged \"))) | length)]" "$FLEET_STATE_FILE")" '[5,1,0]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'5\t1'
+  # Negative control: the same document without the mark counts the session, one more live and none waiting.
+  jq -c 'del(.sessions[].takeover_paged)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  assert_equal "$(fleet_live_count "$FLEET_STATE_FILE")" 6
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.total_live, .needs] | @tsv' <<<"$output")" $'6\t0'
+  # A mark on a row that has left STALLED (back to WORKING) frees nothing: the rule is STALLED and paged.
+  jq -c '(.sessions[] | select(.target == "lab/paged")) |= (.bucket = "WORKING" | .takeover_paged = true)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  assert_equal "$(fleet_live_count "$FLEET_STATE_FILE")" 6
+}
+
 @test "a runner-started session waiting on the human frees its run units too, one carrying on past its ask keeps them" {
   two_items
   five_of_six_units

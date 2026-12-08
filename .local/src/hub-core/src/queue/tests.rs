@@ -268,3 +268,17 @@ impl Runner for Rig {
 fn at(s: &str) -> chrono::DateTime<chrono::Utc> {
     stamp(s).unwrap()
 }
+
+#[test]
+fn parsed_items_read_back_the_same_so_a_restart_can_load_them() {
+    let items = parse(concat!(
+        r#"{"slug":"a","state":"running","project":"dotfiles","type":"fix","title":"fix(agent-web): kept hot snapshots for home, the queue list, alerts, schedules and projects, so the first visitor after a restart is answered from memory (ar-8182)","started":"2026-11-06T11:00:00Z","task":"fix(hub): sort the queue"}"#,
+        "\n",
+        r#"{"slug":"b","state":"queued","project":"dotfiles","title":"why-are-load-times-jiggly-breeze P5: floors and kept reads","queued":"2026-11-06T09:00:00Z","task":"/one-shot the plan"}"#,
+        "\n",
+        r#"{"slug":"c","state":"done","project":"playground","finished":"2026-11-06T10:00:00Z","task":"Fix the nightly table at docs/ci/nightly.md, then land it.\nlog line"}"#,
+    ));
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|i| !i.title.is_empty()));
+    crate::assert_reads_back(&items);
+}
