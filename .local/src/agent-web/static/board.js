@@ -25,7 +25,7 @@ const bScope = () => (bOnBoard() ? "all" : pst.open);
 const bst = tblTab({
   tab: "projects", scroller: "projects",
   id: "board", el: "b-tbl", on: "b-root", refresh: () => refreshBoard(), table: (t) => t.feed?.table,
-  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix lane:agent priority:high -tag:ai",
+  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix owner:agent priority:high -tag:ai",
   state: {
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, busy: false, msg: "", bad: false,
@@ -135,7 +135,7 @@ function bRow(r, i) {
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
-    esc(r.lane), r.state === "doing" ? "<b>in progress</b>" : "",
+    "owner " + esc(r.owner), r.state === "doing" ? "<b>in progress</b>" : "",
     r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
@@ -164,7 +164,7 @@ function bRow(r, i) {
 // What a row is leads (its type and area, each its own filterable column), then the epic it
 // serves, then what to do about it. Version, size, tier, since and the whole line are the opened
 // row's (bRow), so the table fits the screen. Cells run in hub-core's COLUMNS order, as tblHead draws.
-const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], lane: ["lane"], id: ["id"], pts: ["pts", "n"] };
+const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"], pts: ["pts", "n"] };
 const B_SPAN = Object.keys(B_COLS).length;
 // The epics chip lists epics only (hub-core `Row::in_default` keeps them out of every other chip but an `id:=` link's),
 // each with what hangs under it: the epic, its rows (a count that opens them), priority, project, id.
@@ -192,11 +192,11 @@ function bLine(r, i) {
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
-    `<td>${bDash(r.project)}</td><td>${esc(r.lane)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
+    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 
