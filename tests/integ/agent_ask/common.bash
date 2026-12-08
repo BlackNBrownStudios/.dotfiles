@@ -11,6 +11,10 @@ setup() {
   sandbox_init basic
   # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
   agent_conf_set ask-judge PRECEDENTS 30
+  # no test reaches the real agent-hold: a routed action sets its hold through this no-op unless a test swaps its own
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$BATS_TEST_TMPDIR/hold-noop"
+  chmod +x "$BATS_TEST_TMPDIR/hold-noop"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold-noop"
 }
 
 # judge_off: an overrides file with the judge switched off, so one command runs unjudged while the test
