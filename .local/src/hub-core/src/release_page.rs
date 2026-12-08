@@ -18,7 +18,7 @@ use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
 use crate::releases::{App, Level};
-use crate::run_detail::{took_text, Record};
+use crate::run_detail::{span, took_text, ts, Record};
 use crate::run_page::{job_boxes, StageJob};
 
 /// The version a tag or version string is a cut of: `v0.5.3-dodginballs5` and `0.5.3` are both
@@ -78,6 +78,8 @@ pub struct Action {
     /// The run on its forge.
     pub url: String,
     pub jobs: Vec<StageJob>,
+    /// Its jobs' runner waits, longest first (`wait_line`); empty when none waited or none is archived.
+    pub wait_text: String,
     /// Why no job is listed: the archive has not reached it, or holds only some of them.
     pub jobs_note: String,
 }
@@ -104,7 +106,7 @@ pub struct Timing {
     /// How long the newest run took, seconds; none while it runs or when the cut did not run it.
     pub took: Option<i64>,
     pub took_text: String,
-    /// Its runner wait (created to started), seconds.
+    /// Its jobs' runner wait (each job's created to started, summed), seconds.
     pub wait: Option<i64>,
     pub wait_text: String,
     /// The attempt of its newest run: above 1 means it was re-run.
@@ -130,7 +132,7 @@ pub struct Cut {
     pub wall_text: String,
     /// `wall` against the nearest older cut's.
     pub wall_vs_text: String,
-    /// Runner wait summed over its runs.
+    /// Runner wait summed over its runs' jobs.
     pub wait_text: String,
     pub reached_text: String,
     pub prs_text: String,
@@ -255,6 +257,7 @@ fn action(r: &Run, rec: Option<&Record>) -> Action {
         href: Link::to(Kind::CiRun, format!("{}/{}", r.project(), r.id)).href(),
         url: r.url.clone(),
         jobs,
+        wait_text: rec.map(wait_line).unwrap_or_default(),
         jobs_note,
     }
 }
@@ -288,15 +291,49 @@ fn took_of(r: &Run) -> Option<i64> {
     r.done().then_some(r.took).flatten()
 }
 
-/// How long a started run sat before a runner took it. A re-run keeps its first attempt's
-/// `created_at`, so its wait is unknown: measured from there it would hold the whole first attempt.
-fn wait_of(r: &Run) -> Option<i64> {
-    if r.attempt > 1 {
-        return None;
+/// Each archived job's runner wait, its `created_at` to `started_at`, longest first; a job not
+/// started or without both times has none. The run's own `created_at` to `run_started_at` is no
+/// wait: GitHub sets the two equal. Each attempt's record holds its own jobs, so a re-run's waits
+/// are its own.
+fn job_waits(rec: &Record) -> Vec<(&str, i64)> {
+    let mut w: Vec<(&str, i64)> = rec
+        .jobs
+        .iter()
+        .filter_map(|j| Some((j.name.as_str(), span(ts(&j.created_at), ts(&j.started_at))?)))
+        .collect();
+    w.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    w
+}
+
+/// How long a run's jobs sat before a runner took each, summed; none when no archived job has a wait.
+fn wait_of(r: &Run, records: &HashMap<RunKey, Record>) -> Option<i64> {
+    let w = job_waits(records.get(&r.key())?);
+    (!w.is_empty()).then(|| w.iter().map(|(_, s)| s).sum())
+}
+
+/// The jobs named in a run's wait line; the rest are counted.
+const WAIT_NAMED: usize = 3; // mechanism: the line's width, a display limit
+
+/// `waited 4h32: Pool linux 2h05, Pool server 1h40, Mac 47m`, the longest job waits first and
+/// `and N more` past `WAIT_NAMED`; empty when no job waited.
+fn wait_line(rec: &Record) -> String {
+    let w: Vec<(&str, i64)> = job_waits(rec).into_iter().filter(|(_, s)| *s > 0).collect();
+    if w.is_empty() {
+        return String::new();
     }
-    let began = r.started_at.as_deref().and_then(crate::fleet::ts)?;
-    let made = crate::fleet::ts(&r.created_at)?;
-    Some((began - made).max(0))
+    let mut named: Vec<String> = w
+        .iter()
+        .take(WAIT_NAMED)
+        .map(|(n, s)| format!("{n} {}", took_text(Some(*s))))
+        .collect();
+    if w.len() > WAIT_NAMED {
+        named.push(format!("and {} more", w.len() - WAIT_NAMED));
+    }
+    format!(
+        "waited {}: {}",
+        took_text(Some(w.iter().map(|(_, s)| s).sum())),
+        named.join(", ")
+    )
 }
 
 /// When a run's work began for the cut's clock: a re-run's first attempt began at its `created_at`,
@@ -338,13 +375,18 @@ fn vs_text(now: Option<i64>, before: Option<i64>) -> String {
 }
 
 /// One cut's workflows timed, each against the nearest older cut (`older`, newest first) that ran it.
-fn timed(rs: &[&Run], workflows: &[String], older: &[&Vec<&Run>]) -> Vec<Timing> {
+fn timed(
+    rs: &[&Run],
+    workflows: &[String],
+    older: &[&Vec<&Run>],
+    records: &HashMap<RunKey, Record>,
+) -> Vec<Timing> {
     workflows
         .iter()
         .map(|w| {
             let r = newest_of(rs, w);
             let took = r.and_then(took_of);
-            let wait = r.and_then(wait_of);
+            let wait = r.and_then(|r| wait_of(r, records));
             let before = older.iter().find_map(|o| newest_of(o, w)).and_then(took_of);
             Timing {
                 took,
@@ -359,8 +401,8 @@ fn timed(rs: &[&Run], workflows: &[String], older: &[&Vec<&Run>]) -> Vec<Timing>
 }
 
 /// The runner wait of a cut's runs that have one, summed; none when no run has one.
-fn wait_sum(rs: &[&Run]) -> Option<i64> {
-    let waits: Vec<i64> = rs.iter().filter_map(|r| wait_of(r)).collect();
+fn wait_sum(rs: &[&Run], records: &HashMap<RunKey, Record>) -> Option<i64> {
+    let waits: Vec<i64> = rs.iter().filter_map(|r| wait_of(r, records)).collect();
     (!waits.is_empty()).then(|| waits.iter().sum())
 }
 
@@ -370,6 +412,7 @@ fn cut_rows(
     cuts: &[&Shipment],
     by_cut: &[Vec<&Run>],
     workflows: &[String],
+    records: &HashMap<RunKey, Record>,
 ) -> Vec<Cut> {
     cuts.iter()
         .zip(by_cut)
@@ -392,11 +435,11 @@ fn cut_rows(
                 state,
                 level,
                 results,
-                times: timed(rs, workflows, &older),
+                times: timed(rs, workflows, &older, records),
                 wall,
                 wall_text: took_text(wall),
                 wall_vs_text: vs_text(wall, before),
-                wait_text: took_text(wait_sum(rs)),
+                wait_text: took_text(wait_sum(rs, records)),
                 reached_text: s.reached_text.clone(),
                 prs_text: s.prs_text.clone(),
                 href: link(project, &s.tag).href(),
@@ -480,7 +523,7 @@ pub fn build(
     } else {
         crate::display::Shown::default()
     };
-    let cuts_rows = cut_rows(&app.project, &cuts, &by_cut, &workflows);
+    let cuts_rows = cut_rows(&app.project, &cuts, &by_cut, &workflows, records);
     Some(Page {
         project: app.project.clone(),
         version: want.to_string(),
@@ -524,6 +567,9 @@ pub fn lines(p: &Page) -> Vec<String> {
                     format!(" at {}", j.failing)
                 };
                 out.push(format!("      {} {}{fail}", j.name, j.state));
+            }
+            if !a.wait_text.is_empty() {
+                out.push(format!("      {}", a.wait_text));
             }
             if !a.jobs_note.is_empty() {
                 out.push(format!("      {}", a.jobs_note));
@@ -819,6 +865,67 @@ mod tests {
         r
     }
 
+    /// The archive record of `r` whose jobs were each created at `at` and started `wait` later.
+    fn waited(r: &Run, at: i64, jobs: &[(&str, i64)]) -> (RunKey, Record) {
+        let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).unwrap().to_rfc3339();
+        let jobs = jobs
+            .iter()
+            .map(|(name, wait)| Job {
+                name: (*name).into(),
+                conclusion: Some("success".into()),
+                created_at: Some(iso(at)),
+                started_at: Some(iso(at + wait)),
+                completed_at: Some(iso(at + wait + 60)),
+                ..Default::default()
+            })
+            .collect();
+        let rec = Record {
+            complete: true,
+            jobs,
+            ..Default::default()
+        };
+        (r.key(), rec)
+    }
+
+    /// GitHub sets a run's `created_at` and `run_started_at` equal, so the runner wait is each
+    /// job's `created_at` to `started_at`, summed: run 44713074964 (v0.5.3-dodginballs5 Release
+    /// builds) queued Pool linux 2h05, Pool server 1h40 and Mac 47m, never 0s.
+    #[test]
+    fn the_runner_wait_is_each_jobs_created_to_started_never_the_runs() {
+        let t = 1_700_000_000;
+        let r = timed_run(44713074964, "Release builds", "v0.5.3-game3", t, 0, 9000, 1);
+        let records = HashMap::from([waited(
+            &r,
+            t,
+            &[
+                ("Mac", 47 * 60),
+                ("Pool linux", 2 * 3600 + 5 * 60),
+                ("Windows", 30),
+                ("Pool server", 3600 + 40 * 60),
+                ("Lint", 0),
+            ],
+        )]);
+        let p = build(&app(), &[r], &records, "0.5.3").unwrap();
+        let c = &p.cuts[0];
+        assert_eq!(c.times[0].wait, Some(7500 + 6000 + 2820 + 30));
+        assert_eq!(
+            (c.times[0].wait_text.as_str(), c.wait_text.as_str()),
+            ("4h32", "4h32")
+        );
+        let a = &p.stages[0].actions[0];
+        assert_eq!(
+            a.wait_text, "waited 4h32: Pool linux 2h05, Pool server 1h40, Mac 47m, and 1 more",
+            "the longest waits named, a job that waited 0s not counted"
+        );
+        let text = lines(&p).join("\n");
+        assert!(text.contains("Pool linux 2h05"), "{text}");
+        // With no job archived the wait is unknown, never the run's 0s.
+        let bare = timed_run(5, "Release builds", "v0.5.3-game3", t, 0, 60, 1);
+        let p = build(&app(), &[bare], &HashMap::new(), "0.5.3").unwrap();
+        assert_eq!(p.cuts[0].wait_text, "-");
+        assert_eq!(p.stages[0].actions[0].wait_text, "");
+    }
+
     /// Each cut's workflows are timed against the nearest older cut that ran the same one, and the
     /// cut's wall runs from its first start to its last end; a live run leaves a wall unknown.
     #[test]
@@ -829,24 +936,26 @@ mod tests {
             timed_run(2, "iOS release", "v0.5.3-game3", t + 1010, 90, 400, 1),
             timed_run(3, "Release builds", "v0.5.3-game2", t, 10, 600, 1),
         ];
-        let p = build(&app(), &runs, &HashMap::new(), "0.5.3").unwrap();
+        let records = HashMap::from([
+            waited(&runs[0], t + 1000, &[("Build", 30)]),
+            waited(&runs[1], t + 1010, &[("Archive", 90)]),
+        ]);
+        let p = build(&app(), &runs, &records, "0.5.3").unwrap();
         assert_eq!(p.workflows, vec!["Release builds", "iOS release"]);
         let (new, old) = (&p.cuts[0], &p.cuts[1]);
         assert_eq!(new.times[0].took_text, "11m40");
         assert_eq!(new.times[0].vs_text, "+1m40");
         assert_eq!(
-            new.times[0].wait_text, "-",
-            "a re-run has no wait of its own"
+            new.times[0].wait_text, "30s",
+            "a re-run's record holds its own jobs, so its wait is its own"
         );
         assert_eq!(new.times[0].attempts, 2, "a re-run says so");
         assert_eq!(new.times[1].vs_text, "-", "no older cut ran iOS");
         assert_eq!(new.times[1].attempts, 1);
         // The re-run builds began at its first attempt's creation, t+1000; the last end is t+1730.
         assert_eq!(new.wall, Some(730));
-        assert_eq!(
-            new.wait_text, "1m30",
-            "the re-run's wait is left out of the sum"
-        );
+        assert_eq!(new.wait_text, "2m", "every run's job waits, summed");
+        assert_eq!(old.wait_text, "-", "no job archived, so no wait");
         assert_eq!(new.wall_vs_text, "+2m10");
         assert_eq!(old.wall, Some(600));
         assert_eq!(
