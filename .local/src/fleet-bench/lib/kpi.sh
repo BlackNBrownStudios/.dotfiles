@@ -29,7 +29,6 @@ ask_kpi() {
   asks=$($BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo '{}'; return 0; }
   # bounded: a number, flag or timestamp
   jq -nc --argjson t "$1" --rawfile a <(printf '%s' "$asks") "$JQ_LIB"'
-    def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank
     [$a | split("\n")[] | select(length > 0) | split("\t")
      | {status: .[3], by: (.[17] // ""), c: (.[11] // ""), a: (.[8] // ""), x: (.[13] // ""),
         chat: (((.[23] // "") | startswith("in session")) or ((.[14] // "") | test("replied in session"))),
@@ -93,6 +92,49 @@ pool_kpi() {
     {pool_busy_share: {"7d": ($a[0] | v), "28d": ($b[0] | v)}}' 2>/dev/null || echo '{}'
 }
 
+# close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n}}: p90 seconds from a close that left a start
+# owed to the next start (ar-8065, epic ar-4935). A close is a done item, not a job, whose run (started to
+# finished) passed 2 min. It owes a start when a room line (BENCH_ROOM_LOG, fleet-dispatch room_record) within
+# BENCH_CLOSE_LOOK_S after it shows a runnable item and room to start it (free units under the target); one line
+# owes at most min(runnable, room) closes, the earliest. The gap runs from when the room opened: the latest of the
+# close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
+# starts one each, in order (a start is any item's started or first_started); a close no start serves before a
+# later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
+# the KPI covers its tenure; {} when the log or the queue is unreadable.
+close_start_kpi() {
+  [ -s "$BENCH_ROOM_LOG" ] || { echo '{}'; return 0; }
+  local since done act
+  since=$(( $1 - 28 * 86400 ))
+  done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
+  act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
+  # bounded: t, s and look are numbers; the items go by --slurpfile
+  jq -nc --argjson t "$1" --argjson s "$since" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
+     --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
+    def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
+      | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
+    def owed: [.r, .m] | min;
+    def open: owed > 0;
+    [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), m: .room, w: .wake}
+     | select(.e != null and .e >= $s and .e <= $t and (.m | numbers))] | sort_by(.e) as $rm
+    | ($rm | map(.e)) as $re | ($rm | length) as $n
+    | [$d[], $a[] | select((.mode // "") != "job") | {slug, e: (.started, .first_started | epoch | numbers)} | select(.e <= $t)]
+      | unique | map(.e) | sort as $st
+    | [$d[] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
+       | select(.f != null and .b != null and .f > $s and .f <= $t and .f - .b > 120) | .f] | sort
+    | map(. as $f | ($re | lb($f)) as $i
+          | first(range($i; $n) | select($re[.] <= $f + $look and ($rm[.] | open))) as $j
+          | {f: $f, j: $j, t0: ([$f, (if $j > $i then $re[$j - 1] else $f end), ($rm[$j].w | numbers // $f)] | max)})
+    | group_by(.j) | map(sort_by(.t0) | .[:($rm[.[0].j] | owed)]) | add // [] | sort_by(.t0)
+    | reduce .[] as $c ({p: 0, out: []};
+        (first(range($c.j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t) as $end
+        | ([($st | lb($c.t0)), .p] | max) as $k
+        | if $k < ($st | length) and $st[$k] <= $end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
+          else .out += [{f: $c.f, gap: ($end - $c.t0)}] end)
+    | .out as $g
+    | def w($x): [$g[] | select(.f > $t - $x * 86400) | .gap];
+      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | p90), "28d": (w(28) | p90), n: ($a | length)}}' 2>/dev/null || echo '{}'
+}
+
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 
@@ -125,8 +167,8 @@ parity_kpi() {
     | from_entries' 2>/dev/null || echo '{}'
 }
 
-# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, churn, owners and parity KPIs as one object
-kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
+# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and parity KPIs as one object
+kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(close_start_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
 
 # kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
@@ -139,7 +181,7 @@ kpi_json() {
   # bounded: a number, flag or timestamp; one threshold per KPI
   jq -n --argjson t "$1" --slurpfile o <(outcomes_newest) --slurpfile c <(ci_claimed) --slurpfile k "$(kpi_canary)" --slurpfile tk <(kpi_tokens) \
      --slurpfile pit <(printf '%s\n' "$(kv_json <<<"$2")") --argjson lim "$lim" --arg nowkeys "$KPI_NOW" \
-     --slurpfile cm <(printf '%s\n' "$cm") --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
+     --slurpfile cm <(printf '%s\n' "$cm") --arg commskeys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --arg ownerkeys "$KPI_OWNERS" "$KPI_DEFS"'
     win($t; 7) as $w7 | win($t; 28) as $w28
     | [($w7 | keys_unsorted[] | {key: ., value: {"7d": $w7[.], "28d": $w28[.], now: false}}),
        ((($commskeys | split(" ")) + ([$cm[0], $lim | keys[] | select(startswith("runner_score_")) | sub("_(min|max)$"; "")] | unique)

@@ -10,6 +10,7 @@
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
 //! - the runner: `inbox-triage` in `agentctl list --json`
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -80,7 +81,7 @@ struct FeedLine {
 const UNREAD_LANE: &str = "agent";
 
 /// One waiting line.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// `outbox` or the project whose `## Inbox` it waits in.
     pub from: String,
@@ -91,7 +92,7 @@ pub struct Line {
     pub raw: String,
     pub text: String,
     /// Who put it there (`source_of`): `red`, `follow-up`, `capture` or `human`.
-    pub source: &'static str,
+    pub source: Cow<'static, str>,
     /// When it came in, in epoch seconds; none when the chain event log's last [`DAYS_MAX`] days
     /// do not hold it (an older line, or one written into a sheet by hand).
     pub since: Option<i64>,
@@ -108,7 +109,7 @@ pub struct Line {
 }
 
 /// One project inbox the panel shows a switch for: one with lines waiting, or one switched off.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
     /// The notes profile `notes projects --inbox` writes it under.
     pub profile: String,
@@ -119,7 +120,7 @@ pub struct Inbox {
 
 /// The review: every waiting line, and what the panel's head shows. A part that could not be read
 /// is one of `errors`; the rest still show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
     /// The inbox-triage runner's switch, none when `agentctl list` could not be read.
@@ -165,7 +166,7 @@ impl Row for Line {
             "line" => Val::word(&self.text),
             "project" => Val::word(&self.from),
             "lane" => opt(&self.lane),
-            "source" => Val::word(self.source),
+            "source" => Val::word(&self.source),
             "since" => self.since.map(|t| t as f64).into(),
             "held" => opt(&self.held),
             "answer" => opt(&self.says),
@@ -261,7 +262,7 @@ fn traced(lines: &mut [Line], trace: &[intake_trace::Line]) {
         let t = by
             .get(agent_core::lines::fold_line(&l.text).as_str())
             .copied();
-        l.source = source_of(&l.raw, t);
+        l.source = source_of(&l.raw, t).into();
         l.since = t.and_then(since_of);
         if l.held.is_none() {
             l.held = t.and_then(|t| t.stopped.clone());
@@ -295,7 +296,7 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
                 lane: l.lane,
                 raw: l.raw,
                 text: l.text,
-                source: "human",
+                source: "human".into(),
                 since: None,
                 hash: None,
                 says: None,
@@ -451,6 +452,8 @@ mod tests {
     #[test]
     fn every_waiting_line_is_a_row_with_its_source_age_why_and_kept_answer() {
         let r = read(&fake(&all_readers(Ok(KEPT))));
+        // agent-web keeps the review across a restart, so it reads back whole.
+        crate::assert_reads_back(&r);
         assert_eq!(r.errors, Vec::<String>::new());
         assert_eq!(r.runner_on, Some(false));
         assert_eq!(
@@ -464,7 +467,7 @@ mod tests {
             .map(|l| {
                 (
                     l.from.as_str(),
-                    l.source,
+                    &*l.source,
                     l.text.as_str(),
                     l.hash.as_deref(),
                     l.off,
@@ -605,7 +608,7 @@ mod tests {
             lane: (from != OUTBOX).then(|| "human".into()),
             raw: format!("- {text}"),
             text: text.into(),
-            source,
+            source: source.into(),
             since: None,
             held: held.map(Into::into),
             hash: hash.map(Into::into),

@@ -340,7 +340,7 @@ mod tests {
             lane: None,
             raw: raw.into(),
             text: raw.into(),
-            source: "capture",
+            source: "capture".into(),
             since: Some(midnight()),
             held: None,
             hash: None,

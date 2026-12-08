@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
         let mut k = crate::costs::Costs::default();
-        k.burn.level = "ok";
+        k.burn.level = "ok".into();
         k.fleet_cost.usd = "$573".into();
         k.fleet_cost.cash = "$12".into();
         k.fleet_cost.burn = "$561".into();
