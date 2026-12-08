@@ -259,8 +259,8 @@ pub struct Costs {
 pub struct Paths {
     pub calls: PathBuf,
     pub tokens: PathBuf,
-    /// fleet-dispatch's `log.md`, whose `started` lines are the drip.
-    pub dispatch_log: PathBuf,
+    /// The notes CLI's state dir, whose chain record (`ingest.jsonl`) holds the drip's dispatch starts.
+    pub notes_state: PathBuf,
     /// fleet-dispatch's `headroom.json`, the last real pass's `headroom --json`.
     pub headroom: PathBuf,
     /// `agent-usage fleet-cost`'s file.
@@ -275,7 +275,7 @@ impl Paths {
     pub fn from_env() -> Paths {
         Paths {
             calls: crate::fleet::Paths::from_env().calls,
-            dispatch_log: crate::boards::dispatch_dir().join("log.md"),
+            notes_state: crate::fleet::Paths::from_env().notes_state,
             headroom: crate::boards::dispatch_dir().join("headroom.json"),
             tokens: crate::boards::token_usage_dir(),
             fleet_cost: crate::boards::fleet_cost(),
@@ -394,7 +394,7 @@ fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
 }
 
 /// The Burn section's sources: claude-acct's series and rate in Prometheus (`base`, when it
-/// resolved), the dispatch log for the drip, and the cached headroom for why it is held. A
+/// resolved), the chain record for the drip, and the cached headroom for why it is held. A
 /// source that fails is named in `errors` and the rest still show.
 fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<String>) -> Burn {
     let mut series = vec![];
@@ -404,13 +404,10 @@ fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<Strin
             Err(e) => errors.push(format!("claude-acct series: {e}")),
         }
     }
-    // The tail is bounded (LOG_TAIL), which covers a day of starts; a longer day undercounts.
-    let log = crate::fleet::tail(&paths.dispatch_log, crate::fleet::LOG_TAIL)
-        .map(|(text, _)| text)
-        .unwrap_or_else(|e| {
-            errors.push(format!("dispatch log: {e}"));
-            String::new()
-        });
+    let log = crate::fleet::record_day(&paths.notes_state).unwrap_or_else(|e| {
+        errors.push(format!("chain record: {e}"));
+        String::new()
+    });
     burn::build(
         &series,
         burn::drip(&log, now, crate::capacity::held(&paths.headroom)),

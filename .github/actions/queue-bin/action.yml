@@ -1,0 +1,15 @@
+name: agent-queue front
+description: >-
+  Put the queue-bin job's agent-queue binary where the tracked .local/bin/agent-queue link points
+  (.local/src/fleet/target/release), so a bats file that runs that path reaches the bash entry
+  through the front, as a node does. Every job that runs bats uses this after the checkout, and
+  its job needs queue-bin. An artifact drops the mode bits, so the step sets them back.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: agent-queue-bin
+        path: .local/src/fleet/target/release
+    - shell: bash
+      run: chmod +x .local/src/fleet/target/release/agent-queue

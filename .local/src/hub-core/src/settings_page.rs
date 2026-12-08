@@ -1,7 +1,8 @@
 //! The Settings tab's page: every registry setting, grouped, with the value in force, its default,
 //! where it came from (the schedule row that holds it: who set it, until when), whether a standing
-//! override has outlived `stale_days`, and the bounds a typed editor needs; and a key's history.
-//! Both come from the `settings` CLI (`settings --json`, `settings history KEY --json`), the same
+//! override has outlived `stale_days`, and the bounds a typed editor needs; and a key's history,
+//! or the newest changes of every key. Both come from the `settings` CLI (`settings --json`,
+//! `settings history [KEY] --json`), the same
 //! read `settings_get` answers from, so the page shows the value the readers act on. The writers
 //! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
 //! and the hub TUI.
@@ -485,12 +486,17 @@ pub fn read(runner: &dyn Runner) -> Page {
     p
 }
 
+/// The most changes the every-key history (Settings' Recent changes) sends, newest first.
+pub const RECENT_MAX: usize = 50; // mechanism: the section's length on the page, not a per-host choice
+
 /// One set or end in a key's history, worded.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Event {
     /// When it was made, epoch seconds, for the sort.
     pub when: i64,
     pub at: String,
+    /// The key it changed.
+    pub key: String,
     /// `set`, `end` or `refused` (a set or end the who or locked rule stopped).
     pub op: String,
     pub by: String,
@@ -502,6 +508,7 @@ pub struct Event {
 #[serde(default)]
 struct Line {
     at: i64,
+    key: String,
     op: String,
     value: Value,
     from: Option<i64>,
@@ -524,6 +531,7 @@ fn event(l: Line) -> Event {
     Event {
         when: l.at,
         at: at(l.at),
+        key: l.key,
         op: l.op,
         by: l.by,
         what: Shown::note(&what),
@@ -540,17 +548,22 @@ fn key_ok(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// Every set and end of `key`, newest first. The CLI refuses a key the registry lacks and its words
-/// come back as the error.
-pub fn history(runner: &dyn Runner, key: &str) -> Result<Vec<Event>, String> {
-    if !key_ok(key) {
-        return Err(format!("'{key}' is not a setting key"));
-    }
-    let out = runner.run(&argv_of(&["settings", "history", key, "--json"]))?;
+/// Every set and end of `key`, newest first; with no key, the newest `RECENT_MAX` of every key.
+/// The CLI refuses a key the registry lacks and its words come back as the error.
+pub fn history(runner: &dyn Runner, key: Option<&str>) -> Result<Vec<Event>, String> {
+    let argv = match key {
+        Some(k) if !key_ok(k) => return Err(format!("'{k}' is not a setting key")),
+        Some(k) => argv_of(&["settings", "history", k, "--json"]),
+        None => argv_of(&["settings", "history", "--json"]),
+    };
+    let out = runner.run(&argv)?;
     let lines: Vec<Line> = serde_json::from_str(out.trim())
-        .map_err(|e| format!("settings history {key} --json: {e}"))?;
+        .map_err(|e| format!("settings history {} --json: {e}", key.unwrap_or("")))?;
     let mut ev: Vec<Event> = lines.into_iter().map(event).collect();
     ev.sort_by_key(|e| std::cmp::Reverse(e.when));
+    if key.is_none() {
+        ev.truncate(RECENT_MAX);
+    }
     Ok(ev)
 }
 
@@ -788,7 +801,7 @@ mod tests {
                 {"at":200,"op":"set","key":"k","value":"3","from":200,"until":900,"by":"agent-web"}]"#
                 .into(),
         );
-        let h = history(&r, "pace.WAKE_BUDGET").unwrap();
+        let h = history(&r, Some("pace.WAKE_BUDGET")).unwrap();
         assert_eq!(r.0.borrow()[0], "settings history pace.WAKE_BUDGET --json");
         let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
         assert_eq!(ops, ["end", "set", "set"]);
@@ -808,19 +821,37 @@ mod tests {
                 {"at":200,"op":"refused","key":"k","value":null,"from":null,"until":null,"by":"CLAUDECODE=1"}]"#
                 .into(),
         );
-        let h = history(&r, "pace.RESERVE_PCT").unwrap();
+        let h = history(&r, Some("pace.RESERVE_PCT")).unwrap();
         let what: Vec<_> = h.iter().map(|e| e.what.full()).collect();
         assert_eq!(what, ["refused an end", "refused a set of 0"]);
+    }
+
+    #[test]
+    fn no_key_reads_every_key_newest_first_capped_each_naming_its_key() {
+        let lines: Vec<String> = (0..RECENT_MAX as i64 + 5)
+            .map(|i| format!(r#"{{"at":{i},"op":"set","key":"k{i}","value":"1","from":{i},"until":null,"by":"hand"}}"#))
+            .collect();
+        let r = Fake(RefCell::new(vec![]), format!("[{}]", lines.join(",")));
+        let h = history(&r, None).unwrap();
+        assert_eq!(r.0.borrow()[0], "settings history --json");
+        assert_eq!(h.len(), RECENT_MAX);
+        assert_eq!(h[0].key, format!("k{}", RECENT_MAX + 4));
+        assert_eq!(h[0].when, RECENT_MAX as i64 + 4);
+        // negative control: one key keeps every change, past the cap
+        assert_eq!(
+            history(&r, Some("pace.WAKE_BUDGET")).unwrap().len(),
+            RECENT_MAX + 5
+        );
     }
 
     #[test]
     fn a_key_that_could_be_an_option_or_carry_a_shell_never_reaches_argv() {
         let r = Fake(RefCell::new(vec![]), "[]".into());
         for bad in ["", "--json", "-x", "a b", "a;b", "a$(b)", "a\nb", "../x"] {
-            assert!(history(&r, bad).is_err(), "{bad:?}");
+            assert!(history(&r, Some(bad)).is_err(), "{bad:?}");
         }
         assert!(r.0.borrow().is_empty(), "no command ran");
-        assert!(history(&r, "pace.WAKE_BUDGET").is_ok());
+        assert!(history(&r, Some("pace.WAKE_BUDGET")).is_ok());
     }
 
     #[test]

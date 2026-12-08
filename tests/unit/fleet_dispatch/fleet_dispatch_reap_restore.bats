@@ -173,7 +173,7 @@ load 'common'
   [ -n "$(qitem queued answered)" ] || fail "an item its answered ask released left the queue"
   # agent-queue list joins each item's row (`notes board --json --id`, board_ids), a read; nothing else touches gm-7.
   if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -qF gm-7; then fail "the answered item's row was touched"; fi
-  grep -q "reap: queue item rowed returned to its board row behind ask $id" "$FLEET_DISPATCH_DIR"/log.md || fail "the sweep was not logged"
+  grep -q "reap: queue item rowed returned to its board row behind ask $id" "$FLEET_DISPATCH_JOURNAL" || fail "the sweep was not logged"
 }
 
 @test "reap: an answered ask holds nothing, so the unclosed run still fails (negative control)" {
