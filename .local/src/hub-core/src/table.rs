@@ -410,7 +410,31 @@ pub fn phone_tables() -> Vec<PhoneTable> {
             glance: crate::costs::CUT_GLANCE,
         }
     });
-    let rows = [
+    row_tables()
+        .into_iter()
+        .chain(fleet_tables())
+        .chain(cuts)
+        .collect()
+}
+
+/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
+fn fleet_tables() -> [PhoneTable; 8] {
+    use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
+    [
+        phone_table::<Watch>(),
+        phone_table::<Who>(),
+        phone_table::<AskVerdict>(),
+        phone_table::<Verdict>(),
+        phone_table::<Outcome>(),
+        phone_table::<Call>(),
+        phone_table::<Score>(),
+        phone_table::<Cell>(),
+    ]
+}
+
+/// The phone layout of every `Row` table.
+fn row_tables() -> Vec<PhoneTable> {
+    vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
@@ -452,22 +476,10 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
-    ];
-    rows.into_iter().chain(fleet_tables()).chain(cuts).collect()
-}
-
-/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
-fn fleet_tables() -> [PhoneTable; 8] {
-    use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
-    [
-        phone_table::<Watch>(),
-        phone_table::<Who>(),
-        phone_table::<AskVerdict>(),
-        phone_table::<Verdict>(),
-        phone_table::<Outcome>(),
-        phone_table::<Call>(),
-        phone_table::<Score>(),
-        phone_table::<Cell>(),
+        phone_table::<crate::settings_live::HoldRow>(),
+        phone_table::<crate::settings_live::WatchRow>(),
+        phone_table::<crate::settings_rows::IntakeSwitches>(),
+        phone_table::<crate::settings_rows::DispatchSwitches>(),
     ]
 }
 
