@@ -279,7 +279,7 @@ impl crate::table::Row for QueueRow<'_> {
             // A review row's PR as the store has it now, else its own session's CI word.
             "ci" => text(
                 self.pr
-                    .map(pr_live::Live::word)
+                    .and_then(pr_live::Live::word)
                     .or_else(|| {
                         self.own()
                             .and_then(|h| h.ci.as_deref())

@@ -1,20 +1,22 @@
 //! Each review item's PR as the forge has it now: open, draft, merged or closed, and the CI on its
-//! head commit. The answer is one read of the PR store, `schedules-sync prs all --state all --since
-//! <the oldest review item's queued> --checks`: the store is the fleet's one PR reader (gh on
-//! GitHub, behind the paced `gh` wrapper; api-clients.md), so the hub calls no gh of its own. An item
-//! is queued before its PR is opened, and a PR's `updated_at` is never before its opening, so the
-//! window holds every PR a review item can name.
+//! head commit. The answer is one read of the PR store, `schedules-sync prs all --state all
+//! --checks`: the store is the fleet's one PR reader (gh on GitHub, behind the paced `gh` wrapper;
+//! api-clients.md), so the hub calls no gh of its own. The read is about a second whatever its
+//! window (the run ledger's join is the cost), so it takes every PR, and an item on an old PR still
+//! finds it; `kept` holds one answer a minute for the process.
 //!
 //! An item's refs (`pr:`, then `open_pr:`) are matched on repo and number, each store row keyed by
 //! its store repo and by the repo of its URL: a repo moved on the forge keeps its old store name
 //! while its new PRs record the new one (`kblack0610-lab/.dotfiles#N` against the store's
 //! `Kblack0610/.dotfiles`). A bare `#N` names no repo and is never guessed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::{stamp, words, Item, State};
+use super::{words, Item, State};
 use crate::release_graph::{pr_ref, repo_key};
 use crate::session_actions::{argv, Runner};
 
@@ -38,34 +40,47 @@ impl Live {
     }
 
     /// The queue row's `ci` cell: `merged` or `closed` for a PR that is no longer open, `draft`
-    /// for a draft, else its CI in lower case (`pass`, `pending`, `fail`, `none`).
-    pub fn word(&self) -> String {
+    /// for a draft, else its CI in lower case (`pass`, `pending`, `fail`, `none`). None when the
+    /// row has no state, so the cell falls back to the session's word.
+    pub fn word(&self) -> Option<String> {
+        let state = self.state.trim();
+        if state.is_empty() {
+            return None;
+        }
         if !self.open() {
-            return self.state.to_lowercase();
+            return Some(state.to_lowercase());
         }
         if self.draft {
-            return "draft".into();
+            return Some("draft".into());
         }
-        self.ci
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-            .map_or_else(|| "open".into(), str::to_lowercase)
+        Some(
+            self.ci
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map_or_else(|| "open".into(), str::to_lowercase),
+        )
     }
 }
 
-/// The store's PRs by (repo key, number), each under its store repo and its URL's repo.
+/// The store's PRs by (repo key, number), each under its store repo and its URL's repo. A moved
+/// repo keeps its numbers, so both names lead to the one PR.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Prs {
-    by: HashMap<(String, u64), Live>,
+    by: HashMap<(String, u64), Arc<Live>>,
 }
 
 impl Prs {
-    /// The store's `prs --checks` JSON array.
+    /// The store's `prs --checks` JSON array. A row of another shape (a null where a bool goes) is
+    /// skipped, never the whole answer.
     pub fn parse(json: &str) -> Result<Prs, String> {
-        let rows: Vec<Live> = serde_json::from_str(json).map_err(|e| format!("{CLI} prs: {e}"))?;
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(json).map_err(|e| format!("{CLI} prs: {e}"))?;
         let mut by = HashMap::new();
-        for p in rows.into_iter().filter(|p| p.number > 0) {
+        let rows = rows
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<Live>(v).ok());
+        for p in rows.filter(|p| p.number > 0).map(Arc::new) {
             let url_repo = pr_ref(&p.url).and_then(|(r, _)| r);
             for k in [Some(repo_key(&p.repo)), url_repo].into_iter().flatten() {
                 by.insert((k, p.number), p.clone());
@@ -80,11 +95,9 @@ impl Prs {
         if item.state != State::Review {
             return None;
         }
-        let found: Vec<&Live> = refs(item)
-            .filter_map(|r| match pr_ref(r)? {
-                (Some(repo), n) => self.by.get(&(repo, n)),
-                (None, _) => None,
-            })
+        let found: Vec<&Live> = named(item)
+            .filter_map(|k| self.by.get(&k))
+            .map(|p| &**p)
             .collect();
         found
             .iter()
@@ -94,41 +107,56 @@ impl Prs {
     }
 }
 
-/// An item's PR refs: its `pr:` words, then its `open_pr:` (agent-land sets it before its checks).
-fn refs(item: &Item) -> impl Iterator<Item = &str> {
-    item.pr_refs().chain(words(item.extra_str("open_pr")))
+/// An item's PR refs that name a repo, as (repo key, number): its `pr:` words, then its
+/// `open_pr:` (agent-land sets it before its checks).
+fn named(item: &Item) -> impl Iterator<Item = (String, u64)> + '_ {
+    let refs = item.pr_refs().chain(words(item.extra_str("open_pr")));
+    refs.filter_map(|r| match pr_ref(r)? {
+        (Some(repo), n) => Some((repo, n)),
+        (None, _) => None,
+    })
+}
+
+/// Some review item names a PR, so the store is worth reading.
+fn wanted(items: &[Item]) -> bool {
+    items
+        .iter()
+        .any(|i| i.state == State::Review && named(i).next().is_some())
 }
 
 /// The CLI that owns the PR store.
 const CLI: &str = "schedules-sync";
 
-/// The store read for `items`' review items, None when none names a PR (nothing is run). Exit 1
-/// is a stale repo named on stderr with every other repo's rows still printed, so it is an answer.
+/// The store read, None when no review item names a PR (nothing is run). Exit 1 is a stale repo
+/// named on stderr with every other repo's rows still printed, so it is an answer.
 pub fn read(runner: &dyn Runner, items: &[Item]) -> Option<Result<Prs, String>> {
-    let since = items
-        .iter()
-        .filter(|i| i.state == State::Review && refs(i).next().is_some())
-        .filter_map(|i| i.queued.as_deref().and_then(stamp))
-        .min()?;
-    let since = since.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let args = [
-        CLI, "prs", "all", "--state", "all", "--since", &since, "--checks",
-    ];
-    let wanted: HashSet<(String, u64)> = items
-        .iter()
-        .filter(|i| i.state == State::Review)
-        .flat_map(refs)
-        .filter_map(|r| match pr_ref(r)? {
-            (Some(repo), n) => Some((repo, n)),
-            (None, _) => None,
-        })
-        .collect();
-    Some(runner.run_ok(&argv(&args), &[1]).and_then(|out| {
-        // Only the PRs a review item names are kept: the window holds thousands.
-        let mut prs = Prs::parse(&out)?;
-        prs.by.retain(|k, _| wanted.contains(k));
-        Ok(prs)
-    }))
+    wanted(items).then(|| {
+        let args = [CLI, "prs", "all", "--state", "all", "--checks"];
+        runner
+            .run_ok(&argv(&args), &[1])
+            .and_then(|out| Prs::parse(&out))
+    })
+}
+
+type Kept = Option<(Instant, Result<Arc<Prs>, String>)>;
+static KEPT: Mutex<Kept> = Mutex::new(None);
+// mechanism: the store syncs every 10 minutes and a read is a second of CPU, so a queue read on
+// every queue file write (the hub TUI) or request (agent-web) reuses one answer for a minute
+const KEEP: Duration = Duration::from_secs(60);
+
+/// `read`, one answer kept a minute for the process, a failed one too, so a broken store is named
+/// and not read on every refresh. The lock is held through a read, so callers at once share it.
+pub fn kept(runner: &dyn Runner, items: &[Item]) -> Option<Result<Arc<Prs>, String>> {
+    if !wanted(items) {
+        return None;
+    }
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, r)) = k.as_ref().filter(|(at, _)| at.elapsed() < KEEP) {
+        return Some(r.clone());
+    }
+    let r = read(runner, items)?.map(Arc::new);
+    *k = Some((Instant::now(), r.clone()));
+    Some(r)
 }
 
 #[cfg(test)]
@@ -137,11 +165,12 @@ mod tests {
     use std::cell::RefCell;
 
     /// The store's answer as `schedules-sync prs --checks` prints it (gh's PR fields, the run
-    /// ledger's ci): an open PR with red CI, a merged one, and a draft.
+    /// ledger's ci): an open PR with red CI, a merged one, a draft, and a row of another shape.
     const STORE: &str = r#"[
       {"forge":"github","repo":"Kblack0610/.dotfiles","number":5108,"state":"OPEN","draft":false,"head_sha":"93f1","url":"https://github.com/kblack0610-lab/.dotfiles/pull/5108","items":["ar-8226"],"ci":"FAIL","red":"1,2"},
       {"forge":"github","repo":"Kblack0610/.dotfiles","number":5100,"state":"MERGED","draft":false,"url":"https://github.com/kblack0610-lab/.dotfiles/pull/5100","ci":"PASS","red":"-"},
-      {"forge":"github","repo":"acme/game","number":3706,"state":"OPEN","draft":true,"url":"https://github.com/acme/game/pull/3706","ci":"PENDING","red":"-"}
+      {"forge":"github","repo":"acme/game","number":3706,"state":"OPEN","draft":true,"url":"https://github.com/acme/game/pull/3706","ci":"PENDING","red":"-"},
+      {"forge":"github","repo":"acme/game","number":3707,"state":"OPEN","draft":null,"url":"https://github.com/acme/game/pull/3707"}
     ]"#;
 
     fn item(slug: &str, state: State, pr: &str, queued: &str) -> Item {
@@ -191,7 +220,7 @@ mod tests {
                 "Kblack0610/.dotfiles#5100",
                 "2026-12-06T08:00:00Z",
             ),
-            // Queued earlier, but running: it sets no window.
+            // Running: its PR is the session's, not read here.
             item(
                 "d",
                 State::Running,
@@ -204,12 +233,12 @@ mod tests {
         assert_eq!(
             *f.calls.borrow(),
             vec![(
-                "schedules-sync prs all --state all --since 2026-12-03T08:00:00Z --checks".into(),
+                "schedules-sync prs all --state all --checks".into(),
                 vec![1]
             )],
-            "one read, from the oldest review item's queued, with a stale repo's exit 1 an answer"
+            "one read of every PR, a stale repo's exit 1 an answer"
         );
-        let word = |i: &Item| prs.of(i).map(Live::word);
+        let word = |i: &Item| prs.of(i).and_then(Live::word);
         assert_eq!(word(&items[0]).as_deref(), Some("fail"));
         assert_eq!(prs.of(&items[0]).unwrap().state, "OPEN");
         assert_eq!(word(&items[1]).as_deref(), Some("draft"));
@@ -219,6 +248,12 @@ mod tests {
             None,
             "only a review item reads its PR here"
         );
+        let odd = item("e", State::Review, "acme/game#3707", "2026-12-05T10:00:00Z");
+        assert_eq!(
+            prs.of(&odd),
+            None,
+            "a row of another shape is skipped, the rest kept"
+        );
     }
 
     #[test]
@@ -226,7 +261,7 @@ mod tests {
         let prs = Prs::parse(STORE).unwrap();
         let at = "2026-12-05T10:00:00Z";
         let moved = item("a", State::Review, "kblack0610-lab/.dotfiles#5108", at);
-        assert_eq!(prs.of(&moved).map(Live::word).as_deref(), Some("fail"));
+        assert_eq!(prs.of(&moved).and_then(Live::word).as_deref(), Some("fail"));
         assert_eq!(prs.of(&item("b", State::Review, "#5108", at)), None);
         assert_eq!(
             prs.of(&item("c", State::Review, "Kblack0610/.dotfiles#9", at)),
@@ -257,6 +292,7 @@ mod tests {
         let f = fake(Ok(STORE));
         let items = [item("a", State::Review, "", "2026-12-05T10:00:00Z")];
         assert!(read(&f, &items).is_none());
+        assert!(kept(&f, &items).is_none());
         assert!(f.calls.borrow().is_empty());
         let items = [item(
             "a",
@@ -270,17 +306,22 @@ mod tests {
     }
 
     #[test]
-    fn an_open_pr_with_no_ci_word_reads_open() {
+    fn an_open_pr_with_no_ci_word_reads_open_and_a_row_with_no_state_says_nothing() {
         let p = Live {
             state: "OPEN".into(),
             ..Live::default()
         };
-        assert_eq!(p.word(), "open");
+        assert_eq!(p.word().as_deref(), Some("open"));
         let p = Live {
             state: "CLOSED".into(),
             ci: Some("PASS".into()),
             ..Live::default()
         };
-        assert_eq!(p.word(), "closed");
+        assert_eq!(p.word().as_deref(), Some("closed"));
+        assert_eq!(
+            Live::default().word(),
+            None,
+            "no state: the session's word shows"
+        );
     }
 }

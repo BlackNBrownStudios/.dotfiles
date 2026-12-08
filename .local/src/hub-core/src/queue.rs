@@ -24,6 +24,8 @@ use crate::release_graph::pr_ref;
 use crate::session_actions::{argv, Runner};
 use crate::text::{cap, headline, TITLE_MAX};
 
+pub mod pr_live;
+
 mod sessions;
 use sessions::session_name;
 
@@ -39,7 +41,6 @@ pub use write::*;
 mod candidates;
 pub use candidates::*;
 
-pub mod pr_live;
 pub use sessions::{sessions, Health};
 
 /// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
@@ -1218,9 +1219,9 @@ pub struct Queue {
     /// Each item's own session as fleet-sessions last saw it (`sessions`), None when that state
     /// was not read fresh, so a running row then says only `running`.
     pub sessions: Option<HashMap<String, Health>>,
-    /// The PR store's read of the review items' PRs (`pr_live::read`), None when it was not read
-    /// or failed (the failure is in `errors`), so a review row then says only its session's CI.
-    pub prs: Option<pr_live::Prs>,
+    /// The PR store's answer for the review items' PRs (`pr_live::kept`), None when it was not
+    /// read or failed (the failure is in `errors`), so a review row then says only its session's CI.
+    pub prs: Option<std::sync::Arc<pr_live::Prs>>,
 }
 
 /// How long a running item may have no session in the fleet state before its row says so: an
@@ -1284,10 +1285,10 @@ impl Queue {
         q
     }
 
-    /// Reads its review items' PRs from the PR store into `prs` (`pr_live::read`), a failed read
-    /// named in `errors`. Nothing runs when no review item names a PR.
+    /// Reads its review items' PRs from the PR store into `prs` (`pr_live::kept`, a minute old at
+    /// most), a failed read named in `errors`. Nothing runs when no review item names a PR.
     pub fn read_prs(&mut self, runner: &dyn Runner) {
-        match pr_live::read(runner, &self.items) {
+        match pr_live::kept(runner, &self.items) {
             Some(Ok(p)) => self.prs = Some(p),
             Some(Err(e)) => self.errors.push(format!("PR store: {e}")),
             None => {}

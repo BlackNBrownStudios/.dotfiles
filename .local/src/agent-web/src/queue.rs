@@ -252,7 +252,7 @@ pub fn routes() -> Router<Shared> {
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
 /// only), why a stuck row is (`state_word`, `stuck`, `state_why`: the title's second line) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
-/// `waits_for`, `source`, `row_id`, `ci` (its own session's PR CI state) and `ci_tone` (its hue,
+/// `waits_for`, `source`, `row_id`, `ci` (a review row's PR as the PR store has it, else its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
 pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
     use hub_core::table::Row;

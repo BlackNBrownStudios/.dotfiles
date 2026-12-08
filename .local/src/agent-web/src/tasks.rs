@@ -396,28 +396,17 @@ fn rows_out(
         .collect()
 }
 
-/// The review items' PRs as the PR store has them now (`pr_live::read`), for the review rows' `ci`
-/// cell: None when no review item names a PR. A failed read is kept like an answer, so a broken
-/// store is named in the table's errors and read again once a minute, never on every request.
-async fn review_prs(items: &[Item]) -> Result<Option<hub_queue::pr_live::Prs>, String> {
+/// The review items' PRs as the PR store has them now (`pr_live::kept`, one answer a minute for
+/// the process, a failed one too), off the async workers: None when no review item names a PR.
+async fn review_prs(
+    items: &[Item],
+) -> Result<Option<std::sync::Arc<hub_queue::pr_live::Prs>>, String> {
     let items = items.to_vec();
     let read = crate::cache::off(move || {
-        hub_queue::pr_live::read(&hub_core::session_actions::System, &items).transpose()
+        hub_queue::pr_live::kept(&hub_core::session_actions::System, &items).transpose()
     });
-    match REVIEW_PRS.get((), read).await {
-        Ok(kept) => (*kept).clone(),
-        Err(e) => Err(format!("the read died: {e}")),
-    }
+    read.await.map_err(|e| format!("the read died: {e}"))?
 }
-
-/// The review items' PRs, kept a minute: the store syncs every 10 minutes (agent-land reads it
-/// at once on a merge), and the read is about a second of `schedules-sync` CPU.
-static REVIEW_PRS: crate::cache::ReadCache<
-    Result<Option<hub_queue::pr_live::Prs>, String>,
-    REVIEW_PRS_SECS,
-> = crate::cache::ReadCache::new("review-prs");
-// mechanism: a minute, so a PR's state or CI is at most a minute behind the store
-const REVIEW_PRS_SECS: u64 = 60;
 
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
 /// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
@@ -438,11 +427,19 @@ pub async fn stage(
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
     let items = recent.unwrap_or_default();
-    let prs = review_prs(&items).await;
+    // Only the review stage's `ci` cell is a PR's, so another stage never waits on the store.
+    let sel = q.get("sel").map(String::as_str);
+    let review =
+        (items.iter()).any(|i| i.state == hub_queue::State::Review && Some(i.slug.as_str()) == sel);
+    let prs = if review || asked == tasks::stage_of(hub_queue::State::Review) {
+        review_prs(&items).await
+    } else {
+        Ok(None)
+    };
     let queue = hub_queue::Queue {
         items,
         sessions: sessions.unwrap_or_default(),
-        prs: prs.as_ref().ok().cloned().flatten(),
+        prs: prs.clone().ok().flatten(),
         ..Default::default()
     };
     let qrows = queue.rows(now);
