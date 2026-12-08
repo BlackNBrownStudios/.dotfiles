@@ -567,6 +567,7 @@ const OFF_TABLE_ALLOW = {
   "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
   "flow-intake.js": { n: 1, why: `${P(8)} done: the hourly table is a fixed per-hour breakdown of counts, not a list of records` },
   "fleet.js": { n: 5, why: `${P(8)} C done: a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps wait for hub-core Step's Row (#4952)` },
+  "flow-dispatch.js": { n: 1, why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
   "infra.js": { n: 1, why: `${P(6)} done: CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records` },
   "log.js": { n: 1, why: P(2) },
   "outbox.js": { n: 2, why: P(2) },
