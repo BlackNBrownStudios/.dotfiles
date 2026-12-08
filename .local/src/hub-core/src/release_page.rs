@@ -51,10 +51,11 @@ pub(crate) fn cuts_of<'a>(app: &'a App, asked: &str) -> (String, Vec<&'a Shipmen
     (want, cuts)
 }
 
-/// The version released before `want` and its cuts, newest first: the first other version in the
-/// history (newest first) after `want`'s oldest cut, so a version's first cut is timed against
-/// the last release. Empty when `want` has no cut or nothing came before it.
-fn before_of<'a>(app: &'a App, want: &str) -> (String, Vec<&'a Shipment>) {
+/// The previous version and its cuts' runs, newest cut first: the first other version in the
+/// history (newest first) after `want`'s oldest cut, so a version's first cut is timed against the
+/// version cut before it. The version is empty when nothing came before or none of its cuts has a
+/// run in the ledger, so a page never names a baseline it cannot time against.
+fn before_of<'a>(app: &App, runs: &'a [Run], want: &str) -> (String, Vec<Vec<&'a Run>>) {
     let Some(last) = app.history.iter().rposition(|s| cut_of(s) == want) else {
         return (String::new(), vec![]);
     };
@@ -62,8 +63,41 @@ fn before_of<'a>(app: &'a App, want: &str) -> (String, Vec<&'a Shipment>) {
     let Some(prev) = older.iter().map(cut_of).find(|v| *v != want) else {
         return (String::new(), vec![]);
     };
-    let cuts = older.iter().filter(|s| cut_of(s) == prev).collect();
-    (prev.to_string(), cuts)
+    let by_cut: Vec<Vec<&Run>> = older
+        .iter()
+        .filter(|s| cut_of(s) == prev)
+        .map(|s| runs_of(runs, &app.project, &s.tag))
+        .collect();
+    if by_cut.iter().all(Vec::is_empty) {
+        return (String::new(), vec![]);
+    }
+    (prev.to_string(), by_cut)
+}
+
+/// Why a cut says no runs: the ledger keeps `builds::KEEP_DAYS`, and one of `cuts` is older.
+fn aged_note(cuts: &[&Shipment]) -> crate::display::Shown {
+    let oldest = cuts.iter().filter_map(|s| s.at).min();
+    let horizon = crate::jobs::now() - crate::builds::KEEP_DAYS * 86400;
+    if oldest.is_some_and(|a| a < horizon) {
+        crate::display::Shown::note(&format!(
+            "runs older than {} days are out of the ledger: those cuts say no runs",
+            crate::builds::KEEP_DAYS
+        ))
+    } else {
+        crate::display::Shown::default()
+    }
+}
+
+/// The timings' heading: what each cut is timed against.
+fn timings_head(p: &Page) -> String {
+    let first = if p.before_version.is_empty() {
+        String::new()
+    } else {
+        format!(", the first against {}", p.before_version)
+    };
+    format!(
+        "  Timings against the older cut{first} (wall, runner wait, then took and change per workflow)"
+    )
 }
 
 /// An app page id that names a release (`dodginballs/0.5.3`, `dodginballs/v0.5.3-dodginballs4`):
@@ -171,8 +205,8 @@ pub struct Page {
     pub workflows: Vec<String>,
     /// Every cut of the version, newest first.
     pub cuts: Vec<Cut>,
-    /// The version released before this one (`0.5.3`), whose cuts time this version's first cut;
-    /// empty when the app's history holds none.
+    /// The version cut before this one (`0.5.3`), whose cuts time this version's first cut; empty
+    /// when the app's history holds none or the ledger holds none of its runs.
     pub before_version: String,
     pub prs_text: String,
     pub rows_text: String,
@@ -384,7 +418,8 @@ fn wait_sum(rs: &[&Run]) -> Option<i64> {
 }
 
 /// Every cut as a history row: its result per workflow and its times against the older cuts, then
-/// against `before` (the previous version's cuts' runs, newest first), so the oldest cut has one.
+/// against `before` (the previous version's cuts' runs, newest first), so the oldest cut has a
+/// baseline, and so does any cut whose own version's older cuts never ran the workflow.
 fn cut_rows(
     project: &str,
     cuts: &[&Shipment],
@@ -491,22 +526,7 @@ pub fn build(
             }
         })
         .collect();
-    let oldest = cuts.iter().filter_map(|s| s.at).min();
-    let horizon = crate::jobs::now() - crate::builds::KEEP_DAYS * 86400;
-    let note = if oldest.is_some_and(|a| a < horizon) {
-        crate::display::Shown::note(&format!(
-            "runs older than {} days are out of the ledger: those cuts say no runs",
-            crate::builds::KEEP_DAYS
-        ))
-    } else {
-        crate::display::Shown::default()
-    };
-    let (before_version, before_cuts) = before_of(app, &want);
-    let before: Vec<Vec<&Run>> = before_cuts
-        .iter()
-        .map(|s| runs_of(runs, &app.project, &s.tag))
-        .collect();
-    let cuts_rows = cut_rows(&app.project, &cuts, &by_cut, &before, &workflows);
+    let (before_version, before) = before_of(app, runs, &want);
     Some(Page {
         project: app.project.clone(),
         version: want.to_string(),
@@ -520,14 +540,14 @@ pub fn build(
             String::new()
         },
         channels,
+        cuts: cut_rows(&app.project, &cuts, &by_cut, &before, &workflows),
         workflows,
-        cuts: cuts_rows,
         before_version,
         prs_text: shown.prs_text.clone(),
         rows_text: shown.rows_text.clone(),
         app_href: Link::to(Kind::App, app.project.clone()).href(),
         version_href: crate::version_page::link(&app.owner(), &want).href(),
-        note,
+        note: aged_note(&cuts),
     })
 }
 
@@ -575,14 +595,7 @@ pub fn lines(p: &Page) -> Vec<String> {
             c.results.join(" ")
         ));
     }
-    let first = if p.before_version.is_empty() {
-        String::new()
-    } else {
-        format!(", the first against {}", p.before_version)
-    };
-    out.push(format!(
-        "  Timings against the older cut{first} (wall, runner wait, then took and change per workflow)"
-    ));
+    out.push(timings_head(p));
     for c in &p.cuts {
         let per: Vec<String> = c
             .times
@@ -883,6 +896,10 @@ mod tests {
         assert_eq!(
             old.wall_vs_text, "-",
             "the oldest cut has nothing before it: 0.5.2 ran nothing"
+        );
+        assert_eq!(
+            p.before_version, "",
+            "0.5.2 has no run, so no baseline is named"
         );
         assert_eq!(
             old.times[1].took_text, "-",
