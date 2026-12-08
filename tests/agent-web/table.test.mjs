@@ -622,11 +622,12 @@ test("every list of records is the shared table: the off-table count per file on
   let pending = 0;
   for (const [f, a] of Object.entries(OFF_TABLE_ALLOW)) {
     pending += a.lists || 0;
-    if (!entryKinds(a).every((k) => KINDS.has(k)) || a.kind.includes("list") !== !!a.lists) bad.push(`${f}: kind "${a.kind}" is detail, legend or breakdown, plus list exactly when lists is set`);
-    if ((a.lists || 0) > a.n) bad.push(`${f}: ${a.lists} lists pending of ${a.n} off the table`);
+    const ks = a.kind.split("+"), others = entryKinds(a);
+    if (new Set(ks).size !== ks.length || !others.every((k) => KINDS.has(k)) || ks.includes("list") !== !!a.lists) bad.push(`${f}: kind "${a.kind}" is unique words of detail, legend or breakdown, plus list exactly when lists is set`);
+    if (a.lists && (others.length ? a.lists >= a.n : a.lists !== a.n)) bad.push(`${f}: ${a.lists} lists pending of ${a.n} off the table, with kind "${a.kind}"`);
     if (!a.why) bad.push(`${f}: an entry names its reason`);
   }
-  if (pending > LISTS_PENDING) bad.push(`${pending} record lists are off the shared table, ${LISTS_PENDING} allowed: convert them, the count only falls to zero`);
+  if (pending !== LISTS_PENDING) bad.push(`${pending} record lists are pending in OFF_TABLE_ALLOW and LISTS_PENDING says ${LISTS_PENDING}: a conversion lowers both, a new bare list is never added`);
   assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
   assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });
