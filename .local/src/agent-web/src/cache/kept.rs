@@ -234,7 +234,7 @@ mod tests {
     }
 
     /// A restart: the read a stopped server kept answers the first request at once, and that
-    /// request starts one refresh behind it, which lands in the slot.
+    /// request starts one refresh behind it, which lands in the slot, floor or not.
     #[tokio::test]
     async fn a_cache_loaded_from_its_snapshot_answers_at_once_and_refreshes_once() {
         let mut rx = super::super::tests::announced();
@@ -248,7 +248,9 @@ mod tests {
             settled: true,
         };
         write(&dir.join("kept-test.json"), &encode(&before).unwrap());
-        let cache: ReadCache<u32, 60, String> = ReadCache::new("kept-test");
+        // A floor as long as the TTL: the loaded read is refreshed at once all the same.
+        let cache: ReadCache<u32, 60, String> =
+            ReadCache::new("kept-test").at_most_every(Duration::from_secs(60));
         cache.keep_in(&dir);
         let reads = Arc::new(AtomicU32::new(0));
         let gate = Arc::new(tokio::sync::Notify::new());
@@ -274,6 +276,45 @@ mod tests {
         );
         let landed = cache.get("q".to_string(), read(10)).await.unwrap();
         assert_eq!(*landed, 8, "the refresh the first request started");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Home's parts, the one kept read whose type is agent-web's own (hub-core's are its tests,
+    /// `assert_reads_back`), load from the file their own write leaves.
+    #[test]
+    fn home_parts_load_from_their_own_write() {
+        let parts: crate::HomeParts = serde_json::from_value(serde_json::json!({
+            "state": {"sessions": [{"target": "w:1", "phases_done": 1}]},
+            "open": {"Ok": [{"id": "p-1", "stream": "dream", "project": "dotfiles",
+                "title": "Fold the kept reads into one snapshot type, so a restart loads every hot cache at once (ar-8182)",
+                "created": "2026-12-07T10:00:00Z"}]},
+        }))
+        .unwrap();
+        let dir = scratch("home");
+        let kept = Kept {
+            at: Instant::now(),
+            key: (),
+            value: Arc::new(parts),
+            as_of: 0,
+            cleared: 0,
+            settled: true,
+        };
+        write(&dir.join("kept-test-home.json"), &encode(&kept).unwrap());
+        let home: ReadCache<crate::HomeParts, 60> = ReadCache::new("kept-test-home");
+        home.keep_in(&dir);
+        assert!(
+            dir.join("kept-test-home.json").exists(),
+            "loaded, not dropped as reading back different"
+        );
+        let loaded = home
+            .inner()
+            .kept
+            .try_lock()
+            .unwrap()
+            .as_ref()
+            .map(|k| k.value.clone());
+        let loaded = serde_json::to_value(&*loaded.expect("loaded")).unwrap();
+        assert_eq!(loaded, serde_json::to_value(&*kept.value).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -210,6 +210,23 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
     }
 }
 
+/// Every verb that writes holds the ptask lock across its read-modify-write and id minting, so
+/// two writers never lose a row or mint one id twice.
+fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::FileLock>> {
+    Ok(match sub {
+        None
+        | Some(
+            PtaskCmd::List { .. }
+            | PtaskCmd::Epics
+            | PtaskCmd::Inbox { .. }
+            | PtaskCmd::Similar { .. }
+            | PtaskCmd::Propose { .. }
+            | PtaskCmd::Redate { dry_run: true, .. },
+        ) => None,
+        Some(_) => Some(project_tasks::lock(prof)?),
+    })
+}
+
 /// `notes ptask <name> [--agent] [verb]`: the sheet's verbs, writers under the ptask lock.
 fn cmd_ptask(
     prof: &Prof,
@@ -229,20 +246,11 @@ fn cmd_ptask(
             None => Ok(pick),
         }
     };
-    // Every verb that writes holds the ptask lock across its read-modify-write and id
-    // minting, so two writers never lose a row or mint one id twice.
-    let _lock = match &sub {
-        None
-        | Some(
-            PtaskCmd::List { .. }
-            | PtaskCmd::Epics
-            | PtaskCmd::Inbox { .. }
-            | PtaskCmd::Similar { .. }
-            | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. },
-        ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
-    };
+    // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
+    if let Some(rc) = crate::ptask_decision(log, &name, lane, &sub)? {
+        return Ok(rc);
+    }
+    let _lock = write_lock(prof, &sub)?;
     let writer = project_tasks::Writer::from_env(None);
     let Some(sub) = sub else {
         return project_tasks::list(prof, &name, None, false, lane);
