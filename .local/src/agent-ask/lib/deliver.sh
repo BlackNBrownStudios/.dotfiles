@@ -38,7 +38,7 @@ answer_row() {
 # script's own step, and runs either way.
 start_resume() {
   local f r
-  if [ -n "${2:-}" ] && f="$(find_ask "$1")" && [ -n "$f" ] && r="$(field "$f" resume)" &&
+  if [ -n "${2:-}" ] && f="$(ask_file "$1")" && [ -n "$f" ] && r="$(field "$f" resume)" &&
     [ -n "$r" ] && [[ "$r" != run:* ]] && [ -z "$(field "$f" resumed_at)" ]; then
     fm_set "$f" resumed_at "$(now_iso)"
     echo "agent-ask: $1's resume did not start: $2 has the answer and carries on with it" >&2
@@ -134,7 +134,7 @@ cmd_deliver() {
       done
       return 0 ;;
   esac
-  f="$(find_ask "$1")"
+  f="$(ask_file "$1")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$1'" >&2; return 1; }
   deliver_one "$f" || { echo "agent-ask: $1 has no delivery waiting" >&2; return 0; }
 }
@@ -242,7 +242,7 @@ deliver_one() {
 
 # cmd_delivery_seen <id>: the human read a failed delivery's note on a board; it leaves the boards.
 cmd_delivery_seen() {
-  local f; f="$(find_ask "${1:-}")"
+  local f; f="$(ask_file "${1:-}")"
   [ -n "$f" ] || { echo "usage: agent-ask delivery-seen <id>" >&2; return 2; }
   [ "$(field "$f" delivery)" = failed ] || return 0
   fm_set "$f" delivery seen
@@ -257,7 +257,7 @@ cmd_delivery_seen() {
 # delivery that never runs, which then prints the state it is still in.
 cmd_wait_delivered() {
   local f d end left ev
-  f="$(find_ask "${1:-}")"
+  f="$(ask_file "${1:-}")"
   [ -n "$f" ] || { echo "usage: agent-ask wait-delivered <id>" >&2; return 2; }
   end=$(( $(date +%s) + ${AGENT_ASK_WAIT_TIMEOUT:-120} ))
   if command -v inotifywait >/dev/null 2>&1; then
@@ -284,7 +284,7 @@ cmd_target() {
   local reopen=0
   [ "${1:-}" = --reopen ] && { reopen=1; shift; }
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask target [--reopen] <id>" >&2; return 2; }
-  local f sid row; f="$(find_ask "$id")"
+  local f sid row; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   sid="$(field "$f" claude_session)"
   [ -n "$sid" ] || { echo "no session is waiting on this ask; answer it here" >&2; return 1; }
@@ -344,7 +344,7 @@ reopen_session() {
 # without the window too.
 cmd_reopen_on_answer() {
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask reopen-on-answer <id>" >&2; return 2; }
-  local f r; f="$(find_ask "$id")"
+  local f r; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   load_ask "$f"
   [ "${ASK[status]:-}" = pending ] || { echo "agent-ask: $id is ${ASK[status]:-}, not pending" >&2; return 1; }
@@ -399,7 +399,7 @@ answer_item() {
   slug="$(CLAUDE_CODE_SESSION_ID='' AGENT_QUEUE_ITEM='' TMUX='' $AGENT_ASK_QUEUE_CMD add --running --repeat \
     --project "$(field "$f" project)" --from "ask:$id" --slug "$slug" \
     --title "chore(asks): carry out the answer to ask $id" \
-    "Carry out the answer to ask $id: $(decision_line "$said"). Build, validate and land what it needs under this item (agent-land --item). When it needs no change, close it with agent-queue move \$AGENT_QUEUE_ITEM done --status ok and say why. The whole ask: agent-ask card $id." |
+    "Carry out the answer to ask $id: $(ask_decision_line "$f" "$said"). Build, validate and land what it needs under this item (agent-land --item). When it needs no change, close it with agent-queue move \$AGENT_QUEUE_ITEM done --status ok and say why. The whole ask: agent-ask card $id." |
     sed -n 's/^running \([^ ]*\) -> .*/\1/p')"
   [ -n "$slug" ] || return 1
   $AGENT_ASK_QUEUE_CMD set "$slug" origin=ask >/dev/null || echo "$id: $slug has no origin: agent-queue set $slug origin=ask" >&2
@@ -416,7 +416,7 @@ answer_item() {
 # acts on gets.
 cmd_reopen() {
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask reopen <id>" >&2; return 2; }
-  local f sid answer by; f="$(find_ask "$id")"
+  local f sid answer by; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   load_ask "$f"
   [ "${ASK[status]:-}" = answered ] || { echo "agent-ask: $id is not answered" >&2; return 1; }
@@ -538,7 +538,7 @@ cmd_resumable() {
 # is the correct trade; the board and the run log are where the failure is visible.
 cmd_mark_resumed() {
   local id="${1:-}"; [ -n "$id" ] || { echo "usage: agent-ask mark-resumed <id>" >&2; return 2; }
-  local f; f="$(find_ask "$id")"
+  local f; f="$(ask_file "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ -z "$(field "$f" resumed_at)" ] || { echo "agent-ask: $id already resumed" >&2; return 0; }
   fm_set "$f" resumed_at "$(now_iso)"

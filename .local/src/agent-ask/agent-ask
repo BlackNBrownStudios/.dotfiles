@@ -225,7 +225,11 @@
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/core.sh"
+. "$SPLIT_DIR/lib/queue.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/session.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/store.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/post.sh"
 # shellcheck source=/dev/null
@@ -329,7 +333,10 @@ AGENT_ASK_LESSONS_DIR="${AGENT_ASK_LESSONS_DIR:-$(store_dir lessons)}" || exit 2
 
 # --- helpers ---------------------------------------------------------------
 
-# load_ask <file>: every `key: value` of one ask into the global ASK, read once with no fork
+# list, count, show, decision and answer-names are native: .local/bin/agent-ask is the Rust front
+# (.local/src/fleet), which serves them and execs this entry for every other verb (store.sh: ask_store).
+
+# load_ask <file> (store.sh): every `key: value` of one ask into the global ASK, read once with no fork
 # (a `field` call per key made a card take half a second). The first `key: ` line wins, as in
 # `field`.
 declare -gA ASK=()
@@ -446,6 +453,9 @@ AGENT_ASK_YES_VETO='no not dont don nope nah never wait keep hold stop skip canc
 # The header block IS the usage text. Read it by shape (leading `#` lines after the
 # shebang, up to the first blank/code line) rather than by a hardcoded line range - the
 # range was `3,26p` and silently started truncating the moment the header grew.
+usage() {
+  awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0"
+}
 # --- judge -----------------------------------------------------------------
 
 # The shape of a question, so two asks that differ only in a quoted title, an id or a number are one:
@@ -477,12 +487,7 @@ sub="${1:-list}"; shift 2>/dev/null || true
   [ -n "${AGENT_STORE_HOOK:-}" ] || trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
 case "$sub" in
   post)   cmd_post "$@" ;;
-  list)   cmd_list "$@" ;;
-  count)  cmd_count "$@" ;;
-  show)   cmd_show "$@" ;;
   card)   cmd_card "$@" ;;
-  decision) cmd_decision "$@" ;;
-  answer-names) cmd_answer_names "$@" ;;
   capability-keys) capability_keys "$AGENT_ASK_CAPABILITIES_DOC" ;;   # fleet-bench triage reads them
   target) cmd_target "$@" ;;
   reopen-on-answer) cmd_reopen_on_answer "$@" ;;
