@@ -567,21 +567,18 @@ function qCandPaint() {
 
 // A row is found by its rank, unique in a snapshot; a key is a row's text when it has no id.
 // `body` is the verb and its own fields; the row's address is added here, as board.js sends it.
-async function qBoard(rank, body) {
+async function qBoard(rank, body, button) {
   const c = (qcd.data?.rows || []).find((r) => r.rank === rank);
   if (!c || qcd.busy) return;
   qcd.busy = `${body.verb === "priority" ? "prio" : body.verb}:${rank}`; qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
-  try {
-    const r = await post("/api/board", { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.text });
-    qcd.msg = (r && r.out) || `${body.verb} ${c.key}: done.`;
-  } catch (e) {
-    qcd.msg = e.message;
-  }
+  const r = await mutate({
+    route: "/api/board", params: { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.text }, button,
+    invalidates: ["/api/queue/candidates", "/api/queue", "/api/board"], say: (m) => { qcd.msg = m; },
+  });
+  if (r) qcd.msg = r.out || `${body.verb} ${c.key}: done.`;
   qcd.busy = null;
   qcd.render();
-  refreshQueue();
-  if (qCandShown()) qcd.refresh();
 }
 
 function qSaveDraft() {
@@ -601,26 +598,35 @@ async function qAdd() {
   if (!d.project) { dialogSay(Q_DLG, qst.projectsErr ? `Projects ${NOT_READ}, so none can be picked: ${qst.projectsErr}` : "Pick a project."); $("q-project").focus(); return; }
   if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
   qst.busy = true; qst.msg = ""; dialogSay(Q_DLG, "", true, "Adding...");
-  try {
-    const r = await post("/api/queue", d);
+  // Where a new item sits in a filtered, paged table is the server's to say: the table reads again.
+  const r = await mutate({ route: "/api/queue", params: d, invalidates: ["/api/queue", "/api/flow"], say: (m) => dialogSay(Q_DLG, m) });
+  if (r) {
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.
-    qst.msg = ((r && r.out) || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
+    qst.msg = (r.out || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
     qst.bad = false;
     qst.draft = Object.assign({}, d, { task: "", after: "" });
     for (const id of ["q-task", "q-after"]) $(id).value = "";
     dialogClose(Q_DLG);
-  } catch (e) {
-    dialogSay(Q_DLG, e.message);
   }
   qst.busy = false;
   renderQueue();
-  refreshQueue();
 }
 
-async function qAct(path, body) {
-  try { await post(path, body); qst.msg = ""; } catch (e) { qst.msg = e.message; qst.bad = true; }
-  renderQueue();
-  refreshQueue();
+// A priority picked on a row: the row shows it at once, the item the server answers replaces it
+// (its start place and words), and a refusal puts the old one back and says why above the table.
+function qBump(sel) {
+  const slug = sel.dataset.bump, priority = sel.value, at = (d, f) => {
+    const x = Array.isArray(d?.items) && d.items.find((i) => i.slug === slug);
+    return x ? (f(x), d) : undefined;
+  };
+  qst.msg = "";
+  return mutate({
+    route: "/api/queue/bump", params: { slug, priority }, button: sel,
+    patch: { "/api/queue": (d) => at(d, (x) => { x.priority = priority; }) },
+    into: { "/api/queue": (d, a) => (a.item ? at(d, (x) => Object.assign(x, a.item)) : undefined) },
+    invalidates: ["/api/flow"],
+    say: (m) => { qst.msg = m; qst.bad = true; renderQueue(); },
+  });
 }
 
 // A rail entry picked: one whose view is a state of the table sets that chip in the URL (the
@@ -650,12 +656,12 @@ $("flow").addEventListener("click", (e) => {
   const card = t.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(readNeed); return; }
   if (t.dataset.cact === "drop") { qcd.dropping = Number(t.dataset.rank); qcd.why = ""; qcd.render(); return; }
-  if (t.dataset.cact) { qBoard(Number(t.dataset.rank), { verb: t.dataset.cact }); return; }
+  if (t.dataset.cact) { qBoard(Number(t.dataset.rank), { verb: t.dataset.cact }, t); return; }
   if (t.dataset.cdropno) { qcd.dropping = null; qcd.render(); return; }
   if (t.dataset.cdropgo) {
     const why = qcd.why.trim();
     if (!why) { qcd.msg = "Say why it is dropped."; qcd.render(); return; }
-    qBoard(Number(t.dataset.cdropgo), { verb: "drop", why });
+    qBoard(Number(t.dataset.cdropgo), { verb: "drop", why }, t);
     return;
   }
   if (t.dataset.open) {
@@ -675,8 +681,8 @@ $("flow").addEventListener("click", (e) => {
 $("flow").addEventListener("input", (e) => { if (e.target.dataset?.cdropwhy) qcd.why = e.target.value; });
 $("flow").addEventListener("change", (e) => {
   const t = e.target;
-  if (t.dataset.bump) qAct("/api/queue/bump", { slug: t.dataset.bump, priority: t.value });
-  if (t.dataset.cprio) qBoard(Number(t.dataset.cprio), { verb: "priority", priority: t.value });
+  if (t.dataset.bump) qBump(t);
+  if (t.dataset.cprio) qBoard(Number(t.dataset.cprio), { verb: "priority", priority: t.value }, t);
 });
 // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none; an
 // answer card's Full log reads as it does on Home.
