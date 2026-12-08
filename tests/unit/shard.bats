@@ -75,21 +75,22 @@ whole() {
   assert_success
   assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 3')"
   [[ $stderr == *"unit: 3 of at most 3 shards for 400s predicted, one per 100s"* ]] || fail "stderr: $stderr"
-  # 120+30 = 150 s rounds up to 2; d is not in the table and weighs the unit median, 120 s.
+  # 120+30 = 150 s rounds up to 2. d is not in the table and weighs the unit p90, 250 s:
+  # 250 s at 100 s per shard is 3 shards.
   printf 'unit/b.bats\nunit/c.bats\n' > "$list"
   run --separate-stderr "$SUBJECT" --matrix "$list" unit=12 integ=4
   assert_success
   assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 2')"
   printf 'unit/d.bats\n' > "$list"
   run --separate-stderr "$SUBJECT" --matrix "$list" unit=12 integ=4
-  assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 2')"
+  assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 3')"
   # No table: a test count predicts no time, so every tier with a pick gets its max.
   printf 'unit/c.bats\n' > "$list"
   SHARD_WEIGHTS= run --separate-stderr "$SUBJECT" --matrix "$list" unit=5 integ=4
   assert_success
   assert_equal "$(whole "$output")" "$(printf 'integ 1\nunit 5')"
   # A header-only table (--junit over JUnit with no suites) lists no unit file: also the max,
-  # not the 1 s median's one shard. A table listing only integ sizes integ but not unit.
+  # not the 1 s p90's one shard. A table listing only integ sizes integ but not unit.
   printf '# header\n' > "$SHARD_WEIGHTS"
   run --separate-stderr "$SUBJECT" --matrix "$list" unit=5 integ=4
   assert_success
@@ -118,7 +119,7 @@ whole() {
   assert_output unit/tool/x.bats
   run --separate-stderr "$SUBJECT" unit 2/2
   assert_output unit/a.bats
-  # Negative control: with no row for x.bats it weighs the median, not the 250 s of another file.
+  # Negative control: with no row for x.bats it is not in the table, whatever another file's row says.
   printf '10\tunit/a.bats\n250\tunit/other.bats\n' > "$SHARD_WEIGHTS"
   run --separate-stderr "$SUBJECT" unit 1/1
   assert_success
@@ -457,15 +458,15 @@ shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats
   assert_output "$(printf '%s\n' unit/c.bats unit/a.bats)"
 }
 
-@test "a file the table does not list weighs the tier's median, said on stderr; no table weighs @test counts" {
+@test "a file the table does not list weighs the tier's p90, said on stderr; no table weighs @test counts" {
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   printf '8\tunit/a.bats\n2\tunit/b.bats\n1\tunit/c.bats\n100\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
-  # d weighs 2, the median of 8, 2 and 1 (the integ row is another tier's): a | b+c+d
+  # d weighs 8, the p90 of 8, 2 and 1 (the integ row is another tier's): a+b | c+d
   run --separate-stderr "$SUBJECT" unit 2/2
   assert_success
-  assert_output "$(printf '%s\n' unit/b.bats unit/d.bats unit/c.bats)"
-  [[ $stderr == *'unit/d.bats is not in the table; it weighs the median, 2s'* ]]
-  [[ $stderr == *'unit 2/2: 3 files, predicted 5s of 13s'* ]]
+  assert_output "$(printf '%s\n' unit/d.bats unit/c.bats)"
+  [[ $stderr == *'unit/d.bats is not in the table; it weighs the p90, 8s'* ]]
+  [[ $stderr == *'unit 2/2: 2 files, predicted 9s of 19s'* ]]
   # no table: a has three tests, the rest one each, so a alone balances b+c+d
   fixture unit/a.bats one two three
   unset SHARD_WEIGHTS
@@ -484,16 +485,16 @@ shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats
   for f in a b c d; do fixture "unit/$f.bats" "t$f"; done
   printf '#!/usr/bin/env bats\n# half of a\n# shard-seconds: 20 (measured)\n\n@test "td" {\n  true\n}\n' > "$SHARD_DIR/unit/d.bats"
   printf '8\tunit/a.bats\n2\tunit/b.bats\n1\tunit/c.bats\n' > "$SHARD_WEIGHTS"
-  # d declares 20, over the median 2: it goes first, alone against a+b+c (11)
+  # d declares 20, over the p90 8: it goes first, alone against a+b+c (11)
   run --separate-stderr "$SUBJECT" unit 1/2
   assert_success
   assert_output 'unit/d.bats'
   [[ $stderr == *'unit/d.bats is not in the table; it weighs its declared 20s'* ]]
-  # a declaration below the first 15 lines is prose, not a weight: d weighs the median again
+  # a declaration below the first 15 lines is prose, not a weight: d weighs the p90 again
   printf '#!/usr/bin/env bats\n%s\n# shard-seconds: 9\n@test "td" {\n  true\n}\n' "$(seq 1 16 | sed 's/^/# /')" > "$SHARD_DIR/unit/d.bats"
   run --separate-stderr "$SUBJECT" unit 2/2
   assert_success
-  [[ $stderr == *'unit/d.bats is not in the table; it weighs the median, 2s'* ]]
+  [[ $stderr == *'unit/d.bats is not in the table; it weighs the p90, 8s'* ]]
   # the table lists it now: its seconds count, and the run says to delete the line
   printf '#!/usr/bin/env bats\n# shard-seconds: 9\n@test "td" {\n  true\n}\n' > "$SHARD_DIR/unit/d.bats"
   printf '3\tunit/d.bats\n' >> "$SHARD_WEIGHTS"
