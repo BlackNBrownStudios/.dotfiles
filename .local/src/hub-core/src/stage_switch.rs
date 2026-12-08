@@ -204,9 +204,11 @@ mod tests {
         };
         let s = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         assert!(!s.rows.is_empty());
-        for r in &s.rows {
+        for r in s.rows.iter().filter(|r| !r.hold.is_empty()) {
             let stop = s.stop(&r.stage).unwrap();
             assert!(stop.contains("permission denied"), "{stop}");
         }
+        // A stage with no hold has no switch to read, so an unread store stops it not.
+        assert_eq!(s.stop("intake"), None);
     }
 }
