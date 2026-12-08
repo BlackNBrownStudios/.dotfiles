@@ -268,35 +268,11 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
-        let rows = [
-            "--outcomes",
-            "/o",
-            "--ci",
-            "/c",
-            "--canary",
-            "/k",
-            "--tokens",
-            "/t",
-        ];
         assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
         assert_eq!(
             run_args(&["kpi-trend", "--at", "1", "--days", "2"]),
             EX_USAGE,
             "needs the rows"
-        );
-        assert_eq!(
-            run_args(
-                &[&rows[..], &["--at", "1", "--days", "2", "--live", "{}"]].concat()[..]
-                    .iter()
-                    .copied()
-                    .chain(std::iter::once("kpi-trend"))
-                    .rev()
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect::<Vec<_>>()
-            ),
-            EX_USAGE
         );
         assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
     }

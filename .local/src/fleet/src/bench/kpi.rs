@@ -69,6 +69,11 @@ fn put(o: &mut Obj, k: &str, v: Value) {
     }
 }
 
+/// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
+fn split(s: &str) -> impl Iterator<Item = &str> {
+    s.split(' ').filter(move |_| !s.is_empty())
+}
+
 fn n(x: usize) -> Value {
     Value::Num(x as f64)
 }
@@ -496,7 +501,7 @@ impl Grade {
         let parity = keys(&self.live)
             .into_iter()
             .filter(|k| k.starts_with("parity_bad_gap_"));
-        (self.live_keys.split(' '))
+        split(&self.live_keys)
             .chain(runner)
             .chain(parity)
             .map(String::from)
@@ -570,15 +575,11 @@ pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
         let v = g.live_row(&k);
         (k, v)
     }));
-    e.extend(g.owner_keys.split(' ').map(|k| {
+    e.extend(split(&g.owner_keys).map(|k| {
         let v = row(number(g.live.at(k)), Value::Null, true);
         (k.to_string(), v)
     }));
-    e.extend(
-        g.counted_keys
-            .split(' ')
-            .map(|k| (k.to_string(), g.counted_row(k))),
-    );
+    e.extend(split(&g.counted_keys).map(|k| (k.to_string(), g.counted_row(k))));
     // from_entries: a repeated key keeps its first place and its last value
     let mut out = Obj::new();
     for (k, v) in e {
@@ -796,6 +797,16 @@ mod tests {
     }
 
     const T: i64 = 1_765_000_000;
+
+    #[test]
+    fn a_key_list_splits_as_jq_splits_it() {
+        fn got(s: &str) -> Vec<&str> {
+            split(s).collect()
+        }
+        assert!(got("").is_empty(), "an empty list has no key");
+        assert_eq!(got("a b"), ["a", "b"]);
+        assert_eq!(got("a  b"), ["a", "", "b"]);
+    }
 
     #[test]
     fn a_run_week_ends_the_slug_or_comes_before_a_dash_or_a_final_newline() {
