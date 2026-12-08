@@ -162,6 +162,24 @@ approved_fixture() {
   grep -q 'id:gi-1 ' "$NOTES_FIXTURE/rows.idea.human" || fail "gi-1 left the sheet"
 }
 
+@test "take_approved_rows: an answered #owner/human row on the agent board is retagged #owner/agent in place, never moved or copied; an #owner/agent row on the sheet is not the human's (ar-7683)" {
+  approved_fixture
+  row game agent ga-7 "- [ ] feat(game): the gate #owner/human #ask/ok1/a <!-- id:ga-7 -->"
+  row game human gh-8 "- [ ] feat(game): the fence #owner/agent #ask/ok1/a <!-- id:gh-8 -->"
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  assert_success
+  # notes retags it in place (ptask owner, its own tests); it is never moved, so no copy lands on the sheet
+  grep -q 'notes .*ptask game owner ga-7 agent' "$NOTES_FIXTURE/calls.log" || fail "no ptask owner call: $(cat "$NOTES_FIXTURE/calls.log")"
+  run grep -q 'ptask game lane .* ga-7' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  assert_equal "$(grep -c 'id:ga-7 ' "$NOTES_FIXTURE/rows.game.agent") $(grep -c 'id:ga-7 ' "$NOTES_FIXTURE/rows.game.human")" '1 0'
+  # NEGATIVE CONTROL: the agent's row on the sheet is not moved by this step (dispatch takes it as committed work)
+  grep -q 'id:gh-8 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-8 left the sheet"
+  run grep -q 'ptask game lane agent gh-8' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
 @test "take_approved_rows: moves nothing while promote is held, and moves the row once it is lifted" {
   approved_fixture
   stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-03T09:00 by human: audit"; exit 1; }; exit 0'
