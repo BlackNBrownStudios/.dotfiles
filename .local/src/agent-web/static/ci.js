@@ -12,7 +12,9 @@
 // Each is the shared table (table.js) under its own view keys (bq, bs, bsort, bdir; lq, ls, lsort,
 // ldir; tq, ts, tsort, tdir, trepo, trun; qq, qs, qsort, qdir; fq, fs, fsort, fdir), so it sits beside another table
 // on its tab. A run's jobs and log, a pipeline's detail and a suite's tests are read when the row
-// opens, never before; a run's workflow opens its own page, `#infra/runs/<repo>/<run>`.
+// opens, never before; a run's workflow opens its own page, `#infra/runs/<repo>/<run>`. An opened
+// run's Jobs (jq, js, jsort, jdir, jpg) and an opened pipeline's Last runs (lrq, lrs, lrsort, lrdir, lrpg)
+// are shared tables too, served with the detail they are part of.
 
 const RUNS_PRE = "b";
 const RUNS_HINT = "search, or repo:binks state:red owner:agent-3 workflow:Tests release:v1";
@@ -24,6 +26,13 @@ const usualText = (u) => (u ? `${secs(u.median)}/${secs(u.p90)}` : "-");
 // A running run's expected end, or once passed how far past it (a past clock reads as on time).
 const runEta = (t) => (!t ? "-" : t * 1e3 < Date.now() ? `+${secs(Date.now() / 1e3 - t)}` : when(t));
 const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
+// An opened run's Jobs (hub_core::run_detail::JobRow), served by /api/builds/detail as `jobs` and
+// `jobs_table` under the `j` keys. The Runs table's open row and the run's own page each keep one.
+const RJOBS_PRE = "j";
+// Drop an opened table's view keys from the infra query, so the next one it opens starts clean.
+const ciClear = (pre) => setQuery(tblSet(st.views.infra, { q: "", s: "", sort: "", dir: "", pg: "" }, pre));
+const RJOBS_HINT = "search a job or a step, or result:failure class:pool";
+const RJOB_COLS = { job: ["job"], result: ["result"], class: ["class"], wait: ["wait", "n"], took: ["took", "n"], cost: ["cost", "n"], runner: ["runner"] };
 
 // What each class of run cost: runs, runner hours and dollars over 24 hours and the window, one fold
 // above the runs, each cell worded by hub-core (`Window::says`).
@@ -41,9 +50,10 @@ function runsTable(o) {
   const t = tblTab({
     tab: o.tab, id, pre: RUNS_PRE, el: o.el, api: "/api/builds", hint: RUNS_HINT, state: { log: null, detail: null, jobLog: null },
     open: () => folds, head: () => head(t.data), body: () => body(t.data),
-    render: o.render || (() => ciPaint(o.el, t)),
+    render: o.render || (() => ciPaint(o.el, t, t.jobsT)),
     after: o.after,
   });
+  t.jobsT = runJobsTab(o.tab, o.el, `${id}j`, t, () => (t.data?.rows || []).find((y) => bldKey(y) === t.sel), () => t.render());
 
   function row(r, n) {
     const open = bldKey(r) === t.sel, L = tblLinks(t.data.table, n);
@@ -81,6 +91,7 @@ function runsTable(o) {
 
   async function openRun(key, r) {
     t.sel = key;
+    ciClear(RJOBS_PRE);
     const read = readRun(t, r);
     t.render();
     await read;
@@ -99,7 +110,7 @@ function runsTable(o) {
     const tr = x.closest("tr.br");
     if (!tr) return;
     const key = tr.dataset.bkey;
-    if (t.sel === key) { t.sel = null; t.log = null; t.detail = null; t.jobLog = null; t.render(); return; }
+    if (t.sel === key) { t.sel = null; t.log = null; t.detail = null; t.jobLog = null; ciClear(RJOBS_PRE); t.render(); return; }
     const r = (t.data.rows || []).find((y) => bldKey(y) === key);
     if (r) openRun(key, r);
   });
@@ -114,7 +125,7 @@ async function readRun(o, r) {
   const log = (o.log = { key, text: "Loading..." });
   const detail = (o.detail = { key, d: null });
   const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
-  const got = api("/api/builds/detail?" + q).then((d) => { detail.d = d; }, (e) => { detail.err = e.message; });
+  const got = api(detailUrl(r)).then((d) => { detail.d = d; }, (e) => { detail.err = e.message; });
   try { log.text = (await api("/api/builds/log?" + q)) || "(empty)"; } catch (e) { log.text = e.message; }
   await got;
 }
@@ -122,8 +133,42 @@ async function readRun(o, r) {
 // The jobs of a run again into o.detail, keeping the last read on screen while it runs.
 async function readDetail(o, r) {
   const detail = (o.detail = { key: bldKey(r), d: o.detail && o.detail.d });
+  try { detail.d = await api(detailUrl(r)); } catch (e) { detail.err = e.message; }
+}
+
+// The read of run r's detail, with its Jobs table's view.
+function detailUrl(r) {
   const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
-  try { detail.d = await api("/api/builds/detail?" + q); } catch (e) { detail.err = e.message; }
+  for (const [k, v] of tblParams(st.views.infra, RJOBS_PRE)) q.set(k, v);
+  return "/api/builds/detail?" + q;
+}
+
+// The Jobs table of `owner` (the Runs table or the run's page): `run()` is its opened run, and a
+// view change re-reads that run's detail with the new keys, the last read staying on screen.
+function runJobsTab(tab, el, id, owner, run, render) {
+  return tblTab({
+    tab, id, pre: RJOBS_PRE, el, hint: RJOBS_HINT, render,
+    table: () => owner.detail?.d?.jobs_table,
+    refresh: async () => { const r = run(); if (r) { await readDetail(owner, r); render(); } },
+    wrap: (h) => `<div data-tbl="${RJOBS_PRE}">${h}</div>`,
+    body: () => runJobsBody(owner.detail.d),
+  });
+}
+
+const RJOB_CELLS = {
+  job: (j) => td("wrap", esc(j.name)),
+  result: (j) => td(j.conclusion ? lastClass(j.conclusion) : "muted", esc(j.conclusion || "running")),
+  class: (j) => td("muted", esc(j.class)),
+  wait: (j) => td("n", esc(j.wait_text)),
+  took: (j) => td("n", esc(j.took_text)),
+  cost: (j) => td("n", esc(j.cost_text)),
+  runner: (j) => td("wrap muted", esc(j.runner)),
+};
+function runJobsBody(d) {
+  const v = d.jobs_table, rows = d.jobs || [];
+  if (!rows.length) return `<div class="panel">No job matches.</div>`;
+  const keys = v.columns.map((c) => c.key).filter((k) => RJOB_CELLS[k]);
+  return tblPanel(tblHead(v, RJOB_COLS), rows.map((j) => `<tr>${keys.map((k) => RJOB_CELLS[k](j)).join("")}</tr>`));
 }
 
 // One run's page (docs/dashboards.md, "Run page"): Summary, Changes, Tests, Jobs, Artifacts and Chain, in that
@@ -212,6 +257,9 @@ function runStages(s, o, r) {
 const runFresh = (id) => ({ id, data: null, run: null, err: null, log: null, detail: null, jobLog: null });
 const runst = runFresh("");
 const ciRunId = () => pageId("infra", "runs") || pageId("infra", "ci");
+// The page's Jobs table, kept across runs (runFresh leaves it): the page redraws whole unless a
+// search box or dropdown of the table has focus.
+runst.jobsT = runJobsTab("infra", "infra-main", "runj", runst, () => runst.run, () => { if (!runst.jobsT.repaint()) renderInfra(); });
 // The runs query a run's page names, as hub_core::builds::run_query: `<repo>/<id>` is that repo's
 // run (a Forgejo run id is an index within its repo), a bare id that id in any repo.
 const runQuery = (page) => {
@@ -235,6 +283,8 @@ const refreshRunPage = coalesce(async () => {
 });
 function showRunPage() {
   const id = ciRunId(), moved = id !== runst.id;
+  // Leaving a run's page drops its Jobs view; a link or reload onto one keeps the URL's.
+  if (moved && runst.id) ciClear(RJOBS_PRE);
   if (moved) Object.assign(runst, runFresh(id));
   if (id) runFeed.show(moved);
 }
@@ -271,16 +321,12 @@ function runHeader(o) {
   return `<div class="cline"><b>${esc(shownFull(d.title))}</b></div><div class="cline">${esc(d.header)}</div>`;
 }
 
-// The opened run's Jobs: the stage graph, then every job and its steps (read when
-// the row opens). Each cell carries its label, so a phone stacks a job into labelled lines.
+// The opened run's Jobs: the stage graph, then the Jobs table and every job's steps (read when
+// the row opens).
 function runJobs(o, folds, page, owner, r) {
   const d = o.d;
   const k = o.key;
-  const job = (j) => `<tr>${labelCell("job", esc(j.name), "wrap")}${labelCell("class", esc(j.class), "muted")}${labelCell("wait", esc(j.wait_text), "n")}` +
-    `${labelCell("took", esc(j.took_text), "n")}${labelCell("cost", esc(j.cost_text), "n")}${labelCell("runner", esc(j.runner), "wrap muted")}</tr>`;
-  const head = "<tr><th>job</th><th>class</th><th>wait</th><th>took</th><th>cost</th><th>runner</th></tr>";
-  const jobs = (d.jobs || []).length
-    ? tblTable(head, d.jobs.map(job), "rdjobs") : "";
+  const jobs = d.jobs_table && d.jobs_table.total ? owner.jobsT.html() : "";
   const steps = (d.jobs || []).filter((j) => j.steps_text).map((j) => `<div class="cline"><b>${esc(j.name)}</b> ${esc(j.steps_text)}</div>`).join("");
   const cover = `<div class="cline">${esc(d.coverage_text)}</div>` +
     ((d.attempts || []).length > 1 ? `<div class="cline"><b>Attempts</b> ${d.attempts.join(", ")}</div>` : "");
@@ -298,9 +344,8 @@ async function openJob(o, r, id, render) {
   let j = find();
   if (!j) return;
   if (!j.log) {
-    const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
     const detail = (o.detail = { key, d: o.detail.d });
-    try { detail.d = await api("/api/builds/detail?" + q); } catch (e) { detail.err = e.message; }
+    try { detail.d = await api(detailUrl(r)); } catch (e) { detail.err = e.message; }
     render();
     j = find();
     if (!j || !j.log) return;
@@ -354,12 +399,39 @@ const pip = tblTab({
   tab: "infra", id: "pip", pre: PIP_PRE, el: "ci-pipelines", api: "/api/pipelines", hint: PIP_HINT, state: { detail: null },
   wrap: (h) => `<div data-tbl="${PIP_PRE}">${h}</div>`,
   head: (t) => pipHead(t), body: (t) => pipBody(t),
-  render: () => ciPaint("ci-pipelines", pip),
+  render: () => ciPaint("ci-pipelines", pip, prun),
   after: () => renderInfra(),
   // An opened row whose pipeline the new read lacks closes.
   got: (t) => { if (t.sel && !(t.data.rows || []).some((r) => pipKey(r) === t.sel)) { t.sel = null; t.detail = null; } },
 });
 pip.block = () => (pip.data ? pip.html() : pip.err ? errPanel(pip.err, { card: true }) : secHead("pipelines", "Pipelines") + `<div class="empty">Reading...</div>`);
+
+// The opened pipeline's Last runs (hub_core::pipelines::DetailRun), served by
+// /api/pipelines/detail as `runs` and `runs_table` under the `lr` keys (Infra's runners hold `r`).
+const PRUN_PRE = "lr";
+const PRUN_COLS = { started: ["started", "n"], result: ["result"], branch: ["branch"], event: ["event"], title: ["title"], took: ["took", "n"] };
+const prun = tblTab({
+  tab: "infra", id: "prun", pre: PRUN_PRE, el: "ci-pipelines", hint: "search a run's title, or result:failure branch:main",
+  table: () => pip.detail?.d?.runs_table,
+  refresh: async () => { const o = pip.detail; if (o && o.r) { await readPipeline(o); pip.render(); } },
+  render: () => pip.render(),
+  wrap: (h) => `<div data-tbl="${PRUN_PRE}">${h}</div>`,
+  body: () => prunBody(pip.detail.d),
+});
+const PRUN_CELLS = {
+  started: (x, L) => td("n", tblLink(L.started, stamp(x.started))),
+  result: (x) => td(lastClass(x.conclusion || ""), esc(x.conclusion || x.state)),
+  branch: (x) => td("wrap muted", esc(x.branch)),
+  event: (x) => td("muted", esc(x.event)),
+  title: (x) => td("wrap", esc(shownFull(x.title))),
+  took: (x) => td("n", secs(x.took)),
+};
+function prunBody(d) {
+  const v = d.runs_table, rows = d.runs || [];
+  if (!rows.length) return `<div class="panel">No run matches.</div>`;
+  const keys = v.columns.map((c) => c.key).filter((k) => PRUN_CELLS[k]);
+  return tblPanel(tblHead(v, PRUN_COLS), rows.map((x, i) => `<tr>${keys.map((k) => PRUN_CELLS[k](x, tblLinks(v, i))).join("")}</tr>`));
+}
 
 function pipHead(t) {
   const d = t.data;
@@ -388,21 +460,24 @@ function pipDetail(r, o) {
   const d = o.d;
   html += kvLine("Purpose", esc(d.purpose || "")) + kvLine("Crons", esc((d.crons || []).join("; "))) + kvLine("Jobs", esc(d.jobs)) +
     kvLine("Night title", esc(d.night_title || ""));
-  const run = (x) => `<tr>${labelCell("started", tblLink(x.link, stamp(x.started)), "n")}${labelCell("result", esc(x.conclusion || x.state), lastClass(x.conclusion || ""))}` +
-    `${labelCell("branch", esc(x.branch), "wrap muted")}${labelCell("event", esc(x.event), "muted")}${labelCell("title", esc(shownFull(x.title)), "wrap")}${labelCell("took", secs(x.took), "n")}</tr>`;
-  const runs = (d.runs || []).length
-    ? tblTable(`<tr><th data-role="glance">started</th><th data-role="glance">result</th><th>branch</th><th>event</th><th data-role="lead">title</th><th>took</th></tr>`, d.runs.map(run), "rdjobs")
-    : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;
+  const runs = d.runs_table && d.runs_table.total ? prun.html() : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;
   return html + `<div class="cline"><b>Last runs</b></div>${runs}</div>`;
 }
 
 async function openPipeline(key, r) {
   pip.sel = key;
-  const o = pip.detail = { key, d: null };
+  ciClear(PRUN_PRE);
+  const o = pip.detail = { key, r, d: null };
   pip.render();
-  const q = new URLSearchParams({ repo: r.repo, file: r.file });
-  try { o.d = await api("/api/pipelines/detail?" + q); } catch (e) { o.err = e.message; }
+  await readPipeline(o);
   if (st.tab === "infra" && pip.detail === o) pip.render();
+}
+
+// The opened pipeline's detail into o, with its Last runs view; a re-read keeps the last on screen.
+async function readPipeline(o) {
+  const q = new URLSearchParams({ repo: o.r.repo, file: o.r.file });
+  for (const [k, v] of tblParams(st.views.infra, PRUN_PRE)) q.set(k, v);
+  try { o.d = await api("/api/pipelines/detail?" + q); o.err = null; } catch (e) { o.err = e.message; }
 }
 
 $("ci-pipelines").addEventListener("click", (e) => {
@@ -411,7 +486,7 @@ $("ci-pipelines").addEventListener("click", (e) => {
   const tr = x.closest("tr.pipr");
   if (!tr) return;
   const key = tr.dataset.pkey;
-  if (pip.sel === key) { pip.sel = null; pip.detail = null; pip.render(); return; }
+  if (pip.sel === key) { pip.sel = null; pip.detail = null; ciClear(PRUN_PRE); pip.render(); return; }
   const r = (pip.data.rows || []).find((y) => pipKey(y) === key);
   if (r) openPipeline(key, r);
 });
@@ -520,8 +595,9 @@ function laneBlock(d, l, i) {
   if (l.fold) return html + `<div class="panel"><button class="btn sm" data-ts="passed" title="list the passing suites">${esc(l.fold)}</button></div>`;
   if (!rows.length) return html + (note || `<div class="panel">${t && t.total ? "No suites match." : "No suites in this run."}</div>`);
   const hist = hasHistory(rows);
-  const head = tblHead(t, TST_COLS).replace("</tr>", hist ? `<th data-role="" data-label="history">history</th></tr>` : "</tr>");
-  return html + note + tblPanel(head, rows.map((r) => suiteRow(r, l.run, hist))) + tblPager(t);
+  // The history column is the page's own, after the served ones.
+  return html + note + tblPanel(tblHead(t, TST_COLS).replace("</tr>", hist ? `<th data-role="" data-label="history">history</th></tr>` : "</tr>"),
+    rows.map((r) => suiteRow(r, l.run, hist))) + tblPager(t);
 }
 
 // The lanes, each from the one read; none until a repo declares a test workflow that has run.

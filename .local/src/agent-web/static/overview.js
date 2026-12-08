@@ -1,23 +1,21 @@
 "use strict";
-// The Overview tab (`kblab`): is everything OK? A strip to each site, then work's, the agents' and ops'
+// The Overview tab (`kblab`): is everything OK? Work's, the agents' and ops'
 // headline cards from /api/overview (hub_core::cards::overview), each section under a heading that
 // opens its site. A card links to its tab (`#flow`, `#infra`); route() hands a tab another site owns
 // to that site's host (app.js leaveFor), so a card opens its own subdomain. The vitals
 // (/api/vitals, hub_core::vitals, fleet-bench's agent KPIs) are the Agents root's; under the
 // Agents heading here they are one line linking there.
 // Last, the Directory (/api/directory, hub_core::sites::List::directory): every system the site
-// list names, one shared table (table.js) with its section as a column and a facet, each name
-// opening it in a new tab. Its view keys carry the prefix `d` (dq, ds, dsort, ddir, dpg).
+// list names as one shared table (table.js, the plain view keys), its section a facet, each name
+// opening it in a new tab.
 // The Agents and Ops roots (tabs `agents` and `ops`, ids equal to their sites, hub_core::cards::site)
 // draw their own section of the same read: its cards, red first, and on Agents the vitals.
 
 // Prometheus is read on a minute's cache server-side, and the cards' reads are the ones Home keeps,
 // so a faster poll would only repeat them.
 const OVERVIEW_REFRESH_MS = 60e3;
-// The sites the strip links to, in the sidebar's order (hub_core::layout::SITES after the Overview).
-const OVERVIEW_SITES = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]];
 // open keeps the vitals fold as the reader left it across repaints (paint records data-k folds).
-const ovst = { data: null, err: null, secs: null, secsErr: null, open: {} };
+const ovst = { data: null, err: null, secs: null, secsErr: null, dir: null, dirErr: null, open: {} };
 
 // Where a site opens: its host when there is a site list, else its first tab on this host.
 function siteHref(site) {
@@ -46,29 +44,47 @@ const refreshSections = coalesce(async () => {
   drawOpen();
 });
 
-// The Directory reads itself with its view keys; drawOverview draws it. The last good read stays
-// up under a failed one, said above it (tblTab's stale line).
-const dirT = tblTab({
-  tab: "kblab", id: "ov-dir", el: "kblab", pre: "d", api: "/api/directory", hint: "search, or section:Ops",
-  open: () => ovst.open, body: (t) => directoryBody(t.data), wrap: (html) => `<div data-tbl="d">${html}</div>`, render: () => renderOverview(),
+// The last good Directory stays up under a failed read, said above it. Only the Overview draws it,
+// read under the URL's view, so a search or a section pick is a link.
+const refreshDirectory = coalesce(async () => {
+  // Kept on the table, so its moved() knows which view this read was under.
+  const q = dirT.q = tblParams(st.views.kblab).toString();
+  try { ovst.dir = await api("/api/directory" + (q ? "?" + q : "")); ovst.dirErr = null; } catch (e) { ovst.dirErr = e.message; }
+  if (st.tab === "kblab") renderOverview();
 });
 
-const DIR_COLS = { name: ["system"], section: ["section"], host: ["host"] };
-function directoryBody(d) {
-  const t = d.table, rows = d.rows || [];
-  return rows.length ? tblPanel(tblHead(t, DIR_COLS), rows.map((h) => `<tr><td>${tblLink(h.url, h.name)}</td><td class="muted">${esc(shownFull(h.section))}</td><td class="muted">${esc(h.host)}</td></tr>`))
-    : `<div class="empty">${t.total ? "No system matches." : esc(NO_DATA)}</div>`;
+const DIR_COLS = { system: ["system"], section: ["section"], host: ["host"] };
+
+// The Directory's head: the systems counted, the read error over the last read, a line naming any
+// host left out because its URL is not one to open, and one naming any site the list gives no host.
+function dirHead() {
+  const d = ovst.dir;
+  const err = ovst.dirErr ? errPanel(ovst.dirErr + (d ? ", showing the last read" : "")) : "";
+  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.join(", "))}</div>` : "";
+  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.join(", "))}</div>` : "";
+  return secHead("directory", "Directory", d ? d.table.total : null, left || unlisted ? "warn" : "") + err + left + unlisted;
 }
 
-// The Directory: its heading counts the systems, then the table, a line naming any host left out
-// because its URL is not one to open, and one naming any site the list gives no host.
+// The rows, or why there are none: a filter that empties the table says so with a way back.
+function dirBody() {
+  const d = ovst.dir, t = d.table;
+  if (!d.rows.length) return t.total ? tblEmpty(t, NO_DATA) : `<div class="empty">${esc(NO_DATA)}</div>`;
+  return tblPanel(tblHead(t, DIR_COLS), d.rows.map((h, i) =>
+    `<tr><td>${tblLink(tblLinks(t, i).system, h.name)}</td><td class="muted">${esc(h.section)}</td><td class="muted">${esc(h.host)}</td></tr>`));
+}
+
+// The Directory's view and its repaint around a search or a dropdown in use.
+const dirT = tblTab({
+  tab: "kblab", id: "dir", el: "kblab", refresh: () => refreshDirectory(), table: () => ovst.dir?.table,
+  head: dirHead, body: dirBody, render: () => renderOverview(),
+});
+
 function directoryHtml() {
-  const d = dirT.data, v = d?.table;
-  if (!v) return secHead("directory", "Directory", null, "") + (dirT.err ? errPanel(dirT.err) : '<div class="empty">Reading...</div>');
-  let body = dirT.html();
-  if (d.skipped.length) body += `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.join(", "))}</div>`;
-  if (d.unlisted.length) body += `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.join(", "))}</div>`;
-  return secHead("directory", "Directory", v.total, d.skipped.length || d.unlisted.length ? "warn" : "") + body;
+  const d = ovst.dir;
+  if (!d) return dirHead() + (ovst.dirErr ? "" : '<div class="empty">Reading...</div>');
+  const t = d.table;
+  const body = tblBodyFirst(t, dirBody);
+  return `<div data-tbl=""><div id="dir-head">${dirHead()}</div>${tblBar("dir", t, "search, or section:public")}<div id="dir-body" class="tbl-body">${body}</div></div>`;
 }
 
 // The vitals as one line: the tally (warn while any is off or unread), the Grafana trend, and the
@@ -122,31 +138,23 @@ function drawSite(id) {
   const body = s ? cardsOf(s) : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
   const title = (s && s.title) || id;
   paint(el, pageHead("", title) + (id === "agents" ? vitalsLine() : "") + err + body, ovst.open);
-  packCards(el);
 }
 
 function drawOverview() {
-  const strip = `<div class="cline">${OVERVIEW_SITES.map(([id, t]) => `<a href="${esc(siteHref(id))}">${esc(t)} -&gt;</a>`).join(" &nbsp; ")}</div>`;
   const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
   const body = ovst.secs ? ovst.secs.map(sectionHtml).join("") : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
-  // With no Agents section to sit under (sections unread), the vitals link still shows, under the strip.
+  // With no Agents section to sit under (sections unread), the vitals link still shows, under the title.
   const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLink();
   const el = $("kblab");
-  paint(el, pageHead("", "Overview") + strip + vitals + err + body + directoryHtml(), ovst.open);
-  packCards(el);
+  paint(el, pageHead("", "Overview") + vitals + err + body + directoryHtml(), ovst.open);
 }
+// A search or dropdown in use in the Directory repaints only around it; else the page repaints.
+const renderOverview = () => { if (!dirT.repaint()) drawOverview(); };
 
-// A search or dropdown in use in the Directory keeps its focus: only the table repaints around it
-// (Home's renderHome); the next read after it lets go draws the rest.
-function renderOverview() {
-  if (st.tab !== "kblab" || dirT.repaint()) return;
-  drawOverview();
-}
-
-const refreshAll = () => Promise.all([refreshVitals(), refreshSections(), dirT.refresh()]);
+const refreshAll = () => Promise.all([refreshVitals(), refreshSections(), refreshDirectory()]);
 const pollOverview = poll("kblab", refreshAll, OVERVIEW_REFRESH_MS);
 TABS.kblab = {
-  show() { renderOverview(); pollOverview(); },
+  show() { drawOverview(); pollOverview(); },
   onEvent(ev) { if (ev.kind === "resync" && st.tab === "kblab") refreshAll(); },
 };
 // A root reads only what it draws: the sections, and on Agents the vitals.

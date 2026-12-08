@@ -381,14 +381,29 @@ pub struct Boards {
     /// The shepherd's kept rundowns, newest first, at most `FOLD_ROWS`, and how many there are.
     pub rundowns: Vec<boards::Rundown>,
     pub rundowns_total: usize,
+    /// Today's merges per project per hour, for done's detail on the Flow rail: read from
+    /// today's record whatever day Log shows, None while day-log has written none today.
+    pub today: Option<hub_core::boards::HourGrid>,
 }
 
 impl Boards {
     pub fn read(f: &BoardFiles, day: Option<&str>) -> Boards {
+        let rec = boards::record(&f.daylog, day);
+        let today = chrono::Local::now().date_naive().to_string();
+        let today_rec = match day {
+            Some(d) if d != today => boards::record(&f.daylog, Some(&today)),
+            _ => None,
+        };
+        let today = today_rec
+            .as_ref()
+            .or(rec.as_ref())
+            .filter(|r| r["date"].as_str() == Some(today.as_str()))
+            .map(|r| hub_core::boards::merges_by_hour(r, &chrono::Local));
         Boards {
             watch: boards::watch(&f.state, &f.watch_log(), &actions::System),
             days: boards::days(&f.daylog),
-            rec: boards::record(&f.daylog, day),
+            rec,
+            today,
             hist: boards::history(&f.daylog, boards::HISTORY_MAX_DAYS),
             rundowns: boards::rundowns(&f.rundowns(), hub_core::layout::FOLD_ROWS),
             rundowns_total: boards::rundown_files(&f.rundowns()).len(),

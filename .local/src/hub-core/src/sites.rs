@@ -5,9 +5,8 @@
 //! that copy. Hostnames are never in this public source, only in the list.
 //!
 //! The Directory, a section of the kblab Overview, is [`List::directory`]: every host a person can
-//! open, one row each in section order, on the shared table (`impl Row for DirHost`). It is the
-//! live view of home-config's static front page, which nginx serves only while agent-web is
-//! unreachable.
+//! open as one shared table (`table::Row`), its section a column and a facet. It is the live view
+//! of home-config's static front page, which nginx serves only while agent-web is unreachable.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -91,50 +90,46 @@ fn each<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
         .collect())
 }
 
-/// One system the Directory links to, and the title of the section it is under.
+/// One system the Directory links to, under its section's title.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct DirHost {
     pub name: String,
-    pub section: Shown,
+    pub section: String,
     pub host: String,
     pub url: String,
 }
 
-/// The Directory on the shared table: one row a system, its section a column and a dropdown, so a
-/// search or a section pick narrows every section at once. The list's order is the default.
+/// A Directory row in the shared table: its name opens it, its section is the facet that narrows
+/// the list, and with no sort asked the rows keep the list's section order.
 impl Row for DirHost {
-    const COLUMNS: &'static [&'static str] = &["name", "section", "host"];
+    const COLUMNS: &'static [&'static str] = &["system", "section", "host"];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["section"];
-    const LEAD: &'static str = "name";
-    const GLANCE: &'static [&'static str] = &["section", "host"];
+    const LEAD: &'static str = "system";
+    const GLANCE: &'static [&'static str] = &["section"];
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "name" => Val::Text(self.name.clone()),
-            "section" => Val::Text(self.section.full().to_string()),
-            "host" => Val::Text(self.host.clone()),
+            "system" => Val::word(&self.name),
+            "section" => Val::word(&self.section),
+            "host" => Val::word(&self.host),
             _ => Val::None,
         }
     }
-
     fn in_state(&self, _state: &str) -> bool {
         true
     }
-
-    /// The name opens the system, in a new tab.
     fn link(&self, col: &str) -> Option<Link> {
-        (col == "name").then(|| Link::Url(self.url.clone()))
+        (col == "system").then(|| Link::Url(self.url.clone()))
     }
 }
 
-/// The Directory: every host a person can open, in section order, the names of hosts left out
-/// because their URL is not one a browser should open (anything but `http://` or `https://`), and
-/// the titles of `layout::SITES` sites the list gives no host, so a bad or missing entry is said,
-/// not hidden.
+/// The Directory: its rows in section order, the names of hosts left out because their URL is not
+/// one a browser should open (anything but `http://` or `https://`), and the titles of
+/// `layout::SITES` sites the list gives no host, so a bad or missing entry is said, not hidden.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
-    pub hosts: Vec<DirHost>,
+    pub rows: Vec<DirHost>,
     pub skipped: Vec<String>,
     pub unlisted: Vec<String>,
 }
@@ -210,9 +205,9 @@ impl List {
             .collect()
     }
 
-    /// Every host a person can open (no `api` host), by its section in section order, each
+    /// Every host a person can open (no `api` host), under its section in section order, each
     /// section's hosts in the list's order, named by `name` or else its host. A host whose section
-    /// the list does not name goes under a last "Other" section; a section with no host is left
+    /// the list does not name goes under a last "Other" heading; a section with no host is left
     /// out. A host with no URL to open, or an entry that does not read, is named in `skipped`.
     pub fn directory(&self) -> Directory {
         let mut d = Directory {
@@ -221,9 +216,8 @@ impl List {
         };
         let sections = || self.sections.iter().flatten();
         let known: HashSet<&str> = sections().map(|s| s.id.as_str()).collect();
-        // Each shown host under its section's id, None for one the list does not name, with its
-        // name, host and URL.
-        let mut by: Vec<(Option<&str>, &str, &str, &str)> = vec![];
+        // Each shown host under its section's id, None for one the list does not name.
+        let mut by: Vec<(Option<&str>, DirHost)> = vec![];
         for h in &self.hosts {
             let Some(h) = h.as_ref().filter(|h| !h.api) else {
                 if h.is_none() {
@@ -237,7 +231,15 @@ impl List {
                 continue;
             }
             let id = Some(h.section.as_str()).filter(|s| known.contains(s));
-            by.push((id, name, &h.host, &h.url));
+            by.push((
+                id,
+                DirHost {
+                    name: name.clone(),
+                    section: String::new(),
+                    host: h.host.clone(),
+                    url: h.url.clone(),
+                },
+            ));
         }
         let heads = sections().map(|s| {
             let title = if s.title.is_empty() {
@@ -248,16 +250,11 @@ impl List {
             (Some(s.id.as_str()), title)
         });
         for (id, title) in heads.chain([(None, Shown::name(OTHER))]) {
-            d.hosts.extend(
-                by.iter()
-                    .filter(|(of, ..)| *of == id)
-                    .map(|(_, name, host, url)| DirHost {
-                        name: name.to_string(),
-                        section: title.clone(),
-                        host: host.to_string(),
-                        url: url.to_string(),
-                    }),
-            );
+            d.rows
+                .extend(by.iter().filter(|(of, _)| *of == id).map(|(_, h)| DirHost {
+                    section: title.text().to_string(),
+                    ..h.clone()
+                }));
         }
         d
     }
@@ -321,52 +318,16 @@ pub const TEST_LIST: &str = r#"{
 mod tests {
     use super::*;
 
-    /// The hosts grouped by section, in order: each section's title and its systems' names.
+    /// The rows as runs of one section each, in order.
     fn titles(d: &Directory) -> Vec<(&str, Vec<&str>)> {
-        d.hosts
-            .chunk_by(|a, b| a.section == b.section)
-            .map(|c| {
-                (
-                    c[0].section.text(),
-                    c.iter().map(|h| h.name.as_str()).collect(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_directory_table_narrows_by_section_and_by_a_word() {
-        use crate::table::View;
-        let d = List::parse(TEST_LIST).unwrap().directory();
-        let names = |q: &str| -> Vec<String> {
-            View::new::<DirHost>(q, "", "", "")
-                .summary(&d.hosts)
-                .0
-                .iter()
-                .map(|h| h.name.clone())
-                .collect()
-        };
-        assert_eq!(
-            names("section:Ops"),
-            ["Ops", "Status"],
-            "a section pick keeps its rows"
-        );
-        assert_eq!(
-            names("mem0"),
-            ["Mem0"],
-            "a bare word finds a row by its text"
-        );
-        assert_eq!(
-            names("").len(),
-            d.hosts.len(),
-            "the one chip keeps every row"
-        );
-        let (_, t) = View::new::<DirHost>("", "", "", "").summary(&d.hosts);
-        assert_eq!(
-            serde_json::to_value(&t).unwrap()["links"][0]["name"],
-            "https://kblab.example",
-            "the name opens the system"
-        );
+        let mut out: Vec<(&str, Vec<&str>)> = vec![];
+        for h in &d.rows {
+            match out.last_mut() {
+                Some((s, names)) if *s == h.section => names.push(&h.name),
+                _ => out.push((&h.section, vec![&h.name])),
+            }
+        }
+        out
     }
 
     #[test]
@@ -383,6 +344,35 @@ mod tests {
             "api hosts (Ntfy) are left out, an empty section (Media) too, an unknown one goes last"
         );
         assert!(d.skipped.is_empty());
+    }
+
+    #[test]
+    fn the_directory_table_keeps_section_order_narrows_by_section_and_links_each_system() {
+        let d = List::parse(TEST_LIST).unwrap().directory();
+        let names = |q: &str| {
+            let (rows, t) = crate::table::View::new::<DirHost>(q, "", "", "").summary(&d.rows);
+            (rows.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), t)
+        };
+        let (all, t) = names("");
+        assert_eq!(
+            all,
+            ["Front", "Mem0", "Ops", "Status", "Lost"],
+            "no sort asked keeps the list order"
+        );
+        let facet = t
+            .facets
+            .iter()
+            .find(|f| f.key == "section")
+            .expect("a section facet");
+        assert_eq!(facet.values.len(), 4, "{facet:?}");
+        assert_eq!(names("section:=ops").0, ["Ops", "Status"]);
+        assert_eq!(
+            names("section:=nothing").0,
+            Vec::<&str>::new(),
+            "a negative control matches no row"
+        );
+        let links = crate::table::links(&d.rows.iter().collect::<Vec<_>>());
+        assert_eq!(links[0]["system"], d.rows[0].url);
     }
 
     #[test]

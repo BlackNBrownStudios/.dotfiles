@@ -325,8 +325,15 @@ pub fn retext_task(line: &str, text: &str) -> String {
 
 /// Normalised core text of a task line, for de-duplication. Case-folded [`task_text`];
 /// every matching path (`ptask done "<query>"`, carryover dedupe) depends on that folding.
+/// The `#owner/` tag goes too: a row is the same row whoever owns it, so an owner flip or an
+/// intake line stamped `#owner/agent` still twins the row it repeats.
 pub fn task_key(line: &str) -> String {
-    task_text(line).to_lowercase()
+    let owner = crate::agent_sheet::OWNER;
+    let (text, _) = cut_tags(&task_text(line), |t| {
+        t.get(..owner.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(owner))
+    });
+    text.trim().to_lowercase()
 }
 
 /// Insert `new_lines` directly under `## heading`. If the heading is absent,

@@ -94,13 +94,13 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
     };
     let mut out = vec![Line::from(vec![
         Span::styled("DIRECTORY", p.head()),
-        Span::styled(format!("  {}", d.hosts.len()), p.dim()),
+        Span::styled(format!("  {}", d.rows.len()), p.dim()),
     ])];
-    if d.hosts.is_empty() {
+    if d.rows.is_empty() {
         out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
     }
-    // The hosts come in section order, so each run of one section is its heading's systems.
-    for hosts in d.hosts.chunk_by(|a, b| a.section == b.section) {
+    // The rows come in the list's section order, so each run of one section is that section.
+    for hosts in d.rows.chunk_by(|a, b| a.section == b.section) {
         out.push(Line::from(vec![
             Span::raw(format!("  {}", hosts[0].section)),
             Span::styled(format!("  {}", hosts.len()), p.dim()),

@@ -400,21 +400,22 @@ fn phone_table<R: Row>() -> PhoneTable {
     }
 }
 
-/// Each Costs cut as a phone table of its own: its first column leads.
-fn cut_tables() -> impl Iterator<Item = PhoneTable> {
-    crate::costs::CUTS.iter().map(|cut| {
+/// Every table that names a phone layout, each Costs cut being one of its own.
+pub fn phone_tables() -> Vec<PhoneTable> {
+    let cuts = crate::costs::CUTS.iter().map(|cut| {
         let columns = crate::costs::columns(cut);
         PhoneTable {
             columns,
             lead: columns[0],
             glance: crate::costs::CUT_GLANCE,
         }
-    })
+    });
+    row_tables().into_iter().chain(cuts).collect()
 }
 
-/// Every table that names a phone layout, each Costs cut being one of its own.
-pub fn phone_tables() -> Vec<PhoneTable> {
-    let rows = [
+/// The phone layout of every `Row` table.
+fn row_tables() -> Vec<PhoneTable> {
+    vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
         phone_table::<crate::proposals::Proposal>(),
@@ -450,6 +451,8 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::releases::App>(),
         phone_table::<crate::builds::Run>(),
         phone_table::<crate::pipelines::Pipeline>(),
+        phone_table::<crate::pipelines::DetailRun>(),
+        phone_table::<crate::run_detail::JobRow>(),
         phone_table::<crate::junit::Suite>(),
         phone_table::<crate::junit::Case>(),
         phone_table::<crate::quarantine::Entry>(),
@@ -463,8 +466,11 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
-    ];
-    rows.into_iter().chain(cut_tables()).collect()
+        phone_table::<crate::settings_live::HoldRow>(),
+        phone_table::<crate::settings_live::WatchRow>(),
+        phone_table::<crate::settings_rows::IntakeSwitches>(),
+        phone_table::<crate::settings_rows::DispatchSwitches>(),
+    ]
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
