@@ -176,12 +176,39 @@ plan_check_markers() {
   [ -z "$2" ] || exit 0
 }
 
-# plan_epic_gate <plan> <dry>: an `epic: new` proposal (plan-approved.sh) is the epic the plan's phases
+# plan_epic_ask <plan> <project> <dry>: a plan whose `epic: new` line was never proposed (its session ended
+# before the human approved it) becomes one approval ask, so the plan is not left in a file nothing reads
+# (2026-11-30: a session parked such a plan in improvements.md and it never ran). `approve` runs
+# plan-epic-answer, which files the epic and queues the phases; `drop` leaves the plan unqueued. The ask
+# belongs to no session (as settle_post's), and a plan with an ask in any state but cancelled posts no second
+# one, so a drop is not asked again. A dry run posts none. Prints that ask's id, or nothing when there is none.
+plan_epic_ask() {
+  local planf="$1" project="$2" dry="$3" slug title id
+  slug="$(basename "$planf" .md)"
+  [ -z "$dry" ] || return 0
+  id="$(env AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" list --all 2>/dev/null | awk -F'\t' -v r="plan-epic-answer $planf " '$4 != "cancelled" && index($0, r) { print $1; exit }')"
+  if [ -z "$id" ]; then
+    title="$(plan_epic_new "$planf")"
+    id="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
+      AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" \
+      "$AQ_ASK" post ${project:+--project "$project"} --kind approval \
+      --options 'approve=file the epic and queue the plan'"'"'s phases|drop=leave the plan unqueued' --recommend approve \
+      --why 'a plan that was never approved is work nobody queued' \
+      --context "Plan $planf proposes $title and its session ended before it was approved, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store." \
+      --resume "run: plan-epic-answer $planf ${project:-$(project_of_cwd)}" \
+      "Approve the plan $slug and its new epic: ${title:0:50}?" </dev/null | tail -n 1)" || id=""
+    [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || id=""
+  fi
+  [ -z "$id" ] || printf '%s\n' "$id"
+}
+
+# plan_epic_gate <plan> <dry> <project>: an `epic: new` proposal (plan-approved.sh) is the epic the plan's phases
 # go under. While inbox-triage has it, or its record cannot be read, nothing is filed and a promote
-# retries next pass (exit AQ_EX_HELD); once dropped, or never proposed, the plan needs an epic before it
-# runs. A settled one is written into the plan (plan_epic_settle), except on a dry run.
+# retries next pass (exit AQ_EX_HELD); once dropped, the plan needs an epic before it runs; one never
+# proposed becomes an ask to the human (plan_epic_ask). A settled one is written into the plan
+# (plan_epic_settle), except on a dry run.
 plan_epic_gate() {
-  local planf="$1" dry="$2" verdict
+  local planf="$1" dry="$2" project="$3" verdict ask
   verdict="$(plan_epic_verdict "$planf")"
   case "$verdict" in
     "epic "*) [ -n "$dry" ] || plan_epic_settle "$planf" "${verdict#epic }" || true ;;
@@ -190,7 +217,8 @@ plan_epic_gate() {
       else echo "agent-queue: $planf: the verdict on its epic: new proposal could not be read (notes log --trace failed); nothing filed" >&2; fi
       exit "$AQ_EX_HELD" ;;
     dropped*) die "$planf: its epic: new proposal was dropped (${verdict#dropped }): name an open epic on its epic: line, or propose another" ;;
-    none) die "$planf: its epic: new line was never proposed (plan-approved.sh proposes it when the plan is approved): name an open epic on its epic: line, or file the epic and write its id there" ;;
+    none) ask="$(plan_epic_ask "$planf" "$project" "$dry")"
+      die "$planf: its epic: new line was never proposed (plan-approved.sh proposes it when the plan is approved)${ask:+; ask $ask asks the human to approve it}: otherwise name an open epic on its epic: line, or file the epic and write its id there" ;;
   esac
 }
 
@@ -199,10 +227,10 @@ add_plan_load() {
   [ -f "$planf" ] || die "--plan $planf: no such file"
   planf="$(realpath "$planf")"
   groups="$(plan_groups "$planf")" || exit $?
-  plan_epic_gate "$planf" "$dry"
   [ -n "$project" ] || project="$(project_of_cwd)"
   [ -n "$project" ] || die "no --project, and this directory is not a repo project-map knows"
   project="$(project_resolve "$project")" || die "unknown project: $project (no checkout for it in $AQ_MAP)"
+  plan_epic_gate "$planf" "$dry" "$project"
   # A plan is queued once: by its owner, or by hand. The calling session's own item does not count.
   # Its items already active are checked against the chain below, once their slugs are known.
   taken="$(plan_items_live "$planf")" || exit $?
@@ -445,9 +473,11 @@ phases_resolve() {
 # before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
 # P<N>-labelled line, since an unlabelled line's number moves when lines go in above it; a named phase on an
 # unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is, and so
-# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. Succeeds when it wrote after:.
+# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. A plan copy that is not
+# the one the item was filed from leaves after: too: one older than the item's queued:, or one with no line for
+# a phase after: names (plan_copy_behind). Succeeds when it wrote after:.
 phase_after() {
-  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new
+  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new why
   slug="$(fm_get "$f" slug)"
   [[ "$first" =~ ^[0-9]+$ && "$slug" =~ ^(.+)-p[0-9]+$ ]] || return 1
   prefix="${BASH_REMATCH[1]}"   # the last match is the slug's
@@ -471,6 +501,10 @@ phase_after() {
   done
   # Already the wait its line gives: nothing to map, and nothing said on every reap pass.
   [ "$(tr ' ' '\n' <<<"$want" | sort -u)" != "$(tr ' ' '\n' <<<"$sib" | sort -u)" ] || return 1
+  if why="$(plan_copy_behind "$f" "$plan" "$sib")"; then
+    [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: $cur is kept, as $plan here $why" >&2
+    return 1
+  fi
   labelled=" $(plan_phase_list "$plan" | jq -r "$PHASE_KEY_JQ"'[.[] | select((.name | phase_label) == (.n | tostring)) | .n] | join(" ")') "
   sib=''
   for n in $want; do
@@ -484,6 +518,22 @@ phase_after() {
   new="$keep${keep:+${sib:+ }}$sib"
   if [ -n "$new" ]; then fm_set "$f" after "$new"; else header_del "$f" after; fi
   echo "agent-queue: $slug: after: ${cur:-none} -> ${new:-none}, as its line in $plan reads now" >&2
+}
+
+# plan_copy_behind <file> <plan> <phase numbers> -> why this host's copy of <plan> is not the one the item
+# <file> was filed from: older than its queued:, or with no line for a phase its after: names. Fails when
+# neither holds. The item syncs on store-sync's --now write and the plan on its timer (ar-7949).
+plan_copy_behind() {
+  local q qs n have
+  q="$(fm_get "$1" queued)"
+  if [ -n "$q" ] && qs="$(date -d "$q" +%s 2>/dev/null)" && [ "$(date -r "$2" +%s)" -lt "$qs" ]; then
+    echo "is older than the item, so it is not the copy the item was filed from"; return 0
+  fi
+  have=" $(plan_phase_list "$2" | jq -r '[.[].n | tostring] | join(" ")') "
+  for n in $3; do
+    [[ "$have" == *" $n "* ]] || { echo "has no line for phase $n, which after: waits on"; return 0; }
+  done
+  return 1
 }
 
 # phases-resolve --all -- phases_resolve on every queued and waiting plan item, each under the lock:

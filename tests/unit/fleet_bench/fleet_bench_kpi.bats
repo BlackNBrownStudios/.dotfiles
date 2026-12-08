@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the KPIs (lib/kpi.sh): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool and sizes.
+# fleet-bench, the KPIs (lib/kpi.sh): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 37 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -13,7 +13,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -834,6 +834,51 @@ esac'
   assert_output '[null,null]'
   run grep -c 'cc%3Apool_busy' "$SANDBOX/kubectl.log"
   assert_output 0
+}
+
+# close_fixture <done lines> <room lines>: the done items BENCH_DONE_ITEMS_CMD serves and the room log, times as offsets from T0;
+# a room line's room (m) is target - live unless it names one.
+close_fixture() {
+  local iso='def iso: (. + $t) | todate;'
+  jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
+  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
+}
+
+@test "kpi: close_to_start_p90_s runs from the wake that opened the room to the next start, only for a close that left a start owed" {
+  kpi_setup
+  printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
+  # a: ran 1000 s, closed at -3000; the line at -2990 is at the target, the one at -2950 has room and served a wake
+  # at -2960, and c started at -2900: 60 s. b ran 100 s, under 2 min, so no close. c closed at -1000 with room
+  # and work at -990 and nothing started since: counted to now, 1000 s.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"b","s":-2000,"f":-1900} {"slug":"c","s":-2900,"f":-1000}' \
+    '{"ts":-2990,"r":2,"l":5,"g":5} {"ts":-2950,"r":2,"l":4,"g":5,"w":-2960} {"ts":-1890,"r":0,"l":4,"g":5} {"ts":-990,"r":1,"l":4,"g":5}'
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[1000,1000,2]'
+  run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
+  assert_failure 1
+  assert_line 'close_to_start_p90_s 1000 (max 60)'
+}
+
+@test "kpi: close_to_start_p90_s owes a room line's closes up to its runnable items, and a close no start serves ends at the line with no work" {
+  kpi_setup
+  # Three closes from -3000, one line with room for 3 and 1 runnable item: only the earliest, a, is owed, and d's
+  # start at -2970 serves it (30 s). d closed at -1500 with work at -1490; the work is gone at -1200 with no start: 300 s.
+  # NEGATIVE CONTROL: e closed at -800 under the target with work, but no unit free (room 0): no start owed.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"b","s":-4000,"f":-2999} {"slug":"c","s":-4000,"f":-2998} {"slug":"d","s":-2970,"f":-1500} {"slug":"e","s":-1100,"f":-800}' \
+    '{"ts":-2990,"r":1,"l":2,"g":5} {"ts":-1490,"r":1,"l":4,"g":5} {"ts":-1200,"r":0,"l":4,"g":5} {"ts":-790,"r":1,"l":2,"g":5,"m":0}'
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[300,300,2]'
+  # No room log: the KPI reads null, never 0.
+  rm "$SANDBOX/room.jsonl"
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[null,null]'
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

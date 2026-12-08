@@ -71,16 +71,38 @@ EOF
   : >"$HOME/.config/agent-web/env"
   : >"$HOME/.config/systemd/user/agent-web.service"
   lease_keys_all
+  owners_all
 }
 
-# lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map
-# and the real push.sh, and a Forgejo token in the env, the first place forgejo-token looks.
+# owners_all -> every need the owners name is met: each installer tool linked, a dead-man URL, no watch
+# naming a missing tool, and the memory floor at 1 MiB.
+owners_all() {
+  local name
+  for name in $(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1); do
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
+    chmod +x "$HOME/.local/bin/$name"
+  done
+  # The tracked link into the fleet crate's build: a front whose --version passes.
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agent-queue"
+  chmod +x "$HOME/.local/bin/agent-queue"
+  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1
+  echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
+  mkdir -p "$HOME/.agent/watches"
+  export AGENT_STORE_DIR="$HOME/.agent"
+}
+
+# lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
+# the real agent-usage (SO_LF_KEY_FILE) and the real push.sh, and a Forgejo token in the env, the first place
+# forgejo-token looks.
 lease_keys_all() {
   printf '#!/bin/sh
 [ "$1" = key-file ] && echo "$HOME/.local/state/model-lane/litellm.key"
 ' >"$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
+  ln -sf "$REPO_ROOT/.local/bin/agent-usage" "$SANDBOX/bin/agent-usage"
+  export SO_LF_KEY_FILE="$HOME/.local/state/agentctl/langfuse-api.key"
   mkdir -p "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
+  echo pk-lf:sk-lf >"$SO_LF_KEY_FILE"
   echo '{"gateway": {"reader_key_file": "~/.local/state/agentctl/eval-reader.key"}}' >"$HOME/.config/agentctl/harnesses.json"
   echo sk-ml >"$HOME/.local/state/model-lane/litellm.key"
   echo sk-rd >"$HOME/.local/state/agentctl/eval-reader.key"
@@ -364,18 +386,21 @@ homes_with_peer() {
   run "$FLEET_NODE" files
   assert_success
   assert_output "$HOME/.local/state/model-lane/litellm.key
-$HOME/.local/state/agentctl/eval-reader.key"
+$HOME/.local/state/agentctl/eval-reader.key
+$HOME/.local/state/agentctl/langfuse-api.key"
 }
 
 @test "a missing or blank key file is not ready, and names who reads it (razer-laptop, 2026-12-02)" {
   lease_ready_all
   rm "$HOME/.local/state/model-lane/litellm.key"
   printf ' \n' >"$HOME/.local/state/agentctl/eval-reader.key"
+  rm "$SO_LF_KEY_FILE"
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it every dispatch falls back to Opus. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
   assert_line --partial "$HOME/.local/state/agentctl/eval-reader.key is missing, unreadable or blank: session-outcomes"
-  assert_equal "${#lines[@]}" 2
+  assert_line --partial "$HOME/.local/state/agentctl/langfuse-api.key is missing, unreadable or blank: agent-usage langfuse"
+  assert_equal "${#lines[@]}" 3
 }
 
 @test "a reader that cannot say where its key is, is a need, not a pass" {
@@ -384,10 +409,13 @@ $HOME/.local/state/agentctl/eval-reader.key"
 exit 2
 ' >"$SANDBOX/bin/model-lane"
   echo '{}' >"$HOME/.config/agentctl/harnesses.json"
+  unset SO_LF_KEY_FILE
+  export AGENTCTL_CONF_DIR="$SANDBOX/no-confs"
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_line --partial "model-lane cannot say where its gateway key is"
   assert_line "$HOME/.config/agentctl/harnesses.json names no gateway.reader_key_file: stow the private overlay"
+  assert_line --partial "agent-usage cannot say where its Langfuse key is"
 }
 
 @test "a Forgejo token is asked of forgejo-token, so one in rbw counts and none at all is a need" {
@@ -785,39 +813,8 @@ tools_all() {
 
 # -- ready reads its owners (ar-7433) -------------------------------------------------
 
-# owners_all -> every need the owners name is met: each installer tool linked, a dead-man URL, no watch
-# naming a missing tool, and the memory floor at 1 MiB. Run after lease_ready_all.
-owners_all() {
-  local name
-  for name in $(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1); do
-    printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
-    chmod +x "$HOME/.local/bin/$name"
-  done
-  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_OWNERS=1
-  echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
-  mkdir -p "$HOME/.agent/watches"
-  export AGENT_STORE_DIR="$HOME/.agent"
-}
-
-@test "the owners' needs are off until FLEET_READY_OWNERS=1" {
-  lease_ready_all
-  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/none" FLEET_READY_MEM_FLOOR_MB=999999999
-  run "$FLEET_NODE" ready
-  assert_success
-  assert_output ''
-}
-
-@test "with every owner's need met, ready prints nothing (the control)" {
-  lease_ready_all
-  owners_all
-  run "$FLEET_NODE" ready
-  assert_success
-  assert_output ''
-}
-
 @test "a tool the installer links and this machine lacks is a need, read from the installer's list" {
   lease_ready_all
-  owners_all
   rm "$HOME/.local/bin/agent-action"
   run "$FLEET_NODE" ready
   assert_failure 1
@@ -825,9 +822,20 @@ owners_all() {
   refute_output --partial 'timebox'
 }
 
+@test "the agent-queue front that is unbuilt, or built against other bash than the checkout's, is a need" {
+  lease_ready_all
+  printf '#!/bin/sh\necho "agent-queue 0.1.0 src 1 bash 2"; echo "agent-queue: built against bash 2, the checkout'"'"'s is 3" >&2; exit 3\n' >"$HOME/.local/bin/agent-queue"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "agent-queue --version refused: agent-queue 0.1.0 src 1 bash 2; agent-queue: built against bash 2, the checkout's is 3"
+  rm "$HOME/.local/bin/agent-queue"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'agent-queue is not built here, so ~/.local/bin/agent-queue dangles'
+}
+
 @test "a missing or blank dead-man URL file is a need" {
   lease_ready_all
-  owners_all
   rm "$SENTINEL_DEADMAN_URL_FILE"
   run "$FLEET_NODE" ready
   assert_failure 1
@@ -840,7 +848,6 @@ owners_all() {
 
 @test "a watch that runs a tool this machine lacks is a need, unless it is lease: tools" {
   lease_ready_all
-  owners_all
   printf 'name: w\nprobe: command\nexpect_cmd: fleet-lease status\nexpect_exit: 0\ninterval: 5m\nexpiry: null\nseverity: high\n' >"$HOME/.agent/watches/w.yaml"
   run "$FLEET_NODE" ready
   assert_failure 1
@@ -853,7 +860,6 @@ owners_all() {
 
 @test "total memory under the floor is a need, and a floor that is no number is named, not a crash" {
   lease_ready_all
-  owners_all
   FLEET_READY_MEM_FLOOR_MB=999999999 run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial 'MiB of memory, under the 999999999 MiB'
@@ -864,7 +870,6 @@ owners_all() {
 
 @test "a home with no Sentinel watches store is a need, not a pass" {
   lease_ready_all
-  owners_all
   rmdir "$HOME/.agent/watches"
   run "$FLEET_NODE" ready
   assert_failure 1

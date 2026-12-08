@@ -362,6 +362,7 @@ mod tests {
             timed: 0,
             other: name.starts_with("Other"),
             parts: vec![],
+            slot: None,
         };
         let split = |context| Split {
             days: 7,
@@ -389,6 +390,7 @@ mod tests {
                     ..row("Other (22)", 10_000_000, 0.026)
                 },
             ],
+            table: None,
         };
         Tokens {
             date: "2026-11-05".into(),
@@ -399,6 +401,7 @@ mod tests {
             langfuse: LangfuseView {
                 figures: Some(lf_fixture()),
                 why: None,
+                table: None,
             },
         }
     }
@@ -494,6 +497,7 @@ mod tests {
         t.langfuse = LangfuseView {
             figures: None,
             why: Some("no key (rbw langfuse-api)".into()),
+            table: None,
         };
         let l = lf_text(Some(&t), None, 80);
         assert!(l[0].contains("no figures in snapshot 2026-11-05"), "{l:?}");

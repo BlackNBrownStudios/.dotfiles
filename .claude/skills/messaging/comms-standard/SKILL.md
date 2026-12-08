@@ -1,7 +1,7 @@
 ---
 name: comms-standard
 description: >-
-  The standard for anything the fleet writes for the human to read: pages, the briefing, the Morning block, rundowns, status, PR bodies, client EODs, UI text, answers in chat. Use before writing or changing one, or for "why is this message bad". Prose tells: de-ai-writing.
+  The standard for anything the fleet writes for the human: pages, briefing, rundowns, status, PR bodies, client EODs, UI text, chat answers. Use before writing or changing one, or for "why is this message bad". Prose tells: de-ai-writing.
 metadata:
   category: messaging
   tags: [writing, notifications, briefing, status, standards]
@@ -87,7 +87,7 @@ A client update adds what the job config asks for, such as a greeting, a heads-u
 
 1. Writing or changing a generator: find its channel in `channels.toml`, or add one along with a `source` that the report can read. Shape the output to the channel, then add a test that runs `comms-lint --channel <c>` on the generated output.
 2. Writing a message by hand or as a model: write it, then `comms-lint --channel <c> -`. Fix every finding, or say why it stands.
-3. Grading: `comms-lint report --since 7d` shows each channel's pass rate, its top findings, its worst messages, and the buzzes per day by sender. The briefing's evening run stores it nightly as `comms-lint snapshot`; the fleet-bench scorecard carries its `comms-lint line`, and `fleet-triage retro` files a board row when `buzzes_per_day` or `comms_pass_pct` is past its threshold. Row streams (board writes and proofs, asks, queue items, the shepherd and dispatch logs) are `group = "rows"` channels and grade apart as `rows_pass_pct`, so their volume never moves `comms_pass_pct`. A recurring finding gets fixed in its generator. When a rule turns out wrong, change it here or in `channels.toml`, never in the generator.
+3. Grading: `comms-lint report --since 7d` shows each channel's pass rate, its top findings, its worst messages, and the buzzes per day by sender. The briefing's evening run stores it nightly as `comms-lint snapshot`; the fleet-bench scorecard carries its `comms-lint line`, and `fleet-triage retro` files a board row when `buzzes_per_day` or `comms_pass_pct` is past its threshold. Row streams (board writes and proofs, asks, queue items, the shepherd log) are `group = "rows"` channels and grade apart as `rows_pass_pct`, so their volume never moves `comms_pass_pct`. A recurring finding gets fixed in its generator. When a rule turns out wrong, change it here or in `channels.toml`, never in the generator.
 4. Each week, read the snapshot's worst messages. One that broke a rule the lint missed becomes a file in `tests/fixtures/comms/<channel>/fail/`, with its ids and hosts replaced, and the rule is tightened in `channels.toml` in the same PR. The fixture replay case in `tests/unit/comms_lint.bats` runs every file there, plus each `pass/` file.
 
 ## Do NOT

@@ -13,7 +13,7 @@ use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, Keep, ReadCache};
 use crate::Shared;
 
 /// Folds concurrent tabs, quick reloads and every keystroke in the search into one read.
@@ -37,7 +37,7 @@ pub struct TableQuery {
 }
 
 /// Every row, the state document under it and what could not be read.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Read {
     pub(crate) rows: Vec<SessionRow>,
     state: Vec<Value>,
@@ -96,6 +96,11 @@ fn render(r: &Read, q: &TableQuery) -> String {
 }
 
 impl Cache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.table
+    }
+
     /// The table's rows: the sessions are the sidebar's read (`live.rs`) and the queue items are
     /// the Flow tab's (`queue::Cache`), so this runs neither `collect_all` nor `agent-queue`.
     pub(crate) async fn read(&self, s: &Shared) -> Result<Arc<Read>, String> {

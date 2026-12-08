@@ -275,11 +275,16 @@ watched_gate() {
 # of an argv (time_use_lines_json). Built once a pass into PROC_SNAP's cache dir: live_wait runs once a session. A conf with no
 # line is said on stderr once, and reads as `[]`.
 time_use_argv_lines() {
-  local f="${PROC_SNAP:+$PROC_SNAP.tu}" out
-  if [ -n "$f" ] && [ -s "$f" ]; then cat "$f"; return 0; fi
+  [ -n "${PROC_SNAP:-}" ] || { time_use_argv_read; return 0; }
+  pass_fill "$PROC_SNAP.tu" time_use_argv_read
+  cat "$PROC_SNAP.tu"
+}
+
+# time_use_argv_read: time_use_argv_lines' read, `[]` when the conf has no line.
+time_use_argv_read() {
+  local out
   out="$(time_use_lines_json "$FLEET_TIME_USE_CONF" "$SO_TU_ARGV_START" 2>/dev/null)" && [ "$out" != '[]' ] \
     || { echo "fleet-sessions: no gate, test or build line readable in $FLEET_TIME_USE_CONF; live_wait reads none" >&2; out='[]'; }
-  [ -z "$f" ] || printf '%s\n' "$out" > "$f"
   printf '%s\n' "$out"
 }
 
@@ -679,12 +684,13 @@ bucket_facts() {
   esac
 }
 
-# canary_open <item> -> the slug of a weekly claude-lane canary item still running for this session (own:, or moved:
-# while it runs under another name, as a worker's does), else nothing. Only that lane's slug ends in its ISO week
-# (fleet-triage canary_slug); another lane's adds -<harness>[-<model>] and runs sandboxed, scored and closed by
-# fleet-dispatch's tail, so its session has no such step. A canary's dirty tree is its run's diff: the score lays its
-# oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's open-the-PR nudge, which the
-# canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED 9h (ar-5878).
+# canary_open <item> -> the slug of a canary item still running for this session (own:, or moved: while it runs
+# under another name, as a worker's does), else nothing. Every lane outside a sandbox runs the same four-step
+# brief here (canary-queue.sh canary_brief), the claude lane with a model too: hp-victus agent-1 on
+# canary-telemetry-r-1975-2026w50-haiku-ma read "2 dirty files, no PR" for 7h (ar-5878). A canary's dirty tree is its run's
+# diff: the score lays its oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's
+# open-the-PR nudge, which the canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED
+# 9h (ar-5878).
 canary_open() {
   local s
   case "$1" in
@@ -692,7 +698,9 @@ canary_open() {
     moved:*"(running in "*) s="${1#moved:}" ;;
     *) return 0 ;;
   esac
-  [[ ",${s%% *}," =~ ,(canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}), ]] && echo "${BASH_REMATCH[1]}"
+  [ -n "${CANARY_SLUG_RE:-}" ] || return 0   # an empty pattern matches every slug
+  local -a slugs; IFS=, read -ra slugs <<<"${s%% *}"
+  for s in "${slugs[@]}"; do [[ "$s" =~ $CANARY_SLUG_RE ]] && { echo "$s"; break; }; done
   return 0
 }
 
@@ -997,6 +1005,14 @@ plan_bucket() {
   esac
 }
 
+# plan_keys_read -> "<phase key> TAB <plan file>" for each plan a queue item of this pass names, for plan_copy_of.
+plan_keys_read() {
+  local f
+  jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
+    printf '%s\t%s\n' "$(plan_phase_key "$f" | tr '\n' '\037')" "$f"   # a keyless plan still names its file for the check below
+  done
+}
+
 # plan_copy_of <plan file> -> the one plan a queue item of this pass names ($CACHE/qall) that this plan is a
 # copy of under another file name, its phase names the same (plan_phase_key), or nothing. Plan mode
 # names a plan at random, and a planner chat that queues its phases often writes them to a named plan
@@ -1004,13 +1020,8 @@ plan_bucket() {
 # phase while every phase was a queue item of the named plan, and were told to queue them again. A plan
 # an item names itself (by file name), or one whose phases match two named plans, is its own.
 plan_copy_of() {
-  local keys="$CACHE/plan_keys" own key f b="${1##*/}"
-  if [ ! -f "$keys" ]; then
-    jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
-      key="$(plan_phase_key "$f" | tr '\n' '\037')"
-      printf '%s\t%s\n' "$key" "$f"   # a keyless plan still names its file for the check below
-    done > "$keys"
-  fi
+  local keys="$CACHE/plan_keys" own b="${1##*/}"
+  pass_fill "$keys" plan_keys_read
   awk -F'\t' -v b="$b" '{ n = split($2, p, "/"); if (p[n] == b) { found = 1; exit } } END { exit !found }' "$keys" && return 0
   own="$(plan_phase_key "$1" | tr '\n' '\037')"
   [ -n "$own" ] || return 0

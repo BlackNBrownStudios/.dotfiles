@@ -1,7 +1,7 @@
 ---
 name: fix-ci
 description: >-
-  Fix a red CI run at its root cause: one PR's checks, or a suite on main (the nightly). Two attempts, then file it and stop. Use for "fix CI on this PR", "the checks are red", "fix the nightly", "main is red", `/fix-ci <pr>`. Reds across runs: ci-cleanup.
+  Fix a red CI run at its root cause: one PR's checks or a suite on main (the nightly); two attempts, then file it. Use for "fix CI on this PR", "the checks are red", "fix the nightly", "main is red", `/fix-ci <pr>`. Reds across runs: ci-cleanup.
 argument-hint: "[pr | owner/repo#N]"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, Task]
 metadata:
@@ -51,7 +51,7 @@ The repo's runbook owns the steps only it has: reading the run, naming the merge
 
 ## Do NOT, to get green
 
-- Rerun a test failure. A rerun is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip. A red of jobs cancelled at their timeout and nothing else is one. When the item's `rerun_tries:` names this head, dispatch already reran it (`own_parked_pr`), so a second cut is the code's, a hang; otherwise rerun it once yourself.
+- Rerun a test failure. A rerun is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip. A red of jobs cancelled at their timeout, or of failed jobs that ran no step (a runner lost before the job began), and nothing else is one. When the item's `rerun_tries:` names this head, dispatch already reran it (`own_parked_pr`), so a second cut is the code's, a hang; otherwise rerun it once yourself.
 - Raise a timeout, add a retry, add a skip, or silence logged errors.
 - Treat a red check as optional.
 

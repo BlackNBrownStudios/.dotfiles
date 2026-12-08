@@ -7,24 +7,46 @@
 // the page has no confirm dialog. A mode or hold click that went
 // through shows a toast with what it was and what it is now, and an Undo that posts the opposite (a
 // mode's goes through `machine-mode undo`, which refuses once the mode has moved since). The machine
-// mode row links Infra and CI, where its pace shows. settings.js owns the tab and draws these parts
-// into it; this file reads them only while one of them shows.
+// mode row links Infra and CI, where its pace shows. The holds and the watches are shared tables
+// (hub_core::settings_rows), each with its own view keys. settings.js owns the tab and draws these
+// parts into it; this file reads them only while one of them shows.
 
 // The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
 const SETTINGS_LIVE_MS = 15e3;
 
 const slive = {
-  // The switches, the last refusal per section, the action waiting on its second click ("kind:arg") and the one write in flight.
-  data: null, err: null, msg: {}, ask: "", busy: "",
+  // The switches, the last refusal per section, and the action waiting on its second click ("kind:arg"); a write in flight is mutating("live").
+  data: null, err: null, msg: {}, ask: "",
   // The hold and quarantine forms' drafts, and the watch whose quarantine form is open.
   draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" },
   qopen: "",
-  // The fleet lease's Renew: in flight, what it printed, its refusal.
-  lease: { busy: false, out: "", err: "" },
+  // The fleet lease's Renew: what it printed, its refusal (in flight is mutating("live:renew")).
+  lease: { out: "", err: "" },
   // The toast of the last mode or hold click: its words and the write that undoes it.
   toast: null,
 };
 let settingsToastTimer = 0;
+
+// The view keys' prefixes of Holds and Watches, the same in the URL and in /api/settings/live
+// (settings.rs HOLDS_PRE, WATCHES_PRE).
+const LIVE_HOLDS_PRE = "h", LIVE_WATCHES_PRE = "w";
+const LIVE_HOLD_COLS = { resource: ["resource", "n"], kind: ["kind"], by: ["by"], since: ["since", "n"], until: ["until", "n", true], why: ["why"] };
+const LIVE_WATCH_COLS = { watch: ["watch", "n"], state: ["state"], severity: ["severity"], system: ["system"], checks: ["checks"], quarantine: ["quarantine"] };
+
+// /api/settings/live as the URL's two table views ask for it.
+const settingsLivePath = () => {
+  const p = new URLSearchParams([LIVE_HOLDS_PRE, LIVE_WATCHES_PRE].flatMap((pre) => [...tblParams(st.views.settings, pre)])).toString();
+  return "/api/settings/live" + (p ? "?" + p : "");
+};
+
+// The two tables are drawn by settingsRender from the one read; these keep their views and their
+// repaints around a search or dropdown in use.
+const liveTable = (id, pre, part, hint, body) => tblTab({
+  tab: "settings", id, el: "settings", pre, hint, refresh: () => settingsLiveRefresh(), table: () => slive.data?.[part].table,
+  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => body(slive.data[part]), render: () => settingsRender(),
+});
+const liveHoldT = liveTable("set-holds", LIVE_HOLDS_PRE, "holds", "search, or kind:claim", (h) => liveHoldsBody(h));
+const liveWatchT = liveTable("set-watches", LIVE_WATCHES_PRE, "watches", "search, or system:fleet", (w) => liveWatchesBody(w));
 
 // A hold and its release are rows of the typed action table (hub_core::action_table), not routes of
 // their own: `/api/action/<LIVE_ACTIONS[kind]>`.
@@ -44,14 +66,17 @@ const liveReq = (kind, arg) => ({
 // The section a write's refusal shows under.
 const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind);
 
+// A write's pending id: the control it was sent from spins until it answers.
+const livePend = (kind, arg) => `live:${kind}:${arg || ""}`;
+
 // A button, or for a dangerous one its second click: "Sure?" with a way out.
 function liveButton(kind, arg, label, cls = "btn") {
-  const key = `${kind}:${arg || ""}`, busy = slive.busy === key;
+  const key = `${kind}:${arg || ""}`;
   const a = ` data-lk="${kind}" data-la="${esc(arg || "")}"`;
   if (LIVE_ASKS.has(kind) && slive.ask === key) {
     return `<span class="capask">Sure? <button class="btn sm primary"${a} data-yes>Yes</button> <button class="btn sm" data-keep>Keep it</button></span>`;
   }
-  return `<button class="${cls}"${a}${busy ? " disabled" : ""}>${busy ? "Working..." : label}</button>`;
+  return `<button class="${cls}"${a}${pendingAttrs(livePend(kind, arg))}>${label}</button>`;
 }
 
 // The toast of a write that went through, from the switches as they were before it, or null when it changed nothing.
@@ -66,7 +91,7 @@ const LIVE_TOAST = {
   // a release would drop the earlier hold as well. A stage's hold is not in rows but in on_flow.
   hold: (w, arg, req) => {
     if (!w?.holds || w.holds.error) return null;
-    const held = w.holds.rows.find((r) => r.resource === req.target);
+    const held = w.holds.held.find((r) => r.resource === req.target);
     if (!held && (w.holds.on_flow || []).includes(req.target)) return { text: `${req.target} held for ${req.hours} hours (replaced its hold on the Flow tab).` };
     if (held) return { text: `${req.target} held for ${req.hours} hours (was held by ${held.by}${held.until === "-" ? "" : ` until ${held.until}`}).` };
     return { text: `${req.target} held for ${req.hours} hours (was free).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } };
@@ -91,7 +116,7 @@ function liveRead(what, err) {
 
 function settingsMode(m) {
   if (m.error) return liveRead("the machine mode", m.error);
-  const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${slive.busy === `mode:${name}` ? " disabled" : ""}>${esc(label)}</button>`;
+  const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${pendingAttrs(livePend("mode", name))}>${esc(label)}</button>`;
   const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
   const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
@@ -99,19 +124,22 @@ function settingsMode(m) {
     `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div></div>`;
 }
 
-function settingsHolds(h) {
-  if (h.error) return liveRead("the holds", h.error);
+// The holds the view keeps; a row's Release sits in its last cell, under its reason.
+function liveHoldsBody(h) {
+  if (!h.rows.length) return tblEmpty(h.table, "Nothing is held.", "panel muted");
   const rows = h.rows.map((r) => {
     const act = r.can_release ? liveButton("release", r.resource, "Release") : `<span class="muted">its holder releases it</span>`;
-    return `<tr>${labelCell("resource", esc(r.resource), "n")}${labelCell("kind", esc(r.kind), "muted")}${labelCell("by", esc(r.by), "muted")}` +
-      `${labelCell("since", esc(r.since), "n")}${labelCell("until", esc(r.until), "n")}${labelCell("why", esc(shownFull(r.reason)), `wrap ${r.level === "warn" ? "warn" : ""}`)}${labelCell("", act)}</tr>`;
-  }).join("");
-  const table = h.rows.length
-    ? tblPanel(`<tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th>since</th><th data-role="glance" data-named>until</th><th data-role="glance">why</th><th></th></tr>`, rows)
-    : `<div class="panel muted">Nothing is held.</div>`;
+    return `<tr><td class="n">${esc(r.resource)}</td><td class="muted">${esc(r.kind)}</td><td class="muted">${esc(r.by)}</td><td class="n">${esc(r.since)}</td><td class="n">${esc(r.until)}</td>` +
+      `<td class="wrap"><div${r.level === "warn" ? ' class="warn"' : ""}>${esc(shownFull(r.reason))}</div><div class="cline">${act}</div></td></tr>`;
+  });
+  return tblPanel(tblHead(h.table, LIVE_HOLD_COLS), rows);
+}
+
+function settingsHolds(h) {
+  if (h.error) return liveRead("the holds", h.error);
   const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
-  return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
+  return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${liveHoldT.html()}`;
 }
 
 // A stage's switch sits on its connector in Flow (flow.js `railSwitch`), and so does its hold:
@@ -127,30 +155,29 @@ function settingsStages(h) {
 // this is for a lease that lapsed or a machine that should take it now.
 function settingsLease() {
   const l = slive.lease;
-  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${l.busy ? " disabled" : ""}>${l.busy ? "Working..." : "Renew lease"}</button></div>` +
+  return `<div class="panel set-form"><div class="set-row"><b>Fleet lease</b> <button class="btn" data-renew${pendingAttrs("live:renew")}>Renew lease</button></div>` +
     (l.out ? `<div class="muted wrap">${l.out.split("\n").map(esc).join("<br>")}</div>` : "") + errPanel(l.err) +
     `<div class="muted fold">The machine holding it runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
 }
 
 async function settingsRenew() {
   const l = slive.lease;
-  l.busy = true; l.err = "";
-  settingsRender();
+  if (mutating("live:renew")) return;
+  l.err = "";
   try {
-    const r = await actRun("renew", {}, "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.");
+    const r = await mutate({ action: "renew", pending: "live:renew", ask: "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.", throws: true });
     if (r) l.out = r.output || "Renewed.";
   } catch (e) { l.err = e.message; }
-  l.busy = false;
   settingsRender();
 }
 
 function settingsSwitches(d) {
-  const warn = d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
+  const warn = d.mode.off_clock || d.holds.held.some((r) => r.level === "warn");
   const bad = [d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
   return head + settingsMode(d.mode) + settingsLease() +
     secHead("settings-stages", "Stages", null, "", "h3") + settingsStages(d.holds) +
-    secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+    secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.table.total, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
 // A red watch's quarantine, held by its owner until a time, or the form to take one: how long, and what the red waits on (the CLI refuses one with no reason).
@@ -165,46 +192,54 @@ function watchQuarantine(r, hours) {
     `<input type="text" data-lf="qWhy" value="${esc(slive.draft.qWhy)}" placeholder="what the red waits on" maxlength="200">${liveButton("quarantine", r.name, "Quarantine")} <button class="btn" data-qopen="">Cancel</button></span>`;
 }
 
-function settingsWatches(d) {
-  const w = d.watches;
-  if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
+// The watches the view keeps; a row's Pause or Resume sits in its last cell, after its quarantine.
+function liveWatchesBody(w) {
+  if (!w.rows.length) return tblEmpty(w.table, "No watch is set.", "panel muted");
   const rows = w.rows.map((r) => {
     const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
     const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}${r.quarantine ? "/Q" : ""}</span>`;
-    return `<tr>${labelCell("watch", esc(r.name), "n")}${labelCell("state", state)}${labelCell("severity", esc(r.severity), "muted")}` +
-      `${labelCell("system", esc(r.system), "muted")}${labelCell("checks", esc(shownFull(r.what)), "wrap")}${labelCell("quarantine", watchQuarantine(r, w.hours), "wrap")}${labelCell("", act)}</tr>`;
-  }).join("");
-  const table = w.rows.length
-    ? tblPanel(`<tr><th class="n" data-role="lead">watch</th><th data-role="glance">state</th><th data-role="glance">severity</th><th data-role="glance">system</th><th>checks</th><th>quarantine</th><th></th></tr>`, rows)
-    : `<div class="panel muted">No watch is set.</div>`;
-  const note = `<div class="panel"><div>${w.rows.length} watches, ${w.tripped} tripped, ${w.paused} paused, ${w.quarantined} quarantined</div>${liveMsg("watch")}` +
+    return `<tr><td class="n">${esc(r.name)}</td><td>${state}</td><td class="muted">${esc(r.severity)}</td><td class="muted">${esc(r.system)}</td>` +
+      `<td class="wrap">${esc(shownFull(r.what))}</td><td class="wrap">${watchQuarantine(r, w.hours)} ${act}</td></tr>`;
+  });
+  return tblPanel(tblHead(w.table, LIVE_WATCH_COLS), rows);
+}
+
+function settingsWatches(d) {
+  const w = d.watches;
+  if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
+  const note = `<div class="panel"><div>${w.table.total} watches, ${w.tripped} tripped, ${w.paused} paused, ${w.quarantined} quarantined</div>${liveMsg("watch")}` +
     `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>). Only the machine holding the fleet lease runs Sentinel.</div></div>`;
-  return secHead("settings-watches", "Watches", w.rows.length, w.tripped ? "bad" : w.paused ? "warn" : "") + note + table;
+  return secHead("settings-watches", "Watches", w.table.total, w.tripped ? "bad" : w.paused ? "warn" : "") + note + liveWatchT.html();
 }
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));
 
-const settingsLiveRefresh = coalesce(async () => {
-  try { slive.data = await api("/api/settings/live"); slive.err = null; } catch (e) { slive.err = e.message; }
+// Read again now (after a write or a view change); a read of the switches already out shares it.
+async function settingsLiveRefresh() {
+  try { slive.data = await queryFresh(settingsLivePath()); slive.err = null; } catch (e) { slive.err = e.message; }
   settingsRender();
-});
+}
 
-// A write: busy until it answers, the refusal under its section, then the switches are read again.
+// A write: its control pending until it answers, the refusal under its section, then the switches are read again
+// (mutate's invalidates).
 // `undo` is the write an Undo posts: its own body, and no toast of its own.
 async function settingsLiveAct(kind, arg, undo = null) {
-  const sec = liveSection(kind), was = slive.data;
+  const sec = liveSection(kind), was = slive.data, pending = livePend(kind, arg);
+  if (mutating(pending)) return;
   settingsShowToast(null);
-  slive.busy = `${kind}:${arg || ""}`; slive.msg[sec] = ""; slive.ask = "";
+  slive.msg[sec] = ""; slive.ask = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   try {
     const body = undo ? undo.body : liveReq(kind, arg);
-    await (LIVE_ACTIONS[undo ? undo.kind : kind] ? actRun(LIVE_ACTIONS[undo ? undo.kind : kind], body, true) : post(`/api/settings/${LIVE_ROUTES[kind]}`, body));
+    const action = LIVE_ACTIONS[undo ? undo.kind : kind];
+    const reread = ["/api/settings/live"];
+    await mutate(action ? { action, params: body, ask: true, pending, invalidates: reread, throws: true } : { route: `/api/settings/${LIVE_ROUTES[kind]}`, params: body, pending, invalidates: reread, throws: true });
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
       let unread = "";
-      try { slive.data = await api("/api/settings/live"); } catch (e) { unread = e.message; }
+      try { slive.data = await queryFresh(settingsLivePath()); } catch (e) { unread = e.message; }
       const at = !unread && slive.data?.mode?.undo_at;
       if (at) toast.undo.body.at = at; else delete toast.undo;
       if (unread) toast.text += ` No Undo: the mode was not read again: ${unread}`;
@@ -213,9 +248,7 @@ async function settingsLiveAct(kind, arg, undo = null) {
     if (kind === "hold") slive.draft.holdReason = ""; if (kind === "quarantine") { slive.draft.qWhy = ""; slive.qopen = ""; }
   }
   catch (e) { slive.msg[sec] = e.message; }
-  slive.busy = "";
   settingsRender();
-  settingsLiveRefresh();
 }
 
 // The first click of a dangerous button asks, its Yes sends; any other click drops the ask.
@@ -251,5 +284,11 @@ $("settings").addEventListener("click", (e) => {
   else if (b.dataset.renew !== undefined) settingsRenew();
 });
 
-// Read while Switches or Watches shows (settings.js SETTINGS_LIVE), and stopped once neither does.
-const pollSettingsLive = poll("settings", settingsLiveRefresh, SETTINGS_LIVE_MS, () => settingsShows(SETTINGS_LIVE));
+// Read while Switches or Watches shows (settings.js SETTINGS_LIVE), its tick stopped once neither does.
+const settingsLiveQ = queryTab("settings", {
+  shown: () => settingsShows(SETTINGS_LIVE),
+  reads: () => [settingsLivePath()],
+  got(p) { if (p.data !== undefined) slive.data = p.data; slive.err = p.err; },
+  draw: () => settingsRender(),
+  ms: SETTINGS_LIVE_MS,
+});

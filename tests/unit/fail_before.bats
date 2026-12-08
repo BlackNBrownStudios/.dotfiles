@@ -13,6 +13,7 @@ setup() {
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
   mkdir -p "$HOME" "$FIX/tests/unit" "$FIX/bin"
   cp "$SRC/fail-before.sh" "$SRC/fail-before.patterns" "$FIX/tests/"
+  mkdir -p "$FIX/.local/lib" && cp "$SRC/../.local/lib/crate-links.sh" "$FIX/.local/lib/"
   # The real bats, git-ignored as in the repo, so the script runs real TAP.
   ln -s "$(cd "$SRC/vendor" && pwd)" "$FIX/tests/vendor"
   printf 'tests/vendor\n' >"$FIX/.gitignore"
@@ -69,6 +70,31 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial '"sum2 adds": fails on base for the bug'
 }
 
+@test "a tracked link into a crate's build runs on base through this checkout's build, which execs the base's own entry" {
+  # The agent-queue shape: .local/bin/q links to a git-ignored build whose front execs the tracked
+  # entry beside it, so a fresh worktree of the base has the link and no build.
+  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release"
+  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$FIX/.local/src/q/q.sh"
+  chmod +x "$FIX/.local/src/q/q.sh"
+  ln -s ../src/q/target/release/q "$FIX/.local/bin/q"
+  printf 'target/\n' >>"$FIX/.gitignore"
+  commit link
+  git -C "$FIX" branch -f base
+  printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/../../q.sh" "$@"\n' >"$FIX/.local/src/q/target/release/q"
+  chmod +x "$FIX/.local/src/q/target/release/q"
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/q/q.sh"
+  printf '@test "q adds" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/q" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/q.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial '"q adds": fails on base for the bug'"'"'s reason'
+  # Negative control: with no build here to borrow, the base's link dangles, which does not count.
+  rm "$FIX/.local/src/q/target/release/q"
+  run fail_before
+  assert_failure 1
+  assert_output --partial '"q adds": fails on base from a missing piece, which does not count:'
+}
+
 @test "a new test that fails on base only because its helper is missing fails the check" {
   mkdir -p "$FIX/tests/helpers"
   printf 'want() { [ "$1" = "$2" ]; }\n' >"$FIX/tests/helpers/want.bash"
@@ -90,6 +116,21 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   git -C "$FIX" checkout -q base -- tests/unit/old.bats
   printf 'setup() {\n  :\n}\n\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
   commit "a setup only"
+  run fail_before
+  assert_success
+  assert_output --partial '"an old case that fails on base": fails on base for the bug'
+}
+
+@test "a comment changed outside every case counts no case, a bats directive counts each (ar-7879)" {
+  printf '# shard-seconds: 5\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  commit "a declaration only"
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/old.bats: no new or changed case'
+  refute_output --partial 'an old case that fails on base'
+  # The negative control: a bats directive changes which cases run, so it counts like a setup.
+  printf '# bats file_tags=slow\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  commit "a directive"
   run fail_before
   assert_success
   assert_output --partial '"an old case that fails on base": fails on base for the bug'
@@ -175,11 +216,13 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   run jobs_step pull_request 'ci: a' '' '' ''
   assert_output "$(printf '%s\n' rust= notes= fail-before= 'idle=["rust","notes","fail-before"]')"
   # The three jobs run on exactly those outputs: the gate passes their skip only because weights named
-  # them idle, so any other skip condition on them would pass unseen.
+  # them idle, so any other skip condition on them would pass unseen. The bats ones also wait on
+  # queue-bin, whose failure the gate reads itself (it needs queue-bin).
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fail-before", "notes", "rust"):
-    want = "${{ !cancelled() && needs.image.result == \x27success\x27 && needs.weights.outputs.%s == \x27true\x27 }}" % j
-    print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image", "weights"])' "$SRC/../.github/workflows/tests.yml"
+    qb = j != "rust"
+    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.weights.outputs.%s == \x27true\x27 }}" % (" && needs.queue-bin.result == \x27success\x27" if qb else "", j)
+    print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image"] + (["queue-bin"] if qb else []) + ["weights"])' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'rust True True')"
 }
