@@ -44,7 +44,9 @@ ask_files() {
 }
 
 # is_parked <file>: a pending ask whose parked_until is still ahead (the clock the native core reads).
-is_parked() { ask_store parked -- "$1"; }
+# The core says "not parked" with exit 1 and nothing else; any other failure (a front that cannot run)
+# holds the ask as parked, so a sweep leaves alone what it cannot read.
+is_parked() { local rc=0; ask_store parked -- "$1" || rc=$?; [ "$rc" -ne 1 ]; }
 
 # named_options <options> <text>: each option of `a|b|c` that <text> names, case insensitive, one per
 # line; nothing when it names none. The rule and its cases: agent-core's asks::named_options.

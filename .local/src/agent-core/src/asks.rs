@@ -28,8 +28,9 @@ pub fn question(id: &str) -> String {
 }
 
 /// One ask file: its flat `key: value` lines in file order. A line is a field when it holds `": "`
-/// after a non-empty key (the key is the text before the first one), and a key's first line wins,
-/// as `load_ask` and `agent-ask list` always read it; any other line (a body line) is none.
+/// after a non-empty key (the key is the text before the first one). [`Ask::get`] reads a key's
+/// first line, as `load_ask` and `agent-ask list` always did; [`Ask::all`] reads every line of
+/// it (a joined ask has one `claude_session:` a session). Any other line (a body line) is none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ask {
     fields: Vec<(String, String)>,
@@ -43,7 +44,7 @@ impl Ask {
             let Some((k, v)) = line.split_once(": ") else {
                 continue;
             };
-            if !k.is_empty() && !fields.iter().any(|(have, _)| have == k) {
+            if !k.is_empty() {
                 fields.push((k.to_string(), v.to_string()));
             }
         }
@@ -52,7 +53,10 @@ impl Ask {
 
     /// The ask in the file at `path`; None when it cannot be read.
     pub fn read(path: &Path) -> Option<Ask> {
-        fs::read_to_string(path).ok().map(|t| Ask::parse(&t))
+        // Bytes, lossily: an ask with a torn character is still an ask the human owes an answer.
+        fs::read(path)
+            .ok()
+            .map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
     }
 
     /// The value of `key`, empty when the ask has no such line.
@@ -61,6 +65,15 @@ impl Ask {
             .iter()
             .find(|(k, _)| k == key)
             .map_or("", |(_, v)| v.as_str())
+    }
+
+    /// The value of every line of `key`, in file order.
+    pub fn all(&self, key: &str) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .collect()
     }
 
     /// `options:` as `a|b|c` splits for a reader, as `read -ra` with `IFS='|'` splits it: a final
@@ -85,7 +98,9 @@ impl Ask {
     pub fn id_or<'a>(&'a self, path: &'a Path) -> &'a str {
         let id = self.get("id");
         if id.is_empty() {
-            path.file_stem().and_then(|s| s.to_str()).unwrap_or_default()
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
         } else {
             id
         }
@@ -96,7 +111,9 @@ impl Ask {
     /// that word spells, any case, after one trailing `. , ; : !`).
     pub fn decision_line(&self, said: &str) -> String {
         let first = said.split(' ').next().unwrap_or_default();
-        let pick = first.strip_suffix(['.', ',', ';', ':', '!']).unwrap_or(first);
+        let pick = first
+            .strip_suffix(['.', ',', ';', ':', '!'])
+            .unwrap_or(first);
         let notes = self.notes();
         let mut meaning = "";
         for (i, opt) in self.options().iter().enumerate() {
@@ -272,12 +289,12 @@ fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
             if ask.get("status") != "pending" || ask.parked(now) {
                 return None;
             }
-            let session = ask.get("claude_session");
-            let sessions = if session.is_empty() {
-                Vec::new()
-            } else {
-                vec![session.to_string()]
-            };
+            let sessions = ask
+                .all("claude_session")
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
             Some((ask.id_or(&path).to_string(), sessions))
         })
         .collect()
@@ -373,7 +390,10 @@ mod tests {
     #[test]
     fn an_exact_option_alone_whole_words_and_a_longer_option_hides_the_one_inside_it() {
         assert_eq!(
-            named("approve|approve-with-edits|reject", "approve-with-edits, fix the title"),
+            named(
+                "approve|approve-with-edits|reject",
+                "approve-with-edits, fix the title"
+            ),
             ["approve-with-edits"]
         );
         assert_eq!(named("yes|no", "YES"), ["yes"]);
@@ -389,21 +409,33 @@ mod tests {
     fn a_one_letter_option_counts_only_as_a_token_of_its_own() {
         // The article is not option a (ar-65).
         assert!(named("a|b|c", "a new problem found").is_empty());
-        for t in ["b", "b: the second", "go with b", "b (keeps the cache)", "b, please"] {
+        for t in [
+            "b",
+            "b: the second",
+            "go with b",
+            "b (keeps the cache)",
+            "b, please",
+        ] {
             assert_eq!(named("a|b|c", t), ["b"], "{t}");
         }
         assert_eq!(named("a|b|c", "a or b"), ["a", "b"]);
         assert_eq!(named("a|b|c", "a and  c."), ["a", "c"]);
         assert_eq!(named("a|b|c", "  A \n"), ["a"]);
         assert!(named("a|b|c", "ab").is_empty());
-        assert!(named("a|b|c", "the b-side").len() == 1, "punctuation after a token names it");
+        assert!(
+            named("a|b|c", "the b-side").len() == 1,
+            "punctuation after a token names it"
+        );
         assert!(named("a|b|c", "forb").is_empty());
     }
 
     #[test]
     fn word_in_reads_a_whole_word_anywhere() {
         let w = |w: &str, h: &str| {
-            word_in(&w.chars().collect::<Vec<_>>(), &h.chars().collect::<Vec<_>>())
+            word_in(
+                &w.chars().collect::<Vec<_>>(),
+                &h.chars().collect::<Vec<_>>(),
+            )
         };
         assert!(w("go", "go"));
         assert!(w("go", "let's go."));
@@ -426,7 +458,7 @@ mod tests {
         assert_eq!(a.options(), ["a", "b"]);
         assert_eq!(a.get("last"), "no newline");
         assert_eq!(a.get("absent"), "");
-        assert_eq!(a.fields.len(), 4);
+        assert_eq!(a.all("options"), ["a|b|", "later"]);
         assert!(Ask::parse("options: |a||").options() == ["", "a", ""]);
     }
 
@@ -442,8 +474,13 @@ mod tests {
 
     #[test]
     fn the_decision_line_names_what_the_picked_option_means() {
-        let a = Ask::parse("question: Ship it?\noptions: yes|no|Hold\noption_notes: go ahead|stop|wait");
-        assert_eq!(a.decision_line("yes, today"), "Ship it? Answer: yes, today (go ahead)");
+        let a = Ask::parse(
+            "question: Ship it?\noptions: yes|no|Hold\noption_notes: go ahead|stop|wait",
+        );
+        assert_eq!(
+            a.decision_line("yes, today"),
+            "Ship it? Answer: yes, today (go ahead)"
+        );
         assert_eq!(a.decision_line("HOLD."), "Ship it? Answer: HOLD. (wait)");
         assert_eq!(a.decision_line("maybe"), "Ship it? Answer: maybe");
         assert_eq!(a.decision_line(""), "Ship it? Answer: ");
@@ -451,7 +488,8 @@ mod tests {
 
     #[test]
     fn files_and_find_see_ask_files_only_one_level_down() {
-        let root = std::env::temp_dir().join(format!("agent-core-ask-files-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("agent-core-ask-files-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         ask(&root, "demo", "P1", "pending", "s");
         ask(&root, "other", "O1", "answered", "s");
@@ -462,7 +500,12 @@ mod tests {
         let mut all = files(&root, Scope::All);
         all.sort();
         let one = files(&root, Scope::Project("demo"));
-        let got = (find(&root, "O1"), find(&root, "nope"), find(&root, "../x"), find(&root, ""));
+        let got = (
+            find(&root, "O1"),
+            find(&root, "nope"),
+            find(&root, "../x"),
+            find(&root, ""),
+        );
         let _ = fs::remove_dir_all(&root);
         assert_eq!(all, [root.join("demo/P1.md"), root.join("other/O1.md")]);
         assert_eq!(one, [root.join("demo/P1.md")]);
@@ -476,5 +519,29 @@ mod tests {
             without_live_owner(Path::new("/nonexistent/agent-panel-asks"), &HashSet::new()),
             0
         );
+    }
+
+    #[test]
+    fn a_joined_ask_marks_every_session_and_a_torn_file_still_reads() {
+        let root = std::env::temp_dir().join(format!("agent-asks-join-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("p")).unwrap();
+        fs::write(
+            root.join("p").join("j1.md"),
+            "id: j1\nstatus: pending\nclaude_session: s1\nclaude_session: s2\n",
+        )
+        .unwrap();
+        // A question cut mid-character: still an ask, with the bytes replaced.
+        fs::write(
+            root.join("p").join("t1.md"),
+            b"id: t1\nstatus: pending\nquestion: caf\xc3\n",
+        )
+        .unwrap();
+        let got = pending_sessions(&root);
+        let torn = Ask::read(&root.join("p").join("t1.md")).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(got.get("s1").map(String::as_str), Some("j1"));
+        assert_eq!(got.get("s2").map(String::as_str), Some("j1"));
+        assert_eq!(torn.get("status"), "pending");
     }
 }
