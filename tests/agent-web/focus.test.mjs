@@ -23,7 +23,7 @@ const ctx = vm.createContext({
   URLSearchParams,
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "outbox.js", "triage.js", "focus.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "outbox.js", "triage.js", "focus.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // `line` is the note line of the lane's heading and `lines` the note line of each markdown line
 // (hub-core focus); a fixture without them draws no live rows.
@@ -208,7 +208,7 @@ test("Edit opens the note's markdown in a textarea with Save; the reading view h
   assert.match(draw(day), /data-f="edit">Edit<\/button>/);
   const h = editing();
   assert.match(h, /<textarea id="f-edit"[^>]*># 2026-11-05\n\n## Focus\n- \[ \] fix the menu #p:demo\n<\/textarea>/);
-  assert.match(h, /data-f="save">Save<\/button>/);
+  assert.match(h, /data-f="save" data-pending="focus:edit">Save<\/button>/);
   assert.match(h, /data-f="cancel">Cancel<\/button>/);
   assert.doesNotMatch(h, /data-f="raw"/, "no Rendered/Raw while editing");
   assert.doesNotMatch(h, /data-f="edit"/);
@@ -334,9 +334,9 @@ test("a row action while one is saving writes nothing and says so", async () => 
   draw(live);
   const sent = putting();
   ctx.input = { dataset: { ln: "8" }, checked: true };
-  await run("fcs.busy = true");
+  await run(`MUTATE_PENDING.add("focus:note")`);
   assert.equal(await run("tickRow(input)"), false);
-  await run("fcs.busy = false");
+  await run(`MUTATE_PENDING.delete("focus:note")`);
   assert.equal(sent.length, 0);
   assert.match(box("d-note").innerHTML, /Still saving the last change/);
 });

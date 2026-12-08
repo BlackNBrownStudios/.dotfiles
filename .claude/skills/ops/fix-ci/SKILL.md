@@ -51,7 +51,7 @@ The repo's runbook owns the steps only it has: reading the run, naming the merge
 
 ## Do NOT, to get green
 
-- Rerun a test failure. A rerun is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip. A red of jobs cancelled at their timeout and nothing else is one. When the item's `rerun_tries:` names this head, dispatch already reran it (`own_parked_pr`), so a second cut is the code's, a hang; otherwise rerun it once yourself.
+- Rerun a test failure. A rerun is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip. A red of jobs cancelled at their timeout, or of failed jobs that ran no step (a runner lost before the job began), and nothing else is one. When the item's `rerun_tries:` names this head, dispatch already reran it (`own_parked_pr`), so a second cut is the code's, a hang; otherwise rerun it once yourself.
 - Raise a timeout, add a retry, add a skip, or silence logged errors.
 - Treat a red check as optional.
 

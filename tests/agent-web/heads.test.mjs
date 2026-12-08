@@ -49,7 +49,7 @@ test("every tab draws a pageHead", () => {
   assert.ok(names.length > 10, "app.js TAB_NAMES was read");
   const bad = [];
   for (const tab of names) {
-    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = \\{`, "m").test(src(f)));
+    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = `, "m").test(src(f)));
     if (reg.length !== 1) { bad.push(`${tab}: registered in ${reg.length} files`); continue; }
     const f = HEAD_IN[tab] ? HEAD_IN[tab][0] : reg[0];
     if (!/\bpageHead\(/.test(src(f))) bad.push(`${tab}: ${f} draws no pageHead`);
@@ -67,7 +67,6 @@ test("every tab draws a pageHead", () => {
 // marker in one file excuses no other. `qadd` was the inline composer's class, gone with epic
 // ar-6924.
 const PRIMARY_IN_PLACE = [
-  [["settings.js"], /\bdata-set=/, "a setting's Set, edited on its own row (rule 7: a form field sent by its own Set)"],
   [["alerts.js", "home.js", "settings-live.js"], /class="capask"|\bdata-nyes\b/, "the second click a dangerous action asks (rule 7), the one action of its prompt"],
   [["flow.js", "settings-live.js"], /class="toast"/, "a toast's Undo, the one action of the toast"],
   [["home.js"], /\bdata-accept=/, "a proposal row's Accept beside its Reject: the row's yes, not a form"],

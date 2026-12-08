@@ -1,7 +1,7 @@
 // Unit tests for the Flow tab (.local/src/agent-web/static/queue.js), run by `node --test` from
 // tests/unit/agent_web_queue.bats. The real scripts load into one vm context; only the DOM is a
 // stub. What a query keeps, how it sorts and the minutes in `timing` are hub-core, tested in Rust;
-// this checks what the page draws from /api/queue and /api/flow and the view keys it sends back.
+// this checks what the page draws from /api/tasks/<stage> and /api/flow and the view keys it sends back.
 // The page is the rail, the picked entry's panel and one table: the picked state's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -24,6 +24,13 @@ let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
 let prompts = [], yes = true;
 let reply = {};
+// What /api/settings/projects answers for a project switch table with no projects (settings.rs cut).
+const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
+// What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
+const noPass = { last_pass: null, pass_error: null, held: null, limits: [], limits_error: null, counts: { ready: 0, held: 0, asks: 0 }, counts_error: null, waiting: [] };
+// Timers are held; `typed()` runs them, the pause a search waits for (TBL_SEARCH_MS).
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -32,14 +39,14 @@ const ctx = vm.createContext({
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
-  setTimeout: () => 0,
-  clearTimeout() {},
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [], projects: { rows: [] } } : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -84,8 +91,8 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   const flipped = drawStrip(rail({ order: [...ORDER].reverse() }));
   assert.deepEqual([...flipped.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), [...ORDER].reverse(), "the order is hub-core's, not worked out here");
   assert.match(html, /class="rnode arrow stopped" data-rail="dispatch"/, "a held link is red");
-  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" aria-label="dispatch is held: release it">held<\/button>/);
-  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
+  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" data-pending="rail:dispatch" data-lock="rail" aria-label="dispatch is held: release it">held<\/button>/);
+  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" data-pending="rail:promote" data-lock="rail" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
   assert.equal((html.match(/sec-state/g) || []).length, 0, "a shut rail is one row, no panel");
   assert.match(html, /<div class="kb-pact"><span class="muted fnote">as of 10:20 <a class="glink" href="https:\/\/g\.example\/d\/kb-agents-overview"/, "the age and graph sit in the page head");
@@ -103,11 +110,10 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
-  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "none", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
-  assert.match(html, /<span class="rsub">paused<\/span>/);
+  assert.match(html, /<button class="rsw" data-switch="dispatch"[^>]*aria-label="dispatch is paused: hold it">paused<\/button>/, "a gate pause keeps the hold switch");
   assert.match(html, /<h3 class="sec warn">dispatch/);
-  assert.doesNotMatch(html, /data-switch="dispatch"/, "a gate pause has no switch");
   assert.match(html, /<div class="rstop">Paused: load 26\.5 is over its cap of 19\.8<\/div>/);
   // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
   const on = drawStrip(rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } }));
@@ -155,7 +161,7 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
 test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
   const on = rail({ links: { promote: { passes: "the human's own Start on a row" } } });
   const html = drawStrip(on, null, "promote");
-  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
+  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released" data-pending="rail:promote:until" data-lock="rail">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
   assert.match(html, /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/);
   assert.match(html, /<span class="cchip state ok">On<\/span>/, "a running link's pill says on");
   // NEGATIVE CONTROL: a held link offers only its release, and a link with no passes says nothing of it.
@@ -258,13 +264,13 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
   } finally { run("qfl.data = null; qfl.node = null"); }
 });
 
-// hub_core::queue's COLUMNS, title first. The server sends them all; the page draws the ones its
-// state labels (queue.js Q_COLS).
-const QCOLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
+// hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
+// ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
+const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
 // state), the two facets, every column.
-const tab = (n, o = {}) => ({ q: "", state: "ready", sort: "", dir: "", total: n, shown: n, states: [], columns: QCOLS.map((k) => col(k)), facets: [], links: [], legend: null, ...o });
+const tab = (n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [], columns: QCOLS.map((k) => col(k)), facets: [], links: [], legend: null, ...o });
 const item = (slug, o = {}) => ({ state: "queued", project: "dotfiles", slug, title: { role: "title", text: `title ${slug}` }, priority: "high", ...o });
 const items = [
   item("q1", { start: 1, timing: { in_state: 10 } }),
@@ -274,16 +280,23 @@ const running = [
   item("r1", { state: "running", ci: "fail", ci_tone: "bad", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", timing: { in_state: 42, wait: 3, run: 42 } }),
   item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
 ];
-// What /api/queue sends: one state's page of rows and its counts.
-const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, state: st, table: tab(list.length, { state: st, ...o.table }), items: list, all: list.length, stuck: list.filter((i) => i.stuck).length, waiting: null, only: "", needs_you: 1, sel: null, ...o.rest });
+// Each chip's stage (queue.js Q_STAGE), and the chip a served stage shows (Q_CHIP).
+const STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done" };
+const CHIP = { queued: "ready", running: "running", waiting: "running", review: "on a PR", done: "done" };
+// What /api/tasks/<stage> sends: the served stage's page of tasks rows, each item's view its
+// `detail`, and its counts.
+const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, stage: STAGE[st], table: tab(list.length, o.table),
+  rows: list.map((i) => ({ key: i.slug, title: i.title, project: i.project, stage: STAGE[st], detail: i })), all: list.length, stuck: list.filter((i) => i.stuck).length, waiting: null, only: "", needs_you: 1, sel: null, ...o.rest });
 const data = answer(items);
 // `load(d)` seats a read and the rail, with the URL on the read's state, so the table is the pick.
-const load = (d = data, over = {}, view = `s=${encodeURIComponent(d.state)}`) => {
-  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', busy: null, dropping: null })`);
+const load = (d = data, over = {}, view = `s=${encodeURIComponent(CHIP[d.stage])}`) => {
+  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', dropping: null })`);
   run(`qfl.data = ${JSON.stringify({ line: rail(), grafana: null })}; qfl.err = null; qfl.node = null`);
-  Object.assign(run("qst"), { table: d.table, items: d.items, state: d.state, all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, need: {}, ...over });
+  Object.assign(run("qst"), { table: d.table, items: d.rows.map(run("qOf")), state: CHIP[d.stage], all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, need: {}, ...over });
 };
 const opened = (i) => load(answer([]), { sel: i.slug, selRow: i });
+// The state table's reads among the asked URLs: a stage's list, not the backlog's or the inbox's.
+const tableReads = (urls) => urls.filter((u) => /^\/api\/tasks\/(queued|running|waiting|review|done)(\?|$)/.test(u));
 const draw = () => { run("qst.render()"); return parts["q-list"].innerHTML; };
 const heads = (h) => [...h.matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]);
 const target = (attrs, row) => ({
@@ -305,9 +318,10 @@ test("Flow search keeps focus, text and selection across queue, candidates and f
   });
   const search = { id: "qt-q", dataset: { tsearch: "" }, value: "title", selectionStart: 1, selectionEnd: 4, closest: () => null };
   doc.activeElement = search;
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : answer([item("fresh")], "ready", { table: { q: "title" } });
+  reply = (url) => url.startsWith("/api/tasks/backlog") ? cands() : answer([item("fresh")], "ready", { table: { q: "title" } });
   try {
     fire("input", { type: "input", target: search });
+    typed();
     await settle();
     assert.equal(run("st.views.flow"), "s=ready&q=title");
     assert.equal(doc.activeElement, search, "the query response keeps focus");
@@ -334,15 +348,15 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "one search");
   const sorts = h.match(/<select class="tsort"[^]*?<\/select>/g) || [];
   assert.equal(sorts.length, 1, "one phone sort, the bar's");
-  assert.deepEqual([...sorts[0].matchAll(/>sort: ([^<]+)</g)].map((m) => m[1]), ["#", "title", "project", "priority", "in"], "by the state's own columns");
+  assert.deepEqual([...sorts[0].matchAll(/>sort: ([^<]+)</g)].map((m) => m[1]), ["title", "priority", "project", "order", "in"], "by the state's own columns");
   assert.doesNotMatch(h, /id="sec-(needs|waiting|stuck|running|pr|next|table|candidates)"|class="csec"/, "no section per state, no Candidates fold");
   assert.match(h, /<h2 class="sec" id="sec-flow">Flow<\/h2><div class="kb-pact">/, "the head has no count: the rail is the count");
   assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
   assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><span class="cchip state warn">Past bound<\/span><\/div><\/div><div class="rfacts"><dl><dt>Age<\/dt><dd>p90 23m, oldest 23m, limit 7h<\/dd><dt>Wait median<\/dt><dd>12m<\/dd><\/dl><\/div>/, "the picked state's panel heads the table, its median among its facts");
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
   assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
-  assert.deepEqual(heads(h), ["#", "title", "project", "priority", "waited"]);
-  assert.match(h, /<tr class="qr" data-slug="q2"><td class="n">2<\/td>.*?<td class="n">1h05<\/td><\/tr>/);
+  assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited"]);
+  assert.match(h, /<tr class="qr" data-slug="q2">.*?<td class="n">2<\/td><td class="n">1h05<\/td><\/tr>/);
 });
 
 test("each state draws only its columns: running its run, PR and CI, on a PR what it waits on and its age", () => {
@@ -356,8 +370,8 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
   const pr = [item("p1", { state: "review", waits_for: "merge of o/r#9", timing: { in_state: 75 } })];
   load(answer(pr, "on a PR"));
   h = draw();
-  assert.deepEqual(heads(h), ["title", "project", "waiting on", "age", "pr", "ci"]);
-  assert.match(h, /<td title="merge of o\/r#9">merge of o\/r#9<\/td><td class="n">1h15<\/td>/);
+  assert.deepEqual(heads(h), ["title", "project", "age", "waiting on", "pr", "ci"]);
+  assert.match(h, /<td class="n">1h15<\/td><td title="merge of o\/r#9">merge of o\/r#9<\/td>/);
 });
 
 test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
@@ -372,7 +386,7 @@ test("running and on a PR filter to their stuck rows, amber with the server's wh
     fire("click", { target: { dataset: {}, closest: (q) => (q === "[data-qonly]" ? { dataset: { qonly: "stuck" } } : null) } });
     await settle();
     assert.equal(run("st.views.flow"), "s=running&only=stuck");
-    assert.ok(asked.includes("/api/queue?s=running&only=stuck"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/running?only=stuck"), asked.join(" "));
     h = parts["q-list"].innerHTML;
     assert.match(h, /data-qonly="stuck" aria-pressed="true"><span class="tl">stuck<\/span><span class="tv">1<\/span>/);
     assert.doesNotMatch(h, /data-slug="r1"/);
@@ -394,7 +408,7 @@ test("#flow/stuck opens running with the stuck filter on", async () => {
   try {
     run("refreshQueue()");
     await settle(); await settle();
-    assert.ok(asked.includes("/api/queue?s=stuck"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/running?only=stuck"), "an old s=stuck reads running's stuck rows: " + asked.join(" "));
     assert.equal(run("st.views.flow"), "s=stuck", "the read's state is the server's to work out: no second read");
     const h = parts["q-list"].innerHTML;
     assert.match(h, /<h3 class="sec">running/);
@@ -413,11 +427,11 @@ test("running filters to its waiting part: the rail's waiting opens it, with wha
     fire("click", { target: { dataset: {}, closest: (q) => (q === "[data-qonly]" ? { dataset: { qonly: "waiting" } } : null) } });
     await settle();
     assert.equal(run("st.views.flow"), "s=running&only=waiting");
-    assert.ok(asked.includes("/api/queue?s=running&only=waiting"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/running?only=waiting"), asked.join(" "));
     h = parts["q-list"].innerHTML;
     assert.match(h, /data-qonly="waiting" aria-pressed="true"/);
-    assert.deepEqual(heads(h), ["title", "project", "waiting on", "waited"], "a waiting row's own columns");
-    assert.match(h, /data-slug="w1">.*?<td title="ask A1">ask A1<\/td><td class="n">30m<\/td>/);
+    assert.deepEqual(heads(h), ["title", "project", "waited", "waiting on"], "a waiting row's own columns");
+    assert.match(h, /data-slug="w1">.*?<td class="n">30m<\/td><td title="ask A1">ask A1<\/td>/);
     load(answer([], "running", { rest: { waiting: 0, only: "waiting" } }));
     assert.match(draw(), /<div class="kb-card muted">Nothing waiting on you\.<\/div>/);
     // NEGATIVE CONTROL: a state with no waiting part (on a PR: the server's count is null) has no tile.
@@ -428,7 +442,7 @@ test("running filters to its waiting part: the rail's waiting opens it, with wha
 
 test("a click picks an entry: a state the table lists sets its chip, another opens its panel alone, and the open one again shuts it", async () => {
   load(data, {}, "");
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : url.includes("s=running") ? answer(running, "running") : data;
+  reply = (url) => url.startsWith("/api/tasks/backlog") ? cands() : url.startsWith("/api/tasks/running") ? answer(running, "running") : data;
   try {
     assert.equal(run("qPicked()"), "dispatch", "the rail's open entry starts picked");
     let h = draw();
@@ -441,14 +455,14 @@ test("a click picks an entry: a state the table lists sets its chip, another ope
     assert.equal(run("st.views.flow"), "s=running");
     assert.equal(run("qPicked()"), "running");
     await settle();
-    assert.ok(asked.includes("/api/queue?s=running"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/running"), asked.join(" "));
     pick("running");
     assert.equal(run("qfl.node"), "");
     asked = [];
     pick("done");
     assert.equal(run("st.views.flow"), "s=done", "done today picks the table's done state");
     await settle();
-    assert.ok(asked.includes("/api/queue?s=done"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/done"), asked.join(" "));
   } finally { reply = {}; }
 });
 
@@ -460,7 +474,7 @@ test("the rail's own pick names a state the read did not serve: the URL takes it
     run(`qfl.data = ${JSON.stringify({ line: rail({ open: "running" }) })}; qSync()`);
     await settle();
     assert.equal(run("st.views.flow"), "s=running");
-    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue")), ["/api/queue?s=running"]);
+    assert.deepEqual(tableReads(asked), ["/api/tasks/running"]);
     asked = [];
     run("qSync()");
     assert.deepEqual(asked, [], "the control: the served state is the pick, nothing more is read");
@@ -470,7 +484,7 @@ test("the rail's own pick names a state the read did not serve: the URL takes it
 test("a cold load whose rail answered before the table still reads the rail's pick", async () => {
   load(data, { table: null }, "");
   asked = [];
-  reply = (url) => url.includes("s=running") ? answer(running, "running") : data;
+  reply = (url) => url.startsWith("/api/tasks/running") ? answer(running, "running") : data;
   try {
     run(`qfl.data = ${JSON.stringify({ line: rail({ open: "running" }) })}; qSync()`);
     assert.deepEqual(asked, [], "no table yet: nothing to set the chip on");
@@ -478,7 +492,7 @@ test("a cold load whose rail answered before the table still reads the rail's pi
     for (let i = 0; i < 5; i++) await settle();
     assert.equal(run("st.views.flow"), "s=running");
     assert.equal(run("qst.state"), "running");
-    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue")), ["/api/queue", "/api/queue?s=running"]);
+    assert.deepEqual(tableReads(asked), ["/api/tasks/queued", "/api/tasks/running"]);
   } finally { reply = {}; }
 });
 
@@ -498,11 +512,12 @@ test("a header sorts the table and a page pick pages it; a search restarts the p
     fire("click", { type: "click", target: inTbl({ tsort: "run", tdir: "desc" }) });
     await settle();
     assert.equal(ctx.history.url, "#flow?s=running&q=dotfiles&sort=run");
-    assert.equal(asked.find((u) => u.startsWith("/api/queue?")), "/api/queue?q=dotfiles&s=running&sort=run");
+    assert.equal(tableReads(asked).find((u) => u.includes("?")), "/api/tasks/running?q=dotfiles&sort=run");
     fire("click", { type: "click", target: inTbl({ tpg: "2" }) });
     await settle();
     assert.equal(ctx.history.url, "#flow?s=running&q=dotfiles&sort=run&pg=2");
     fire("input", { type: "input", target: { id: "qt-q", dataset: { tsearch: "" }, value: "x", closest: () => null } });
+    typed();
     await settle();
     assert.equal(ctx.history.url, "#flow?s=running&q=x&sort=run");
   } finally { reply = {}; }
@@ -522,20 +537,20 @@ test("a link to an item reads the page that holds it, and the URL keeps its stat
   try {
     run("st.arg = 'r1'; refreshQueue()");
     await settle();
-    assert.ok(asked.includes("/api/queue?sel=r1"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/queued?sel=r1"), "no chip: the server serves the stage the item is in: " + asked.join(" "));
     assert.equal(run("qst.sel"), "r1");
     assert.equal(run("st.views.flow"), "s=running&pg=3", "a re-read stays on the item's state and page");
     assert.equal(run("qPicked()"), "running");
     asked = [];
     run("refreshQueue()");
     await settle();
-    assert.ok(asked.includes("/api/queue?s=running&pg=3"), "with no link the view is read, no sel: " + asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/running?pg=3"), "with no link the view is read, no sel: " + asked.join(" "));
   } finally { reply = {}; }
 });
 
 test("a section id scrolls to it and names no item; Candidates picks the agent backlog", async () => {
   load(data, {}, "");
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : data;
+  reply = (url) => url.startsWith("/api/tasks/backlog") ? cands() : data;
   try {
     for (const id of ["state", "flow"]) {
       asked = [];
@@ -575,7 +590,7 @@ test("an item's slug opens that item; one outside the view is searched for once"
     run("qst.sel = ''; st.arg = 'gone'; st.views.flow = ''");
     run("refreshQueue()");
     await settle(); await settle(); await settle();
-    assert.ok(asked.some((u) => u.startsWith("/api/queue?q=gone")), asked.join(" "));
+    assert.ok(asked.some((u) => u.startsWith("/api/tasks/queued?q=gone")), asked.join(" "));
     assert.equal(run("qst.sel"), "gone");
     // An unknown slug searches once and then gives up, with the table still drawn.
     reply = answer([]);
@@ -604,14 +619,18 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
   } finally { reply = {}; }
 });
 
-// The shape agent-web's /api/queue/candidates sends: hub_core::table's Summary over every
-// Candidate and the first page of rows, with its pager.
-const cand = (n, o = {}) => ({ rank: n, key: `ar-${n}`, title: `cand ${n}`, project: "p", profile: "home", lane: "agent", text: `- [ ] cand ${n} #id/ar-${n}`, why: "focus", start_label: "auto", held: false, prio: 2, blocked: [], ...o });
+// The shape agent-web's /api/tasks/backlog sends: hub_core::table's Summary over the agent
+// board's open rows and the first page of them, tasks rows with dispatch's ranking joined on
+// (`order`, `start`, `why`, `blocked`), with its pager.
+// The backlog's row 1 by its address (queue.js qCandId), as its verbs name it; and as a pattern.
+const K2 = "home:agent:trader:- [ ] cand 2 #id/ar-2", K2RE = K2.replace(/[[\]]/g, "\\$&");
+const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", lane: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: "focus", start: "auto", held: false, priority: "normal", blocked: [], ...o });
 const cands = (o = {}) => ({
-  rows: [cand(1), cand(2, { project: "trader", prio: 0, blocked: ["no worker covers trader", "judge: skip, too big"] })],
+  stage: "backlog",
+  rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: ["no worker covers trader", "judge: skip, too big"] })],
   table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: "clear: a worker takes it",
     states: [{ name: "all", n: 41 }, { name: "clear", n: 30 }, { name: "blocked", n: 11, tone: "warn" }],
-    columns: ["rank", "project", "key", "task", "start", "why", "blocked"].map((k) => col(k)),
+    columns: QCOLS.map((k) => col(k)),
     facets: [{ key: "blocked", on: [], clear: "", values: [{ value: "judge: skip", n: 9, pct: 50, on: false, q: 'blocked:"judge: skip"' }] }],
     links: [{ project: "#projects/p" }, { project: "#projects/trader" }] },
   auto: 2, urgent_blocked: 1, uncovered: ["trader"], as_of: "10:20", ...o,
@@ -620,8 +639,10 @@ const cands = (o = {}) => ({
 test("the inbox's panel is the waiting lines with their triage, and no queue table", () => {
   load(data, {}, "");
   try {
-    run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ runner_on: true, projects: [], errors: [], inboxes: [], live: [], rows: [{ from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false }],
-      table: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: ["line", "project", "source"].map((k) => col(k)) } })}`);
+    const line = { from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false };
+    run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ stage: "inbox", runner_on: true, projects: [], errors: [], inboxes: [], live: [],
+      rows: [{ key: "l1", stage: "inbox", title: { role: "title", text: "a want" }, source: "human", detail: line }],
+      table: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: QCOLS.map((k) => col(k)) } })}`);
     const h = draw();
     assert.match(h, /<h3 class="sec">inbox <span class="n">1<\/span><\/h3>/);
     assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the inbox");
@@ -643,10 +664,12 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.match(h, /<b>auto<\/b> 2, <b>as of<\/b> 10:20/);
     assert.match(h, /<div data-tbl="c">.*id="qc-q"/s, "its bar sits in its own block, so its keys are c-prefixed");
     assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">blocked<\/span><span class="tv">11<\/span><\/button>/);
-    for (const c of ["rank", "project", "key", "task", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
+    for (const c of ["order", "project", "id", "title", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
-    assert.match(h, /<button class="btn sm" data-cact="start" data-rank="2">Start<\/button> <button class="btn sm" data-cact="promote" data-rank="2">Sooner<\/button> <button class="btn sm" data-cact="demote" data-rank="2">Later<\/button> <select data-cprio="2" title="priority">/, "the backlog's verbs, in its registry order, name the row by its rank");
+    assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}" data-pending="cand:start:home:agent:trader:[^"]*">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}" data-pending="[^"]*">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}" data-pending="[^"]*">Later</button> <select data-cprio="${K2RE}" title="priority" data-pending="[^"]*">`), "the backlog's verbs, in its registry order, name the row by its address");
+    assert.match(h, /<span class="cchip bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
+    assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: ["x"] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
     assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
@@ -659,21 +682,22 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
 
 test("the Candidates are read while the backlog is picked, on the snapshot's event too, and dropped on another pick", async () => {
   load(data, {}, "");
+  run(`QUERY.delete("/api/tasks/backlog")`);
   asked = [];
-  reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : data;
+  reply = (url) => url.startsWith("/api/tasks/backlog") ? cands() : data;
   try {
     pick("backlog");
     await settle();
-    assert.deepEqual(asked.filter((u) => u.startsWith("/api/queue/candidates")), ["/api/queue/candidates"]);
+    assert.deepEqual(asked.filter((u) => u.startsWith("/api/tasks/backlog")), ["/api/tasks/backlog"]);
     assert.match(parts["q-list"].innerHTML, /<div id="qc-fold">/);
     asked = [];
     run(`TABS.flow.onEvent({ kind: "candidates" })`);
     await settle();
-    assert.deepEqual(asked, ["/api/queue/candidates"]);
+    assert.deepEqual(asked, ["/api/tasks/backlog"]);
     asked = [];
     run(`TABS.flow.onEvent({ kind: "queue" })`);
     await settle();
-    assert.ok(!asked.some((u) => u.startsWith("/api/queue/candidates")), `a queue event is not the snapshot's: ${asked.join(" ")}`);
+    assert.ok(!asked.some((u) => u.startsWith("/api/tasks/backlog")), `a queue event is not the snapshot's: ${asked.join(" ")}`);
     pick("done");
     assert.equal(run("qcd.data"), null, "another pick holds no rows");
     asked = [];
@@ -687,48 +711,50 @@ test("a Candidates search asks the server with its own keys, and a page pick ask
   load(data, {}, "");
   run("qfl.node = 'backlog'");
   asked = [];
-  reply = (url) => (url.startsWith("/api/queue/candidates") ? cands() : data);
+  reply = (url) => (url.startsWith("/api/tasks/backlog") ? cands() : data);
   try {
     const search = { id: "qc-q", dataset: { tsearch: "" }, value: "trader", closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "c" } } : null) };
     fire("input", { type: "input", target: search });
+    typed();
     await settle();
     assert.equal(run("st.views.flow"), "cq=trader", "the queue's own keys stay bare");
-    assert.ok(asked.includes("/api/queue/candidates?cq=trader"), asked.join(" "));
-    assert.ok(!asked.some((u) => u.startsWith("/api/queue?")), "the queue is not re-read");
+    assert.ok(asked.includes("/api/tasks/backlog?cq=trader"), asked.join(" "));
+    assert.ok(!tableReads(asked).some((u) => u.includes("?")), "the queue's view is not re-read: " + asked.join(" "));
     asked = [];
     const pg = { dataset: { tpg: "2" } };
     fire("click", { type: "click", target: { dataset: { tpg: "2" }, closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "c" } } : q === "[data-tpg]" ? pg : null) } });
     await settle();
     assert.equal(run("st.views.flow"), "cq=trader&cpg=2");
-    assert.ok(asked.includes("/api/queue/candidates?cq=trader&cpg=2"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/backlog?cq=trader&cpg=2"), asked.join(" "));
   } finally { reply = {}; run("st.views.flow = ''; qcd.data = null; qfl.node = null"); }
 });
 
-test("a board verb posts for the row its rank names, when another row shares its key, and re-reads the rows while picked", async () => {
+test("a board verb posts for the row its board address names, when another row shares its rank and id, and re-reads the rows while picked", async () => {
   load(data, {}, "");
   run("qfl.node = 'backlog'");
   posted = []; asked = [];
-  reply = (url) => (url.startsWith("/api/board") ? { out: "ok" } : url.startsWith("/api/queue/candidates") ? cands() : data);
+  reply = (url) => (url.startsWith("/api/board") ? { out: "ok" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
   const where = { profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" };
   const body = (p) => JSON.parse(p.slice(p.indexOf(" ") + 1));
   try {
-    // Negative control: a key is a row's text when it has no id, so two rows can share one.
+    // Negative control: two rows can share a rank and an id (one board's row on two sheets), so
+    // neither names a row; its board address does.
     const d = cands();
-    d.rows[0].key = d.rows[1].key;
+    Object.assign(d.rows[0], { order: d.rows[1].order, id: d.rows[1].id, key: d.rows[1].key });
     run(`qcd.data = ${JSON.stringify(d)}`);
-    fire("click", { type: "click", target: { id: "", dataset: { cact: "start", rank: "2" }, closest: () => null } });
+    fire("click", { type: "click", target: { id: "", dataset: { cact: "start", k: K2 }, closest: () => null } });
     await settle();
     assert.match(posted[0], /^\/api\/board /);
     assert.deepEqual(body(posted[0]), { verb: "start", ...where });
-    assert.ok(asked.includes("/api/queue/candidates"), asked.join(" "));
+    assert.ok(asked.includes("/api/tasks/backlog"), asked.join(" "));
     for (const verb of ["promote", "demote"]) {
       posted = [];
-      fire("click", { type: "click", target: { id: "", dataset: { cact: verb, rank: "2" }, closest: () => null } });
+      fire("click", { type: "click", target: { id: "", dataset: { cact: verb, k: K2 }, closest: () => null } });
       await settle();
       assert.deepEqual(body(posted[0]), { verb, ...where });
     }
     posted = [];
-    fire("change", { type: "change", target: { dataset: { cprio: "2" }, value: "urgent" } });
+    fire("change", { type: "change", target: { dataset: { cprio: K2 }, value: "urgent", closest: () => null } });
     await settle();
     assert.deepEqual(body(posted[0]), { verb: "priority", priority: "urgent", ...where });
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
@@ -738,20 +764,22 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
   load(data, {}, "");
   run("qfl.node = 'backlog'");
   posted = [];
-  reply = (url) => (url.startsWith("/api/board") ? { out: "dropped" } : url.startsWith("/api/queue/candidates") ? cands() : data);
+  reply = (url) => (url.startsWith("/api/board") ? { out: "dropped" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
   try {
     run(`qcd.data = ${JSON.stringify(cands())}`);
-    fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", rank: "2" }, closest: () => null } });
+    fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", k: K2 }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /<input data-cdropwhy="2" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="2">Drop<\/button>/);
-    const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: "2" }, closest: () => null } });
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}" data-pending="cand:drop:[^"]*">Drop</button>`));
+    const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: K2 }, closest: () => null } });
     go();
     await settle();
     assert.deepEqual(posted, [], "NEGATIVE CONTROL: no why, no post");
     assert.equal(run("qcd.msg"), "Say why it is dropped.");
-    fire("input", { type: "input", target: { dataset: { cdropwhy: "2" }, value: " stale " } });
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy="2" value=" stale "/, "a redraw keeps what was typed");
+    fire("input", { type: "input", target: { dataset: { cdropwhy: K2 }, value: " stale " } });
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`data-cdropwhy="${K2RE}" value=" stale "`), "a redraw keeps what was typed");
+    run("qcd.data.rows.reverse()");
+    assert.doesNotMatch(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy/, "a re-read that re-ranks the rows leaves the drop box on its own row");
     go();
     await settle();
     assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" });
@@ -759,17 +787,17 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qcd.dropping = null; qfl.node = null"); }
 });
 
-test("show reads the table first, and the Candidates only when the backlog is picked", async () => {
+test("show reads the table and, only when the backlog is picked, the Candidates beside it", async () => {
   for (const backlog of [false, true]) {
     load(data, {}, "");
-    run(`qfl.node = ${backlog ? "'backlog'" : "null"}`);
+    run(`Q_KEYS.forEach((k) => QUERY.delete(k)); QUERY.delete("/api/tasks/backlog"); qfl.node = ${backlog ? "'backlog'" : "null"}`);
     asked = [];
-    reply = (url) => url.startsWith("/api/queue/projects") ? [] : url.startsWith("/api/queue/candidates") ? cands() : data;
+    reply = (url) => url.startsWith("/api/queue/projects") ? [] : url.startsWith("/api/tasks/backlog") ? cands() : data;
     run("TABS.flow.show()");
     await settle(); await settle(); await settle();
-    const c = asked.filter((u) => u.startsWith("/api/queue/candidates"));
-    assert.deepEqual(c, backlog ? ["/api/queue/candidates"] : [], `backlog ${backlog}: ${asked.join(" ")}`);
-    if (backlog) assert.ok(asked.indexOf("/api/queue") < asked.indexOf(c[0]), `the table's read goes first: ${asked.join(" ")}`);
+    const c = asked.filter((u) => u.startsWith("/api/tasks/backlog"));
+    assert.deepEqual(c, backlog ? ["/api/tasks/backlog"] : [], `backlog ${backlog}: ${asked.join(" ")}`);
+    if (backlog) assert.ok(asked.indexOf("/api/tasks/queued") < asked.indexOf(c[0]), `the table's read goes first: ${asked.join(" ")}`);
     assert.ok(!asked.some((u) => u.includes("counts=1") || u.includes("/api/queue/stats")), "no counts or stats read");
   }
   reply = {}; run("qfl.node = null; qcd.data = null");
@@ -994,7 +1022,7 @@ test("the repo hold asks in Flow's words and posts the PR's repo for 4 hours", a
 
 // Bug bash 2026-12-07, findings 3 to 6: the bar sends only complete forms and keeps its state.
 const plainOf = (v) => JSON.parse(JSON.stringify(v));
-const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {}");
+const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}");
 
 test("a required input left blank keeps Yes disabled and posts nothing; typing it enables Yes in place", async () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
@@ -1003,7 +1031,11 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
     run(`abPress("item:r1", { abn: "item-return" })`);
     let h = run(`abInner("item:r1")`);
     assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
-    assert.match(h, /<button class="btn sm" data-abgo disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" data-off disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    // While its write runs, a redraw draws Yes busy and Cancel off (the layer's pending, not the bar's own).
+    run(`MUTATE_PENDING.add("ab:item:r1")`);
+    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1"(?: data-off)? disabled aria-busy="true">.*data-abno disabled>/);
+    run(`MUTATE_PENDING.delete("ab:item:r1")`);
     posted = [];
     run(`abPress("item:r1", { abgo: "" })`);
     await settle(); await settle();
@@ -1115,8 +1147,8 @@ test("an opened item links its session, project, row, PR and the PR's CI runs; t
 test("an up-next row carries its start place and priority, urgent amber; one with no start place has no number", () => {
   load(answer([item("q1", { priority: "urgent", start: 1, timing: { in_state: 10 } }), item("h", { hold: "after r" })]));
   const h = draw();
-  assert.match(h, /<tr class="qr" data-slug="q1"><td class="n">1<\/td><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td>[^]*?<\/td><td class="warn">urgent<\/td><td class="n">10m<\/td><\/tr>/);
-  assert.match(h, /<tr class="qr" data-slug="h"><td class="n"><\/td>/, "negative control: no start place, no number");
+  assert.match(h, /<tr class="qr" data-slug="q1"><td class="btitle"><div class="c12" title="title q1"><span class="bt">title q1<\/span><\/div><\/td><td class="warn">urgent<\/td><td>[^]*?<\/td><td class="n">1<\/td><td class="n">10m<\/td><\/tr>/);
+  assert.match(h, /<tr class="qr" data-slug="h">.*?<td class="n"><\/td><td class="n">-<\/td><\/tr>/, "negative control: no start place, no number");
   assert.doesNotMatch(h.slice(h.indexOf('id="qt-q"')), /held|after r|Legend|<td>ready<\/td>/, "no chip, so no legend and no state cell");
   assert.doesNotMatch(h, /qverdict/, "the verdict lines are the rail's, not the table head's");
 });
@@ -1155,7 +1187,7 @@ test("the head is the page head with Add to queue; the add form is the dialog's,
   assert.equal(posted.filter((p) => p.startsWith("/api/queue ")).length, 0);
 });
 
-// A page opened on a linked Flow view reads /api/queue once, with that view; any other tab still
+// A page opened on a linked Flow view reads its stage's list once, with that view; any other tab still
 // reads it once for the nav badge. Each case loads the scripts into a fresh context and fires the
 // page's DOMContentLoaded listeners in the order the scripts added them.
 const loadAt = async (hash) => {
@@ -1177,19 +1209,19 @@ const loadAt = async (hash) => {
   for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });
   ready.forEach((f) => f());
   await settle();
-  return urls.filter((u) => /^\/api\/queue(\?|$)/.test(u));
+  return tableReads(urls);
 };
 
 test("a linked Flow view reads once with its view, and another tab reads once for the badge", async () => {
   const linked = await loadAt("#flow/state?s=running");
   assert.equal(linked.length, 1, linked.join(" "));
-  assert.match(linked[0], /s=running/);
+  assert.equal(linked[0], "/api/tasks/running", "the linked chip's stage");
   assert.equal((await loadAt("#board")).length, 1);
 });
 
 test("a failed read of the projects says so in the add dialog, and Add says it too in place of Pick a project", async () => {
   load(data, {}, "");
-  run("qst.projects = []; qst.projectsErr = null");
+  run(`QUERY.delete("/api/queue/projects"); qst.projects = []; qst.projectsErr = null`);
   const real = ctx.fetch;
   ctx.fetch = async (url, o) => (url.startsWith("/api/queue/projects")
     ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "no map" } : real(url, o));
@@ -1219,4 +1251,39 @@ test("the rail's head says its verdict line once, with that line's links; a stag
   assert.equal(held.split(LINE).length - 1, 1);
   assert.match(held, /<b>dispatch<\/b> An urgent item/);
   assert.doesNotMatch(drawStrip(rail(), null, "dispatch"), /class="muted fq"/, "no question, no empty line");
+});
+
+// agent-web-shot waits on #main's data-drawn. A page opened on `#flow/inbox` learns the inbox is the
+// picked panel only when /api/flow lands, so its waiting-lines read starts after the rail's: the mark
+// holds off until that read answers too (ar-8227), else the shot shows "Reading the waiting lines...".
+test("a page opened on #flow/inbox is marked drawn only after the waiting lines answer", async () => {
+  const main = Object.assign(el(), { dataset: {} }), frames = [], waits = new Map(), urls = [], ready = [];
+  const d = { ...doc, getElementById: (id) => (id === "main" ? main : doc.getElementById(id)), addEventListener: (ev, f) => { if (ev === "DOMContentLoaded") ready.push(f); } };
+  const reply = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" });
+  const c = vm.createContext({
+    console, document: d, window: { addEventListener() {} }, URLSearchParams,
+    setInterval: () => 0, clearInterval() {}, setTimeout: () => 0,
+    performance: { now: () => 1 },
+    requestAnimationFrame: (f) => frames.push(f),
+    EventSource: function () { return { addEventListener() {}, close() {} }; },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    MutationObserver: function () { return { observe() {}, disconnect() {} }; },
+    location: { pathname: "/", hash: "#flow/inbox" },
+    history: { url: "", replaceState(a, b, u) { this.url = u; } },
+    // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+  });
+  const page = readFileSync(new URL("../src/index.html", dir), "utf8");
+  for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });
+  ready.forEach((f) => f());
+  vm.runInContext("conn.open = true; drawnCheck()", c);
+  const flush = async () => { await settle(); await settle(); for (const f of frames.splice(0)) f(); await settle(); };
+  const answerAll = async (skip) => { for (const [u, f] of [...waits]) if (!skip || !u.startsWith(skip)) { waits.delete(u); f(); } await flush(); };
+  await answerAll("/api/tasks/inbox");
+  await answerAll("/api/tasks/inbox");
+  assert.ok(urls.some((u) => u.startsWith("/api/tasks/inbox")), `the inbox's lines are read: ${urls.join(" ")}`);
+  assert.equal(main.dataset.drawn, undefined, "the waiting lines are still out");
+  for (let i = 0; i < 20 && waits.size; i++) await answerAll();
+  await flush();
+  assert.equal(main.dataset.drawn, "flow", `reads: ${urls.join(" ")}; tab ${vm.runInContext("st.tab", c)}`);
 });

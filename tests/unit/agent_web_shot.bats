@@ -128,7 +128,23 @@ PY
 cookie __Host-agent_web s1d True
 nav about:blank
 nav https://site.example/#releases/apps
-12 False"
+12 None"
+}
+
+@test "agent-web-shot --budget names each page that missed it with its ms, so a deploy check says which tab and how long" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+for ms, drew in ((1834, None), (1000, None), (None, None), (120, "home")):
+    print(shot.over_budget("agents.example #infra", ms, drew, 1000))
+PY
+  assert_success
+  assert_output "agents.example #infra 1834 ms
+None
+agents.example #infra not drawn
+agents.example #infra drew #home (120 ms)"
 }
 
 # --login's key on the agent-web host, run here with HOME a scratch dir: no ssh, no server.

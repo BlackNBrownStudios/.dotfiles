@@ -81,6 +81,8 @@ HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$here/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/crate-links.sh
+. "$here/../lib/crate-links.sh"
 dotfiles=$(cd "$here/../.." && pwd)
 # The sibling in this checkout, so a run over ssh finds it (tests point it at a stub).
 LEASE="${FLEET_NODE_LEASE:-$here/fleet-lease}"
@@ -285,8 +287,9 @@ web_needs() {
 # The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
-# tool_needs -> one line per tool build_local_rust_tools links that is not in ~/.local/bin here. The names
-# are what the installer's own local_rust_tools prints. agent-web is web_needs' (it names more).
+# tool_needs -> one line per tool build_local_rust_tools links that is not in ~/.local/bin here, and per
+# tracked link into a crate's build that is unbuilt or refuses --version. The names are what the
+# installer's own local_rust_tools prints. agent-web is web_needs' (it names more).
 tool_needs() {
   local f="$dotfiles/.local/src/installation_scripts/base_functions.sh" name
   [ -r "$f" ] || { echo "cannot read the installer's tool list at $f"; return 0; }
@@ -298,6 +301,16 @@ tool_needs() {
     [ -x "$HOME/.local/bin/$name" ] ||
       echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"
   done
+  # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
+  # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
+  local out
+  while IFS=$'\t' read -r name _; do
+    if [ ! -x "$HOME/.local/bin/$name" ]; then
+      echo "$name is not built here, so ~/.local/bin/$name dangles: dotfiles-autopull builds it (cargo build --release)"
+    elif ! out=$("$HOME/.local/bin/$name" --version 2>&1 </dev/null); then
+      echo "$name --version refused: ${out//$'\n'/; }"
+    fi
+  done < <(crate_links "$dotfiles")
   return 0
 }
 
@@ -357,11 +370,12 @@ owner_needs() {
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
 # reader so no second list of paths lives here; "|<line>" when a reader cannot say. Not a tab: read folds a
-# leading one, as IFS whitespace. Over ssh, PATH has no ~/.local/bin, where model-lane and the settings
-# CLI it calls are stowed, so it runs with that dir first.
+# leading one, as IFS whitespace. Over ssh, PATH has no ~/.local/bin, where model-lane, agent-usage and
+# the CLIs they call are stowed, so each runs with that dir first.
 lease_files() {
-  local ml p harn="${HOME}/.config/agentctl/harnesses.json"
+  local ml au p harn="${HOME}/.config/agentctl/harnesses.json"
   ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
+  au=$(PATH="$HOME/.local/bin:$PATH" command -v agent-usage 2>/dev/null) || au="$HOME/.local/bin/agent-usage"
   if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
     printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
   else
@@ -371,6 +385,11 @@ lease_files() {
     printf '%s|%s\n' "$p" "session-outcomes and claude-acct read gateway spend with it, and without it no gateway cost is recorded"
   else
     printf '|%s\n' "$harn names no gateway.reader_key_file: stow the private overlay"
+  fi
+  if p=$(PATH="$HOME/.local/bin:$PATH" "$au" langfuse --key-file 2>/dev/null) && [ -n "$p" ]; then
+    printf '%s|%s\n' "$p" "agent-usage langfuse and session-outcomes read Langfuse with it, and without it the token-usage snapshot has no langfuse section (gateway-errors trips) and no session scores are pushed"
+  else
+    printf '|%s\n' "agent-usage cannot say where its Langfuse key is ($au langfuse --key-file): stow the private overlay at main"
   fi
 }
 

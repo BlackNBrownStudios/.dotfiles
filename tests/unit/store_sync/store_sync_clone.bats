@@ -565,26 +565,26 @@ EOF
 }
 
 @test "agent-queue and agent-ask start the write hook only for the store's own state" {
-  # agent-queue arms it for a write verb alone (a read verb starts none: agent_queue_read_sync.bats), so its
-  # calls here are a set of an item that does not exist: it dies, and the hook still runs as it exits.
+  # Each arms it for a write verb alone (a read verb starts none: agent_queue_read_sync.bats,
+  # agent_ask_read_sync.bats), so its calls here write to an id that does not exist: it dies, and the hook still runs as it exits.
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$0 $*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
   export AGENT_STORE_DIR="$HOME/.agent"
   mkdir -p "$HOME/.agent/queue"
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
   run cat "$SANDBOX/hook.log"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --partial "store-sync --now --bg"
   : > "$SANDBOX/hook.log"
   mkdir -p "$SANDBOX/elsewhere/queue"
   AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
+  AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
   # Run under the hook's own sync (AGENT_STORE_HOOK), neither starts another one (ar-4050).
   AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
 }
 
@@ -640,10 +640,10 @@ echo "\$*" >> "$SANDBOX/hook.log"
 [ "\$(wc -l < "$SANDBOX/hook.log")" -ge 5 ] || "\$WRITER" \$WRITE_ARGS >/dev/null 2>&1
 EOF
   chmod +x "$SANDBOX/bin/store-sync"
-  # Each writer by a verb that arms its hook: agent-queue's list no longer does (agent_queue_read_sync.bats).
+  # Each writer by a verb that arms its hook: neither list does (agent_queue_read_sync.bats, agent_ask_read_sync.bats).
   for w in agent-queue agent-ask; do
     : > "$SANDBOX/hook.log"
-    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS=list; fi
+    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS="cancel nosuch"; fi
     export WRITE_ARGS
     # shellcheck disable=SC2086 # WRITE_ARGS is a word list
     WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" $WRITE_ARGS >/dev/null 2>&1 || true
@@ -748,7 +748,7 @@ EOF
   assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
 }
 
-@test "agent-queue reads origin before a transition of the store's own items, never before a read (ar-3439)" {
+@test "agent-queue reads origin before a transition of the store's own items, never before a read it can answer (ar-3439)" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
@@ -761,6 +761,9 @@ EOF
     assert_output 1
     : > "$SANDBOX/hook.log"
   done
+  # A show that finds the item here answers from this clone; only a miss reads origin (agent_queue_read_sync.bats, ar-8035).
+  mkdir -p "$HOME/.agent/queue/queued"
+  printf 'slug: some-item\nproject: dotfiles\nmode: oneshot\npriority: normal\nfrom: human\nagent: claude\nqueued: 2026-12-07T20:00:00Z\n---\ntask\n' > "$HOME/.agent/queue/queued/20261207-120000-some-item.md"
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" show some-item >/dev/null 2>&1 || true
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move --help >/dev/null 2>&1 || true
   run grep -c fresh "$SANDBOX/hook.log"
