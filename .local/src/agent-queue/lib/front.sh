@@ -35,13 +35,39 @@ front_held() {
   echo "$n"
 }
 
+# front_record <slug> <refs> -- write the item's `front:` (cleared when empty). The write takes the queue lock and
+# finds the file again: the item may have moved while gh ran.
+front_record() {
+  local f
+  lock
+  f="$(find_item "$1" any)" && [ -n "$f" ] && { if [ -n "$2" ]; then fm_set "$f" front "$2"; else header_del "$f" front; fi; }
+  unlock
+}
+
+# front_claim <slug> <ref> <refs> -- take a slot for <ref> before gh is asked: under the queue lock it counts the
+# repo's held slots and, with one free, records <refs> (the item's `front:` plus <ref>). Two syncs racing for the
+# last slot cannot both pass the count. Fails when the cap is full.
+front_claim() {
+  local f
+  lock
+  if [ "$(front_held "${2%#*}")" -lt "$(front_cap)" ] && f="$(find_item "$1" any)" && [ -n "$f" ]; then
+    fm_set "$f" front "$3"
+    unlock
+    return 0
+  fi
+  unlock
+  return 1
+}
+
 # front_promote <owner/repo> -- a slot freed: sync the live urgent items with a PR in the repo, oldest queued first,
-# until the cap is full again. front_sync does the cap check, so an item past it stays as it was; its no-promote
-# keeps the pass from starting another.
+# until the cap is full again. front_sync's claim does the cap check, so an item past it stays as it was; its
+# no-promote keeps the pass from starting another. The `|` joins the fields because a tab would drop an empty queued.
 front_promote() {
-  local st f ref slug
-  while IFS=$'\t' read -r _ slug; do
-    [ "$(front_held "$1")" -lt "$(front_cap)" ] || break
+  local st f ref slug cap
+  cap="$(front_cap)"
+  while IFS='|' read -r _ slug; do
+    [ -n "$slug" ] || continue
+    [ "$(front_held "$1")" -lt "$cap" ] || break
     front_sync "$slug" no-promote
   done < <(
     for st in $ACTIVE; do
@@ -50,7 +76,7 @@ front_promote() {
         for ref in $(fm_get "$f" open_pr) $(fm_get "$f" pr); do
           [ "${ref%#*}" = "$1" ] || continue
           case " $(fm_get "$f" front) " in *" $ref "*) continue ;; esac
-          printf '%s\t%s\n' "$(fm_get "$f" queued)" "$(fm_get "$f" slug)"
+          printf '%s|%s\n' "$(fm_get "$f" queued)" "$(fm_get "$f" slug)"
           break
         done
       done < <(items_in "$AQ_DIR/$st")
@@ -59,11 +85,12 @@ front_promote() {
 }
 
 front_sync() {
-  local f ref refs="" kept="" want="" had had_refs freed=""
+  local f ref refs="" kept="" want="" had had_refs cur freed=""
   f="$(find_item "$1" any)" && [ -n "$f" ] || return 0
   [ "$(fm_get "$f" priority)" = urgent ] && [ "$(state_of "$f")" != done ] && want=1
   had_refs="$(fm_get "$f" front)"
   [ -n "$want" ] || [ -n "$had_refs" ] || return 0
+  cur="$had_refs" # what `front:` holds now: a claim writes it before gh is asked
   for ref in $(fm_get "$f" open_pr) $(fm_get "$f" pr) $had_refs; do
     [[ "$ref" =~ ^[^/#]+/[^/#]+#[0-9]+$ ]] || continue
     case " $refs " in *" $ref "*) continue ;; esac
@@ -73,22 +100,22 @@ front_sync() {
     { so_ref_forgejo "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" >/dev/null || [ $? -eq 2 ]; } && continue
     had=''; case " $had_refs " in *" $ref "*) had=1 ;; esac
     if [ -n "$want" ]; then
-      # A PR past the cap stays on the pool, unrecorded; front_promote labels it when a slot frees.
-      [ -n "$had" ] || [ "$(front_held "${ref%#*}")" -lt "$(front_cap)" ] || continue
-      [ -n "$had" ] || front_label --add-label "$ref" || { echo "agent-queue: $FRONT_LABEL not put on $ref; the next set of priority, open_pr or pr retries it" >&2; continue; }
+      if [ -z "$had" ]; then
+        # A PR past the cap stays on the pool, unrecorded; front_promote labels it when a slot frees.
+        front_claim "$1" "$ref" "${cur:+$cur }$ref" || continue
+        front_label --add-label "$ref" || {
+          echo "agent-queue: $FRONT_LABEL not put on $ref; the next set of priority, open_pr or pr retries it" >&2
+          front_record "$1" "$cur"; continue; }
+        cur="${cur:+$cur }$ref"
+      fi
       kept+="$ref "
-    else
+    elif [ -n "$had" ]; then
       if front_label --remove-label "$ref"; then freed+="${ref%#*} "
       else echo "agent-queue: $FRONT_LABEL not taken off $ref; the next set of priority, open_pr or pr retries it" >&2; kept+="$ref "; fi
     fi
   done
   kept="${kept% }"
-  if [ "$kept" != "$had_refs" ]; then
-    # The write takes the queue lock and finds the file again: the item may have moved while gh ran.
-    lock
-    f="$(find_item "$1" any)" && [ -n "$f" ] && { if [ -n "$kept" ]; then fm_set "$f" front "$kept"; else header_del "$f" front; fi; }
-    unlock
-  fi
+  [ "$kept" = "$cur" ] || front_record "$1" "$kept"
   [ "${2-}" = no-promote ] || for ref in $(tr ' ' '\n' <<<"$freed" | sort -u); do front_promote "$ref"; done
   return 0
 }

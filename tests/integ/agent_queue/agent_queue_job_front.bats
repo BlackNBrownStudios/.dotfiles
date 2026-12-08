@@ -161,7 +161,7 @@ front_log() { cat "$SANDBOX/gh.log"; }
   assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
   [ "$(field "$(item running own)" front)" = "Org/game#8" ]
   "$AQ" set own open_pr=Org/game#8 >/dev/null
-  assert_equal "$(front_log | wc -l)" 1
+  [ "$(front_log | wc -l)" -eq 1 ]
   # A new PR on the urgent item gets it too.
   "$AQ" set own open_pr="Org/game#8 Org/game#9" >/dev/null
   assert_equal "$(front_log | tail -1)" "gh pr edit 9 -R Org/game --add-label ci-front"
@@ -255,7 +255,7 @@ front_urgent() { # <slug> <pr number> <queued>
   [ -z "$(field "$(item running older)" front)" ]
   # Re-syncing a held-back item changes nothing while the slot is taken.
   "$AQ" bump newer urgent >/dev/null
-  assert_equal "$(front_log | wc -l)" 1
+  [ "$(front_log | wc -l)" -eq 1 ]
   # The slot frees: the older of the two waiting takes it, the newer stays on the pool.
   "$AQ" move first done --status ok >/dev/null
   front_log | grep -qx "gh pr edit 1 -R Org/game --remove-label ci-front"
@@ -281,4 +281,42 @@ front_urgent() { # <slug> <pr number> <queued>
   front_log | grep -qx "gh pr edit 2 -R Org/game --add-label ci-front"
   ! front_log | grep -q "pr edit 3 "
   front_log | grep -qx "gh pr edit 7 -R Org/srv --add-label ci-front"
+}
+
+@test "one item's two PRs in one repo share the cap, a cap of 0 labels none, and a bad config falls back to 2" {
+  front_gh
+  front_cap 1
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr="Org/game#1 Org/game#2" priority=urgent >/dev/null
+  assert_equal "$(front_log)" "gh pr edit 1 -R Org/game --add-label ci-front"
+  [ "$(field "$(item running own)" front)" = "Org/game#1" ]
+  front_cap 0
+  "$AQ" add --project game --running --from shepherd --slug zero "zero" >/dev/null
+  "$AQ" set zero open_pr=Org/other#5 priority=urgent >/dev/null
+  ! front_log | grep -q "pr edit 5 "
+  printf 'not json' > "$SANDBOX/front.json"
+  "$AQ" add --project game --running --from shepherd --slug bad "bad" >/dev/null
+  "$AQ" set bad open_pr="Org/bad#1 Org/bad#2 Org/bad#3" priority=urgent >/dev/null
+  [ "$(front_log | grep -c 'Org/bad')" -eq 2 ]
+}
+
+@test "a failed label add leaks no slot: the claim is undone, so the next item takes it" {
+  front_gh
+  front_cap 1
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  FRONT_GH_FAIL="--add-label" "$AQ" set own open_pr=Org/game#1 priority=urgent >/dev/null 2>&1
+  [ -z "$(field "$(item running own)" front)" ]
+  front_urgent next 2 2026-12-08T12:00:00Z
+  [ "$(field "$(item running next)" front)" = "Org/game#2" ]
+}
+
+@test "a failed label removal keeps the slot counted, so the cap holds until the label is off" {
+  front_gh
+  front_cap 1
+  front_urgent first 1 2026-12-08T10:00:00Z
+  front_urgent second 2 2026-12-08T11:00:00Z
+  FRONT_GH_FAIL="--remove-label" "$AQ" bump first normal >/dev/null 2>&1
+  [ "$(field "$(item running first)" front)" = "Org/game#1" ]
+  [ -z "$(field "$(item running second)" front)" ]
+  ! front_log | grep -q "pr edit 2 "
 }
