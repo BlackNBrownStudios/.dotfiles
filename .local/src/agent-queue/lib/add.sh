@@ -264,9 +264,14 @@ file_story() {
 #                               PLAN_ITEMS_JQ); with a phase, the item
 #         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
 # The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
-# Exits LOCK_BUSY's rc when the queue stayed locked.
+# Exits LOCK_BUSY's rc when the queue stayed locked, else 1, with nothing printed, when it could not be read: a reader
+# that fails reads no owners, and the callers that read a failure as none (`|| own=""`) carry on, so no store_rc here.
 live_owner() {
-  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || store_rc $?
+  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || {
+    local rc=$?
+    [ "$rc" != "$LOCK_BUSY" ] || exit "$LOCK_BUSY"
+    return 1
+  }
 }
 
 # cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an

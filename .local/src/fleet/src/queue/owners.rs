@@ -2,10 +2,13 @@
 //! `live_owner`, `cmd_overlaps`, `task_plan_phase` and `row_last_done`). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
 //! each have one live item. It reads the active item files as `collect_rows` listed them (the
-//! header's last value of a key wins, `row` as ITEM_JQ derives it); the caller holds the lock.
+//! header's last value of a key wins, `row` as ITEM_JQ derives it), under the shared lock the store op
+//! takes unless the caller passes `--held`.
 
 use super::store;
+use crate::clock;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The fields of an active item an owner check reads.
@@ -190,16 +193,50 @@ fn plan_phase(line: &str, n: &str, b: &str) -> bool {
 }
 
 /// The active items in `dir`, in listing order: by state (queued, running, waiting, review), then
-/// by file name. A file gone or unreadable by the time it is read is no item.
+/// by file name. A file gone or unreadable by the time it is read is no item; one with no `slug:`
+/// is none either, and is reported (skip_headerless).
 pub fn active_items(dir: &Path) -> Vec<Item> {
     store::ACTIVE
         .iter()
         .flat_map(|st| {
             store::items_in(&dir.join(st))
                 .into_iter()
-                .filter_map(move |f| Item::parse(st, &String::from_utf8_lossy(&fs::read(f).ok()?)))
+                .filter_map(move |f| {
+                    let it = Item::parse(st, &String::from_utf8_lossy(&fs::read(&f).ok()?));
+                    if it.is_none() {
+                        skip_headerless(dir, &f);
+                    }
+                    it
+                })
         })
         .collect()
+}
+
+/// SKIP_AWK's answer for an active file with no `slug:` header: say so on stderr at every read, and
+/// log `<time>\t<file>\tno slug header` to `<dir>/headerless.log` once per file (dispatch drops
+/// stderr, so the log is the record a human finds). An unwritable log is silent.
+fn skip_headerless(dir: &Path, f: &Path) {
+    let log = dir.join("headerless.log");
+    let file = f.display().to_string();
+    eprintln!(
+        "agent-queue: skipping {file}: no slug header (not listed; see {})",
+        log.display()
+    );
+    let seen = fs::read(&log).is_ok_and(|b| {
+        String::from_utf8_lossy(&b)
+            .lines()
+            .any(|l| l.split('\t').nth(1) == Some(file.as_str()))
+    });
+    if !seen {
+        let _ = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .and_then(|mut w| {
+                let now = clock::utc_iso(clock::now());
+                writeln!(w, "{now}\t{file}\tno slug header")
+            });
+    }
 }
 
 /// What one owner check asks: the kind, the value it owns, the item not counted, and the plan an
@@ -618,5 +655,18 @@ mod tests {
             .map(|i| format!("{}:{}", i.state, i.slug))
             .collect();
         assert_eq!(got, ["queued:q1", "queued:q2", "running:r", "review:v"]);
+        active_items(d);
+        let log = fs::read_to_string(d.join("headerless.log")).unwrap();
+        let stray = d.join("queued/3-x.md").display().to_string();
+        assert_eq!(
+            log.lines().count(),
+            1,
+            "logged once however often it is read: {log}"
+        );
+        assert_eq!(log.split('\t').nth(1), Some(stray.as_str()));
+        assert!(
+            !log.contains("1-d.md"),
+            "a done file is never an active item's skip"
+        );
     }
 }

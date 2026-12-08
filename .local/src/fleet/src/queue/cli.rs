@@ -596,6 +596,42 @@ mod tests {
         Call::parse(&args.split(' ').map(String::from).collect::<Vec<_>>()).unwrap()
     }
 
+    /// The exit of `agent-queue store <args>` over the queue in `dir`, as a wrapper calls it.
+    fn exit(dir: &Path, args: &[&str]) -> i32 {
+        let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        v.extend(["--dir".into(), dir.display().to_string()]);
+        run(&v)
+    }
+
+    #[test]
+    fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
+        let s = crate::test_util::Scratch::new("cli-owners");
+        let d = &s.0;
+        crate::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
+        let empty = ["--self", "", "--own-plan", "", "--held"];
+        let owners = |kind: &str, value: &str| {
+            let mut a = vec!["owners", "--kind", kind, "--value", value];
+            a.extend(empty);
+            exit(d, &a)
+        };
+        assert_eq!(
+            owners("row", "ar:ar-1"),
+            0,
+            "empty --self and --own-plan are values"
+        );
+        assert_eq!(owners("row", "--odd"), 0, "a value is never read as a flag");
+        assert_eq!(
+            owners("nope", "x"),
+            EX_USAGE,
+            "an unknown kind is fatal, never a quiet no"
+        );
+        assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
+        assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
+        assert_eq!(exit(d, &["plan-phase", "--line", "P6 of /p/x.md"]), 0);
+        assert_eq!(exit(d, &["plan-phase", "--line", "fix it"]), EX_NO);
+        assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
+    }
+
     #[test]
     fn parse_keeps_words_switches_and_the_last_value() {
         let c = call("find a any --held --dir /q --dir /r");
