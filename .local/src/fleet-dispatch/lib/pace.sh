@@ -88,7 +88,8 @@ freed_units() {
 
 # own_room <live units> [<gap>] -- UNITS_FREE, the run units this machine's own starts may take: holder_units less
 # <live units>, at most HOLDER_FREE, what the holder cap (holder_cap) leaves once the freed sessions are
-# counted too (freed_units), and none when <gap>, the pace target's room for any session, is 0. HOLDER_FREE is
+# counted too (freed_units), and none when <gap>, the pace target's room for any session, is 0; with no <gap>
+# (preempt_pick, unpark_preempted, headroom) the pace target does not clamp it. HOLDER_FREE is
 # empty where no cap names this machine. A floor passes the pace target with its own UNITS_FREE, never
 # HOLDER_FREE, which each start here takes from (start_units, pick_item).
 own_room() {
