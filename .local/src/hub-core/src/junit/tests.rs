@@ -689,8 +689,20 @@ fn a_run_marked_as_having_no_artifacts_says_why_and_a_bad_report_is_named() {
 #[test]
 fn two_runs_of_a_dotted_repo_never_share_a_download_dir() {
     let cache = Path::new("/c");
-    let a = part_dir(&run_dir(cache, "Kblack0610-lab/.dotfiles", 1, 1, &["junit-*"]));
-    let b = part_dir(&run_dir(cache, "Kblack0610-lab/.dotfiles", 2, 1, &["junit-*"]));
+    let a = part_dir(&run_dir(
+        cache,
+        "Kblack0610-lab/.dotfiles",
+        1,
+        1,
+        &["junit-*"],
+    ));
+    let b = part_dir(&run_dir(
+        cache,
+        "Kblack0610-lab/.dotfiles",
+        2,
+        1,
+        &["junit-*"],
+    ));
     assert_ne!(a, b);
     assert!(a.ends_with("Kblack0610_.dotfiles-1-1.part"));
 }

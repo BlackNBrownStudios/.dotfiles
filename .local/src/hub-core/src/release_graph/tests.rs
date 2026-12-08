@@ -169,7 +169,10 @@ fn registry() -> Registry {
 #[test]
 fn refs_and_repos_read_one_key_whatever_the_form() {
     assert_eq!(repo_key("git.example.com/acme/infra"), "acme/infra");
-    assert_eq!(repo_key("Kblack0610-lab/.dotfiles"), "kblack0610-lab/.dotfiles");
+    assert_eq!(
+        repo_key("Kblack0610-lab/.dotfiles"),
+        "kblack0610-lab/.dotfiles"
+    );
     assert_eq!(pr_ref("Acme/app#12"), Some((Some("acme/app".into()), 12)));
     assert_eq!(
         pr_ref("https://git.example.com/acme/infra/pulls/7"),

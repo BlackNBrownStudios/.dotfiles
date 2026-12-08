@@ -648,7 +648,10 @@ fn an_items_repo_is_its_first_refs_forge_name() {
         pr: Some(p.into()),
         ..Default::default()
     };
-    assert_eq!(pr("Kblack0610-lab/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(
+        pr("Kblack0610-lab/.dotfiles#1225").repo(),
+        Some(".dotfiles")
+    );
     assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
     assert_eq!(
         pr("7 https://forge.example/o/game/pulls/12").repo(),
