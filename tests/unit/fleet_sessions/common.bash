@@ -385,7 +385,8 @@ main_change() {
 # fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
 # nothing open. SELF names the session asking about itself (close --self).
 verdict() {
-  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "${SELF:-}" \
+  # bounded: literals and one true or false
+  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --argjson keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
     '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
       blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1"'
      | '"$CLOSE_JQ"' | "\(.close.verdict): \(.close.why)"'
