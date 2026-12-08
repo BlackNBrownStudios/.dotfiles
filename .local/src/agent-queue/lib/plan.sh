@@ -361,10 +361,7 @@ add_plan_queue() {
         key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) pend+=("$s")
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then plan_inboxed_short "$n" "$total" "$planf" "$s"
       elif [ "$rc" = "$LOCK_BUSY" ] && [ "$held" = 0 ]; then plan_lock_short "$n" "$total" "$planf"
-      else
-        # A rerun keeps a phase held on a gated row but files one on an ungated row again, so that case names the plain adds.
-        [ "$held" = 0 ] || die "queued $n of $total items from $planf ($held of them wait on their board rows); $s and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
-        die "queued $n of $total items from $planf; $s and the rest are not queued: run the same add again to queue them"
+      else plan_add_short "$rc" "$n" "$total" "$planf" "$s" "$held"
       fi
     fi
     n=$((n + 1)); prev="${key[$s]:-$s}"
@@ -586,6 +583,17 @@ kept_queued() { case "$(find_item "$1")" in */queued/*) ;; *) return 1 ;; esac; 
 plan_lock_short() {
   echo "agent-queue: the queue stayed locked; queued $1 of $2 items from $3" >&2
   exit "$LOCK_BUSY"
+}
+
+# plan_add_short <rc> <n> <total> <plan> <slug> <held>: a phase add failed for any other reason; the chain stops
+# there, with what to do next. A rerun keeps a phase held on a gated row but files one on an ungated row again, so
+# that case names the plain adds; a phase whose story row is an open twin another live item works (story_owner,
+# exit AQ_EX_OWNED) meets the same row on a rerun, so that case names the row's owner instead.
+plan_add_short() {
+  local head="queued $2 of $3 items from $4"
+  [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is another live item's (above); reword the phase line or finish that item first"
+  [ "$6" = 0 ] || die "$head ($6 of them wait on their board rows); $5 and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
+  die "$head; $5 and the rest are not queued: run the same add again to queue them"
 }
 
 # plan_inboxed_short <n> <total> <plan> <slug>: a phase that waits on a board row went to the outbox, which gives

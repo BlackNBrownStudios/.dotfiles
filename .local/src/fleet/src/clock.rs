@@ -1,0 +1,100 @@
+//! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
+//! localtime_r), so the crate needs no dependency and reads TZ as `date` does.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[repr(C)]
+struct Tm {
+    sec: i32,
+    min: i32,
+    hour: i32,
+    mday: i32,
+    mon: i32,
+    year: i32,
+    wday: i32,
+    yday: i32,
+    isdst: i32,
+    gmtoff: std::os::raw::c_long,
+    zone: *const std::os::raw::c_char,
+}
+
+extern "C" {
+    fn gmtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+    fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+}
+
+/// Whole seconds since the epoch, now.
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn broken_down(t: i64, local: bool) -> Tm {
+    let mut tm = Tm {
+        sec: 0,
+        min: 0,
+        hour: 0,
+        mday: 1,
+        mon: 0,
+        year: 70,
+        wday: 0,
+        yday: 0,
+        isdst: 0,
+        gmtoff: 0,
+        zone: std::ptr::null(),
+    };
+    // SAFETY: both calls only write the struct we own; a null return leaves it at the epoch.
+    unsafe {
+        if local {
+            localtime_r(&t, &mut tm);
+        } else {
+            gmtime_r(&t, &mut tm);
+        }
+    }
+    tm
+}
+
+/// `date -u -Is` for `t`: `2026-12-07T21:00:05+00:00`. UTC, so lines from every host and either
+/// side of a DST change compare as strings.
+pub fn utc_iso(t: i64) -> String {
+    let tm = broken_down(t, false);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00",
+        tm.year + 1900,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec
+    )
+}
+
+/// `date +%F` for `t`, in the local zone: the day a done item is filed under.
+pub fn local_day(t: i64) -> String {
+    let tm = broken_down(t, true);
+    format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_iso_matches_date() {
+        for (t, want) in [
+            (0, "1970-01-01T00:00:00+00:00"),
+            (1_733_605_205, "2024-12-07T21:00:05+00:00"),
+            (951_782_400, "2000-02-29T00:00:00+00:00"),
+        ] {
+            assert_eq!(utc_iso(t), want, "t={t}");
+        }
+    }
+
+    #[test]
+    fn local_day_is_a_date() {
+        let d = local_day(now());
+        assert_eq!(d.len(), 10, "{d}");
+        assert_eq!(&d[4..5], "-");
+    }
+}
