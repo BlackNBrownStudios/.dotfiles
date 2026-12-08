@@ -291,7 +291,7 @@ async function closeSheetRow(id, project) {
   if (!v) { c.err = CLOSE_NEED[how]; renderHome(); return; }
   c.busy = true; c.err = ""; renderHome();
   try {
-    const got = await api(`/api/board?q=${encodeURIComponent(`id:=${id}`)}`);
+    const got = await query(`/api/board?q=${encodeURIComponent(`id:=${id}`)}`, { stale: 0 });
     const r = (got.rows || []).find((x) => x.id === id && (x.project || "") === project && x.state !== "done");
     if (!r) throw new Error(`${id} is not open on the ${project || "its"} sheet any more. Refresh, or close it on Projects' Board.`);
     await mutate({ route: "/api/board", params: { verb, [how]: v, ...rowTarget(r) }, invalidates: ["/api/board", "/api/projects"], throws: true });
@@ -463,5 +463,4 @@ function takeAskArg() {
 TABS.home = {
   show() { takeAskArg(); return homeQ.show(); },
   onEvent: homeQ.onEvent,
-  query: true,
 };

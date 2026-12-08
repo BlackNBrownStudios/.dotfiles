@@ -180,17 +180,51 @@ test("negative control: a typed th, data-label and label map are refused, a serv
   assert.equal(typedHeads(src).length, 4, typedHeads(src).join("\n"));
 });
 
-// One reader of the action table (dashboards rule 8): actbar.js's abLoad reads GET /api/action and
-// every page asks it (abLoad, abRow), so no second copy of the rows can disagree with the bar's.
-const actionReaders = (all) => Object.entries(all).filter(([, src]) => /\bapi\(\s*["'`]\/api\/action["'`]\s*\)/.test(src)).map(([n]) => n);
+// One reader of the action table (dashboards rule 8): actbar.js's abRead reads GET /api/action
+// (AB_PATH) through query.js and every page asks it (abLoad, abRow), so no second copy of the rows
+// can disagree with the bar's.
+const actionReaders = (all) => Object.entries(all).filter(([, src]) => /\b(?:api|query)\(\s*(?:["'`]\/api\/action["'`]|AB_PATH\b)/.test(src)).map(([n]) => n);
 
-test("GET /api/action has one reader, actbar.js abLoad", () => {
+test("GET /api/action has one reader, actbar.js abRead", () => {
   assert.deepEqual(actionReaders(files()), ["actbar.js"]);
 });
 
 test("negative control: a second reader of the action table is found", () => {
   const real = files();
   assert.deepEqual(actionReaders({ ...real, "ui.js": real["ui.js"] + '\nconst t = () => api("/api/action");\n' }), ["actbar.js", "ui.js"]);
+});
+
+// Every read goes through static/query.js (one entry per path, kept answers, stale marks, the
+// tab's show): the one raw fetch is ui.js's reach, under api and mutate, api itself is called
+// only by query.js and ui.js, and a tab's own timer, pushed-event refetch or coalesced read is
+// gone. A new tab that fetches or calls api on its own, or brings poll, pushed or coalesce back,
+// fails here.
+const ownReads = (all) => Object.entries(all).flatMap(([name, src]) => {
+  const code = src.replace(/\/\/.*$/gm, "");
+  const bad = [];
+  const fetches = (code.match(/(?<![\w.])fetch\(/g) || []).length;
+  const allowed = name === "ui.js" && /async function reach\(path, opts\) \{\s*try \{\s*return await fetch\(/.test(code) ? 1 : 0;
+  if (fetches > allowed) bad.push(`${name}: ${fetches - allowed} raw fetch: read with query() (query.js), write with mutate() (ui.js)`);
+  const apis = name === "query.js" || name === "ui.js" ? 0 : (code.match(/(?<![\w.])api\(/g) || []).length;
+  if (apis) bad.push(`${name}: ${apis} api(: read with query() (query.js), write with mutate() (ui.js)`);
+  for (const f of ["poll", "pushed", "coalesce"]) {
+    const n = (code.match(new RegExp(`(?<![\\w.])${f}\\(`, "g")) || []).length;
+    if (n) bad.push(`${name}: ${n} ${f}(: a tab reads through queryTab (query.js), whose ms, every and kinds replace it`);
+  }
+  return bad;
+});
+
+test("every read in static/ goes through query.js: one raw fetch (ui.js reach), api only under it, no poll, pushed or coalesce", () => {
+  assert.deepEqual(ownReads(files()), []);
+});
+
+test("negative control: a raw fetch, an api read, a poll, a pushed and a coalesce added to a script are refused", () => {
+  const real = files();
+  const planted = '\nconst a = () => fetch("/api/x"); api("/api/z"); poll("x", a, 1e3); pushed("x", ["y"], a); const b = coalesce(a);\n';
+  const bad = ownReads({ ...real, "queue.js": real["queue.js"] + planted });
+  assert.equal(bad.length, 5, bad.join("\n"));
+  assert.ok(bad.every((b) => b.startsWith("queue.js")));
+  assert.equal(ownReads({ "ui.js": real["ui.js"] + '\nconst c = () => fetch("/api/y");\n' }).length, 1, "a second fetch in ui.js is refused too");
 });
 
 // The write ratchet: every POST, PUT and DELETE in static/ goes through mutate (ui.js), the one

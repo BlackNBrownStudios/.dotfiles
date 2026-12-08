@@ -1336,7 +1336,9 @@ fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet()
     // by the sheet until the rows move (P4).
     assert_eq!(f.rows[0].lane, "human");
     assert!(f.rows[0].on_board() && f.rows[3].on_board());
-    assert!(Row::FACETS.contains(&"owner") && !Row::COLUMNS.contains(&"lane"));
+    // The sheet stays a query key (`lane:`, a flow label), but the facet is the owner.
+    assert_eq!(f.rows[0].val("lane"), Val::Text("human".into()));
+    assert!(Row::FACETS.contains(&"owner") && !Row::FACETS.contains(&"lane"));
 }
 
 // The tree chip: per project, each epic then the rows under it, a story's subtasks under the
