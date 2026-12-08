@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-use crate::cache::{failed, EventCache, Keep, Same, ViewCache};
+use crate::cache::{failed, EventCache, Keep, Same, ViewCache, KEPT_VIEW_SECS};
 use crate::{infra, Shared};
 
 const REDS_SECS: u64 = 120;
@@ -59,8 +59,6 @@ const PENDING_KINDS: [&str; 1] = ["actions"];
 /// and a watch's run times do not, so the joined read is read again behind a request this old.
 const READ_KINDS: [&str; 2] = ["alerts", "actions"];
 const READ_SECS: u64 = 30; // mechanism: a backstop for the files no event names
-/// A view's body is kept on the read it was drawn from; the TTL only bounds an unread key.
-const SHOWN_SECS: u64 = 600; // mechanism: the key, not the TTL, ends a kept view
 
 /// Each table's view-key prefix, the same keys the page keeps in its URL (`Keys::of`). Five tables
 /// share the tab: Firing came first and keeps the plain keys, so links to it stay valid; Watches'
@@ -216,7 +214,7 @@ pub struct Cache {
     /// key, so the read after a write waits for one that shows it.
     writes: AtomicU64,
     pending: EventCache<PendingRead, PENDING_SECS>,
-    shown: ViewCache<String, SHOWN_SECS, ShownKey>,
+    shown: ViewCache<String, KEPT_VIEW_SECS, ShownKey>,
 }
 
 impl Cache {
@@ -341,9 +339,25 @@ impl RowQuery {
     }
 }
 
+/// The tab's list and an opened row's read.
+pub fn routes() -> axum::Router<Shared> {
+    axum::Router::new()
+        .route("/api/alerts", axum::routing::get(list))
+        .route("/api/alerts/row", axum::routing::get(row))
+}
+
+/// `/api/alerts`: the tab as the view keys ask for it.
+async fn list(
+    State(s): State<Shared>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl axum::response::IntoResponse {
+    let json = [(axum::http::header::CONTENT_TYPE, "application/json")];
+    (json, s.alerts.get(&s.infra, q).await)
+}
+
 /// `/api/alerts/row?source=&what=&place=`: an opened firing row's words and a rule's alerts, from
 /// the newest kept read, which is the list's unless a newer one landed since.
-pub async fn row(
+async fn row(
     State(s): State<Shared>,
     Query(q): Query<RowQuery>,
 ) -> crate::ApiResult<Json<RowBody>> {
@@ -617,8 +631,12 @@ mod tests {
             serde_json::from_str(&render(&a, Ok(&spooled), &query(&[("q", "dotfiles")]))).unwrap();
         assert_eq!(v["fix_rows"].as_array().unwrap().len(), 2);
         assert_eq!(v["pending"].as_array().unwrap().len(), 2);
-        // A spool that could not be listed is an error line and no rows (`alerts::with_pending`).
+    }
+
+    #[test]
+    fn a_spool_that_could_not_be_listed_is_an_error_line_and_no_rows() {
         let down = "agent-notify pending: timed out".to_string();
+        let a = Alerts::default();
         let v: serde_json::Value =
             serde_json::from_str(&render(&a, Err(&down), &query(&[]))).unwrap();
         assert_eq!(v["pending"], serde_json::json!([]));

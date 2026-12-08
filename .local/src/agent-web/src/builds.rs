@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{failed, off, ReadCache, Same, ViewCache};
+use crate::cache::{failed, off, ReadCache, Same, ViewCache, KEPT_VIEW_SECS};
 
 /// Quick reloads and each keystroke in the search share one read of a 7 MB ledger.
 const CACHE_SECS: u64 = 5;
@@ -27,8 +27,7 @@ pub(crate) static READ: ReadCache<Builds, CACHE_SECS> = ReadCache::new("builds")
 
 /// The view drawn from one read of the ledger, for the view keys that asked for it (`ViewCache`):
 /// filtering, sorting and serializing 30 days of runs is most of a request.
-const SHOWN_SECS: u64 = 3600; // mechanism: the key, not the TTL, ends a kept view
-type Shown = ViewCache<String, SHOWN_SECS, (Same<Builds>, Query)>;
+type Shown = ViewCache<String, KEPT_VIEW_SECS, (Same<Builds>, Query)>;
 static SHOWN: Shown = ViewCache::new("builds-view");
 
 /// The table view, under the section's own key prefix.

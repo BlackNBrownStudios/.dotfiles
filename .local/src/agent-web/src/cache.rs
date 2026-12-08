@@ -400,6 +400,9 @@ where
 /// a drawn age gets. Its name is no read a page re-reads on: a redraw of a kept key draws the same.
 pub struct ViewCache<T, const TTL_SECS: u64, K>(ReadCache<T, TTL_SECS, K>);
 
+/// A kept table view's TTL (builds, tests, alerts): the key, not the TTL, ends a kept view.
+pub(crate) const KEPT_VIEW_SECS: u64 = 600; // mechanism: bounds an unasked key's slot
+
 impl<T, const TTL_SECS: u64, K> ViewCache<T, TTL_SECS, K> {
     pub const fn new(name: &'static str) -> Self {
         Self(ReadCache::new(name))
