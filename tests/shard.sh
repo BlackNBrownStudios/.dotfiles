@@ -314,7 +314,8 @@ matrix() {
     ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
   done
   # A file heavier than the pool budget runs hosted (lpt): a tier keeps one hosted shard for each
-  # such file it picked, so the split has one to put it on, and gives the rest back to hosted.
+  # such file it picked, so the split has one to put it on; the pool seats that frees go to the
+  # other tiers' growth below, inside the same ceiling.
   # Only with the runner split on (N set): unset, every shard runs where &job-pod says. A kept
   # shard is hosted past the room above, so a run can hold more hosted shards than a full pick
   # leaves it: that queue time is outside the guard, where a heavy file on the pool is a cut. Why: a
