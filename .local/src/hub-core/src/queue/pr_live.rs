@@ -138,8 +138,8 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Option<Result<Prs, String>> 
     })
 }
 
-type Kept = Option<(Instant, Result<Arc<Prs>, String>)>;
-static KEPT: Mutex<Kept> = Mutex::new(None);
+type Answer = Option<(Instant, Result<Arc<Prs>, String>)>;
+static STORE_ANSWER: Mutex<Answer> = Mutex::new(None);
 // mechanism: the store syncs every 10 minutes and a read is a second of CPU, so a queue read on
 // every queue file write (the hub TUI) or request (agent-web) reuses one answer for a minute
 const KEEP: Duration = Duration::from_secs(60);
@@ -150,7 +150,7 @@ pub fn kept(runner: &dyn Runner, items: &[Item]) -> Option<Result<Arc<Prs>, Stri
     if !wanted(items) {
         return None;
     }
-    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut k = STORE_ANSWER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, r)) = k.as_ref().filter(|(at, _)| at.elapsed() < KEEP) {
         return Some(r.clone());
     }
