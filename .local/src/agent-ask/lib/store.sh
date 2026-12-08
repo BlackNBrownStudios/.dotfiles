@@ -22,7 +22,9 @@ load_ask() {
 # queue_changed: the queue's one change signal. fleet-state.path watches this file, so a post,
 # answer or cancel refreshes the fleet state document (and the phone) within seconds, not at
 # the next 10-minute pass. The asks sit a directory down, where a watch on the root sees nothing.
-queue_changed() { ask_store queue-changed; }
+# A signal, never a verb's result: a front that cannot touch it says why on stderr, and the next
+# pass reads the change.
+queue_changed() { ask_store queue-changed || true; }
 
 # drop_field <file> <key>...: remove those keys' lines in one locked rewrite, so a stale value
 # cannot outlive its verdict. The temp file sits beside the ask (ask_files reads only `*.md`), so

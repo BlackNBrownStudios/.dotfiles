@@ -113,7 +113,7 @@ start_held() {
   dispatch_wake "agent-ask answer released held items"
 }
 
-delivery_changed() { ask_store delivery-changed; }
+delivery_changed() { ask_store delivery-changed || true; }   # a signal, as queue_changed (store.sh)
 
 # delivery_due: the ask files with a delivery to run, queued or a claim gone stale.
 delivery_due() {

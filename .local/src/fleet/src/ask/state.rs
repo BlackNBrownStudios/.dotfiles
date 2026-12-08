@@ -2,16 +2,16 @@
 //! delivery claim, its finish and the human's `seen`, each a check and its write in one locked
 //! rewrite (set.rs), so no reader sees `status: answered` ahead of its answer and two runs never
 //! claim one delivery. The bash calls these as `store` ops (cli.rs) until the verbs around them are
-//! ported. Every change touches the store's
-//! markers here: `.changed`, which fleet-state.path watches, and `.deliver`, which
-//! agent-ask-deliver.path watches (`.config/agent-ask/README.md`, Delivery).
+//! ported. Every change touches the store's markers here: `.changed`, which fleet-state.path
+//! watches, and `.deliver`, which agent-ask-deliver.path watches (`.config/agent-ask/README.md`,
+//! Delivery).
 
 use super::reply::oneline;
 use super::set::{self, locked, Pair};
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
 use crate::clock::{local_iso, stamp_epoch};
 use agent_core::asks::{find, Ask};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
@@ -31,9 +31,10 @@ pub fn delivery_changed(root: &Path) {
     let _ = File::create(root.join(".deliver"));
 }
 
-/// The ask in `file`, read under its lock; a file that is gone is `NotFound`.
+/// The ask in `file`, read under its lock, with the read's own error (a file that is gone is
+/// `NotFound`, one it cannot read says why).
 fn read(file: &Path) -> io::Result<Ask> {
-    Ask::read(file).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such ask file"))
+    fs::read(file).map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
 }
 
 fn pair(k: &str, v: &str) -> Pair {
@@ -155,10 +156,14 @@ pub fn delivery_stale() -> i64 {
 
 /// Claim the ask's delivery (`delivering`, stamped now) and return the stamp: a queued one, or a
 /// claim at least `stale` seconds old (an unreadable stamp is that old). None, writing nothing, when
-/// there is no delivery to take, so two runs never type one answer twice.
+/// there is no delivery to take, so two runs never type one answer twice, or the ask is gone (a
+/// cancel archived it after `deliver --all` listed it).
 pub fn claim_delivery(file: &Path, now: i64, stale: i64) -> io::Result<Option<String>> {
     locked(file, false, || {
-        let ask = read(file)?;
+        let ask = match read(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            r => r?,
+        };
         let free = match ask.get("delivery") {
             "queued" => true,
             "delivering" => now - stamp_epoch(ask.get("delivery_at")).unwrap_or(0) >= stale,
@@ -369,7 +374,13 @@ mod tests {
             fs::write(&f, format!("id: A1\ndelivery: {d}\n")).unwrap();
             assert_eq!(claim_delivery(&f, NOW, 600).unwrap(), None, "{d}");
         }
-        assert!(claim_delivery(&s.0.join("asks/demo/none.md"), NOW, 600).is_err());
+        let gone = f.with_file_name("gone.md");
+        assert_eq!(
+            claim_delivery(&gone, NOW, 600).unwrap(),
+            None,
+            "an ask archived meanwhile"
+        );
+        assert!(!gone.exists());
     }
 
     #[test]
