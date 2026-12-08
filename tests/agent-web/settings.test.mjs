@@ -87,8 +87,15 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-// `arg` is the inner tab shown: only it is drawn.
-const show = (p, arg = "") => { now = p; run(`st.tab = 'settings'; st.arg = '${arg}'`); Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} }); run("settingsRender()"); return box.innerHTML; };
+// `arg` is the inner tab shown: only it is drawn. The page is query.js's answer, as a read leaves
+// it, so a write's invalidates and an event mark it stale.
+const show = (p, arg = "") => {
+  now = p; ctx.__p = served(p);
+  run(`st.tab = 'settings'; st.arg = '${arg}'; querySet(settingsPath(), __p)`);
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  run("settingsRender()");
+  return box.innerHTML;
+};
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 
@@ -271,6 +278,7 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 test("each inner tab draws and reads only its own source, and each read runs only while its tab shows", async () => {
   nowLive = live();
   show(page([item()]));
+  run(`QUERY.delete("/api/settings")`); // never read yet
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
@@ -306,13 +314,15 @@ const showControls = (p) => {
 };
 const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 
-test("Flow's dispatch panel draws each project's switches: dispatch is one button that reads its state and posts the other", async () => {
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, backfill, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /<h3 class="sec">Projects <span class="n">2<\/span><\/h3>/);
+  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
-  assert.match(h, /<button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch on: click for off">on<\/button>/);
-  assert.match(h, /data-pp="personal\/held" data-pf="dispatch" data-pv="on" title="dispatch off: click for on"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false">off<\/button><\/div>/);
+  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
+  assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
   assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
@@ -320,11 +330,13 @@ test("Flow's dispatch panel draws each project's switches: dispatch is one butto
   run("settingsOnFlow(); settingsOnFlow(); settingsOnFlow()");
   assert.equal((onFlow.click || []).filter((f) => f === run("settingsOnClick")).length, 1, "one click handler on Flow");
   asked = [];
-  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } } : null) } });
+  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } } : null) } });
   await tick(); await tick();
-  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]]);
-  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } };
-  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"]'], "the switch keeps focus through its repaint, whichever way it now points");
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "backfill" })]]);
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "inbox", pv: "off" }, closest: () => null };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="inbox"]'], "a toggle keeps focus through its repaint, whichever way it now points");
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"][data-pv="off"]'], "a seg group's button keeps focus on itself, never the group's first");
   doc.activeElement = null;
   asked = [];
   fireFlow("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
@@ -779,4 +791,17 @@ test("Flow's two project tables read /api/settings with their own view keys", as
   await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
   run("st.views.flow = ''; st.tab = 'settings'");
+});
+
+test("a prio set here marks Projects' list stale too (its cards show the prio); another field marks only the registry", async () => {
+  show(page([item()]));
+  answer = () => done;
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "prio", "focus")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), true, "Projects reads again on its next show");
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "intake", "off")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), false);
 });

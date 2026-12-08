@@ -53,7 +53,7 @@ function approveButtons(a) {
 
 // The accounts a move can pick (hub-core session_actions::options).
 st.accounts = [];
-query("/api/session-options").then((o) => { st.accounts = o.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
+query("/api/session-options").then((o) => { st.accounts = o?.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
 
 // A fold opened on a phone stays open across redraws. Only then: a wide screen has them all open.
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.pfold") && isPhone()) PFOLD[e.target.dataset.pf] = e.target.open; }, true);
@@ -108,7 +108,7 @@ $("ask-pin").addEventListener("keydown", (e) => answerOnEnter(e));
 
 function select(a) {
   if (st.sel) markSeen(st.sel.session);
-  st.sel = a; st.start = null; st.end = null;
+  st.sel = a; st.start = null; st.end = null; newer.at = null;
   markSeen(a.session);
   showView(a.host ? "screen" : "transcript");
   $("main").classList.add("open");
@@ -124,7 +124,7 @@ function select(a) {
 // then calls inner(), whose render of the shown inner tab fills its board.
 function overview() {
   if (st.sel) markSeen(st.sel.session);
-  st.sel = null; st.start = null; st.end = null;
+  st.sel = null; st.start = null; st.end = null; newer.at = null;
   $("d-dot").hidden = $("v-seg").hidden = true;
   $("acts").hidden = true;
   $("compose").hidden = true;
@@ -148,9 +148,9 @@ async function load() {
   try { page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}`, { stale: 0 }); }
   catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
   if (!still()) return;
-  st.start = page.start; st.end = page.end;
+  st.start = page.start; st.end = page.end; newer.at = null;
   convoReset();
-  $("scroll").innerHTML = olderHtml() + `<div id="convo">${convoHtml(page.events)}</div>`;
+  $("scroll").innerHTML = olderHtml() + `<div id="convo">${convoHtml(page.events)}</div><div id="newer-err"></div>`;
   // The newest step group is what the agent is doing now, so it starts open.
   const groups = $("convo").querySelectorAll("details.steps"), last = groups[groups.length - 1];
   if (last && last === $("convo").lastElementChild) last.open = true;
@@ -206,30 +206,43 @@ function jumpShow(on) {
 $("jump").onclick = () => { toBottom($("scroll")); jumpShow(false); };
 $("scroll").addEventListener("scroll", () => { if (!$("jump").hidden && atBottom($("scroll"))) jumpShow(false); }, { passive: true });
 
-// The events after the last one drawn, appended. Each read starts where the last one ended, so it is
-// not a cached answer: one read is out at a time, and an event while it is out asks for one more
-// after it lands, so a storm of writes costs one trailing read and the last write is never missed.
-// The transcript stays in memory only (query() keeps nothing in the browser unless asked).
-let newerOut = null, newerMore = false;
-async function readNewer() {
-  const a = st.sel;
-  if (!a || st.view !== "transcript" || st.end === null || !$("convo")) return;
-  const stick = atBottom($("scroll"));
-  const page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}&after=${st.end}`, { stale: 0 });
-  if (st.sel !== a) return;
-  if (page.start !== st.end) { load(); return; } // fell too far behind: server sent the newest page
-  st.end = page.end;
-  if (page.events.length) {
-    convoAppend($("convo"), page.events);
-    if (stick) toBottom($("scroll")); else jumpShow(true);
-  }
-}
+// The events after the last one drawn, appended as each read lands: query.js's read under its own
+// key (`#newer`, so the whole page's and an older page's reads never take it), from `newer.at`. An
+// event moves `at` to the end drawn and marks the key stale. query.js shares a read out, and a mark
+// while one is out reads once more after it lands (from the end that read brought), so a storm of
+// writes costs one trailing read and the last write is never missed; a read that lands unmarked
+// clears `at`, so no later mark or show reads an old end. A failed read says so under the conversation until the next one lands. The
+// transcript stays in memory only.
+const newer = { at: null, rev: 0 };
+const newerPath = () => (st.sel && st.view === "transcript" && newer.at !== null ? `/api/transcript?t=${encodeURIComponent(st.sel.target)}&after=${newer.at}#newer` : null);
+const newerQ = queryTab("transcript", {
+  shown: () => !!newerPath() && !!$("convo"),
+  reads: () => [newerPath()],
+  keep: false,
+  got(p, path) {
+    if (!path || p.path !== path || p.data === undefined || p.rev === newer.rev) return;
+    newer.rev = p.rev;
+    const page = p.data;
+    if (page.start !== st.end) { load(); return; } // fell too far behind: server sent the newest page
+    const stick = atBottom($("scroll"));
+    st.end = page.end;
+    newer.at = p.stale ? st.end : null; // marked while out: read on from the new end; else nothing left to read
+    const box = $("newer-err"); if (box) box.innerHTML = ""; // a read landed: no error to show
+    if (page.events.length) {
+      convoAppend($("convo"), page.events);
+      if (stick) toBottom($("scroll")); else jumpShow(true);
+    }
+  },
+  draw() {
+    const path = newerPath(), p = path && queryPeek(path), box = $("newer-err");
+    if (box) box.innerHTML = p && p.err && p.errPath === path ? errPanel(`Newer events ${NOT_READ}: ${p.err}`) : "";
+  },
+});
 function loadNewer() {
-  if (newerOut) { newerMore = true; return newerOut; }
-  return (newerOut = (async () => {
-    do { newerMore = false; await readNewer().catch((e) => console.warn(e)); } while (newerMore);
-    newerOut = null;
-  })());
+  if (!st.sel || st.view !== "transcript" || st.end === null || !$("convo")) return Promise.resolve();
+  newer.at = st.end;
+  queryStale(newerPath());
+  return newerQ.read();
 }
 
 // The open session's screen, whole each read: query.js shares a read out and reads once more after
@@ -283,8 +296,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "ops", "alerts", "infra", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "ops", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
@@ -338,7 +351,7 @@ const MOVED = {
 const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
-const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-queued","p-sprint-past"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
+const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
 // hub_core::layout::PROJECT_DEPTS and PROJECT_RETIRED: the chips of the Departments tab, and an old inner id
 // (a retired department tab lands on `departments/<dept>`) on its new one.
 // assets.rs `project_page_is_the_layout` fails when these lines drift.
@@ -701,6 +714,9 @@ function connect() {
     const read = refreshAgents();
     refreshAsks();
     if (st.sel) load();
+    // The action table (GET /api/action) is the server binary's own: it changes only with a new
+    // one, which drops the stream, and no event names it. So a reopen after a drop reads it again.
+    if (was) abRead();
     if (was) catchUp(read); else showConn();
     drawnCheck();
   };

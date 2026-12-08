@@ -344,6 +344,19 @@ load 'common'
   touch "$NOTES_FIXTURE/locked"
   id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
   stays "$id"
+  # an unlocked vault with no service table to read, or whose list fails, saw only half the checks
+  rm -f "$NOTES_FIXTURE/locked"; : > "$NOTES_FIXTURE/rbw.list"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
+  stays "$id"
+  printf '%s\n' '| Service | Admin path | Steps |' '|---|---|---|' '| mem0 API keys | `POST /api-keys` | x |' > "$BATS_TEST_TMPDIR/credentials.md"
+  printf '#!/usr/bin/env bash\n[ "$1" = unlocked ]\n' > "$BATS_TEST_TMPDIR/rbw-nolist"; chmod +x "$BATS_TEST_TMPDIR/rbw-nolist"
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
+  AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md" AGENT_ASK_RBW_CMD="$BATS_TEST_TMPDIR/rbw-nolist" stays "$id"
+  # positive control: with both checks able to look and neither holding it, the credential is routed
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo --context "$ctx" 'can I have the github-runner-exporter-pat?')"
+  AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md" run "$AGENT_ASK" sweep demo
+  assert_line --regexp "^demo	$id	routed	"
+  rm -rf "$HOME/.agent/asks/demo"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   # a live asking session may be waiting on the ask, so the sweep leaves it
   printf '#!/usr/bin/env bash\necho "{\\"session_id\\":\\"sid-live\\"}"\n' > "$SANDBOX/bin/agent-panel"
@@ -395,6 +408,22 @@ load 'common'
   # negative control: a human-only key passes the check, and with an unlocked vault holding nothing
   # for it the credential is routed to a row
   rm -f "$NOTES_FIXTURE/locked"; : > "$NOTES_FIXTURE/rbw.list"
+  printf '%s\n' '| Service | Admin path | Steps |' '|---|---|---|' '| mem0 API keys | `POST /api-keys` | x |' > "$BATS_TEST_TMPDIR/credentials.md"
+  # negative control: with no service table to read, a service we run is unchecked, so the ask stays
+  run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  # negative control: an unlocked vault whose `rbw list` fails reads a held credential as none
+  printf '#!/usr/bin/env bash\n[ "$1" = unlocked ]\n' > "$BATS_TEST_TMPDIR/rbw-nolist"; chmod +x "$BATS_TEST_TMPDIR/rbw-nolist"
+  AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md" AGENT_ASK_RBW_CMD="$BATS_TEST_TMPDIR/rbw-nolist" \
+    run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run\ncapability: outside-credential' 'a Steam partner login?'
+  assert_success
+  run cat "$(the_ask)"
+  assert_line 'status: pending'
+  rm -rf "$HOME/.agent/asks/demo"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md"
   run --separate-stderr "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
   assert_failure 2
   [[ "$stderr" == *"Filed sheet row"* ]]
@@ -414,6 +443,7 @@ load 'common'
   run cat "$(the_ask)"
   assert_line 'status: pending'
   rm -rf "$HOME/.agent/asks/demo"
+  export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   # negative control: another type needs no key
   fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"
   run "$AGENT_ASK" post --project demo 're-run forgejo run 65?'

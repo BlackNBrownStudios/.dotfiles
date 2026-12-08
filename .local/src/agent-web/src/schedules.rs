@@ -56,6 +56,11 @@ fn render(s: &Schedules, q: &Query) -> String {
 }
 
 impl Cache {
+    /// Its kept read survives a restart (`cache/kept.rs`).
+    pub fn keep_across_restarts(&self) {
+        self.0.keep_across_restarts();
+    }
+
     /// The view `q` asks for, over the shared read and outside its lock.
     pub async fn get(&self, alerts: &alerts::Cache, q: Query) -> String {
         self.read(alerts)
