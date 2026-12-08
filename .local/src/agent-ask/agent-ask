@@ -27,7 +27,11 @@
 #     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
 #     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
 #     physical one, or a credential we do not hold) becomes a hold plus a `run(` human-sheet row
-#     at #high, with no ask (exit 2, the hold on stderr). sweep routes one post left pending.
+#     at #high, with no ask (exit 2, the hold on stderr). sweep routes one post left pending. One
+#     with a resume or a blocker routes too: its hold carries it, and a later post on that blocker
+#     joins it (exit 2).
+#   agent-ask released <id> <hold>      a routed ask's hold was released: answer it `done`, once, so
+#                                       its resume runs (agent-hold release calls it)
 #   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
 #   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
 #   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
@@ -113,7 +117,8 @@
 #   agent-ask assume-due                answer every armed ask whose wait has passed, once it
 #                                       re-checks, and every ask whose check passes on its
 #                                       host; judge once more one ask whose judge
-#                                       call post's guard ended; run `expire`; put an agent-answered ask
+#                                       call post's guard ended; answer each routed ask whose hold
+#                                       is gone (settle_released); run `expire`; put an agent-answered ask
 #                                       something still holds back to pending (agent-ask-due.service,
 #                                       which fleet-state.service starts each pass)
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
@@ -460,10 +465,16 @@ JQ_SHAPE='def shape: ascii_downcase | gsub("\"[^\"]*\"|`[^`]*`"; "Q") | gsub("[0
 
 # A write here reaches the other machines at once: store-sync pushes the queue and asks (it does
 # nothing when they are clean, or when these asks are not the store's). AGENT_STORE_HOOK: as in
-# agent-queue, a write under the hook's own sync starts none.
-[[ "$ASKS_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
-  trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
+# agent-queue, a write under the hook's own sync starts none. A read verb (ASK_READ_VERBS) writes
+# nothing, so it starts none either: the hub reads `list` twice per board read, and each read's sync
+# committed and merged the store it watches, whose merge started the next read (razer, 2026-12-07:
+# about 1800 lists and 187 store-sync commits an hour). A verb not in the list syncs, as in
+# agent-queue's AQ_READ_VERBS. A read sees the store as of the last sync (a write's hook or
+# store-sync.timer), the same trade agent-queue made in ar-7705.
+ASK_READ_VERBS="list count show card decision answer-names capability-keys live-sessions titles trace resumable precedents -h --help help"
 sub="${1:-list}"; shift 2>/dev/null || true
+[[ " $ASK_READ_VERBS " == *" $sub "* ]] || [[ "$ASKS_ROOT/" != "$(store_root)/"* ]] ||
+  [ -n "${AGENT_STORE_HOOK:-}" ] || trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
 case "$sub" in
   post)   cmd_post "$@" ;;
   list)   cmd_list "$@" ;;
@@ -489,6 +500,7 @@ case "$sub" in
   check)        cmd_check "$@" ;;
   resumable)    cmd_resumable "$@" ;;
   mark-resumed) cmd_mark_resumed "$@" ;;
+  released) cmd_released "$@" ;;
   settle-session) cmd_settle_session "$@" ;;
   judge)        cmd_judge "$@" ;;
   precedents)   cmd_precedents "$@" ;;

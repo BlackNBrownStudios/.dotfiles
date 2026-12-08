@@ -28,7 +28,7 @@ const bst = tblTab({
   shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix owner:agent priority:high -tag:ai",
   state: {
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
-    feed: null, busy: false, msg: "", bad: false,
+    feed: null, msg: "", bad: false,
     draft: { key: "", lane: "human", priority: "normal", to: "", text: "" },
     // `sel` is the opened row (bSel); `form` the row action whose dialog is open: { kind, r }, the
     // row as it was read. `controlsKey` is what the add dialog's fields were drawn for.
@@ -128,6 +128,8 @@ function bDialog() {
 // A row action's outcome, under the head: done in muted text, refused in the error hue.
 function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 
+// A row button's pending id: its verb on the row (bSel, which a re-read keeps; the index does not).
+const bPend = (verb, r) => `board:${verb}:${bSel(r)}`;
 // The opened row, under its line in the table: its whole text and tags, then its actions.
 function bRow(r, i) {
   const tags = [r.version, r.tier && "tier " + r.tier, r.worker && "worker " + r.worker,
@@ -147,10 +149,10 @@ function bRow(r, i) {
     // The buttons hub-core's `Row::actions` gives this row.
     const can = (a) => (r.actions || []).includes(a);
     acts = `<div class="opts">` +
-      (can("start") ? `<button class="btn sm" data-start="${i}">Start</button>` : "") +
+      (can("start") ? `<button class="btn sm" data-start="${i}"${pendingAttrs(bPend("start", r))}>Start</button>` : "") +
       (can("done") ? `<button class="btn sm" data-done="${i}">Done...</button>` : "") +
-      (can("promote") ? `<button class="btn sm" data-promote="${i}" title="one release sooner">Sooner</button>` : "") +
-      (can("demote") ? `<button class="btn sm" data-demote="${i}" title="one release later">Later</button>` : "") +
+      (can("promote") ? `<button class="btn sm" data-promote="${i}" title="one release sooner"${pendingAttrs(bPend("promote", r))}>Sooner</button>` : "") +
+      (can("demote") ? `<button class="btn sm" data-demote="${i}" title="one release later"${pendingAttrs(bPend("demote", r))}>Later</button>` : "") +
       (can("move") ? `<button class="btn sm" data-move="${i}">Move...</button>` : "") +
       (can("edit") ? `<button class="btn sm" data-edit="${i}">Edit...</button>` : "") +
       (can("prio") ? `<button class="btn sm" data-prio="${i}">Priority...</button>` : "") +
@@ -256,12 +258,13 @@ const B_PATCH = {
   done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
-// The keys a board write moves: the rows, the project cards' counts, and the queue a start feeds.
-const B_WRITES = ["/api/board", "/api/projects", "/api/queue"];
+// The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog
+// and the up next a start feeds.
+const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backlog", "/api/tasks/queued"];
 // One board write through mutate: the row shows its new state at once, and a failure (a stale row
 // most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
 // dialog's line for an add). The answer, or null.
-function bMutate(body, say, button) {
+function bMutate(body, say, pending) {
   const same = (x) => x.raw === body.raw && x.profile === body.profile && x.project === body.project && x.lane === body.lane;
   const one = B_PATCH[body.verb], gone = body.verb === "drop";
   const patch = one || gone ? { "/api/board": (d) => {
@@ -269,22 +272,21 @@ function bMutate(body, say, button) {
     if (gone) d.rows = d.rows.filter((x) => !same(x)); else d.rows.filter(same).forEach((x) => one(x, body));
     return d;
   } } : null;
-  return mutate({ route: "/api/board", params: body, button, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
+  return mutate({ route: "/api/board", params: body, pending, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
 }
 
 // Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
 // under the head.
 async function bAdd() {
-  if (bst.busy) return;
+  if (mutating(B_DLG)) return;
   bSaveDraft();
   const d = bst.draft;
   if (!d.text.trim()) { dialogSay(B_DLG, "Type the row."); $("b-text").focus(); return; }
   if (!d.key) { dialogSay(B_DLG, "Pick a project."); $("b-proj").focus(); return; }
   const [profile, project] = d.key.split("/");
-  bst.busy = true; dialogSay(B_DLG, "", true, "Adding...");
+  dialogSay(B_DLG, "");
   const body = { verb: "add", profile, project, lane: d.lane, text: d.text.trim(), priority: d.priority, to: d.to.trim() };
-  const ok = await bMutate(body, (msg) => dialogSay(B_DLG, msg));
-  bst.busy = false;
+  const ok = await bMutate(body, (msg) => dialogSay(B_DLG, msg), B_DLG);
   if (!ok) return;
   bSay(`Added to ${d.key} (${d.lane}).`);
   d.text = ""; $("b-text").value = "";
@@ -316,7 +318,7 @@ $("b-root").addEventListener("click", (e) => {
 
 // A row button's write (Start, Sooner, Later): pending on the button in the click, said under the head.
 async function bRowWrite(button, body, r, okMsg) {
-  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button);
+  const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button.dataset.pending);
   if (a) bSay(okMsg || a.out || "");
 }
 
@@ -389,8 +391,9 @@ function bEditHow(e) {
 // kept; a write that went through closes it and says so under the head.
 async function bFormGo() {
   const form = bst.form;
-  if (!form || bst.busy) return;
+  if (!form) return;
   const { kind, r } = form, id = B_FORMS[kind].id;
+  if (mutating(id)) return;
   const val = (n) => String($(`${id}-${n}`)?.value ?? "").trim();
   const v = val("in");
   let body, ok;
@@ -421,12 +424,10 @@ async function bFormGo() {
     if (!words && !detail) { dialogSay(id, how === "text" ? "Type the new text or a detail line." : "Type words to add or a detail line."); return; }
     body = { verb: "edit", [how]: words, detail }; ok = "Edited.";
   }
-  bst.busy = true;
-  dialogSay(id, "", true, "Saving...");
+  dialogSay(id, "");
   // Closing the dialog leaves the write running; a refusal that comes back after it closed is said
   // under the head, since the dialog is gone.
-  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : bSay(msg, true)));
-  bst.busy = false;
+  const done = await bMutate(Object.assign(body, rowTarget(r)), (msg) => (bst.form === form ? dialogSay(id, msg) : bSay(msg, true)), id);
   if (done) bSay(ok);
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }

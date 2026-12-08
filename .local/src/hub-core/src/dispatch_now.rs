@@ -68,7 +68,7 @@ pub struct Counts {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Waiting {
     pub project: String,
-    pub dispatch: &'static str,
+    pub dispatch: String,
     pub open: u32,
 }
 
@@ -361,7 +361,7 @@ pub fn waiting(rows: &[ProjectRow]) -> Vec<Waiting> {
         .filter(|r| r.dispatch != "on")
         .map(|r| Waiting {
             project: r.label(),
-            dispatch: r.dispatch,
+            dispatch: r.dispatch.to_string(),
             open: r.open,
         })
         .collect();
@@ -550,7 +550,7 @@ mod tests {
         let row = |name: &str, dispatch: &'static str, open: u32| ProjectRow {
             profile: "bnb".into(),
             name: name.into(),
-            dispatch,
+            dispatch: dispatch.into(),
             open,
             ..ProjectRow::default()
         };
@@ -562,7 +562,7 @@ mod tests {
         ]);
         let got: Vec<_> = w
             .iter()
-            .map(|w| (w.project.as_str(), w.dispatch, w.open))
+            .map(|w| (w.project.as_str(), w.dispatch.as_str(), w.open))
             .collect();
         assert_eq!(
             got,

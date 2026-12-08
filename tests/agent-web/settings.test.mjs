@@ -92,7 +92,7 @@ const KEY = "pace.PACE_SLACK_PCT";
 const show = (p, arg = "") => {
   now = p; ctx.__p = served(p);
   run(`st.tab = 'settings'; st.arg = '${arg}'; querySet(settingsPath(), __p)`);
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
   run("settingsRender()");
   return box.innerHTML;
 };
@@ -156,8 +156,8 @@ test("a locked row shows its reason, file and rule and no editor; a who: human r
 test("the schedule lists each window with an End by its start, the standing override with none, and the default with no End", () => {
   const w = item({ schedule: [sched({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 }), sched({ value: "9" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })] });
   const h = show(page([w]));
-  assert.match(h, /<td class="n">400<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000">End<\/button>/);
-  assert.match(h, /<td class="n">9<\/td>.*?<button class="btn" data-end="pace\.PACE_SLACK_PCT">End<\/button>/s);
+  assert.match(h, /<td class="n">400<\/td><td>Mon 14:02<\/td><td>Tue 22:00<\/td><td>agent-web<\/td><td class="ok">In force<\/td><td><button class="btn" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/);
+  assert.match(h, /<td class="n">9<\/td>.*?<button class="btn" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/s);
   assert.match(h, /<td>config file<\/td><td class="muted">Default<\/td><td><\/td>/);
 });
 
@@ -307,7 +307,7 @@ test("each inner tab draws and reads only its own source, and each read runs onl
 const showControls = (p) => {
   now = p;
   run("st.tab = 'flow'");
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
   run("settingsRender()");
   run("st.tab = 'settings'");
   return controls.innerHTML;
@@ -365,9 +365,9 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
   assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
-  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false">off<\/button><\/div>/);
-  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
-  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
+  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
   assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
   assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
@@ -427,8 +427,8 @@ const live = (o = {}) => ({
 const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
-  Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} });
-  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
+  Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, hist: {} });
+  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -650,8 +650,8 @@ test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /data-pp="personal\/demo" data-pf="prio">.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
-  assert.match(h, /data-pp="personal\/calm" data-pf="prio"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
+  assert.match(h, /data-pp="personal\/demo" data-pf="prio"[^>]*>.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
+  assert.match(h, /data-pp="personal\/calm" data-pf="prio" data-pending="p:personal\/calm:prio" data-lock="p:personal\/calm"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
   run("settingsOnFlow()");
   const pick = (name, value) => fireFlow("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
   const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/projects/prio"); };
@@ -688,7 +688,7 @@ const hoursRead = (hours) => ({ errors: [], hours: hours.map(([at, came_in, admi
 const showGates = (p, hours = hoursRead([])) => {
   now = p;
   run("st.tab = 'flow'");
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
   Object.assign(run("fin"), { hours, err: null });
   run("settingsRender()");
   run("st.tab = 'settings'");
@@ -704,7 +704,7 @@ test("Flow's intake panel draws the daily cap, the admission window, and each pr
   assert.match(h, /data-k="set:queue\.AQ_HELD_DAYS"/);
   assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
 });
 
@@ -756,7 +756,7 @@ test("Promote runs the action table's promote once confirmed and shows what it p
 
 test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
   showLive(live());
-  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew>Renew lease</);
+  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew data-pending="live:renew">Renew lease</);
   prompts = []; yes = true;
   answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
   click({ renew: "" });

@@ -419,8 +419,8 @@ jobs:
   # docker container (tests/Makefile test-ui-inner).
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
-    needs: [weights, image]
-    if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' }}
+    needs: [weights, image, queue-bin]
+    if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' && needs.queue-bin.result == 'success' }}
     # lint shares this anchor and has no matrix: there matrix.runner is null, never 'hosted', so it keeps the pool route.
     runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || (!contains(github.event.pull_request.labels.*.name, 'ci-front') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
     # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
@@ -443,6 +443,7 @@ jobs:
       - uses: actions/checkout@v4
         with: *text-only
       - uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/queue-bin
       # The list is taken in its own step so a failed split stops the job (bash -e) before any
       # test runs. A tier that picked nothing gets one empty shard, not a failure; every shard
       # puts its predicted seconds beside the actual ones on the Summary page, so a skewed split
@@ -527,8 +528,8 @@ jobs:
 
   ui:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
-    needs: [image, weights]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.ui == 'true' }}
+    needs: [image, weights, queue-bin]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.weights.outputs.ui == 'true' }}
     runs-on: *pool
     timeout-minutes: 25
     env:
@@ -562,6 +563,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
           tmux: ${{ matrix.tmux }}
       - uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/queue-bin
       # tests/ui/session_send.bats drives the real agent-panel binary, built in the same image it
       # runs in and read via the mount. Cold, with the network for its crates: about a minute.
       - name: Build agent-panel for the ui tier
@@ -618,7 +620,7 @@ jobs:
   # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
-    needs: [weights, image, fast, ui, rust, notes, skills, lint, fail-before]
+    needs: [weights, image, queue-bin, fast, ui, rust, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
     timeout-minutes: 5
@@ -822,6 +824,60 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
+  # The agent-queue front (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue links to
+  # its built binary, which a fresh checkout lacks, and the lean and editors images have no
+  # toolchain. This job builds it once in the rust stage, or restores it from a cache keyed on the
+  # crate and the bash whose hash it embeds, and hands it to every bats job as an artifact
+  # (.github/actions/queue-bin). It runs beside weights, both after image, so a bats job waits on
+  # it only when weights is done first. Only a run that is not a pull request saves, as notes does.
+  queue-bin:
+    name: agent-queue front binary
+    needs: image
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    runs-on: *job-pod
+    container:
+      image: ${{ needs.image.outputs.rust-image }}
+      credentials:
+        username: ci
+        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+    timeout-minutes: 10
+    env:
+      TEST_IMAGE_KIND: rust   # cargo, nothing else
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the agent-queue binary
+        id: bin
+        uses: actions/cache/restore@v4
+        with:
+          path: .local/src/fleet/target/release/agent-queue
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/fleet/**', '.local/src/agent-queue/**', '!.local/src/*/target/**') }}
+      - if: needs.image.outputs.rust-image == ''
+        uses: ./.github/actions/test-image
+        with:
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # No dependencies, so no network; --locked holds it to the committed Cargo.lock.
+      - name: Build the agent-queue front
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bin agent-queue
+      - name: Save the agent-queue binary
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+        with:
+          path: .local/src/fleet/target/release/agent-queue
+          key: ${{ steps.bin.outputs.cache-primary-key }}
+      # Exit 3 when the binary was built against other bash than this checkout's: the bats jobs
+      # would test a front that a node refuses.
+      - name: The front matches this checkout's bash
+        run: tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-queue-bin
+          path: .local/src/fleet/target/release/agent-queue
+          if-no-files-found: error
+          retention-days: 1
+
   # The bats cases that need a built notes: the fast tier has none, so they would only skip there.
   # Its own job, because they need only the restored notes-cli build and not the Rust gate's output:
   # behind the gate they added 42 s to the rust job, the critical path of most pull requests
@@ -857,8 +913,8 @@ jobs:
   # and tests/Makefile resolves it against the checkout.
   notes:
     name: notes bats (real notes binary, ${{ matrix.part }})
-    needs: [image, weights]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.notes == 'true' }}
+    needs: [image, weights, queue-bin]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.weights.outputs.notes == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -901,6 +957,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/queue-bin
       # The build and every run in the image; NOTES_BIN is the binary's path from the checkout's root.
       - name: Build notes
         if: steps.bin.outputs.cache-hit != 'true'
@@ -1001,8 +1058,8 @@ jobs:
   # reuses the weights job's answer.
   fail-before:
     name: fix tests fail on the base
-    needs: [image, weights]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.fail-before == 'true' }}
+    needs: [image, weights, queue-bin]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.weights.outputs.fail-before == 'true' }}
     runs-on: *pool
     timeout-minutes: 10
     env:
@@ -1017,6 +1074,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
+      - uses: ./.github/actions/queue-bin
       # The verdict lines go on the Summary page; each base run's TAP stays in the log.
       - name: Each new or changed test on the merge base
         run: |

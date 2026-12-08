@@ -1,0 +1,13 @@
+[package]
+name = "fleet"
+version = "0.1.0"
+edition = "2021"
+description = "The fleet tools in Rust, one [[bin]] per tool under its old name; each bash tool is ported verb by verb behind its front"
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "agent-queue"
+path = "src/bin/agent-queue.rs"
