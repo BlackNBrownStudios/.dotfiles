@@ -4,7 +4,7 @@
 pub const EX_USAGE: i32 = 64; // mechanism: sysexits
 
 /// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
-/// its last.
+/// its last. A bare `--` ends the flags: what follows is words, as a verb's own arguments.
 pub struct Call {
     pub op: String,
     pub words: Vec<String>,
@@ -18,7 +18,9 @@ impl Call {
         let (mut words, mut flags) = (Vec::new(), Vec::new());
         let mut it = args[1..].iter();
         while let Some(a) = it.next() {
-            if switches.contains(&a.as_str()) {
+            if a == "--" {
+                words.extend(it.by_ref().cloned());
+            } else if switches.contains(&a.as_str()) {
                 flags.push((a.clone(), String::new()));
             } else if a.starts_with("--") {
                 let v = it.next().ok_or(format!("{a} needs a value"))?;

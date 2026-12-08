@@ -1,4 +1,4 @@
-# The #at/ gate read two ways: agent-queue's gate (gates.sh, what dispatch obeys) and notes-cli's
+# The #at/ gate read two ways: agent-queue's gate (holds.sh, what dispatch obeys) and notes-cli's
 # at_gate::held_until (what the board feed labels "held until"). Both suites read this file, so the
 # label cannot drift from the hold. Columns: board tag, now (local), held until (local) or - when clear.
 at/2026-12-01/0200	2026-11-30T07:00	2026-12-01T02:00

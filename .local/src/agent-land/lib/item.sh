@@ -339,7 +339,7 @@ deploy_steps() {
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster
-    # the at: shape agent-queue's check_tags takes (lib/gates.sh): one it would refuse stays in the step, ungated, so the step is never lost
+    # the at: shape agent-queue's check_tags takes (lib/holds.sh): one it would refuse stays in the step, ungated, so the step is never lost
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi

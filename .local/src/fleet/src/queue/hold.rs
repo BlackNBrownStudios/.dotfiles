@@ -61,31 +61,41 @@ pub struct Eval<'a> {
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
 /// it could not start, 128 + the signal that killed it. Its stdin is closed: a batch reads its own.
-fn run(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, String) {
+pub(super) fn run(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, String) {
+    let (rc, out, _) = run_both(prog, args, env);
+    (rc, out)
+}
+
+/// `run` with the program's stderr as well, cut the same way.
+pub(super) fn run_both(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, String, String) {
     let mut cmd = Command::new(prog);
-    cmd.args(args).stdin(Stdio::null()).stderr(Stdio::null());
+    cmd.args(args).stdin(Stdio::null());
     for (k, v) in env {
         cmd.env(k, v);
     }
+    let cut = |b: &[u8]| {
+        String::from_utf8_lossy(b)
+            .trim_end_matches('\n')
+            .to_string()
+    };
     match cmd.output() {
         Ok(o) => (
             o.status
                 .code()
                 .unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0)),
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string(),
+            cut(&o.stdout),
+            cut(&o.stderr),
         ),
-        Err(_) => (127, String::new()),
+        Err(_) => (127, String::new(), String::new()),
     }
 }
 
 /// Whether the space-separated `list` holds the word `w`.
-fn has_word(list: &str, w: &str) -> bool {
+pub(super) fn has_word(list: &str, w: &str) -> bool {
     list.split_whitespace().any(|x| x == w)
 }
 
-fn head(f: &str, key: &str) -> String {
+pub(super) fn head(f: &str, key: &str) -> String {
     if f.is_empty() {
         return String::new();
     }
@@ -190,7 +200,7 @@ pub fn grant_names(id: &str, text: &str, plan: &str) -> String {
 }
 
 /// item_row: an item's board row, its `row:` else its `from: board:<row>`.
-fn item_row(f: &str) -> String {
+pub(super) fn item_row(f: &str) -> String {
     let row = head(f, "row");
     if !row.is_empty() {
         return row;
@@ -371,7 +381,7 @@ impl<'a> Eval<'a> {
 
     /// after_status: what an after: on `slug` reads: empty while it has a live item (or none ever),
     /// else its latest done status. Asked once a slug per evaluation.
-    fn after_status(&mut self, slug: &str) -> String {
+    pub(super) fn after_status(&mut self, slug: &str) -> String {
         self.memo(&format!("after:{slug}"), |e| e.after_status_read(slug))
     }
 
@@ -874,7 +884,7 @@ struct TagClock {
 
 /// plan_phase_item: the item is a plan phase: its `plan:` line, else a phase brief naming a plan
 /// file that exists (plan_phase_task).
-fn plan_phase_item(f: &Path) -> bool {
+pub(super) fn plan_phase_item(f: &Path) -> bool {
     store::header(f, "plan").is_some_and(|p| !p.is_empty())
         || phase_brief(&body(f)).is_some_and(|p| Path::new(p).is_file())
 }

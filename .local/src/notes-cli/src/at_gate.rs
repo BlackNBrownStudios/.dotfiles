@@ -1,6 +1,6 @@
 //! A row's `#at/` gate: when dispatch may start it. The board forms are `#at/<YYYY-MM-DD>/<HHMM>`
 //! and `#at/<HHMM>` (today), local time, the forms agent-queue's `gate` reads
-//! (`agent-queue/lib/gates.sh` `gate_queue_tag` and `hold_for`), which is the hold dispatch obeys.
+//! (`agent-queue/lib/holds.sh` `gate_queue_tag` and `hold_for`), which is the hold dispatch obeys.
 //! This is notes-cli's one reader of them: the board feed's `held_until`, a window's snapshot
 //! ([`crate::window`]) and the sweep's soon pin and release cut ([`crate::project_sweep`]).
 //! `tests/fixtures/at-gates.tsv` holds both readers to the same answers.

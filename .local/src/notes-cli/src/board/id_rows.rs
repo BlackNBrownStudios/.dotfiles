@@ -36,7 +36,7 @@ fn profile_rows(p: &Profile, ids: &[String], today: chrono::NaiveDate) -> Vec<Fe
     rows
 }
 
-/// The most dup closes [`dead_work`] follows, as `agent-queue gate` does (AQ_GATE_DUP_HOPS).
+/// The most dup closes [`dead_work`] follows, as `agent-queue gate` does (fleet queue/board.rs DUP_HOPS).
 const DUP_HOPS: usize = 4;
 
 /// Why the work of row `id` can never close done, as `agent-queue gate` reads an `#after/<id>`

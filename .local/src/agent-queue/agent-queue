@@ -156,7 +156,9 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/gates.sh"
+. "$SPLIT_DIR/lib/holds.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/glue.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/add.sh"
 # shellcheck source=/dev/null
@@ -360,12 +362,6 @@ PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\
 # for grouping, but a gate's value is data: an ask id (kxL6vp) or an rbw name keeps its case, and read
 # lower-cased every #ask/ gate named no ask (2026-11-18). A notes build from before tags_cased gives .tags.
 ROW_TAGS_JQ='def row_tags: .tags_cased // .tags // [];'
-
-# rows_state <id>... -- RS[<id>] for each row `notes board --json --id` finds: open (open or doing),
-# done, dropped, or dup:<row> when it was folded into another row, whose state it reads too, up to
-# AQ_GATE_DUP_HOPS reads. An id listed twice (a sheet and a version note) reads open, then done, then
-# dup, then dropped. An id it does not find gets no entry. Fails when the board cannot be read.
-AQ_GATE_DUP_HOPS=4
 
 # HDR_AWK: the awk function both header readers (header_rows, item_recs) split a line by, as fm_get
 # reads a key: hdr(line) is true for a `key: value` line and sets HK to the key, up to the first

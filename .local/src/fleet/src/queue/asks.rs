@@ -35,6 +35,11 @@ pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The ask `id`'s answer vocabulary: none for an id with no ask.
+pub fn options_for(root: &Path, id: &str) -> Vec<String> {
+    read(root, id).map(|t| options(&t)).unwrap_or_default()
+}
+
 /// The first line of `text` that starts with `prefix`, past it: `sed -n '/^k: /{s///p;q;}'`.
 fn line_after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     text.lines().find_map(|l| l.strip_prefix(prefix))
