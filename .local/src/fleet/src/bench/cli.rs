@@ -11,7 +11,7 @@
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
 //! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`, `triage-shape KIND NAME`,
+//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
 //!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
 
@@ -58,11 +58,7 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
 
 /// The one JSON value on stdin (a board report).
 fn stdin_value() -> Result<json::Value, Fail> {
-    let mut s = String::new();
-    std::io::stdin()
-        .read_to_string(&mut s)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    json::stream(&s)
+    json::stream(&stdin_text()?)
         .next()
         .and_then(Result::ok)
         .map(|(v, _)| v)
@@ -93,8 +89,8 @@ fn routes_ctx<'a>(
     if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         return Err(format!("{}: no flag {k}", c.op));
     }
-    if n.is_some_and(|n| n != c.words.len()) {
-        return Err(format!("{} takes {} words", c.op, n.unwrap_or(0)));
+    if let Some(n) = n.filter(|&n| n != c.words.len()) {
+        return Err(format!("{} takes {n} words", c.op));
     }
     let ctx = routes::Ctx::new(
         need(c, "--routes")?,
@@ -202,10 +198,6 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
                 return Err(Fail::Usage("watch-key takes one title".into()));
             }
             print(&line(&routes::watch_key(&c.words[0])))?;
-        }
-        "triage-shape" => {
-            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
-            print(&line(&ctx.triage_shape(&w[0], &w[1])))?;
         }
         "triage-route" => {
             let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;

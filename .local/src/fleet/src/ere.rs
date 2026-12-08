@@ -101,7 +101,11 @@ impl Ere {
     }
 
     pub fn is_match(&self, text: &str) -> bool {
-        self.captures(text).is_some()
+        let (Some(re), Ok(c)) = (self.0.as_ref(), CString::new(text)) else {
+            return false;
+        };
+        // SAFETY: re was compiled by regcomp; with no groups asked for, regexec writes no match.
+        unsafe { regexec(&**re, c.as_ptr(), 0, std::ptr::null_mut(), 0) == 0 }
     }
 
     /// Group `i` of the first match as bash's `${BASH_REMATCH[i]}` holds it: empty for no match

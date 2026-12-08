@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/routes.sh: The red routes, read only: triage_route and the `triage --route` and `--coverage` readers (triage_coverage, triage_shape, the watch readers), which reds and chain read and fleet-triage acts on. The binary does the work (`fleet-bench store`, .local/src/fleet/src/bench/routes.rs, which documents each); these names are its one-line wrappers.
+# fleet-bench lib/routes.sh: The red routes, read only: triage_route and the `triage --route` and `--coverage` readers (triage_coverage, the watch readers), which reds and chain read and fleet-triage acts on. The binary does the work (`fleet-bench store`, .local/src/fleet/src/bench/routes.rs, which documents each); these names are its one-line wrappers.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # routes_store <op> ... -> that routes op, given the settings it reads: the route table, the watch
@@ -19,9 +19,6 @@ watch_row() { routes_store watch-row "$1"; }
 watch_fault() { routes_store watch-fault "$1"; }
 watch_title() { routes_store watch-title "$1" "$2"; }
 watch_key() { bench_store watch-key "$1"; }
-
-# triage_shape <kind> <name>: the row a failure of that kind files, into the caller's text.
-triage_shape() { text=$(routes_store triage-shape "$1" "$2"); }
 
 # triage_route <rows> -> key, text, priority, route, cause, item tags, a row each.
 triage_route() { routes_store triage-route <<<"$1"; }

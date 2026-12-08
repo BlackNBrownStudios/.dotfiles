@@ -330,7 +330,7 @@ impl Ctx {
 
     /// triage_shape: the row a failure of that kind files, its date and cause stand-ins: the shape
     /// the route table matches on. Empty for a kind it does not know.
-    pub fn triage_shape(&self, kind: &str, name: &str) -> String {
+    fn triage_shape(&self, kind: &str, name: &str) -> String {
         match kind {
             "watch" => format!(
                 "{}, expected: -",
@@ -379,10 +379,11 @@ impl Ctx {
             .flat_map(|l| l.split(' '))
             .filter_map(|tok| {
                 let mut f = tok.split('=');
-                (f.next() == Some(alert)).then(|| f.next().unwrap_or("").to_string())
+                (f.next() == Some(alert)).then(|| f.next().unwrap_or(""))
             })
-            .flat_map(|v| v.split(',').map(str::to_string).collect::<Vec<_>>())
+            .flat_map(|v| v.split(','))
             .filter(|v| id.is_match(v))
+            .map(str::to_string)
             .collect();
         ids.sort_by(|a, b| collate(a, b));
         ids.dedup();
@@ -420,6 +421,9 @@ impl Ctx {
                 for l in lines_of(f) {
                     if fm_rule.is_match(&l) {
                         fm += 1;
+                        if fm == 2 {
+                            break;
+                        }
                         continue;
                     }
                     if fm == 1 && sys_line.is_match(&l) {
@@ -495,7 +499,7 @@ impl Ctx {
             (false, None) => l.re.clone() + &g1,
         };
         let cause = short_sha(&with_fault(re));
-        let owned = route.len() > 6 && route.starts_with("owned:");
+        let owned = after(&route, "owned:").is_some();
         if watch.is_some() {
             note = watch_note(&route, &fix).unwrap_or(note);
         }
@@ -505,8 +509,7 @@ impl Ctx {
         if route == "agent" || route == "alert" || owned {
             let ids = self.red_system_ids(watch.as_deref(), &key);
             if !ids.is_empty() {
-                let sk = if skill.is_empty() { "-" } else { &skill };
-                text += &self.system_note(&ids, sk);
+                text += &self.system_note(&ids, &skill);
             }
         }
         let (hashtags, extra) = split_tags(&tags);
@@ -520,9 +523,9 @@ impl Ctx {
             "agent" if l.skill == "-" || l.skill.is_empty() => format!("fix: {fix}"),
             "agent" => format!("fix with {}: {fix}", l.skill),
             "script" => format!("script: {fix}"),
-            r if r.len() > 6 && r.starts_with("human:") => format!("for the human: {fix}"),
+            r if after(r, "human:").is_some() => format!("for the human: {fix}"),
             "alert" => String::new(),
-            r if r.len() > 6 && r.starts_with("owned:") => String::new(),
+            r if after(r, "owned:").is_some() => String::new(),
             r => {
                 say(&format!("triage: {}: no such route: {r}", self.routes));
                 return None;
@@ -550,16 +553,13 @@ impl Ctx {
     pub fn triage_lookup(&mut self, keys: &[String]) -> String {
         let mut out = String::new();
         for key in keys {
-            let kind = key.split(' ').next().unwrap_or("");
-            let name = key.split_once(' ').map_or(key.as_str(), |(_, n)| n);
+            let (kind, name) = key.split_once(' ').unwrap_or((key, key));
             let text = self.triage_shape(kind, name);
-            match self.triage_line(&text) {
-                Some(i) => {
-                    let l = self.line(i);
-                    out += &format!("{key}\t{}\t{}\t{}\n", l.route, l.skill, l.tags);
-                }
-                None => out += &format!("{key}\t-\t-\t\n"),
-            }
+            let (route, skill, tags) = match self.triage_line(&text).map(|i| self.line(i)) {
+                Some(l) => (l.route.as_str(), l.skill.as_str(), l.tags.as_str()),
+                None => ("-", "-", ""),
+            };
+            out += &format!("{key}\t{route}\t{skill}\t{tags}\n");
         }
         out
     }
@@ -598,8 +598,8 @@ impl Ctx {
                 out += &format!("{key}\n");
                 continue;
             }
-            if route.len() > 6 && route.starts_with("owned:") {
-                owned += &format!("{key}\t{}\n", &route[6..]);
+            if let Some(row) = after(route, "owned:") {
+                owned += &format!("{key}\t{row}\n");
             }
             let Some(n) = key.strip_prefix("watch ") else {
                 continue;
@@ -616,15 +616,25 @@ impl Ctx {
     }
 }
 
+/// A feed value's `.rows` array, if it is one.
+fn rows_of(v: &Value) -> Option<&Vec<Value>> {
+    match v.get("rows") {
+        Some(Value::Arr(r)) => Some(r),
+        _ => None,
+    }
+}
+
+/// `route` less `prefix` (`owned:`, `human:`) when it has one and something after it.
+fn after<'a>(route: &'a str, prefix: &str) -> Option<&'a str> {
+    route.strip_prefix(prefix).filter(|r| !r.is_empty())
+}
+
 /// The note a watch's red carries for an alert or owned route, in place of the route's own.
 fn watch_note(route: &str, fix: &str) -> Option<String> {
     match route {
         "alert" => Some(format!("agent work, one ask for the human's part: {fix}; own it: file that part as one agent-ask with a recommendation, and fix the rest, if any")),
-        r if r.len() > 6 && r.starts_with("owned:") => Some(format!(
-            "owned by {}: {fix}; get that work running, or fix it here",
-            &r[6..]
-        )),
-        _ => None,
+        r => after(r, "owned:")
+            .map(|row| format!("owned by {row}: {fix}; get that work running, or fix it here")),
     }
 }
 
@@ -691,10 +701,6 @@ pub fn owned_closed(pairs: &str, feed: &str) -> String {
     let values: Result<Vec<Value>, _> = crate::json::stream(feed)
         .map(|r| r.map(|(v, _)| v))
         .collect();
-    let rows_of = |v: &Value| match v.get("rows") {
-        Some(Value::Arr(r)) => Some(r.clone()),
-        _ => None,
-    };
     // `jq -e '.rows | type == "array"'`: every value indexable, the last one's rows an array
     let readable = match &values {
         Ok(vs) => {
@@ -712,8 +718,8 @@ pub fn owned_closed(pairs: &str, feed: &str) -> String {
             .collect();
     }
     let mut out = String::new();
-    for v in values.unwrap_or_default() {
-        let Some(rows) = rows_of(&v) else { break };
+    for v in values.iter().flatten() {
+        let Some(rows) = rows_of(v) else { break };
         for (key, id) in &pairs {
             let r: Vec<&Value> = rows
                 .iter()

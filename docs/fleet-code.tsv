@@ -1600,7 +1600,6 @@ fleet-bench	upsert_closed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_report	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_reset_gone	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	log_recent	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	triage_shape	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_route	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_filed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_open	.local/src/fleet-triage/lib/triage.sh
