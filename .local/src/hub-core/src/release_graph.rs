@@ -122,8 +122,7 @@ impl Ahead {
         if self.error.is_some() || self.head.is_none() || self.commits == 0 {
             return String::new();
         }
-        let n = self.commits;
-        let commits = format!("{n} commit{}", if n == 1 { "" } else { "s" });
+        let commits = agent_core::fmt::counted(self.commits as usize, "commit");
         let version = self
             .version
             .as_deref()
