@@ -51,7 +51,7 @@ function triKeep() {
 
 const triRead = () => tri.refresh();
 // Each row's line (hub_core::intake_review `Line`) is its `detail`.
-const triRows = () => (tri.data?.rows || []).map((r) => r.detail);
+const triRows = () => (tri.data?.rows || []).map((r) => r.detail).filter(Boolean);
 
 // An outbox line has no sheet lane; a project's line names the sheet it waits on (hub_core
 // intake_review `lane`), so a project that happens to be named `outbox` is still a project.

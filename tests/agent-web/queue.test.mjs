@@ -621,6 +621,8 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
 // The shape agent-web's /api/tasks/backlog sends: hub_core::table's Summary over the agent
 // board's open rows and the first page of them, tasks rows with dispatch's ranking joined on
 // (`order`, `start`, `why`, `blocked`), with its pager.
+// The backlog's row 1 by its address (queue.js qCandId), as its verbs name it; and as a pattern.
+const K2 = "home:agent:trader:- [ ] cand 2 #id/ar-2", K2RE = K2.replace(/[[\]]/g, "\\$&");
 const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", lane: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: "focus", start: "auto", held: false, priority: "normal", blocked: [], ...o });
 const cands = (o = {}) => ({
   stage: "backlog",
@@ -664,14 +666,14 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     for (const c of ["order", "project", "id", "title", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
-    assert.match(h, /<button class="btn sm" data-cact="start" data-i="1">Start<\/button> <button class="btn sm" data-cact="promote" data-i="1">Sooner<\/button> <button class="btn sm" data-cact="demote" data-i="1">Later<\/button> <select data-cprio="1" title="priority">/, "the backlog's verbs, in its registry order, name the row by its place on the page");
+    assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}">Later</button> <select data-cprio="${K2RE}" title="priority">`), "the backlog's verbs, in its registry order, name the row by its address");
     assert.match(h, /<span class="cchip bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
-    assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: ["x"] }))}, {}, 0)`), /cchip bad/, "the control: a normal row's are warn");
+    assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: ["x"] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
     assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
     assert.match(run("qcd.err = null; qCandFold()"), /Reading candidates\.\.\./);
-    const held = run(`qCandRow(${JSON.stringify(cand(3, { held: true }))}, {}, 0)`);
+    const held = run(`qCandRow(${JSON.stringify(cand(3, { held: true }))}, {})`);
     assert.doesNotMatch(held, /data-cact="start"/, "a held row does not start, as the board's own row says");
     assert.match(held, /data-cact="promote"/);
   } finally { run("qcd.data = null; qcd.err = null; qfl.node = null"); }
@@ -726,7 +728,7 @@ test("a Candidates search asks the server with its own keys, and a page pick ask
   } finally { reply = {}; run("st.views.flow = ''; qcd.data = null; qfl.node = null"); }
 });
 
-test("a board verb posts for the row its place on the page names, when another row shares its rank and id, and re-reads the rows while picked", async () => {
+test("a board verb posts for the row its board address names, when another row shares its rank and id, and re-reads the rows while picked", async () => {
   load(data, {}, "");
   run("qfl.node = 'backlog'");
   posted = []; asked = [];
@@ -735,23 +737,23 @@ test("a board verb posts for the row its place on the page names, when another r
   const body = (p) => JSON.parse(p.slice(p.indexOf(" ") + 1));
   try {
     // Negative control: two rows can share a rank and an id (one board's row on two sheets), so
-    // neither names a row; its place on the page does.
+    // neither names a row; its board address does.
     const d = cands();
     Object.assign(d.rows[0], { order: d.rows[1].order, id: d.rows[1].id, key: d.rows[1].key });
     run(`qcd.data = ${JSON.stringify(d)}`);
-    fire("click", { type: "click", target: { id: "", dataset: { cact: "start", i: "1" }, closest: () => null } });
+    fire("click", { type: "click", target: { id: "", dataset: { cact: "start", k: K2 }, closest: () => null } });
     await settle();
     assert.match(posted[0], /^\/api\/board /);
     assert.deepEqual(body(posted[0]), { verb: "start", ...where });
     assert.ok(asked.includes("/api/tasks/backlog"), asked.join(" "));
     for (const verb of ["promote", "demote"]) {
       posted = [];
-      fire("click", { type: "click", target: { id: "", dataset: { cact: verb, i: "1" }, closest: () => null } });
+      fire("click", { type: "click", target: { id: "", dataset: { cact: verb, k: K2 }, closest: () => null } });
       await settle();
       assert.deepEqual(body(posted[0]), { verb, ...where });
     }
     posted = [];
-    fire("change", { type: "change", target: { dataset: { cprio: "1" }, value: "urgent", closest: () => null } });
+    fire("change", { type: "change", target: { dataset: { cprio: K2 }, value: "urgent", closest: () => null } });
     await settle();
     assert.deepEqual(body(posted[0]), { verb: "priority", priority: "urgent", ...where });
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
@@ -764,17 +766,19 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
   reply = (url) => (url.startsWith("/api/board") ? { out: "dropped" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
   try {
     run(`qcd.data = ${JSON.stringify(cands())}`);
-    fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", i: "1" }, closest: () => null } });
+    fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", k: K2 }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {}, 1)"), /<input data-cdropwhy="1" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="1">Drop<\/button>/);
-    const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: "1" }, closest: () => null } });
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}">Drop</button>`));
+    const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: K2 }, closest: () => null } });
     go();
     await settle();
     assert.deepEqual(posted, [], "NEGATIVE CONTROL: no why, no post");
     assert.equal(run("qcd.msg"), "Say why it is dropped.");
-    fire("input", { type: "input", target: { dataset: { cdropwhy: "1" }, value: " stale " } });
-    assert.match(run("qCandRow(qcd.data.rows[1], {}, 1)"), /data-cdropwhy="1" value=" stale "/, "a redraw keeps what was typed");
+    fire("input", { type: "input", target: { dataset: { cdropwhy: K2 }, value: " stale " } });
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`data-cdropwhy="${K2RE}" value=" stale "`), "a redraw keeps what was typed");
+    run("qcd.data.rows.reverse()");
+    assert.doesNotMatch(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy/, "a re-read that re-ranks the rows leaves the drop box on its own row");
     go();
     await settle();
     assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" });

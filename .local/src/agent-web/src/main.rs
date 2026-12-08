@@ -1142,8 +1142,7 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A board that cannot be read gives the rail no counts, never another source's.
-        let counts = counts.unwrap_or_default();
+        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's.
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),

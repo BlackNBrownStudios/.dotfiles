@@ -95,9 +95,11 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
 }
 
 /// The three stores, each through the cache that already holds it, and the registry's actions
-/// when the rows are drawn (a count needs none).
+/// when the rows are drawn (a count needs none). A board that cannot be read is an error the
+/// Tasks tab refuses on, and Flow serves the other sources' rows over `blank`, today's empty feed.
 struct Got {
     feed: std::sync::Arc<Result<Feed, String>>,
+    blank: Feed,
     items: Vec<Item>,
     inbox: std::sync::Arc<Review>,
     cands: Option<std::sync::Arc<Candidates>>,
@@ -118,18 +120,18 @@ async fn actions() -> Result<BTreeMap<String, Vec<String>>, String> {
 }
 
 impl Got {
-    async fn read(s: &Shared, with_actions: bool) -> ApiResult<Got> {
+    async fn read(s: &Shared, with_actions: bool) -> Got {
         let (feed, (items, items_err), inbox, cands) = tokio::join!(
             crate::board::kept(),
             s.queue.items(),
             s.inbox.gathered(),
             crate::queue::read_candidates()
         );
-        let feed = feed.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-        if let Err(e) = feed.as_ref() {
-            return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
-        }
+        let feed = feed.unwrap_or_else(|e| std::sync::Arc::new(Err(e)));
         let mut errors: Vec<String> = items_err.into_iter().chain(inbox.errors.clone()).collect();
+        if let Err(e) = feed.as_ref() {
+            errors.push(format!("board: {e}"));
+        }
         let cands = cands
             .map_err(|(_, e)| errors.push(format!("candidates: {e}")))
             .ok();
@@ -141,20 +143,23 @@ impl Got {
         } else {
             Default::default()
         };
-        Ok(Got {
+        Got {
             feed,
+            blank: Feed {
+                today: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                ..Feed::default()
+            },
             items,
             inbox,
             cands,
             actions,
             errors,
-        })
+        }
     }
 
     fn of(&self) -> Read<'_> {
         Read {
-            // `read` refused a feed that is an error.
-            feed: self.feed.as_ref().as_ref().expect("a read feed"),
+            feed: self.feed.as_ref().as_ref().unwrap_or(&self.blank),
             items: &self.items,
             inbox: &self.inbox.lines,
             candidates: self.cands.as_ref().map_or(&[], |c| c.rows.as_slice()),
@@ -176,16 +181,29 @@ fn rows_of(r: &Read) -> Vec<Row> {
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiResult<Json<Value>> {
-    let got = Got::read(&s, true).await?;
+    let got = Got::read(&s, true).await;
+    if let Err(e) = got.feed.as_ref() {
+        return Err(bad(StatusCode::BAD_GATEWAY, e.clone()));
+    }
     Ok(Json(shown(&got.of(), &q)))
 }
 
-/// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws: none when
-/// the board could not be read, so the rail says it does not know rather than another count.
-pub async fn counts(s: &Shared) -> Option<BTreeMap<String, u64>> {
-    let got = Got::read(s, false).await.ok()?;
+/// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. With the
+/// board unread, the stages its rows fill (the backlog, done's closed rows) have none, so the rail
+/// says it does not know rather than a short count; the queue's stages still count.
+pub async fn counts(s: &Shared) -> BTreeMap<String, u64> {
+    let got = Got::read(s, false).await;
     let r = got.of();
-    Some(tasks::stage_counts(&rows_of(&r), &r.feed.today))
+    counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())
+}
+
+/// The stage counts over `rows`, without the ones an unread board leaves short.
+fn counted(rows: &[Row], today: &str, board_read: bool) -> BTreeMap<String, u64> {
+    let mut n = tasks::stage_counts(rows, today);
+    if !board_read {
+        n.retain(|stage, _| !matches!(stage.as_str(), "backlog" | "done"));
+    }
+    n
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -360,15 +378,18 @@ pub async fn stage(
     Path(asked): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {
-    let (got, recent) = tokio::join!(Got::read(&s, true), s.queue.recent());
-    let got = got?;
     let now = chrono::Utc::now();
+    // The sessions are read from the fleet state on disk, so off the runtime's threads.
+    let sessions = tokio::task::spawn_blocking(move || {
+        hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp())
+    });
+    let (got, recent, sessions) = tokio::join!(Got::read(&s, true), s.queue.recent(), sessions);
     // The rows list today's items; a link may name one finished on an earlier day, which `sel`
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
     let queue = hub_queue::Queue {
         items: recent.unwrap_or_default(),
-        sessions: hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp()),
+        sessions: sessions.unwrap_or_default(),
         ..Default::default()
     };
     let qrows = queue.rows(now);
@@ -599,6 +620,36 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         staged(&r, &qrows, asked, &q, now).expect("a stage")
+    }
+
+    #[test]
+    fn an_unread_board_leaves_the_backlog_and_done_uncounted_and_the_queues_stages_counted() {
+        let rows = [
+            Row {
+                stage: "running".into(),
+                ..Row::default()
+            },
+            Row {
+                stage: "backlog".into(),
+                lane: "agent".into(),
+                ..Row::default()
+            },
+        ];
+        let read = counted(&rows, "2026-12-07", true);
+        assert_eq!(
+            (read.get("running"), read.get("backlog")),
+            (Some(&1), Some(&1))
+        );
+        assert!(
+            read.contains_key("done"),
+            "the control: a read board counts done"
+        );
+        let unread = counted(&rows, "2026-12-07", false);
+        assert_eq!(unread.get("running"), Some(&1));
+        assert!(
+            !unread.contains_key("backlog") && !unread.contains_key("done"),
+            "{unread:?}"
+        );
     }
 
     fn items(v: &Value) -> Vec<&str> {
