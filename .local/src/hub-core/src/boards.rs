@@ -101,13 +101,19 @@ pub fn state_with(
     }
     live_waits(&mut state, live);
     dialogs(&mut state, agent_core::session::jsonl_path);
-    match ask_list(r, AskSet::Pending)
-        .ok()
-        .and_then(|asks| serde_json::to_value(asks).ok())
-    {
-        Some(asks) => state["asks"] = asks,
-        None => {
+    // One read of the open asks, split by whether the human parked them (`parked_until` is filled
+    // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
+    // falls between them as a park expires.
+    match ask_list(r, AskSet::Open) {
+        Ok(open) => {
+            let (parked, pending): (Vec<Ask>, Vec<Ask>) =
+                open.into_iter().partition(|a| !a.parked_until.is_empty());
+            state["asks"] = serde_json::to_value(pending).unwrap_or_else(|_| json!([]));
+            state["parked"] = serde_json::to_value(parked).unwrap_or_else(|_| json!([]));
+        }
+        Err(_) => {
             state["asks"] = json!([]);
+            state["parked"] = json!([]);
             unreadable(&mut state, "agent-ask");
         }
     }
@@ -120,17 +126,6 @@ pub fn state_with(
         None => {
             state["answered_asks"] = json!([]);
             unreadable(&mut state, "agent-ask");
-        }
-    }
-    // The parked ones, which Needs you counts apart from the pending (`Home::parked`).
-    match ask_list(r, AskSet::Parked)
-        .ok()
-        .and_then(|asks| serde_json::to_value(asks).ok())
-    {
-        Some(asks) => state["parked"] = asks,
-        None => {
-            state["parked"] = json!([]);
-            unreadable(&mut state, "agent-ask-parked");
         }
     }
     crate::signals::join(&mut state, signals, r, now);
@@ -408,7 +403,10 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
 pub enum AskSet {
     /// What waits on the human now: a parked ask is left out until its date.
     Pending,
-    /// The asks parked until a date: Home's Parked fold, and Needs you's Parked part.
+    /// Every open ask, parked ones included, with `parked_until` filled on those: one read that
+    /// `state_with` splits into Needs you's pending and parked lists.
+    Open,
+    /// The asks parked until a date, for Home's Parked fold.
     Parked,
     /// Every ask, closed ones too: a session's page counts what it filed.
     All,
@@ -427,6 +425,7 @@ pub fn ask_list(r: &dyn Runner, set: AskSet) -> Result<Vec<Ask>, String> {
     let mut argv: Vec<String> = ["agent-ask", "list", "--all"].map(String::from).into();
     match set {
         AskSet::Pending => argv.push("--pending".into()),
+        AskSet::Open => argv.push("--open".into()),
         AskSet::Parked => argv.push("--parked".into()),
         AskSet::All => {}
         AskSet::Answered => argv.extend([

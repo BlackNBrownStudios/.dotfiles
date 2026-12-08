@@ -765,6 +765,7 @@ impl Home {
             .collect();
         Home {
             live_sessions,
+            parked: parked_of(state.unwrap_or(&Value::Null)),
             ..Home::default()
         }
     }
@@ -843,7 +844,10 @@ pub struct Parked {
 impl Home {
     /// When the soonest parked ask comes back, as "Dec 9"; None with none parked.
     pub fn parked_next(&self) -> Option<String> {
-        let at = self.parked.iter().map(|p| p.parked_until.as_str()).min()?;
+        let at = (self.parked.iter())
+            .map(|p| p.parked_until.as_str())
+            .filter(|u| !u.is_empty())
+            .min()?;
         let day = at.get(..10).unwrap_or(at);
         Some(
             chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
@@ -852,20 +856,13 @@ impl Home {
     }
 }
 
-/// The parked asks of `state["parked"]` (`boards::state`), soonest back first. An ask that is
-/// also pending is left out, so no ask is in two parts.
+/// The parked asks of `state["parked"]` (`boards::state`, split from the pending ones in one
+/// read), soonest back first.
 fn parked_of(state: &Value) -> Vec<Parked> {
-    let pending: HashSet<&str> = state["asks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|a| str_of(a, "id"))
-        .collect();
     let mut out: Vec<Parked> = state["parked"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|a| !pending.contains(str_of(a, "id")))
         .map(|a| Parked {
             id: str_of(a, "id").into(),
             project: str_of(a, "project").into(),
@@ -1326,7 +1323,6 @@ pub fn build(
             "notes" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
-            "agent-ask-parked" => "no parked asks are counted",
             _ => continue,
         };
         h.errors.push(format!("{u} could not be read, so {what}"));
@@ -1343,7 +1339,6 @@ pub fn build(
     ));
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
-    h.parked = parked_of(state);
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }
@@ -1362,5 +1357,7 @@ pub fn build(
     h
 }
 
+#[cfg(test)]
+mod parked_tests;
 #[cfg(test)]
 mod tests;

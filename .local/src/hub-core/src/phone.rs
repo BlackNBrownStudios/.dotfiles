@@ -114,6 +114,8 @@ fn needs(home: &Home, now: i64) -> Vec<Row> {
     let split: Vec<String> = home
         .parts()
         .iter()
+        // Nothing deferred is no part, as a kind with no rows is none.
+        .filter(|(label, n)| *n > 0 || ![crate::home::DECIDE, crate::home::PARKED].contains(label))
         .map(|(label, n)| format!("{label} {n}"))
         .collect();
     let mut out = vec![row(
