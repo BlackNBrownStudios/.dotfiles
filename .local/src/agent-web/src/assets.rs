@@ -480,13 +480,13 @@ mod tests {
     }
 
     #[test]
-    fn the_candidates_headers_are_hub_cores_columns() {
-        // qCandRow writes its cells in this order, so the map must be COLUMNS, in order.
+    fn the_backlog_headers_are_task_list_columns() {
+        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
+        // so each key its map names is a `tasks::Row` column.
         use hub_core::table::Row;
-        assert_eq!(
-            col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {"),
-            hub_core::queue::Candidate::COLUMNS
-        );
+        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
+            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
+        }
     }
 
     #[test]
@@ -693,16 +693,16 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real queue columns (`#` is quoted in the map), and its
-        // chip is a state the table lists.
+        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
+        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
         use hub_core::table::Row;
-        let states = hub_core::queue::QueueRow::<'static>::STATES;
         for (sec, key) in [
             ("ready", "ready"),
             ("running", "running"),
+            ("waiting", "waiting"),
             ("on a PR", "\"on a PR\""),
+            ("done", "done"),
         ] {
-            assert!(states.contains(&sec), "{sec} is a chip");
             let head = format!("  {key}: {{");
             let line = js
                 .lines()
@@ -716,13 +716,7 @@ mod tests {
                 .collect();
             assert!(keys.contains(&"title"), "{sec}: {keys:?}");
             for key in keys {
-                assert!(
-                    hub_core::queue::QueueRow::<'static>::COLUMNS
-                        .iter()
-                        .copied()
-                        .any(|c| c == key),
-                    "{sec}: {key}"
-                );
+                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
             }
         }
     }

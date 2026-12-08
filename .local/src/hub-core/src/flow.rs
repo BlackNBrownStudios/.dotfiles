@@ -11,7 +11,9 @@
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
-//! its stage. A number its source did not give reads `-`, never 0.
+//! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
+//! own counts instead (`Rail::build_counted`): each state's is its table's total, the stage's preset
+//! over the task list (`tasks::stage_counts`).
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
