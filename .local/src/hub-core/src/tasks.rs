@@ -469,6 +469,8 @@ impl crate::table::Row for Row {
             "owner" => text(self.who()),
             "lane" => text(&self.lane),
             "state" if self.held() => text("held"),
+            // An open row the human parked is no more open work than a held one.
+            "state" if self.parked && self.state == "open" => text("parked"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
@@ -1384,6 +1386,8 @@ pub use join::{
 };
 mod sprints;
 pub use sprints::*;
+#[cfg(test)]
+mod parked_tests;
 #[cfg(test)]
 mod tests;
 mod tree;

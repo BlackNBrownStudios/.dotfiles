@@ -561,22 +561,28 @@ test("an empty view names the chip and search that hide its rows, and its button
 
 // One table: every list of records is a tblTab (search, key:value filters, facets, sort, tiles, pager,
 // the view in the URL). A tblRec, or a tblPanel or tblTable whose head is not tblHead over a served
-// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). OFF_TABLE_ALLOW is
-// today's count per file, and it may only shrink: each phase of the plan
-// why-the-fruck-ddi-tidy-star converts its lists and lowers or deletes its entries. A file not in it
-// draws no list off the shared table.
+// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). Rule 7 of
+// ~/.local/src/docs/dashboards.md names this test. OFF_TABLE_ALLOW is the count per file, and it may
+// only shrink. What may stay off the table for good is one of three kinds, each named in its entry:
+// `detail` (the key/value detail of one opened record), `legend` (a static key) or `breakdown` (a
+// fixed set of rows hub-core words, one per class or hour, with no records to filter). `lists` counts
+// the entries that are still a list of records: LISTS_PENDING is its ceiling, and it is zero when the
+// plan why-the-fruck-ddi-tidy-star P10 converts the last two.
 const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
+const KINDS = new Set(["detail", "legend", "breakdown"]);
+const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
+const LISTS_PENDING = 2;
 const OFF_TABLE_ALLOW = {
-  "alerts.js": { n: 1, why: `${P(8)}: the places one opened Firing rule fires, detail of that row` },
-  "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
-  "flow-intake.js": { n: 1, why: `${P(8)} done: the hourly table is a fixed per-hour breakdown of counts, not a list of records` },
-  "fleet.js": { n: 5, why: `${P(8)} C done: a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps wait for hub-core Step's Row (#4952)` },
-  "flow-dispatch.js": { n: 1, why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
-  "infra.js": { n: 1, why: `${P(6)} done: CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records` },
-  "outbox.js": { n: 1, why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
-  "settings.js": { n: 1, why: `${P(8)}: Recent changes` },
-  "setrow.js": { n: 1, why: "plan wher-is-my-human-tidy-charm: setPanel, a group's setting rows or Switches' mode and lease, a fixed list with no view to change" },
-  "watch.js": { n: 2, why: `${P(8)}: one session's PRs and blockers, detail of its card on Sessions` },
+  "alerts.js": { n: 1, kind: "detail", why: "the places one opened Firing rule fires, detail of that row" },
+  "ci.js": { n: 1, kind: "breakdown", why: "Cost by class is a fixed breakdown of run classes hub-core words, not a list of records" },
+  "flow-intake.js": { n: 1, kind: "breakdown", why: "the hourly table is a fixed per-hour breakdown of counts, not a list of records" },
+  "fleet.js": { n: 5, kind: "breakdown+detail+list", lists: 1, why: `a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner; the intake steps are a list waiting on ${P(10)} (hub-core Step has its Row since #4952)` },
+  "flow-dispatch.js": { n: 1, kind: "breakdown", why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
+  "infra.js": { n: 1, kind: "breakdown", why: "CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records" },
+  "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
+  "settings.js": { n: 1, kind: "list", lists: 1, why: `Recent changes is a list of records waiting on ${P(10)}` },
+  "setrow.js": { n: 1, kind: "detail", why: "plan wher-is-my-human-tidy-charm: setPanel, a group's setting rows or Switches' mode and lease are controls with a form in each, a fixed set with no view to change" },
+  "watch.js": { n: 2, kind: "detail", why: "one session's PRs and blockers, detail of its card on Sessions" },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
 // The first argument of a call, up to its top-level comma or close.
@@ -613,6 +619,15 @@ test("every list of records is the shared table: the off-table count per file on
     else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, OFF_TABLE_ALLOW says ${a.n}: lower it, the list only shrinks`);
   }
   for (const f of Object.keys(OFF_TABLE_ALLOW)) if (!(f in got)) bad.push(`${f}: no list off the shared table left: delete its entry`);
+  let pending = 0;
+  for (const [f, a] of Object.entries(OFF_TABLE_ALLOW)) {
+    pending += a.lists || 0;
+    const ks = a.kind.split("+"), others = entryKinds(a);
+    if (new Set(ks).size !== ks.length || !others.every((k) => KINDS.has(k)) || ks.includes("list") !== !!a.lists) bad.push(`${f}: kind "${a.kind}" is unique words of detail, legend or breakdown, plus list exactly when lists is set`);
+    if (a.lists && (others.length ? a.lists >= a.n : a.lists !== a.n)) bad.push(`${f}: ${a.lists} lists pending of ${a.n} off the table, with kind "${a.kind}"`);
+    if (!a.why) bad.push(`${f}: an entry names its reason`);
+  }
+  if (pending !== LISTS_PENDING) bad.push(`${pending} record lists are pending in OFF_TABLE_ALLOW and LISTS_PENDING says ${LISTS_PENDING}: a conversion lowers both, a new bare list is never added`);
   assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
   assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });
