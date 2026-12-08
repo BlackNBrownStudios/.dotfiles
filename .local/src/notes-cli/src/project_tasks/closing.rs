@@ -200,10 +200,7 @@ pub fn move_lane(
     if !md::is_row_id(id) {
         bail!("lane takes a row id such as ar-142, not '{id}'");
     }
-    let from = match to {
-        Lane::Human => Lane::Agent,
-        Lane::Agent => Lane::Human,
-    };
+    let from = to.other();
     let proj = projects::project_dir(p, name)?;
     if crate::agent_sheet::one_sheet(&proj) {
         return relane(p, log, name, (&proj, id), (from, to), details);
@@ -800,12 +797,8 @@ pub fn reopen(
     }
     let closed =
         |l: &str| l.starts_with("- [") && md::is_checked(l) && md::row_id(l).as_deref() == Some(id);
-    let other = match lane {
-        Lane::Human => Lane::Agent,
-        Lane::Agent => Lane::Human,
-    };
     let mut sheets = 0;
-    for lane in [lane, other] {
+    for lane in [lane, lane.other()] {
         let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
             continue;
         };

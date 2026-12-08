@@ -58,6 +58,14 @@ impl Lane {
         }
     }
 
+    /// The lane that is not this one.
+    pub(crate) fn other(self) -> Lane {
+        match self {
+            Lane::Human => Lane::Agent,
+            Lane::Agent => Lane::Human,
+        }
+    }
+
     /// The lanes a reader of both sheets walks for `project`: both, or the human sheet alone in a
     /// [`one_sheet`] project, so its one file is read once. Such a reader takes each row's lane
     /// from [`row_lane`].
