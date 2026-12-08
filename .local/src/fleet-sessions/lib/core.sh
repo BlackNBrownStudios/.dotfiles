@@ -84,8 +84,11 @@ fetch_once() {
   [ "${FLEET_FETCH:-0}" = 1 ] || return 0
   local key
   key="$CACHE/fetched_$(repo_slug "$1")" || return 0
-  pass_fill "$key" git -C "$1" fetch -q "$(canonical_remote "$1")" 2>/dev/null
+  pass_fill "$key" fetch_quiet "$1" "$(canonical_remote "$1")"
 }
+
+# fetch_quiet <dir> <remote>: fetch_once's fetch, its stderr dropped.
+fetch_quiet() { git -C "$1" fetch -q "$2" 2>/dev/null; }
 
 # prof <step> <command...>: run the command; with FLEET_SESSIONS_PROFILE=<file>, append "<step>\t<wall ms>\t<cpu ms>"
 # to that file, cpu being this shell's and its reaped children's user plus sys (the times builtin, so no fork

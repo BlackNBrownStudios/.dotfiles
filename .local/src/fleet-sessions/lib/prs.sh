@@ -180,9 +180,12 @@ queue_place() {
   if [ -n "$k" ]; then echo "about $k of $(grep -c . "$key.queued") in the landing queue"; else echo "waiting its landing turn"; fi
 }
 
+# board_read: `notes board --json`, its stderr dropped (a board it cannot read is an empty one).
+board_read() { notes board --json 2>/dev/null; }
+
 # board_feed -> `notes board --json`, read once a pass ($CACHE/board.json); empty when the board cannot be read.
 board_feed() {
-  pass_fill "$CACHE/board.json" notes board --json 2>/dev/null
+  pass_fill "$CACHE/board.json" board_read
   cat "$CACHE/board.json"
 }
 

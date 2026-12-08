@@ -462,7 +462,9 @@ plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_wh
 # a slow row holds one shard, and writes each row to its own file, read back in order once all are done.
 # Why: FLEET_ROW_SHARDS. The pass caches the rows share fill once under pass_fill.
 collect_shards() {
-  local k n=$(( FLEET_ROW_SHARDS > 0 ? FLEET_ROW_SHARDS : 1 )) rows="$CACHE/rows.d"
+  local k n=1 rows="$CACHE/rows.d"
+  if [[ "$FLEET_ROW_SHARDS" =~ ^[1-9][0-9]*$ ]]; then n=$FLEET_ROW_SHARDS
+  else echo "fleet-sessions: FLEET_ROW_SHARDS=$FLEET_ROW_SHARDS is not a count; building rows one at a time" >&2; fi
   mkdir -p "$rows"
   # The shards read the pipe on fd 7 and /dev/null on fd 0, so no command of a row can take a line from it.
   for (( k = 1; k <= n; k++ )); do collect_shard ".$k" "$rows" 7<&0 < /dev/null & done
@@ -474,7 +476,8 @@ collect_shards() {
 collect_shard() {
   local ROW_SHARD="$1" num line
   while { flock 8; IFS=$'\t' read -r -u 7 num line; } 8>"$CACHE/.rows.lock"; do
-    collect_row > "$2/$num"
+    collect_row > "$2/.$num"   # moved into place whole: a shard that dies mid-row (set -u) leaves no half row for the glob
+    mv -f "$2/.$num" "$2/$num"
   done
 }
 
@@ -579,6 +582,7 @@ nightly_item_owners() {
 main_rows() {
   local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=-
   nightly_item_owners >> "$CACHE/owners"
+  sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
   for f in "$CACHE"/main_*; do
     [ -f "$f" ] || continue
     kind="" settle=-
@@ -652,6 +656,7 @@ shared_rows() {
   [ "${#ledgers[@]}" -gt 0 ] && [ -n "$(find "${ledgers[@]}" -mmin -"$FLEET_SHARED_RED_MIN" 2>/dev/null)" ] || return 0   # nothing new in the window
   [ $(( FLEET_SHARED_RED_MIN % 60 )) = 0 ] && win="$(( FLEET_SHARED_RED_MIN / 60 ))h"
   : >> "$CACHE/cwds"
+  sort -o "$CACHE/cwds" "$CACHE/cwds"   # row shards append as each row finishes: sorted, a tick's owners keep their order
   sort -t$'\t' -k1,1n "${ledgers[@]}" | awk -F'\t' -v OFS='\t' -v now="$(date +%s)" -v cw="$CACHE/cwds" \
       -v w="$(( FLEET_SHARED_RED_MIN * 60 ))" -v min="$FLEET_SHARED_RED_BRANCHES" '
     FILENAME == cw { sids[$1] = sids[$1] " " $2; next }
