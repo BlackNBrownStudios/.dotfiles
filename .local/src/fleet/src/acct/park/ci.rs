@@ -202,17 +202,7 @@ pub fn cancel_ci(sh: &dyn Sh, root: &str, file: &Path) -> i32 {
             return 1;
         }
     };
-    let (mut done, mut failed) = (Vec::new(), 0);
-    for id in ids.split_whitespace() {
-        match cancel_unstarted(sh, &slug, id) {
-            Ok(true) => done.push(id.to_string()),
-            Ok(false) => say(&format!("run {id} has a started job; kept it")),
-            Err(m) => {
-                fail(&m);
-                failed += 1;
-            }
-        }
-    }
+    let (done, failed) = sweep(sh, &slug, &ids, &say, &fail);
     if done.is_empty() {
         if failed == 0 {
             say(&format!("no unstarted run on {slug} {branch}"));
@@ -242,6 +232,29 @@ fn record_cancelled(sh: &dyn Sh, file: &Path, key: &str, on: &str, done: &[Strin
         let _ = parked::set_ci_cancelled(file, &list);
     }
     sh.audit(key, &format!("cancelled unstarted runs {list} on {on}"));
+}
+
+/// Cancel each unstarted run of `ids`, telling the kept and failed ones: the ids cancelled and
+/// the count that could not be.
+fn sweep(
+    sh: &dyn Sh,
+    slug: &str,
+    ids: &str,
+    say: &dyn Fn(&str),
+    fail: &dyn Fn(&str),
+) -> (Vec<String>, u32) {
+    let (mut done, mut failed) = (Vec::new(), 0);
+    for id in ids.split_whitespace() {
+        match cancel_unstarted(sh, slug, id) {
+            Ok(true) => done.push(id.to_string()),
+            Ok(false) => say(&format!("run {id} has a started job; kept it")),
+            Err(m) => {
+                fail(&m);
+                failed += 1;
+            }
+        }
+    }
+    (done, failed)
 }
 
 /// Why a cancel stops before it reads any run: `Keep` is a told, clean stop (exit 0), `Fail` an error.
