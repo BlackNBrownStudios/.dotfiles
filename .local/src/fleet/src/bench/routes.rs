@@ -616,10 +616,10 @@ impl Ctx {
     }
 }
 
-/// A feed value's `.rows` array, if it is one.
+/// A feed value's `.rows` array, if it is one (the last `rows` key, as jq reads it).
 fn rows_of(v: &Value) -> Option<&Vec<Value>> {
-    match v.get("rows") {
-        Some(Value::Arr(r)) => Some(r),
+    match v.at("rows") {
+        Value::Arr(r) => Some(r),
         _ => None,
     }
 }
@@ -723,12 +723,10 @@ pub fn owned_closed(pairs: &str, feed: &str) -> String {
         for (key, id) in &pairs {
             let r: Vec<&Value> = rows
                 .iter()
-                .filter(|x| x.get("id").and_then(Value::as_str) == Some(id))
+                .filter(|x| x.at("id").as_str() == Some(id))
                 .collect();
-            let open = r
-                .iter()
-                .any(|x| x.get("state").and_then(Value::as_str) != Some("done"));
-            let dup = r.iter().filter_map(|x| x.get("dup")).find(|d| d.truthy());
+            let open = r.iter().any(|x| x.at("state").as_str() != Some("done"));
+            let dup = r.iter().map(|x| x.at("dup")).find(|d| d.truthy());
             out += &match (r.is_empty(), open, dup) {
                 (true, _, _) => format!("{key} owned:{id} is on no board here\n"),
                 (_, true, _) => String::new(),
@@ -1020,6 +1018,12 @@ mod tests {
         assert_eq!(
             owned_closed(pairs, feed),
             "watch a owned:ar-1 is closed\nwatch b owned:ar-2 is closed, folded into ar-9\nwatch c owned:ar-3 is on no board here\n"
+        );
+        let twice = r#"{"rows": [{"id": "ar-1", "state": "doing", "state": "done"}]}"#;
+        assert_eq!(
+            owned_closed("watch a\tar-1", twice),
+            "watch a owned:ar-1 is closed\n",
+            "a repeated key reads its last value, as jq does"
         );
         for bad in ["", "{", r#"{"rows": 1}"#] {
             assert_eq!(

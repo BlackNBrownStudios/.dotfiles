@@ -106,12 +106,14 @@ fn routes_ctx<'a>(
     Ok((ctx, &c.words))
 }
 
+/// stdin as text, a bad byte read as U+FFFD (as the route table and jq read one), so one bad
+/// row does not fail the batch.
 fn stdin_text() -> Result<String, Fail> {
-    let mut s = String::new();
+    let mut b = Vec::new();
     std::io::stdin()
-        .read_to_string(&mut s)
+        .read_to_end(&mut b)
         .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    Ok(s)
+    Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
 /// A line of text, or nothing for none.
@@ -197,7 +199,7 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
             if c.words.len() != 1 || !c.flags.is_empty() {
                 return Err(Fail::Usage("watch-key takes one title".into()));
             }
-            print(&line(&routes::watch_key(&c.words[0])))?;
+            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
         }
         "triage-route" => {
             let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
