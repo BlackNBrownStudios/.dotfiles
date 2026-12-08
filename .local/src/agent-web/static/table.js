@@ -298,7 +298,8 @@ function tblTab(o) {
   t.path = () => { const a = base(); if (!a) return null; const q = qs(); return a + (q ? "?" + q : ""); };
   t.take = (p) => {
     if (!p) return;
-    if (p.data !== undefined) { t.data = p.data; t.q = p.path.slice(base().length + 1); }
+    // The view comes from the answer's own path: `base()` may name another page by now.
+    if (p.data !== undefined) { t.data = p.data; t.from = p.path; t.q = p.path.slice(p.path.indexOf("?") + 1 || p.path.length); }
     t.err = p.err;
     if (p.data !== undefined && !p.err && o.got) o.got(t);
   };

@@ -625,6 +625,12 @@ const pListAt = (kind) => {
   if (!pst.open || pst.inner !== P_LISTS[kind].inner) return null;
   return $("p-rows").querySelector(P_LISTS[kind].dept ? `[data-pdp="${pst.dept}"] [data-plist="${kind}"]` : `[data-plist="${kind}"]`);
 };
+// The project and chip an answer's path was read for (the inverse of pListKey): its url names the project, its query the chip.
+const pListFrom = (kind, path) => {
+  const [url, q] = path.split("?"), name = decodeURIComponent(url.split("/")[3] || "");
+  return name + (P_LISTS[kind].dept ? "|" + (new URLSearchParams(q).get("dept") || "") : "");
+};
+const pListWant = (kind) => (P_LISTS[kind].dept ? pst.open + "|" + pst.dept : pName());
 const P_LIST_T = {};
 const pListHosts = document.createElement("div");
 pListHosts.id = "p-lists"; pListHosts.hidden = true;
@@ -637,9 +643,9 @@ for (const kind of Object.keys(P_LISTS)) {
     tab: "projects", id, el: id, pre: P_LIST_PRE[kind], hint: spec.hint, wait: "Reading the page...",
     shown: () => !!pListAt(kind),
     api: () => `/api/projects/${encodeURIComponent(spec.dept ? pst.open : pName())}/lists/${kind}`,
-    params: (p, t) => { t.asked = pListKey(kind); if (spec.dept) p.set("dept", pst.dept); },
-    // An answer for a project or chip no longer open is dropped, and the move that replaced it reads again.
-    got: (t) => { if (t.asked === pListKey(kind)) t.have = t.asked; else t.data = null; },
+    params: (p) => { if (spec.dept) p.set("dept", pst.dept); },
+    // An answer for a project or chip no longer open (the key its own path names) is dropped, and the move that replaced it reads again.
+    got: (t) => { if (pListFrom(kind, t.from) === pListWant(kind)) t.have = pListKey(kind); else t.data = null; },
     wrap: (html) => `<div data-tbl="${P_LIST_PRE[kind]}">${html}</div>`,
     body: (t) => pListBody(kind, t.data),
   });
