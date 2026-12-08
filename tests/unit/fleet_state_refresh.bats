@@ -77,6 +77,9 @@ inline_riders() {
   run inline_riders "$REPO_ROOT/.config/systemd/user/fleet-state.service"
   assert_success
   assert_output ''
+  local u="$REPO_ROOT/.config/systemd/user/fleet-state.service"
+  grep -qx 'ExecStartPre=-/usr/bin/systemctl --user start --no-block agent-ask-due.service' "$u"
+  grep -qx 'ExecStartPost=-/usr/bin/systemctl --user start --no-block hub-needs-page.service' "$u"
   grep -qx 'ExecStart=%h/.local/bin/agent-ask assume-due' "$REPO_ROOT/.config/systemd/user/agent-ask-due.service"
   grep -qx 'ExecStart=%h/.local/bin/hub needs --page' "$REPO_ROOT/.config/systemd/user/hub-needs-page.service"
   # Negative control: the 2026-12-07 unit ran both inside the timeout, and a hand-off to a unit with no
