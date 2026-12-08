@@ -16,6 +16,7 @@ use hub_core::intake_review::{self, Review};
 use hub_core::outbox::{self, View};
 use hub_core::session_actions::{argv, System};
 use serde::Deserialize;
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::cache::EventCache;
@@ -26,6 +27,10 @@ use crate::{bad, cli, ApiResult};
 const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// The backstop for a change no event names (a sweep's kept answers), should none arrive.
 const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
+/// The review took 5.4 s at the median on razer: about four times that, under its TTL
+/// (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const REVIEW_EVERY: Duration = Duration::from_secs(20);
 
 /// The most text the page may save; the outbox holds asks waiting a sweep, not documents.
 const MAX_TEXT: usize = 64 * 1024;
@@ -51,7 +56,7 @@ pub struct ReviewCache(EventCache<Review, REVIEW_FOR_SECS>);
 
 impl ReviewCache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox"))
+        ReviewCache(EventCache::new(events, &REVIEW_KINDS, "inbox").at_most_every(REVIEW_EVERY))
     }
 
     pub fn clear(&self) {

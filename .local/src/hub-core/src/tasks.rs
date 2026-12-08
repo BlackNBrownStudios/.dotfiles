@@ -674,7 +674,7 @@ pub struct ProfileTotal {
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
 /// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
 /// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
