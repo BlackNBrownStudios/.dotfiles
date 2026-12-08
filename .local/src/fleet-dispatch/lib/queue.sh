@@ -630,7 +630,7 @@ start_item_prep() {
   local project; project=$(jq -r '.project // ""' <<<"$it")
   [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
   if [ -n "$project" ] && ! project_visible "$project"; then
-    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; return 5
+    say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden; return 5
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1
