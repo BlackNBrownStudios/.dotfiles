@@ -180,9 +180,19 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
-/// A number as jq prints it: whole numbers without a fraction.
+/// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
+/// double, NaN as null.
 pub fn num(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e17 {
+    if n.is_nan() {
+        "null".into()
+    } else if n.is_infinite() {
+        let max = "1.7976931348623157e+308";
+        if n < 0.0 {
+            format!("-{max}")
+        } else {
+            max.into()
+        }
+    } else if n.fract() == 0.0 && n.abs() < 1e17 {
         format!("{}", n as i64)
     } else {
         format!("{n}")
@@ -471,6 +481,13 @@ mod tests {
         assert_eq!(quote("a\"\\\n\u{1}"), r#""a\"\\\n\u0001""#);
         assert_eq!(num(4242.0), "4242");
         assert_eq!(num(2.5), "2.5");
+        assert_eq!(
+            num(f64::INFINITY),
+            "1.7976931348623157e+308",
+            "jq prints infinite so"
+        );
+        assert_eq!(num(f64::NEG_INFINITY), "-1.7976931348623157e+308");
+        assert_eq!(num(f64::NAN), "null");
     }
 
     #[test]

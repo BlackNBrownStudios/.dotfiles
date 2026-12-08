@@ -72,7 +72,9 @@ cmd_health() {
 
 # finding_limits -> FINDING_DEFAULTS with each kpi-thresholds finding_<name>=<number> over it, as one object
 finding_limits() {
-  { [ ! -r "$KPI_THRESHOLDS" ] || kpi_lines || true; } | bench_store finding-limits --defaults "$FINDING_DEFAULTS"
+  local file='{}'
+  [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
+  bench_store finding-limits --defaults "$FINDING_DEFAULTS" --overrides "$file"
 }
 
 # finding_facts <now> -> everything the rules read, as one object; a source that could not be read is
@@ -86,17 +88,17 @@ finding_facts() {
     --merges <(merge_rows "$t") --progress <(progress_cat)
 }
 
-# finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows. The rules
+# finding_rows <facts> [limits] -> one object per rule firing now. Pure: the same facts give the same rows. The rules
 # (blind, starved and what binds it, host-overload, throughput-drop) and their whys: src/bench/findings.rs.
-finding_rows() { bench_store finding-rows --limits "$(finding_limits)" --required "$FINDING_REQUIRED" <<<"$1"; }
+finding_rows() { bench_store finding-rows --limits "${2:-$(finding_limits)}" --required "$FINDING_REQUIRED" <<<"$1"; }
 
-# finding_stamp <now> -> rows on stdin with their episode. An episode is the time a rule first fired
+# finding_stamp <now> [limits] -> rows on stdin with their episode. An episode is the time a rule first fired
 # for a scope, and it outlives a gap shorter than finding_clear_min, so a rule that flickers is one
 # episode and a recurrence is a new one. The fact is what the ledger pages once.
 finding_stamp() {
   local prior=/dev/null
   [ -s "$FINDINGS" ] && prior=$FINDINGS
-  bench_store finding-stamp --now "$1" --limits "$(finding_limits)" --prior "$prior"
+  bench_store finding-stamp --now "$1" --limits "${2:-$(finding_limits)}" --prior "$prior"
 }
 
 # finding_blind <scope> <source> <conclusion> -> one unstamped row, for a source no rule could read
@@ -105,10 +107,11 @@ finding_blind() { bench_store finding-blind --scope "$1" --source "$2" --conclus
 # findings_run <now>: evaluate and append. Never fails the sample that calls it, and a failed evaluation
 # leaves a row, because no rows is what a healthy pass looks like.
 findings_run() {
-  local facts rows
+  local facts rows lim
   mkdir -p "$DIR"
-  { facts=$(finding_facts "$1") && [ -n "$facts" ] && rows=$(finding_rows "$facts" | finding_stamp "$1"); } \
-    || rows=$(finding_blind findings "fleet-bench" "the rules could not be evaluated, so nothing here is a healthy read" | finding_stamp "$1")
+  lim=$(finding_limits) || lim=''
+  { [ -n "$lim" ] && facts=$(finding_facts "$1") && [ -n "$facts" ] && rows=$(finding_rows "$facts" "$lim" | finding_stamp "$1" "$lim"); } \
+    || rows=$(finding_blind findings "fleet-bench" "the rules could not be evaluated, so nothing here is a healthy read" | finding_stamp "$1" "$lim")
   [ -z "$rows" ] || printf '%s\n' "$rows" >> "$FINDINGS"
   printf '%s\n' "$1" > "$FINDINGS_PASS"
 }

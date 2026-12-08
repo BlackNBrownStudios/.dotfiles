@@ -36,7 +36,7 @@ fn num_of(v: &Value) -> Option<f64> {
 }
 
 /// jq's `tonumber` on a string: `None` where it fails (a space, a hex or a word) or reads `nan`.
-pub fn tonum(s: &str) -> Option<f64> {
+fn tonum(s: &str) -> Option<f64> {
     let digits = s
         .bytes()
         .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
@@ -51,22 +51,17 @@ fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
-/// A number as jq interpolates it.
-fn shown(x: f64) -> String {
-    json::num(x)
-}
-
 /// `units`: `?` for null, else `round1`.
 fn units(x: Option<f64>) -> String {
-    x.map_or("?".into(), |x| shown(round1(x)))
+    x.map_or("?".into(), |x| json::num(round1(x)))
 }
 
 /// `dur`: seconds as `1.5h` from an hour, else `25m`.
 fn dur(s: f64) -> String {
     if s >= 3600.0 {
-        format!("{}h", shown(round1(s / 3600.0)))
+        format!("{}h", json::num(round1(s / 3600.0)))
     } else {
-        format!("{}m", shown((s / 60.0).round()))
+        format!("{}m", json::num((s / 60.0).round()))
     }
 }
 
@@ -85,7 +80,7 @@ fn vs_num(v: &Value, x: f64) -> Ordering {
 
 /// The finding_* bars: FINDING_DEFAULTS under kpi-thresholds, as `finding_limits` prints them.
 pub struct Limits {
-    pub pool_wait_s: f64,
+    pool_wait_s: f64,
     pool_idle_share: f64,
     pool_admitted_share: f64,
     merge_ratio: f64,
@@ -124,27 +119,14 @@ impl Limits {
     }
 }
 
-/// `grep -E '^finding_[a-z_]+='`.
-fn finding_line(l: &str) -> bool {
-    l.strip_prefix("finding_")
-        .and_then(|r| r.find('=').map(|i| &r[..i]))
-        .is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
-}
-
-/// finding_limits: `defaults` with each kpi-thresholds `finding_<name>=<number>` line over it; a
-/// line whose value is no number leaves the default.
-pub fn limits(defaults: &Value, kpi: &str) -> Result<Value, String> {
-    if !matches!(defaults, Value::Obj(_)) {
-        return Err("--defaults is not an object".into());
-    }
-    let mut file = Value::Obj(vec![]);
-    for line in kpi.split('\n').filter(|l| finding_line(l)) {
-        let mut parts = line.split('=');
-        let key = parts.next().unwrap_or_default();
-        put(&mut file, key, opt(parts.next().and_then(tonum)));
+/// finding_limits: `defaults` with each of `overrides` (kv_json of the kpi-thresholds finding_*
+/// lines, null where a value is no number) that is not null over it.
+pub fn limits(defaults: &Value, overrides: &Value) -> Result<Value, String> {
+    if !matches!(defaults, Value::Obj(_)) || !matches!(overrides, Value::Obj(_)) {
+        return Err("--defaults and --overrides are objects".into());
     }
     let mut out = defaults.clone();
-    for (k, v) in entries(&file) {
+    for (k, v) in entries(overrides) {
         if *v != Value::Null {
             put(&mut out, k, v.clone());
         }
@@ -160,11 +142,10 @@ pub fn limits(defaults: &Value, kpi: &str) -> Result<Value, String> {
 pub fn facts(
     t: i64,
     every: f64,
-    prom: Vec<Value>,
+    mut prom: Vec<Value>,
     merges: &str,
     progress: &[Value],
 ) -> Result<Value, String> {
-    let mut prom = prom;
     prom.resize(3, Value::Null);
     let (unfetched, merged) = merge_facts(merges)?;
     let mut live: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
@@ -463,16 +444,11 @@ fn bind_of(p: &Pool, l: &Limits) -> &'static str {
 fn pinned(p: &Pool) -> bool {
     let full = matches!((p.ms, p.mu), (Some(s), Some(u)) if s > 0.0 && u >= s);
     let want = p.want.as_deref().unwrap_or_default();
-    let sets: Vec<&str> = if want.is_empty() {
-        vec![]
-    } else {
-        want.split(" | ").collect()
-    };
     p.name == "other"
         && full
-        && !sets.is_empty()
-        && sets
-            .iter()
+        && !want.is_empty()
+        && want
+            .split(" | ")
             .all(|s| s.starts_with("host-") || s.contains(",host-"))
 }
 
@@ -505,7 +481,7 @@ fn pool_numbers(p: &Pool) -> Value {
 
 fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
     if p.off {
-        return format!("pool off, {} jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity", shown(p.waiting));
+        return format!("pool off, {} jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity", json::num(p.waiting));
     }
     let mut c = format!(
         "oldest job waited {} with {}/{} slots busy",
@@ -571,7 +547,7 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
             class,
             ev,
             why,
-            format!("{} jobs waiting", shown(p.waiting)),
+            format!("{} jobs waiting", json::num(p.waiting)),
         );
         put(&mut r, "repos", p.repos);
         put(&mut r, "bind", Value::Str(bind.into()));
@@ -603,9 +579,9 @@ fn host_overload(snaps: [&Value; 3], l: &Limits) -> Vec<Value> {
         let ev = (numbers, "3 samples", "cc:host_load1, cc:host_cores");
         let why = format!(
             "load {} on {} cores for 20m ({}x)",
-            shown(round1(v)),
-            shown(n),
-            shown(per)
+            json::num(round1(v)),
+            json::num(n),
+            json::num(per)
         );
         out.push(row(
             "host-overload",
@@ -661,11 +637,15 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
             "2h against 24h",
             "git log --first-parent, progress.jsonl",
         );
-        let (b, l2, l24) = (shown(round1(base)), shown(round1(a2)), shown(round1(a24)));
-        let why = format!("merges {}/h against {b}/h with sessions still working ({l2} live, usual {l24}): something between gate and merge binds", shown(now));
+        let (b, l2, l24) = (
+            json::num(round1(base)),
+            json::num(round1(a2)),
+            json::num(round1(a24)),
+        );
+        let why = format!("merges {}/h against {b}/h with sessions still working ({l2} live, usual {l24}): something between gate and merge binds", json::num(now));
         let cost = format!(
             "{} merges behind in 2h",
-            shown(((base - now) * 2.0).round())
+            json::num(((base - now) * 2.0).round())
         );
         out.push(row("throughput-drop", proj.clone(), "human", ev, why, cost));
     }
@@ -675,13 +655,16 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
 /// The newest row of each `[rule, scope]` among `rows`, in jq's `group_by` order (the last of
 /// equal epochs, as `max_by` keeps it).
 fn newest_each<'a>(rows: impl Iterator<Item = &'a Value>) -> Vec<&'a Value> {
-    let key = |r: &Value| Value::Arr(vec![r.at("rule").clone(), r.at("scope").clone()]);
+    // `[.rule, .scope]` compared as jq compares the pair, without building it
+    let key = |a: &Value, b: &Value| {
+        json::cmp(a.at("rule"), b.at("rule")).then_with(|| json::cmp(a.at("scope"), b.at("scope")))
+    };
     let mut rs: Vec<&Value> = rows.collect();
-    rs.sort_by(|a, b| json::cmp(&key(a), &key(b)));
+    rs.sort_by(|a, b| key(a, b));
     let mut out: Vec<&Value> = Vec::new();
     for r in rs {
         match out.last_mut() {
-            Some(last) if key(last) == key(r) => {
+            Some(last) if key(last, r).is_eq() => {
                 if json::cmp(r.at("epoch"), last.at("epoch")).is_ge() {
                     *last = r;
                 }
@@ -772,11 +755,9 @@ pub fn open(store: &[Value], t: i64, last: i64, l: &Limits) -> Vec<Value> {
 
 /// The first of `rows` with the least epoch (`min_by(.epoch)`), its epoch; null when none.
 fn first_epoch<'a>(rows: impl Iterator<Item = &'a Value>) -> Value {
-    rows.fold(None::<&Value>, |m, r| match m {
-        Some(m) if json::cmp(r.at("epoch"), m.at("epoch")).is_ge() => Some(m),
-        _ => Some(r),
-    })
-    .map_or(Value::Null, |r| r.at("epoch").clone())
+    // Iterator::min_by keeps the first of equal minima, as jq's does
+    rows.min_by(|a, b| json::cmp(a.at("epoch"), b.at("epoch")))
+        .map_or(Value::Null, |r| r.at("epoch").clone())
 }
 
 /// loop_episodes: one object per finding episode begun since `since` and seen on two samples or
@@ -824,7 +805,7 @@ pub fn loop_episodes(
 
 /// One episode's loop object from its rows `g` and the responses to its fact.
 fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value {
-    let rs: Vec<&Value> = rs.cloned().unwrap_or_default();
+    let mut rs: Vec<&Value> = rs.cloned().unwrap_or_default();
     let human = first_epoch(
         g.iter()
             .copied()
@@ -835,19 +816,12 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
             .copied()
             .filter(|r| r.at("action").as_str() != Some("paged")),
     );
+    // Iterator::max_by keeps the last of equal maxima, as jq's does
     let last = g
         .iter()
-        .fold(g[0], |m, r| {
-            if json::cmp(r.at("epoch"), m.at("epoch")).is_ge() {
-                r
-            } else {
-                m
-            }
-        })
-        .at("epoch")
-        .clone();
-    let mut sorted = rs.clone();
-    sorted.sort_by(|a, b| json::cmp(a.at("epoch"), b.at("epoch")));
+        .max_by(|a, b| json::cmp(a.at("epoch"), b.at("epoch")))
+        .map_or(Value::Null, |r| r.at("epoch").clone());
+    rs.sort_by(|a, b| json::cmp(a.at("epoch"), b.at("epoch")));
     let first = g[0];
     let first_min = match (num_of(&acted), num_of(first.at("episode"))) {
         (Some(a), Some(e)) => Value::Num(((a - e) / 60.0).round()),
@@ -865,7 +839,7 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
         ("human_at", human),
         (
             "responses",
-            Value::Arr(sorted.iter().map(|r| r.at("action").clone()).collect()),
+            Value::Arr(rs.iter().map(|r| r.at("action").clone()).collect()),
         ),
         ("first_response_min", first_min),
         ("dark", Value::Bool(dark)),
@@ -955,23 +929,23 @@ mod tests {
     }
 
     #[test]
-    fn limits_lay_each_numeric_finding_line_over_the_defaults() {
-        let kpi = "revert_rate_max=0.1\nfinding_clear_min=30\nfinding_demand_ratio=0.5x\nfinding_Bad=1\n finding_live_floor=0\n";
-        let l = limits(&v(DEFAULTS), kpi).expect("limits");
+    fn limits_lay_each_override_that_is_a_number_over_the_defaults() {
+        let o = v(r#"{"finding_clear_min":30,"finding_demand_ratio":null,"finding_new":1}"#);
+        let l = limits(&v(DEFAULTS), &o).expect("limits");
         assert_eq!(l.at("finding_clear_min"), &Value::Num(30.0));
         assert_eq!(
             l.at("finding_demand_ratio"),
             &Value::Num(0.7),
-            "no number keeps the default"
+            "null keeps the default"
         );
+        assert_eq!(l.at("finding_new"), &Value::Num(1.0));
+        let keys: Vec<&str> = entries(&l).iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
-            l.at("finding_live_floor"),
-            &Value::Num(0.9),
-            "an indented line is no line"
+            keys[8], "finding_clear_min",
+            "an override keeps the default's place"
         );
-        assert_eq!(l.at("revert_rate_max"), &Value::Null);
-        assert_eq!(l.at("finding_Bad"), &Value::Null);
-        assert!(limits(&v("[]"), "").is_err());
+        assert!(limits(&v("[]"), &v("{}")).is_err());
+        assert!(limits(&v(DEFAULTS), &v("null")).is_err());
         assert!(Limits::parse("{}").is_err(), "a missing bar fails");
     }
 

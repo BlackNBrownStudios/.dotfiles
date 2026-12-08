@@ -64,11 +64,7 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
 
 /// The one JSON value on stdin (a board report).
 fn stdin_value() -> Result<json::Value, Fail> {
-    let mut s = String::new();
-    std::io::stdin()
-        .read_to_string(&mut s)
-        .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-    json::stream(&s)
+    json::stream(&text_of(None)?)
         .next()
         .and_then(Result::ok)
         .map(|(v, _)| v)
@@ -125,20 +121,32 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
-        op => return finding_op(c, op),
+        "finding-limits" => op_limits(c)?,
+        "finding-facts" => op_facts(c)?,
+        "finding-rows" => op_rows(c)?,
+        "finding-stamp" => op_stamp(c)?,
+        "finding-blind" => op_blind(c)?,
+        "findings-open" => op_open(c)?,
+        "loop-episodes" => op_loop(c)?,
+        "health-rows" => op_health(c)?,
+        op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
 }
 
 /// The whole text of stdin, or of the file a flag names.
+/// A bad byte reads as U+FFFD, as jq reads it.
 fn text_of(path: Option<&str>) -> Result<String, Fail> {
-    let mut s = String::new();
-    let r = match path {
-        None => std::io::stdin().read_to_string(&mut s).map(|_| ()),
-        Some(p) => std::fs::read(p).map(|b| s = String::from_utf8_lossy(&b).into_owned()),
-    };
-    r.map_err(|e| Fail::Read(format!("{}: {e}", path.unwrap_or("stdin"))))?;
-    Ok(s)
+    match path {
+        Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
+        None => {
+            let mut b = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut b)
+                .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        }
+    }
 }
 
 /// Every JSON value in the file a flag names.
@@ -155,27 +163,15 @@ fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
     print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
 }
 
-/// The findings ops (findings.rs); any other op is a usage error.
-fn finding_op(c: &Call, op: &str) -> Result<(), Fail> {
-    let f: fn(&Call) -> Result<(), Fail> = match op {
-        "finding-limits" => op_limits,
-        "finding-facts" => op_facts,
-        "finding-rows" => op_rows,
-        "finding-stamp" => op_stamp,
-        "finding-blind" => op_blind,
-        "findings-open" => op_open,
-        "loop-episodes" => op_loop,
-        "health-rows" => op_health,
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    f(c)
-}
-
+/// finding-limits: the defaults with each override that is a number over them.
 fn op_limits(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--defaults"])?;
-    let d = json::parse(need(c, "--defaults")?)
-        .ok_or("finding-limits: --defaults is not JSON".to_string())?;
-    print_lines(&[findings::limits(&d, &text_of(None)?).map_err(Fail::Read)?])
+    flags_only(c, &["--defaults", "--overrides"])?;
+    let json_of = |flag: &str| -> Result<json::Value, Fail> {
+        let text = need(c, flag)?;
+        json::parse(text).ok_or_else(|| Fail::Read(format!("finding-limits: {flag} is not JSON")))
+    };
+    let (d, o) = (json_of("--defaults")?, json_of("--overrides")?);
+    print_lines(&[findings::limits(&d, &o).map_err(Fail::Read)?])
 }
 
 fn op_facts(c: &Call) -> Result<(), Fail> {
@@ -199,10 +195,7 @@ fn op_stamp(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--now", "--limits", "--prior"])?;
     let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
     let prior = values_of(c, "--prior")?;
-    let rows = json::stream(&text_of(None)?)
-        .map(|r| r.map(|(v, _)| v))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| Fail::Read("stdin: not JSON".into()))?;
+    let rows = board::values_in(&text_of(None)?, "stdin").map_err(Fail::Read)?;
     print_lines(&findings::stamp(rows, &prior, t, &l))
 }
 
