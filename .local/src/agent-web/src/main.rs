@@ -132,7 +132,7 @@ struct AppState {
     actions: feed::Cache,
     work: worklog::Cache,
     intake: intake::Cache,
-    /// Flow's inbox panel's read (`outbox::review`).
+    /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
     schedules: schedules::Cache,
     stack: stack::Cache,
@@ -320,7 +320,6 @@ fn log_routes() -> Router<Shared> {
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
         .route("/api/log/intake/hours", get(intake::hours))
-        .route("/api/outbox/review", get(outbox::review))
 }
 
 /// Every route, behind the layers each one needs.
@@ -354,7 +353,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(flow_strip))
+        .route("/api/flow", get(tasks::rail))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -1129,24 +1128,6 @@ struct PoolQuery {
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
     let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
-}
-
-/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds.
-async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
-    // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
-    queue.verdict = Some(verdict);
-    tokio::task::spawn_blocking(move || {
-        let read = hub_core::pipeline::read();
-        let stages = hub_core::stage_switch::Stages::read();
-        let now = chrono::Utc::now().timestamp();
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
-        serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
-    })
-    .await
-    .map(Json)
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// The reads that head the front pages: the Overview's vitals and sections, then Home's chain strip and card grid.

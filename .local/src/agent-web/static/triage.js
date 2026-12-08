@@ -3,8 +3,9 @@
 // picked): one row per line waiting in the outbox and in each project's `## Inbox`, the lines the
 // rail counts (notes-cli `board --json` `inbox`), with who put it there, how long it has waited,
 // why it is held and the answer a triage dry run kept for it (hub_core::intake_review). It is the
-// shared table (tblTab, view keys under `i`): GET /api/outbox/review narrows the review agent-web
-// keeps in its event cache and sends the page of rows with their summary. Every button is a row of the action table, so the page writes nothing
+// shared table (tblTab, view keys under `i`): GET /api/tasks/inbox is the inbox stage of the tasks
+// list, one tasks row per line with the line itself as its `detail`, and sends the page of rows
+// with their summary. Every button is a row of the action table, so the page writes nothing
 // itself: Propose is `intake-propose` (the dry run that keeps answers), File as, Dup of and Skip
 // change a kept answer (`intake-change`), To sheet sets it to file the line on the human's sheet
 // (`intake-change` with lane human, QUEUE.md's `to-sheet` exit), Apply files the approved ones
@@ -19,9 +20,11 @@
 // autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
 // the server's copy (outbox.rs REVIEW_KINDS); change both together. A resync reads at once (flowQ).
 const TRI_EVENT_IDLE_MS = 5000;
-// The columns drawn, by the summary's keys (hub_core::intake_review `Row for Line`); `lane` is
-// not drawn, so its facet sits in the bar. The approve box leads the line, the buttons follow the answer.
-const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], since: ["age", "n"], held: ["why held"], answer: ["kept answer"] };
+// The columns drawn, by the tasks row's keys (hub_core::tasks::Row): `title` is the line, `since`
+// its day, `hold` why it is held and `answer` the kept answer; `lane` is not drawn, so its facet
+// sits in the bar. The approve box leads the line, the buttons follow the answer.
+const TRI_COLS = { title: ["line"], project: ["project"], source: ["source"], since: ["age", "n"], hold: ["why held"], answer: ["kept answer"] };
+const TRI_API = "/api/tasks/inbox";
 
 // The inbox is a table on the shared table (table.js `tblTab`, docs/dashboards.md rule 7): the
 // server applies the view under the `i` keys (`iq is isort idir ipg`) and sends one page with its
@@ -29,7 +32,7 @@ const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], sin
 // same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
 // so a filter or a page change keeps them; `busy` names the action running.
 const tri = tblTab({
-  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review",
+  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: TRI_API,
   hint: "search, or project:dotfiles source:red -lane:agent",
   shown: () => st.tab === "flow" && !!$("q-inbox"),
   state: { approved: new Set(), busy: "", said: null, built: false, timer: null },
@@ -47,14 +50,15 @@ function triKeep() {
 }
 
 const triRead = () => tri.refresh();
-const triRows = () => tri.data?.rows || [];
+// Each row's line (hub_core::intake_review `Line`) is its `detail`.
+const triRows = () => (tri.data?.rows || []).map((r) => r.detail).filter(Boolean);
 
 // An outbox line has no sheet lane; a project's line names the sheet it waits on (hub_core
 // intake_review `lane`), so a project that happens to be named `outbox` is still a project.
 const triOutbox = (l) => l.lane == null;
 const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
-function triLine(l, i, opts) {
+function triLine(l, i, opts, cols = Object.keys(TRI_COLS)) {
   const says = l.off ? `${l.held || "inbox off"}: no sweep reads it` : l.says || "no kept answer yet: Propose keeps one";
   const can = !l.off && !tri.busy;
   const kept = can && l.hash;
@@ -72,17 +76,20 @@ function triLine(l, i, opts) {
     acts.push(`<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${dis(can)}><option value="">Move to...</option>${opts}</select>`);
   }
   acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(!tri.busy)}>Drop</button>`);
-  const age = l.since != null ? ago(l.since) : "-";
-  const held = l.held ? `<span class="warn">${esc(l.held)}</span>` : "";
-  const cells = [`${box} ${esc(l.text)}`, triFrom(l), esc(l.source || ""), age, held, `<div class="muted">${esc(says)}</div><div class="cline">${acts.join(" ")}</div>`];
-  return `<tr${l.off ? ' class="muted"' : ""}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+  const cell = {
+    title: `${box} ${esc(l.text)}`, project: triFrom(l), source: esc(l.source || ""), since: l.since != null ? ago(l.since) : "-",
+    hold: l.held ? `<span class="warn">${esc(l.held)}</span>` : "", answer: `<div class="muted">${esc(says)}</div><div class="cline">${acts.join(" ")}</div>`,
+  };
+  // The cells in the server's column order, as tblHead draws the headers.
+  return `<tr${l.off ? ' class="muted"' : ""}>${cols.map((k) => `<td>${cell[k] ?? ""}</td>`).join("")}</tr>`;
 }
 
 function triBody(d) {
-  const rows = d?.rows || [];
+  const rows = triRows();
   if (!rows.length) return tblEmpty(d.table, "Nothing waits in the outbox or a project's inbox.");
   const opts = (d.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-  return tblPanel(tblHead(d.table, TRI_COLS), rows.map((l, i) => triLine(l, i, opts)));
+  const cols = d.table.columns.map((c) => c.key).filter((k) => TRI_COLS[k]);
+  return tblPanel(tblHead(d.table, TRI_COLS), rows.map((l, i) => triLine(l, i, opts, cols)));
 }
 
 // A project's `#inbox/off` switch: its state, a click flips it.
@@ -127,7 +134,7 @@ async function triRun(name, params, ask) {
   tri.busy = name; tri.said = null;
   triRender();
   try {
-    const r = await mutate({ action: name, params, ask, invalidates: ["/api/outbox/review"], throws: true });
+    const r = await mutate({ action: name, params, ask, invalidates: [TRI_API], throws: true });
     if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
   tri.busy = "";
@@ -141,7 +148,7 @@ async function triSet(key, value) {
   tri.busy = "inbox"; tri.said = null;
   triRender();
   try {
-    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, invalidates: ["/api/outbox/review", "/api/settings"], throws: true });
+    await mutate({ route: "/api/settings/project", params: { profile, name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   tri.busy = "";
