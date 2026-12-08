@@ -139,7 +139,7 @@ async function abRun(key) {
   AB.msg[key] = { text: `${what}: running.` };
   abRedraw(key);
   try {
-    const out = await post(`/api/action/${encodeURIComponent(r.name)}`, body);
+    const out = await mutate({ action: r.name, params: body, throws: true });
     AB.msg[key] = { text: `${what}: done.${out && out.output ? "\n" + out.output : ""}` };
     delete AB.armed[key];
     delete AB.vals[key];

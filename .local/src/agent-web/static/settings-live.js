@@ -162,7 +162,7 @@ async function settingsRenew() {
   l.busy = true; l.err = "";
   settingsRender();
   try {
-    const r = await actRun("renew", {}, "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.");
+    const r = await mutate({ action: "renew", ask: "Renew the fleet lease from this machine? It takes the lease when free, and starts or stops the singletons here to match.", throws: true });
     if (r) l.out = r.output || "Renewed.";
   } catch (e) { l.err = e.message; }
   l.busy = false;
@@ -227,7 +227,8 @@ async function settingsLiveAct(kind, arg, undo = null) {
   settingsRender();
   try {
     const body = undo ? undo.body : liveReq(kind, arg);
-    await (LIVE_ACTIONS[undo ? undo.kind : kind] ? actRun(LIVE_ACTIONS[undo ? undo.kind : kind], body, true) : post(`/api/settings/${LIVE_ROUTES[kind]}`, body));
+    const action = LIVE_ACTIONS[undo ? undo.kind : kind];
+    await mutate(action ? { action, params: body, ask: true, throws: true } : { route: `/api/settings/${LIVE_ROUTES[kind]}`, params: body, throws: true });
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
