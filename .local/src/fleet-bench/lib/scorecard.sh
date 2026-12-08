@@ -302,12 +302,15 @@ bottleneck_check_stalled() {
 # exit 2 when the bound is unset or Prometheus gave no pool series. A pool under 0.1 job-hours has no row, so a
 # bound under 0.1 would never trip for it.
 bottleneck_check_pools() {
-  local t="$1" max data out
+  local t="$1" max data out rc
   max=$(bottleneck_bound pool_wait_hours_max) || { say "bottleneck --check pools: no pool_wait_hours_max in $KPI_THRESHOLDS"; return 2; }
   data=$(bottleneck_data "$t" pools) || { say "bottleneck --check pools: its source cannot be read"; return 2; }
-  # exit 1 here is a row with no hours: the data itself was read above
-  out=$(bench_store bottleneck-pools --json <(printf '%s\n' "$data") --max "$max" --win "$BENCH_WINDOW_H" 2>/dev/null) ||
-    { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
+  # The op's exit 1 is a row with no hours (its input is the data read above); any other failure,
+  # a stale build's 78 or a usage 64, keeps its own stderr and names the op, never Prometheus.
+  out=$(bench_store bottleneck-pools --json <(printf '%s\n' "$data") --max "$max" --win "$BENCH_WINDOW_H" 2>&1)
+  rc=$?
+  [ "$rc" != 1 ] || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
+  [ "$rc" = 0 ] || { say "bottleneck --check pools: fleet-bench store bottleneck-pools failed (exit $rc): $out"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
