@@ -9,8 +9,17 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `review-merged --since EPOCH --cfg JSON --ci FILE --dir DIR [REPO FILE]...`: the merged PRs a
+//!   review counts, from the outcomes in DIR and each repo's PR store array in its FILE.
+//! - `review-keep-newest --ci FILE`: the CI rows, the newest of each PR only.
+//! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: one
+//!   merged PR's CI row from its JSON, its ledger runs and its changed paths.
+//! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
+//!   `review-sections-table --top N` renders it.
+//! - `review-prs --now EPOCH --lim JSON --off JSON --prs FILE --items FILE --branches FILE`: the open
+//!   PRs classed and the idle unowned branches.
 
-use super::{board, outcomes};
+use super::{board, outcomes, review};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -35,6 +44,11 @@ fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
     if let Some(w) = c.words.first() {
         return Err(format!("{}: no word {w}", c.op));
     }
+    known_flags(c, known)
+}
+
+/// Refuses a flag outside `known`.
+fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
@@ -49,6 +63,27 @@ fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
     need(c, flag)?
         .parse()
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
+}
+
+/// A flag's value read as one JSON value (jq's `--argjson`).
+fn json_flag(c: &Call, flag: &str) -> Result<json::Value, String> {
+    json::parse(need(c, flag)?).ok_or_else(|| format!("{}: {flag} is not JSON", c.op))
+}
+
+/// The values of the file a flag names (jq's `--slurpfile`).
+fn slurp(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// The newest outcome row of each session in `dir`, in session order.
+fn outcome_rows(dir: &str) -> Result<Vec<json::Value>, Fail> {
+    let files = outcomes::files(Path::new(dir)).map_err(Fail::Read)?;
+    let rows = outcomes::newest(&files, None).map_err(Fail::Read)?;
+    rows.values()
+        .map(|t| {
+            json::parse(t).ok_or_else(|| Fail::Read(format!("an outcome row is not JSON: {t}")))
+        })
+        .collect()
 }
 
 /// The one JSON value on stdin (a board report).
@@ -114,9 +149,93 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
+        op if op.starts_with("review-") => review_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
+}
+
+/// review.sh's ops (src/bench/review.rs).
+fn review_op(c: &Call) -> Result<(), Fail> {
+    let line = |v: json::Value| v.to_json() + "\n";
+    let text = match c.op.as_str() {
+        "review-merged" => {
+            known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
+            if c.words.len() % 2 == 1 {
+                return Err(Fail::Usage(
+                    "review-merged: words come as repo and file pairs".into(),
+                ));
+            }
+            let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
+            let listed = c
+                .words
+                .chunks(2)
+                .map(|w| Ok((w[0].clone(), board::first(Path::new(&w[1]))?)))
+                .collect::<Result<Vec<_>, String>>()
+                .map_err(Fail::Read)?;
+            let (ci, rows) = (slurp(c, "--ci")?, outcome_rows(need(c, "--dir")?)?);
+            review::merged(since, &cfg, &ci, &rows, &listed)
+        }
+        "review-keep-newest" => {
+            flags_only(c, &["--ci"])?;
+            review::keep_newest(slurp(c, "--ci")?)
+        }
+        "review-row" => {
+            flags_only(
+                c,
+                &[
+                    "--repo",
+                    "--number",
+                    "--session",
+                    "--cfg",
+                    "--pr",
+                    "--runs",
+                    "--paths",
+                ],
+            )?;
+            let (number, cfg) = (json_flag(c, "--number")?, json_flag(c, "--cfg")?);
+            let p = review::Pr {
+                repo: need(c, "--repo")?,
+                number,
+                sid: need(c, "--session")?,
+            };
+            let pr = board::first(Path::new(need(c, "--pr")?)).map_err(Fail::Read)?;
+            let runs = board::first(Path::new(need(c, "--runs")?)).map_err(Fail::Read)?;
+            let f = need(c, "--paths")?;
+            let paths = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+            review::ci_row(p, &cfg, &pr, &runs, &String::from_utf8_lossy(&paths)).map(line)
+        }
+        "review-sections" => {
+            flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
+            let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
+            let (ci, rows) = (slurp(c, "--ci")?, outcome_rows(need(c, "--dir")?)?);
+            review::sections(t, days, &rows, &ci).map(line)
+        }
+        "review-sections-table" => {
+            flags_only(c, &["--top"])?;
+            let top = whole::<i64>(c, "--top")?;
+            Ok(review::sections_table(&stdin_value()?, top))
+        }
+        "review-prs" => {
+            flags_only(
+                c,
+                &["--now", "--lim", "--off", "--prs", "--items", "--branches"],
+            )?;
+            let (t, lim, off) = (
+                whole::<i64>(c, "--now")?,
+                json_flag(c, "--lim")?,
+                json_flag(c, "--off")?,
+            );
+            let (prs, items, br) = (
+                slurp(c, "--prs")?,
+                slurp(c, "--items")?,
+                slurp(c, "--branches")?,
+            );
+            review::open_prs(t, &lim, &off, &prs, &items, &br).map(line)
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    print(&text.map_err(Fail::Read)?)
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -171,6 +290,74 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
+        let merged = [
+            "review-merged",
+            "--since",
+            "1",
+            "--cfg",
+            "{}",
+            "--ci",
+            "/c",
+            "--dir",
+            "/d",
+        ];
+        assert_eq!(
+            run_args(&[&merged[..], &["o/r"]].concat()),
+            EX_USAGE,
+            "a repo with no file"
+        );
+        assert_eq!(run_args(&[&merged[..], &["--x", "1"]].concat()), EX_USAGE);
+        assert_eq!(
+            run_args(&merged.map(|a| if a == "{}" { "{" } else { a })),
+            EX_USAGE
+        );
+        assert_eq!(
+            run_args(&["review-row", "--repo", "o/r", "--number", "x"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["review-sections-table", "--top", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["review-prs", "--now", "1"]), EX_USAGE);
+        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
+    }
+
+    #[test]
+    fn review_reads_its_files_and_fails_on_a_bad_one() {
+        let s = Scratch::new("bench-review-cli");
+        let (ci, d) = (s.0.join("ci"), s.0.join("out").display().to_string());
+        write(&ci, "{\"repo\":\"o/a\",\"number\":1,\"merged_epoch\":1}\n");
+        let ci = ci.display().to_string();
+        assert_eq!(run_args(&["review-keep-newest", "--ci", &ci]), 0);
+        let merged = [
+            "review-merged",
+            "--since",
+            "1",
+            "--cfg",
+            "{}",
+            "--ci",
+            &ci,
+            "--dir",
+            &d,
+        ];
+        assert_eq!(run_args(&merged), 0);
+        assert_eq!(
+            run_args(&[&merged[..], &["o/r", "/no/such/file"]].concat()),
+            1
+        );
+        let sections = [
+            "review-sections",
+            "--dir",
+            &d,
+            "--ci",
+            &ci,
+            "--now",
+            "9",
+            "--days",
+            "1",
+        ];
+        assert_eq!(run_args(&sections), 0);
+        write(&s.0.join("bad"), "{");
+        let bad = s.0.join("bad").display().to_string();
+        assert_eq!(run_args(&["review-keep-newest", "--ci", &bad]), 1);
     }
 
     #[test]
