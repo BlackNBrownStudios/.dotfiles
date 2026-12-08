@@ -433,12 +433,12 @@ blocker_ask() {
 ask_sessions() { sed -n 's/^claude_session: \(..*\)$/\1/p' "$1" 2>/dev/null; }
 
 # attach_session <file> <sid>: one more session waits on the ask, once. Fails, writing nothing, when
-# the ask was answered or cancelled since it was found; a routed one (its `routed_hold:`) stays open
-# until its hold's release answers it.
+# the ask was answered or cancelled since it was found; a routed one stays open while its hold stands
+# (routed_hold_stands).
 attach_session() {
   (
     command -v flock >/dev/null 2>&1 && flock 9
-    [ "$(field "$1" status)" = pending ] || is_routed "$1" || exit 1
+    [ "$(field "$1" status)" = pending ] || routed_hold_stands "$1" || exit 1
     grep -qxF "claude_session: $2" "$1" || printf 'claude_session: %s\n' "$2" >> "$1"
   ) 9>"$(dirname "$1")/.lock" || return 1
   queue_changed
@@ -450,7 +450,7 @@ attach_session() {
 # for: the session waits on that hold, told on its release, and post exits 2 as a routed post does.
 joined_reply() {
   local id; id="$(basename "$1" .md)"
-  if [ "$(field "$1" status)" = cancelled ]; then
+  if is_routed "$1"; then
     echo "agent-ask post: no ask filed: $3 is already an action on the human's sheet (ask $id); work that needs it waits on 'agent-hold check $(field "$1" routed_hold)', and its release tells this session." >&2
     return 2
   fi

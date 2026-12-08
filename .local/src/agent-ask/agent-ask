@@ -113,7 +113,8 @@
 #   agent-ask assume-due                answer every armed ask whose wait has passed, once it
 #                                       re-checks, and every ask whose check passes on its
 #                                       host; judge once more one ask whose judge
-#                                       call post's guard ended; run `expire`; put an agent-answered ask
+#                                       call post's guard ended; answer each routed ask whose hold
+#                                       is gone (settle_released); run `expire`; put an agent-answered ask
 #                                       something still holds back to pending (agent-ask-due.service,
 #                                       which fleet-state.service starts each pass)
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it

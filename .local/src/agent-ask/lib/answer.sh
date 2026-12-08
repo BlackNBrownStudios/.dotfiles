@@ -308,15 +308,15 @@ record_answer() {
 # released its hold, which carried the ask (agent-hold set --ask): the ask is answered `done` by
 # hold and delivered as any answer is, typed into each live session on it and its resume run (a
 # `reopen` restarts the sessions that closed over it). Once only: record_answer takes a cancelled
-# routed ask, and the answer makes it answered. Refused while the hold still stands.
+# routed ask, and the answer makes it answered. Refused unless agent-hold reads the hold free.
 cmd_released() {
   local id="${1:-}" hold="${2:-}" f
   [ -n "$id" ] && [ -n "$hold" ] || { echo "usage: agent-ask released <id> <hold>" >&2; return 2; }
   f="$(find_ask "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" routed_hold)" = "$hold" ] || { echo "agent-ask: $id was not routed to hold $hold" >&2; return 1; }
-  ! hold_stands "$hold" || { echo "agent-ask: hold $hold still stands; agent-hold release $hold answers $id" >&2; return 1; }
-  record_answer "$f" hold done answer_note "the human did it: hold $hold released" \
+  hold_free "$hold" || { echo "agent-ask: hold $hold still stands (or could not be read); agent-hold release $hold answers $id" >&2; return 1; }
+  record_answer "$f" hold done answer_note "hold $hold released: the action is done" \
       delivery queued delivery_at "$(now_iso)" ||
     { echo "agent-ask: $id is $(field "$f" status), not a routed ask waiting on its hold" >&2; return 1; }
   delivery_changed

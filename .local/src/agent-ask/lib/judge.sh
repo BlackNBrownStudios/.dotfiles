@@ -395,13 +395,15 @@ route_physical() {
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
   [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
-  if ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+  # routed_hold first: it is inert on a pending ask (is_routed), and an ask cancelled without it
+  # would be one no release answers.
+  if ! fm_set "$f" routed_hold "$hold" ||
+      ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
     echo "agent-ask $when: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  fm_set "$f" routed_hold "$hold"
   echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
 }
 
@@ -415,6 +417,12 @@ hold_stands() {
   # shellcheck disable=SC2086 # a word list
   $AGENT_ASK_HOLD_CMD check --no-caller "$1" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 1 ]
+}
+
+# hold_free <hold>: agent-hold check reads it free (exit 0); held or unreadable reads as not.
+hold_free() {
+  # shellcheck disable=SC2086 # a word list
+  $AGENT_ASK_HOLD_CMD check --no-caller "$1" >/dev/null 2>&1
 }
 
 # routed_hold_stands <file>: the ask was routed and its hold is still set, so the human has not done
