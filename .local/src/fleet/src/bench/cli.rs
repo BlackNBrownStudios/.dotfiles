@@ -9,8 +9,19 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `finding-limits --defaults JSON`: FINDING_DEFAULTS under the kpi-thresholds lines on stdin.
+//! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
+//!   rules read, from the three snapshots, merge_rows' text and the progress samples.
+//! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
+//! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
+//! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
+//! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
+//! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
+//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
+//!
+//! The finding ops print one compact JSON value a line, as `jq -c`.
 
-use super::{board, outcomes};
+use super::{board, findings, outcomes};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -114,9 +125,121 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
+        op => return finding_op(c, op),
     }
     Ok(())
+}
+
+/// The whole text of stdin, or of the file a flag names.
+fn text_of(path: Option<&str>) -> Result<String, Fail> {
+    let mut s = String::new();
+    let r = match path {
+        None => std::io::stdin().read_to_string(&mut s).map(|_| ()),
+        Some(p) => std::fs::read(p).map(|b| s = String::from_utf8_lossy(&b).into_owned()),
+    };
+    r.map_err(|e| Fail::Read(format!("{}: {e}", path.unwrap_or("stdin"))))?;
+    Ok(s)
+}
+
+/// Every JSON value in the file a flag names.
+fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+fn limits_of(c: &Call) -> Result<findings::Limits, Fail> {
+    findings::Limits::parse(need(c, "--limits")?).map_err(Fail::Read)
+}
+
+/// One compact value a line.
+fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
+    print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
+}
+
+/// The findings ops (findings.rs); any other op is a usage error.
+fn finding_op(c: &Call, op: &str) -> Result<(), Fail> {
+    let f: fn(&Call) -> Result<(), Fail> = match op {
+        "finding-limits" => op_limits,
+        "finding-facts" => op_facts,
+        "finding-rows" => op_rows,
+        "finding-stamp" => op_stamp,
+        "finding-blind" => op_blind,
+        "findings-open" => op_open,
+        "loop-episodes" => op_loop,
+        "health-rows" => op_health,
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    };
+    f(c)
+}
+
+fn op_limits(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--defaults"])?;
+    let d = json::parse(need(c, "--defaults")?)
+        .ok_or("finding-limits: --defaults is not JSON".to_string())?;
+    print_lines(&[findings::limits(&d, &text_of(None)?).map_err(Fail::Read)?])
+}
+
+fn op_facts(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
+    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
+    let merges = text_of(Some(need(c, "--merges")?))?;
+    let (prom, progress) = (values_of(c, "--prom")?, values_of(c, "--progress")?);
+    let f = findings::facts(t, every as f64, prom, &merges, &progress).map_err(Fail::Read)?;
+    print_lines(&[f])
+}
+
+fn op_rows(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--limits", "--required"])?;
+    let req = json::parse(need(c, "--required")?)
+        .ok_or("finding-rows: --required is not JSON".to_string())?;
+    let l = limits_of(c)?;
+    print_lines(&findings::rows(&stdin_value()?, &l, &req))
+}
+
+fn op_stamp(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--limits", "--prior"])?;
+    let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
+    let prior = values_of(c, "--prior")?;
+    let rows = json::stream(&text_of(None)?)
+        .map(|r| r.map(|(v, _)| v))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Fail::Read("stdin: not JSON".into()))?;
+    print_lines(&findings::stamp(rows, &prior, t, &l))
+}
+
+fn op_blind(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--scope", "--source", "--conclusion"])?;
+    let (scope, source) = (need(c, "--scope")?, need(c, "--source")?);
+    print_lines(&[findings::blind(scope, source, need(c, "--conclusion")?)])
+}
+
+fn op_open(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--now", "--limits", "--store", "--pass"])?;
+    let t = whole::<i64>(c, "--now")?;
+    // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
+    let last = std::fs::read_to_string(need(c, "--pass")?).ok();
+    let last = last
+        .and_then(|s| s.trim_end_matches('\n').parse().ok())
+        .unwrap_or(0);
+    let store = values_of(c, "--store")?;
+    print_lines(&findings::open(&store, t, last, &limits_of(c)?))
+}
+
+fn op_loop(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &["--now", "--since", "--limits", "--findings", "--responses"],
+    )?;
+    let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
+    let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
+    let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
+    print_lines(&eps)
+}
+
+fn op_health(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--parts", "--tags"])?;
+    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
+    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
+    print(&findings::health_rows(&parts, &tags))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -190,6 +313,55 @@ mod tests {
         write(&s.0.join("rows"), "");
         assert_eq!(
             run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
+            0
+        );
+    }
+
+    #[test]
+    fn a_finding_op_without_its_flags_is_a_usage_error_and_a_bad_file_exits_1() {
+        assert_eq!(run_args(&["finding-blind", "--scope", "s"]), EX_USAGE);
+        assert_eq!(run_args(&["finding-rows", "--required", "[]"]), EX_USAGE);
+        assert_eq!(run_args(&["finding-stamp", "--now", "x"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["findings-open", "--now", "1", "--extra", "1"]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
+        assert_eq!(run_args(&["health-rows", "--parts", "/p"]), EX_USAGE);
+        let s = Scratch::new("bench-cli-findings");
+        write(&s.0.join("bad.jsonl"), "{\"epoch\":\n");
+        let bad = s.0.join("bad.jsonl").display().to_string();
+        let lim = r#"{"finding_clear_min":60}"#;
+        assert_eq!(
+            run_args(&[
+                "findings-open",
+                "--now",
+                "1",
+                "--limits",
+                lim,
+                "--store",
+                &bad,
+                "--pass",
+                &bad
+            ]),
+            1,
+            "a limits object short of a bar"
+        );
+        let missing = s.0.join("none").display().to_string();
+        assert_eq!(
+            run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
+            1
+        );
+        assert_eq!(
+            run_args(&[
+                "finding-blind",
+                "--scope",
+                "s",
+                "--source",
+                "x",
+                "--conclusion",
+                "c"
+            ]),
             0
         );
     }
