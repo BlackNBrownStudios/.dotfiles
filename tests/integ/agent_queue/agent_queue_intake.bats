@@ -48,22 +48,22 @@ load 'common'
   [ "$(field "$(item queued after-merge-a-2-game)" from)" = item:ship ]
 }
 
-# ar-7743: with intake held, a queue item's session filing the landing of its open PR went board-only, and notes
-# refused the kept row at the hold, so the landing was lost (20 times, 2026-12-05).
-@test "with intake held, a queue item's landing of an open PR goes in, logged under-way; its follow-up and a merged PR's landing are refused" {
+# ar-7743: with intake closed, a queue item's session filing the landing of its open PR went board-only, and notes
+# refused the kept row at the gate, so the landing was lost (20 times, 2026-12-05).
+@test "on a board paused for intake, a queue item's landing of an open PR goes in, logged under-way; its follow-up and a merged PR's landing are refused" {
   story_notes
   "$AQ" add --project level --slug one "feat(menu): one" >/dev/null
   "$AQ" add --project level --slug ship --running "feat(menu): the item's own work" >/dev/null
   "$AQ" set ship open_pr=o/level#5 >/dev/null
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"; mkdir -p "$AGENT_QUEUE_PR_CACHE"
   echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_5"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_6"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_9"; echo MERGED > "$AGENT_QUEUE_PR_CACHE/o_level_7"
-  # The intake hold, as notes enforces it: an add naming no origin is refused (EXIT_GATED).
+  # A paused board, as notes enforces it: an add naming no origin is refused (EXIT_GATED).
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-story"
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in
 ' row parse ') exec notes-shared "$@" ;;
-*' add '*) [[ " $* " == *' --origin '* ]] || { printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"; echo "intake is closed for every board" >&2; exit 6; } ;;
+*' add '*) [[ " $* " == *' --origin '* ]] || { printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"; echo "level is paused for intake (#intake/paused on its project page)" >&2; exit 6; } ;;
 esac
 exec notes-story "$@"
 STUB
