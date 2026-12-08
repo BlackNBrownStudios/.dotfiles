@@ -623,11 +623,11 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
 
 test("a release's page draws its cut as a pipeline, then every cut with each workflow's result", async () => {
   const job = (name, state, failing = "") => ({ id: 1, name, state, took_text: "1m", failing, log: "" });
-  const act = (workflow, state, jobs, href) => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, jobs_note: "" });
+  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text, jobs_note: "" });
   relpage = { asked: "2", errors: [], page: {
     project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: "11-05", app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
     stages: [
-      { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9")] },
+      { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
       { label: "Started by a run", actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
     ],
     channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
@@ -645,6 +645,8 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.match(b, /<div class="rcol"><div class="muted">Tag<\/div><div class="rjob"><b>binks-v2<\/b><div class="muted">tagged 11-05<\/div><div class="muted">abcdef012<\/div>/);
   assert.match(b, /<div class="rjob red"><a href="#infra\/runs\/binks%2F9"><b>Release builds<\/b><\/a>/, "a stage box opens its run's page");
   assert.match(b, /<div class="bad">Steam \/ Upload red at Upload<\/div><div class="muted">1 job green<\/div>/, "the failing step shows, green jobs fold into a count");
+  assert.match(b, /forge<\/a><\/div><div class="muted">jobs queued 2h06: Pool &lt;linux&gt; 2h04, Build 2m<\/div><div class="bad">Steam/, "a run box names its jobs' runner waits, escaped, above its failing jobs");
+  assert.equal((b.match(/jobs queued/g) || []).length, 1, "a run with no wait line draws none");
   assert.match(b, /<div class="muted">Started by a run<\/div><div class="rjob green">/);
   assert.match(b, /<div class="rjob"><b>binks-prod<\/b><div class="muted">not reached, live binks-v1<\/div>/, "an unreached channel says what is live");
   assert.match(b, /<th>Release builds<\/th><th>iOS release<\/th>/);
