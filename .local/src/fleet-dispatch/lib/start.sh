@@ -296,6 +296,10 @@ start_resumed() {
   # --resume keeps the conversation's session id, so that is the one the item claims.
   [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
+  # A resume loads the machine like a fresh start, so it is a `started` event too, its why opening origin=resume
+  # (pending_load counts it; last_run_start reads only origin=run).
+  local text="resume $resume"; [ -z "$item" ] || text=$(item_headline "$it")
+  dispatch_event started "$project" "$text" ${item:+--item "$item"} --to "$server:$session" --why "origin=$origin${model:+ $model}"
   return 0
 }
 
@@ -401,7 +405,7 @@ start_fresh() {
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
   replay_record "$harness" "$item" "$server" "$session" "$host"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
-  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "$model on $on"
+  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "origin=$origin $model on $on"
   item_skip_clear "$item"
   start_mark events
   exec 7>&- 8>&-
