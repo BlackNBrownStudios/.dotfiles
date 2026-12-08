@@ -61,8 +61,11 @@ DIR = Path(ENV["DAYLOG_DIR"])
 WEEKS = DIR / "weeks"
 WINDOW = 7
 CALL_TIMEOUT = 3600   # a guard, so a hung read fails its section instead of stalling the nightly
-# The agent sheets and the version notes a release cut rolls their closed rows into.
-SHEETS = ("*/projects/current/*/agent/README.md", "*/projects/current/*/agent/versions/*.md")
+# Both sheets and the version notes a release cut rolls their closed rows into: on one sheet
+# (plan ar-7683-p4) the agent's rows sit in README.md, and `notes board --weigh` keeps the ones
+# the agent owns.
+SHEETS = ("*/projects/current/*/README.md", "*/projects/current/*/versions/*.md",
+          "*/projects/current/*/agent/README.md", "*/projects/current/*/agent/versions/*.md")
 
 
 def cmd(name):
@@ -123,7 +126,7 @@ def notes_git(*args):
 
 
 def rows_at(epoch):
-    """{row id: {project, id, state, weight}} on the agent sheets at that time, weighed by notes
+    """{row id: {project, id, state, weight}} on the agent board at that time, weighed by notes
     (`notes board --weigh`), so the points rule and the done/dropped split have one home.
     Compared across all sheets at once, so a row moved between sheets counts as neither opened
     nor closed. A row with no id is not counted."""

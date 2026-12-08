@@ -163,7 +163,7 @@ impl VersionProject {
     }
 }
 
-/// One agent-sheet row as `notes board --weigh` prints it: its project (the directory the sheet
+/// One agent row as `notes board --weigh` prints it: its project (the directory the sheet
 /// sits in), id, state and weight by the one rule every rollup uses ([`crate::projects::size_weight`]).
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Weighed {
@@ -174,18 +174,21 @@ pub struct Weighed {
     pub weight: u32,
 }
 
-/// One `git grep` line of an agent sheet or a version note it rolled rows into,
-/// `[<rev>:]<dir>/<project>/agent/README.md:<line>` or `.../agent/versions/<v>.md:<line>`, as a
-/// [`Weighed`]; None for a line that is not a row with an id. A version note's rows carry no
-/// checkbox and are all closed, so a row done and rolled off in one day still reads done.
+/// One `git grep` line of a project's sheet or a version note it rolled rows into,
+/// `[<rev>:]<dir>/<project>/[agent/]README.md:<line>` or `.../[agent/]versions/<v>.md:<line>`,
+/// as a [`Weighed`] when the row is the agent's: its `#owner/`, else the lane of the file it sits
+/// in ([`crate::agent_sheet::owner_or`]), so a row the one-sheet move carried into `README.md`
+/// stays on the agent board. None for a line that is not a row with an id, or the human's. A
+/// version note's rows carry no checkbox and are all closed, so a row done and rolled off in one
+/// day still reads done.
 pub fn weigh(entry: &str) -> Option<Weighed> {
-    // The path ends at the first sheet or version-note suffix: a project dir named `agent`, or
-    // `/agent/` in the row text, must not move it.
-    let at = ["/agent/README.md:", "/agent/versions/"]
+    // The path ends at the first sheet or version-note suffix: `/README.md:` or `/versions/` in
+    // the row text must not move it, and an `agent` dir right before it is the agent sheet's.
+    let at = ["/README.md:", "/versions/"]
         .iter()
         .filter_map(|s| entry.find(s))
         .min()?;
-    let rest = &entry[at + "/agent/".len()..];
+    let rest = &entry[at + 1..];
     let (closed, line) = if let Some(line) = rest.strip_prefix("README.md:") {
         if !md::is_task(line) {
             return None;
@@ -198,7 +201,14 @@ pub fn weigh(entry: &str) -> Option<Weighed> {
         }
         (true, line)
     };
-    let project = entry[..at].rsplit(['/', ':']).next()?.to_string();
+    let (dir, file) = match entry[..at].strip_suffix("/agent") {
+        Some(dir) => (dir, Lane::Agent),
+        None => (&entry[..at], Lane::Human),
+    };
+    if crate::agent_sheet::owner_or(line, file) != Lane::Agent {
+        return None;
+    }
+    let project = dir.rsplit(['/', ':']).next()?.to_string();
     let state = match (closed, md::is_dropped(line)) {
         (false, _) => "open",
         (true, false) => "done",
@@ -212,8 +222,8 @@ pub fn weigh(entry: &str) -> Option<Weighed> {
     })
 }
 
-/// `notes board --weigh`: `git grep` lines of agent sheets on stdin (any commit, so a reader of
-/// the notes history weighs rows as notes does), one [`Weighed`] JSON object per row on stdout.
+/// `notes board --weigh`: `git grep` lines of project sheets on stdin (any commit, so a reader of
+/// the notes history weighs rows as notes does), one [`Weighed`] JSON object per agent row on stdout.
 pub fn print_weigh(input: &str) -> Result<()> {
     for w in input.lines().filter_map(weigh) {
         println!("{}", serde_json::to_string(&w)?);
