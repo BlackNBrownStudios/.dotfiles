@@ -76,6 +76,25 @@ pub fn local_day(t: i64) -> String {
     format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
 }
 
+/// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: local time with its offset,
+/// `2026-12-08T09:50:46-0800`, the `iso` fleet-bench stamps an estimate with.
+pub fn local_iso(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let off = tm.gmtoff;
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{}{:02}{:02}",
+        tm.year + 1900,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec,
+        if off < 0 { '-' } else { '+' },
+        off.abs() / 3600,
+        off.abs() % 3600 / 60
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

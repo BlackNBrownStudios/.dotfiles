@@ -94,7 +94,7 @@ fn board_of(row: &Value) -> String {
 
 /// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
 /// day past its month into the next).
-fn day_num(s: &str) -> Option<i64> {
+pub(crate) fn day_num(s: &str) -> Option<i64> {
     let shape = s.len() == 10
         && s.bytes().enumerate().all(|(i, c)| {
             if i == 4 || i == 7 {
