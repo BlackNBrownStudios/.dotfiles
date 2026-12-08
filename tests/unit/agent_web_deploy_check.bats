@@ -90,3 +90,22 @@ STUB
   run cat "$S/calls"
   assert_line --index 0 --partial 'http://127.0.0.1:8790/healthz'
 }
+
+@test "deploy-check runs in a temp dir of its own, so a TMPDIR its caller's unit removed cannot stop it, and leaves none behind" {
+  # fleet-state's TMPDIR, removed when that unit stopped: mktemp under it failed (agent-web P7d).
+  export TMPDIR="$S/gone"
+  cat >"$S/shot" <<STUB
+#!/bin/sh
+echo "\$TMPDIR" >>"$S/tmpdirs"
+cat "$S/1000.out"
+STUB
+  chmod +x "$S/shot"
+  # mktemp's own stderr ("No such file or directory") is the bug's symptom, which fail-before reads
+  # as a missing piece; the check's stdout line is what the fix changes.
+  run bash -c '"$1" 2>/dev/null' _ "$CHECK"
+  assert_success
+  refute_output --partial 'cannot make a temp'
+  run cat "$S/tmpdirs"
+  assert_line --index 0 --regexp "^/tmp/agent-web-deploy-check\."
+  [ ! -e "${lines[0]}" ]
+}

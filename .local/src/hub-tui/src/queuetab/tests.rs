@@ -22,6 +22,7 @@ pub fn fixture() -> Queue {
     Queue {
         items: hub_core::queue::parse(jsonl),
         sessions: None,
+        prs: None,
         stats: Some(Stats {
             since: "2026-10-27".into(),
             done: [("ok".to_string(), 3), ("cancelled".to_string(), 1)].into(),
