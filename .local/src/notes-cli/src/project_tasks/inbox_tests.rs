@@ -26,10 +26,10 @@ impl Drop for Vault {
 }
 
 impl Vault {
-    fn sheet(&self) -> PathBuf {
+    pub(crate) fn sheet(&self) -> PathBuf {
         self.root.join("projects/scratch/README.md")
     }
-    fn read(&self) -> String {
+    pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.sheet()).unwrap()
     }
 }

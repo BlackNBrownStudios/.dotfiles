@@ -249,6 +249,40 @@ pub(super) fn ptask_add(
     )
 }
 
+/// An add of a human-lane `decide(` row by an automated writer is an ask (`project_tasks::decision`):
+/// Some(exit) once posted, None for any other add. It runs before the ptask lock, which the
+/// `agent-ask` it calls may need through `notes ptask add`.
+pub(super) fn ptask_decision(
+    log: &logging::Logger,
+    name: &str,
+    lane: Lane,
+    add: &PtaskCmd,
+) -> Result<Option<i32>> {
+    let PtaskCmd::Add {
+        to,
+        detail,
+        want,
+        origin,
+        why,
+        key,
+        owner,
+        text,
+    } = add
+    else {
+        return Ok(None);
+    };
+    project_tasks::ask_if_decision(
+        log,
+        name,
+        &crate::agent_sheet::with_owner(&reasons::add_text(text, why.as_deref())?, *owner)?,
+        detail,
+        to.as_deref(),
+        want.as_deref(),
+        lane,
+        &project_tasks::Writer::from_env(origin.as_deref()).keyed(key.clone()),
+    )
+}
+
 /// `notes ptask <name> move <query> (--to vX.Y.Z | --project <dest> [--to vX.Y.Z] [--children drop|ID])`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ptask_move(

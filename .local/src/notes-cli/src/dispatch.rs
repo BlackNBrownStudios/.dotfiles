@@ -229,6 +229,13 @@ fn cmd_ptask(
             None => Ok(pick),
         }
     };
+    // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
+    if let Some(rc) = match &sub {
+        Some(add) => crate::ptask_decision(log, &name, lane, add)?,
+        None => None,
+    } {
+        return Ok(rc);
+    }
     // Every verb that writes holds the ptask lock across its read-modify-write and id
     // minting, so two writers never lose a row or mint one id twice.
     let _lock = match &sub {

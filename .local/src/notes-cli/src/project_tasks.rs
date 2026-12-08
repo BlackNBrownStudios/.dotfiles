@@ -42,6 +42,7 @@ pub(crate) use overlap::*;
 pub(crate) mod intake;
 
 mod decision;
+pub(crate) use decision::ask_if_decision;
 
 mod ready;
 use ready::*;
