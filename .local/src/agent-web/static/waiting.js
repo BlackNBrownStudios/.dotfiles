@@ -16,22 +16,34 @@ function drawAsks() {
 }
 // Only the Parked fold reads asks here: the asks that wait on you are Home's Needs you rows, each
 // carrying its own record (`need.ask`), so no second read of them exists to disagree with it.
-const refreshAsks = coalesce(async () => {
-  const parked = pkd.refresh();
-  await refreshWaiting();
-  await parked;
+async function refreshAsks() {
+  await Promise.all([pkd.refresh(), refreshWaiting()]);
   drawAsks();
-});
+}
 
 // The sidebar badge: the server's count of Needs you rows (/api/home/waiting, hub_core
-// Home::waiting), the same number Home lists and Queue and Log link. A read that failed says
-// NOT_READ, never 0, and nothing is drawn before the first answer.
-const refreshWaiting = coalesce(async () => {
-  try { st.waiting = await api("/api/home/waiting"); } catch (e) { st.waiting = null; }
-  renderBadge();
-  if (st.tab === "flow") qst.render();
-  if (st.tab === "infra") renderInfra();
+// Home::waiting), the same number Home lists and Queue and Log link. Read through query.js on every
+// page (the sidebar always shows), and kept, so a page opened again draws the last count at once;
+// a cache it is made from landing (QUERY_READY) reads it again. A read that failed with no count
+// held says NOT_READ, never 0, and nothing is drawn before the first answer.
+const WAITING = "/api/home/waiting";
+function takeWaiting(p) {
+  if (!p) return;
+  if (p.data !== undefined) st.waiting = p.data;
+  else if (p.err) st.waiting = null;
+}
+const waitQ = queryTab("waiting", {
+  shown: () => true,
+  reads: () => [WAITING],
+  got: takeWaiting,
+  draw() {
+    renderBadge();
+    if (st.tab === "flow") qst.render();
+    if (st.tab === "infra") renderInfra();
+  },
 });
+// Resolves when the read has landed.
+const refreshWaiting = () => waitQ.refresh();
 function renderBadge() {
   const w = st.waiting;
   const badge = (n) => w === undefined ? "" : w === null ? `<span class="kb-badge" title="${NOT_READ}">?</span>` : n ? `<span class="kb-badge">${n}</span>` : "";
@@ -39,6 +51,8 @@ function renderBadge() {
   // Sessions' tab shows its own share of that count (Waiting.sessions), not a count of /api/agents.
   $("wait-badge").innerHTML = badge(w?.sessions);
 }
+takeWaiting(queryPeek(WAITING));
+renderBadge();
 
 // The band a Needs you card opens with: its kind label (hub_core::home::NeedKind::label, sent on
 // the row and on a session's `need`), then where and how long, as quiet text. The card's kind
@@ -101,7 +115,7 @@ async function askTrace(e, draw) {
   askst.seen[k] = e.target.open;
   if (!e.target.open || was) return;
   const id = k.slice(6);
-  try { askst.trace[id] = traceHtml(await api(`/api/asks/${encodeURIComponent(id)}/trace`)); }
+  try { askst.trace[id] = traceHtml(await query(`/api/asks/${encodeURIComponent(id)}/trace`)); }
   catch (err) { askst.trace[id] = errPanel(err.message); }
   draw();
 }
@@ -248,11 +262,18 @@ async function parkAsk(id, unpark) {
   if (askst.sending[key]) return;
   markSending(key, unpark ? "unpark" : "park");
   askst.parkErr = "";
-  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, throws: true }); }
+  // Done, the row leaves the Parked list now, on a copy (mutate into), never the answer drawn; the
+  // read refreshAsks starts below says the rest.
+  const gone = (d) => {
+    if (!d?.rows?.some((a) => a.id === id)) return undefined;
+    d.rows = d.rows.filter((a) => a.id !== id); d.table.total--; d.table.shown--;
+    return d;
+  };
+  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, into: { [PARKED_API]: gone }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
-  // The row leaves the page now; the read refreshAsks starts below says the rest.
-  if (pkd.data?.rows.some((a) => a.id === id)) { pkd.data.rows = pkd.data.rows.filter((a) => a.id !== id); pkd.data.table.total--; pkd.data.table.shown--; }
+  const p = queryPeek(pkd.path()); // the list is on no queryTab: it takes the copy here
+  if (p && p.path === pkd.path()) pkd.take(p);
   drawAsks();
   refreshAsks();
   if (typeof refreshHome === "function") refreshHome();
@@ -262,10 +283,10 @@ async function parkAsk(id, unpark) {
 // shared table (table.js) under its own `p` view keys (pq, ps, psort, pdir, ppg), served by
 // /api/asks/parked (hub_core::parked_asks). A search in it repaints only its own rows, so typing
 // keeps focus; another table's search leaves it for the next draw (home.js HOME_TABLES).
-const PARKED_PRE = "p";
+const PARKED_PRE = "p", PARKED_API = "/api/asks/parked";
 const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question: ["question"], ask: ["ask"] };
 const pkd = tblTab({
-  tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: "/api/asks/parked", hint: "search, or project:dotfiles",
+  tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: PARKED_API, hint: "search, or project:dotfiles",
   open: () => askst.open, wrap: (h) => `<div data-tbl="${PARKED_PRE}">${h}</div>`,
   render: () => { if (st.tab === "home" && !pkd.repaint()) renderHome(); },
   body: (t) => parkedBody(t.data),

@@ -1083,6 +1083,44 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
     assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
 }
 
+#[test]
+fn the_pending_table_narrows_by_chip_priority_and_word() {
+    let out = "2026-11-30T20:01:02-08:00\thigh\tSentinel: spend\n2026-11-30T20:02:00-08:00\tnormal\tSentinel: disk\n2026-11-30T20:03:00-08:00\t-\tclear Needs you\n";
+    let p = parse_pending(out);
+    let titles = |q: &str, s: &str| -> Vec<String> {
+        crate::table::View::new::<Pending>(q, s, "", "")
+            .summary(&p)
+            .0
+            .iter()
+            .map(|x| x.title.full().to_string())
+            .collect()
+    };
+    assert_eq!(
+        titles("", "clear"),
+        ["clear Needs you"],
+        "a chip keeps only its rows"
+    );
+    assert_eq!(titles("", "page").len(), 2);
+    assert_eq!(
+        titles("priority:high", ""),
+        ["Sentinel: spend"],
+        "a facet keeps only its rows"
+    );
+    assert_eq!(
+        titles("disk", ""),
+        ["Sentinel: disk"],
+        "a bare word finds a page by its title"
+    );
+    let newest = crate::table::View::new::<Pending>("", "", "at", "desc")
+        .summary(&p)
+        .0;
+    assert_eq!(
+        newest[0].title.full(),
+        "clear Needs you",
+        "raised sorts by time"
+    );
+}
+
 /// The tab's tone beside its level: nothing firing and a source unread is no data, neutral.
 #[test]
 fn the_alerts_tab_sends_its_tone_a_nodata_tab_neutral() {

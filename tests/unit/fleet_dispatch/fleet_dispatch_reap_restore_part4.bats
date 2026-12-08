@@ -40,6 +40,40 @@ load 'common'
   ! grep -q gm-1 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
 }
 
+@test "reap: an orphan whose promote was cut before its add is un-started past the reap grace with no verdict; an item event since its open, a start by anyone else, or a record it cannot read leaves it to the timer (ar-6517)" {
+  NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-8 '- [/] fix z <!-- id:gm-8 -->'
+  ev() { jq -cn --arg a "$1" --arg b "$2" --arg s "$3" '{action: $a, from: "game", id: "gm-8", by: $b, stage: $s}' >> "$NOTES_INGEST"; }
+  # promoted once before: its item events precede the row's hand-back, so they do not count
+  ev started fleet-dispatch backlog; ev item-added fleet-dispatch queue; ev unstarted fleet-dispatch backlog
+  ev tagged fleet-dispatch backlog; ev started fleet-dispatch backlog
+  run cmd_reap
+  assert_success
+  grep -qF -- '- [/] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
+  # an item filed after the start: its promote finished, so the row is the timer's
+  cp "$NOTES_INGEST" "$SANDBOX/cut"; ev item-added fleet-dispatch queue
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-8 1
+  run cmd_reap
+  refute_output --partial 'un-started game: gm-8'
+  # a start by a session, not by promote
+  sed 's/"by":"fleet-dispatch","stage":"backlog"}$/"by":"s-1","stage":"backlog"}/' "$SANDBOX/cut" > "$NOTES_INGEST"
+  run cmd_reap
+  refute_output --partial 'un-started game: gm-8'
+  # no record to read
+  rm "$NOTES_INGEST"
+  run cmd_reap
+  refute_output --partial 'un-started game: gm-8'
+  grep -qF -- '- [/] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started without a cut promote"
+  cp "$SANDBOX/cut" "$NOTES_INGEST"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'un-started game: gm-8 (its promote stopped before it filed an item)'
+  grep -qF -- '- [ ] fix z' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
+  ! grep -q gm-8 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a cut promote was judged failed"
+  ! grep -q gm-8 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "un-started row still tracked"
+}
+
 @test "reap: an orphan whose newest item closed ok with no PR is closed on that item past the reap grace; a first sighting, a reopen since, or a log it cannot read, leaves it to the timer (ar-6517)" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-7 '- [/] fix y <!-- id:gm-7 -->'
