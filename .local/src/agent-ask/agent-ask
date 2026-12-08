@@ -114,8 +114,8 @@
 #                                       re-checks, and every ask whose check passes on its
 #                                       host; judge once more one ask whose judge
 #                                       call post's guard ended; run `expire`; put an agent-answered ask
-#                                       something still holds back to pending (fleet-state.service,
-#                                       each pass)
+#                                       something still holds back to pending (agent-ask-due.service,
+#                                       which fleet-state.service starts each pass)
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
 #                                       was posted, each today or tonight ask once its day is over
 #                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
@@ -352,7 +352,7 @@ FM_FLAT=1   # an ask is flat: no line of it is a body
 # THE CHECK. An ask that waits on an act (a login, a key restored, a host back) waits on nothing once
 # the act is done, and nobody tells its session. An ask's `check:` is a command that exits 0 once it
 # is, run on its `host:` (post's machine, or the one `agent-ask check` ran on): `post --check` refuses
-# the ask while it passes, and assume-due (each fleet-state pass) and sweep answer it as the judge
+# the ask while it passes, and assume-due (agent-ask-due.service, each fleet-state pass) and sweep answer it as the judge
 # (rule `check`) once it does, with its recommendation, which releases the queue items held on it.
 # A question saying gh is signed out gets GH_CHECK with no flag. 2026-11-17: gh was back by 16:30,
 # and asks filed at 17:00, 17:02 and 18:18 waited 6h on the human (uvpJYi, WZSUYM, mPaMUq, G0quqU).
@@ -364,7 +364,7 @@ GH_CHECK='gh auth status --hostname github.com --active'
 : "${AGENT_ASK_CHECK_TIMEOUT:=10}" # mechanism: a guard on each check that reaches a host, no operator choice
 # check_passes <host> <command>: whether the command exits 0 on <host>, here or on a roster worker
 # through fleet_host_run. Each host and command runs once a run (CHECK_RAN), so one assume-due pass
-# costs one call per distinct check, inside fleet-state's start timeout.
+# costs one call per distinct check, inside agent-ask-due.service's start timeout.
 declare -gA CHECK_RAN=()
 
 # --- list / count ----------------------------------------------------------

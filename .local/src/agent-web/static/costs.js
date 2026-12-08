@@ -519,9 +519,6 @@ $("costs").addEventListener("click", (e) => {
   if (sess) { const v = new URLSearchParams(st.views.costs || ""); costsView({ sid: v.get("sid") === sess.dataset.sid ? "" : sess.dataset.sid }); }
 });
 
-const pollCosts = poll("costs", cost.refresh, COSTS_REFRESH_MS);
-TABS.costs = {
-  show() { cost.render(); pollCosts(); },
-  // A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the allowance line), each sent once the server's kept read is dropped.
-  onEvent(ev) { if (st.tab === "costs" && ["costs", "settings", "resync"].includes(ev.kind)) cost.refresh(); },
-};
+// A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the
+// allowance line), each sent once the server's kept read is dropped, reads it again.
+TABS.costs = tblReads(cost, { ms: COSTS_REFRESH_MS, kinds: ["costs", "settings"] });

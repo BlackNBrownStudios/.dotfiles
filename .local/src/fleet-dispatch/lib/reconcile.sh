@@ -62,12 +62,51 @@ row_done_items() {
   ROW_DONE_READ=1
 }
 
+# promote_cut <project> <id> -- exit 0 when the row's promote stopped between its two writes: in the notes ingest
+# record, since the row was last open (added, filed, unstarted or reopened), fleet-dispatch started it (promote's
+# `ptask start`) and no item, promote or land event followed. A pass killed there (RuntimeMaxSec at 13:17:02 on
+# 2026-12-07, one second after it started ar-8018) leaves the row started with no item, and nothing else hands it
+# back before the timer (ar-6517). A start that follows an item's move (a requeued item running again) has its item
+# events beside it, so it is no cut. A record it cannot read is no proof: exit 1.
+promote_cut() {
+  [ -r "$NOTES_INGEST" ] || return 1
+  # shellcheck disable=SC2016
+  { grep -F "\"id\":\"$2\"" "$NOTES_INGEST" || true; } | jq -se --arg p "$1" '
+    [.[] | select(.from == $p)] as $ev
+    | ([$ev | to_entries[] | select(.value.action | IN("added", "filed", "unstarted", "reopened")) | .key] | max // -1) as $open
+    | $ev[$open + 1:]
+    | any(.action == "started" and .by == "fleet-dispatch" and .stage == "backlog")
+      and all(.stage | IN("queue", "promote", "land") | not)' >/dev/null 2>&1
+}
+
+# orphan_settle <profile> <project> <id> -- settle an agent orphan seen past DISPATCH_REAP_GRACE before the timer; exit 1
+# leaves it to the timer. A row whose newest item closed ok with no PR lost the close its move wrote (agent-queue
+# reclose): closed with the item as proof, not un-started at the timer to be filled and refused again. A row whose
+# promote was cut before its add (promote_cut) owns no item and never will: un-started with no failed verdict, since
+# the pass that died failed, not the row; the next fill promotes it again.
+orphan_settle() {
+  local out
+  if out=$(agent-queue reclose "$2:$3" 2>/dev/null); then
+    logline "settled orphan $2 agent row $3: its item closed ok with no PR (${out%%$'\n'*})"
+    settle_event "$2" "orphan row settled on its item: ${out#*" board row $3 "}" --id "$3"
+    echo "settled $2: $3 (${out#*" board row $3 "})"
+  elif promote_cut "$2" "$3"; then
+    np "$1" ptask "$2" --agent unstart "$3" >/dev/null 2>&1 || { logline "orphan $2 agent row $3: its promote was cut, un-start failed"; return 1; }
+    logline "un-started orphan $2 agent row $3: its promote stopped before it filed an item"
+    settle_event "$2" "orphan row un-started: its promote stopped before it filed an item" --id "$3"
+    echo "un-started $2: $3 (its promote stopped before it filed an item)"
+  else
+    return 1
+  fi
+}
+
 # unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in plan-phases.sh) is an
 # orphan: its session never filed an item, or died before reap could see one. If an item landed
 # (outcome landed) in the last DISPATCH_ORPHAN_HOURS plus a day names it, its PR decides first (land_orphan); a PR open
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
 # with that item as proof (agent-queue reclose): the close its move wrote was lost, on a worker whose notes
-# did not sync (ar-6517); a parent with open children is un-started, to close with them. A row seen orphaned on every pass for DISPATCH_ORPHAN_HOURS is un-started and given a failed verdict, as
+# did not sync (ar-6517); a parent with open children is un-started, to close with them. An agent row whose promote was
+# cut before its add (promote_cut) is un-started past the same grace, with no verdict. A row seen orphaned on every pass for DISPATCH_ORPHAN_HOURS is un-started and given a failed verdict, as
 # settle_row does, so it is judged again (an agent row is also held and asked about at DISPATCH_FIX_TRIES
 # failures, ask_failed_rows); the grace keeps a
 # session that started a row a minute ago from losing it. First sightings live in $DIR/orphans.tsv
@@ -76,7 +115,7 @@ row_done_items() {
 # item runs (unstart and done take it off): the human flips their own `[/]` in nvim with none, and that
 # row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
 unstart_orphans() {
-  local items landed board feed owners prof name key lane first now slug marker tag out flag=() seen=''
+  local items landed board feed owners prof name key lane first now slug marker tag flag=() seen=''
   ! settle_held || return 0
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
@@ -102,16 +141,8 @@ unstart_orphans() {
     first=$(K="${prof:--}"$'\t'"$name"$'\t'"$key" L="$lane" awk -F'\t' \
       '$1"\t"$2"\t"$3 == ENVIRON["K"] && ($5 == "" ? "agent" : $5) == ENVIRON["L"] { print $4; exit }' "$DIR/orphans.tsv" 2>/dev/null)
     first=${first:-$now}
-    # An agent row whose newest item closed ok with no PR lost the close its move wrote (agent-queue
-    # reclose): closed with the item as proof, not un-started at the timer to be filled and refused again.
-    # Seen orphaned for DISPATCH_REAP_GRACE first, so a row a session started a moment ago keeps it while
-    # its item is filed.
-    if [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && out=$(agent-queue reclose "$name:$key" 2>/dev/null); then
-      logline "settled orphan $name agent row $key: its item closed ok with no PR (${out%%$'\n'*})"
-      settle_event "$name" "orphan row settled on its item: ${out#*" board row $key "}" --id "$key"
-      echo "settled $name: $key (${out#*" board row $key "})"
-      continue
-    fi
+    # Seen orphaned for DISPATCH_REAP_GRACE first, so a row a session started a moment ago keeps it while its item is filed.
+    [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && orphan_settle "$prof" "$name" "$key" && continue
     if [ $(( now - first )) -lt $(( DISPATCH_ORPHAN_HOURS * 3600 )) ]; then
       seen+="${prof:--}"$'\t'"$name"$'\t'"$key"$'\t'"$first$tag"$'\n'
       continue
