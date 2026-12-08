@@ -246,11 +246,9 @@ fn state(row: &Value, seen: &Seen, gl: &[String], ganchors: &[String], home: &st
     };
     put(&mut r, "form", form);
     let mut enforcer = r.at("enforcer").clone();
-    if enforcer == Value::Str("none".into()) && *r.at("form") == Value::Str("mechanism".into()) {
-        enforcer = Value::Str("self".into());
-    }
-    if enforcer == Value::Str("none".into()) {
-        enforcer = Value::Str("missing".into());
+    if enforcer.as_str() == Some("none") {
+        let own = r.at("form").as_str() == Some("mechanism");
+        enforcer = Value::Str(if own { "self" } else { "missing" }.into());
     }
     put(&mut r, "enforcer", enforcer);
     let no_value = *r.at("value") == Value::Null;
@@ -319,17 +317,26 @@ fn asked_by_ok(s: &str) -> bool {
 
 /// A date that `strptime | mktime | strftime("%Y-%m-%d")` returns unchanged: written
 /// `YYYY-MM-DD` (year 1000 or later), and a day that is on the calendar.
-fn real_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    let shape = b.len() == 10
+/// Whether the bytes read `DDDD-DD-DD` (digits and the two hyphens, ten bytes).
+fn ymd_shape(b: &[u8]) -> bool {
+    b.len() == 10
         && b.iter().enumerate().all(|(i, c)| {
             if i == 4 || i == 7 {
                 *c == b'-'
             } else {
                 c.is_ascii_digit()
             }
-        });
-    if !shape {
+        })
+}
+
+/// Whether the text is one or more ASCII digits.
+fn all_digits(t: &str) -> bool {
+    !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn real_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    if !ymd_shape(b) {
         return false;
     }
     let (y, m, d) = (&s[..4], &s[5..7], &s[8..]);
@@ -471,7 +478,7 @@ pub fn prose_problems(states: &[Value], baseline: Option<&str>, path: &str) -> R
         .into_iter()
         .flat_map(|t| t.split('\n'))
         .filter_map(|l| l.strip_prefix("review="))
-        .rfind(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()));
+        .rfind(|d| all_digits(d));
     let base = match base {
         Some(b) => Some(
             b.parse::<usize>()
@@ -597,9 +604,7 @@ pub fn ledger_base(baseline: &str, key: &str) -> String {
     }
     let base = base.unwrap_or("");
     match base.parse::<i128>() {
-        Ok(b) if !base.is_empty() && base.bytes().all(|c| c.is_ascii_digit()) => {
-            (b + sum).to_string()
-        }
+        Ok(b) if all_digits(base) => (b + sum).to_string(),
         _ => base.to_string(),
     }
 }
@@ -610,14 +615,7 @@ fn delta(rest: &str) -> Option<i128> {
     let (n, tail) = rest.split_at(digits);
     let tail = tail.strip_prefix(' ')?;
     let date = tail.get(..10)?;
-    let b = date.as_bytes();
-    let shaped = b.iter().enumerate().all(|(i, c)| {
-        if i == 4 || i == 7 {
-            *c == b'-'
-        } else {
-            c.is_ascii_digit()
-        }
-    });
+    let shaped = ymd_shape(date.as_bytes());
     let name = tail.get(10..)?.strip_prefix(' ')?;
     (digits > 0 && shaped && !name.is_empty() && !name.starts_with(' ')).then_some(())?;
     n.parse().ok()
@@ -640,12 +638,11 @@ pub fn ledger_check(counts: &str, baseline: &str, keys: &str) -> R<Vec<String>> 
             .filter(|c| !matches!(c, ' ' | '\t'))
             .collect();
         let base = ledger_base(baseline, k);
-        let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
-        if !digits(&base) {
+        if !all_digits(&base) {
             out.push(format!("s baseline has no number for {k}: '{base}'"));
             continue;
         }
-        if !digits(&cur) {
+        if !all_digits(&cur) {
             out.push(format!("s no single count for {k}: '{cur}'"));
             continue;
         }

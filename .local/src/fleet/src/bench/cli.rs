@@ -110,6 +110,13 @@ fn stdin_text() -> Result<String, Fail> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
+/// A file's text, a bad byte read as U+FFFD, as jq reads it.
+fn read_lossy(path: &str) -> Result<String, Fail> {
+    std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| Fail::Read(format!("{path}: {e}")))
+}
+
 /// The one JSON value on stdin (a board report).
 fn stdin_value() -> Result<json::Value, Fail> {
     json::stream(&stdin_text()?)
@@ -195,15 +202,15 @@ fn ledger_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "ledger-json" => {
             flags_only(c, &[])?;
-            print(&(rules::ledger_json(&stdin_text()?)?.to_pretty() + "\n"))
+            let v = rules::ledger_json(&stdin_text()?).map_err(Fail::Read)?;
+            print(&(v.to_pretty() + "\n"))
         }
         "ledger-check" => {
             flags_only(c, &["--baseline", "--keys"])?;
             let (f, keys) = (need(c, "--baseline")?, need(c, "--keys")?);
-            let base = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
-            let base = String::from_utf8_lossy(&base);
-            let lines = rules::ledger_check(&stdin_text()?, &base, keys)?;
-            print(&lines.iter().map(|l| l.clone() + "\n").collect::<String>())
+            let base = read_lossy(f)?;
+            let out = rules::ledger_check(&stdin_text()?, &base, keys).map_err(Fail::Read)?;
+            print(&lines(&out))
         }
         op => Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -357,9 +364,7 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
 /// The lines of the file a flag names, empty ones left out (`jq -Rs 'split("\n")'` less "").
 fn lines_flag(c: &Call, flag: &str) -> Result<Vec<String>, Fail> {
     let f = need(c, flag)?;
-    let b = std::fs::read(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
-    let text = String::from_utf8_lossy(&b);
-    Ok(text
+    Ok(read_lossy(f)?
         .split('\n')
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
