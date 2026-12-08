@@ -788,14 +788,15 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
-  # The agent-queue front (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue links to
-  # its built binary, which a fresh checkout lacks, and the lean and editors images have no
-  # toolchain. This job builds it once in the rust stage, or restores it from a cache keyed on the
-  # crate and the bash whose hash it embeds, and hands it to every bats job as an artifact
-  # (.github/actions/queue-bin). It runs beside weights, both after image, so a bats job waits on
-  # it only when weights is done first. Only a run that is not a pull request saves, as notes does.
+  # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue and
+  # .local/bin/claude-acct link to its built binaries, which a fresh checkout lacks, and the lean and
+  # editors images have no toolchain. This job builds them once in the rust stage, or restores them
+  # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
+  # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
+  # job waits on it only when weights is done first. Only a run that is not a pull request saves, as
+  # notes does.
   queue-bin:
-    name: agent-queue front binary
+    name: fleet front binaries
     needs: image
     if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: *job-pod
@@ -810,35 +811,43 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
-      - name: Restore the agent-queue binary
+      - name: Restore the front binaries
         id: bin
         uses: actions/cache/restore@v4
         with:
-          path: .local/src/fleet/target/release/agent-queue
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/fleet/**', '.local/src/agent-queue/**', '!.local/src/*/target/**') }}
+          path: |
+            .local/src/fleet/target/release/agent-queue
+            .local/src/fleet/target/release/claude-acct
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No dependencies, so no network; --locked holds it to the committed Cargo.lock.
-      - name: Build the agent-queue front
+      - name: Build the fronts
         if: steps.bin.outputs.cache-hit != 'true'
-        run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bin agent-queue
-      - name: Save the agent-queue binary
+        run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
+      - name: Save the front binaries
         if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
         with:
-          path: .local/src/fleet/target/release/agent-queue
+          path: |
+            .local/src/fleet/target/release/agent-queue
+            .local/src/fleet/target/release/claude-acct
           key: ${{ steps.bin.outputs.cache-primary-key }}
-      # Exit 3 when the binary was built against other bash than this checkout's: the bats jobs
+      # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
       # would test a front that a node refuses.
-      - name: The front matches this checkout's bash
-        run: tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+      - name: The fronts match this checkout's bash
+        run: |
+          tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
       - uses: actions/upload-artifact@v4
         with:
-          name: agent-queue-bin
-          path: .local/src/fleet/target/release/agent-queue
+          name: fleet-bin
+          path: |
+            .local/src/fleet/target/release/agent-queue
+            .local/src/fleet/target/release/claude-acct
           if-no-files-found: error
           retention-days: 1
 

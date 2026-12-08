@@ -226,7 +226,7 @@ resumed() {
         [[ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null)" == "$1" ]] || continue
         pid=$(jq -r '.pid // empty' "$f")
         [[ -n "$pid" && "$pid" != "$2" && -d "$PROC/$pid" ]] || continue
-        [[ "$(config_dir_of "$pid")" == "$3" ]] || continue
+        [[ "$(acct_store config-dir "$pid")" == "$3" ]] || continue
         printf '%s %s\n' "$pid" "$(jq -r '.status // "-"' "$f")"
         return 0
     done
@@ -457,10 +457,10 @@ park_check_refusals() {
     local b score why
     status=$(jq -r '.status // empty' "$reg"); sid=$(jq -r '.sessionId // empty' "$reg"); cwd=$(jq -r '.cwd // empty' "$reg")
     [[ -n "$sid" && -d "$cwd" ]] || { refuse "its registry entry $reg has no session id or cwd"; return; }
-    from=$(config_dir_of "$pid")
+    from=$(acct_store config-dir "$pid")
     # A claude-lazer pane (a dispatch start routed to Lazer, a `cl --lazer`) is on no account. A move
     # puts it on one on purpose; an unpark would do that unasked, so park refuses.
-    if [[ -n "$(gateway_of "$pid")" ]]; then
+    if [[ -n "$(acct_store gateway "$pid")" ]]; then
         [[ "$verb" == move ]] || { refuse "it runs on the Lazer gateway, not an account; a resume would put it on one (claude-acct move does that on purpose)"; return; }
         from=$GATEWAY_FROM
     fi

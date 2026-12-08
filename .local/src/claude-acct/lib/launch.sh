@@ -133,10 +133,10 @@ cmd_pick() {
 acct_name() {
     local want="${1:-}" name dir
     [[ "$want" == "-" ]] && want=""
-    want=$(norm_dir "${want/#\~/$HOME}")
+    want=$(acct_store norm-dir "${want/#\~/$HOME}")
     while IFS=$'\037' read -r name dir; do
         [[ "$name" == "${1:-}" ]] && { printf '%s' "$name"; return 0; }
-        [[ "$(norm_dir "$dir")" == "$want" ]] && { printf '%s' "$name"; return 0; }
+        [[ "$(acct_store norm-dir "$dir")" == "$want" ]] && { printf '%s' "$name"; return 0; }
     done < <(accounts)
     return 1
 }
@@ -243,7 +243,7 @@ check_tokens() {
 # files of one mktemp -d, removed on return or by the trap if the run is interrupted; it is never an argument and never printed here.
 setup_one() {
     local name="$1" dir="$2" renew="$3" email tok='' tmp pty ent ed other code exp note
-    email=$(email_of "$dir")
+    email=$(acct_store email "$dir")
     echo "== $name: sign in as ${email:-the account you use for $name (its email is unknown here)} =="
     if [[ "$renew" != 1 ]] && acct_token "$name" >/dev/null 2>&1; then
         echo "   $name already has a token (rbw $TOKEN_ENTRY$name); --renew replaces it"; return 0
