@@ -1002,6 +1002,7 @@ fleet-dispatch	held_short	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_gate	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_record	.local/src/fleet-dispatch/lib/pass.sh
+fleet-dispatch	room_record	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle_board	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	triage_pass	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_mark	.local/src/fleet-dispatch/lib/pass.sh
@@ -1455,6 +1456,7 @@ fleet-bench	startup_rows	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	startup_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	sandbox_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	pool_kpi	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	close_start_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_canary	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_tokens	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	parity_kpi	.local/src/fleet-bench/lib/kpi.sh
