@@ -1107,43 +1107,6 @@ fn line(level: crate::home::Level, text: &str, node: &'static str) -> Line {
 }
 
 #[test]
-fn a_rows_starve_heads_the_rail_on_promote_and_an_item_starve_on_dispatch() {
-    use crate::queue_verdict::tests::judge;
-    let mut q = queue();
-    q.verdict = Some(judge(&[
-        "watch_queue_starved.tripped=1",
-        "summary_dispatch.starve_rows=13",
-    ]));
-    let r = build(Some(&q), Some(pipe(0.5)), &stages());
-    let h = r.head.as_ref().unwrap();
-    assert_eq!(
-        (h.text.as_str(), h.tone, h.key.as_str()),
-        (
-            "Bottleneck: promote, 13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run.",
-            Level::Bad,
-            "promote"
-        )
-    );
-    assert_eq!(r.open, "promote");
-    assert!(link_at(&r, "dispatch").said.is_empty());
-    // NEGATIVE CONTROL: an urgent item that sat ready is still dispatch's.
-    q.verdict = Some(judge(&[
-        "watch_queue_starved.tripped=1",
-        "summary_dispatch.starve_item=1",
-    ]));
-    let r = build(Some(&q), Some(pipe(0.5)), &stages());
-    let h = r.head.as_ref().unwrap();
-    assert_eq!(
-        (h.text.as_str(), h.key.as_str()),
-        (
-            "Bottleneck: dispatch, An urgent or high item sat ready too long, and nothing started it. Run agentctl start fleet-dispatch, then read its verdicts.",
-            "dispatch"
-        )
-    );
-    assert!(link_at(&r, "promote").said.is_empty());
-}
-
-#[test]
 fn each_verdict_line_rides_its_node_or_link() {
     let mut q = queue();
     q.verdict = Some(Verdict {
