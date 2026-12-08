@@ -90,6 +90,37 @@ src() { jq -c --arg n "$1" '.sources[] | select(.name == $n)' <<<"$output"; }
   assert_equal "$(src 'App Store' | jq -c '[.made, .error]')" '[null,"HTTP 404: Report is not available yet."]'
 }
 
+# A report not out yet is pending, not a fault, so `hub briefing` does not exit 1 on it (ar-7987);
+# past its publish time the same 404 is a fault again. now_epoch is store-auth.sh's clock seam.
+@test "app store: a 404 before 06:00 Pacific the next day is pending; after it, not read" {
+  asc_key
+  printf '%s' '{"errors":[{"status":"404","detail":"Report is not available yet."}]}' > "$SANDBOX/e.json"
+  reply asc 404 "$SANDBOX/e.json"
+  # 2026-11-10 05:59 Pacific (13:59 UTC), a minute before ASC_OUT_BY
+  now_epoch() { echo 1794319140; }; export -f now_epoch
+  run "$SS" 2026-11-09
+  assert_equal "$(src 'App Store' | jq -c '[.made, .pending, .error]')" \
+    '[null,true,"Apple publishes the 2026-11-09 report by 5am Pacific"]'
+  assert_equal "$(jq -r '.sources | length' <<<"$output")" 3
+  # negative control: at 06:00 Pacific it is late, so the 404 is a fault
+  now_epoch() { echo 1794319200; }; export -f now_epoch
+  run "$SS" 2026-11-09
+  assert_equal "$(src 'App Store' | jq -c '[.made, .pending, .error]')" '[null,null,"HTTP 404: Report is not available yet."]'
+}
+
+@test "play: a missing month report is pending in the month's first days, not read after them" {
+  play_key
+  printf '%s' '{"error":{"code":404,"message":"No such object"}}' > "$SANDBOX/e.json"
+  reply play 404 "$SANDBOX/e.json"
+  run "$SS" 2026-11-03
+  assert_equal "$(src 'Google Play' | jq -c '[.made, .pending, .error]')" \
+    '[null,true,"no sales/salesreport_202611.zip in the bucket yet"]'
+  # negative control: by the 4th a missing report is no sale, a wrong bucket or no paid product
+  run "$SS" 2026-11-04
+  assert_equal "$(src 'Google Play' | jq -c '[.made, .pending, .error]')" \
+    '[null,null,"no sales/salesreport_202611.zip in the bucket yet"]'
+}
+
 @test "app store: a key with no vendor number says so before any request" {
   asc_key
   jq -c 'del(.vendor_number)' "$SANDBOX/rbw/store_sales_asc" > "$SANDBOX/k" && mv "$SANDBOX/k" "$SANDBOX/rbw/store_sales_asc"

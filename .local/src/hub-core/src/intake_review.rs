@@ -121,7 +121,8 @@ pub struct Inbox {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
-    /// The inbox-triage runner's switch, none when `agentctl list` could not be read.
+    /// The inbox-triage runner's live switch (`agentctl list --json`: the settings override over its
+    /// conf), none when that could not be read.
     pub runner_on: Option<bool>,
     /// The projects a line may move to, the board's own.
     pub projects: Vec<String>,
