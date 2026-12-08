@@ -702,6 +702,15 @@ pr_await_mergeable() {
   done
 }
 
+# head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
+# the side that merges up as before).
+head_checks_red() {
+  local red
+  pr_checks_read red --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
+  [ "$red" = false ] && return 1
+  return 0
+}
+
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
 # pending, passed or skipped (a gh read that a network error lost counts as pending), or its run is
 # still to come: none listed but a run open on the head, or each failed or cancelled check replaced
@@ -780,11 +789,10 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick; then
-    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move
-    # that changes no file the head changes and can affect no test the head's run picks; each push is
-    # a full run at the back of the runner pool (ar-6492). A red head included: a move that misses its
-    # pick cannot carry its fix, so a merge-up is a blind re-run (ar-7175). The cheap file test goes first, the picker last.
+  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
+    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
+    # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
+    # The cheap file test goes first, the picker next, the gh read last.
     why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&

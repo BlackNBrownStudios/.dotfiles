@@ -295,6 +295,7 @@ agent-land	required_checks	.local/src/agent-land/lib/checks.sh
 agent-land	moved_misses_pick	.local/src/agent-land/lib/checks.sh
 agent-land	hunks_near	.local/src/agent-land/lib/checks.sh
 agent-land	base_touches_head	.local/src/agent-land/lib/checks.sh
+agent-land	head_checks_red	.local/src/agent-land/lib/checks.sh
 agent-land	head_checks_live	.local/src/agent-land/lib/checks.sh
 agent-land	head_run_replaces	.local/src/agent-land/lib/checks.sh
 agent-land	catch_up	.local/src/agent-land/lib/checks.sh
