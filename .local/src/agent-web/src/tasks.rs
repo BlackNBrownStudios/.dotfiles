@@ -731,7 +731,8 @@ mod tests {
         );
         let (done, counts) = staged_counted(queue, "done", &[]);
         let listed = done["rows"].as_array().unwrap().len() as u64;
-        assert!(listed >= 3, "the no-merge close lists too: {done}");
+        assert_eq!(listed, 4, "d1, d2 and both runs of d3, not old: {done}");
+        assert!(!items(&done).contains(&"old"), "{done}");
         assert_eq!(done["all"], listed, "the table's total is its rows");
         assert_eq!(counts.get("done"), Some(&listed), "the node counts them");
     }
