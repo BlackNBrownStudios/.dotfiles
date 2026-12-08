@@ -115,7 +115,8 @@ pub struct Stats {
     pub intake: String,
     /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
     pub inbox: String,
-    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// while it carries `#dispatch/backfill` (taken once no other board has a row), else `on`.
     pub dispatch: String,
     /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
     pub share: Option<u32>,

@@ -616,7 +616,7 @@ pub(crate) fn intake_paused(p: &Profile, name: &str) -> bool {
 /// sweep of a project's `## Inbox`. `off` tags the head `#inbox/off`; lines already in the inbox
 /// wait, nothing is dropped. Reading prints `on` or `off`.
 pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
-    on_off(p, log, name, value, "inbox", &INBOXES)
+    switch(p, log, name, value, "inbox", &INBOXES, &ON_OFF)
 }
 
 /// `notes projects --dispatch <name> [--set on|backfill|off]`: read or set whether dispatch starts the
@@ -624,37 +624,15 @@ pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
 /// `#dispatch/backfill` (dispatch takes them once no other board has a row that qualifies), `on`
 /// drops either tag.
 pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
-    let (page, content) = read_page(p, name)?;
-    let Some(v) = value else {
-        println!("{}", dispatch_word(&content));
-        return Ok(());
-    };
-    let tag = match v {
-        "off" => Some(DISPATCHES[0]),
-        "backfill" => Some(DISPATCHES[1]),
-        "on" => None,
-        _ => bail!("unknown value '{v}' (want: on, backfill, off)"),
-    };
-    let updated = replace_head_tag(&content, &DISPATCHES, tag)?;
-    if updated != content {
-        md::write_atomic(&page, &updated)?;
-        log.info("projects", &format!("{name}: dispatch {v}"));
-    }
-    println!("{} dispatch {v}", page.display());
-    Ok(())
-}
-
-/// `off`, `backfill` or `on`, by the head's dispatch tag; a head carrying both reads `off`, the
-/// stricter.
-fn dispatch_word(content: &str) -> &'static str {
-    let has = |t: &str| head_tag(content, &[t]).is_some();
-    if has(DISPATCHES[0]) {
-        "off"
-    } else if has(DISPATCHES[1]) {
-        "backfill"
-    } else {
-        "on"
-    }
+    switch(
+        p,
+        log,
+        name,
+        value,
+        "dispatch",
+        &DISPATCHES,
+        &DISPATCH_WORDS,
+    )
 }
 
 /// A project's front page and its text, for a switch that reads or rewrites one head tag.
@@ -665,26 +643,31 @@ fn read_page(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
     Ok((page, content))
 }
 
-/// A switch whose only tag is its `off`: read it, or write one of its two words.
-fn on_off(
+/// The words of a two-state switch: `on` is no tag, `off` its one tag.
+const ON_OFF: [&str; 2] = ["on", "off"];
+/// The dispatch switch's words, `on` then one per `DISPATCHES` tag in its order.
+const DISPATCH_WORDS: [&str; 3] = ["on", "off", "backfill"];
+
+/// One switch's read and set: `words[0]` is the value with none of `vocab`'s tags on the head, and
+/// each later word sets the tag at its index less one, replacing the others. Reading prints the word.
+fn switch(
     p: &Profile,
     log: &Logger,
     name: &str,
     value: Option<&str>,
     field: &str,
-    vocab: &[&str; 1],
+    vocab: &[&str],
+    words: &[&str],
 ) -> Result<()> {
     let (page, content) = read_page(p, name)?;
     let Some(v) = value else {
-        println!("{}", off_word(&content, vocab));
+        println!("{}", switch_word(&content, vocab, words));
         return Ok(());
     };
-    let tag = match v {
-        "off" => Some(vocab[0]),
-        "on" => None,
-        _ => bail!("unknown value '{v}' (want: on, off)"),
+    let Some(i) = words.iter().position(|w| *w == v) else {
+        bail!("unknown value '{v}' (want: {})", words.join(", "));
     };
-    let updated = replace_head_tag(&content, vocab, tag)?;
+    let updated = replace_head_tag(&content, vocab, i.checked_sub(1).map(|j| vocab[j]))?;
     if updated != content {
         md::write_atomic(&page, &updated)?;
         log.info("projects", &format!("{name}: {field} {v}"));
@@ -693,13 +676,13 @@ fn on_off(
     Ok(())
 }
 
-/// `off` while the head carries the switch's tag, else `on`.
-fn off_word(content: &str, vocab: &[&str; 1]) -> &'static str {
-    if head_tag(content, vocab).is_some() {
-        "off"
-    } else {
-        "on"
-    }
+/// The switch's word by the head: the word of the first `vocab` tag it carries (so `#dispatch/off`
+/// wins over `#dispatch/backfill`), else `words[0]`.
+fn switch_word<'a>(content: &str, vocab: &[&str], words: &[&'a str]) -> &'a str {
+    vocab
+        .iter()
+        .position(|t| head_tag(content, &[t]).is_some())
+        .map_or(words[0], |j| words[j + 1])
 }
 
 /// The percent in the head's `#dispatch/share/<percent>` tag (1 to 100), `None` with no such tag.
@@ -757,8 +740,8 @@ pub fn share(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
 pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32>) {
     let content = fs::read_to_string(front_page(dir)).unwrap_or_default();
     (
-        off_word(&content, &INBOXES),
-        dispatch_word(&content),
+        switch_word(&content, &INBOXES, &ON_OFF),
+        switch_word(&content, &DISPATCHES, &DISPATCH_WORDS),
         share_word(&content),
     )
 }

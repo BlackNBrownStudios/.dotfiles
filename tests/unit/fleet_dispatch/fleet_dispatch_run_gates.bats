@@ -527,3 +527,16 @@ backfill_ready() {
   refute_output --partial 'backfill: no other board'
   refute_output --partial 'would queue: game'
 }
+
+@test "backfill: a judge stopped on its budget, with another board's row unjudged, never opens the backfill projects" {
+  game_ready
+  project app beta "$SANDBOX/repos/app"
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  export DISPATCH_BACKFILL_PROJECTS=game
+  stub judge-stub 'exit 75'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'judge stopped at its budget'
+  assert_output --partial 'backfill: game wait, since the judge stopped on its budget'
+  refute_output --partial 'would queue: game'
+}

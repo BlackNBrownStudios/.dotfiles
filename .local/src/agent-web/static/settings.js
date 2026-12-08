@@ -184,8 +184,9 @@ function settingsBody(d) {
 const settingsFocus = () => {
   const a = document.activeElement;
   if (a?.dataset?.lf) return [`[data-lf="${a.dataset.lf}"]`];
-  // A project's switch keeps its key and field; a toggle's data-pv flips with the write.
-  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]`];
+  // A project's switch keeps its key and field; a toggle's data-pv flips with the write, a seg group's
+  // button keeps its own (three share the key and field).
+  if (a?.dataset?.pp) return [`[data-pp="${a.dataset.pp}"][data-pf="${a.dataset.pf}"]` + (a.closest?.(".seg") ? `[data-pv="${a.dataset.pv}"]` : "")];
   return a?.dataset?.sk ? [`[data-sk="${a.dataset.sk}"][data-sf="${a.dataset.sf}"]`] : null;
 };
 
