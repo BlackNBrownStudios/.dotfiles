@@ -199,9 +199,10 @@ function queryStale(pred) {
   return keys;
 }
 
-// The task list's caches: /api/tasks, every stage's list under it, and /api/flow's rail, whose counts
-// are those lists' totals, so the rail is stale whenever a list is.
+// The task list's caches: /api/tasks and every stage's list under it. /api/flow's rail counts are
+// those lists' totals, so it is stale whenever a list is; it also draws the queue verdict's lines.
 const TASK_CACHES = ["queue", "inbox", "queue-candidates", "board"];
+const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
 // The server caches (cache.rs names, the SSE `ready` event's `of`) each read's answer is made from:
 // a cache that landed a refresh marks only the keys made from it stale.
 const QUERY_READY = {
@@ -209,7 +210,7 @@ const QUERY_READY = {
   "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
   "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
-  "/api/flow": TASK_CACHES,
+  "/api/flow": FLOW_CACHES,
   "/api/log/intake/hours": ["intake"],
   "/api/settings": ["settings"],
   "/api/projects": ["projects"],
