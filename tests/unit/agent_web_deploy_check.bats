@@ -90,3 +90,22 @@ STUB
   run cat "$S/calls"
   assert_line --index 0 --partial 'http://127.0.0.1:8790/healthz'
 }
+
+@test "deploy-check runs in a temp dir of its own, so a TMPDIR its caller's unit removed cannot stop it, and leaves none behind" {
+  # fleet-state's TMPDIR, removed when that unit stopped: mktemp under it failed (agent-web P7d).
+  export TMPDIR="$S/gone" XDG_RUNTIME_DIR="$S/run"
+  mkdir -p "$S/run"
+  cat >"$S/shot" <<STUB
+#!/bin/sh
+echo "\$TMPDIR" >>"$S/tmpdirs"
+cat "$S/1000.out"
+STUB
+  chmod +x "$S/shot"
+  run "$CHECK"
+  assert_success
+  refute_output --partial 'cannot make a temp'
+  run cat "$S/tmpdirs"
+  assert_line --index 0 --regexp "^$S/run/agent-web-deploy-check\."
+  run find "$S/run" -mindepth 1
+  assert_output ''
+}

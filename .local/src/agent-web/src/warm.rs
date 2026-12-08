@@ -19,6 +19,7 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         s.session_table.keep(),
         &projects::GATHERED,
         &board::KEPT,
+        &board::STATS,
         &queue::CANDIDATES,
         s.inbox.keep(),
         &costs::LAST,
@@ -28,6 +29,7 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         &stages::READ,
         s.jobs.keep(),
         &builds::READ,
+        s.stack.keep(),
     ]
 }
 
@@ -125,6 +127,7 @@ pub(crate) async fn rest(s: Shared) {
     });
     step!(s, "providers", infra::providers());
     step!(s, "stack", s.stack.read());
+    step!(s, "board", board::joined(s.queue.reads().await));
 }
 
 #[cfg(test)]
@@ -148,6 +151,7 @@ mod tests {
             [
                 "alerts",
                 "board",
+                "board-stats",
                 "builds",
                 "costs",
                 "epics",
@@ -163,6 +167,7 @@ mod tests {
                 "session-table",
                 "settings",
                 "settings-apps",
+                "stack",
                 "stages",
             ]
         );

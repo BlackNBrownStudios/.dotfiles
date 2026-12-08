@@ -7,22 +7,27 @@
 //! row edited since the page read it matches nothing, nothing is written, and the page shows
 //! notes' error and re-reads.
 //!
-//! The rows are `hub_core::table`'s: this applies the view keys and sends the summary beside
-//! them. Every read asks `notes` again (it answers in about 100 ms), so a write's row shows at
-//! once. Each row's queue word comes from the kept queue read (`queue::Cache`), never a fresh
-//! `agent-queue` run (two of those took 4 to 19 s a request), and a write clears that read.
+//! The rows are `hub_core::table`'s: this applies the view keys to the kept joined feed and sends
+//! the summary beside them. The feed is three kept reads, `notes board` (`KEPT`), `notes projects
+//! --stats` (`STATS`, the forecast's input) and the queue (`queue::Cache`), joined once per set of
+//! reads (`JOINED`), so a request runs no CLI: the two `notes` reads took 1.7 s of every board
+//! request on razer (agent-web P7d). A write through this server clears both `notes` reads
+//! (`wrote`, `clear`), and a notes write anywhere outdates them (the outbox event, `outdate`).
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::layout;
-use hub_core::session_actions::{Fail, System, Watched};
+use hub_core::projects::{self, Stats};
+use hub_core::session_actions::{Fail, Runner, System, Watched};
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
-use crate::cache::{off, ReadCache};
+use crate::cache::{off, ReadCache, Same, ViewCache, EVENT_FLOOR, KEPT_VIEW_SECS};
+use crate::queue::{Reads, ReadsKey};
 use crate::{bad, failed, ApiResult, Shared};
 
 /// The board feed Home and the cards draw, kept this long: `notes board` pushes no event, so this
@@ -31,12 +36,90 @@ use crate::{bad, failed, ApiResult, Shared};
 /// Home's 2.9 s average refresh (2553 slow ones in 7 days, agent-web-bug-bash-1207).
 // mechanism: the staleness bound Home already had for the board, no operator choice
 const KEPT_SECS: u64 = 30;
-pub static KEPT: ReadCache<Result<Feed, String>, KEPT_SECS> = ReadCache::new("board");
+type FeedRead = Result<Feed, String>;
+type StatsRead = Result<Vec<Stats>, String>;
+type Kept<T> = ReadCache<T, KEPT_SECS>;
+pub static KEPT: Kept<FeedRead> = ReadCache::new("board").at_most_every(EVENT_FLOOR);
+/// `notes projects --stats`, the forecast days the joined feed carries, kept as the feed is.
+pub static STATS: Kept<StatsRead> = ReadCache::new("board-stats").at_most_every(EVENT_FLOOR);
 
-/// The kept board feed; a failed read is answered and read again on the next request.
-pub async fn kept() -> Result<std::sync::Arc<Result<Feed, String>>, String> {
-    KEPT.get_if((), off(|| tasks::feed(&System)), Result::is_ok)
+/// The feed joined with the stats and the queue (`sheet_view::join`), kept while each read under
+/// it is the same one (`ViewCache`): a queue move joins again, and runs no `notes`.
+type JoinedKey = (Same<FeedRead>, Result<Same<StatsRead>, String>, ReadsKey);
+type Joined = ViewCache<Feed, KEPT_VIEW_SECS, JoinedKey>;
+static JOINED: Joined = ViewCache::new("board-view");
+
+/// The caches the joined feed reads through; a test hands its own, with a runner that counts.
+struct Caches<'a> {
+    feed: &'a Kept<FeedRead>,
+    stats: &'a Kept<StatsRead>,
+    view: &'a Joined,
+}
+
+fn caches() -> Caches<'static> {
+    Caches {
+        feed: &KEPT,
+        stats: &STATS,
+        view: &JOINED,
+    }
+}
+
+type Run = Arc<dyn Runner + Send + Sync>;
+
+/// One kept `notes` read; a failed read is answered and read again on the next request.
+async fn kept_in<T: Send + Sync + 'static>(
+    cache: &Kept<Result<T, String>>,
+    run: Run,
+    read: fn(&dyn Runner) -> Result<T, String>,
+) -> Result<Arc<Result<T, String>>, String> {
+    cache
+        .get_if((), off(move || read(&*run)), Result::is_ok)
         .await
+}
+
+/// The kept board feed, which Home, the cards and the Projects gather read too.
+pub async fn kept() -> Result<Arc<FeedRead>, String> {
+    kept_in(&KEPT, Arc::new(System), tasks::feed).await
+}
+
+/// The kept joined feed the Board and Sprints tabs draw from; Err when `notes board` failed.
+pub async fn joined(reads: Reads) -> Result<Arc<Feed>, String> {
+    joined_in(&caches(), Arc::new(System), reads).await
+}
+
+async fn joined_in(c: &Caches<'_>, run: Run, reads: Reads) -> Result<Arc<Feed>, String> {
+    let (feed, stats) = tokio::join!(
+        kept_in(c.feed, run.clone(), tasks::feed),
+        kept_in(c.stats, run, projects::stats)
+    );
+    let feed = feed?;
+    if let Err(e) = &*feed {
+        return Err(e.clone());
+    }
+    let key = (Same::of(&feed), Same::of_read(&stats), reads.key());
+    c.view
+        .get(key, move || {
+            let feed = feed.as_ref().clone().unwrap_or_default();
+            let stats = match stats.as_deref() {
+                Ok(Ok(s)) => Ok(s.as_slice()),
+                Ok(Err(e)) | Err(e) => Err(e.as_str()),
+            };
+            hub_core::sheet_view::join(feed, stats, &reads.queue())
+        })
+        .await
+}
+
+/// A write this server made: the next read of either `notes` read refreshes, so it shows at once.
+pub fn clear() {
+    KEPT.clear();
+    STATS.clear();
+}
+
+/// A notes write (the outbox event, which `notes` logs each row move to): both reads refresh
+/// behind the next request, at most once an `EVENT_FLOOR`.
+pub fn outdate() {
+    KEPT.outdate();
+    STATS.outdate();
 }
 
 /// Whose rows (`scope=<profile>/<project>`, blank for every project) and the table view over
@@ -122,13 +205,12 @@ fn scope_ok(q: &BoardQuery) -> ApiResult<()> {
 
 pub async fn feed(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiResult<Json<Value>> {
     scope_ok(&q)?;
-    let queue = s.queue.queue().await;
-    let read = move || hub_core::sheet_view::feed_with(&System, &queue).map(|f| shown(&f, &q));
-    tokio::task::spawn_blocking(read)
+    let f = joined(s.queue.reads().await).await;
+    let f = f.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    off(move || shown(&f, &q))
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 /// One write as the page sends it: `verb` names which of the other fields count.
@@ -324,6 +406,63 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// A runner that answers `notes board` and `notes projects --stats`, and counts each run.
+    #[derive(Default)]
+    struct Counted(std::sync::Mutex<Vec<String>>);
+
+    impl Runner for Counted {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.lock().unwrap().push(argv[..2].join(" "));
+            match argv[1].as_str() {
+                "board" => Ok(serde_json::to_string(&fixture()).unwrap()),
+                "projects" => Ok("[]".into()),
+                _ => Err(format!("not a notes read: {argv:?}")),
+            }
+        }
+    }
+
+    /// P7d found `/api/board` ran both `notes` reads on every request, 1.7 s each on razer.
+    #[tokio::test]
+    async fn a_second_board_request_runs_no_notes_and_a_queue_move_joins_without_it() {
+        let (feed, stats) = (ReadCache::new("t-board"), ReadCache::new("t-stats"));
+        let view = ViewCache::new("t-view");
+        let c = Caches {
+            feed: &feed,
+            stats: &stats,
+            view: &view,
+        };
+        let counted = Arc::new(Counted::default());
+        let reads = |e: &str| Reads::of(Err(e.into()), Err(e.into()));
+        let first = joined_in(&c, counted.clone(), reads("a")).await.unwrap();
+        assert_eq!(
+            *counted.0.lock().unwrap(),
+            ["notes board", "notes projects"]
+        );
+        let again = joined_in(&c, counted.clone(), reads("a")).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "the kept join, not a new one");
+        // Every view is cut from the kept join per request, so a narrower query is still right.
+        let q = BoardQuery {
+            q: "priority:urgent".into(),
+            s: "all".into(),
+            ..Default::default()
+        };
+        assert_eq!(texts(&shown(&again, &q)), ["ship"]);
+        let moved = joined_in(&c, counted.clone(), reads("b")).await.unwrap();
+        assert!(!Arc::ptr_eq(&first, &moved), "a queue move joins again");
+        assert_eq!(counted.0.lock().unwrap().len(), 2, "and runs no notes");
+        // NEGATIVE CONTROL: a write clears the kept feed; the next request is answered at once and
+        // reads `notes board` again behind it.
+        let mut rx = crate::cache::tests::announced();
+        feed.clear();
+        let stale = joined_in(&c, counted.clone(), reads("b")).await.unwrap();
+        assert!(
+            Arc::ptr_eq(&stale, &moved),
+            "a cleared read answers at once"
+        );
+        crate::cache::tests::landed(&mut rx, "t-board").await;
+        assert_eq!(counted.0.lock().unwrap()[2..], ["notes board"]);
     }
 
     fn texts(v: &Value) -> Vec<&str> {

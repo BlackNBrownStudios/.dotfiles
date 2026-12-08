@@ -73,17 +73,16 @@ fn past_json(past: &[project_sprints::Past], profile: &str, project: &str, q: &Q
     out["past_table"] = json!(table);
 }
 
-/// The feed and each project's scored past, kept so a keystroke in a table's search narrows the
-/// kept rows instead of running `notes` again; a stale read answers and refreshes behind. The
-/// windows' times are worked out at each request from the kept feed.
-static FEED: ReadCache<Feed, 15> = ReadCache::new("sprints-feed");
+/// Each project's scored past, kept so a keystroke in a table's search narrows the kept rows
+/// instead of running `notes` again; a stale read answers and refreshes behind. The feed is the
+/// Board's kept joined one (`board::joined`), and the windows' times are worked out at each
+/// request from it.
 static PAST: ReadCache<Vec<project_sprints::Past>, 60, String> = ReadCache::new("sprints-past");
 static PAGE: ReadCache<sprint_page::Page, 15, String> = ReadCache::new("sprints-page");
 
 /// A queue change: the windows and pages built on the feed answer once more and refresh behind,
 /// and the page reads again when the refresh lands (`cache::ready`).
 pub fn outdate() {
-    FEED.outdate();
     PAGE.outdate();
     ACROSS.outdate();
 }
@@ -91,14 +90,11 @@ pub fn outdate() {
 /// A write this server made (a board row closed, moved or added): the next read waits for the
 /// fresh feed, so the write shows at once.
 pub fn clear() {
-    FEED.clear();
     PAGE.clear();
 }
 
 async fn feed(s: &Shared) -> Result<Arc<Feed>, String> {
-    let queue = s.queue.queue().await;
-    let read = crate::cache::off(move || hub_core::sheet_view::feed_with(&System, &queue));
-    FEED.get((), async move { read.await? }).await
+    crate::board::joined(s.queue.reads().await).await
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
