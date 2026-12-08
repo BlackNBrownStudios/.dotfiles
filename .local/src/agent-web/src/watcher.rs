@@ -366,9 +366,10 @@ pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
 pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
 /// Events whose kept read is dropped before the page is told: a refresh that raced ahead would
 /// get the old snapshot back.
-const CACHED_EVENTS: [&str; 8] = [
+const CACHED_EVENTS: [&str; 9] = [
     COSTS_EVENT,
     QUEUE_EVENT,
+    OUTBOX_EVENT,
     BUILDS_EVENT,
     PIPELINES_EVENT,
     STAGES_EVENT,
@@ -383,7 +384,11 @@ fn outdate_for(msg: &str) {
         BUILDS_EVENT => builds::outdate(),
         PIPELINES_EVENT => pipelines::outdate(),
         STAGES_EVENT => stages::outdate(),
-        QUEUE_EVENT => sprints::outdate(),
+        QUEUE_EVENT => {
+            sprints::outdate();
+            board::outdate();
+        }
+        OUTBOX_EVENT => board::outdate(),
         SETTINGS_EVENT => {
             settings::outdate();
             costs::outdate();
@@ -400,8 +405,11 @@ pub(super) const PROPOSALS_EVENT: &str = r#"{"kind":"proposals"}"#;
 pub(super) const RELEASES_EVENT: &str = r#"{"kind":"releases"}"#;
 
 pub(super) const BUILDS_EVENT: &str = r#"{"kind":"builds"}"#;
-/// A queue item changed: the windows' state and the sprint pages' rows read it.
+/// A queue item changed: the windows' state, the sprint pages' rows and the board feed read it.
 pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
+/// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
+/// feed and its stats read afresh.
+pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
@@ -495,7 +503,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     // Daily's outbox: the doc and the chain event log of what intake did with its lines. Before
     // `ext`, which reads any other `.jsonl` as a transcript.
     if name == "outbox.md" || (parent == "notes" && name == "ingest.jsonl") {
-        return Some(r#"{"kind":"outbox"}"#.to_string());
+        return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;
     if (parent == "agentctl" && name == "runs.jsonl")
