@@ -68,8 +68,9 @@ fn runners(dir: Option<&Path>) -> HashSet<String> {
                 .strip_suffix(".conf")
                 .filter(|_| !name.starts_with('.'))?;
             let text = read(&dir?.join(&name)).unwrap_or_default();
+            // split on \n alone: sed keeps a CRLF conf's \r on the name, and so does this
             let n = text
-                .lines()
+                .split('\n')
                 .find_map(|l| l.strip_prefix("NAME="))
                 .unwrap_or("");
             Some(if n.is_empty() {

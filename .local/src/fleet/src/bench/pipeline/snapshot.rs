@@ -271,18 +271,15 @@ fn headline_of(w: &Value) -> Value {
         (Some(s), Some(b)) => format!(" ({}% of {})", json::num((s * 100.0).round()), mdur(b)),
         _ => String::new(),
     };
+    // a stopped step with no age reads "stopped", where the old jq's mdur failed the whole snapshot
     let measure = w.at("measure").as_f64();
-    let md = || measure.map(mdur).unwrap_or_else(|| "null".into());
+    let md = measure.map_or(String::new(), |m| format!(" {}", mdur(m)));
     let m = match id.as_str() {
-        Some("dispatch") => match measure {
-            None => format!("stopped{of}"),
-            Some(_) if w.at("verdict").as_str() == Some("stopped") => {
-                format!("stopped {}{of}", md())
-            }
-            Some(_) => format!("held {}{of}", md()),
-        },
-        Some("intake") => format!("stopped {}{of}", md()),
-        _ => format!("age p90 {}{of}", md()),
+        Some("dispatch") if measure.is_some() && w.at("verdict").as_str() != Some("stopped") => {
+            format!("held{md}{of}")
+        }
+        Some("dispatch" | "intake") => format!("stopped{md}{of}"),
+        _ => format!("age p90{md}{of}"),
     };
     let y = match w.at("held") {
         h if h.truthy() => Some(h.text()),
