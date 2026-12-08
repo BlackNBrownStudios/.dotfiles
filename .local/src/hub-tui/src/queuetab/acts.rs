@@ -306,9 +306,9 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
     out
 }
 
-/// A rail stage's switch, as agent-web's rail flips it: a running one holds for `HOLD_HOURS` or
-/// until released, a held one the human may lift releases. A claim's lock and a paused gate have
-/// no switch, and say why.
+/// A rail stage's switch, as agent-web's rail flips it: a running or gate-paused one holds for
+/// `HOLD_HOURS` or until released, a held one the human may lift releases. A claim's lock has no
+/// switch, and says why.
 pub fn link(l: &Link) -> Result<Menu, String> {
     let ask = |mut e: Entry, label: String| {
         e.label = label;

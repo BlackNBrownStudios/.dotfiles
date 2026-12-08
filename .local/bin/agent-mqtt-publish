@@ -3,6 +3,7 @@
 #
 #   agent-mqtt-publish            publish what changed since the last run
 #   agent-mqtt-publish --full     republish everything (the timer; refreshes expire_after)
+#   agent-mqtt-publish --bar      only summary/bar, read now (agent-mqtt-bar.timer, every minute)
 #   agent-mqtt-publish --dry-run  print `topic<TAB>payload` lines, touch nothing
 #   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's skip report)
 #
@@ -15,8 +16,9 @@
 # number beside it: runner updated_epoch, duration_s (the main process of the last run, null
 # while one runs) and outcome_code (0 ok: WORKED, NOOP; 1 warn: BLOCKED, PENDING; 2 fail:
 # FAILED, STALLED; null when none is recorded), and watch since_epoch.
-# Triggers: agentctl after every status write (--runner after a skipped start), sentinel on a watch state change, and
-# agent-mqtt-publish.timer (--full, every 5 minutes).
+# Triggers: agentctl after every status write (--runner after a skipped start), sentinel on a watch state change,
+# agent-mqtt-publish.timer (--full, every 5 minutes) and agent-mqtt-bar.timer (--bar, every minute: the chain
+# chips read summary/bar as stale past three missed minutes, and one `hub bar --json` is about 0.25s).
 # Broker comes from ~/.config/agent-mqtt.env (private overlay); with none set this is a no-op.
 set -uo pipefail
 
@@ -75,6 +77,7 @@ mode=diff quiet=0 runner=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --full) mode=full ;;
+        --bar) mode=bar ;;
         --dry-run) mode=dry ;;
         --quiet) quiet=1 ;;
         --runner) shift; runner="${1:-}"
@@ -86,6 +89,7 @@ while [ $# -gt 0 ]; do
 done
 # --full refreshes and prunes every topic, which a --runner run does not read.
 [ -n "$runner" ] && [ "$mode" = full ] && { printf 'agent-mqtt-publish: --runner and --full do not combine\n' >&2; exit 2; }
+[ -n "$runner" ] && [ "$mode" = bar ] && { printf 'agent-mqtt-publish: --runner and --bar do not combine\n' >&2; exit 2; }
 
 # AGENT_WEB and web_key, the widget key as curl options (one definition, hub-figure's too).
 # shellcheck source=../lib/agent-web-key.sh
@@ -632,10 +636,18 @@ publish() {
     return 1
 }
 
-# snapshot_lines -> the run's `topic<TAB>payload` lines: one runner's under --runner (a runner with no conf has
-# none), else the whole snapshot; the feed line either way, since a lease skip is when a former holder's
-# retained lease_holder:true must turn false.
+# snapshot_lines -> the run's `topic<TAB>payload` lines: under --bar the lease holder's summary/bar alone, read
+# fresh (none elsewhere); one runner's under --runner (a runner with no conf has none), else the whole
+# snapshot; the feed line with either of those, since a lease skip is when a former holder's retained
+# lease_holder:true must turn false.
 snapshot_lines() {
+    if [ "$mode" = bar ]; then
+        local bfd=''
+        bar_here || return 0
+        READER_TTL=0 slow_reader bfd summary/bar hub bar --json
+        bar_lines "$bfd"
+        return 0
+    fi
     if [ -n "$runner" ]; then
         [ -f "$CONFIG_DIR/$runner.conf" ] && runner_lines "$CONFIG_DIR/$runner.conf"
     else
@@ -647,7 +659,7 @@ snapshot_lines() {
 main() {
     local snap topic payload f
     # The watch states' sender (watches_here), read only by the whole snapshot and its deletions.
-    WATCH_RC=0; [ -n "$runner" ] || watches_here || WATCH_RC=$?
+    WATCH_RC=0; [ -n "$runner" ] || [ "$mode" = bar ] || watches_here || WATCH_RC=$?
 
     if [ "$mode" = dry ]; then
         snapshot_lines
@@ -687,8 +699,8 @@ main() {
     done <<< "$snap"
 
     # Deletions: an empty retained payload removes both the HA entity (config topic) and
-    # the broker's retained state. A --runner run saw one runner, so every other topic is not gone.
-    [ -z "$runner" ] && for f in "$CACHE/sent/"*; do
+    # the broker's retained state. A --runner or --bar run saw one part, so every other topic is not gone.
+    [ -z "$runner" ] && [ "$mode" != bar ] && for f in "$CACHE/sent/"*; do
         [ -f "$f" ] || continue
         topic="$(basename "$f")"; topic="${topic//%//}"
         [ -n "${want[$topic]:-}" ] && continue

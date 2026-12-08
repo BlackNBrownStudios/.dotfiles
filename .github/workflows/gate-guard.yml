@@ -23,7 +23,7 @@ on:
   workflow_call:
     inputs:
       runs-on:
-        description: "one runner label, or a JSON label list such as a BNB repo's LINUX_RUNNER_LIGHT; the private repo passes [\"self-hosted\",\"light\"], since GitHub bills hosted minutes there"
+        description: "one runner label, a JSON string, or a JSON label list such as a BNB repo's LINUX_RUNNER_LIGHT; the private repo passes [\"self-hosted\",\"light\"], since GitHub bills hosted minutes there"
         type: string
         default: ubuntu-24.04
       overlay:
@@ -46,7 +46,7 @@ jobs:
       group: gate-guard-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     if: github.event.pull_request
-    runs-on: ${{ fromJSON(startsWith(inputs.runs-on || 'ubuntu-24.04', '[') && inputs.runs-on || toJSON(inputs.runs-on || 'ubuntu-24.04')) }}
+    runs-on: ${{ fromJSON((startsWith(inputs.runs-on || 'ubuntu-24.04', '[') || startsWith(inputs.runs-on || 'ubuntu-24.04', '"')) && inputs.runs-on || toJSON(inputs.runs-on || 'ubuntu-24.04')) }}
     timeout-minutes: 5
     steps:
       - name: Fresh workspace

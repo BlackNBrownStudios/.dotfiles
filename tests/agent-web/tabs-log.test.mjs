@@ -20,7 +20,7 @@ test("Log's Day draws the kept record at once and reads the day and its history 
   await keptAndOnce({
     tab: "log", arg: "day", shows: "log-day", want: "kept-day-headline",
     kept: { "/api/log": rec, "/api/log/history": { path: "/api/log/history?days=120", v: hist } },
-    reads: ["/api/log", "/api/log/history"],
+    reads: ["/api/log", "/api/log/bench", "/api/log/history"],
     fresh: { "/api/log": rec, "/api/log/history": hist },
   });
 });
