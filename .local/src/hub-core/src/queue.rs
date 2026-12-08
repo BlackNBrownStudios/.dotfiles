@@ -1007,7 +1007,8 @@ pub fn pr_link_of(pr: &str) -> Option<(String, Option<String>)> {
 /// `agent-queue list --json` prints one object per line (with `--points`, the board row's `points` and `size` joined in); a line that does not parse is skipped.
 /// Each item's `title` becomes the one every view shows: a plan item's phase words, with its
 /// plan and phase in `plan_label` ([`crate::plans::split_title`]; an item with no `title:`
-/// header is worded by its task, as `title()` words it), else `title()`.
+/// header is worded by its task, as `title()` words it), else `title()`. A `<slug> P4: <words>`
+/// title with no plan file under home is its words too, the slug and phase in `plan_label`.
 pub fn parse(jsonl: &str) -> Vec<Item> {
     let home = crate::plans::home();
     jsonl
@@ -1021,7 +1022,17 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
                     i.plan_label = Some(label);
                     words
                 }
-                None => worded(&i.header, &i.task),
+                // A `<slug> P4: <words>` title whose plan file is not under `home` (a plan
+                // in another account's dir, a project name for a slug) still gives its words
+                // as the board does ([`crate::display::Shown::title`]), the slug and phase
+                // in `plan_label`: a title never leads with them.
+                None => match crate::plans::legacy(crate::text::unlabelled(title)) {
+                    Some((base, tag, words)) => {
+                        i.plan_label = Some(format!("{base} {tag}"));
+                        worded(words, &i.task)
+                    }
+                    None => worded(&i.header, &i.task),
+                },
             };
             i.title = crate::display::Shown::name(&words);
             i

@@ -316,6 +316,30 @@ fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
 }
 
 #[test]
+fn a_legacy_phase_title_with_no_plan_file_still_leads_with_its_words() {
+    let one = |title: &str| {
+        let line =
+            serde_json::json!({"slug": "s", "state": "running", "title": title, "task": "x"});
+        parse(&line.to_string()).remove(0)
+    };
+    let got = one("agent-web P6: re-measure every tab");
+    assert_eq!(
+        (got.title.text(), got.plan_label.as_deref()),
+        ("re-measure every tab", Some("agent-web P6"))
+    );
+    let labelled = one("feat(recovery): unified-dreaming-karp P5+6: Draft the worksheets");
+    assert_eq!(
+        (labelled.title.text(), labelled.plan_label.as_deref()),
+        ("Draft the worksheets", Some("unified-dreaming-karp P5+6"))
+    );
+    let plain = one("Fix the page: now");
+    assert_eq!(
+        (plain.title.text(), plain.plan_label.as_deref()),
+        ("Fix the page: now", None)
+    );
+}
+
+#[test]
 fn a_parsed_plan_items_title_is_capped_and_an_untitled_one_uses_its_task() {
     let dir = std::env::temp_dir().join(format!("queue-plan-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
