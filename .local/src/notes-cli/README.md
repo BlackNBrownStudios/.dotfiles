@@ -332,10 +332,10 @@ To write, a UI passes the row's `raw` back to `ptask --exact`, which acts only o
 ## Daily-note model
 
 Lean by design: **ONE** task list, `## Focus`, swept into `### Urgent` / `### High` /
-`### Normal` / `### Low` / `### Done` lanes, and nothing else: a bare bullet or plain line is rewritten to an open task, its indented lines stay under it, and a task in no lane files under Low. A heading, a rule or a comment is no task and stays above the lanes. There is no second inline list. `## Due` (and its `## Priority`
+`### Normal` / `### Low` / `### Parked` / `### Done` lanes, and nothing else: a bare bullet or plain line is rewritten to an open task, its indented lines stay under it, and a task in no lane files under Low. A heading, a rule or a comment is no task and stays above the lanes. There is no second inline list. `## Due` (and its `## Priority`
 ancestor) was removed because two lists in one note make every glance a merge, and anything a
 schedule surfaces IS today's work; a note left over from an older build has its Due items
-folded into Focus on the next run. **Fun** is a standing backlog file linked in the footer.
+folded into Focus on the next run. A `#parked` task files under `### Parked`, keeping its priority tag; its `#due` is the follow-up (`notes today` stamps one 7 days out when it has none) and on that date the carry drops `#parked`, so it returns to its lane. A parked task never moves to `schedule.md`. **Fun** is a standing backlog file linked in the footer.
 Completed items move to a `## Done` section in the same file (history via git +
 `daily_archive/`), so there's no separate done log.
 
