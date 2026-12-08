@@ -6,8 +6,7 @@
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
-# (fleet-sessions `blind`) is sampled blind: true, and window_stats counts it as BLIND: its STALLED is
-# the missing facts, not the session (ar-5878: the PR store blind after the repo move, 12-07 23:15 to 12-08 03:06).
+# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
@@ -15,7 +14,7 @@ sample_rows() {
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept, blind: (.blind // false)}'
+       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)'
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count
@@ -260,8 +259,8 @@ cmd_accuracy() {
 
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
 # window): phases ticked, minutes per bucket (each sample owns the gap to the next one,
-# capped; a STALLED sample the human held open, held: true, is HELD, and one a failed source fed,
-# blind: true, is BLIND, never stalled_min),
+# capped; a STALLED sample the human held open, held: true, is HELD, one a failed source fed,
+# blind: true, BLIND, never stalled_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local t="$1"
