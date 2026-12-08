@@ -30,7 +30,7 @@
 // The action table's notes rows are actbar.js's (AB.rows, abLoad), never a copy here.
 // `menu` is the row whose actions are open ({ n: its line number, line: its text then }), `capTo` the capture bar's choice, `did` the last
 // action's answer ({ text, href }).
-const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, busy: false, undo: null, menu: null, capTo: null, did: null };
+const fcs = { data: null, err: null, raw: false, open: {}, copied: false, edit: null, saved: null, links: null, undo: null, menu: null, capTo: null, did: null };
 
 const DRAFT = "focus-draft:";
 function loadDraft(path) { try { return JSON.parse(localStorage.getItem(DRAFT + path) || "null"); } catch { return null; } }
@@ -77,16 +77,16 @@ const outboxOpen = () => st.arg === "outbox";
 function takeAll() {
   const t = fcs.take || {};
   const said = t.err ? errPanel(t.err) : t.out ? `<div class="muted">${esc(t.out)}</div>` : "";
-  return `<div class="opts"><button class="btn sm" data-f="take"${t.busy ? " disabled" : ""}>${t.busy ? "Taking..." : "Take all picks"}</button></div>${said}`;
+  return `<div class="opts"><button class="btn sm" data-f="take"${pendingAttrs("focus:take")}>Take all picks</button></div>${said}`;
 }
 
 async function takePicks() {
-  const t = fcs.take = { busy: true };
+  if (mutating("focus:take")) return;
+  const t = fcs.take = {};
   renderFocus();
-  const r = await mutate({ action: "batch-take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
+  const r = await mutate({ action: "batch-take", pending: "focus:take", ask: "Answer each ask of today's Decisions with its pick? Open asks park at the next batch.", say: (m) => { t.err = m; } });
   if (!r && !t.err) { fcs.take = null; return renderFocus(); }
   if (r) t.out = r.output || "Took each pick.";
-  t.busy = false;
   await refreshFocus();
 }
 
@@ -249,7 +249,7 @@ function focusBody(v) {
 // The line under the textarea: what Save will do now.
 function editLine() {
   const e = fcs.edit, now = fcs.data && fcs.data.note;
-  if (e.saving) return "Saving...";
+  if (mutating("focus:edit")) return "Saving...";
   if (!e.stale && now && now.path === e.path && now.hash !== e.base) return "This note changed elsewhere since you opened it; Save will show both.";
   return e.text === e.orig ? "No changes yet." : "Unsaved changes, kept on this device until you save.";
 }
@@ -262,11 +262,11 @@ function editBody() {
     seed("edit:now", false);
     html += errPanel("This note changed after you opened it. Nothing was written.", { card: true }) +
       cfold("edit:now", "<b>The note as it is now</b>", `<pre class="raw">${esc(e.stale.markdown)}</pre>`, fcs.open) +
-      `<div class="opts"><button class="btn sm primary" data-f="over"${e.saving ? " disabled" : ""}>Save mine over it</button>` +
+      `<div class="opts"><button class="btn sm primary" data-f="over"${pendingAttrs("focus:edit")}>Save mine over it</button>` +
       `<button class="btn sm" data-f="copymine">${e.copied ? "Copied" : "Copy mine"}</button><button class="btn sm" data-f="discard">Discard mine</button></div>`;
   }
   html += `<textarea id="f-edit" spellcheck="false" autocapitalize="off">${esc(e.text)}</textarea>`;
-  html += `<div class="opts">${e.stale ? "" : `<button class="btn sm primary" data-f="save"${e.saving ? " disabled" : ""}>Save</button>`}<span id="f-edit-st" class="muted">${esc(editLine())}</span></div>`;
+  html += `<div class="opts">${e.stale ? "" : `<button class="btn sm primary" data-f="save"${pendingAttrs("focus:edit")}>Save</button>`}<span id="f-edit-st" class="muted">${esc(editLine())}</span></div>`;
   if (e.err) html += errPanel(e.err);
   return html;
 }
@@ -275,7 +275,7 @@ function editBody() {
 // note opens straight on the changed view, the draft beside the note as it is now.
 function startEdit() {
   const n = fcs.data.note, d = loadDraft(n.path);
-  fcs.edit = { path: n.path, rel: n.rel, target: focusTarget(), orig: n.markdown, base: d ? d.base : n.hash, text: d ? d.text : n.markdown, stale: d && d.base !== n.hash ? n : null, saving: false, err: null };
+  fcs.edit = { path: n.path, rel: n.rel, target: focusTarget(), orig: n.markdown, base: d ? d.base : n.hash, text: d ? d.text : n.markdown, stale: d && d.base !== n.hash ? n : null, err: null };
   fcs.saved = null;
   renderFocus();
 }
@@ -285,19 +285,23 @@ function endEdit() { if (fcs.edit) dropDraft(fcs.edit.path); fcs.edit = null; re
 function discardEdit() { const e = fcs.edit; if (e && e.text !== e.orig && !confirm("Throw away your edit of " + e.rel + "?")) return; endEdit(); }
 
 // One write of a whole note over the hash it was read at; a 409 answers with it as it is now.
-const putNote = (t, base, text) => mutate({ route: "/api/focus", method: "PUT", params: { t, base, text }, base: true, throws: true });
+// `pending` is `focus:edit` from the editor, else `focus:note`: a row write while one is out is refused.
+const putNote = (t, base, text, pending = "focus:note") => mutate({ route: "/api/focus", method: "PUT", params: { t, base, text }, pending, base: true, throws: true });
 
 async function saveEdit(base) {
   const e = fcs.edit;
-  if (!e || e.saving) return;
-  e.saving = true; e.err = null; renderFocus();
+  if (!e || mutating("focus:edit")) return;
+  e.err = null;
+  // Pending before the draw, so the editor draws its Save busy and says it is saving.
+  const put = putNote(e.target, base, e.text, "focus:edit");
+  renderFocus();
   try {
-    const { doc: v, stale: conflict } = await putNote(e.target, base, e.text);
+    const { doc: v, stale: conflict } = await put;
     if (!conflict) {
       dropDraft(e.path); fcs.edit = null; fcs.data = v;
       fcs.saved = { path: v.note.path, at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
-    } else { fcs.data = v; e.stale = v.note; e.saving = false; }
-  } catch (err) { e.err = err.message + " Your edit is still here and kept on this device."; e.saving = false; }
+    } else { fcs.data = v; e.stale = v.note; }
+  } catch (err) { e.err = err.message + " Your edit is still here and kept on this device."; }
   renderFocus();
 }
 
@@ -308,7 +312,7 @@ async function saveEdit(base) {
 const TASK = /^(\s*[-*+]\s+\[)([ xX/])(\]\s)/;
 // A write while the last one is saving is refused, and the page says so.
 function refusedBusy() {
-  if (!fcs.busy) return false;
+  if (!mutating("focus:note")) return false;
   fcs.err = "Still saving the last change; do that again in a moment.";
   renderFocus();
   return true;
@@ -327,7 +331,7 @@ async function rowEdit(change, removed, base) {
     return false;
   }
   let ok = false;
-  fcs.busy = true; fcs.undo = null; fcs.did = null;
+  fcs.undo = null; fcs.did = null;
   try {
     const { doc: view, stale: conflict } = await putNote(t, base || v.note.hash, lines.join("\n"));
     fcs.data = view;
@@ -335,7 +339,6 @@ async function rowEdit(change, removed, base) {
     if (!conflict && removed) fcs.undo = { path: view.note.path, what: removed, text: before, base: view.note.hash };
     ok = !conflict;
   } catch (err) { fcs.err = err.message; }
-  fcs.busy = false;
   renderFocus();
   return ok;
 }
@@ -441,9 +444,7 @@ async function runAction(name, params) {
   const q = `${a.label}: ${a.describe}?`;
   const ask = { no: null, once: q, twice: [q, `Sure? ${a.label} cannot be undone here.`] }[a.confirm];
   let err = null;
-  fcs.busy = true;
-  const res = await mutate({ action: name, params, ask, say: (m) => { err = m; } });
-  fcs.busy = false;
+  const res = await mutate({ action: name, params, ask, pending: "focus:note", say: (m) => { err = m; } });
   if (!res && !err) return false;
   // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,
   // unless it says the row is gone (notes-cli focus_move.rs): then there is nothing to fix.

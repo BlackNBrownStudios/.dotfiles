@@ -275,3 +275,48 @@ test("an into that throws on the answer is not told as a failed write", async ()
   assert.equal(p.val("said").length, 0);
   assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "doing", "the patch stands");
 });
+
+test("a lock is one write per group: mutating reads the prefix, a sibling drawn or on the page is off with no spinner, and the settle frees it", async () => {
+  const p = page();
+  const go = el("button"), other = el("button"), stranger = el("button");
+  Object.assign(go.dataset, { pending: "tri:propose", lock: "tri" });
+  Object.assign(other.dataset, { pending: "tri:apply", lock: "tri" });
+  // "tric" shares the letters, not the group: a lock is matched at a ":" boundary.
+  Object.assign(stranger.dataset, { pending: "tric:x", lock: "tric" });
+  p.drawn.splice(0, p.drawn.length, go, other, stranger);
+  p.run(`globalThis.done = mutate({ action: "intake-propose", params: {}, pending: "tri:propose" })`);
+  assert.equal(p.run(`mutating("tri")`), true);
+  assert.equal(p.run(`mutating("tri:propose")`), true);
+  assert.equal(p.run(`mutating("tri:apply")`), false);
+  assert.equal(p.run(`mutating("tr")`), false, "a prefix is a whole id part");
+  assert.ok(go.disabled && go.getAttribute("aria-busy") === "true", "the clicked one spins");
+  assert.ok(other.disabled && other.getAttribute("aria-busy") === null, "its sibling is off, unspun");
+  assert.ok(!stranger.disabled, "another group is untouched");
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri" })`), ' data-pending="tri:apply" data-lock="tri" disabled', "a redraw draws the sibling off");
+  await p.settle();
+  await p.answer(200, { output: "" });
+  assert.ok(!go.disabled && !other.disabled && go.getAttribute("aria-busy") === null);
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri" })`), ' data-pending="tri:apply" data-lock="tri"');
+  assert.equal(p.run(`pendingAttrs("tri:apply", { lock: "tri", off: true })`), ' data-pending="tri:apply" data-lock="tri" disabled', "off is the control's own reason");
+});
+
+test("params as an async fn: pending through the read before the write, and a throw in it is the write's failure", async () => {
+  const p = page();
+  const b = p.control("close:t-1");
+  p.run(`globalThis.read = null; globalThis.done = mutate({ route: "/api/board", params: () => new Promise((r) => { read = r; }), pending: "close:t-1", throws: true })`);
+  assert.ok(b.disabled && b.getAttribute("aria-busy") === "true", "busy while it reads");
+  await p.settle();
+  assert.deepEqual(p.sent, [], "nothing is sent before the body is known");
+  p.run(`read({ verb: "drop", why: "stale" })`);
+  await p.settle();
+  assert.deepEqual(p.sent.map((s) => [s.method, s.path, s.body]), [["POST", "/api/board", { verb: "drop", why: "stale" }]]);
+  assert.ok(b.disabled, "still busy through the write");
+  await p.answer(200, {});
+  assert.ok(!b.disabled && b.getAttribute("aria-busy") === null);
+  // A read that refuses: no write, the control freed, the caller told.
+  p.run(`globalThis.failed = mutate({ route: "/api/board", params: async () => { throw new Error("t-1 is not open"); }, pending: "close:t-1", throws: true }).catch((e) => e.message)`);
+  await p.settle();
+  assert.equal(await p.run("failed"), "t-1 is not open");
+  assert.equal(p.sent.length, 1, "no write went out");
+  assert.ok(!b.disabled && p.run(`mutating("close:t-1")`) === false);
+});

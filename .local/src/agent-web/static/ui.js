@@ -110,7 +110,9 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
 //   route        a write route ("/api/board"), sent as o.method (POST unless named)
-//   params       the body
+//   params       the body, or an async fn giving it for a write that reads first (Home's sheet
+//                close reads its row): the control is pending through that read, and a throw in
+//                it is the write's failure; such a write is told apart from another only by pending
 //   ask          the row's confirm: a prompt, [first, second] for a row that asks twice, or true
 //                when the page already asked (a two-click card), which sends the confirm unasked
 //   pending      the id of the control the write runs from, drawn with pendingAttrs(id): every
@@ -138,14 +140,13 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 const MUTATING = new Set(), MUTATE_PENDING = new Set();
 async function mutate(o) {
   const path = o.action ? `/api/action/${encodeURIComponent(o.action)}` : o.route, method = o.method || "POST";
-  const id = o.pending || null, one = o.repeat ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
+  const id = o.pending || null, one = o.repeat || typeof o.params === "function" ? null : `${method} ${path} ${JSON.stringify(o.params ?? null)}`;
   if ((one && MUTATING.has(one)) || (id && MUTATE_PENDING.has(id))) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
   const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
-  const body = o.action && (asks.length || o.ask === true) ? { ...o.params, confirm: true } : o.params;
   if (one) MUTATING.add(one);
   if (id) { MUTATE_PENDING.add(id); mutateMark(id, true); }
   // The control is freed before anything redraws from the answer, so that redraw draws it free.
@@ -153,6 +154,8 @@ async function mutate(o) {
   const pins = [];
   try {
     mutatePatch(o.patch, pins);
+    const params = typeof o.params === "function" ? await o.params() : o.params;
+    const body = o.action && (asks.length || o.ask === true) ? { ...params, confirm: true } : params;
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
     if (r.status === 401) signedOut();
     const based = o.base && (r.ok || r.status === 409);
@@ -199,16 +202,25 @@ function mutateStale(inv) {
 }
 // A control a write may run from, as attributes for its HTML: data-pending names it (mutate's
 // o.pending), and while a write from it runs it is drawn disabled and aria-busy, which app.css
-// spins. A draw reads it each time, so a redraw mid-write keeps the mark.
-const mutating = (id) => MUTATE_PENDING.has(id);
-const pendingAttrs = (id) => ` data-pending="${esc(id)}"${mutating(id) ? ' disabled aria-busy="true"' : ""}`;
-// The controls drawn with id on the page now, marked in the click and freed when the write
-// settles (a redraw between draws them through pendingAttrs).
+// spins. A draw reads it each time, so a redraw mid-write keeps the mark. o.lock names a group
+// (an id prefix, as mutating takes it) whose writes disable it too, unspun: one write at a time
+// over a whole panel, only the clicked control spinning. o.off disables it for its own reason.
+// Every per-tab busy flag lives here: text.test.mjs refuses one, or an aria-busy, anywhere else.
+// mutating(key) is true while a write whose pending id is key, or under it (key + ":..."), runs:
+// TanStack's useIsMutating, whose keys match by prefix the same way.
+const mutating = (key) => { for (const id of MUTATE_PENDING) if (id === key || id.startsWith(key + ":")) return true; return false; };
+const pendingAttrs = (id, o = {}) => ` data-pending="${esc(id)}"${o.lock ? ` data-lock="${esc(o.lock)}"` : ""}` +
+  (MUTATE_PENDING.has(id) ? ' disabled aria-busy="true"' : o.off || (o.lock && mutating(o.lock)) ? " disabled" : "");
+// The controls drawn with id on the page now, and those locked by a group it is under, marked in
+// the click and freed when the write settles (a redraw between draws them through pendingAttrs;
+// one off for its own reason is drawn so again by the redraw its tab makes on the answer).
 function mutateMark(id, on) {
   for (const b of document.querySelectorAll ? document.querySelectorAll("[data-pending]") : []) {
-    if (b.dataset.pending !== id) continue;
-    b.disabled = on;
-    if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+    const lock = b.dataset.lock;
+    if (b.dataset.pending === id) {
+      b.disabled = on;
+      if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+    } else if (lock && (id === lock || id.startsWith(lock + ":"))) b.disabled = on;
   }
 }
 // A failure no tab says itself: a toast at the foot of the page until dismissed or the next one.

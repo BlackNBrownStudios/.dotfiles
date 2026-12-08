@@ -72,9 +72,9 @@ async function pFocusGo() {
   const { key, hours } = pst.pfocus;
   if (!key) { dialogSay(P_FOCUS_DLG, "Pick a project."); return; }
   const [profile, name] = key.split("/");
-  dialogSay(P_FOCUS_DLG, "", true, "Focusing...");
+  if (mutating(P_FOCUS_DLG)) return;
   try {
-    await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, invalidates: P_WRITES, throws: true });
+    await mutate({ route: "/api/projects/prio", pending: P_FOCUS_DLG, params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, invalidates: P_WRITES, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
   pst.pfmsg = "";
   dialogClose(P_FOCUS_DLG);
@@ -288,12 +288,13 @@ function pOpened(c) {
 // page read again after one. The drafts are per project, kept across a re-draw; the stage and the
 // target follow the card's until one is picked or typed (null), and go back to it after a run.
 pst.acts = {};
-const pActOf = (c) => (pst.acts[pKey(c)] ||= { hours: "", queue: false, stage: null, promise: null, busy: false, msg: "", bad: false });
+const pActOf = (c) => (pst.acts[pKey(c)] ||= { hours: "", queue: false, stage: null, promise: null, msg: "", bad: false });
 const pStageOf = (c, a) => a.stage ?? (c.stage || "");
 const pPromiseOf = (c, a) => a.promise ?? (c.on_time ? `${c.on_time.version} ${c.on_time.target_on}` : "");
 function pActions(c, pg) {
-  const a = pActOf(c), key = esc(pKey(c)), dis = a.busy ? " disabled" : "", stage = pStageOf(c, a);
-  const btn = (name, label) => `<button class="btn sm" data-pact="${name}" data-pkey="${key}"${dis}>${label}</button>`;
+  const a = pActOf(c), key = esc(pKey(c)), stage = pStageOf(c, a);
+  // One write per card at a time: its controls lock on `pact:<key>`, and the clicked one spins.
+  const btn = (name, label) => `<button class="btn sm" data-pact="${name}" data-pkey="${key}"${pendingAttrs(`pact:${pKey(c)}:${name}`, { lock: `pact:${pKey(c)}` })}>${label}</button>`;
   const field = (f, attrs) => `data-pa="${f}" data-pkey="${key}" ${attrs}`;
   const ladder = pg.ladder || [];
   const stages = (ladder.includes(stage) ? "" : `<option value="" selected>pick one</option>`) +
@@ -312,6 +313,7 @@ function pActions(c, pg) {
 async function pAct(name, key) {
   const c = pCard(key);
   if (!c) return;
+  if (mutating(`pact:${pKey(c)}`)) return;
   const a = pActOf(c), on = { target: c.name, profile: c.profile }, stage = pStageOf(c, a), promise = pPromiseOf(c, a).trim();
   const run = {
     "sprint-lock": () => (a.hours ? ["sprint-lock", { ...on, hours: a.hours, ...(a.queue ? { queue: "next" } : {}) },
@@ -322,14 +324,13 @@ async function pAct(name, key) {
     "version-release": () => ["version-release", on, [`Close ${c.name} ${c.version || "its open version"}: its closed rows freeze and the next version opens?`, `Release ${c.version || "the version"} of ${c.name} now? It is not undone from here.`]],
   }[name]();
   if (typeof run === "string") { a.msg = run; a.bad = true; renderProjects(); return; }
-  a.busy = true; a.msg = ""; a.bad = false;
+  a.msg = ""; a.bad = false;
   renderProjects();
   try {
     const [action, params, ask] = run;
-    const r = await mutate({ action, params, ask, invalidates: P_WRITES, throws: true });
+    const r = await mutate({ action, params, ask, pending: `pact:${pKey(c)}:${name}`, invalidates: P_WRITES, throws: true });
     if (r) { a.msg = r.output || "Done."; a.stage = a.promise = null; }
   } catch (e) { a.msg = e.message; a.bad = true; }
-  a.busy = false;
   renderProjects();
   pReadPage(c.name);
 }
