@@ -522,7 +522,7 @@ def row_state:
           + ([if ($shape | length) > 0 then "it also needs shaping (\($shape | join(", ")))" else empty end,
               if ($off | startswith("kind ")) then $off else empty end] | map("; " + .) | join("")); "rbw"; "")
       else
-        (if any($open[]; .t | test("^(ask|rbw|hold/row-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
+        (if any($open[]; .t | test("^(ask|rbw|hold/(row|human)-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
         + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
       end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]};
