@@ -138,6 +138,16 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   assert.match(panel.innerHTML, /game inbox on\./);
 });
 
+test("an inbox switch marks the review and Settings' registry stale (it shows the inbox too)", async () => {
+  await shown();
+  run(`querySet("/api/settings", { groups: [] })`);
+  const b = { dataset: { t: "inbox", p: "home/game", v: "on" }, disabled: false, tagName: "BUTTON" };
+  for (const f of on.click) await f({ target: { closest: () => b } });
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(run(`queryPeek("/api/settings").stale`), true, "Settings reads again on its next show");
+  assert.equal(run(`queryPeek("/api/outbox/review").stale`), true, "the review is due a read: the panel's queryTab reads it");
+});
+
 test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line only drops", async () => {
   const h = await shown();
   const kept = row(h, "fix waybar chip"), bare = row(h, "new idea"), inbox = row(h, "P6 review"), off = row(h, "jump");

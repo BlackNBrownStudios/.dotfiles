@@ -137,6 +137,33 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'real ask,other project'
 }
 
+@test "candidates: a backfill project's rows give the backfill reason while it waits, read once BACKFILL_OPEN is set, and stay covered" {
+  board_workers
+  mkdir -p "$SANDBOX/repos/web" "$SANDBOX/repos/fin"
+  project webapp prod "$SANDBOX/repos/web"
+  project finance beta "$SANDBOX/repos/fin"
+  export DISPATCH_BACKFILL_PROJECTS=finance
+  row webapp agent 'web fix' '- [ ] fix(api): the login redirect loops'
+  row finance agent 'fin fix' '- [ ] fix(ledger): the totals are off'
+  wait='backfill: finance waits until other boards have no row (#dispatch/backfill)'
+
+  OFF_SAY=1 run --separate-stderr cmd_candidates
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'web fix'
+  assert_equal "$stderr" "fleet-dispatch: $wait"
+  run --separate-stderr cmd_suggest --json
+  assert_equal "$(jq -r 'select(.project == "finance") | "\(.key)=\(.auto)/\(.blocked | join("; "))"' <<<"$output")" "fin fix=false/$wait"
+  # covered keeps it: its rows are agent work that starts later, so inbox-triage still files them for a worker.
+  run cmd_covered
+  assert_equal "$(paste -sd, <<<"$output")" 'finance,webapp'
+  # Open (the pass found nothing elsewhere): its row is a candidate like any other.
+  BACKFILL_OPEN=1 run --separate-stderr cmd_candidates
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'fin fix,web fix'
+  # The off list still wins over an open backfill.
+  BACKFILL_OPEN=1 DISPATCH_OFF_PROJECTS=finance run off_project finance
+  assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
+}
+
 @test "candidates: stage decides which projects dispatch: a prod project's row is judged, an off project's is refused with the off-list reason, a draft's is not read" {
   board_workers
   mkdir -p "$SANDBOX/repos/web" "$SANDBOX/repos/fin" "$SANDBOX/repos/sketch"
