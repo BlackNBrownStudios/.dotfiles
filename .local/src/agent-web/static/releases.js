@@ -569,8 +569,8 @@ function relPipeline(p, tag = "h2") {
 }
 
 // The Cuts table: every cut of the version (a release's page: its app's; a version's: every
-// app's), each with its workflows' results and times against the next older cut, its wall and
-// runner wait.
+// app's), each with its workflows' results and times against the next older cut (the first
+// against the previous version's cuts, named in a release page's heading), its wall and runner wait.
 
 // The release page a cut is of, for its workflows' names and the cut on show.
 const relCutPage = (c) => (relVersion() ? vrst.data?.page?.apps.find((a) => a.app === c.app)?.page : rlst.data?.page);
@@ -598,7 +598,7 @@ const REL_CUT_CELLS = {
   prs: (c) => td("wrap muted", esc(c.prs_text)),
 };
 const cutRow = (c, cells) => `<tr class="${c.tag === relCutPage(c)?.tag ? "sel" : ""}">${cells}</tr>`;
-const relCuts = (tag = "h2") => secHead("", "Cuts", relN("cuts"), undefined, tag) + relList("cuts", "No cut of this version.");
+const relCuts = (tag = "h2", before = "") => secHead("", "Cuts" + (before ? `, the first timed against ${before}` : ""), relN("cuts"), undefined, tag) + relList("cuts", "No cut of this version.");
 function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
   const back = p?.app_href ? `<a class="btn sm" href="${esc(p.app_href)}">${esc(app)}</a>` : "";
@@ -609,7 +609,7 @@ function releasePage() {
   const down = stalePanel(rlst.err) + errPanels(d.errors);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
   const up = p.version_href ? `<div class="cline"><a href="${esc(p.version_href)}">every app's cut of ${esc(p.version)}, and its rows</a></div>` : "";
-  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p) + relCuts();
+  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p) + relCuts("h2", p.before_version);
 }
 
 // A version's page, `#releases/versions/<project>/<version>` (hub_core::version_page): the header

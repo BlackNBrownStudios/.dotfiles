@@ -51,6 +51,55 @@ pub(crate) fn cuts_of<'a>(app: &'a App, asked: &str) -> (String, Vec<&'a Shipmen
     (want, cuts)
 }
 
+/// The previous version and its cuts' runs, newest cut first: the first other version in the
+/// history (newest first) after `want`'s oldest cut, so a version's first cut is timed against the
+/// version cut before it. The version is empty when nothing came before or none of its cuts has a
+/// run in the ledger, so a page never names a baseline it cannot time against.
+fn before_of<'a>(app: &App, runs: &'a [Run], want: &str) -> (String, Vec<Vec<&'a Run>>) {
+    let Some(last) = app.history.iter().rposition(|s| cut_of(s) == want) else {
+        return (String::new(), vec![]);
+    };
+    let older = &app.history[last + 1..];
+    let Some(prev) = older.iter().map(cut_of).find(|v| *v != want) else {
+        return (String::new(), vec![]);
+    };
+    let by_cut: Vec<Vec<&Run>> = older
+        .iter()
+        .filter(|s| cut_of(s) == prev)
+        .map(|s| runs_of(runs, &app.project, &s.tag))
+        .collect();
+    if by_cut.iter().all(Vec::is_empty) {
+        return (String::new(), vec![]);
+    }
+    (prev.to_string(), by_cut)
+}
+
+/// Why a cut says no runs: the ledger keeps `builds::KEEP_DAYS`, and one of `cuts` is older.
+fn aged_note(cuts: &[&Shipment]) -> crate::display::Shown {
+    let oldest = cuts.iter().filter_map(|s| s.at).min();
+    let horizon = crate::jobs::now() - crate::builds::KEEP_DAYS * 86400;
+    if oldest.is_some_and(|a| a < horizon) {
+        crate::display::Shown::note(&format!(
+            "runs older than {} days are out of the ledger: those cuts say no runs",
+            crate::builds::KEEP_DAYS
+        ))
+    } else {
+        crate::display::Shown::default()
+    }
+}
+
+/// The timings' heading: what each cut is timed against.
+fn timings_head(p: &Page) -> String {
+    let first = if p.before_version.is_empty() {
+        String::new()
+    } else {
+        format!(", the first against {}", p.before_version)
+    };
+    format!(
+        "  Timings against the older cut{first} (wall, runner wait, then took and change per workflow)"
+    )
+}
+
 /// An app page id that names a release (`dodginballs/0.5.3`, `dodginballs/v0.5.3-dodginballs4`):
 /// the app and what follows the slash; None for a plain app id.
 pub fn split(id: &str) -> Option<(&str, &str)> {
@@ -98,7 +147,8 @@ pub struct Stage {
     pub actions: Vec<Action>,
 }
 
-/// One workflow's run in a cut, timed against the nearest older cut that ran the same workflow.
+/// One workflow's run in a cut, timed against the nearest older cut that ran the same workflow,
+/// the previous version's cuts after this version's own.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Timing {
     /// How long the newest run took, seconds; none while it runs or when the cut did not run it.
@@ -132,7 +182,7 @@ pub struct Cut {
     /// First start to last end over all its runs, seconds; none while any run is live or it has none.
     pub wall: Option<i64>,
     pub wall_text: String,
-    /// `wall` against the nearest older cut's.
+    /// `wall` against the nearest older cut's that has runs, the previous version's after this one's.
     pub wall_vs_text: String,
     /// Runner wait summed over its runs, seconds; what the table sorts `wait` by.
     pub wait: Option<i64>,
@@ -160,6 +210,9 @@ pub struct Page {
     pub workflows: Vec<String>,
     /// Every cut of the version, newest first.
     pub cuts: Vec<Cut>,
+    /// The version cut before this one (`0.5.3`), whose cuts time this version's first cut; empty
+    /// when the app's history holds none or the ledger holds none of its runs.
+    pub before_version: String,
     pub prs_text: String,
     pub rows_text: String,
     pub app_href: String,
@@ -369,11 +422,14 @@ fn wait_sum(rs: &[&Run]) -> Option<i64> {
     (!waits.is_empty()).then(|| waits.iter().sum())
 }
 
-/// Every cut as a history row: its result per workflow and its times against the older cuts.
+/// Every cut as a history row: its result per workflow and its times against the older cuts, then
+/// against `before` (the previous version's cuts' runs, newest first), so the oldest cut has a
+/// baseline, and so does any cut whose own version's older cuts never ran the workflow.
 fn cut_rows(
     project: &str,
     cuts: &[&Shipment],
     by_cut: &[Vec<&Run>],
+    before: &[Vec<&Run>],
     workflows: &[String],
 ) -> Vec<Cut> {
     cuts.iter()
@@ -385,9 +441,9 @@ fn cut_rows(
                 .iter()
                 .map(|w| newest_of(rs, w).map_or("-".into(), |r| r.state.clone()))
                 .collect();
-            let older: Vec<&Vec<&Run>> = by_cut[i + 1..].iter().collect();
+            let older: Vec<&Vec<&Run>> = by_cut[i + 1..].iter().chain(before).collect();
             let wall = wall_of(rs);
-            let before = older
+            let wall_before = older
                 .iter()
                 .find(|o| !o.is_empty())
                 .and_then(|o| wall_of(o));
@@ -403,7 +459,7 @@ fn cut_rows(
                 times: timed(rs, workflows, &older),
                 wall,
                 wall_text: took_text(wall),
-                wall_vs_text: vs_text(wall, before),
+                wall_vs_text: vs_text(wall, wall_before),
                 wait,
                 wait_text: took_text(wait),
                 reached_text: s.reached_text.clone(),
@@ -479,17 +535,7 @@ pub fn build(
             }
         })
         .collect();
-    let oldest = cuts.iter().filter_map(|s| s.at).min();
-    let horizon = crate::jobs::now() - crate::builds::KEEP_DAYS * 86400;
-    let note = if oldest.is_some_and(|a| a < horizon) {
-        crate::display::Shown::note(&format!(
-            "runs older than {} days are out of the ledger: those cuts say no runs",
-            crate::builds::KEEP_DAYS
-        ))
-    } else {
-        crate::display::Shown::default()
-    };
-    let cuts_rows = cut_rows(&app.project, &cuts, &by_cut, &workflows);
+    let (before_version, before) = before_of(app, runs, &want);
     Some(Page {
         project: app.project.clone(),
         version: want.to_string(),
@@ -503,13 +549,14 @@ pub fn build(
             String::new()
         },
         channels,
+        cuts: cut_rows(&app.project, &cuts, &by_cut, &before, &workflows),
         workflows,
-        cuts: cuts_rows,
+        before_version,
         prs_text: shown.prs_text.clone(),
         rows_text: shown.rows_text.clone(),
         app_href: Link::to(Kind::App, app.project.clone()).href(),
         version_href: crate::version_page::link(&app.owner(), &want).href(),
-        note,
+        note: aged_note(&cuts),
     })
 }
 
@@ -557,10 +604,7 @@ pub fn lines(p: &Page) -> Vec<String> {
             c.results.join(" ")
         ));
     }
-    out.push(
-        "  Timings against the older cut (wall, runner wait, then took and change per workflow)"
-            .into(),
-    );
+    out.push(timings_head(p));
     for c in &p.cuts {
         let per: Vec<String> = c
             .times
@@ -860,7 +904,11 @@ mod tests {
         assert_eq!(old.wall, Some(600));
         assert_eq!(
             old.wall_vs_text, "-",
-            "the oldest cut has nothing before it"
+            "the oldest cut has nothing before it: 0.5.2 ran nothing"
+        );
+        assert_eq!(
+            p.before_version, "",
+            "0.5.2 has no run, so no baseline is named"
         );
         assert_eq!(
             old.times[1].took_text, "-",
@@ -868,6 +916,48 @@ mod tests {
         );
         let text = lines(&p).join("\n");
         assert!(text.contains("wall 12m10 +2m10"), "{text}");
+    }
+
+    /// A version's first cut is timed against the previous version's last cut that ran each
+    /// workflow, and its wall against that version's last cut with runs; an older version than
+    /// the previous one is never the baseline, and its workflows are no column.
+    #[test]
+    fn a_versions_first_cut_is_timed_against_the_previous_versions_last_cut() {
+        let t = 1_700_000_000;
+        let mut a = app();
+        a.history
+            .insert(0, cut("v0.5.4-game1", crate::jobs::now(), vec![]));
+        let runs = vec![
+            timed_run(1, "Release builds", "v0.5.4-game1", t + 5000, 10, 700, 1),
+            timed_run(2, "iOS release", "v0.5.4-game1", t + 5000, 20, 400, 1),
+            timed_run(3, "Release builds", "v0.5.3-game3", t + 3000, 10, 600, 1),
+            timed_run(4, "Release builds", "v0.5.3-game2", t + 2000, 10, 900, 1),
+            timed_run(5, "iOS release", "v0.5.3-game2", t + 2000, 10, 300, 1),
+            timed_run(6, "iOS release", "v0.5.2-game1", t, 10, 100, 1),
+            timed_run(7, "Android release", "v0.5.2-game1", t, 10, 100, 1),
+        ];
+        let p = build(&a, &runs, &HashMap::new(), "0.5.4").unwrap();
+        assert_eq!(p.before_version, "0.5.3");
+        assert_eq!(p.workflows, vec!["Release builds", "iOS release"]);
+        assert_eq!(p.cuts.len(), 1, "0.5.3's cuts time it, they are no row");
+        let c = &p.cuts[0];
+        assert_eq!(
+            c.times[0].vs_text, "+1m40",
+            "builds against v0.5.3-game3, the last 0.5.3 cut that ran them"
+        );
+        assert_eq!(
+            c.times[1].vs_text, "+1m40",
+            "iOS against v0.5.3-game2: game3 did not run it, and 0.5.2 is not the last release"
+        );
+        assert_eq!(c.wall, Some(700));
+        assert_eq!(c.wall_vs_text, "+1m40", "against v0.5.3-game3's wall");
+        let text = lines(&p).join("\n");
+        assert!(text.contains("the first against 0.5.3"), "{text}");
+        assert!(text.contains("wall 11m40 +1m40"), "{text}");
+
+        let p = build(&a, &runs, &HashMap::new(), "0.5.2").unwrap();
+        assert_eq!(p.before_version, "", "nothing came before 0.5.2");
+        assert_eq!(p.cuts[0].wall_vs_text, "-");
     }
 
     #[test]
