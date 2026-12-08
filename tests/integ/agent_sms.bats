@@ -28,6 +28,8 @@ case " ${ADB_DEAD:-} " in *" $serial "*) echo "error: device '$serial' not found
 case "$cmd" in
   getprop*) echo "${SIM_STATE:-READY}"; exit 0 ;;
   "content query"*)
+    # ADB_NOISE: adb's own chatter on stdout before the answer, as a cold adb server prints it.
+    [ -z "${ADB_NOISE:-}" ] || printf '* daemon not running; starting now at tcp:5037\n* daemon started successfully\n'
     case " ${ADB_DENY:-} " in *" $serial "*) echo "Error while accessing provider:sms"; echo "java.lang.SecurityException: Permission Denial"; exit 0 ;; esac
     n=$(( $(cat "$STUB/reads.$serial" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/reads.$serial"
     # The first FLAKY_READS reads of each phone fail, as a USB or adb blip does.
@@ -215,7 +217,7 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
 @test "--timeout exits 3 when no poll in the wait is answered, and 1 when the inbox answered empty" {
   FLAKY_READS=1000000 run "$SUBJECT" --timeout 1
   assert_failure 3
-  assert_output --partial "no listed phone answered"
+  assert_output --partial "s21 did not answer: error: device offline"
   rm -f "$STUB"/reads.*
   run "$SUBJECT" --timeout 1
   assert_failure 1
@@ -252,4 +254,66 @@ sms() { printf 'Row: 0 date=%s, body=%s\n' "$(( NOW_MS - $2 * 1000 ))" "$3" >> "
   run "$SUBJECT" --match '(acme'
   assert_failure 2
   [ ! -e "$STUB/calls" ]
+}
+
+@test "a refused or unreachable phone is not masked by one that answers empty" {
+  ADB_DENY="ONEPLUS" run "$SUBJECT"
+  assert_failure 3
+  assert_output --partial "oneplus refused the SMS read: java.lang.SecurityException"
+  ADB_DEAD="ONEPLUS" run "$SUBJECT" --timeout 0
+  assert_failure 3
+  assert_output --partial "oneplus did not answer"
+  sms S21SERIAL 5 "Acme code 482913"
+  ADB_DEAD="ONEPLUS" run "$SUBJECT"
+  assert_success
+  assert_output "482913"
+}
+
+@test "--timeout keeps polling the phone that reads while another refuses" {
+  ADB_DENY="ONEPLUS" LATE_SMS="Acme code 615243" run "$SUBJECT" --timeout 30 --match acme
+  assert_success
+  assert_output "615243"
+}
+
+@test "adb chatter on stdout before the answer is not a refusal" {
+  sms S21SERIAL 5 "Acme code 482913"
+  ADB_NOISE=1 run "$SUBJECT"
+  assert_success
+  assert_output "482913"
+  : > "$STUB/rows/S21SERIAL"
+  ADB_NOISE=1 run "$SUBJECT"
+  assert_failure 1
+  ADB_NOISE=1 run "$SUBJECT" --status
+  assert_success
+  assert_line "s21 S21SERIAL adb=ok sim=READY sms=ok"
+  ADB_NOISE=1 ADB_DENY="ONEPLUS" run "$SUBJECT"
+  assert_failure 3
+  assert_output --partial "oneplus refused the SMS read"
+}
+
+@test "a newer code-less text with a phone number does not yield its last digits" {
+  sms S21SERIAL 60 "Acme code 482913"
+  sms S21SERIAL 5 "Acme: questions? Call 1-800-555-1212"
+  run "$SUBJECT" --match acme
+  assert_success
+  assert_output "482913"
+  sms S21SERIAL 2 "Acme support 800 555 1212 or 800.555.1212"
+  run "$SUBJECT" --match acme
+  assert_success
+  assert_output "482913"
+  sms S21SERIAL 1 "Globex login 735104 800-555-1212 or 12 Main St 4210"
+  run "$SUBJECT" --match globex
+  assert_success
+  assert_output "735104"
+}
+
+@test "each failing phone keeps its own error in the message" {
+  ADB_DEAD="S21SERIAL ONEPLUS" run "$SUBJECT"
+  assert_failure 3
+  assert_output --partial "s21 did not answer: error: device 'S21SERIAL' not found"
+  assert_output --partial "oneplus did not answer: error: device 'ONEPLUS' not found"
+  ADB_DEAD="S21SERIAL" ADB_DENY="ONEPLUS" run "$SUBJECT"
+  assert_failure 3
+  assert_output --partial "s21 did not answer: error: device 'S21SERIAL' not found"
+  assert_output --partial "oneplus refused the SMS read"
 }
