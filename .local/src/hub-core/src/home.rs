@@ -461,9 +461,11 @@ fn machine_can_answer(kind: &str, judge: &str) -> bool {
 /// One running queue item, with its plan's progress when its session has a checklist, and each
 /// thing it links to, joined at read time from the store that owns it (lifecycle.md: nothing
 /// stores a link): its board row and that row's epic (`#of/`), its session's PR and CI.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Running {
     pub slug: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
     pub project: String,
     #[serde(skip_serializing_if = "Option::is_none")]

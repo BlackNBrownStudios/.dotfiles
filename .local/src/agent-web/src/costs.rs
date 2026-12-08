@@ -7,6 +7,7 @@
 //! `COSTS_SECS`. The lock is held across the read, so tabs that refresh together wait on one.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::Query;
 use axum::http::StatusCode;
@@ -21,8 +22,12 @@ use crate::cache::{off, ReadCache};
 use crate::{bad, ApiResult};
 
 const COSTS_SECS: u64 = 120;
+/// Each token snapshot outdates the read, and it took 21 s at the median on razer (496 runs a
+/// day): about four times that, under its TTL (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const COSTS_EVERY: Duration = Duration::from_secs(90);
 
-static LAST: ReadCache<Costs, COSTS_SECS> = ReadCache::new("costs");
+static LAST: ReadCache<Costs, COSTS_SECS> = ReadCache::new("costs").at_most_every(COSTS_EVERY);
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
