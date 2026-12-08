@@ -1,0 +1,74 @@
+//! A state's strip on the rail: what came in and left in 24h, how long its items have waited,
+//! the work it held and its share of the in-flight work, and why work stops there. All of it is
+//! the snapshot's step (fleet-bench `pipeline_json`); a number it lacks is left out, never a 0.
+
+use crate::pipeline::{Pipeline, Step};
+
+/// The steps past the board the head weighs by the work they held: the queue's states, so a
+/// board or inbox that is a store by design never heads the rail for its size alone.
+pub(super) const IN_FLIGHT: [&str; 4] = ["queued", "running", "review", "waiting"];
+
+/// How many reasons a strip names.
+const REASONS: usize = 2;
+
+/// A reason past this many characters is cut, so a column stays narrow.
+const REASON_CHARS: usize = 44;
+
+/// Each in-flight step the snapshot measured, with the minutes of work it held in 24h.
+pub(super) fn held_work(p: &Pipeline) -> Vec<(&'static str, &Step, f64)> {
+    IN_FLIGHT
+        .iter()
+        .filter_map(|k| {
+            let s = p.step(k)?;
+            Some((*k, s, s.work_min_24h?))
+        })
+        .collect()
+}
+
+/// `step`'s share of the in-flight work, in whole percent; None outside it or with none held.
+fn share(p: &Pipeline, step: &str) -> Option<f64> {
+    let held = held_work(p);
+    let total: f64 = held.iter().map(|h| h.2).sum();
+    let mine = held.iter().find(|h| h.0 == step)?.2;
+    (total > 0.0).then(|| (mine / total * 100.0).round())
+}
+
+/// `1070h of work, 49%`: the hours, and the share when the step is in flight.
+pub(super) fn work_words(min: f64, pct: Option<f64>) -> String {
+    let h = (min / 60.0).round();
+    match pct {
+        Some(pct) => format!("{h}h of work, {pct}%"),
+        None => format!("{h}h of work"),
+    }
+}
+
+/// The strip's lines for `step`, in order: flow, wait, work, then its top reasons.
+pub(super) fn strip(p: Option<&Pipeline>, step: &str) -> Vec<String> {
+    let Some(s) = p.and_then(|p| p.step(step)) else {
+        return vec![];
+    };
+    let dur = agent_core::fmt::age_min;
+    let mut out = vec![];
+    if let (Some(i), Some(o)) = (s.in_24h, s.out_24h) {
+        out.push(format!("24h in {i}, out {o}"));
+    }
+    let wait: Vec<String> = [("p50", s.age_p50_min), ("p90", s.age_p90_min)]
+        .into_iter()
+        .filter_map(|(k, m)| Some(format!("{k} {}", dur(m?))))
+        .collect();
+    if !wait.is_empty() {
+        out.push(format!("wait {}", wait.join(", ")));
+    }
+    if let Some(m) = s.work_min_24h.filter(|m| *m > 0.0) {
+        out.push(work_words(m, p.and_then(|p| share(p, step))));
+    }
+    let reasons = s.why.iter().filter(|r| r.reason != "runnable" && r.n > 0);
+    out.extend(reasons.take(REASONS).map(|r| {
+        let mut w: String = r.reason.chars().take(REASON_CHARS).collect();
+        if r.reason.chars().count() > REASON_CHARS {
+            w.push_str("...");
+        }
+        format!("{w} {}", r.n)
+    }));
+    out
+}
