@@ -26,6 +26,9 @@
 # needs (dotfiles `gate`, needs: all). One other red beside them is a code red. On 2026-11-25 #3516,
 # #3538 and #3576 read red with every job cancelled at ~617s on starved ARC runners, spent two fix-ci
 # tries each and sat escalated with nothing to fix (fleet-dispatch own_parked_pr reruns them now).
+# A FAILURE that carries stepCount 0 (pr_ci_steps adds it; the rollup itself has no steps) is a cut too:
+# GitHub failed the job having run no step, most often a runner lost before the job began (ar-8164); a
+# container or services image that cannot start looks the same and costs its head's one rerun first.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
@@ -65,6 +68,23 @@ pr_ci_failures() {
   (set -o pipefail; gh api "repos/$1/check-runs/$2/annotations?per_page=100" --paginate 2>/dev/null | jq -cs '
     [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]')
 }
+# pr_ci_steps <owner/repo> -> the PR JSON on stdin, each FAILURE check that is a GitHub Actions job given
+# stepCount, the steps the jobs API lists for it, so CI_JQ infra can read one that ran none as a cut. A
+# Forgejo status (its URL is no github.com job) and every other check pass unchanged. rc 1, printing
+# nothing, when stdin is not a PR's JSON or gh cannot read a job. <owner/repo> may be gh's {owner}/{repo}.
+pr_ci_steps() {
+  local pr ids id n m=''
+  pr=$(cat)
+  ids=$(jq -r '.statusCheckRollup // [] | .[] | select(.conclusion == "FAILURE") | (.detailsUrl // "")
+    | capture("^https://github[.]com/[^/]+/[^/]+/actions/runs/[0-9]+/job/(?<j>[0-9]+)") | .j' <<<"$pr" 2>/dev/null) || return 1
+  for id in $ids; do
+    n=$(gh api "repos/$1/actions/jobs/$id" --jq '(.steps // []) | length' 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] || return 1
+    m+="$id $n"$'\n'
+  done
+  jq -c --slurpfile m <(jq -Rn '[inputs | select(. != "") | split(" ") | {key: .[0], value: (.[1] | tonumber)}] | from_entries' <<<"$m") \
+    '$m[0] as $m | .statusCheckRollup |= (. // [] | map((first((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // null) as $j
+    | if .conclusion == "FAILURE" and $j != null and $m[$j] != null then . + {stepCount: $m[$j]} else . end))' <<<"$pr"
+}
 # shellcheck disable=SC2034  # read by the scripts that source it
 CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
   def run_of: (.detailsUrl // "") | ((capture("/actions/runs/(?<r>[0-9]+)") | .r | tonumber) // null);
@@ -89,10 +109,11 @@ CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
   def red: [checks | .[] | select((.conclusion // .state // "") | test(red_re))
             | ((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // "-"]
           | if length == 0 then "-" else join(",") end;
-  def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))] as $r
-    | ($r | map(select(._c | test("CANCEL|TIMED_OUT")))) as $cut
+  def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))
+      | ._cut = ((._c | test("CANCEL|TIMED_OUT")) or (._c == "FAILURE" and .stepCount == 0))] as $r
+    | ($r | map(select(._cut))) as $cut
     | ($cut | length) > 0
-      and all($r[] | select(._c | test("CANCEL|TIMED_OUT") | not); . as $f
+      and all($r[] | select(._cut | not); . as $f
         | ($cut | map(select($f._run != null and ._run == $f._run))) as $mine
         | ($mine | length) > 0 and ($f.startedAt // "") >= ($mine | map(.completedAt // "~") | max)));
   def red_runs: [checks[] | select((.conclusion // .state // "") | test(red_re)) | run_of | select(. != null) | tostring]

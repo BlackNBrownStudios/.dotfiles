@@ -46,18 +46,17 @@ EOF
   git -C "$T/priv" checkout -q main
 }
 
-# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed.
+# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed. It runs
+# in a child bash under agent-land's errexit and pipefail: bats' run ignores set -e in the test's own shell.
 land() {
   cd "$T/pub"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/overlay.sh"
-  pr_open_naming() { cat "$T/hits.json"; }
-  dry=1 pr=42 pr_ref=${1:-o/r#42} item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
-  overlay_gate
+  T=$T bash -c 'set -eo pipefail
+    . "$0/core.sh"
+    . "$0/gates.sh"
+    . "$0/overlay.sh"
+    pr_open_naming() { cat "$T/hits.json"; }
+    dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
+    overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
 }
 
 # private_pr [N]: the forge search finds the open private PR #N (7) naming the item.

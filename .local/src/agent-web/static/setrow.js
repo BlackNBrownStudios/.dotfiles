@@ -45,10 +45,10 @@ function setrowFor(f, k) {
 }
 
 // End ends what is in force: the window by its start, else the standing override.
-function setrowEnd(it, k, busy) {
+function setrowEnd(it) {
   if (it.source !== "override" && it.source !== "window") return "";
   const r = it.schedule.find((s) => s.state === "In force" && s.can_end);
-  return ` <button type="button" class="btn sm" data-end="${k}"${r?.start != null ? ` data-from="${r.start}"` : ""}${busy ? " disabled" : ""}>End</button>`;
+  return ` <button type="button" class="btn sm" data-end="${esc(it.key)}"${r?.start != null ? ` data-from="${r.start}"` : ""}${setPend(it.key, `end:${r?.start ?? ""}`)}>End</button>`;
 }
 
 // The value in force over its source, until and who set it.
@@ -69,11 +69,11 @@ function setrowDetail(it, o) {
   }
   const said = o.said?.[it.key];
   const promote = it.source === "override"
-    ? kvLine("Make it the default", `<button type="button" class="btn sm" data-promote="${k}"${o.busy === it.key ? " disabled" : ""}>Promote</button> opens the PR (one per repo that holds its default: its conf, or its registry row and the fixture), and the override ends once the last merges`) +
+    ? kvLine("Make it the default", `<button type="button" class="btn sm" data-promote="${k}"${setPend(it.key, "promote")}>Promote</button> opens the PR (one per repo that holds its default: its conf, or its registry row and the fixture), and the override ends once the last merges`) +
       (said ? `<div class="muted wrap">${esc(said)}</div>` : "") : "";
   const zone = setrowZone(), days = o.maxDays;
   const sched = it.schedule.map((r) => {
-    const end = r.can_end ? ` <button type="button" class="btn sm" data-end="${k}"${r.start != null ? ` data-from="${r.start}"` : ""}>End</button>` : "";
+    const end = r.can_end ? ` <button type="button" class="btn sm" data-end="${k}"${r.start != null ? ` data-from="${r.start}"` : ""}${setPend(it.key, `end:${r.start ?? ""}`)}>End</button>` : "";
     const when = r.from === "-" ? "" : r.until === "-" ? ` from ${esc(r.from)}` : ` from ${esc(r.from)} until ${esc(r.until)}`;
     return `<div class="cline"><b>${esc(r.value)}</b>${when}, by ${esc(r.by)} ${statePill(r.state, r.state === "In force" ? "ok" : "")}${end}</div>`;
   }).join("");
@@ -86,10 +86,11 @@ function setrowDetail(it, o) {
 }
 
 // One setting as its row, then its detail when opened and its last refusal when there is one. In `o`:
-// open (key -> true), draft(it) (the input's value and span), msg (key -> refusal), busy (the key
-// being written), said (key -> what Promote printed), maxDays (the longest window).
+// open (key -> true), draft(it) (the input's value and span), msg (key -> refusal), said (key -> what
+// Promote printed), maxDays (the longest window). A write's controls are settings.js's setPend: the
+// clicked one spins and the key's others are off until it answers.
 function setRow(it, o) {
-  const k = esc(it.key), open = !!o.open?.[it.key], busy = o.busy === it.key;
+  const k = esc(it.key), open = !!o.open?.[it.key];
   const pills = (it.kind === "locked" ? "" : (it.stale ? ` ${statePill("stale", "warn")}` : "") + (it.who === "human" ? ` ${statePill("human")}` : ""));
   const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(it.label)}</button>${pills}`;
   const desc = it.description || it.key;
@@ -99,7 +100,7 @@ function setRow(it, o) {
     : (() => {
       const f = o.draft(it);
       return `<td>${setrowInput(it, f, k)}</td><td>${setrowFor(f, k)}</td>` +
-        `<td><button type="button" class="btn sm" data-set="${k}"${busy ? " disabled" : ""}>${busy ? "Setting..." : "Set"}</button>${setrowEnd(it, k, busy)}</td>`;
+        `<td><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</td>`;
     })();
   const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${cells}<td>${setrowState(it)}</td></tr>`;
   const detail = open ? `<tr class="wdet"><td colspan="${SETROW_COLS}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "";

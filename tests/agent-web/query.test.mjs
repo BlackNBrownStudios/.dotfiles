@@ -76,6 +76,22 @@ test("a fresh answer comes from memory; stale time 0 or a stale mark reads again
   await p.answer("/api/x", { n: 3 });
 });
 
+test("queryFresh never answers with a read that started before it: a read in flight is followed by one more", async () => {
+  const p = page();
+  const old = p.q("/api/x");
+  const fresh = p.run(`queryFresh("/api/x")`);
+  assert.deepEqual(p.sent, ["/api/x"], "the read out is shared, not doubled");
+  await p.answer("/api/x", { n: "before the write" });
+  assert.deepEqual(await old, { n: "before the write" });
+  assert.deepEqual(p.waiting(), ["/api/x"], "the key went stale while it was out, so one more read follows");
+  await p.answer("/api/x", { n: "now" });
+  assert.deepEqual(await fresh, { n: "now" });
+  const calm = p.run(`queryFresh("/api/x")`);
+  await p.answer("/api/x", { n: "again" });
+  assert.deepEqual(await calm, { n: "again" }, "with nothing out it is one read");
+  assert.equal(p.sent.length, 3);
+});
+
 test("a page opened again peeks what this browser kept, for this build only, and keeps no error answer", async () => {
   const store = new Map([["aw:kept::/api/x", JSON.stringify({ at: Date.now() - 120e3, path: "/api/x?q=a", v: { n: "kept" } })], ["aw:kept:old:/api/x", "{}"], ["other", "1"]]);
   const p = page(store);
@@ -97,6 +113,25 @@ test("a page opened again peeks what this browser kept, for this build only, and
   assert.equal(p.peek("/api/bad"), null, "a broken kept copy is nothing");
 });
 
+test("an answer that lands while the page still parses is told to the tabs at DOMContentLoaded", async () => {
+  const p = page();
+  const told = [], heard = {}, adds = [];
+  p.ctx.told = told;
+  p.ctx.document.readyState = "loading";
+  p.ctx.document.addEventListener = (ev, f, o) => { heard[ev] = f; adds.push([ev, o?.once]); };
+  // A tab whose reads() needs a later script's function throws if it is told before that script ran.
+  p.run(`QUERY_TABS.add({ tell: (e) => { told.push(laterScript(e.data.n)); }, restale(ks) { told.push(laterScript("stale " + ks)); } })`);
+  p.run(`querySet("/api/x", { n: 1 }); querySet("/api/x", { n: 2 }); queryStale("/api/x")`);
+  assert.deepEqual(told, [], "nothing is told while the page parses");
+  assert.deepEqual(adds, [["DOMContentLoaded", true]], "three held tells wait on one listener, run once");
+  p.run(`laterScript = (n) => "told " + n`);
+  p.ctx.document.readyState = "interactive";
+  heard.DOMContentLoaded();
+  assert.deepEqual(told, ["told 2", "told 2", "told stale /api/x"], "each held tell runs once every script has, in order, reading the entry as it is by then");
+  p.run(`querySet("/api/x", { n: 3 })`);
+  assert.deepEqual(told.at(-1), "told 3", "once loaded a tab hears at once");
+});
+
 test("querySet answers at once and a read in flight lands on nothing; a patch shows at once and its undo puts the old back", async () => {
   const p = page();
   const told = [];
@@ -108,14 +143,69 @@ test("querySet answers at once and a read in flight lands on nothing; a patch sh
   assert.deepEqual(await read, { n: "late" }, "the read's own caller still gets its answer");
   assert.deepEqual(p.peek("/api/x").data, { n: "set" }, "but the entry keeps what was set after it started");
   assert.deepEqual(told, ['{"n":"set"}'], "a tab hears the set, not the late read");
-  p.run(`undo = queryPatch("/api/x", (d) => ({ ...d, n: "patched" }))`);
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "patched" }))`);
   assert.deepEqual(p.peek("/api/x").data, { n: "patched" });
   assert.equal(p.run(`queryPeek("/api/x").data !== queryPeek("/api/x").data`), false);
-  assert.equal(p.run("undo()"), true);
+  p.run("pin.undo()");
   assert.deepEqual(p.peek("/api/x").data, { n: "set" }, "undo restores");
-  p.run(`undo = queryPatch("/api/x", (d) => ({ ...d, n: "patched" })); querySet("/api/x", { n: "server" })`);
-  assert.equal(p.run("undo()"), false, "NEGATIVE CONTROL: an undo after the server answered changes nothing");
-  assert.deepEqual(p.peek("/api/x").data, { n: "server" });
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "patched" })); querySet("/api/x", { n: "server", m: 1 })`);
+  assert.deepEqual(p.peek("/api/x").data, { n: "patched", m: 1 }, "a set while the write runs keeps the patch on top");
+  p.run("pin.undo()");
+  assert.deepEqual(p.peek("/api/x").data, { n: "server", m: 1 }, "an undo after the server answered shows the server's answer, not the one from before");
+});
+
+test("a read landing on a patched key mid-write keeps the patch on top until the write settles, then the next read wins", async () => {
+  const p = page();
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 1, m: "a" });
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "patched" }))`);
+  // A re-read started after the patch (a pushed event) lands before the write answers.
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 1, m: "b" });
+  assert.deepEqual(p.peek("/api/x").data, { n: "patched", m: "b" }, "the read lands under the patch");
+  p.run("pin.settle()");
+  assert.deepEqual(p.peek("/api/x").data, { n: "patched", m: "b" }, "settling changes nothing shown");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 2, m: "c" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 2, m: "c" }, "after the write settles, the server's answer shows");
+  // A refused write: its undo shows the newest read without the patch, not the answer from before it.
+  p.run(`pin = queryPatch("/api/x", (d) => ({ ...d, n: "again" }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 3, m: "d" });
+  assert.deepEqual(p.peek("/api/x").data, { n: "again", m: "d" });
+  p.run("pin.undo()");
+  assert.deepEqual(p.peek("/api/x").data, { n: 3, m: "d" });
+  // Two writes on one key: the first settling keeps the second's patch on top of the next read.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "B" })); a.undo()`);
+  assert.deepEqual(p.peek("/api/x").data, { n: 3, m: "B" }, "undoing one patch keeps the other");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 4, m: "e" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 4, m: "B" });
+  p.run("b.settle()");
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 5, m: "f" });
+  assert.deepEqual(p.peek("/api/x").data, { n: 5, m: "f" });
+  // One write settles, then another on the key fails: the settled write's change stays until the
+  // next answer, with or without a read landing between.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "B" })); b.settle(); a.undo()`);
+  assert.deepEqual(p.peek("/api/x").data, { n: 5, m: "B" }, "no read between");
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" })); b = queryPatch("/api/x", (d) => ({ ...d, m: "C" }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { n: 6, m: "g" });
+  p.run("b.settle(); a.undo()");
+  assert.deepEqual(p.peek("/api/x").data, { n: 6, m: "C" }, "a read between");
+  // The base a write's record is built on carries the patches settled, never the ones in flight.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: "A" }))`);
+  assert.deepEqual(p.peek("/api/x").base, { n: 6, m: "C" });
+  p.run("a.settle()");
+  assert.deepEqual(p.peek("/api/x").base, { n: "A", m: "C" });
+  // A pin that throws on an answer of another shape is skipped, and the read still lands.
+  p.run(`a = queryPatch("/api/x", (d) => ({ ...d, n: d.n.length }))`);
+  p.q("/api/x", { stale: 0 });
+  await p.answer("/api/x", { m: "h" });
+  assert.deepEqual(p.peek("/api/x").data, { m: "h" });
+  assert.equal(p.peek("/api/x").err, null);
+  p.run("a.settle()");
 });
 
 test("a failed re-read keeps the last answer and says why beside it", async () => {
@@ -193,6 +283,12 @@ test("events stale only the keys their kind names, resync all of them, and a cac
   await r;
   assert.deepEqual(p.val(`queryReady("briefing")`), []);
   assert.deepEqual(p.val(`queryReady("projects")`), ["/api/projects"]);
+  // A stage's list (Flow's tables) is made from the task list's caches, each stage its own key.
+  const st = p.q("/api/tasks/running?only=stuck");
+  await p.answer("/api/tasks/running?only=stuck", {});
+  await st;
+  assert.deepEqual(p.val(`queryReady("inbox")`), ["/api/tasks/running"]);
+  assert.deepEqual(p.val(`queryReady("projects")`), ["/api/projects"]);
 });
 
 test("a failed read hands the tab the error with the last answer, and the next show retries it", async () => {
@@ -222,8 +318,33 @@ test("with frames, many landings paint once, and the drawn mark waits for that p
   await p.answer("/api/b", {});
   await s;
   assert.equal(log.draws, 1, "no paint until the frame");
-  assert.equal(p.run(`drawnFrames.has("a")`), true, "the mark waits for the frame");
+  assert.equal(p.run(`[...drawnFrames].filter((m) => m.tab === "a").length`), 1, "the mark waits for the frame");
   p.frame();
   assert.equal(log.draws, 2, "one paint for both");
   assert.equal(p.run(`drawnFrames.size`), 0);
+});
+
+test("two parts of one tab (Log's, Settings') each hold the drawn mark until their own paint", async () => {
+  const p = page(new Map(), { frames: true });
+  p.run(`u = queryTab("a", { reads: () => ["/api/u"], draw() {} }); v = queryTab("a", { reads: () => ["/api/v"], draw() {} })`);
+  const su = p.run("u.show()"), sv = p.run("v.show()");
+  await p.answer("/api/u", {});
+  await p.answer("/api/v", {});
+  await Promise.all([su, sv]);
+  assert.equal(p.run("drawnFrames.size"), 2, "one frame due per part, not one per tab name");
+  p.frame();
+  assert.equal(p.run("drawnFrames.size"), 0);
+});
+
+test("an entry made again for a key (the map cleared) never repeats a rev a tab drew", async () => {
+  const p = page();
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 1 });
+  const was = p.peek("/api/x").rev;
+  p.run("QUERY.clear()");
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 2 });
+  const now = p.peek("/api/x");
+  assert.deepEqual(now.data, { n: 2 });
+  assert.ok(now.rev > was, `rev ${now.rev} after ${was}: a tab that drew rev ${was} sees the new answer`);
 });

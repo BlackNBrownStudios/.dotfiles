@@ -47,7 +47,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings-live.js", "setrow.js", "settings.js", "flow-intake.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "ci.js", "actions.js", "settings-live.js", "setrow.js", "settings.js", "flow-intake.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -87,8 +87,15 @@ const page = (items, o = {}) => ({
   groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
-// `arg` is the inner tab shown: only it is drawn.
-const show = (p, arg = "") => { now = p; run(`st.tab = 'settings'; st.arg = '${arg}'`); Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", row: {}, recent: null, said: {} }); run("settingsRender()"); return box.innerHTML; };
+// `arg` is the inner tab shown: only it is drawn. The page is query.js's answer, as a read leaves
+// it, so a write's invalidates and an event mark it stale.
+const show = (p, arg = "") => {
+  now = p; ctx.__p = served(p);
+  run(`st.tab = 'settings'; st.arg = '${arg}'; querySet(settingsPath(), __p)`);
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, row: {}, recent: null, said: {} });
+  run("settingsRender()");
+  return box.innerHTML;
+};
 const click = (dataset) => fire("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset } : null) } });
 const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk: key, sf }, value } });
 // Open a key's row to its detail, as a click on its label does.
@@ -173,11 +180,11 @@ test("a locked row draws the same cells with a locked pill and no input, and ope
 test("End on the row ends what is in force; the opened row lists each window with an End by its start, the standing override with none, and the default with no End", () => {
   const w = item({ source: "window", source_text: "window to Tue 22:00", schedule: [sched({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 }), sched({ value: "9", state: "Shadowed" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })] });
   const h = show(page([w]));
-  assert.match(h, /data-set="pace\.PACE_SLACK_PCT">Set<\/button> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000">End<\/button>/, "the row's End is the window in force");
+  assert.match(h, /data-set="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:set" data-lock="set:pace\.PACE_SLACK_PCT">Set<\/button> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/, "the row's End is the window in force");
   assert.match(h, /<div class="c1 muted"[^>]*>window to Tue 22:00, by hand, since Mon 09:00<\/div>/);
   const o = opened();
-  assert.match(o, /<div class="cline"><b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <span class="cchip state ok">In force<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000">End<\/button><\/div>/);
-  assert.match(o, /<div class="cline"><b>9<\/b>, by hand <span class="cchip state">Shadowed<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
+  assert.match(o, /<div class="cline"><b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <span class="cchip state ok">In force<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
+  assert.match(o, /<div class="cline"><b>9<\/b>, by hand <span class="cchip state">Shadowed<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
   assert.match(o, /<div class="cline"><b>5<\/b>, by config file <span class="cchip state">Default<\/span><\/div>/);
   assert.doesNotMatch(show(page([item({ source: "default", source_text: "default", schedule: [] })])), /data-end=/, "a default has no End");
 });
@@ -313,27 +320,29 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   run("st.arg = ''");
 });
 
-test("each inner tab draws and reads only its own source, and each poll runs only while its tab shows", async () => {
+test("each inner tab draws and reads only its own source, and each read runs only while its tab shows", async () => {
   nowLive = live();
   show(page([item()]));
+  run(`QUERY.delete("/api/settings")`); // never read yet
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
   await tick(); await tick();
   assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
   assert.doesNotMatch(box.innerHTML, /data-in="switches"/, "Fleet draws no other part");
-  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"]]) {
+  // Watches shares Switches' read, which is still fresh: it draws from it and reads nothing.
+  for (const [id, want, sec] of [["switches", ["/api/settings/live"], "settings-switches"], ["watches", [], "settings-watches"]]) {
     asked = [];
     run(`innerGo("settings", "${id}")`);
     await tick(); await tick();
-    assert.deepEqual(reads(), [url], `${id} reads ${url} alone`);
+    assert.deepEqual(reads(), want, `${id} reads ${want.join() || "nothing"} alone`);
     assert.match(box.innerHTML, new RegExp(`<div data-in="${id}"><h2 class="sec" id="sec-${sec}"`));
     assert.equal((box.innerHTML.match(/<div data-in=/g) || []).length, 1, `${id} draws only itself`);
   }
   run(`innerGo("settings", "fleet")`);
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false);
   run(`innerGo("settings", "watches")`);
-  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live poll keeps running on Watches");
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live read keeps running on Watches");
   run("st.tab = 'stack'");
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false, "and stops once the tab is left");
   run("st.tab = 'settings'; st.arg = ''");
@@ -343,20 +352,22 @@ test("each inner tab draws and reads only its own source, and each poll runs onl
 const showControls = (p) => {
   now = p;
   run("st.tab = 'flow'");
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, hist: {}, said: {} });
   run("settingsRender()");
   run("st.tab = 'settings'");
   return controls.innerHTML;
 };
 const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 
-test("Flow's dispatch panel draws each project's switches: dispatch is one button that reads its state and posts the other", async () => {
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, backfill, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /<h3 class="sec">Projects <span class="n">2<\/span><\/h3>/);
+  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>/);
-  assert.match(h, /<button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch on: click for off">on<\/button>/);
-  assert.match(h, /data-pp="personal\/held" data-pf="dispatch" data-pv="on" title="dispatch off: click for on"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
+  assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
+  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
+  assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
   assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
@@ -364,11 +375,13 @@ test("Flow's dispatch panel draws each project's switches: dispatch is one butto
   run("settingsOnFlow(); settingsOnFlow(); settingsOnFlow()");
   assert.equal((onFlow.click || []).filter((f) => f === run("settingsOnClick")).length, 1, "one click handler on Flow");
   asked = [];
-  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } } : null) } });
+  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } } : null) } });
   await tick(); await tick();
-  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "off" })]]);
-  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } };
-  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"]'], "the switch keeps focus through its repaint, whichever way it now points");
+  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "backfill" })]]);
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "inbox", pv: "off" }, closest: () => null };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="inbox"]'], "a toggle keeps focus through its repaint, whichever way it now points");
+  doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };
+  assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"][data-pv="off"]'], "a seg group's button keeps focus on itself, never the group's first");
   doc.activeElement = null;
   asked = [];
   fireFlow("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
@@ -413,8 +426,8 @@ const live = (o = {}) => ({
 const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
-  Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} });
-  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
+  Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, hist: {} });
+  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -636,8 +649,8 @@ test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /data-pp="personal\/demo" data-pf="prio">.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
-  assert.match(h, /data-pp="personal\/calm" data-pf="prio"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
+  assert.match(h, /data-pp="personal\/demo" data-pf="prio"[^>]*>.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
+  assert.match(h, /data-pp="personal\/calm" data-pf="prio" data-pending="p:personal\/calm:prio" data-lock="p:personal\/calm"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
   run("settingsOnFlow()");
   const pick = (name, value) => fireFlow("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
   const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/projects/prio"); };
@@ -674,7 +687,7 @@ const hoursRead = (hours) => ({ errors: [], hours: hours.map(([at, came_in, admi
 const showGates = (p, hours = hoursRead([])) => {
   now = p;
   run("st.tab = 'flow'");
-  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, busy: "", row: {}, recent: null, said: {} });
+  Object.assign(run("sset"), { data: served(p), err: null, open: {}, draft: {}, msg: {}, row: {}, recent: null, said: {} });
   Object.assign(run("fin"), { hours, err: null });
   run("settingsRender()");
   run("st.tab = 'settings'");
@@ -690,7 +703,7 @@ test("Flow's intake panel draws the daily cap, the admission window, and each pr
   assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">/);
   assert.match(h, /<tr class="setrow" data-key="intake\.daily_cap">.*?<b>10<\/b> <span class="cchip state">Default<\/span>/s);
   assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
 });
 
@@ -743,7 +756,7 @@ test("Promote runs the action table's promote once confirmed and shows what it p
 
 test("Renew lease asks, runs the action table's renew and shows what fleet-lease said", async () => {
   showLive(live());
-  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew>Renew lease</);
+  assert.match(box.innerHTML, /<b>Fleet lease<\/b> <button class="btn" data-renew data-pending="live:renew">Renew lease</);
   prompts = []; yes = true;
   answer = (url) => (url === "/api/action/renew" ? json({ action: "lease.renewed", output: "held by this machine\nuntil 05:10" }) : done);
   click({ renew: "" });
@@ -824,4 +837,17 @@ test("Flow's two project tables read /api/settings with their own view keys", as
   await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings?gbs=paused&dpq=dispatch%3Aoff"), JSON.stringify(asked));
   run("st.views.flow = ''; st.tab = 'settings'");
+});
+
+test("a prio set here marks Projects' list stale too (its cards show the prio); another field marks only the registry", async () => {
+  show(page([item()]));
+  answer = () => done;
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "prio", "focus")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), true, "Projects reads again on its next show");
+  run(`querySet("/api/projects", { cards: [] })`);
+  run(`settingsProjectSet("home/dotfiles", "intake", "off")`);
+  await tick(); await tick(); await tick();
+  assert.equal(run(`queryPeek("/api/projects").stale`), false);
 });
