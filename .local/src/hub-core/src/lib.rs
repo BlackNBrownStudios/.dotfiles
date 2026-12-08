@@ -87,6 +87,7 @@ pub mod queue_verdict;
 pub mod reading;
 pub mod reds;
 pub mod release_graph;
+pub mod release_lists;
 pub mod release_page;
 pub mod releases;
 pub mod reports;
