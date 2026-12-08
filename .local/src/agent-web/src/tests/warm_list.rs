@@ -43,7 +43,7 @@ const WARMED: [&str; 35] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 26] = [
+const ON_OPEN: [(&str, &str); 27] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -117,6 +117,10 @@ const ON_OPEN: [(&str, &str); 26] = [
         (
             "tests-view",
             "Infra Tests drawn from the kept `builds` read and lanes, one view kept by their identity",
+        ),
+        (
+            "tests-runs",
+            "Infra Tests' pickable runs, derived once per `builds` read by its identity, by the tab or `keep_newest`; with the tab's first draw 0.6 to 1.2 s on razer",
         ),
 ];
 /// Like `machine-page`: a page per name.
