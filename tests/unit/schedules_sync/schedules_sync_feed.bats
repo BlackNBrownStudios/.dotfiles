@@ -499,6 +499,8 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_success
   run jq -c 'map([.repo, .run_id])' <<<"$output"
   assert_output '[["O/Game",20]]'
+  run "$SUBJECT" jobs o/game --run 20 --since 2025-11-06T02:00:00Z
+  assert_output '[]'
   run "$SUBJECT" jobs o/game --run 22
   assert_output '[]'
   run "$SUBJECT" jobs o/game

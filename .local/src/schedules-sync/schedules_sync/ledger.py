@@ -417,7 +417,7 @@ def jobs(argv):
     rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
             and not (since and (when(r.get("created_at")) or since) < since)]
     if run is not None and not rows:
-        rows = moved_run_rows(name, run)
+        rows = [r for r in moved_run_rows(name, run) if not (since and (when(r.get("created_at")) or since) < since)]
     rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
     return 0, json.dumps(rows, separators=(",", ":"))
 
