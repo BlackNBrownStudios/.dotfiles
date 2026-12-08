@@ -43,7 +43,7 @@ jobs:
       cancel-in-progress: true
     if: github.event.pull_request
     runs-on: ${{ fromJSON(startsWith(inputs.runs-on || 'ubuntu-24.04', '[') && inputs.runs-on || toJSON(inputs.runs-on || 'ubuntu-24.04')) }}
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.overlay && 15 || 5 }}
     steps:
       - name: Fresh workspace
         if: runner.environment == 'self-hosted'
@@ -102,6 +102,13 @@ jobs:
       # a row's source, which lives on the workstation, is not re-read. Each row's `measure` is a
       # shell command the PR may have written, and --check runs it, so the register is checked with
       # every measure stripped: no step here runs the PR's code.
+      # fleet-bench computes the register's states and problems in its Rust binary (`store rules-*`),
+      # which .local/bin/fleet-bench links to under target/release and a bare checkout lacks, so it
+      # is built from main's tree in the CI image, as tests.yml's queue-bin job does. The first run
+      # on a pool host builds that image, hence the longer timeout for the overlay.
+      - name: Build the fleet binary
+        if: inputs.overlay
+        run: TEST_IMAGE_KIND=rust guard/tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
       - name: Rules register (fleet-bench rules --check)
         if: inputs.overlay
         run: |
