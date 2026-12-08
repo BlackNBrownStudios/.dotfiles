@@ -625,7 +625,7 @@ const settingsLive = {
   stages: {
     error: null, states: [],
     rows: [
-      { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "intake", held: null },
+      { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "", held: null },
       { stage: "promote", to: "queued", path: "agent backlog -> up next", hold: "promote", held: null },
       { stage: "dispatch", to: "running", path: "up next -> running", hold: "dispatch", held: { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" } },
       { stage: "land", to: "done", path: "on a PR -> done today", hold: "land", held: null },

@@ -24,7 +24,7 @@ let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
 let prompts = [], yes = true;
 let reply = {};
-// What /api/settings answers for a project switch table with no projects (settings.rs cut).
+// What /api/settings/projects answers for a project switch table with no projects (settings.rs cut).
 const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
 // What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
 const noPass = { last_pass: null, pass_error: null, held: null, limits: [], limits_error: null, counts: { ready: 0, held: 0, asks: 0 }, counts_error: null, waiting: [] };
@@ -44,7 +44,7 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [], projects: { intake: noRows(), dispatch: noRows() } } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
@@ -110,11 +110,10 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
-  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "none", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
-  assert.match(html, /<span class="rsub">paused<\/span>/);
+  assert.match(html, /<button class="rsw" data-switch="dispatch"[^>]*aria-label="dispatch is paused: hold it">paused<\/button>/, "a gate pause keeps the hold switch");
   assert.match(html, /<h3 class="sec warn">dispatch/);
-  assert.doesNotMatch(html, /data-switch="dispatch"/, "a gate pause has no switch");
   assert.match(html, /<div class="rstop">Paused: load 26\.5 is over its cap of 19\.8<\/div>/);
   // NEGATIVE CONTROL: the same link running draws neither hue nor a state word.
   const on = drawStrip(rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } }));
