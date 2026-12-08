@@ -116,6 +116,23 @@ top_up_fill() {
   fill_day "$want"
 }
 
+# backfill_fill <room> <floors> <gate> -- after the pass's own fill: when it found no row that qualifies (FILLED 0)
+# with no floor, no gate and no promote hold, open the backfill projects (#dispatch/backfill, BACKFILL_OPEN: off_project
+# lets them through, for this one fill only) and fill once more, so their rows go only once no other board has one.
+# Rows a gate holds (load, pace: <gate>) never open it, and a real pass at a gate never gets here. A fill asked for no
+# row (<room> 0) took none whatever the boards hold, so it opens nothing either. While the fill took rows, or the judge
+# stopped on its budget with rows of other boards unread, it says the backfill projects wait. The judge runs again,
+# so their unjudged rows are judged.
+backfill_fill() {
+  [ -n "${DISPATCH_BACKFILL_PROJECTS:-}" ] && [ -z "${BACKFILL_OPEN:-}" ] && [ -z "$2$3$FILL_HELD" ] && [ "$1" -gt 0 ] || return 0
+  if [ "$FILLED" -gt 0 ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since other boards have rows that qualify"; return 0; fi
+  if [ "${JUDGE_RC:-}" = "$EX_BUDGET" ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since the judge stopped on its budget before every other board's rows were judged"; return 0; fi
+  say "backfill: no other board has a row that qualifies, so the backfill projects ($DISPATCH_BACKFILL_PROJECTS) are read"
+  local BACKFILL_OPEN=1
+  unset JUDGE_RC
+  fill_day "$1" "" committed
+}
+
 # fill_promote_held -> rc 0 and why on stdout while the promote stage's hold (stage_held promote) stops a fill:
 # fill_day reads it before the judge's model calls, and promote() reads it again for each row (promote_held).
 fill_promote_held() {
