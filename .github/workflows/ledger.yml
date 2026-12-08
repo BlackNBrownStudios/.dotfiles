@@ -32,7 +32,8 @@ jobs:
       # see what has landed there, and this repo calls the workflow from main.
       - uses: actions/checkout@v4
         with:
-          repository: kblack0610-lab/.dotfiles
+          repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
+          # The Forgejo mirror of this repo keeps the old name; the private overlay calls this from there.
           ref: main
           path: public
           persist-credentials: false

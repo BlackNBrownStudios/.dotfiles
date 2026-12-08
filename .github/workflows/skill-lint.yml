@@ -63,9 +63,8 @@ jobs:
       # The caller's project map, when it has one (the private repo), adds the own system ids.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
-          # repository is the Forgejo mirror's name for the private caller there; on GitHub it
-          # redirects to kblack0610-lab/.dotfiles, the public repo since 2026-12-08
+          repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
+          # The Forgejo mirror of this repo keeps the old name; the private overlay calls this from there.
           ref: ${{ github.repository == 'kblack0610-lab/.dotfiles' && github.sha || 'main' }}
           path: .skill-lint
           sparse-checkout: |
