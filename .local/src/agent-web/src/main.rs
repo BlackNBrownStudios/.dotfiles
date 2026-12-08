@@ -27,6 +27,7 @@ mod dispatch_now;
 use departments::get_project as project_departments;
 mod epics;
 mod feed;
+mod flow_lanes;
 mod fleet;
 mod focus;
 mod heap;
@@ -362,6 +363,7 @@ fn router(state: Shared) -> Router {
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
         .route("/api/flow", get(tasks::rail))
+        .route("/api/flow/lanes", get(flow_lanes::get))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))

@@ -44,7 +44,7 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
@@ -210,6 +210,24 @@ test("a state draws its strip lines under its sublines, and a state with none dr
   const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"] } } }));
   assert.match(html, /data-rail="review"[^]*?<span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/button>/);
   assert.doesNotMatch(drawStrip(rail()), /24h in/);
+});
+
+test("the lanes fold lists each live item's time per stage on the shared table, a row opening its item, and says when unread", () => {
+  const cols = ["title", "project", "step", "here", "queued", "running", "review", "waiting"].map((key) => ({ key }));
+  const lanes = { cols: ["up next", "running", "on a PR", "waiting"], unrecorded: 1, error: null,
+    rows: [{ slug: "b", title: "Fix <b>", project: "agent-runtime", step: "review", label: "on a PR", here_min: 240, min: [0, 0, 60, 0] }],
+    table: { ...noRows().table, total: 1, shown: 1, columns: cols } };
+  run(`lnt.data = ${JSON.stringify(lanes)}; lnt.err = null; qst.open = { lanes: true }`);
+  const html = drawStrip(rail());
+  assert.match(html, /Items by time in stage, 1/);
+  assert.match(html, /<tr><td><a href="#flow\/b">Fix &lt;b&gt;<\/a><\/td><td>agent-runtime<\/td><td>on a PR<\/td><td class="n">4h00m<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">1h00m<\/td><td class="n"><\/td><\/tr>/);
+  assert.match(html, /1 live item with no lane in the record\./);
+  // NEGATIVE CONTROL: an unread record says why, never an empty table.
+  run(`lnt.data = ${JSON.stringify({ ...lanes, rows: [], error: "snapshot cannot be read" })}`);
+  const bad = drawStrip(rail());
+  assert.match(bad, /Lanes not read: snapshot cannot be read/);
+  assert.doesNotMatch(bad, /4h00m/);
+  run(`lnt.data = null; qst.open = {}`);
 });
 
 test("amber is a state past its bound, red one nothing can leave, and a problem alone is neither", () => {
@@ -829,7 +847,8 @@ test("the rail is the tab's header: a phone reads it as a desktop does, there is
     run("refreshFlow()");
     await settle();
     assert.equal(asked.filter((u) => u.startsWith("/api/flow")).length, 1, "a phone reads the flow with no fold open");
-    assert.doesNotMatch(drawStrip(rail()), /<details|data-pf=/, "the rail is not a fold");
+    // The lanes table under it is its own fold (flow.js `lanesFold`), not the rail.
+    assert.doesNotMatch(drawStrip(rail()).split('<div id="flow-lanes">')[0], /<details|data-pf=/, "the rail is not a fold");
   } finally {
     delete ctx.matchMedia;
     reply = {};
@@ -1277,7 +1296,7 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
     location: { pathname: "/", hash: "#flow/inbox" },
     history: { url: "", replaceState(a, b, u) { this.url = u; } },
     // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
-    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
   });
   const page = readFileSync(new URL("../src/index.html", dir), "utf8");
   for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });

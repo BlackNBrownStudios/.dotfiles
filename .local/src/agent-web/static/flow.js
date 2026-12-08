@@ -242,3 +242,43 @@ function railAge(r, grafana) {
   const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
   return age || graph ? `<span class="muted fnote">${age}${graph}</span>` : "";
 }
+
+// The lanes table under the rail (/api/flow/lanes, hub-core flow/lanes.rs): each live item's time
+// in each in-flight step over the last 24h, longest in its current step first, a row's title opening
+// the item. The shared table under the `l` view keys, in a fold so the rail stays the page's first
+// row; queue.js reads it with the rail and paints it in #flow-lanes.
+const LANES_K = "lanes";
+const LANES_API = "/api/flow/lanes";
+// The stage columns' labels come with the read (`cols`, in IN_FLIGHT order).
+const LANE_STEPS = ["queued", "running", "review", "waiting"];
+const laneLabels = (d) => ({
+  title: ["item"], project: ["project"], step: ["now"], here: ["here", "n"],
+  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [d?.cols?.[i] || k, "n"]])),
+});
+const laneCells = {
+  title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}">${esc(x.title || x.slug)}</a></td>`,
+  project: (x) => `<td>${esc(x.project)}</td>`,
+  step: (x) => `<td>${esc(x.label)}</td>`,
+  here: (x) => `<td class="n">${esc(ageMin(x.here_min))}</td>`,
+  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, (x) => `<td class="n">${x.min[i] ? esc(dur(x.min[i])) : ""}</td>`])),
+};
+const lnt = tblTab({
+  tab: "flow", id: "flow-ln", el: "flow-lanes", on: "flow", pre: "l", api: LANES_API,
+  hint: "search, or project:dotfiles step:review",
+  head: (t) => (t.data?.unrecorded ? `<div class="cline muted">${t.data.unrecorded} live item${t.data.unrecorded === 1 ? "" : "s"} with no lane in the record.</div>` : ""),
+  body: (t) => tableRows(t.data, () => laneLabels(t.data), laneCells, "No live item in the record."),
+  render: () => lanesPaint(),
+});
+
+// The fold: its table once read, else why it was not (an unread record is never an empty table).
+function lanesFold(open) {
+  const d = lnt.data, why = lnt.err || d?.error;
+  const body = why ? errPanel(`Lanes ${NOT_READ}: ${why}`) : d ? lnt.html() : `<div class="muted">reading</div>`;
+  return cfold(LANES_K, `Items by time in stage${d?.table ? ", " + d.table.total : ""}`, body, open);
+}
+
+// A view change on the lanes repaints their fold alone, around a search in use.
+function lanesPaint() {
+  if (!$("flow-lanes")) return;
+  if (!lnt.repaint()) paint($("flow-lanes"), lanesFold(qst.open), qst.open);
+}

@@ -677,7 +677,7 @@ pipeline_json() {
             else "age p90 \(.measure | mdur)\($of)" end) as $m
          | (.held // (.why | map(select(.reason != "runnable")) | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step: .id, verdict, score, text: "\(.id), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
-       steps: $rows, stages: $stages}' | pipeline_gates "$t"
+       steps: $rows, stages: $stages, lanes: ($r.lanes // null)}' | pipeline_gates "$t"
 }
 
 # pipeline_gates <now> < snapshot -> the snapshot with two counts on its stages, both read from the store that owns

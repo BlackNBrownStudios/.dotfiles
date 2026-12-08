@@ -15,6 +15,9 @@ use chrono::{DateTime, Duration, FixedOffset};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
+mod lanes;
+pub use lanes::Lane;
+
 /// The chain's steps, in order: the stage registry's states (`flow.json`, [`crate::stages`]). `done` is
 /// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
 /// [`print`] refuses before any replay.
@@ -312,19 +315,6 @@ fn hold_open(
     }
 }
 
-/// A stay in `r`'s step that ended at `ts` in the window: its whole length to the dwell, and the
-/// part after the window's start `h24` to the step's left work.
-fn left_stay(
-    r: &mut Row,
-    dwell: &mut Vec<i64>,
-    since: DateTime<FixedOffset>,
-    ts: DateTime<FixedOffset>,
-    h24: DateTime<FixedOffset>,
-) {
-    dwell.push((ts - since).num_minutes());
-    r.left_work_min_24h += (ts - since.max(h24)).num_minutes().max(0);
-}
-
 /// Replay `events`, oldest first, over the window (`from`, `to`]: events after `to` are not
 /// read, so open and oldest are the state at `to`. The 1h and 6h figures measure back from `to`
 /// and stop at `from`; the 24h figures, dwell and problems are the whole window.
@@ -332,10 +322,10 @@ pub fn replay(
     events: &[Event],
     from: DateTime<FixedOffset>,
     to: DateTime<FixedOffset>,
-) -> Vec<Row> {
+) -> (Vec<Row>, Vec<Lane>) {
     let mut at: HashMap<Key, (&'static str, DateTime<FixedOffset>)> = HashMap::new();
     let mut rows = blank_rows();
-    let mut dwell: Vec<Vec<i64>> = vec![vec![]; steps().len()];
+    let mut stays = lanes::Stays::new(steps().len());
     let idx = |s: &str| steps().iter().position(|x| *x == s).unwrap_or(0);
     let back = |h| (to - Duration::hours(h)).max(from);
     let (h1, h6, h24) = (back(1), back(6), from);
@@ -385,7 +375,7 @@ pub fn replay(
                 r.out_6h += usize::from(ts > h6);
                 r.out_1h += usize::from(ts > h1);
                 if let Some((_, since)) = was.filter(|_| ts > h24) {
-                    left_stay(r, &mut dwell[idx(s)], since, ts, h24);
+                    stays.left(r, idx(s), &m.key, (since, ts, h24));
                 }
             }
             match m.to {
@@ -411,7 +401,7 @@ pub fn replay(
         }
     }
     hold_open(&mut rows, &at, to);
-    for (r, d) in rows.iter_mut().zip(dwell.iter_mut()) {
+    for (r, d) in rows.iter_mut().zip(stays.dwell.iter_mut()) {
         r.items.sort_unstable();
         d.sort_unstable();
         r.dwell_n = d.len();
@@ -425,7 +415,7 @@ pub fn replay(
         r.lead_p50_min = pct(&lead, 50);
         r.lead_p90_min = pct(&lead, 90);
     }
-    rows
+    (rows, stays.lanes(&at, h24, to))
 }
 
 fn cell(v: Option<i64>) -> String {
@@ -501,7 +491,7 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
         return Ok(2);
     }
     let events = crate::ingest::all(p);
-    let rows = replay(&events, from, to);
+    let (rows, lanes) = replay(&events, from, to);
     if json {
         println!(
             "{}",
@@ -510,7 +500,8 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
                 "items_since": since(&events, true),
                 "from": from.to_rfc3339(),
                 "to": to.to_rfc3339(),
-                "steps": rows
+                "steps": rows,
+                "lanes": lanes
             })
         );
         return Ok(0);
@@ -621,7 +612,7 @@ mod tests {
 
     /// The default window: the 24 hours before `now()`.
     fn run(events: &[Event]) -> Vec<Row> {
-        replay(events, now() - Duration::hours(24), now())
+        replay(events, now() - Duration::hours(24), now()).0
     }
 
     fn at(ts: &str) -> DateTime<FixedOffset> {
@@ -630,14 +621,6 @@ mod tests {
 
     fn get<'a>(rows: &'a [Row], s: &str) -> &'a Row {
         rows.iter().find(|r| r.step == s).unwrap()
-    }
-
-    #[test]
-    fn a_stay_begun_before_the_window_leaves_only_its_part_inside_as_work() {
-        let (mut r, mut d) = (Row::default(), vec![]);
-        left_stay(&mut r, &mut d, at("09:00"), at("12:00"), at("11:00"));
-        left_stay(&mut r, &mut d, at("11:30"), at("12:00"), at("11:00"));
-        assert_eq!((d, r.left_work_min_24h), (vec![180, 30], 90));
     }
 
     /// One line from the outbox to a merge, plus a hand-queued item that never had a row.
@@ -1107,7 +1090,7 @@ mod tests {
 
     #[test]
     fn a_window_in_the_past_counts_its_events_and_holds_the_state_at_its_end() {
-        let rows = replay(&window_events(), at("09:30"), at("11:00"));
+        let rows = replay(&window_events(), at("09:30"), at("11:00")).0;
         let (queued, running) = (get(&rows, "queued"), get(&rows, "running"));
         // Only the 10:00 move is in the window; b's 12:00 add and 12:30 move are later.
         assert_eq!((queued.in_24h, queued.out_24h), (0, 1));
@@ -1122,13 +1105,13 @@ mod tests {
     #[test]
     fn the_hour_figures_measure_back_from_the_end_and_stop_at_the_start() {
         let events = window_events();
-        let rows = replay(&events, at("00:00"), at("13:00"));
+        let rows = replay(&events, at("00:00"), at("13:00")).0;
         let running = get(&rows, "running");
         assert_eq!((running.in_1h, running.in_6h, running.in_24h), (1, 2, 2));
         let queued = get(&rows, "queued");
         assert_eq!((queued.in_1h, queued.in_6h, queued.in_24h), (0, 2, 2));
         // A window of two hours clamps the 6h figure to it.
-        let rows = replay(&events, at("11:00"), at("13:00"));
+        let rows = replay(&events, at("11:00"), at("13:00")).0;
         let queued = get(&rows, "queued");
         assert_eq!((queued.in_6h, queued.in_24h), (1, 1));
     }
@@ -1149,7 +1132,7 @@ mod tests {
             done("13:00", "b", "running -> done (failed)"),
             done("14:00", "c", "running -> done (ok)"),
         ];
-        let rows = replay(&events, at("10:00"), at("13:30"));
+        let rows = replay(&events, at("10:00"), at("13:30")).0;
         let d = get(&rows, "done");
         assert_eq!((d.done_ok, d.done_failed, d.in_24h), (Some(1), Some(1), 2));
         assert_eq!(get(&rows, "queued").done_ok, None);
