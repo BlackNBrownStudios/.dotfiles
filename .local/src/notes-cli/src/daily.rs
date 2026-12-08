@@ -312,21 +312,22 @@ const LEAD_DAYS: i64 = 2;
 // mechanism: the choice is per task, a `#due` on the row; a settings row would put the fleet `settings` CLI under `notes today`, which the phone lacks
 const PARK_DAYS: i64 = 7;
 
-/// A parked Focus task's follow-up, applied as it carries: one with no `#due` gets one
-/// `PARK_DAYS` out, and one whose `#due` has come loses `#parked`, so the sweep puts it back in
-/// its priority lane with the date still on it. Only a top-level row: an indented one moves
-/// with its parent.
-fn follow_up(line: &str, today: NaiveDate) -> String {
+/// A parked Focus task's follow-up, applied as it carries. One whose `#due` came since the last
+/// note (`prev_date`, so a weekend gap still counts) loses `#parked`, and the sweep puts it back
+/// in its priority lane with the date still on it. One with no `#due`, or a stale one from
+/// before the last note (parked again after it came back), gets a fresh one `PARK_DAYS` out.
+/// Only a top-level row: an indented one moves with its parent.
+fn follow_up(line: &str, today: NaiveDate, prev_date: NaiveDate) -> String {
     if !md::is_parked(line) || line.starts_with(char::is_whitespace) {
         return line.to_string();
     }
     match md::find_due(line, today) {
-        None => md::add_tag(
-            line,
+        Some(due) if due > today => line.to_string(),
+        Some(due) if due > prev_date => md::unpark(line),
+        _ => md::add_tag(
+            &md::split_due(line).0,
             &md::due_tag(today + chrono::Duration::days(PARK_DAYS), today),
         ),
-        Some(due) if due <= today => md::unpark(line),
-        Some(_) => line.to_string(),
     }
 }
 
@@ -385,7 +386,11 @@ fn carry_focus(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<
             if let Some(b) = gap.take() {
                 out.push(b.to_string());
             }
-            out.push(md::stamp_line(&follow_up(l, today), today, prev_date));
+            out.push(md::stamp_line(
+                &follow_up(l, today, prev_date),
+                today,
+                prev_date,
+            ));
             under_open = true;
         } else if under_open && is_note(l) {
             gap = None;

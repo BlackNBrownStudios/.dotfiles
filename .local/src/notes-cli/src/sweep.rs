@@ -240,7 +240,6 @@ fn land(
     i
 }
 
-/// Sort one list body into buckets. Shared by both layouts.
 /// The bucket an open task lands in and the row as it lands. A parked Focus task sits in Parked
 /// whatever its priority, which it keeps; a tagged one goes to its tag's lane (the tag is the
 /// source of truth). An untagged one inherits `lane`, the one it was dropped under or the
@@ -274,6 +273,7 @@ fn task_lane(
     (lane, md::add_tag(l, word))
 }
 
+/// Sort one list body into buckets. Shared by both layouts.
 fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
     let default = match layout {
         Layout::Focus => md::FOCUS_DEFAULT_PRIORITY,

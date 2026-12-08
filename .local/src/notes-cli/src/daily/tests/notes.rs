@@ -369,7 +369,8 @@ fn route_by_due_defers_far_future_only() {
 
 // A parked row carries with its follow-up: none given gets one PARK_DAYS out, one not yet come
 // keeps its date, and one whose day has come loses #parked so the sweep puts it back in its
-// lane. A child row tagged #parked is its parent's, so it is left alone.
+// lane. One parked again with a date already past gets a fresh one. A child row tagged #parked
+// is its parent's, so it is left alone.
 #[test]
 fn carry_focus_follows_up_parked_rows() {
     let lines = v(&[
@@ -378,6 +379,7 @@ fn carry_focus_follows_up_parked_rows() {
         "    - [ ] child #parked #c1201",
         "- [ ] later #parked #c1201 #due1220 #low",
         "- [ ] back today #Parked #c1201 #due1207 #urgent",
+        "- [ ] parked again #parked #c1201 #due1203 #normal",
     ]);
     let out = carry_focus(&lines, d("2026-12-07"), d("2026-12-06"));
     assert_eq!(
@@ -387,8 +389,17 @@ fn carry_focus_follows_up_parked_rows() {
             "    - [ ] child #parked #c1201",
             "- [ ] later #parked #c1201 #due1220 #low",
             "- [ ] back today #c1201 #due1207 #urgent",
+            "- [ ] parked again #parked #c1201 #due1214 #normal",
         ])
     );
+}
+
+// A follow-up that fell on a day with no note (a weekend) still brings the row back.
+#[test]
+fn carry_focus_returns_a_row_whose_follow_up_fell_in_a_gap() {
+    let lines = v(&["- [ ] over the weekend #parked #c1201 #due1206 #high"]);
+    let out = carry_focus(&lines, d("2026-12-07"), d("2026-12-04"));
+    assert_eq!(out, v(&["- [ ] over the weekend #c1201 #due1206 #high"]));
 }
 
 // A parked row stays in the note however far off its follow-up is: the schedule would hide it.

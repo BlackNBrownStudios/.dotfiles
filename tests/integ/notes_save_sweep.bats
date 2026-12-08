@@ -90,10 +90,12 @@ buf() { mapfile -t BUF <<<"$output"; }
   buf
   local rows="${BUF[0]##* }"
   assert [ "$rows" -lt 23 ]
-  # row, col and line count; the top line depends on the headless window's height
-  local row col _top
-  read -r row col _top _ <<<"${BUF[0]}"
+  # the exact top line depends on the headless window's height; it only has to show the cursor
+  local row col top
+  read -r row col top _ <<<"${BUF[0]}"
   assert_equal "$row $col" "$rows 0"
+  assert [ "$top" -ge 1 ]
+  assert [ "$top" -le "$row" ]
 }
 
 @test "the priority cycle still follows its task to the new lane" {
