@@ -1144,3 +1144,61 @@ hold() {
   assert_failure
   assert_output --partial 'conflicts in queue/queued/m4.md'
 }
+
+# add_copy <machine> <state> <stamp> <slug>: a queue item as agent-queue add names and writes it, <stamp>-<slug>.md.
+add_copy() {
+  mkdir -p "$SANDBOX/$1/queue/$2"
+  printf 'slug: %s\nproject: p\nmode: oneshot\npriority: high\nfrom: auto:validate\nqueued: %s\n---\ncheck(validate): a review of one PR head\n' \
+    "$4" "$3" > "$SANDBOX/$1/queue/$2/$3-$4.md"
+}
+
+# active_copies <repo> <slug>: the active queue paths at master that hold <slug>'s name.
+active_copies() { git -C "$1" ls-tree -r --name-only master -- queue/queued queue/running queue/waiting queue/review | grep -- "-$2\.md$" || :; }
+
+# validate-ar-8107-225b6ad6 was added on razer-laptop at 07:55:29 and on the workstation at 07:56:09, each under
+# its own host's lock before either synced; the merge kept both files and agent-queue refused every op on it for 4h.
+@test "one slug added on two hosts inside one sync gap merges to one active file: the oldest queued copy, or the one past queued (fix-queue-twin-item-write)" {
+  peer a; peer b
+  add_copy a queued 20261208-075529 v
+  add_copy b queued 20261208-075609 v
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  run active_copies "$ORIGIN" v
+  assert_output 'queue/queued/20261208-075529-v.md'
+  [ ! -e "$SANDBOX/b/queue/queued/20261208-075609-v.md" ]
+  [ -e "$SANDBOX/b/queue/queued/20261208-075529-v.md" ]
+  grep -q 'merge: v was added on both hosts; keeping queue/queued/20261208-075529-v.md' "$SANDBOX/b/.sync/sync.log"
+  on a --now >/dev/null
+  run ls "$SANDBOX/a/queue/queued"
+  assert_output --partial '20261208-075529-v.md'
+  refute_output --partial '20261208-075609-v.md'
+  # A copy one host already started wins over the other's queued one, whichever host merges.
+  add_copy b running 20261208-080000 w
+  add_copy a queued 20261208-075900 w
+  on b --now >/dev/null
+  run on a --now
+  assert_success
+  run active_copies "$ORIGIN" w
+  assert_output 'queue/running/20261208-080000-w.md'
+  [ ! -e "$SANDBOX/a/queue/queued/20261208-075900-w.md" ]
+  # Negative control: two copies past queued are two runs, left for a person (fleet-dispatch starved names them).
+  add_copy a running 20261208-081000 r
+  add_copy b running 20261208-081010 r
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  run active_copies "$ORIGIN" r
+  assert_line 'queue/running/20261208-081000-r.md'
+  assert_line 'queue/running/20261208-081010-r.md'
+  # Negative control: two items whose names differ only in the stamp but whose headers name other slugs stay.
+  add_copy a queued 20261208-082000 s
+  add_copy b queued 20261208-082010 s
+  sed -i 's/^slug: s$/slug: other/' "$SANDBOX/b/queue/queued/20261208-082010-s.md"
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  run active_copies "$ORIGIN" s
+  assert_line 'queue/queued/20261208-082000-s.md'
+  assert_line 'queue/queued/20261208-082010-s.md'
+}

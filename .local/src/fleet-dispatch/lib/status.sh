@@ -203,10 +203,33 @@ starved_run() {
   cmd_starved >"$out" || rc=$?
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
+  # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
+  # pass can start that item until one copy goes.
+  local twins
+  twins=$(queue_twins)
+  if [ -n "$twins" ]; then
+    starve_mark twin; [ "$rc" -gt 1 ] || rc=1
+    printf '%s\n' "$twins" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
+  fi
   [ "$rc" -gt 1 ] || starve_record "$starve_marks"
   [ "$rc" != 1 ] || starve_reason "$starve_marks"
   cat "$out"; rm -f "$out" "$starve_marks"
   return "$rc"
+}
+
+# queue_twins -> one line for each slug held in two or more active queue files, which agent-queue refuses every op
+# on ('one item in 2 active files'), so dispatch can never start it; nothing when there is none. Read from the
+# files' headers, as agent-queue's own lookup reads them. Two hosts adding one slug inside one sync gap made one
+# (store-sync slug_twins settles that kind at the merge), and nothing paged for 4h: validate-ar-8107-225b6ad6, 2026-12-08.
+queue_twins() {
+  local q f files=()
+  q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} || return 0
+  for f in "$q"/{queued,running,waiting,review}/*.md; do [ ! -e "$f" ] || files+=("$f"); done
+  [ "${#files[@]}" -gt 1 ] || return 0
+  awk 'FNR == 1 { fm = 1 } fm && /^---$/ { fm = 0 }
+    fm && sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); if ($0 != "") { n[$0]++; at[$0] = at[$0] " " FILENAME }; fm = 0 }
+    END { for (s in n) if (n[s] > 1) printf "%s is one item in %d active files:%s; agent-queue refuses every op on it, so no pass starts it: keep the right copy and delete the other\n", s, n[s], at[s] }' \
+    "${files[@]}" | sort
 }
 
 # starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, or row:<key>
@@ -221,7 +244,7 @@ starve_record() {
   local tmp
   mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
   jq -cRn '[inputs] as $m | {ts: (now | floor)}
-    + ([("hold", "item", "unjudged", "low") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
+    + ([("hold", "item", "unjudged", "low", "twin") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
     + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
     mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
@@ -236,6 +259,7 @@ starve_reason() {
   [ "$rows" = 0 ] || why+=("$rows board row(s) stuck: unowned with no route move, or on a gate that never clears")
   ! grep -qx unjudged "$1" || why+=("board rows unjudged, none judged in $DISPATCH_STARVED_MIN min")
   ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
+  ! grep -qx twin "$1" || why+=("a queue item in two active files, which no pass can start")
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
 }
 

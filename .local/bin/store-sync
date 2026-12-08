@@ -994,8 +994,53 @@ open_twins() {
     END { for (p in open) if (open[p] in closed) print p }'
 }
 
+# slug_twins <tree> <ref> -> the paths in <tree> to drop of a queue item two hosts each added: one slug
+# in two or more active files under different names (agent-queue add names one <yyyymmdd-hhmmss>-<slug>.md),
+# when neither HEAD nor <ref> held two of them, so this merge made the twin. One copy stays: the one past
+# queued (running, waiting or review) when there is exactly one, else, all queued, the oldest name. Two
+# copies past queued are two runs, left for a person: nothing goes, and fleet-dispatch starved names it.
+# Each host's add refuses a slug its own queue holds, under its own lock, but the lock is per host: two
+# adds inside one sync gap both pass. Why: validate-ar-8107-225b6ad6 was added on razer-laptop at 07:55:29
+# and on the workstation at 07:56:09 (2026-12-08); the merge kept both, and agent-queue refused every op
+# on it for 4h, so dispatch never started it (fix-queue-twin-item-write).
+slug_twins() {
+  local tree="$1" ref="$2" p n key side c keep slug s past paths=()
+  local -A by=()
+  while IFS= read -r p; do
+    n=${p##*/} n=${n%.md}
+    [[ "$n" =~ ^[0-9]{8}-[0-9]{6}-(.+)$ ]] && n=${BASH_REMATCH[1]}
+    by[$n]+="$p"$'\n'
+  done < <(g ls-tree -r --name-only "$tree" -- queue | grep -E '^queue/(queued|running|waiting|review)/[^/]+\.md$')
+  for key in "${!by[@]}"; do
+    mapfile -t paths < <(printf '%s' "${by[$key]}" | sort)
+    [ "${#paths[@]}" -gt 1 ] || continue
+    for side in HEAD "$ref"; do
+      c=0
+      for p in "${paths[@]}"; do g cat-file -e "$side:$p" 2>/dev/null && c=$((c + 1)); done
+      [ "$c" -le 1 ] || continue 2
+    done
+    # The name only narrows it: every copy's header names the one slug.
+    slug=''
+    for p in "${paths[@]}"; do
+      s=$(g cat-file -p "$tree:$p" 2>/dev/null | awk '/^---$/ { exit } sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); print; exit }')
+      [ -n "$s" ] && [ "${slug:-$s}" = "$s" ] || continue 2
+      slug=$s
+    done
+    past=()
+    for p in "${paths[@]}"; do [[ "$p" == queue/queued/* ]] || past+=("$p"); done
+    [ "${#past[@]}" -le 1 ] || continue
+    keep=${past[0]:-${paths[0]}}
+    for p in "${paths[@]}"; do
+      [ "$p" != "$keep" ] || continue
+      QUIET=1 log "merge: $slug was added on both hosts; keeping $keep, dropping its twin $p"
+      printf '%s\n' "$p"
+    done
+  done
+}
+
 # drop_twins <ref> <tree> <twins> <message>: the merge commit of HEAD and <ref> with <tree> less the
-# <twins> paths (open_twins): the close wins, as settle_closes keeps it on a conflict. Prints the commit.
+# <twins> paths (open_twins, slug_twins): the close or the kept copy wins, as settle_closes keeps a close
+# on a conflict. Prints the commit.
 drop_twins() {
   local idx t rc=0 paths=()
   mapfile -t paths <<<"$3"
@@ -1005,7 +1050,7 @@ drop_twins() {
     t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
-  g commit-tree "$t" -p HEAD -p "$1" -m "$4, the close kept for ${paths[*]##*/}"
+  g commit-tree "$t" -p HEAD -p "$1" -m "$4, a twin dropped: ${paths[*]##*/}"
 }
 
 # record_kept_closes <ref> <paths>: one chain record line (item-moved to done, chain-event.sh) for each
@@ -1255,7 +1300,7 @@ sync_one() {
       local tree trc merged msg twins='' dropped=''
       msg="$HOST_TAG store-sync: merge $r $(date '+%Y-%m-%d_%H:%M:%S')"
       tree=$(g merge-tree --write-tree --name-only --no-messages HEAD "$ref" 2>/dev/null); trc=$?
-      [ "$trc" != 0 ] || twins=$(open_twins "$(head -n 1 <<<"$tree")")
+      [ "$trc" != 0 ] || twins=$({ open_twins "$(head -n 1 <<<"$tree")"; slug_twins "$(head -n 1 <<<"$tree")" "$ref"; } | sort -u)
       if { [ "$trc" = 1 ] && merged=$(settle_closes "$ref" "$tree" "$msg") && dropped=$(tail -n +2 <<<"$tree"); } ||
         { [ -n "$twins" ] && merged=$(drop_twins "$ref" "$(head -n 1 <<<"$tree")" "$twins" "$msg") && dropped=$twins; }; then
         # HEAD is its first parent, so a fast-forward takes it; a write here on a path it changes
