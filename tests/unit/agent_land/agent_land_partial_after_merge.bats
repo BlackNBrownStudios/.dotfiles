@@ -325,6 +325,31 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line --partial ": apply ansible role it's"
 }
 
+@test "after-merge: a role's own markdown names no role, its files/ markdown does, and beside another path the step still fires (hc-1948)" {
+  local tpl='apply ansible role {role}' sha
+  sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
+  s() { printf 'after-merge-%s-%s-%s-r' "$sha" "${2:-42}" "$(printf '%s' "$1" | sha1sum | cut -c1-5)"; }
+  printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" 'ansible/ check ansible' >"$NOTES_FIXTURE/after-merge"
+  aq_add_stub
+  # NEGATIVE CONTROL: a README in any case, under either line's directory, adds neither step
+  printf '%s\n' ansible/roles/ci-host/README.MD ansible/roles/README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # markdown a task may copy (files/) is applied with its role
+  printf '%s\n' ansible/roles/ci-host/README.md ansible/roles/ci-host/files/motd.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  # a README beside the inventory still reaches every role
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  printf '%s\n' ansible/roles/fleet-worker/README.md ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added after-merge-$sha-42-r: apply ansible role all"
+}
+
 @test "partial landing holds after items and the board until the other repo lands" {
   legacy next "after: ship" --project dotfiles 'next phase'
   : >"$LOG"
@@ -348,7 +373,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
   echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
   echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
-  run "$LAND" 43 --item ship --plan "$PLAN" --phase '6. agent-land'
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase '6. agent-land'
   assert_success
   assert_line 'plan: ticked "6. agent-land"'
   run agent-queue show ship --json
@@ -612,7 +637,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
   echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
   echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
-  run "$LAND" 43 --item ship
+  run "$LAND" 42 --item ship
   assert_success
   assert_line 'landed #43'
   run agent-queue show ship --json
@@ -669,13 +694,13 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
   cp "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-working"
   printf '#!/usr/bin/env bash\nexit 1\n' >"$SANDBOX/bin/notes"
-  run "$LAND" 43 --item ship
+  run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'board failed:'
   run agent-queue show ship --json
   assert_equal "$(jq -r '.state + " " + .closing_pr' <<<"$output")" 'done o/p#43'
   cp "$SANDBOX/bin/notes-working" "$SANDBOX/bin/notes"
-  run "$LAND" 43 --item ship
+  run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'board: closed "ship it" with pr:o/p#43'
 }
@@ -688,7 +713,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   echo OPEN >"$NOTES_FIXTURE/state"
   echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
   echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
-  run "$LAND" 43 --item ship
+  run "$LAND" 42 --item ship
   assert_success
   assert_line 'landed #43'
   assert_output --partial 'board: closed "ship it" with pr:o/r#43'
@@ -705,7 +730,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
 @test "an open item not marked partial still refuses a second PR in a repo it carries" {
   agent-queue set ship pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
   echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
-  run "$LAND" 43 --item ship
+  run "$LAND" 42 --item ship
   assert_failure 2
   assert_output --partial 'an item carries one PR per repo'
   assert_output --partial 'queue item ship is open and already carries o/r#42'
@@ -714,7 +739,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_failure
   # The way out the refusal names lands it beside #42 and closes the item.
   agent-queue set ship partial=yes >/dev/null
-  run "$LAND" 43 --item ship
+  run "$LAND" 42 --item ship
   assert_success
   run agent-queue show ship --json
   assert_equal "$(jq -r '[.state, .pr] | join("|")' <<<"$output")" 'done|o/r#42 o/r#43'
@@ -722,7 +747,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
 
 @test "--dry-run refuses a second PR in one repo on an open or done item like the real run" {
   agent-queue set ship pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
-  run "$LAND" 43 --item ship --dry-run
+  run "$LAND" 42 --item ship --dry-run
   assert_failure 2
   assert_output --partial 'queue item ship is open and already carries o/r#42, and an item carries one PR per repo'
   assert_output --partial 'agent-queue set ship partial=yes and re-run'
@@ -730,18 +755,18 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output 0
 
   # --partial, partial=yes, or another repo (--repo o/p) passes --dry-run.
-  run "$LAND" 43 --item ship --partial --dry-run
+  run "$LAND" 42 --item ship --partial --dry-run
   assert_success
-  run "$LAND" 43 --item ship --repo o/p --dry-run
+  run "$LAND" 42 --item ship --repo o/p --dry-run
   assert_success
   agent-queue set ship partial=yes >/dev/null
-  run "$LAND" 43 --item ship --dry-run
+  run "$LAND" 42 --item ship --dry-run
   assert_success
   agent-queue set ship partial= >/dev/null
 
   # A done item also refuses a second PR in the same repo on --dry-run.
   agent-queue move ship done --status ok >/dev/null
-  run "$LAND" 43 --item ship --dry-run
+  run "$LAND" 42 --item ship --dry-run
   assert_failure 2
   assert_output --partial 'queue item ship is done and already carries o/r#42, and an item carries one PR per repo'
 }

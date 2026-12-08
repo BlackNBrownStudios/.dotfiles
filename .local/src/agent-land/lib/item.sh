@@ -480,10 +480,11 @@ role_targets() {
        match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
 }
 
-# role_doc <path> <file>: the file is markdown under a roles/ path, read by no play (a role's README),
-# so a merge changing only those adds no step and names no role. Why: a README-only role change
-# queued a no-op apply (ar-6414, hc-1948).
-role_doc() { [[ "$1" =~ (^|/)roles/ && "$2" == *.md ]]; }
+# role_doc <path> <file>: a directory line's file is a role's own markdown (roles/<role>/README.md, or
+# one directly under roles/), which no play reads; files/ and templates/ markdown a task may copy still
+# counts. A merge changing only those adds no step and names no role. Why: a README-only role change
+# queued a no-op apply of every role (ar-6414, hc-1948).
+role_doc() { local f=${2,,}; [[ "$1" == */ && "$f" =~ (^|/)roles/([^/]+/)?[^/]+\.md$ ]]; }
 
 # after_merge_roles <files> <path>... -> the {role} of an after-merge step: the sorted role directories
 # (the name after a path that ends in roles/) the merge changed, or "all" when it changed a file of
