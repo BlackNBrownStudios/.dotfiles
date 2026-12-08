@@ -221,7 +221,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
             want(
                 "ci",
                 "CI runs of kblack0610-lab/.dotfiles#1930",
-                "#infra/runs?bq=pr:=kblack0610%2F.dotfiles%231930"
+                "#infra/runs?bq=pr:=kblack0610-lab%2F.dotfiles%231930"
             ),
             want("pr", "#7", "https://github.com/o/r/pull/7"),
             want("ci", "CI runs of o/r#7", "#infra/runs?bq=pr:=o%2Fr%237"),

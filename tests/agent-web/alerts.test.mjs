@@ -57,7 +57,7 @@ const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
 const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
     { what: "row", text: "ar-3", href: "#projects/all?q=id:=ar-3" }, { what: "item", text: "red-x-1124", href: "#queue/red-x-1124" },
-    { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610-lab/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610%2F.dotfiles%231170" }] }),
+    { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610-lab/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
     fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.

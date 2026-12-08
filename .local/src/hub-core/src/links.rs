@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(
             both(Kind::PrRuns, "Kblack0610-lab/.dotfiles#1924"),
             (
-                "#infra/runs?bq=pr:=Kblack0610%2F.dotfiles%231924".into(),
+                "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231924".into(),
                 a("infra", "runs pr:=Kblack0610-lab/.dotfiles#1924")
             )
         );
