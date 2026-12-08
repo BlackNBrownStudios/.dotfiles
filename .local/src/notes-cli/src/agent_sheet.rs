@@ -38,7 +38,7 @@ pub fn sheet_path(dir: &Path) -> PathBuf {
 /// The two are not symmetric. `Human` is the QUEUE - every open item, whoever does it, and
 /// where done-ness is recorded. `Agent` is the WORKING board - subtasks and state under a
 /// queue row, so interrupted work can be resumed. Neither is a filtered view of the other.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Lane {
     Human,
     Agent,
@@ -62,6 +62,63 @@ impl Lane {
             Lane::Human => "human",
             Lane::Agent => "agent",
         }
+    }
+
+    /// The lane a `human` or `agent` word names, any case; None for any other word.
+    pub(crate) fn parse(word: &str) -> Option<Lane> {
+        match word.to_ascii_lowercase().as_str() {
+            "human" => Some(Lane::Human),
+            "agent" => Some(Lane::Agent),
+            _ => None,
+        }
+    }
+
+    /// The `#owner/<human|agent>` tag that names this lane as a row's owner.
+    pub(crate) fn owner_tag(self) -> String {
+        format!("#{OWNER}{}", self.name())
+    }
+}
+
+/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row,
+/// whichever sheet it sits on (plan ar-7683). Until every row carries one, a row with none is
+/// owned by its file's lane ([`owner_or`]).
+pub(crate) const OWNER: &str = "owner/";
+
+/// The values of every `#owner/` tag before the row's marker, lower-cased, valid or not: a tag
+/// inside a proof stamp is record, not routing.
+pub(crate) fn owner_words(line: &str) -> Vec<String> {
+    let head = line.find("<!--").map_or(line, |i| &line[..i]);
+    md::find_hashtags(head)
+        .into_iter()
+        .filter_map(|t| t.strip_prefix(OWNER).map(str::to_string))
+        .collect()
+}
+
+/// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
+/// (`notes doctor --projects` lists that one). The first tag wins, as the shell reader
+/// `row_owner_set` (`.local/lib/row-tags.sh`) reads it.
+pub(crate) fn owner_of(line: &str) -> Option<Lane> {
+    owner_words(line).first().and_then(|w| Lane::parse(w))
+}
+
+/// Who does the row: its `#owner/` tag, else the lane of the sheet `file` it sits on.
+pub(crate) fn owner_or(line: &str, file: Lane) -> Lane {
+    owner_of(line).unwrap_or(file)
+}
+
+/// `text` owned by `who`: its `#owner/` tag added when it has none. Refuses a text whose own tag
+/// names another owner, so `ptask add --owner` never writes two.
+pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
+    let Some(who) = who else {
+        return Ok(text.to_string());
+    };
+    match owner_words(text).first() {
+        None => Ok(md::add_tag(text, &who.owner_tag())),
+        Some(w) if Lane::parse(w) == Some(who) => Ok(text.to_string()),
+        Some(w) => anyhow::bail!(
+            "the text says #{OWNER}{w} and --owner says {}: give one owner, so nothing was added",
+            who.name()
+        ),
     }
 }
 
@@ -657,6 +714,42 @@ mod tests {
         // The agent sheet sits where `sheet_path` puts it, so the board and `ptask --agent`
         // cannot disagree about which file the lane is.
         assert_eq!(Lane::Agent.dir(p).join("README.md"), sheet_path(p));
+    }
+
+    #[test]
+    fn a_rows_owner_is_its_owner_tag_else_its_files_lane() {
+        let tagged = "- [ ] fix(x): y #high #owner/Agent <!-- id:dm-1 -->";
+        assert_eq!(owner_of(tagged), Some(Lane::Agent));
+        assert_eq!(owner_or(tagged, Lane::Human), Lane::Agent);
+        // NEGATIVE CONTROL: no tag, a tag in the proof stamp, or a value that is no lane: the file.
+        for line in [
+            "- [ ] fix(x): y #high <!-- id:dm-1 -->",
+            "- [x] fix(x): y #high <!-- id:dm-1 moved from #owner/agent -->",
+            "- [ ] fix(x): y #owner/bob <!-- id:dm-1 -->",
+        ] {
+            assert_eq!(owner_of(line), None, "{line}");
+            assert_eq!(owner_or(line, Lane::Human), Lane::Human, "{line}");
+        }
+        assert_eq!(
+            owner_words("- [ ] a #owner/bob #owner/human"),
+            ["bob", "human"]
+        );
+    }
+
+    #[test]
+    fn with_owner_adds_one_owner_tag_and_refuses_a_second() {
+        let row = "fix(x): y #high";
+        assert_eq!(with_owner(row, None).unwrap(), row);
+        assert_eq!(
+            with_owner(row, Some(Lane::Agent)).unwrap(),
+            "fix(x): y #high #owner/agent"
+        );
+        let owned = "fix(x): y #owner/agent";
+        assert_eq!(with_owner(owned, Some(Lane::Agent)).unwrap(), owned);
+        let err = with_owner(owned, Some(Lane::Human))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing was added"), "{err}");
     }
 
     #[test]

@@ -10,6 +10,7 @@ use hub_core::builds::{self, Builds, Paths, Run, RunKey, Scope, STALE_SECS};
 use hub_core::jobs::{self, now};
 use hub_core::layout;
 use hub_core::queue::Item;
+use hub_core::run_detail::RunDetail;
 use hub_core::session_actions::System;
 use hub_core::table::{self, Summary, View};
 use std::sync::Arc;
@@ -119,14 +120,33 @@ pub async fn log(key: RunKey) -> Result<String, String> {
 /// The run `key` names, opened: header, jobs and steps from the ledger and the job archive, and
 /// its page's sections. A GitHub run the archive has not finished is read once from GitHub
 /// (kept 30 s), and its Changes read the repo's clone; the joined read is the table's own.
-pub async fn detail(key: RunKey, items: (Vec<Item>, Option<String>)) -> Result<String, String> {
+pub async fn detail(
+    key: RunKey,
+    view: View,
+    page: usize,
+    items: (Vec<Item>, Option<String>),
+) -> Result<String, String> {
     let b = current(items).await?;
     let d = off(move || {
         let cache = jobs::Paths::from_env().cache;
         builds::open_detail(&b, &Paths::from_env(), &cache, &key, now())
     })
     .await??;
-    serde_json::to_string(&d).map_err(|e| e.to_string())
+    detail_view(&d, &view, page)
+}
+
+/// The view keys' prefix of an opened run's Jobs table (`jq`, `js`, `jsort`, `jdir`, `jpg`).
+pub const JOBS_PRE: &str = "j";
+
+/// The opened run with its jobs cut to `view`: `jobs` is the page of rows, `jobs_table` the
+/// controls that drew them.
+fn detail_view(d: &RunDetail, view: &View, page: usize) -> Result<String, String> {
+    let (mut rows, mut t) = view.summary(&d.jobs);
+    table::page(&mut rows, &mut t, page, layout::page_rows("jobs"));
+    let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
+    v["jobs"] = serde_json::json!(rows);
+    v["jobs_table"] = serde_json::json!(t);
+    serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
 /// The log of job `id` of the run `key` names, once the job has ended.
@@ -283,5 +303,47 @@ mod tests {
         assert_eq!(v["rows"][0]["id"], per);
         assert_eq!(v["table"]["pager"]["page"], 2);
         assert!(v.get("more").is_none());
+    }
+
+    #[test]
+    fn an_opened_runs_jobs_are_cut_to_the_j_keys_with_the_table_that_drew_them() {
+        let job = |name: &str, class: &str| hub_core::run_detail::JobRow {
+            name: name.into(),
+            class: class.into(),
+            conclusion: "success".into(),
+            ..Default::default()
+        };
+        let d = RunDetail {
+            jobs: vec![
+                job("lint", "light"),
+                job("unit", "pool"),
+                job("e2e", "pool"),
+            ],
+            ..Default::default()
+        };
+        let uri = "/api/builds/detail?run_id=7&jq=class:pool&q=lint"
+            .parse()
+            .unwrap();
+        let axum::extract::Query(q) =
+            axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(&uri)
+                .unwrap();
+        let k = table::Keys::of(&q, JOBS_PRE);
+        let v: serde_json::Value = serde_json::from_str(
+            &detail_view(&d, &k.view::<hub_core::run_detail::JobRow>(), k.page()).unwrap(),
+        )
+        .unwrap();
+        let names: Vec<&str> = v["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| j["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["unit", "e2e"],
+            "a plain `q` is another table's, not the jobs'"
+        );
+        assert_eq!(v["jobs_table"]["total"], 3);
+        assert_eq!(v["jobs_table"]["shown"], 2);
     }
 }

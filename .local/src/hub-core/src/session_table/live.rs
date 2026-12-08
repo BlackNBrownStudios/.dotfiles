@@ -11,7 +11,7 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::SessionRow;
@@ -296,7 +296,7 @@ impl Sidebar {
 
 /// What the table row has of the live agent behind it: what the row's tags and its new-output dot
 /// draw, and the id its link opens (`session`, else `target`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RowAgent {
     pub target: String,
     pub session: String,

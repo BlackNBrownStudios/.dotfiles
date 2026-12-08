@@ -11,7 +11,8 @@
 // Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
-// editors; while Flow shows, settingsRender repaints them. A project switch posts
+// editors; each panel's projects are a shared table with its own view keys, which this read
+// carries. While Flow shows, settingsRender repaints them. A project switch posts
 // /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches and Watches are settings-live.js.
 
@@ -156,7 +157,7 @@ async function settingsPromote(key) {
   sset.busy = key; sset.msg[key] = "";
   settingsRender();
   try {
-    const r = await actRun("promote", { target: key }, `Open the PR that makes ${key} ${it.value_text} its conf default?`);
+    const r = await mutate({ action: "promote", params: { target: key }, ask: `Open the PR that makes ${key} ${it.value_text} its conf default?`, throws: true });
     if (r) sset.said[key] = r.output || "Promote ran.";
   } catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
@@ -181,10 +182,11 @@ const settingsFocus = () => {
 };
 
 // The strip, the toast, and the one inner tab that shows; the others are drawn when they show.
+// A table's search or dropdown in use (settings-live.js's Holds and Watches) repaints only its rows.
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings") return;
+  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint()) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
@@ -197,8 +199,14 @@ function settingsRender() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
+// /api/settings with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
+const settingsPath = () => {
+  const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
+  return "/api/settings" + (p ? "?" + p : "");
+};
+
 const settingsRefresh = coalesce(async () => {
-  try { sset.data = await query("/api/settings", { stale: 0 }); sset.err = null; } catch (e) { sset.err = e.message; }
+  try { sset.data = await query(settingsPath(), { stale: 0 }); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
 });
 
@@ -215,7 +223,7 @@ async function settingsAct(key, path, body, done) {
   sset.busy = key; sset.msg[key] = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
-  try { await post(path, body); if (done) done(); delete sset.hist[key]; }
+  try { await mutate({ route: path, params: body, throws: true }); if (done) done(); delete sset.hist[key]; }
   catch (e) { sset.msg[key] = e.message; }
   sset.busy = "";
   settingsRender();
@@ -233,8 +241,8 @@ async function settingsProjectSet(key, field, value) {
   sset.busy = "p:" + key; sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await post("/api/projects/prio", { profile, name, ...settingsPrioBody(value) });
-    else await post("/api/settings/project", { profile, name, field, value });
+    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, throws: true });
+    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   sset.busy = "";
   settingsRender();
