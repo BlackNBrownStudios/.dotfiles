@@ -514,7 +514,7 @@ collect_row() {
   local act act_dir=- dbase
   prof activity collect_activity
   # What an open PR waits on (pr_wait), and the item the bucket reads (handed_item); only a landing-slot wait carries the slot's wait, depth and critical path.
-  local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess")"
+  local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess" "$irow")"
   # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
   # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
   local qwait=- qdepth=- qrepo=- qpr=-
