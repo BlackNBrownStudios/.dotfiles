@@ -43,7 +43,7 @@ fi
 # ~/.config/dotfiles/machine.env (untracked) marks a work machine: DOTFILES_ROLE=work, and
 # CLAUDE_ORG, the one claude.ai organization Claude may run under there. docs/operations/work-machine.md.
 # shellcheck source=/dev/null
-[ -r "$HOME/.config/dotfiles/machine.env" ] && . "$HOME/.config/dotfiles/machine.env"
+[ -r "${DOTFILES_MACHINE_ENV:-$HOME/.config/dotfiles/machine.env}" ] && . "${DOTFILES_MACHINE_ENV:-$HOME/.config/dotfiles/machine.env}"
 
 # _claude_org_ok [claude args] -> 0 unless this is a work machine whose Claude is logged in to an
 # organization other than $CLAUDE_ORG; then it names both and returns 1. It reads ~/.claude.json and
@@ -87,12 +87,12 @@ _claude_launch() {
 # `claude mcp`, `claude update` and the like.
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
-# On a work machine cl is plain claude on the one logged-in account: no account registry, no Lazer.
+# On a work machine cl is plain claude in plan mode on the one logged-in account: no account registry,
+# no Lazer, and bypass only with CLAUDE_YOLO, as claude() decides.
 unalias cl 2>/dev/null
 cl() {
     if [ "${DOTFILES_ROLE:-}" = work ]; then
-        _claude_org_ok "$@" || return 1
-        _claude_launch --permission-mode plan --allow-dangerously-skip-permissions "$@"
+        claude --permission-mode plan "$@"
         return
     fi
     local acct=()
