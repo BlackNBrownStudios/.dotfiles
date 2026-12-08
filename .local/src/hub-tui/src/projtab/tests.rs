@@ -25,7 +25,8 @@ pub fn fixture() -> Projects {
             projects::ON_TRACK
         } else {
             projects::FLOW
-        },
+        }
+        .into(),
         // A window committing what the version holds, due in 7 days; `demo` has none.
         window: (done > 0).then(|| projects::Window {
             due: Some("2026-11-12".into()),
@@ -983,8 +984,14 @@ fn a_long_table_shows_a_window_that_follows_the_selection() {
 fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80_columns() {
     let p = Palette { no_color: true };
     let mut pr = fixture();
-    pr.cards[0].dept_tabs = layout::dept_tabs(Some("game"));
-    pr.cards[1].dept_tabs = layout::dept_tabs(Some("infra"));
+    pr.cards[0].dept_tabs = layout::dept_tabs(Some("game"))
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    pr.cards[1].dept_tabs = layout::dept_tabs(Some("infra"))
+        .into_iter()
+        .map(Into::into)
+        .collect();
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     pv.open(&mut tv, Some(&pr.cards[0]));
     assert_eq!(pv.tabs.len(), 9);

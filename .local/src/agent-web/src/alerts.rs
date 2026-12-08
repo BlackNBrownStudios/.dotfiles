@@ -67,7 +67,9 @@ struct Shown<'a> {
     fixes_table: Paged,
 }
 
-pub struct Cache(EventCache<Result<Reds, String>, REDS_SECS>);
+/// `fleet-bench reds`'s rows as printed, split per request (`reds::split`, in-process), so the
+/// kept read writes and reads back the same and survives a restart (`warm::keep_across_restarts`).
+pub struct Cache(EventCache<Result<Vec<reds::Red>, String>, REDS_SECS>);
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
@@ -84,10 +86,13 @@ impl Cache {
 
     /// `fleet-bench reds`, kept: this tab's fixes and the Schedules tab's open reds.
     pub(crate) async fn reds(&self) -> Result<Reds, String> {
-        self.0
-            .get_if((), || reds::read(&System), Result::is_ok)
-            .await
-            .and_then(|r| (*r).clone())
+        let rows = self.0.get_if((), || reds::rows(&System), Result::is_ok);
+        rows.await.and_then(|r| (*r).clone()).map(reds::split)
+    }
+
+    /// As `EventCache::keep_across_restarts`.
+    pub fn keep_across_restarts(&self) {
+        self.0.keep_across_restarts();
     }
 
     /// The tab as `q` views it.

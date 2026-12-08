@@ -9,6 +9,7 @@ use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths, Verdict};
 use hub_core::table::View;
 use serde::Deserialize;
 
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::cache::{failed, off, EventCache};
@@ -20,6 +21,10 @@ const KINDS: [&str; 1] = ["fleet"];
 /// Not every ledger judge-eval scores pushes an event, and a verdict a minute late changes no
 /// decision, so its answer is not kept past this.
 const READ_FOR_SECS: u64 = 60;
+/// judge-eval took 35 s at the median on razer, so the floor sits just under the TTL
+/// (`cache::EVENT_FLOOR`).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const READ_EVERY: Duration = Duration::from_secs(45);
 
 /// The one kept `judge-eval --all --json`, which Runners, Log's Judges and a judge's runner page
 /// read. A failed run is not kept, so the next request runs it again.
@@ -27,7 +32,7 @@ pub struct Cache(EventCache<Result<String, String>, READ_FOR_SECS>);
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        Cache(EventCache::new(events, &KINDS, "judge-eval"))
+        Cache(EventCache::new(events, &KINDS, "judge-eval").at_most_every(READ_EVERY))
     }
 
     pub async fn judge_eval(&self) -> Result<String, String> {

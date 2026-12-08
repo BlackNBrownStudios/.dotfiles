@@ -869,8 +869,8 @@ fn projects_head_counts_in_flight_then_names_the_first_two() {
         ..Projects::default()
     };
     let mut p = p;
-    p.cards[0].state = crate::projects::AT_RISK;
-    p.cards[1].state = crate::projects::ON_TRACK;
+    p.cards[0].state = crate::projects::AT_RISK.into();
+    p.cards[1].state = crate::projects::ON_TRACK.into();
     let levels: Vec<Level> = projects(&p).iter().map(|r| r.level).collect();
     assert_eq!(
         levels,

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use agent_core::agent::{Agent, Gaps};
@@ -1188,7 +1188,7 @@ pub fn lanes<Tz: chrono::TimeZone>(
 /// A session's plan progress, as `fleet-sessions` read its plan's `## Phases` checklist. It
 /// serializes with `shown`, the one wording of it ([`Phases::shown`]); the In flight tables read
 /// it, and the other surfaces that still join `done` and `total` move to it as each becomes a table.
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Deserialize)]
 pub struct Phases {
     pub done: u64,
     pub total: u64,

@@ -5,7 +5,7 @@
 //! CI job are `waiting`. The KPI tile labels both surfaces draw are here too ([`TILES`]).
 
 pub use agent_core::vocab::Vocab;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The Queue table's STATE words that need saying: an item not started (`queue::State::Queued`),
 /// and a running or review item that is stuck (`queue::QueueRow::state_word`).
@@ -95,7 +95,7 @@ pub fn tile(key: &str) -> &'static str {
 }
 
 /// What one row's state means, for its colour (docs/dashboards.md rule 5).
-#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Bad,

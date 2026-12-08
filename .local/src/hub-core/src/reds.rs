@@ -218,13 +218,17 @@ fn argv() -> Vec<String> {
 /// error, never an empty (green-looking) list. The error is worded here, once, as
 /// `fleet-bench reds: <why>`, and every surface shows it as it is.
 pub fn read(runner: &dyn Runner) -> Result<Reds, String> {
+    rows(runner).map(split)
+}
+
+/// `read`'s rows as fleet-bench printed them, before `split` fills and orders them: what a
+/// cache keeps, since they write and read back the same (agent-web keeps them across a restart).
+pub fn rows(runner: &dyn Runner) -> Result<Vec<Red>, String> {
     let out = runner.run(&argv()).map_err(|e| failed(&e))?;
-    let rows = out
-        .lines()
+    out.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str::<Red>(l).map_err(|e| failed(&format!("--json: {e}"))))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(split(rows))
+        .collect()
 }
 
 /// The source every `read` error opens with: a card that is not Alerts tells the red by it.
@@ -429,6 +433,14 @@ mod tests {
             r.summary.full(),
             "6 open: 1 came back, 1 still red, 1 no fix, 1 needs merge, 1 fixing, 1 queued | 1 fixed, 1 cleared, 1 cancelled, 1 alert route, 1 owned in 7d, fix p50 34m"
         );
+    }
+
+    /// What agent-web keeps of the reds (`rows`, split per request) reads back the same.
+    #[test]
+    fn the_rows_read_back_the_same_so_a_restart_can_load_them() {
+        let rows = rows(&fixed(Ok(OUT))).unwrap();
+        assert_eq!(rows.len(), 11);
+        crate::assert_reads_back(&Ok::<_, String>(rows));
     }
 
     #[test]
