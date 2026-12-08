@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the RETAINED* results are read by the chip that sources this
 # retained.sh: the newest retained agents/<host>/summary/<kind> document agent-mqtt-publish sends, for the
-# chips that lay one out (needs.sh: overview, projects.sh: projects). Sourced. A host that left the fleet
+# chips that lay one out (needs.sh: overview, projects.sh: projects, chain.sh: bar). Sourced. A host that left the fleet
 # lease keeps its last retained copy, so the newest `as_of` wins; each line is parsed alone, so one host's
 # broken payload hides no other's document. The broker is the one the publisher sends to, from its env file.
 
@@ -10,6 +10,7 @@
 RETAINED_WAIT_SECS=2
 # The publisher's full run is every 5 minutes, and a reader it cuts off repeats its last send for 15
 # (EXPIRE_AFTER), so a document older than this is a stopped publisher or a source that keeps failing.
+# A caller whose document comes more often sets its own bound after sourcing (chain.sh).
 RETAINED_STALE_SECS=900
 
 # retained_newest <kind> <jq test of .doc> <what> -> rc 0 with RETAINED (the {"topic","doc"} line),
