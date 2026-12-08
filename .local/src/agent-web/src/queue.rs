@@ -386,13 +386,19 @@ pub async fn need(
 pub async fn act(
     f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
 ) -> ApiResult<StatusCode> {
+    act_as(f).await.map(|_| StatusCode::NO_CONTENT)
+}
+
+/// [`act`] for an action that answers with a value (a write that returns the row it changed).
+pub async fn act_as<T: Send + 'static>(
+    f: impl FnOnce(&dyn Runner) -> Result<T, String> + Send + 'static,
+) -> ApiResult<T> {
     tokio::task::spawn_blocking(move || {
         let watched = Watched::new(&System);
         f(&watched).map_err(|e| watched.failure(e))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map(|_| StatusCode::NO_CONTENT)
     .map_err(failed)
 }
 

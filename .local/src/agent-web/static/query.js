@@ -209,6 +209,7 @@ const QUERY_READY = {
   "/api/flow": ["queue"],
   "/api/log/intake/hours": ["intake"],
   "/api/settings": ["settings"],
+  "/api/settings/projects": ["settings-projects"],
   "/api/projects": ["projects"],
   "/api/board": ["queue"],
   "/api/tasks": ["queue", "inbox", "queue-candidates", "board"],
