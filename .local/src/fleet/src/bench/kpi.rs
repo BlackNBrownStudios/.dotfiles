@@ -1,0 +1,980 @@
+//! fleet-bench kpi (lib/kpi.sh gathers its rows): the windowed KPIs over
+//! the outcome, CI, canary and token rows the bash gathers. `report` grades them with the live and
+//! counted-now KPIs against the thresholds (kpi_json), `table` renders that (kpi_table), `trend` is
+//! one 7d row a day (kpi --trend) and `effect` reads the windows either side of a change. Each
+//! prints what the jq it replaced printed, byte for byte.
+//!
+//! `win($t; $d)` is every ratio over the human sessions whose last update fell in the $d days up to
+//! $t; older outcome lines have no runner field, and `_runner` is where headless runs are filed. The
+//! token KPIs are sums over the nightly token-usage snapshots of the whole days in the window, all
+//! sessions (start_context_median is the median of those days' first-turn medians, a
+//! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
+//! improve and effect verdicts as a process one. A canary session is an eval, not work: it leaves
+//! the human KPIs and makes the canary ones, scored by the oracle and costed from its outcome row.
+//! The rework KPIs are shares of merged PRs (session-outcomes.sh "rework") that a fix rewrote within
+//! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
+//! whole window: sessions that ended the lag before the window, counting only PRs observed that long
+//! after their merge. A candidate is a lead, not a defect.
+
+use super::board::values;
+use crate::clock;
+use crate::json::{self, Value};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// Each rework KPI: its lag in days and the flag session-outcomes sets on each PR rework.
+const REWORK: [(&str, i64, &str); 2] = [
+    ("rework_candidate_7d", 7, "candidate"),
+    ("rework_verified_30d", 30, "verified"),
+];
+
+/// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
+const BETTER: [(&str, i8); 26] = [
+    ("sessions", 0),
+    ("merged_prs", 0),
+    ("revert_rate", -1),
+    ("interrupts_per_day", -1),
+    ("cost_per_pr", -1),
+    ("ci_red_per_pr", -1),
+    ("first_pass_share", 1),
+    ("plan_gate_deny_rate", -1),
+    ("canary_runs", 0),
+    ("canary_pass_rate", 1),
+    ("canary_cost_per_task", -1),
+    ("canary_min_per_task", -1),
+    ("canary_turns_per_task", -1),
+    ("responses_per_merged_pr", -1),
+    ("context_per_merged_pr", -1),
+    ("tool_chars_per_call", -1),
+    ("locate_read_share", -1),
+    ("reread_share", -1),
+    ("cache_write_share", -1),
+    ("start_share", -1),
+    ("start_context_median", -1),
+    ("compactions_per_session", -1),
+    ("hand_prompts_to_compact", 1),
+    ("hand_responses_to_compact", 0),
+    ("rework_candidate_7d", -1),
+    ("rework_verified_30d", -1),
+];
+
+type Obj = Vec<(String, Value)>;
+
+/// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
+fn put(o: &mut Obj, k: &str, v: Value) {
+    match o.iter_mut().find(|(x, _)| x == k) {
+        Some(slot) => slot.1 = v,
+        None => o.push((k.to_string(), v)),
+    }
+}
+
+fn n(x: usize) -> Value {
+    Value::Num(x as f64)
+}
+
+/// `.a.b` on a row.
+fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
+    path.iter().fold(v, |v, k| v.at(k))
+}
+
+/// The entry's `total(f)`: `map(f // 0) | add // 0`.
+fn tot(rows: &[&Value], path: &[&str]) -> f64 {
+    rows.iter()
+        .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
+        .fold(0.0, |a, b| a + b)
+}
+
+/// The entry's `ratio($a; $b)`: 3 places, null over none.
+fn ratio(a: f64, b: f64) -> Value {
+    if b == 0.0 {
+        Value::Null
+    } else {
+        Value::Num((a / b * 1000.0).round() / 1000.0)
+    }
+}
+
+/// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
+/// middle numbers (null when either is not one, where the jq failed).
+fn median(mut v: Vec<&Value>) -> Value {
+    v.sort_by(|a, b| json::cmp(a, b));
+    let len = v.len();
+    match (len, len % 2) {
+        (0, _) => Value::Null,
+        (_, 1) => v[(len - 1) / 2].clone(),
+        _ => match (v[len / 2 - 1].as_f64(), v[len / 2].as_f64()) {
+            (Some(a), Some(b)) => Value::Num((a + b) / 2.0),
+            _ => Value::Null,
+        },
+    }
+}
+
+/// `. > $since and . <= $t` in jq's order of values, so only a number in the window passes.
+fn in_win(v: &Value, since: i64, t: i64) -> bool {
+    json::cmp(v, &Value::Num(since as f64)) == Ordering::Greater
+        && json::cmp(v, &Value::Num(t as f64)) != Ordering::Greater
+}
+
+/// The `-<yyyy>w<ww>` a canary run slug names, before a `-`, the end or a final newline (jq's `$`;
+/// canary_slug).
+fn run_week(s: &str) -> Option<&str> {
+    let b = s.as_bytes();
+    (0..b.len()).find_map(|i| {
+        let w = b.get(i + 1..i + 8)?;
+        let shape = b[i] == b'-'
+            && w[..4].iter().all(u8::is_ascii_digit)
+            && w[4] == b'w'
+            && w[5..].iter().all(u8::is_ascii_digit);
+        let end = match b.get(i + 8) {
+            None | Some(b'-') => true,
+            Some(b'\n') => i + 9 == b.len(),
+            _ => false,
+        };
+        (shape && end).then(|| &s[i + 1..i + 8])
+    })
+}
+
+/// The entry's `canary_batch`: the ISO week a score ran in, as its run slug names it, else as its
+/// epoch falls.
+fn canary_batch(r: &Value) -> String {
+    match r.at("run").as_str().and_then(run_week) {
+        Some(w) => w.to_string(),
+        None => clock::local_iso_week(r.at("epoch").as_f64().unwrap_or(0.0) as i64),
+    }
+}
+
+/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort.
+fn canary_base(r: &Value) -> bool {
+    let claude = Value::Str("claude".into());
+    let none = Value::Str(String::new());
+    r.or("harness", &claude) == &claude && r.or("effort", &none) == &none
+}
+
+/// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
+/// instrument fault, a runner not found (rc 127), an oracle that could not run (rc 98), and every
+/// run of a batch whose positive control failed on its latest run of a task.
+struct Canary {
+    row: Value,
+    pass: Value,
+}
+
+fn graded(k: Vec<Value>) -> Vec<Canary> {
+    let batch: Vec<String> = k.iter().map(canary_batch).collect();
+    // max_by keeps the last of the newest
+    let mut latest: HashMap<(String, String), usize> = HashMap::new();
+    for (i, r) in k.iter().enumerate() {
+        if r.at("control") != &Value::Bool(true) || r.at("pass") == &Value::Null {
+            continue;
+        }
+        let g = (batch[i].clone(), r.at("id").to_json());
+        let newer = latest
+            .get(&g)
+            .is_none_or(|&j| json::cmp(r.at("epoch"), k[j].at("epoch")) != Ordering::Less);
+        if newer {
+            latest.insert(g, i);
+        }
+    }
+    let bad: HashSet<&str> = latest
+        .values()
+        .filter(|&&j| k[j].at("pass") == &Value::Bool(false))
+        .map(|&j| batch[j].as_str())
+        .collect();
+    let fault: Vec<bool> = k
+        .iter()
+        .zip(&batch)
+        .map(|(r, b)| {
+            let rc = r.at("rc");
+            rc == &Value::Num(127.0) || rc == &Value::Num(98.0) || bad.contains(b.as_str())
+        })
+        .collect();
+    k.into_iter()
+        .zip(fault)
+        .map(|(row, f)| Canary {
+            pass: if f {
+                Value::Null
+            } else {
+                row.at("pass").clone()
+            },
+            row,
+        })
+        .collect()
+}
+
+/// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
+/// of each session, `$c` the claimed CI rows, `$k` the canary scores, `$tk` the token snapshots.
+pub struct Rows {
+    o: Vec<Value>,
+    c: Vec<Value>,
+    k: Vec<Canary>,
+    tk: Vec<Value>,
+    /// the entry's `bots`: runner and canary sessions
+    bots: HashSet<String>,
+    /// `$o | INDEX(.session_id)`
+    by_session: HashMap<String, usize>,
+}
+
+impl Rows {
+    pub fn load(o: &Path, c: &Path, k: &Path, tk: &Path) -> Result<Rows, String> {
+        Ok(Rows::new(values(o)?, values(c)?, values(k)?, values(tk)?))
+    }
+
+    pub fn new(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
+        let runner = |r: &&Value| {
+            r.at("runner") == &Value::Bool(true) || r.at("project").as_str() == Some("_runner")
+        };
+        let bots = o
+            .iter()
+            .filter(runner)
+            .map(|r| r.at("session_id"))
+            .chain(k.iter().map(|r| r.at("session_id")).filter(|s| s.truthy()))
+            .map(Value::text)
+            .collect();
+        let by_session = o
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.at("session_id").text(), i))
+            .collect();
+        Rows {
+            o,
+            c,
+            k: graded(k),
+            tk,
+            bots,
+            by_session,
+        }
+    }
+
+    fn bot(&self, r: &Value) -> bool {
+        r.at("session_id")
+            .as_str()
+            .is_some_and(|s| self.bots.contains(s))
+    }
+
+    /// The entry's `humans`: the human sessions that ended in ($since, $t].
+    fn humans(&self, since: i64, t: i64) -> Vec<&Value> {
+        self.o
+            .iter()
+            .filter(|r| !self.bot(r) && in_win(r.at("updated_epoch"), since, t))
+            .collect()
+    }
+
+    /// The outcome row of a canary score's session (`$os[.session_id // ""]`).
+    fn outcome(&self, r: &Value) -> Option<&Value> {
+        let sid = match r.at("session_id") {
+            Value::Str(s) => s.as_str(),
+            Value::Null | Value::Bool(false) => "",
+            _ => return None,
+        };
+        self.by_session.get(sid).map(|&i| &self.o[i])
+    }
+
+    /// The entry's `reworked`: of the PRs the cohort ending lag days before $t merged and observed
+    /// a whole lag after, the share whose rework sets the flag.
+    fn reworked(&self, t: i64, d: i64, lag: i64, flag: &str) -> Value {
+        let u = t - lag * 86400;
+        let lag_v = Value::Num(lag as f64);
+        let r: Vec<&Value> = self
+            .humans(u - d * 86400, u)
+            .into_iter()
+            .flat_map(|o| o.at("prs").items())
+            .map(|p| p.at("rework"))
+            .filter(|w| w.truthy() && json::cmp(w.at("seen_days"), &lag_v) != Ordering::Less)
+            .collect();
+        let hit = r.iter().filter(|w| w.at(flag).truthy()).count();
+        ratio(hit as f64, r.len() as f64)
+    }
+
+    /// The entry's `win($t; $d)`, in its key order.
+    pub fn win(&self, t: i64, d: i64) -> Obj {
+        let since = t - d * 86400;
+        let mut out = self.work_kpis(since, t, d);
+        out.extend(self.canary_kpis(since, t));
+        out.extend(self.token_kpis(since, t));
+        for (k, lag, flag) in REWORK {
+            out.push((k.into(), self.reworked(t, d, lag, flag)));
+        }
+        out
+    }
+
+    fn work_kpis(&self, since: i64, t: i64, d: i64) -> Obj {
+        let s = self.humans(since, t);
+        let merged = |r: &&Value| in_win(r.at("merged_epoch"), since, t);
+        let ci: Vec<&Value> = self
+            .c
+            .iter()
+            .filter(merged)
+            .filter(|r| !self.bot(r))
+            .collect();
+        let prs_seen: HashSet<String> = (self.c.iter().filter(merged))
+            .map(|r| format!("{}#{}", r.at("repo").to_json(), r.at("number").to_json()))
+            .collect();
+        let prs = tot(&s, &["prs_merged"]);
+        let zero = Value::Num(0.0);
+        let ran: Vec<&&Value> = ci
+            .iter()
+            .filter(|r| json::cmp(r.or("gate_runs", &zero), &zero) == Ordering::Greater)
+            .collect();
+        let first = ran.iter().filter(|r| r.at("gate_red") == &zero).count();
+        let gate = |k: &str| tot(&s, &["plan_gate", k]);
+        vec![
+            ("sessions".into(), n(s.len())),
+            ("merged_prs".into(), n(prs_seen.len())),
+            ("revert_rate".into(), ratio(tot(&s, &["reverted_7d"]), prs)),
+            (
+                "interrupts_per_day".into(),
+                ratio(tot(&s, &["corrections", "interrupts"]), d as f64),
+            ),
+            ("cost_per_pr".into(), ratio(tot(&s, &["cost_usd"]), prs)),
+            (
+                "ci_red_per_pr".into(),
+                ratio(tot(&ci, &["ci_red"]), ci.len() as f64),
+            ),
+            (
+                "first_pass_share".into(),
+                ratio(first as f64, ran.len() as f64),
+            ),
+            (
+                "plan_gate_deny_rate".into(),
+                ratio(gate("denied"), gate("exits")),
+            ),
+        ]
+    }
+
+    fn canary_kpis(&self, since: i64, t: i64) -> Obj {
+        let kw: Vec<&Canary> = (self.k.iter())
+            .filter(|r| canary_base(&r.row) && r.pass != Value::Null)
+            .filter(|r| in_win(r.row.at("epoch"), since, t))
+            .collect();
+        let ks: Vec<&Value> = kw.iter().filter_map(|r| self.outcome(&r.row)).collect();
+        let passed = kw.iter().filter(|r| r.pass == Value::Bool(true)).count();
+        let turns: Vec<f64> = (ks.iter())
+            .filter_map(|r| dig(r, &["activity", "api_messages"]).as_f64())
+            .collect();
+        let per_task = |a: f64| ratio(a, ks.len() as f64);
+        vec![
+            ("canary_runs".into(), n(kw.len())),
+            (
+                "canary_pass_rate".into(),
+                ratio(passed as f64, kw.len() as f64),
+            ),
+            (
+                "canary_cost_per_task".into(),
+                per_task(tot(&ks, &["cost_usd"])),
+            ),
+            (
+                "canary_min_per_task".into(),
+                per_task(tot(&ks, &["duration_s"]) / 60.0),
+            ),
+            (
+                "canary_turns_per_task".into(),
+                ratio(turns.iter().fold(0.0, |a, b| a + b), turns.len() as f64),
+            ),
+        ]
+    }
+
+    /// The token snapshots dated inside [since, t), by local day.
+    fn token_days(&self, since: i64, t: i64) -> Vec<&Value> {
+        let (d0, d1) = (clock::local_day(since), clock::local_day(t));
+        (self.tk.iter())
+            .filter(|r| r.at("date").as_str().is_some_and(|x| *x >= *d0 && *x < *d1))
+            .collect()
+    }
+
+    fn token_kpis(&self, since: i64, t: i64) -> Obj {
+        let tw = self.token_days(since, t);
+        let numeric = |p: &'static [&'static str]| -> Vec<&Value> {
+            tw.iter()
+                .copied()
+                .filter(|r| dig(r, p).as_f64().is_some())
+                .collect()
+        };
+        let (tp, ts) = (
+            numeric(&["merged_prs"]),
+            numeric(&["context_split", "start"]),
+        );
+        let per = |rows: &[&Value], a: &[&str], b: &[&str]| ratio(tot(rows, a), tot(rows, b));
+        let w = |a: &[&str], b: &[&str]| per(&tw, a, b);
+        let hand = |k: &str| {
+            median(
+                (tw.iter())
+                    .flat_map(|r| dig(r, &["hand_to_compact", k]).items())
+                    .collect(),
+            )
+        };
+        let ctx = match per(&tp, &["totals", "context"], &["merged_prs"]) {
+            Value::Num(x) => Value::Num(x.round()),
+            v => v,
+        };
+        let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
+        let start_med = (tw.iter().map(|r| r.at("start_context_median")))
+            .filter(|v| v.as_f64().is_some())
+            .collect();
+        let rows = [
+            (
+                "responses_per_merged_pr",
+                per(&tp, &["totals", "responses"], &["merged_prs"]),
+            ),
+            ("context_per_merged_pr", ctx),
+            (
+                "tool_chars_per_call",
+                w(&["totals", "tool_chars"], &["totals", "tool_calls"]),
+            ),
+            ("locate_read_share", reads("locate_then_read")),
+            ("reread_share", reads("reread_same_lines")),
+            (
+                "cache_write_share",
+                w(&["totals", "cache_write"], &["totals", "context"]),
+            ),
+            (
+                "start_share",
+                per(&ts, &["context_split", "start"], &["totals", "context"]),
+            ),
+            ("start_context_median", median(start_med)),
+            (
+                "compactions_per_session",
+                w(&["compactions"], &["sessions"]),
+            ),
+            ("hand_prompts_to_compact", hand("prompts")),
+            ("hand_responses_to_compact", hand("responses")),
+        ];
+        rows.into_iter().map(|(k, v)| (k.into(), v)).collect()
+    }
+}
+
+/// What kpi_json grades the windows with: the live KPI object (kpi_live), the thresholds and the
+/// ledger counts (each as kv_json printed it), and the entry's key lists that order them.
+pub struct Grade {
+    pub live: Value,
+    pub limits: Value,
+    pub counts: Value,
+    /// KPI_COMMS through KPI_CHURN, space-separated
+    pub live_keys: String,
+    /// KPI_OWNERS
+    pub owner_keys: String,
+    /// KPI_NOW
+    pub counted_keys: String,
+}
+
+/// `(x | numbers) // null`.
+fn number(v: &Value) -> Value {
+    match v.as_f64() {
+        Some(_) => v.clone(),
+        None => Value::Null,
+    }
+}
+
+/// The sorted keys of an object (jq's `keys`).
+fn keys(v: &Value) -> Vec<&str> {
+    let mut k: Vec<&str> = match v {
+        Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    k.sort_unstable();
+    k.dedup();
+    k
+}
+
+fn row(d7: Value, d28: Value, now: bool) -> Obj {
+    vec![
+        ("7d".into(), d7),
+        ("28d".into(), d28),
+        ("now".into(), Value::Bool(now)),
+    ]
+}
+
+impl Grade {
+    /// The live keys in table order: the named lists, then every runner_score_ KPI the live object
+    /// or a threshold names, then every parity_bad_gap_ pair the live object has.
+    fn live_list(&self) -> Vec<String> {
+        let mut runner: Vec<&str> = (keys(&self.live).into_iter())
+            .chain(keys(&self.limits))
+            .filter(|k| k.starts_with("runner_score_"))
+            .map(|k| (k.strip_suffix("_min").or(k.strip_suffix("_max"))).unwrap_or(k))
+            .collect();
+        runner.sort_unstable();
+        runner.dedup();
+        let parity = keys(&self.live)
+            .into_iter()
+            .filter(|k| k.starts_with("parity_bad_gap_"));
+        (self.live_keys.split(' '))
+            .chain(runner)
+            .chain(parity)
+            .map(String::from)
+            .collect()
+    }
+
+    fn live_row(&self, k: &str) -> Obj {
+        let empty = Value::Obj(Vec::new());
+        let c = self.live.or(k, &empty);
+        let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
+        for x in ["n", "bad_rate", "claude_rate"] {
+            if c.at(x) != &Value::Null {
+                v.push((x.into(), c.at(x).clone()));
+            }
+        }
+        v
+    }
+
+    fn counted_row(&self, k: &str) -> Obj {
+        let mut v = row(number(self.counts.at(k)), Value::Null, true);
+        let short = number(self.counts.at(&format!("{k}_short_days")));
+        if short != Value::Null {
+            v.push(("short_days".into(), short));
+        }
+        v
+    }
+
+    /// Its threshold, bound and status: past when the 7d value is beyond the bound.
+    fn graded(&self, k: &str, mut v: Obj) -> Value {
+        let lk = if k.starts_with("parity_bad_gap_") {
+            "parity_bad_gap"
+        } else {
+            k
+        };
+        let max = number(self.limits.at(&format!("{lk}_max")));
+        let min = number(self.limits.at(&format!("{lk}_min")));
+        let (threshold, bound) = match (&max, &min) {
+            (Value::Null, Value::Null) => (Value::Null, Value::Null),
+            (Value::Null, m) => (m.clone(), Value::Str("min".into())),
+            (m, _) => (m.clone(), Value::Str("max".into())),
+        };
+        let d7 = Value::Obj(v.clone()).at("7d").clone();
+        let past = match bound.as_str() {
+            Some("max") => json::cmp(&d7, &threshold) == Ordering::Greater,
+            Some(_) => json::cmp(&d7, &threshold) == Ordering::Less,
+            None => false,
+        };
+        let status = if threshold == Value::Null || d7 == Value::Null {
+            "-"
+        } else if past {
+            "past"
+        } else {
+            "ok"
+        };
+        put(&mut v, "threshold", threshold);
+        put(&mut v, "bound", bound);
+        put(&mut v, "status", Value::Str(status.into()));
+        Value::Obj(v)
+    }
+}
+
+/// kpi_json: one object keyed by KPI, in table order, each row graded against its threshold.
+pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
+    let (w7, w28) = (rows.win(t, 7), rows.win(t, 28));
+    let mut e: Vec<(String, Obj)> = w7
+        .into_iter()
+        .zip(w28)
+        .map(|((k, a), (_, b))| (k, row(a, b, false)))
+        .collect();
+    e.extend(g.live_list().into_iter().map(|k| {
+        let v = g.live_row(&k);
+        (k, v)
+    }));
+    e.extend(g.owner_keys.split(' ').map(|k| {
+        let v = row(number(g.live.at(k)), Value::Null, true);
+        (k.to_string(), v)
+    }));
+    e.extend(
+        g.counted_keys
+            .split(' ')
+            .map(|k| (k.to_string(), g.counted_row(k))),
+    );
+    // from_entries: a repeated key keeps its first place and its last value
+    let mut out = Obj::new();
+    for (k, v) in e {
+        let v = g.graded(&k, v);
+        put(&mut out, &k, v);
+    }
+    Value::Obj(out)
+}
+
+/// `// "-"` in a table cell.
+fn cell(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        "-".into()
+    }
+}
+
+/// kpi_table: the markdown table kpi prints and the scorecard carries.
+pub fn table(kpis: &Value, days: i64) -> String {
+    let mut out = String::from("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n");
+    let Value::Obj(kv) = kpis else { return out };
+    for (k, v) in kv {
+        let now = if v.at("now").truthy() { " (now)" } else { "" };
+        let d7 = v.at("7d");
+        let short = match v.at("short_days") {
+            Value::Null => String::new(),
+            _ if d7 == &Value::Null => String::new(),
+            s => format!(" ({}d of {days})", s.text()),
+        };
+        let bound = if v.at("bound").truthy() {
+            format!("{} {}", v.at("bound").text(), v.at("threshold").text())
+        } else {
+            "-".into()
+        };
+        out.push_str(&format!(
+            "| {k}{now} | {}{short} | {} | {bound} | {} |\n",
+            cell(d7),
+            cell(v.at("28d")),
+            v.at("status").text()
+        ));
+    }
+    out
+}
+
+/// kpi --trend: one row a day, oldest first, each its date, the 7d windows as of that day's end
+/// and `at`, that end, which the bash reads the churn KPIs at and drops.
+pub fn trend(rows: &Rows, t: i64, days: i64) -> Vec<Value> {
+    (0..days)
+        .rev()
+        .map(|i| {
+            let at = t - i * 86400;
+            let mut o: Obj = vec![("date".into(), Value::Str(clock::local_day(at)))];
+            for (k, v) in rows.win(at, 7) {
+                put(&mut o, &k, v);
+            }
+            put(&mut o, "at", Value::Num(at as f64));
+            Value::Obj(o)
+        })
+        .collect()
+}
+
+/// An effect split: the change at `at`, `days` either side, the control split at `compare`; a side
+/// is pending until `now` is past its window; a move inside `flat` (relative) is flat.
+pub struct Effect {
+    pub reference: String,
+    pub at: i64,
+    pub compare: i64,
+    pub days: i64,
+    pub now: i64,
+    pub flat: f64,
+}
+
+/// The entry's `move`: improved or regressed when the value moved more than `flat` the way `dir`
+/// says, flat inside that, - with no value.
+fn moved(b: &Value, a: &Value, dir: i8, flat: f64) -> &'static str {
+    let (Some(b), Some(a)) = (b.as_f64(), a.as_f64()) else {
+        return "-";
+    };
+    if dir == 0 {
+        return "-";
+    }
+    let rel = if b == 0.0 {
+        match a {
+            0.0 => 0.0,
+            a if a > 0.0 => 1.0,
+            _ => -1.0,
+        }
+    } else {
+        (a - b) / b.abs()
+    };
+    if rel.abs() <= flat {
+        "flat"
+    } else if rel * f64::from(dir) > 0.0 {
+        "improved"
+    } else {
+        "regressed"
+    }
+}
+
+/// One change point: its time and the windows either side of it.
+struct Point {
+    x: i64,
+    before: Obj,
+    after: Obj,
+}
+
+impl Effect {
+    fn point(&self, rows: &Rows, x: i64) -> Point {
+        Point {
+            x,
+            before: rows.win(x, self.days),
+            after: rows.win(x + self.days * 86400, self.days),
+        }
+    }
+
+    /// {before, after, verdict} of one KPI at one point; a rework KPI reads its cohort lag days
+    /// later, so it is pending that much longer.
+    fn split(&self, rows: &Rows, p: &Point, k: &str, dir: i8) -> (Value, Value, &'static str) {
+        let d = self.days;
+        let rework = REWORK.iter().find(|r| r.0 == k);
+        let lag = rework.map_or(0, |r| r.1);
+        let done = self.now >= p.x + (d + lag) * 86400;
+        let side =
+            |o: &Obj| (o.iter().find(|(x, _)| x == k)).map_or(Value::Null, |(_, v)| v.clone());
+        let (b, a) = match rework {
+            Some(&(_, lag, flag)) => (
+                rows.reworked(p.x + lag * 86400, d, lag, flag),
+                rows.reworked(p.x + (d + lag) * 86400, d, lag, flag),
+            ),
+            None => (side(&p.before), side(&p.after)),
+        };
+        let verdict = if done {
+            moved(&b, &a, dir, self.flat)
+        } else {
+            "pending"
+        };
+        (b, if done { a } else { Value::Null }, verdict)
+    }
+
+    /// effect's JSON: each windowed KPI before and after, its verdict, the control's and the net.
+    pub fn report(&self, rows: &Rows) -> Value {
+        let (pt, pc) = (self.point(rows, self.at), self.point(rows, self.compare));
+        let kpis = pt
+            .before
+            .iter()
+            .map(|(k, _)| {
+                let dir = BETTER.iter().find(|b| b.0 == k).map_or(0, |b| b.1);
+                let (before, after, verdict) = self.split(rows, &pt, k, dir);
+                let ctl = self.split(rows, &pc, k, dir).2;
+                let net = if matches!(verdict, "improved" | "regressed") && verdict == ctl {
+                    "as control"
+                } else {
+                    verdict
+                };
+                let s = |x: &str| Value::Str(x.into());
+                Value::Obj(vec![
+                    ("kpi".into(), s(k)),
+                    ("before".into(), before),
+                    ("after".into(), after),
+                    ("verdict".into(), s(verdict)),
+                    ("control".into(), s(ctl)),
+                    ("net".into(), s(net)),
+                ])
+            })
+            .collect();
+        Value::Obj(vec![
+            ("ref".into(), Value::Str(self.reference.clone())),
+            ("at".into(), Value::Str(clock::utc_z(self.at))),
+            ("days".into(), Value::Num(self.days as f64)),
+            ("compare".into(), Value::Str(clock::utc_z(self.compare))),
+            ("kpis".into(), Value::Arr(kpis)),
+        ])
+    }
+}
+
+/// effect's text: the heading line and one table row a KPI.
+pub fn effect_text(e: &Value) -> String {
+    let mut out = format!(
+        "effect of {} at {}, {}d before vs after; control: the same split at {}:\n",
+        e.at("ref").text(),
+        e.at("at").text(),
+        e.at("days").text(),
+        e.at("compare").text()
+    );
+    out.push_str("| KPI | before | after | verdict | control | net |\n|---|---|---|---|---|---|\n");
+    for k in e.at("kpis").items() {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} |\n",
+            k.at("kpi").text(),
+            cell(k.at("before")),
+            cell(k.at("after")),
+            k.at("verdict").text(),
+            k.at("control").text(),
+            k.at("net").text()
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &str) -> Value {
+        json::parse(s).expect(s)
+    }
+
+    fn vs(s: &[&str]) -> Vec<Value> {
+        s.iter().map(|x| v(x)).collect()
+    }
+
+    fn key<'a>(o: &'a Obj, k: &str) -> &'a Value {
+        &o.iter().find(|(x, _)| x == k).expect(k).1
+    }
+
+    const T: i64 = 1_765_000_000;
+
+    #[test]
+    fn a_run_week_ends_the_slug_or_comes_before_a_dash_or_a_final_newline() {
+        assert_eq!(run_week("canary-2025w01"), Some("2025w01"));
+        assert_eq!(run_week("canary-2025w01-b"), Some("2025w01"));
+        assert_eq!(run_week("canary-2025w01\n"), Some("2025w01"));
+        assert_eq!(run_week("canary-2025w01\nb"), None);
+        assert_eq!(run_week("canary-2025w012"), None);
+        assert_eq!(run_week("x-25w01-2025w02"), Some("2025w02"));
+    }
+
+    #[test]
+    fn a_failed_control_voids_its_batch_until_a_rerun_passes() {
+        let k = vs(&[
+            r#"{"run":"r-2025w01","id":"a","control":true,"pass":false,"epoch":1}"#,
+            r#"{"run":"r-2025w01","id":"b","pass":true,"epoch":2}"#,
+            r#"{"run":"r-2025w02","id":"a","control":true,"pass":false,"epoch":3}"#,
+            r#"{"run":"r-2025w02","id":"a","control":true,"pass":true,"epoch":4}"#,
+            r#"{"run":"r-2025w02","id":"c","pass":true,"rc":127,"epoch":5}"#,
+            r#"{"run":"r-2025w02","id":"d","pass":false,"epoch":6}"#,
+        ]);
+        let p: Vec<Value> = graded(k).into_iter().map(|c| c.pass).collect();
+        assert_eq!(
+            p,
+            vs(&["null", "null", "false", "true", "null", "false"]),
+            "w01 is void; w02's rerun passed; rc 127 is a fault"
+        );
+    }
+
+    #[test]
+    fn a_window_reads_human_sessions_and_leaves_runners_and_canaries_out() {
+        let o = vs(&[
+            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1}"#,
+            r#"{"session_id":"h2","updated_epoch":1764990000,"prs_merged":0,"cost_usd":1}"#,
+            r#"{"session_id":"r1","runner":true,"updated_epoch":1764999000,"prs_merged":5,"cost_usd":9}"#,
+            r#"{"session_id":"k1","updated_epoch":1764999000,"cost_usd":0.5,"duration_s":120}"#,
+            r#"{"session_id":"old","updated_epoch":1700000000,"prs_merged":7}"#,
+        ]);
+        let c = vs(&[
+            r#"{"session_id":"h1","repo":"a/b","number":1,"merged_epoch":1764999000,"ci_red":1,"gate_runs":1,"gate_red":0}"#,
+            r#"{"session_id":"h1","repo":"a/b","number":1,"merged_epoch":1764999001,"ci_red":0,"gate_runs":0}"#,
+            r#"{"session_id":"r1","repo":"a/b","number":2,"merged_epoch":1764999000,"ci_red":4}"#,
+        ]);
+        let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
+        let w = Rows::new(o, c, k, Vec::new()).win(T, 7);
+        assert_eq!(key(&w, "sessions"), &v("2"));
+        assert_eq!(key(&w, "merged_prs"), &v("2"), "unique by repo and number");
+        assert_eq!(key(&w, "revert_rate"), &v("0.5"));
+        assert_eq!(key(&w, "cost_per_pr"), &v("2"));
+        assert_eq!(
+            key(&w, "ci_red_per_pr"),
+            &v("0.5"),
+            "the runner's CI row is out"
+        );
+        assert_eq!(key(&w, "first_pass_share"), &v("1"));
+        assert_eq!(key(&w, "plan_gate_deny_rate"), &Value::Null);
+        assert_eq!(key(&w, "canary_runs"), &v("1"));
+        assert_eq!(key(&w, "canary_min_per_task"), &v("2"));
+        assert_eq!(w[0].0, "sessions");
+        assert_eq!(w.last().map(|x| x.0.as_str()), Some("rework_verified_30d"));
+        assert_eq!(w.len(), BETTER.len());
+    }
+
+    #[test]
+    fn a_median_keeps_the_middle_value_as_written() {
+        let (a, b, c) = (v("4.0"), v("1"), v("2.50"));
+        assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
+        assert_eq!(median(vec![&a, &b]).to_json(), "2.5");
+        assert_eq!(median(Vec::new()), Value::Null);
+    }
+
+    fn grade(limits: &str, counts: &str) -> Grade {
+        Grade {
+            live: v(
+                r#"{"buzzes":{"7d":3,"28d":"x","n":4},"owner_debt":2,"parity_bad_gap_a":{"7d":0.2}}"#,
+            ),
+            limits: v(limits),
+            counts: v(counts),
+            live_keys: "buzzes".into(),
+            owner_keys: "owner_debt".into(),
+            counted_keys: "board_open sessions".into(),
+        }
+    }
+
+    #[test]
+    fn a_report_grades_each_kpi_and_keeps_a_threshold_as_written() {
+        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let g = grade(
+            r#"{"buzzes_max":2.0,"board_open_min":10,"parity_bad_gap_max":0.10,"runner_score_x_min":0.5}"#,
+            r#"{"board_open":4,"board_open_short_days":3,"sessions":9}"#,
+        );
+        let r = report(&rows, T, &g);
+        let Value::Obj(kv) = &r else { panic!() };
+        let names: Vec<&str> = kv.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names[0], "sessions", "a repeated key keeps its first place");
+        assert_eq!(
+            names[names.len() - 6..],
+            [
+                "rework_verified_30d",
+                "buzzes",
+                "runner_score_x",
+                "parity_bad_gap_a",
+                "owner_debt",
+                "board_open"
+            ]
+        );
+        assert_eq!(
+            r.at("buzzes").to_json(),
+            r#"{"7d":3,"28d":null,"now":false,"n":4,"threshold":2.0,"bound":"max","status":"past"}"#
+        );
+        assert_eq!(
+            r.at("parity_bad_gap_a").to_json(),
+            r#"{"7d":0.2,"28d":null,"now":false,"threshold":0.10,"bound":"max","status":"past"}"#
+        );
+        assert_eq!(
+            r.at("board_open").to_json(),
+            r#"{"7d":4,"28d":null,"now":true,"short_days":3,"threshold":10,"bound":"min","status":"past"}"#
+        );
+        assert_eq!(
+            r.at("sessions").to_json(),
+            r#"{"7d":9,"28d":null,"now":true,"threshold":null,"bound":null,"status":"-"}"#,
+            "the counted-now row took the windowed one's value"
+        );
+        assert_eq!(r.at("runner_score_x").at("bound"), &v(r#""min""#));
+        let t = table(&r, 14);
+        assert!(t.starts_with("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n"));
+        assert!(t.contains("| board_open (now) | 4 (3d of 14) | - | min 10 | past |\n"));
+        assert!(t.contains("| buzzes | 3 | - | max 2.0 | past |\n"));
+    }
+
+    #[test]
+    fn a_move_is_judged_the_way_better_says() {
+        let (a, b, z) = (v("1"), v("2"), v("0"));
+        assert_eq!(moved(&a, &b, -1, 0.1), "regressed");
+        assert_eq!(moved(&a, &b, 1, 0.1), "improved");
+        assert_eq!(moved(&a, &b, 0, 0.1), "-");
+        assert_eq!(moved(&a, &v("1.05"), 1, 0.1), "flat");
+        assert_eq!(moved(&z, &b, 1, 0.1), "improved");
+        assert_eq!(moved(&z, &z, 1, 0.1), "flat");
+        assert_eq!(moved(&Value::Null, &b, 1, 0.1), "-");
+    }
+
+    #[test]
+    fn an_effect_is_pending_until_its_after_window_and_a_rework_lag_have_passed() {
+        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let e = Effect {
+            reference: "x".into(),
+            at: T,
+            compare: T - 14 * 86400,
+            days: 14,
+            now: T + 20 * 86400,
+            flat: 0.1,
+        };
+        let r = e.report(&rows);
+        let kpis = r.at("kpis").items();
+        let verdict = |k: &str| {
+            let row = kpis
+                .iter()
+                .find(|x| x.at("kpi").as_str() == Some(k))
+                .expect(k);
+            row.at("verdict").text()
+        };
+        assert_eq!(verdict("sessions"), "-");
+        assert_eq!(verdict("rework_candidate_7d"), "pending");
+        assert_eq!(r.at("at").text(), clock::utc_z(T));
+        assert_eq!(kpis.len(), BETTER.len());
+        let text = effect_text(&r);
+        assert!(text.starts_with("effect of x at "));
+        assert!(text.contains("| sessions | 0 | 0 | - | - | - |\n"));
+    }
+
+    #[test]
+    fn a_trend_is_one_row_a_day_oldest_first_ending_in_at() {
+        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let t = trend(&rows, T, 3);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t[0].at("at"), &Value::Num((T - 2 * 86400) as f64));
+        let Value::Obj(kv) = &t[2] else { panic!() };
+        assert_eq!(kv[0].0, "date");
+        assert_eq!(kv.last().map(|x| x.0.as_str()), Some("at"));
+    }
+}

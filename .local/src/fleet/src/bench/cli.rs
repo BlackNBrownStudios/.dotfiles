@@ -9,8 +9,19 @@
 //!   in DIR, as `jq` prints it.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//!
+//! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
+//! file of JSON values.
+//!
+//! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
+//!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
+//!   counts, the thresholds and the live KPIs, each a JSON object in its file.
+//! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
+//! - `kpi-trend <rows> --at EPOCH --days N`: one compact row a day, each ending in `at`.
+//! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
+//!   [--text]`: effect's JSON, compact, or with `--text` its table.
 
-use super::{board, outcomes};
+use super::{board, kpi, outcomes};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -114,13 +125,99 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
+        op if op.starts_with("kpi-") => kpi_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(())
 }
 
+const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
+
+/// The kpi ops' rows, after refusing any flag but those and `known`.
+fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
+    flags_only(c, &[&ROWS[..], known].concat())?;
+    let [o, ci, k, tk] = ROWS.map(|f| need(c, f).map(Path::new));
+    kpi::Rows::load(o?, ci?, k?, tk?).map_err(Fail::Read)
+}
+
+/// The first JSON value of the file a flag names (a value too big for one argv entry).
+fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
+    board::first(Path::new(need(c, flag)?)).map_err(Fail::Read)
+}
+
+/// kpi-json: the windows graded against the live object, the thresholds and the counted-now keys.
+fn kpi_json(c: &Call) -> Result<(), Fail> {
+    let keys = ["--live-keys", "--owner-keys", "--counted-keys"];
+    let files = ["--counts", "--limits", "--live"];
+    flags_only(c, &[&ROWS[..], &files, &keys, &["--at"]].concat())?;
+    let t = whole(c, "--at")?;
+    let [live_keys, owner_keys, counted_keys] = keys.map(|k| need(c, k).map(String::from));
+    let (live_keys, owner_keys, counted_keys) = (live_keys?, owner_keys?, counted_keys?);
+    let [counts, limits, live] = files.map(|f| json_flag(c, f));
+    let g = kpi::Grade {
+        live: live?,
+        limits: limits?,
+        counts: counts?,
+        live_keys,
+        owner_keys,
+        counted_keys,
+    };
+    let rows = kpi_rows(c, &[&files[..], &keys, &["--at"]].concat())?;
+    print(&(kpi::report(&rows, t, &g).to_pretty() + "\n"))
+}
+
+/// kpi-effect: one KPI before and after a reference time, as JSON or, with `--text`, a line.
+fn kpi_effect(c: &Call) -> Result<(), Fail> {
+    let known = [
+        "--at",
+        "--compare",
+        "--days",
+        "--now",
+        "--flat",
+        "--ref",
+        "--text",
+    ];
+    let rows = kpi_rows(c, &known)?;
+    let e = kpi::Effect {
+        reference: need(c, "--ref")?.into(),
+        at: whole(c, "--at")?,
+        compare: whole(c, "--compare")?,
+        days: whole(c, "--days")?,
+        now: whole(c, "--now")?,
+        flat: (need(c, "--flat")?.parse::<f64>())
+            .map_err(|_| format!("{}: --flat is a number", c.op))?,
+    };
+    let r = e.report(&rows);
+    let text = match c.flag("--text") {
+        Some(_) => kpi::effect_text(&r),
+        None => r.to_json() + "\n",
+    };
+    print(&text)
+}
+
+fn kpi_op(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "kpi-json" => kpi_json(c),
+        "kpi-table" => {
+            flags_only(c, &["--days"])?;
+            let days = whole::<i64>(c, "--days")?;
+            print(&kpi::table(&stdin_value()?, days))
+        }
+        "kpi-trend" => {
+            let rows = kpi_rows(c, &["--at", "--days"])?;
+            let (t, days) = (whole(c, "--at")?, whole(c, "--days")?);
+            let out: String = (kpi::trend(&rows, t, days).iter())
+                .map(|r| r.to_json() + "\n")
+                .collect();
+            print(&out)
+        }
+        "kpi-effect" => kpi_effect(c),
+        op => Err(Fail::Usage(format!("no op {op}"))),
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[])
+    match Call::parse(args, &["--text"])
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
@@ -171,6 +268,108 @@ mod tests {
             "needs --now"
         );
         assert_eq!(run_args(&["board-vs"]), EX_USAGE);
+        let rows = [
+            "--outcomes",
+            "/o",
+            "--ci",
+            "/c",
+            "--canary",
+            "/k",
+            "--tokens",
+            "/t",
+        ];
+        assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["kpi-trend", "--at", "1", "--days", "2"]),
+            EX_USAGE,
+            "needs the rows"
+        );
+        assert_eq!(
+            run_args(
+                &[&rows[..], &["--at", "1", "--days", "2", "--live", "{}"]].concat()[..]
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once("kpi-trend"))
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+            ),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
+    }
+
+    /// A scratch dir with an empty file and a file that is not JSON, and their paths.
+    fn kpi_scratch(name: &str) -> (Scratch, String, String) {
+        let s = Scratch::new(name);
+        write(&s.0.join("empty"), "");
+        write(&s.0.join("bad"), "{");
+        let path = |f: &str| s.0.join(f).display().to_string();
+        let (e, b) = (path("empty"), path("bad"));
+        (s, e, b)
+    }
+
+    /// A kpi op over `outcomes` and empty CI, canary and token rows, plus `more`.
+    fn kpi_call(op: &str, outcomes: &str, empty: &str, more: &[&str]) -> i32 {
+        let rows = ["--ci", empty, "--canary", empty, "--tokens", empty];
+        let mut a = vec![op, "--outcomes", outcomes];
+        a.extend_from_slice(&rows);
+        a.extend_from_slice(more);
+        run_args(&a)
+    }
+
+    #[test]
+    fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
+        let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
+        let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
+        let window = ["--at", "1765000000", "--days", "2"];
+        assert_eq!(call("kpi-trend", &e, &window), 0);
+        assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
+        let extra = ["--at", "1", "--days", "2", "--live", "{}"];
+        assert_eq!(call("kpi-trend", &e, &extra), EX_USAGE);
+        let mut more = vec!["--at", "1765000000", "--compare", "1763790400"];
+        more.extend(["--days", "14", "--now", "1765000000", "--flat", "0.1"]);
+        more.extend(["--ref", "x", "--text"]);
+        assert_eq!(call("kpi-effect", &e, &more), 0);
+        more[9] = "lots";
+        assert_eq!(
+            call("kpi-effect", &e, &more),
+            EX_USAGE,
+            "--flat is a number"
+        );
+    }
+
+    #[test]
+    fn kpi_json_needs_its_key_lists_and_reads_its_inputs_as_json_files() {
+        let (s, e, b) = kpi_scratch("bench-cli-kpi-json");
+        write(&s.0.join("obj"), "{\"a_max\":1}\n");
+        let obj = s.0.join("obj").display().to_string();
+        let keys = [
+            "--live-keys",
+            "a",
+            "--owner-keys",
+            "b",
+            "--counted-keys",
+            "c",
+        ];
+        let mut grade = vec!["--at", "1765000000", "--counts", &e];
+        grade.extend(["--limits", &obj, "--live", &e]);
+        let full = [&grade[..], &keys].concat();
+        assert_eq!(kpi_call("kpi-json", &e, &e, &full), 0);
+        assert_eq!(
+            kpi_call("kpi-json", &e, &e, &grade),
+            EX_USAGE,
+            "needs the key lists"
+        );
+        grade[5] = &b;
+        let full = [&grade[..], &keys].concat();
+        assert_eq!(
+            kpi_call("kpi-json", &e, &e, &full),
+            1,
+            "--limits is not JSON"
+        );
     }
 
     #[test]

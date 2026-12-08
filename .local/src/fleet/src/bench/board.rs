@@ -305,10 +305,7 @@ fn owned_set(owned: &Value) -> Option<HashSet<usize>> {
         v => Some(
             v.items()
                 .iter()
-                .filter_map(|i| match i {
-                    Value::Num(x) => Some(*x as usize),
-                    _ => None,
-                })
+                .filter_map(|i| i.as_f64().map(|x| x as usize))
                 .collect(),
         ),
     }
@@ -357,14 +354,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
 fn doctor_total(doc: &Value) -> Value {
     match doc {
         Value::Null => Value::Null,
-        Value::Obj(kv) => Value::Num(
-            kv.iter()
-                .map(|(_, v)| match v {
-                    Value::Num(x) => *x,
-                    _ => 0.0,
-                })
-                .sum(),
-        ),
+        Value::Obj(kv) => Value::Num(kv.iter().map(|(_, v)| v.as_f64().unwrap_or(0.0)).sum()),
         _ => Value::Num(0.0),
     }
 }

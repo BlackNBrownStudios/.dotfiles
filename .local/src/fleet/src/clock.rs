@@ -76,6 +76,31 @@ pub fn local_day(t: i64) -> String {
     format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
 }
 
+/// jq's `todate` for `t`: `2026-12-07T21:00:05Z`.
+pub fn utc_z(t: i64) -> String {
+    let iso = utc_iso(t);
+    format!("{}Z", &iso[..19])
+}
+
+/// `strflocaltime("%Gw%V")` for `t`: the ISO 8601 week-based year and week, `2026w49`.
+pub fn local_iso_week(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let year = i64::from(tm.year) + 1900;
+    // weeks in an ISO year: 53 when it starts on a Thursday, or a Wednesday in a leap year
+    let p = |y: i64| (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400)).rem_euclid(7);
+    let weeks = |y: i64| if p(y) == 4 || p(y - 1) == 3 { 53 } else { 52 };
+    let wday = if tm.wday == 0 { 7 } else { i64::from(tm.wday) };
+    let week = (i64::from(tm.yday) + 1 - wday + 10) / 7;
+    let (y, w) = if week < 1 {
+        (year - 1, weeks(year - 1))
+    } else if week > weeks(year) {
+        (year + 1, 1)
+    } else {
+        (year, week)
+    };
+    format!("{y}w{w:02}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +113,25 @@ mod tests {
             (951_782_400, "2000-02-29T00:00:00+00:00"),
         ] {
             assert_eq!(utc_iso(t), want, "t={t}");
+        }
+    }
+
+    #[test]
+    fn utc_z_is_jq_todate() {
+        assert_eq!(utc_z(1_733_605_205), "2024-12-07T21:00:05Z");
+    }
+
+    #[test]
+    fn iso_week_matches_date() {
+        // noon UTC, so any zone within 11 hours keeps the day: 2021-01-03 is week 53 of 2020,
+        // 2024-12-30 week 1 of 2025, 2026-12-08 week 50
+        for (t, want) in [
+            (1_609_675_200, "2020w53"),
+            (1_735_560_000, "2025w01"),
+            (1_796_731_200, "2026w50"),
+            (1_704_110_400, "2024w01"),
+        ] {
+            assert_eq!(local_iso_week(t), want, "t={t}");
         }
     }
 
