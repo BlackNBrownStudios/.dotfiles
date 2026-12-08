@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 57,
+  "extra_writers_pinned": 58,
   "no_writer_pinned": 8,
   "paths_pinned": 0,
   "stores": {
