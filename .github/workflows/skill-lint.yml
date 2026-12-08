@@ -63,8 +63,8 @@ jobs:
       # The caller's project map, when it has one (the private repo), adds the own system ids.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
-          ref: ${{ github.repository == 'Kblack0610/.dotfiles' && github.sha || 'main' }}
+          repository: kblack0610-lab/.dotfiles
+          ref: ${{ github.repository == 'kblack0610-lab/.dotfiles' && github.sha || 'main' }}
           path: .skill-lint
           sparse-checkout: |
             .local/bin

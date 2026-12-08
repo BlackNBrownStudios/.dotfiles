@@ -8,7 +8,7 @@ Install Termux, Termux:Boot and Termux:Widget from one source (F-Droid or the Te
 
 ```
 pkg install -y git
-git clone --depth 1 https://github.com/Kblack0610/.dotfiles ~/.dotfiles
+git clone --depth 1 https://github.com/kblack0610-lab/.dotfiles ~/.dotfiles
 ~/.dotfiles/.local/bin/termux-fleet-onboard
 ```
 

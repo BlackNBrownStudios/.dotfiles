@@ -32,7 +32,7 @@ jobs:
       # The test and the code it reads come from the public repo at main, where this is called from.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: kblack0610-lab/.dotfiles
           ref: main
           path: public
           persist-credentials: false

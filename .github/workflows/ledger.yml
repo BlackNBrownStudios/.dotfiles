@@ -32,7 +32,7 @@ jobs:
       # see what has landed there, and this repo calls the workflow from main.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: kblack0610-lab/.dotfiles
           ref: main
           path: public
           persist-credentials: false

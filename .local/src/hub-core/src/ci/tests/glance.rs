@@ -192,7 +192,7 @@ fn an_org_pool_is_not_named_for_a_personal_owners_job() {
             series(vec![
                 (json!({"name": "arc-org-light", "forge": "github", "scope": "org",
                     "labels": "self-hosted,linux,x64,light,arc-org-light"}), "15"),
-                (json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Kblack0610/.dotfiles",
+                (json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Kblack0610-lab/.dotfiles",
                     "labels": "self-hosted,linux,x64,light,arc-repo-dotfiles"}), "20"),
             ]),
         );

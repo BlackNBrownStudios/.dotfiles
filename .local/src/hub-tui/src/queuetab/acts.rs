@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn an_items_menu_is_its_states_flow_json_rows_on_their_records() {
-        let i = item_in(State::Review, None, Some("Kblack0610/.dotfiles#12"));
+        let i = item_in(State::Review, None, Some("Kblack0610-lab/.dotfiles#12"));
         let m = item(&i, &acts(&["item-requeue", "hold-repo"]));
         assert_eq!(names(&m), ["Back to queue", "Hold .dotfiles 4h"]);
         let Run::Table { args, .. } = &m.entries[1].run else {

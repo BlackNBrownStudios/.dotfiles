@@ -67,7 +67,7 @@ jobs:
       # The checker from dotfiles main, never the PR's copy.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: kblack0610-lab/.dotfiles
           ref: main
           path: guard
           persist-credentials: false
