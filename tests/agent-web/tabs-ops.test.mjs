@@ -17,7 +17,7 @@ const COSTS = {
   pace: { error: null, allowance: null },
 };
 const zero = { firing: 0, tripped: 0, errors: 0, no_owner: 0, fixes_open: 0, fixes_settled: 0, history: 0, history_older: 0, watches: 0, watches_tripped: 0, watches_error: 0, watches_ok: 0, watches_new: 0, alertmanager: 0, alertmanager_alerts: 0 };
-const ALERTS = { tone: "ok", health: [], firing: [], fixes: { open: [], settled: [] }, fixes_table: table, history: [], watches: [], counts: zero, strip: { firing: 0, fixes: 0, watches: 0 }, watches_table: table, history_table: table };
+const ALERTS = { tone: "ok", health: [], rows: [], fixes: { open: [], settled: [] }, fixes_table: table, history: [], watches: [], counts: zero, strip: { firing: 0, fixes: 0, watches: 0 }, watches_table: table, history_table: table };
 
 for (const [tab, arg, path, extra, reads] of [
   ["schedules", "", "/api/schedules", {}, ["/api/schedules"]],
