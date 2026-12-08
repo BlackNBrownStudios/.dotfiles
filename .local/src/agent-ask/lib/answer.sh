@@ -152,12 +152,41 @@ cmd_answer_cli() {
       f="$(find_ask "$id")"
       cmd_answer --by human "$id" "$@" || return $?
       fm_set "$f" relayed_by "$(caller_session)" answer_note "relayed in session $(caller_session): $RELAY_NOTE$(cut -c1-300 <<<"$quote")"
+      relayed_setting "$f" "$(oneline "$*")"
       return 0
     else
       echo "agent-ask: an agent session answers as agent, not $by; the human answers from a board or in the session, and an attended session relays their words with --by human --quote '<their words>'" >&2; return 2
     fi
   fi
+  if [ "$by" = human ]; then answer_setting "$@" || return; fi
   cmd_answer --by "$by" "$@"
+}
+
+# answer_setting <id> <answer...>: the human's own answer (agent-web, a board, their terminal) to an ask
+# that carries `set:` applies the setting of the option it names, before the answer is recorded, so a
+# refused set leaves the ask pending and says why. Run by agent-web's audited route (AGENT_AUDITED is
+# this process's parent, the test settings' actor makes), settings runs as agent-web, this shell's pid
+# passed on as its parent's; else as hand. The row's by names the ask. An answer that names no option,
+# or an option that sets nothing, sets nothing.
+answer_setting() {
+  local id="${1:-}" f opt kv; shift
+  f="$(find_ask "$id")"; [ -n "$f" ] && [ -n "$(field "$f" set)" ] || return 0
+  opt="$(named_option "$(field "$f" options)" "$(oneline "$*")")"
+  [ -n "$opt" ] && kv="$(ask_set_of "$f" "$opt")" && [ -n "$kv" ] || return 0
+  local run=("$AGENT_ASK_SETTINGS_CMD" set "${kv%%=*}" "${kv#*=}" --ask "$(field "$f" id)")
+  if [ "${AGENT_AUDITED:-}" = "$PPID" ]; then AGENT_AUDITED=$BASHPID "${run[@]}" >&2
+  else "${run[@]}" >&2; fi && return 0
+  echo "agent-ask: $id is still pending: its option $opt sets ${kv%%=*} to ${kv#*=}, and settings refused that (above)" >&2
+  return 1
+}
+
+# relayed_setting <file> <answer>: an answer a session relays applies no setting (the settings-who-human
+# rule), so the session is told the one command to give the human.
+relayed_setting() {
+  local opt kv
+  opt="$(named_option "$(field "$1" options)" "$2")"
+  [ -n "$opt" ] && kv="$(ask_set_of "$1" "$opt")" && [ -n "$kv" ] || return 0
+  echo "agent-ask: a relayed answer applies no setting: give the human 'settings set ${kv%%=*} ${kv#*=}' to run, or they pick $opt on agent-web" >&2
 }
 
 cmd_answer() {
@@ -224,6 +253,7 @@ agent_refused() {
   elif [ "$(field "$f" judge)" = human ] && [ "$(field "$f" judge_rule)" != grounded ]; then
     why="$(field "$f" judge_reason)"; echo "the judge sent it to the human${why:+: ${why%.}}"
   elif why="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then echo "it ${why%$'\n'}"
+  elif why="$(ask_sets_words "$f")"; then echo "it ${why%$'\n'}"
   else return 1; fi
 }
 

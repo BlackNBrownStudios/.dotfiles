@@ -64,9 +64,10 @@ cmd_judge() {
     judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
     return 0
   fi
-  # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
+  # A question or gate posted before a human_floor rule, judged again, is held to it all the same, and
+  # one that carries set: is the human's too (ask_sets_words).
   local policy floor; policy="$(judge_conf PROMPT "")"
-  if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+  if floor="$(human_floor "$(ask_text "$f")" "$f")" || floor="$(ask_sets_words "$f")"; then
     # shellcheck disable=SC2086 # a word list
     drop_field "$f" $VERDICT_FIELDS
     judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
@@ -364,7 +365,7 @@ standing_order_for() {
   [ -z "$(field "$f" audit_of)" ] && [ -z "$(field "$f" resume)" ] || return 1
   [ "$(field "$f" judge_level)" != critical ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   case "$(field "$f" judge_rule)" in external|knowledge) return 1 ;; esac
-  ! human_floor "$(ask_text "$f")" "$f" >/dev/null || return 1
+  ! human_floor "$(ask_text "$f")" "$f" >/dev/null && ! ask_sets_words "$f" >/dev/null || return 1
   key="$(field "$f" project)/$kind/$(ask_shape "$(field "$f" question)")"
   while IFS= read -r row; do
     [ "${row%=*}" = "$key" ] || continue

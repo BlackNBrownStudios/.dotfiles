@@ -722,3 +722,42 @@ relay_fixture() { # <kind> <text> <shown>
   run "$AGENT_ASK" settle-session sid-2 bogus
   assert_failure 2
 }
+
+# set_ask <question>: a pending ask whose option off sets kinds.release.enabled to false.
+set_ask() {
+  "$AGENT_ASK" post --project demo --options 'off=stop release rows|keep=leave them on' \
+    --set 'kinds.release.enabled=false|' "$1"
+}
+
+@test "answer: the human's pick of an option with a set: applies it, by agent-web from its route; other answers set nothing" {
+  local a b c
+  unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM
+  # agent-web runs agent-ask with AGENT_AUDITED its own pid (hub_core System); here the test shell is that parent.
+  a="$(set_ask 'stop release rows?')"
+  AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$a" keep 2>/dev/null
+  run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'
+  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  b="$(set_ask 'stop release rows now?')"
+  AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$b" off 2>/dev/null
+  run "$AGENT_ASK" show "$b"; assert_line 'answer: off'; assert_line 'answered_by: human'
+  run grep '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"
+  assert_output --regexp "^kinds\.release\.enabled\|false\|[0-9]+\|\|agent-web \(ask $b\)$"
+  run jq -r 'select(.key == "kinds.release.enabled") | "\(.op) \(.value) \(.by)"' "$(dirname "$SETTINGS_OVERRIDES")/history.jsonl"
+  assert_output "set false agent-web (ask $b)"
+  # A refused set leaves the ask pending and says so.
+  : > "$SETTINGS_OVERRIDES"
+  c="$(set_ask 'stop release rows again?')"
+  run --separate-stderr env AGENT_ASK_SETTINGS_CMD=false "$AGENT_ASK" answer "$c" off
+  assert_failure 1
+  [[ "$stderr" == *"$c is still pending: its option off sets kinds.release.enabled to false"* ]] || fail "$stderr"
+  run "$AGENT_ASK" show "$c"; assert_line 'status: pending'
+  # Only the human answers it: an agent's answer is refused, and the judge holds it with no call.
+  run --separate-stderr env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$c" off
+  assert_failure 1
+  [[ "$stderr" == *"needs the human (it sets kinds.release.enabled on its answer, which only the human gives)"* ]] || fail "$stderr"
+  fake_judge "$(score reversible)"
+  "$AGENT_ASK" judge "$c" 2>/dev/null
+  run "$AGENT_ASK" show "$c"; assert_line 'judge: human'; assert_line 'status: pending'
+  [ ! -s "$BATS_TEST_TMPDIR/judge.calls" ] || fail "the judge was called on a set: ask"
+  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+}
