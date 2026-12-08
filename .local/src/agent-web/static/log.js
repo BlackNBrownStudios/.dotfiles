@@ -128,7 +128,8 @@ function benchBody(d) {
 
 // A day with no session at all draws nothing; a table not yet read, or one that failed, says so.
 function benchPart() {
-  if (logBench.data?.table) return logBench.data.table.total ? logBench.html() : "";
+  // The rows read for another day are not drawn under this one's header.
+  if (logBench.data?.table) return logBench.moved() || !logBench.data.table.total ? "" : logBench.html();
   return logBench.err ? errPanel(logBench.err, { card: true }) : "";
 }
 

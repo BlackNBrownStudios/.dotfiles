@@ -172,6 +172,10 @@ const handled = tblTab({
   body: (t) => handledBody(t.data),
 });
 
+// The handled table is a read of its own: the server's ready for its cache marks it stale, and this
+// re-reads it (a bare tblTab would be left showing the pre-sweep list).
+const handledQ = tblReads(handled, { tab: "daily", kinds: ["outbox"] });
+
 const handledRow = (s, links) => {
   const warn = s.action === "left" || s.action === "refused";
   return `<tr${warn ? ' class="warn"' : ""}><td class="n muted">${esc(String(s.ts).slice(11, 16))}</td><td>${esc(s.action)}</td>` +
@@ -232,10 +236,11 @@ function build() {
 // Not a tab of its own: Daily calls these, and sets `changed` to redraw its nav's waiting count.
 const OUTBOX = {
   changed() {},
-  show() { build(); obx.wantRead = true; sync(); handled.refresh(); },
+  show() { build(); obx.wantRead = true; sync(); handledQ.show(); },
   onEvent(ev) {
     if (ev.kind !== "outbox" && ev.kind !== "resync") return;
     obx.wantRead = true;
-    if (st.tab === "daily" && st.arg === "outbox") { sync(); handled.refresh(); }
+    if (st.tab === "daily" && st.arg === "outbox") sync();
+    handledQ.onEvent(ev);
   },
 };

@@ -107,10 +107,11 @@ async function readBody(r) {
 async function markRead(r) {
   if (!r.unread || rps.marked.has(r.id)) return;
   rps.marked.add(r.id);
-  try { rps.data = querySet("/api/reports", await mutate({ route: "/api/reports/read", params: { id: r.id }, throws: true })); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
+  let ok = false;
+  try { rps.data = querySet("/api/reports", await mutate({ route: "/api/reports/read", params: { id: r.id }, throws: true })); reportsBadge(); ok = true; } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
   // The tables are not re-read: under a `state:unread` view the read would drop the row the reader
   // is in. The loaded row says read; the next poll brings the counts.
-  for (const x of allReports()) if (x.id === r.id && !rps.err) Object.assign(x, { unread: false, state: "read", level: "" });
+  for (const x of allReports()) if (x.id === r.id && ok) Object.assign(x, { unread: false, state: "read", level: "" });
   if (st.tab === "reports") renderReports();
 }
 

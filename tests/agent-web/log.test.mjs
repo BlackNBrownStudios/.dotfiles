@@ -66,7 +66,7 @@ const benchData = (rows) => ({
 });
 function draw(r, sessions = []) {
   ctx.input = { r, b: benchData(sessions) };
-  return vm.runInContext(`lst.rec = input.r; lst.hist = []; lst.open = {}; logBench.data = input.b; renderLog(); $("log-day").innerHTML`, ctx);
+  return vm.runInContext(`lst.rec = input.r; lst.hist = []; lst.open = {}; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
 }
 const between = (html, a, b) => html.slice(html.indexOf(a), b ? html.indexOf(b) : undefined);
 
@@ -232,7 +232,7 @@ test("the sessions table is the shared table under the view keys b: a search bar
 
 test("a view over no matching session says so and offers the whole day back", () => {
   ctx.input = { b: { rows: [], table: { ...benchData([{}]).table, total: 3, shown: 0, q: "zzz" } } };
-  const html = vm.runInContext(`lst.rec = ${JSON.stringify(rec({ bench: { headline: "h" } }))}; logBench.data = input.b; renderLog(); $("log-day").innerHTML`, ctx);
+  const html = vm.runInContext(`lst.rec = ${JSON.stringify(rec({ bench: { headline: "h" } }))}; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
   assert.match(html, /<div class="empty">No row on all matches &quot;zzz&quot;\. <button[^>]*data-tall="all">Show all<\/button>/);
 });
 
