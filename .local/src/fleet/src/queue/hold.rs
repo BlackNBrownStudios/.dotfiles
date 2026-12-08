@@ -809,32 +809,49 @@ impl<'a> Eval<'a> {
             return Some((why, dead));
         }
         if tag.len() > 5 && tag.starts_with("hold:") {
-            // An item that passes on a grant takes no desk turn either.
             let item = if file.is_empty() { dep } else { file };
-            let Resource::Held(why) = self.hold_tag(tag, item) else {
-                return None;
-            };
-            if !why.is_empty() {
-                return held(format!("{tag} ({why})"));
-            }
-            if desk_scan {
-                return None;
-            }
-            let why = self.desk_wait(&tag[5..], tags, file);
-            return (!why.is_empty()).then_some((why, false));
+            return self.resource_hold(tag, tags, file, item, desk_scan);
         }
         if board_form(tag) {
-            // A tag edited past check_tags into the wrong shape holds rather than starting
-            // before its key (ar-6837).
-            if !rbw_form(tag) {
-                return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
-            }
-            // One rbw list a call, however many rbw: tags it reads.
-            let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
-            let v = rbw_pending(&tag[4..], &listing);
-            return (!v.is_empty()).then(|| (format!("{tag} ({v})"), false));
+            return self.board_form_hold(tag);
         }
         None
+    }
+
+    /// A hold:<resource> tag's hold: who holds it (unless it grants the item, which then takes no
+    /// desk turn either), else the desk turn, which desk_scan skips.
+    fn resource_hold(
+        &mut self,
+        tag: &str,
+        tags: &str,
+        file: &str,
+        item: &str,
+        desk_scan: bool,
+    ) -> Option<(String, bool)> {
+        let Resource::Held(why) = self.hold_tag(tag, item) else {
+            return None;
+        };
+        if !why.is_empty() {
+            return Some((format!("{tag} ({why})"), false));
+        }
+        if desk_scan {
+            return None;
+        }
+        let why = self.desk_wait(&tag[5..], tags, file);
+        (!why.is_empty()).then_some((why, false))
+    }
+
+    /// A board-form tag's hold: an rbw: entry rbw does not list yet, or any other board form,
+    /// dead, since a tag edited past check_tags into the wrong shape holds rather than starting
+    /// before its key (ar-6837).
+    fn board_form_hold(&mut self, tag: &str) -> Option<(String, bool)> {
+        if !rbw_form(tag) {
+            return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
+        }
+        // One rbw list a call, however many rbw: tags it reads.
+        let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
+        let v = rbw_pending(&tag[4..], &listing);
+        (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
     }
 }
 

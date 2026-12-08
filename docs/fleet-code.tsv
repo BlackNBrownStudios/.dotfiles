@@ -73,6 +73,7 @@ agent-queue	row_live_load	.local/src/agent-queue/lib/gates.sh
 agent-queue	after_fix	.local/src/agent-queue/lib/gates.sh
 agent-queue	rows_state	.local/src/agent-queue/lib/gates.sh
 agent-queue	rows_state_read	.local/src/agent-queue/lib/gates.sh
+agent-queue	gate_holds	.local/src/agent-queue/lib/gates.sh
 agent-queue	cmd_gate	.local/src/agent-queue/lib/gates.sh
 agent-queue	gate_line	.local/src/agent-queue/lib/gates.sh
 agent-queue	gate_grants	.local/src/agent-queue/lib/gates.sh
