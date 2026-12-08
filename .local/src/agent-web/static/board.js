@@ -181,9 +181,6 @@ const bDash = (v) => esc(v == null || v === "" ? "-" : v);
 // or "" when it is under none.
 const bEpic = (r, i) => r.epic || r.parent ? tblLink(tblLinks(bst.feed.table, i).epic, r.epic || r.parent) : "";
 
-// The tree chip lists each project's open rows epic, story, subtask (hub-core `TREE`): a title
-// steps in by its row's depth, while no sort the human picked reorders them.
-const bTree = () => bst.feed?.table?.state === "tree" && !bst.feed?.table?.sort;
 
 // One line of the table, and the opened record under it. The title cell holds the row's title
 // and what the title leaves out (hub_core::text::title); the epic cell opens the epic. The
@@ -196,7 +193,7 @@ function bLine(r, i) {
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle${bTree() && r.depth ? " d" + Math.min(r.depth, 3) : ""}"><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +

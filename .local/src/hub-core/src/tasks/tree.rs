@@ -2,7 +2,7 @@
 //! its project's tree (epic, story, subtask) for the `tree` chip, all from the rows' `parent`
 //! links and `of/<id>` tags.
 
-use super::{row_title, section_order, Children, Feed, Row};
+use super::{row_title, Children, Feed, Row};
 use crate::display::Shown;
 
 /// How many `parent` links a row's place in the tree follows: the tree is three levels deep
@@ -14,7 +14,7 @@ impl Feed {
     /// Give every row its [`row_title`] (plan files under `home`), each row
     /// under an epic that epic's title, and each epic its [`Children`], counted over the open
     /// and the closed rows by their `of/<id>` tags (the closed count from `closed_of`, which no
-    /// window cuts).
+    /// window cuts), then each row's place in the tree (`tree_order`).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
             let (title, summary) = row_title(home, &r.text);
@@ -79,7 +79,10 @@ impl Feed {
     /// sheet, or a cycle of links, leaves the row a root of its own.
     fn tree_order(&mut self) {
         type Key = (String, String);
-        let place = |r: &Row| format!("{:02}{:020}", section_order(r.section.as_deref()), r.rank);
+        let place = |r: &Row| {
+            let (section, rank) = r.sheet_key();
+            format!("{section:02}{rank:020}")
+        };
         let at = |r: &Row| -> Option<Key> {
             Some((
                 r.project.as_deref()?.to_lowercase(),

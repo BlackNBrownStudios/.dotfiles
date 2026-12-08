@@ -437,7 +437,7 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
 
 /// On the tree chip in its own order, the title steps in by the row's depth.
 fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
-    let tree = view.state == tasks::TREE && view.sort.is_empty();
+    let tree = view.chip_order::<Row>().is_some();
     let prio = prio_style(&r.priority, p);
     let state = if r.state == "doing" {
         cell("doing", p.good())

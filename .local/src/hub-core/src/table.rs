@@ -678,9 +678,13 @@ impl View {
     }
 
     /// The chip's own order (`Row::CHIP_ORDER`), ascending, when no sort is picked.
-    fn chip_order<R: Row>(&self) -> Option<&'static str> {
+    /// A surface that draws a row by that order (the board's tree steps a title in) asks this.
+    pub fn chip_order<R: Row>(&self) -> Option<&'static str> {
+        if !self.sort.is_empty() {
+            return None;
+        }
         let own = R::CHIP_ORDER.iter().find(|(chip, _)| *chip == self.state);
-        own.filter(|_| self.sort.is_empty()).map(|(_, col)| *col)
+        own.map(|(_, col)| *col)
     }
 
     /// Whether the rows come in a column's order, picked or the chip's own, rather than the

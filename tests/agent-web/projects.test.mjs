@@ -669,15 +669,12 @@ test("the tree chip steps each title in by its depth, and the owner cell says wh
   ctx.input = { rows: tree, table: { ...tableOf("", 3, tree), state: "tree", links: [{}, {}, {}] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: input.rows, table: input.table }; bst.render();`, ctx);
   const html = read().rows;
+  // NEGATIVE CONTROL: a root (depth 0, which board.rs also sends under a picked sort) is not stepped in.
   assert.match(html, /<td class="btitle"><div class="bt">the menu</, "a root is not stepped in");
-  assert.match(html, /<td class="btitle d1"><div class="bt">fix the menu</);
-  assert.match(html, /<td class="btitle d2"><div class="bt">a subtask</);
+  assert.match(html, /<td class="btitle" style="--d:1"><div class="bt">fix the menu</);
+  assert.match(html, /<td class="btitle" style="--d:2"><div class="bt">a subtask</);
   const sub_line = html.split("<tr").find((r) => r.includes("a subtask"));
   assert.match(sub_line, /<td>demo<\/td><td>human<\/td>/, "the owner, not the agent sheet the row sits on");
-  // NEGATIVE CONTROL: a sort the human picks reorders the rows, so no title steps in.
-  ctx.input.table = { ...ctx.input.table, sort: "id" };
-  vm.runInContext(`bst.feed = { ...bst.feed, table: input.table }; bst.render();`, ctx);
-  assert.doesNotMatch(read().rows, /btitle d\d/);
 });
 
 test("the strip is the list, Board and Deliverables; a count is a total once read, never amber", async () => {

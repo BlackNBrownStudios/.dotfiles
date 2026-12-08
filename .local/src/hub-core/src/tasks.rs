@@ -154,7 +154,7 @@ pub struct Row {
     /// project's tree (`tree_order`); set by [`Feed::titles`].
     #[serde(skip_deserializing)]
     pub depth: usize,
-    #[serde(skip_deserializing)]
+    #[serde(skip)]
     pub tree: String,
     /// The `#size/` weight, 1 unsized.
     pub weight: u32,
@@ -285,6 +285,11 @@ impl Row {
                 .collect()
         };
         words.join("  ")
+    }
+
+    /// Its place on the sheet: the section, then the feed's rank within it.
+    pub fn sheet_key(&self) -> (usize, u64) {
+        (section_order(self.section.as_deref()), self.rank)
     }
 
     /// Who does the row: its `#owner/` tag, else the sheet it sits on (notes-cli README, "The
@@ -466,7 +471,8 @@ impl crate::table::Row for Row {
         match col {
             // The sheet's order: the section, then the feed's rank within it.
             "section" => {
-                Val::Num(section_order(self.section.as_deref()) as f64 * 1e15 + self.rank as f64)
+                let (section, rank) = self.sheet_key();
+                Val::Num(section as f64 * 1e15 + rank as f64)
             }
             "when" => self
                 .forecast
@@ -844,7 +850,7 @@ impl Feed {
             .iter()
             .filter(|r| r.state != "done" && in_scope(r, scope))
             .collect();
-        rows.sort_by_key(|r| (section_order(r.section.as_deref()), r.rank));
+        rows.sort_by_key(|r| r.sheet_key());
         rows
     }
 
