@@ -374,8 +374,7 @@ after_merge_steps() {
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
-  # this project's queued items only: another repo's item for the same step text does not carry this merge,
-  # nor one that has started before (first_started), which may resume a run that read an older base.
+  # this project's never-started queued items only (another repo's, or a requeued one, carries no merge: see above).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
   queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
     'select(.project == $p and (.slug // "") != "" and (.first_started // .started // "") == "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
