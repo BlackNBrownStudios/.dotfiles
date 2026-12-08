@@ -6,7 +6,7 @@
 //! per tool are the tool cut over the same days.
 
 use chrono::{Days, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::costs::{Snapshot, ToolDay, STALE_SECS};
@@ -20,7 +20,7 @@ const NAMED: usize = 4;
 /// The tool whose parts are the `by_command` heads; every other tool's are its `by_tool_filetype` rows.
 pub const SHELL: &str = "Bash";
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Debug, Default, Clone, PartialEq, Deserialize)]
 pub struct Tokens {
     /// The newest snapshot's day, and when it was written.
     pub date: String,
@@ -36,7 +36,7 @@ pub struct Tokens {
 
 /// The newest snapshot's Langfuse section, or why it has none: the reader failed that night
 /// (`why` is its stderr line), or the snapshot predates the reader.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LangfuseView {
     pub figures: Option<Langfuse>,
     pub why: Option<String>,
@@ -83,7 +83,7 @@ impl Row for LfTool {
 }
 
 /// `agent-usage langfuse`'s answer for one day, as the snapshot keeps it under `.langfuse`.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Langfuse {
     /// Slowest in total first, the reader's own cut.
     pub tools: Vec<LfTool>,
@@ -107,7 +107,7 @@ pub struct Langfuse {
     pub truncated: bool,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LfTool {
     pub tool: String,
     pub calls: u64,
@@ -116,7 +116,7 @@ pub struct LfTool {
     pub total_s: u64,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LfModel {
     pub model: String,
     pub calls: u64,
@@ -124,7 +124,7 @@ pub struct LfModel {
     pub cost_usd: f64,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Count {
     pub name: String,
     pub n: u64,
@@ -215,7 +215,7 @@ pub fn langfuse(v: &serde_json::Value) -> Option<Langfuse> {
 }
 
 /// One window's totals and its tool table; each tool row opens to its own rows (`Share::parts`).
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Split {
     /// Snapshots summed, and how many of them name an error or lack `by_tool`.
     pub days: usize,
@@ -285,7 +285,7 @@ impl Row for Share {
     }
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Share {
     pub name: String,
     pub calls: u64,
@@ -302,7 +302,7 @@ pub struct Share {
     /// What the row opens to, every row the snapshots name, largest first: Bash's commands, another
     /// tool's file types, the tools a tool table's Other holds. A row's own Other is the part of it
     /// the snapshots did not name. Empty for a row nothing splits.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Share>,
     /// A named top-level row's chart colour, its place in the table before a view (`Split::view`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -706,6 +706,7 @@ mod tests {
                 ..Default::default()
             };
             t.view(Keys::default(), slow, 50);
+            crate::assert_reads_back(&t);
             assert_eq!(t.langfuse.table.as_ref().unwrap().total, 3);
             let f = t.langfuse.figures.unwrap();
             f.tools.into_iter().map(|x| x.tool).collect::<Vec<_>>()
@@ -785,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn the_costs_answer_does_not_carry_what_only_fleet_reads() {
+    fn a_snapshot_keeps_its_parts_and_reads_back_whole() {
         let text = r#"{"by_tool":[{"tool":"Bash","calls":1,"chars":9,"carried_tokens":2}],
             "by_command":[{"head":"sed","calls":1,"chars":9}],
             "by_tool_filetype":{"Bash":[{"filetype":"code .rs","calls":1,"chars":3}],
@@ -800,10 +801,8 @@ mod tests {
         assert_eq!(s.parts["Read"][0].tool, "prose .md");
         assert_eq!(s.totals.as_ref().unwrap().context, 5);
         assert_eq!(s.errors, 1);
-        let answer = serde_json::to_string(&s).unwrap();
-        for field in ["chars", "parts", "totals", "errors"] {
-            assert!(!answer.contains(field), "{answer}");
-        }
+        // The web gets `costs::Board`, which carries no snapshot; the kept read carries them all.
+        crate::assert_reads_back(&s);
     }
 
     #[test]

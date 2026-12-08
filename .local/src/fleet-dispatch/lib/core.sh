@@ -64,7 +64,9 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/accounts.sh
 . "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
 
-logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
+# logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
+# reader is a chain event (dispatch_event, skip_event), never a logline.
+logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
@@ -176,7 +178,7 @@ skip_event() {
   dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
 }
 
-# item_skip <item json> <gate id> -- the queued item waits on <gate id>: a skipped event when that is not the gate its
+# item_skip <item json> <gate id> [text] -- the queued item waits on <gate id>: a skipped event when that is not the gate its
 # last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
 # The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
 item_skip() {
@@ -184,14 +186,16 @@ item_skip() {
   local slug; slug=$(jq -r '.slug // ""' <<<"$1")
   [ -n "$slug" ] || return 0
   [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
-  skip_event "$(jq -r '.project // ""' <<<"$1")" "$(item_headline "$1")" --item "$slug" "$2" || return 0
+  skip_event "$(jq -r '.project // ""' <<<"$1")" "${3:-$(item_headline "$1")}" --item "$slug" "$2" || return 0
   item_skips_put "$slug" "$2"
 }
-# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
-full_skip() {
-  local q=${1:-${NEXT_QUEUED-$(next_items --points)}}
-  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$([ "$2" -gt 0 ] && echo units || echo pace)"
+# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
+head_skip() {
+  local q=${2:-${NEXT_QUEUED-$(next_items --points)}}
+  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
 }
+# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
+full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
@@ -310,10 +314,15 @@ session_live() {
 # that `wt new` started under the start lock (fd 7; a pass also holds .lock and .beside) held that lock until it died,
 # and every later start and kick waited DISPATCH_START_WAIT and failed (razer-laptop, 2026-12-05). store-sync's
 # --bg fork closes its descriptors the same way. ssh needs none: it closes them itself, so a ControlPersist master
-# holds no lock. <command> is an executable on PATH, never a function: the subshell execs it.
+# holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
+# with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
+# in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
+# shell in it a machine caller (agent-panel caller). <command> is an executable on PATH, never a function: the
+# subshell execs it.
 no_inherit() {
   (
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
     exec "$@"
   )
 }
@@ -493,6 +502,28 @@ lease_guard() {
   return "$rc"
 }
 
+# reads_here -- rc 0 when this machine answers stats and starved: unless another machine holds the fleet lease
+# (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
+# passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
+# current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
+# pipeline_record does: no machine has fresher numbers to read.
+reads_here() {
+  [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
+  fleet-lease held >/dev/null 2>&1
+  [ $? != 1 ]
+}
+
+# holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
+# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one).
+holder_hop() {
+  local holder
+  if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
+    say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
+    return 2
+  fi
+  fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"
+}
+
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
 # (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
 item_repo() {
@@ -538,11 +569,13 @@ item_pinned() {
 # runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
+# A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
+# RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
+RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() {
   local q
   q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
-  # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-  jq -c 'select(.hold == null and (.mode // "") != "job") | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  jq -c "$RUNNABLE_JQ"'select(runnable) | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -555,7 +588,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)

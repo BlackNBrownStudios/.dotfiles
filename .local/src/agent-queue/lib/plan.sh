@@ -361,10 +361,7 @@ add_plan_queue() {
         key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) pend+=("$s")
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then plan_inboxed_short "$n" "$total" "$planf" "$s"
       elif [ "$rc" = "$LOCK_BUSY" ] && [ "$held" = 0 ]; then plan_lock_short "$n" "$total" "$planf"
-      else
-        # A rerun keeps a phase held on a gated row but files one on an ungated row again, so that case names the plain adds.
-        [ "$held" = 0 ] || die "queued $n of $total items from $planf ($held of them wait on their board rows); $s and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
-        die "queued $n of $total items from $planf; $s and the rest are not queued: run the same add again to queue them"
+      else plan_add_short "$rc" "$n" "$total" "$planf" "$s" "$held"
       fi
     fi
     n=$((n + 1)); prev="${key[$s]:-$s}"
@@ -473,9 +470,11 @@ phases_resolve() {
 # before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
 # P<N>-labelled line, since an unlabelled line's number moves when lines go in above it; a named phase on an
 # unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is, and so
-# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. Succeeds when it wrote after:.
+# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. A plan copy that is not
+# the one the item was filed from leaves after: too: one older than the item's queued:, or one with no line for
+# a phase after: names (plan_copy_behind). Succeeds when it wrote after:.
 phase_after() {
-  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new
+  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new why
   slug="$(fm_get "$f" slug)"
   [[ "$first" =~ ^[0-9]+$ && "$slug" =~ ^(.+)-p[0-9]+$ ]] || return 1
   prefix="${BASH_REMATCH[1]}"   # the last match is the slug's
@@ -499,6 +498,10 @@ phase_after() {
   done
   # Already the wait its line gives: nothing to map, and nothing said on every reap pass.
   [ "$(tr ' ' '\n' <<<"$want" | sort -u)" != "$(tr ' ' '\n' <<<"$sib" | sort -u)" ] || return 1
+  if why="$(plan_copy_behind "$f" "$plan" "$sib")"; then
+    [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: $cur is kept, as $plan here $why" >&2
+    return 1
+  fi
   labelled=" $(plan_phase_list "$plan" | jq -r "$PHASE_KEY_JQ"'[.[] | select((.name | phase_label) == (.n | tostring)) | .n] | join(" ")') "
   sib=''
   for n in $want; do
@@ -512,6 +515,22 @@ phase_after() {
   new="$keep${keep:+${sib:+ }}$sib"
   if [ -n "$new" ]; then fm_set "$f" after "$new"; else header_del "$f" after; fi
   echo "agent-queue: $slug: after: ${cur:-none} -> ${new:-none}, as its line in $plan reads now" >&2
+}
+
+# plan_copy_behind <file> <plan> <phase numbers> -> why this host's copy of <plan> is not the one the item
+# <file> was filed from: older than its queued:, or with no line for a phase its after: names. Fails when
+# neither holds. The item syncs on store-sync's --now write and the plan on its timer (ar-7949).
+plan_copy_behind() {
+  local q qs n have
+  q="$(fm_get "$1" queued)"
+  if [ -n "$q" ] && qs="$(date -d "$q" +%s 2>/dev/null)" && [ "$(date -r "$2" +%s)" -lt "$qs" ]; then
+    echo "is older than the item, so it is not the copy the item was filed from"; return 0
+  fi
+  have=" $(plan_phase_list "$2" | jq -r '[.[].n | tostring] | join(" ")') "
+  for n in $3; do
+    [[ "$have" == *" $n "* ]] || { echo "has no line for phase $n, which after: waits on"; return 0; }
+  done
+  return 1
 }
 
 # phases-resolve --all -- phases_resolve on every queued and waiting plan item, each under the lock:
@@ -564,6 +583,17 @@ kept_queued() { case "$(find_item "$1")" in */queued/*) ;; *) return 1 ;; esac; 
 plan_lock_short() {
   echo "agent-queue: the queue stayed locked; queued $1 of $2 items from $3" >&2
   exit "$LOCK_BUSY"
+}
+
+# plan_add_short <rc> <n> <total> <plan> <slug> <held>: a phase add failed for any other reason; the chain stops
+# there, with what to do next. A rerun keeps a phase held on a gated row but files one on an ungated row again, so
+# that case names the plain adds; a phase whose story row is an open twin another live item works (story_owner,
+# exit AQ_EX_OWNED) meets the same row on a rerun, so that case names the row's owner instead.
+plan_add_short() {
+  local head="queued $2 of $3 items from $4"
+  [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is another live item's (above); reword the phase line or finish that item first"
+  [ "$6" = 0 ] || die "$head ($6 of them wait on their board rows); $5 and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
+  die "$head; $5 and the rest are not queued: run the same add again to queue them"
 }
 
 # plan_inboxed_short <n> <total> <plan> <slug>: a phase that waits on a board row went to the outbox, which gives

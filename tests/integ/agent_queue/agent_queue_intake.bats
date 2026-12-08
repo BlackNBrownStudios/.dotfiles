@@ -122,7 +122,7 @@ STUB
   # The row it filed is on stdout, the one line a filer reads; stderr is prose for the log.
   rc=0; out=$("$AQ" add --project level --from shepherd --slug nudge2 "fix(menu): a second follow-up" 2>/dev/null) || rc=$?
   assert_equal "$rc" 5
-  assert_equal "$out" "held nudge2 -> level:lv-9"
+  assert_equal "$out" "held nudge2 -> level:lv-10"
   # A board origin without dispatch's pull files no second row: the row it names stays put.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --from board:level:lv-7 --slug lv-7 "feat(menu): seven"

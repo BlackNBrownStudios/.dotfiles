@@ -79,13 +79,13 @@ load 'common'
   run ppid_of 7
   assert_output 3
   printf 'A=1\0CLAUDE_CONFIG_DIR=%s/\0' "$ALT" > "$SANDBOX/proc/7/environ"
-  run config_dir_of 7
+  run acct_store config-dir 7
   assert_output "$ALT"
   printf 'CLAUDE_CONFIG_DIR=%s\0' "$HOME/.claude" > "$SANDBOX/proc/7/environ"
-  run config_dir_of 7
+  run acct_store config-dir 7
   assert_output ''
   printf 'A=1\0' > "$SANDBOX/proc/7/environ"
-  run config_dir_of 7
+  run acct_store config-dir 7
   assert_output ''
 }
 

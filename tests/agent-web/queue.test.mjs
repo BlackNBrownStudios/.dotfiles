@@ -26,6 +26,8 @@ let prompts = [], yes = true;
 let reply = {};
 // What /api/settings answers for a project switch table with no projects (settings.rs cut).
 const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
+// What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
+const noPass = { last_pass: null, pass_error: null, held: null, limits: [], limits_error: null, counts: { ready: 0, held: 0, asks: 0 }, counts_error: null, waiting: [] };
 // Timers are held; `typed()` runs them, the pause a search waits for (TBL_SEARCH_MS).
 const timers = [];
 const typed = () => { for (const f of timers.splice(0)) f?.(); };
@@ -42,9 +44,9 @@ const ctx = vm.createContext({
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [], projects: { intake: noRows(), dispatch: noRows() } } : typeof reply === "function" ? reply(url) : reply) }; },
+  fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [], projects: { intake: noRows(), dispatch: noRows() } } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -89,8 +91,8 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   const flipped = drawStrip(rail({ order: [...ORDER].reverse() }));
   assert.deepEqual([...flipped.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), [...ORDER].reverse(), "the order is hub-core's, not worked out here");
   assert.match(html, /class="rnode arrow stopped" data-rail="dispatch"/, "a held link is red");
-  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" aria-label="dispatch is held: release it">held<\/button>/);
-  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
+  assert.match(html, /<span class="rcount">660<\/span><span class="rlabel">dispatch<\/span><\/button><button class="rsw held" data-switch="dispatch" data-pending="rail:dispatch" data-lock="rail" aria-label="dispatch is held: release it">held<\/button>/);
+  assert.match(html, /<span class="rcount">98<\/span><span class="rlabel">promote<\/span><\/button><button class="rsw" data-switch="promote" data-pending="rail:promote" data-lock="rail" aria-label="promote is on: hold it">on<\/button>/, "a link that runs is a switch that reads on");
   assert.match(html, /class="rnode hot" data-rail="queued"/, "up next is past its bound, not stopped");
   assert.equal((html.match(/sec-state/g) || []).length, 0, "a shut rail is one row, no panel");
   assert.match(html, /<div class="kb-pact"><span class="muted fnote">as of 10:20 <a class="glink" href="https:\/\/g\.example\/d\/kb-agents-overview"/, "the age and graph sit in the page head");
@@ -160,7 +162,7 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
 test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
   const on = rail({ links: { promote: { passes: "the human's own Start on a row" } } });
   const html = drawStrip(on, null, "promote");
-  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
+  assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released" data-pending="rail:promote:until" data-lock="rail">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
   assert.match(html, /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/);
   assert.match(html, /<span class="cchip state ok">On<\/span>/, "a running link's pill says on");
   // NEGATIVE CONTROL: a held link offers only its release, and a link with no passes says nothing of it.
@@ -265,7 +267,7 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
 // ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
-const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer"];
+const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
 // state), the two facets, every column.
@@ -289,7 +291,7 @@ const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, stage: STAGE[s
 const data = answer(items);
 // `load(d)` seats a read and the rail, with the URL on the read's state, so the table is the pick.
 const load = (d = data, over = {}, view = `s=${encodeURIComponent(CHIP[d.stage])}`) => {
-  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', busy: null, dropping: null })`);
+  run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', dropping: null })`);
   run(`qfl.data = ${JSON.stringify({ line: rail(), grafana: null })}; qfl.err = null; qfl.node = null`);
   Object.assign(run("qst"), { table: d.table, items: d.rows.map(run("qOf")), state: CHIP[d.stage], all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, need: {}, ...over });
 };
@@ -666,7 +668,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     for (const c of ["order", "project", "id", "title", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
-    assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}">Later</button> <select data-cprio="${K2RE}" title="priority">`), "the backlog's verbs, in its registry order, name the row by its address");
+    assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}" data-pending="cand:start:home:agent:trader:[^"]*">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}" data-pending="[^"]*">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}" data-pending="[^"]*">Later</button> <select data-cprio="${K2RE}" title="priority" data-pending="[^"]*">`), "the backlog's verbs, in its registry order, name the row by its address");
     assert.match(h, /<span class="cchip bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
     assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: ["x"] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
@@ -769,7 +771,7 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", k: K2 }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}">Drop</button>`));
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), new RegExp(`<input data-cdropwhy="${K2RE}" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${K2RE}" data-pending="cand:drop:[^"]*">Drop</button>`));
     const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: K2 }, closest: () => null } });
     go();
     await settle();
@@ -1021,7 +1023,7 @@ test("the repo hold asks in Flow's words and posts the PR's repo for 4 hours", a
 
 // Bug bash 2026-12-07, findings 3 to 6: the bar sends only complete forms and keeps its state.
 const plainOf = (v) => JSON.parse(JSON.stringify(v));
-const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {}");
+const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}");
 
 test("a required input left blank keeps Yes disabled and posts nothing; typing it enables Yes in place", async () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
@@ -1030,7 +1032,11 @@ test("a required input left blank keeps Yes disabled and posts nothing; typing i
     run(`abPress("item:r1", { abn: "item-return" })`);
     let h = run(`abInner("item:r1")`);
     assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
-    assert.match(h, /<button class="btn sm" data-abgo disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    assert.match(h, /<button class="btn sm" data-abgo data-pending="ab:item:r1" data-off disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    // While its write runs, a redraw draws Yes busy and Cancel off (the layer's pending, not the bar's own).
+    run(`MUTATE_PENDING.add("ab:item:r1")`);
+    assert.match(run(`abInner("item:r1")`), /data-abgo data-pending="ab:item:r1"(?: data-off)? disabled aria-busy="true">.*data-abno disabled>/);
+    run(`MUTATE_PENDING.delete("ab:item:r1")`);
     posted = [];
     run(`abPress("item:r1", { abgo: "" })`);
     await settle(); await settle();

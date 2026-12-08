@@ -144,6 +144,11 @@ impl Shown {
 
     /// `text` cut to the role's caps; `whole` is what it was cut from.
     fn fit(role: Role, text: &str, whole: &str) -> Shown {
+        // No words is one value under every role, the default: a field a record leaves out reads
+        // as that, so it writes and reads back the same (agent-web's kept reads).
+        if text.is_empty() && whole.is_empty() {
+            return Shown::default();
+        }
         let caps = role.caps();
         let mut out = text.to_string();
         let words: Vec<&str> = out.split_whitespace().collect();
@@ -231,15 +236,19 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
 /// (`#[serde(deserialize_with = "display::read::title")]`), so a record parsed from another
 /// tool's JSON never holds a prose `String`.
 pub mod read {
-    use super::Shown;
+    use super::{Role, Shown};
     use serde::{Deserialize, Deserializer};
 
-    /// The words a field holds: another tool's plain string, or the `{role, text, full}` a
-    /// [`Shown`] serializes as, so a record the hub wrote reads back. Its uncut `full` is read
-    /// when there is one, and the reader's own role rebuilds the cut: a field is written and
-    /// read under one role, so the serialized `role` is not consulted. Why: `boards::state` writes the asks to JSON and `home::ask_need`
-    /// reads them back; a string-only reader failed every ask, which dropped its judge level,
-    /// and every levelled question went back on Needs you (2026-11-30).
+    /// The words a field holds: another tool's plain string, cleaned and cut by the role's
+    /// constructor, or the `{role, text, full}` a [`Shown`] serializes as, so a record the hub
+    /// wrote reads back. A written one was cleaned when it was built, so it is only cut again
+    /// under the reader's role, never cleaned twice: a clean that took a `type(area):` head off
+    /// can leave a slash word in front (`/book passes ...`) that a second clean would take too,
+    /// and agent-web dropped every kept builds read holding one (2026-12-07). A field is written
+    /// and read under one role, so the serialized `role` is not consulted. Why it reads both:
+    /// `boards::state` writes the asks to JSON and `home::ask_need` reads them back; a
+    /// string-only reader failed every ask, which dropped its judge level, and every levelled
+    /// question went back on Needs you (2026-11-30).
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Raw {
@@ -248,54 +257,62 @@ pub mod read {
     }
 
     impl Raw {
-        fn words(self) -> String {
+        /// As `role` holds it: a plain string through `make`, the role's constructor, and a
+        /// written value cut again under `role` with no second clean.
+        fn shown(self, role: Role, make: fn(&str) -> Shown) -> Shown {
             match self {
-                Raw::Plain(s) => s,
-                Raw::Written { text, full } => full.unwrap_or(text),
+                Raw::Plain(s) => make(&s),
+                Raw::Written { text, full } => {
+                    let whole = full.as_deref().unwrap_or(&text);
+                    Shown::fit(role, &text, whole)
+                }
             }
         }
     }
 
-    fn raw<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-        Ok(Raw::deserialize(d)?.words())
-    }
-
-    fn with<'de, D: Deserializer<'de>>(d: D, f: fn(&str) -> Shown) -> Result<Shown, D::Error> {
-        Ok(f(&raw(d)?))
+    fn with<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Shown, D::Error> {
+        Ok(Raw::deserialize(d)?.shown(role, make))
     }
 
     pub fn title<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::title)
+        with(d, Role::Title, Shown::title)
     }
 
     pub fn name<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::name)
+        with(d, Role::Title, Shown::name)
     }
 
     /// A session prompt's first line as a name: a log pasted under it is not its name.
     pub fn first_line<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        Ok(Shown::name(raw(d)?.lines().next().unwrap_or("")))
+        Ok(
+            Raw::deserialize(d)?
+                .shown(Role::Title, |s| Shown::name(s.lines().next().unwrap_or(""))),
+        )
     }
 
     pub fn sub<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::sub)
+        with(d, Role::Sub, Shown::sub)
     }
 
     pub fn next<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::next)
+        with(d, Role::Next, Shown::next)
     }
 
     pub fn note<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::note)
+        with(d, Role::Note, Shown::note)
     }
 
     pub fn chip<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
-        with(d, Shown::chip)
+        with(d, Role::Chip, Shown::chip)
     }
 
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
     pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
-        Ok(Option::<Raw>::deserialize(d)?.map(|r| Shown::note(&r.words())))
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(Role::Note, Shown::note)))
     }
 }
 
@@ -605,6 +622,57 @@ mod tests {
         assert_eq!(plain.t, cut);
         // Neither shape: an error, not an empty title.
         assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
+    }
+
+    /// A name cleaned of its `type(area):` head can lead with a slash word (`/book passes ...`,
+    /// a page, not a command). Read back, it is not cleaned again, so agent-web's kept builds read
+    /// writes back the same (razer dropped builds.json for these runs, 2026-12-07).
+    #[test]
+    fn a_written_value_reads_back_without_a_second_clean() {
+        type Read = fn(serde_json::Value) -> Result<Shown, serde_json::Error>;
+        type Make = fn(&str) -> Shown;
+        let reads: [(Make, Read); 6] = [
+            (Shown::name, |v| read::name(v)),
+            (Shown::title, |v| read::title(v)),
+            (Shown::sub, |v| read::sub(v)),
+            (Shown::chip, |v| read::chip(v)),
+            (Shown::next, |v| read::next(v)),
+            (Shown::note, |v| read::note(v)),
+        ];
+        for (make, read) in reads {
+            for raw in [
+                "feat(data): /book passes mu, basket sigma and record years into book.budget (tr-504)",
+                "feat(ui): /accounts Venues table fits 1280; checks one cut line each, \u{2026}",
+                "fix(review): /code-review high findings on the P7 dedupe",
+                // Over every role's word and char caps, so the read-back cuts a cut text.
+                "feat(web): /desk page with lot size notes, best dry run per day and weather bets, \
+                 each with its own table of fills, fees, slippage and the venue it ran on today",
+            ] {
+                let s = make(raw);
+                let back = read(serde_json::to_value(&s).unwrap()).unwrap();
+                assert_eq!(back, s, "{raw}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_words_is_the_default_under_every_role_so_an_absent_field_reads_back() {
+        for empty in [
+            Shown::title(""),
+            Shown::name(" "),
+            Shown::next(""),
+            Shown::chip(""),
+        ] {
+            assert_eq!(empty, Shown::default());
+        }
+        // The default a record that leaves the field out holds reads back as itself.
+        let wrote = json!({ "t": serde_json::to_value(Shown::default()).unwrap() });
+        assert_eq!(
+            serde_json::from_value::<Titled>(wrote).unwrap().t,
+            Shown::default()
+        );
+        // negative control: words keep their role
+        assert_eq!(Shown::next("prod").role(), Role::Next);
     }
 
     #[test]
