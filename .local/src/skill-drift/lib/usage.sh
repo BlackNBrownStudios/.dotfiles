@@ -60,7 +60,8 @@ load_usage() {
 }
 
 # usage_covered: true when every transcript root reaches back over the window the last load_usage
-# read. A corpus that starts inside the window reads a skill used before then as unused.
+# read. A corpus that starts inside the window reads a skill used before then as unused. Both are
+# UTC in one format, so they compare as strings.
 usage_covered() {
   [ -n "$USAGE_SINCE" ] && [ -n "$USAGE_COVERED" ] && ! [[ "$USAGE_COVERED" > "$USAGE_SINCE" ]]
 }

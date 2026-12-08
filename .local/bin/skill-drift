@@ -409,7 +409,6 @@ if [ "$MODE" = overrides ]; then
   cur=$(jq -c '.skillOverrides // {}' "$SETTINGS") || { echo "skill-drift --overrides: $SETTINGS does not parse" >&2; exit 2; }
   load_usage "$TOGGLE_DAYS"
   [ ${#USED[@]} -gt 0 ] || { echo "skill-drift --overrides: no use counted in ${TOGGLE_DAYS}d of transcripts, which is not the same as nothing used" >&2; exit 2; }
-  # Both are UTC in one format, so they compare as strings.
   if ! usage_covered; then
     echo "skill-drift --overrides: $(usage_note "$TOGGLE_DAYS" "a skill used before then would read as unused")" >&2
     exit 3
