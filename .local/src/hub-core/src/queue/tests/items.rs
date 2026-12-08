@@ -235,6 +235,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         session: Seen::NotRead,
         stuck: None,
         today: false,
+        pr: None,
     };
     use crate::table::Row;
     assert_eq!(

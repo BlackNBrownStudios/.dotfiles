@@ -396,6 +396,29 @@ fn rows_out(
         .collect()
 }
 
+/// The review items' PRs as the PR store has them now (`pr_live::read`), for the review rows' `ci`
+/// cell: None when no review item names a PR. A failed read is kept like an answer, so a broken
+/// store is named in the table's errors and read again once a minute, never on every request.
+async fn review_prs(items: &[Item]) -> Result<Option<hub_queue::pr_live::Prs>, String> {
+    let items = items.to_vec();
+    let read = crate::cache::off(move || {
+        hub_queue::pr_live::read(&hub_core::session_actions::System, &items).transpose()
+    });
+    match REVIEW_PRS.get((), read).await {
+        Ok(kept) => (*kept).clone(),
+        Err(e) => Err(format!("the read died: {e}")),
+    }
+}
+
+/// The review items' PRs, kept a minute: the store syncs every 10 minutes (agent-land reads it
+/// at once on a merge), and the read is about a second of `schedules-sync` CPU.
+static REVIEW_PRS: crate::cache::ReadCache<
+    Result<Option<hub_queue::pr_live::Prs>, String>,
+    REVIEW_PRS_SECS,
+> = crate::cache::ReadCache::new("review-prs");
+// mechanism: a minute, so a PR's state or CI is at most a minute behind the store
+const REVIEW_PRS_SECS: u64 = 60;
+
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
 /// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
 /// head facts, the inbox the triage panel's: its runner switch, the projects a line moves to, each
@@ -414,13 +437,19 @@ pub async fn stage(
     // The rows list today's items; a link may name one finished on an earlier day, which `sel`
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
+    let items = recent.unwrap_or_default();
+    let prs = review_prs(&items).await;
     let queue = hub_queue::Queue {
-        items: recent.unwrap_or_default(),
+        items,
         sessions: sessions.unwrap_or_default(),
+        prs: prs.as_ref().ok().cloned().flatten(),
         ..Default::default()
     };
     let qrows = queue.rows(now);
-    let r = got.of();
+    let mut r = got.of();
+    if let Err(e) = prs {
+        r.errors.push(format!("PR store: {e}"));
+    }
     let mut v = staged(&r, &qrows, &asked, &q, now)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("no stage {asked}")))?;
     match v["stage"].as_str() {
