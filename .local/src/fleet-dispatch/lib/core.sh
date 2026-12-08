@@ -17,13 +17,15 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless the environment or the
-  # conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
+  # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
       printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
+    [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
+      printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
     [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
       printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
@@ -102,9 +104,15 @@ draft_scope() {
 in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
+# it is on DISPATCH_OFF_PROJECTS, or on DISPATCH_BACKFILL_PROJECTS while BACKFILL_OPEN is unset (a pass sets it
+# only when no other board had a row that qualifies, backfill_fill). candidates, t3_rows, take_epic and covered
+# read it; the one off list.
 off_project() {
-  ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
+  if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
+    echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
+  elif [ -z "${BACKFILL_OPEN:-}" ] && dispatch_off_project "${DISPATCH_BACKFILL_PROJECTS:-}" "$1"; then
+    echo "backfill: $1 waits until other boards have no row (#dispatch/backfill)"
+  fi
 }
 
 # in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so

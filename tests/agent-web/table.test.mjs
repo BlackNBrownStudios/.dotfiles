@@ -562,7 +562,7 @@ test("an empty view names the chip and search that hide its rows, and its button
 // draws no list off the shared table.
 const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
 const OFF_TABLE_ALLOW = {
-  "alerts.js": { n: 2, why: P(8) },
+  "alerts.js": { n: 1, why: `${P(8)}: the places one opened Firing rule fires, detail of that row` },
   "ci.js": { n: 1, why: `${P(8)} done: Cost by class is a fixed breakdown of run classes hub-core words, not a list of records` },
   "costs.js": { n: 6, why: P(7) },
   "departments.js": { n: 3, why: P(4) },
@@ -576,7 +576,7 @@ const OFF_TABLE_ALLOW = {
   "reports.js": { n: 1, why: P(2) },
   "settings.js": { n: 2, why: `${P(8)} done: an opened setting's schedule and history are detail inside one record, as an opened queue item's History is` },
   "sprints.js": { n: 5, why: P(7) },
-  "watch.js": { n: 2, why: `${P(8)} PRs and blockers` },
+  "watch.js": { n: 2, why: `${P(8)}: one session's PRs and blockers, detail of its card on Sessions` },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
 // The first argument of a call, up to its top-level comma or close.

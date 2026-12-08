@@ -422,6 +422,7 @@ fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
     for (field, value) in [
         ("inbox", "off"),
         ("dispatch", "on"),
+        ("dispatch", "backfill"),
         ("share", "30"),
         ("share", "none"),
     ] {

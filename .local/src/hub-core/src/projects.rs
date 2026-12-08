@@ -115,7 +115,8 @@ pub struct Stats {
     pub intake: String,
     /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
     pub inbox: String,
-    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// while it carries `#dispatch/backfill` (taken once no other board has a row), else `on`.
     pub dispatch: String,
     /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
     pub share: Option<u32>,
@@ -320,7 +321,7 @@ pub fn set_prio(
 pub const SWITCHES: &[(&str, &[&str])] = &[
     ("intake", &["paused", "open"]),
     ("inbox", &["on", "off"]),
-    ("dispatch", &["on", "off"]),
+    ("dispatch", &["on", "backfill", "off"]),
     ("share", &["none"]),
 ];
 
@@ -335,7 +336,8 @@ fn switch_value_ok(field: &str, value: &str) -> bool {
 /// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
 /// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
-/// none of its rows; a `share` caps its part of the starts.
+/// none of its rows, `dispatch backfill` only once no other board has a row that qualifies; a
+/// `share` caps its part of the starts.
 pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,

@@ -57,6 +57,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tasks;
 mod widget;
 mod worklog;
 
@@ -1352,7 +1353,10 @@ async fn tests_cases(
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
-async fn alerts_board(State(s): State<Shared>, Query(q): Query<alerts::Query>) -> Response {
+async fn alerts_board(
+    State(s): State<Shared>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         s.alerts.get(&s.infra, q).await,

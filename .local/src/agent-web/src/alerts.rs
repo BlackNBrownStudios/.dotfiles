@@ -1,7 +1,7 @@
 //! The Alerts tab: what is firing, who owns its fix, what fired lately and every watch, from
-//! `hub_core::alerts`, the reader the hub TUI's Alerts tab uses. Firing, Watches and History are
-//! filtered and sorted here by `hub_core::table`, so the page only draws; the open fixes are paged
-//! here (`fpg`).
+//! `hub_core::alerts`, the reader the hub TUI's Alerts tab uses. Firing, Fixes, Watches, History
+//! and the pages ntfy has not taken are each filtered, sorted and paged here by `hub_core::table`,
+//! so the page only draws.
 //!
 //! Prometheus and Alertmanager come from the Infra tab's cache (`infra::CACHE_SECS`).
 //! `fleet-bench reds` takes about 6s (more under load) and a fix moves in minutes, so its answer is kept for
@@ -11,13 +11,16 @@
 //! beside its Resend button (`action_table`'s `flush`).
 
 use hub_core::actions::Action;
+use hub_core::alerts::Pending;
 use hub_core::alerts::{self, Alert, Alerts};
 use hub_core::fleet::runner::Watch;
 use hub_core::layout;
+use hub_core::reds::Red;
 use hub_core::reds::{self, Reds};
 use hub_core::session_actions::System;
-use hub_core::table::{self, Paged, Summary, View};
-use serde::{Deserialize, Serialize};
+use hub_core::table::{self, Keys, Summary};
+use serde::Serialize;
+use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -33,29 +36,18 @@ const REDS_EVERY: Duration = Duration::from_secs(60);
 /// A fix item filed, started or finished outdates the fixes and every owner.
 const KINDS: [&str; 1] = ["queue"];
 
-/// Each table's view, the same keys the page keeps in its URL. Three tables share the tab, so
-/// Watches' are w-prefixed (`wq`, `ws`, `wsort`, `wdir`), History's h-prefixed, and Firing keeps
-/// the plain ones, so links to it stay valid. The open fixes take only a page, `fpg`.
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct Query {
-    pub q: String,
-    pub s: String,
-    pub sort: String,
-    pub dir: String,
-    pub wq: String,
-    pub ws: String,
-    pub wsort: String,
-    pub wdir: String,
-    pub hq: String,
-    pub hs: String,
-    pub hsort: String,
-    pub hdir: String,
-    pub fpg: String,
-}
+/// Each table's view-key prefix, the same keys the page keeps in its URL (`Keys::of`). Five tables
+/// share the tab: Firing came first and keeps the plain keys, so links to it stay valid; Watches'
+/// are `w`-prefixed (`wq`, `ws`, `wsort`, `wdir`), History's `h`, Fixes' `f` and the pages ntfy
+/// has not taken `p`.
+const WATCHES: &str = "w";
+const HISTORY: &str = "h";
+const FIXES: &str = "f";
+const PENDING: &str = "p";
 
-/// The read with each view applied: `watches` and `history` are the rows their views keep,
-/// `fixes.open` the page `fixes_table` places, and `firing` stays whole beside the firing `rows`.
+/// The read with each view applied: `watches`, `history` and `pending` are the rows their views
+/// keep, `fix_rows` the page of fixes, open then settled, Fixes' view keeps (`fixes` keeps only
+/// its summary line), and `firing` stays whole beside the firing `rows`.
 #[derive(Serialize)]
 struct Shown<'a> {
     #[serde(flatten)]
@@ -64,7 +56,9 @@ struct Shown<'a> {
     table: Summary,
     watches_table: Summary,
     history_table: Summary,
-    fixes_table: Paged,
+    fix_rows: Vec<&'a &'a Red>,
+    fixes_table: Summary,
+    pending_table: Summary,
 }
 
 /// `fleet-bench reds`'s rows as printed, split per request (`reds::split`, in-process), so the
@@ -96,7 +90,7 @@ impl Cache {
     }
 
     /// The tab as `q` views it.
-    pub async fn get(&self, infra: &infra::Cache, q: Query) -> String {
+    pub async fn get(&self, infra: &infra::Cache, q: HashMap<String, String>) -> String {
         // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
         let read = match self.read(infra).await {
             Ok(mut a) => {
@@ -120,27 +114,41 @@ impl Cache {
     }
 }
 
-fn render(mut a: Alerts, q: &Query) -> String {
-    let view = View::new::<Watch>(&q.wq, &q.ws, &q.wsort, &q.wdir);
-    let (rows, watches_table) = view.summary(&a.watches);
+fn render(mut a: Alerts, q: &HashMap<String, String>) -> String {
+    let (rows, watches_table) = Keys::of(q, WATCHES).view::<Watch>().summary(&a.watches);
     a.watches = rows.into_iter().cloned().collect();
-    let view = View::new::<Action>(&q.hq, &q.hs, &q.hsort, &q.hdir);
-    let (rows, history_table) = view.summary(&a.history);
+    let (rows, history_table) = Keys::of(q, HISTORY).view::<Action>().summary(&a.history);
     a.history = rows.into_iter().cloned().collect();
-    let fixes_table = table::paged(
-        &mut a.fixes.open,
-        q.fpg.parse().unwrap_or(1),
+    let k = Keys::of(q, PENDING);
+    let (mut rows, mut pending_table) = k.view::<Pending>().summary(&a.pending);
+    table::page(
+        &mut rows,
+        &mut pending_table,
+        k.page(),
+        layout::page_rows("pending"),
+    );
+    a.pending = rows.into_iter().cloned().collect();
+    let fixes = std::mem::take(&mut a.fixes);
+    let all: Vec<&Red> = fixes.rows().collect();
+    let k = Keys::of(q, FIXES);
+    let (mut fix_rows, mut fixes_table) = k.view::<&Red>().summary(&all);
+    table::page(
+        &mut fix_rows,
+        &mut fixes_table,
+        k.page(),
         layout::page_rows("fixes"),
     );
-    let view = View::new::<Alert>(&q.q, &q.s, &q.sort, &q.dir);
-    let (rows, table) = view.summary(&a.firing);
+    a.fixes.summary = fixes.summary.clone();
+    let (rows, table) = Keys::of(q, "").view::<Alert>().summary(&a.firing);
     serde_json::to_string(&Shown {
         alerts: &a,
         rows,
         table,
         watches_table,
         history_table,
+        fix_rows,
         fixes_table,
+        pending_table,
     })
     .unwrap_or_else(|e| failed(&["rows"], e.to_string()))
 }
@@ -148,7 +156,14 @@ fn render(mut a: Alerts, q: &Query) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hub_core::reds::Red;
+
+    /// A request's query, as `name=value` pairs.
+    fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
 
     #[test]
     fn the_body_is_the_tab_with_the_firing_rows_its_view_keeps() {
@@ -162,14 +177,8 @@ mod tests {
             firing: vec![row("delta", "no owner"), row("echo", "error")],
             ..Default::default()
         };
-        let v: serde_json::Value = serde_json::from_str(&render(
-            a,
-            &Query {
-                s: "error".into(),
-                ..Default::default()
-            },
-        ))
-        .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&render(a, &query(&[("s", "error")]))).unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
         assert_eq!(v["rows"][0]["what"]["text"], "echo");
         assert_eq!(
@@ -211,11 +220,7 @@ mod tests {
             history: vec![page("Sentinel: board-open"), page("Sentinel: disk")],
             ..Default::default()
         };
-        let q = Query {
-            ws: "ok".into(),
-            hq: "board".into(),
-            ..Default::default()
-        };
+        let q = query(&[("ws", "ok"), ("hq", "board")]);
         let v: serde_json::Value = serde_json::from_str(&render(a.clone(), &q)).unwrap();
         assert_eq!(v["watches"].as_array().unwrap().len(), 1);
         assert_eq!(v["watches"][0]["name"], "disk");
@@ -225,11 +230,7 @@ mod tests {
         assert_eq!(v["history"][0]["text"], "Sentinel: board-open");
         assert_eq!(v["history_table"]["total"], 2);
         // Negative control: the plain keys are Firing's, and leave both tables whole.
-        let plain = Query {
-            q: "board".into(),
-            s: "ok".into(),
-            ..Default::default()
-        };
+        let plain = query(&[("q", "board"), ("s", "ok")]);
         let v: serde_json::Value = serde_json::from_str(&render(a, &plain)).unwrap();
         assert_eq!(v["watches"].as_array().unwrap().len(), 3);
         assert_eq!(v["history"].as_array().unwrap().len(), 2);
@@ -243,7 +244,7 @@ mod tests {
                 open: (0..n)
                     .map(|i| Red {
                         slug: format!("ar-{i}"),
-                        outcome: "open".into(),
+                        outcome: "fixing".into(),
                         ..Default::default()
                     })
                     .collect(),
@@ -252,24 +253,86 @@ mod tests {
             ..Default::default()
         };
         let body = |a: Alerts, fpg: &str| -> serde_json::Value {
-            let q = Query {
-                fpg: fpg.into(),
-                ..Default::default()
-            };
-            serde_json::from_str(&render(a, &q)).unwrap()
+            serde_json::from_str(&render(a, &query(&[("fpg", fpg)]))).unwrap()
         };
         let v = body(fixes(per + 3), "");
-        assert_eq!(v["fixes"]["open"].as_array().unwrap().len(), per);
-        assert_eq!(v["fixes"]["open"][0]["slug"], "ar-0");
+        assert_eq!(v["fix_rows"].as_array().unwrap().len(), per);
+        assert_eq!(v["fix_rows"][0]["slug"], "ar-0");
         assert_eq!(v["fixes_table"]["pager"]["pages"], 2);
         assert_eq!(v["fixes_table"]["shown"], per + 3);
+        assert_eq!(
+            v["fixes"]["open"],
+            serde_json::json!([]),
+            "the rows go once, as fix_rows"
+        );
         let v = body(fixes(per + 3), "2");
-        assert_eq!(v["fixes"]["open"].as_array().unwrap().len(), 3);
-        assert_eq!(v["fixes"]["open"][0]["slug"], format!("ar-{per}"));
+        assert_eq!(v["fix_rows"].as_array().unwrap().len(), 3);
+        assert_eq!(v["fix_rows"][0]["slug"], format!("ar-{per}"));
         assert_eq!(v["fixes_table"]["pager"]["page"], 2);
         // negative control: a list that fits on one page sends no pager.
         let v = body(fixes(3), "");
-        assert_eq!(v["fixes"]["open"].as_array().unwrap().len(), 3);
+        assert_eq!(v["fix_rows"].as_array().unwrap().len(), 3);
         assert!(v["fixes_table"].get("pager").is_none());
+    }
+
+    #[test]
+    fn fixes_and_the_spooled_pages_take_their_own_view_keys() {
+        let red = |slug: &str, project: &str, outcome: &str| Red {
+            slug: slug.into(),
+            project: project.into(),
+            outcome: outcome.into(),
+            ..Default::default()
+        };
+        let page = |priority: &str, title: &str| Pending {
+            at: "2026-12-07T10:00:00Z".into(),
+            priority: priority.into(),
+            title: hub_core::display::Shown::name(title),
+        };
+        let a = Alerts {
+            fixes: Reds {
+                open: vec![
+                    red("ar-1", "dotfiles", "fixing"),
+                    red("ar-2", "game", "queued"),
+                ],
+                settled: vec![red("ar-3", "dotfiles", "fixed")],
+                ..Default::default()
+            },
+            pending: vec![
+                page("high", "Sentinel: spend"),
+                page("-", "clear Needs you"),
+            ],
+            ..Default::default()
+        };
+        let v: serde_json::Value = serde_json::from_str(&render(
+            a.clone(),
+            &query(&[("fq", "project:dotfiles"), ("pq", "priority:high")]),
+        ))
+        .unwrap();
+        let slugs: Vec<&str> = v["fix_rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["slug"].as_str().unwrap())
+            .collect();
+        assert_eq!(slugs, ["ar-1"], "a facet keeps only its open fixes");
+        assert_eq!(v["fixes_table"]["total"], 3, "the summary counts every fix");
+        assert_eq!(v["pending"].as_array().unwrap().len(), 1);
+        assert_eq!(v["pending"][0]["title"]["text"], "Sentinel: spend");
+        assert_eq!(v["pending_table"]["total"], 2);
+        let v: serde_json::Value = serde_json::from_str(&render(
+            a.clone(),
+            &query(&[("fs", "settled"), ("ps", "clear")]),
+        ))
+        .unwrap();
+        assert_eq!(v["fix_rows"][0]["slug"], "ar-3", "the settled chip");
+        assert_eq!(
+            v["pending"][0]["title"]["text"], "clear Needs you",
+            "the clear chip"
+        );
+        // Negative control: Firing's plain keys leave both whole.
+        let v: serde_json::Value =
+            serde_json::from_str(&render(a, &query(&[("q", "dotfiles")]))).unwrap();
+        assert_eq!(v["fix_rows"].as_array().unwrap().len(), 2);
+        assert_eq!(v["pending"].as_array().unwrap().len(), 2);
     }
 }

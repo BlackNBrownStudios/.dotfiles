@@ -17,19 +17,31 @@ const LOG_PARTS = [];
 // rule 10), and an event for a hidden one marks it stale for when its inner tab opens.
 const logShows = (sec) => st.tab === "log" && innerShown("log", homeOf("log", sec));
 
-const refreshAgents = coalesce(async () => {
-  st.agents = await api("/api/agents");
-  refreshWaiting();
-  sst.render();
-  if (st.tab === "home") renderHome();
-  // A session coming or going changes which queue rows have an Open button.
-  if (st.tab === "flow") qst.render();
-  if (st.sel) {
-    const a = st.agents.find((x) => x.target === st.sel.target);
-    if (a) { st.sel = a; renderHead(); }
-    else if (!st.sel.paneless) { $("d-dot").className = "dot"; $("d-name").textContent = st.sel.target + " (gone)"; }
-  }
+// The sessions the sidebar lists, read through query.js on every page (the sidebar always shows):
+// the browser keeps them, so a page opened again lists them at once, and a `sessions` event or the
+// `agents` cache landing (QUERY_READY) reads them again, one read out at a time.
+const AGENTS = "/api/agents";
+const takeAgents = (p) => { if (Array.isArray(p?.data)) st.agents = p.data; };
+takeAgents(queryPeek(AGENTS));
+const agentsQ = queryTab("agents", {
+  shown: () => true,
+  reads: () => [AGENTS],
+  got: takeAgents,
+  draw() {
+    refreshWaiting();
+    sst.render();
+    if (st.tab === "home") renderHome();
+    // A session coming or going changes which queue rows have an Open button.
+    if (st.tab === "flow") qst.render();
+    if (st.sel) {
+      const a = st.agents.find((x) => x.target === st.sel.target);
+      if (a) { st.sel = a; renderHead(); }
+      else if (!st.sel.paneless) { $("d-dot").className = "dot"; $("d-name").textContent = st.sel.target + " (gone)"; }
+    }
+  },
 });
+// Resolves when the read has landed (a catch-up waits on it).
+const refreshAgents = () => agentsQ.refresh();
 
 // Approve a session's open plan dialog from a Waiting card or a Queue row: the action table's
 // approve-plan on the shared action bar, which asks once. The bar is keyed by the session, so every
@@ -41,7 +53,7 @@ function approveButtons(a) {
 
 // The accounts a move can pick (hub-core session_actions::options).
 st.accounts = [];
-api("/api/session-options").then((o) => { st.accounts = o.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
+query("/api/session-options").then((o) => { st.accounts = o?.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
 
 // A fold opened on a phone stays open across redraws. Only then: a wide screen has them all open.
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.pfold") && isPhone()) PFOLD[e.target.dataset.pf] = e.target.open; }, true);
@@ -96,7 +108,7 @@ $("ask-pin").addEventListener("keydown", (e) => answerOnEnter(e));
 
 function select(a) {
   if (st.sel) markSeen(st.sel.session);
-  st.sel = a; st.start = null; st.end = null;
+  st.sel = a; st.start = null; st.end = null; newer.at = null;
   markSeen(a.session);
   showView(a.host ? "screen" : "transcript");
   $("main").classList.add("open");
@@ -112,7 +124,7 @@ function select(a) {
 // then calls inner(), whose render of the shown inner tab fills its board.
 function overview() {
   if (st.sel) markSeen(st.sel.session);
-  st.sel = null; st.start = null; st.end = null;
+  st.sel = null; st.start = null; st.end = null; newer.at = null;
   $("d-dot").hidden = $("v-seg").hidden = true;
   $("acts").hidden = true;
   $("compose").hidden = true;
@@ -133,12 +145,12 @@ async function load() {
   if (st.view === "screen") return loadScreen();
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
-  try { page = await api(`/api/transcript?t=${encodeURIComponent(a.target)}`); }
+  try { page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}`, { stale: 0 }); }
   catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
   if (!still()) return;
-  st.start = page.start; st.end = page.end;
+  st.start = page.start; st.end = page.end; newer.at = null;
   convoReset();
-  $("scroll").innerHTML = olderHtml() + `<div id="convo">${convoHtml(page.events)}</div>`;
+  $("scroll").innerHTML = olderHtml() + `<div id="convo">${convoHtml(page.events)}</div><div id="newer-err"></div>`;
   // The newest step group is what the agent is doing now, so it starts open.
   const groups = $("convo").querySelectorAll("details.steps"), last = groups[groups.length - 1];
   if (last && last === $("convo").lastElementChild) last.open = true;
@@ -160,12 +172,13 @@ function watchOlder() {
   if (b) olderSeen.observe(b);
 }
 
-const loadOlder = coalesce(async () => {
+// The disabled button is the guard: one read of older events at a time.
+async function loadOlder() {
   const a = st.sel, s = $("scroll"), btn = $("older");
   if (!a || !btn || st.view !== "transcript" || btn.disabled) return;
   let page;
   btn.disabled = true; btn.textContent = "Reading older";
-  try { page = await api(`/api/transcript?t=${encodeURIComponent(a.target)}&before=${st.start}`); }
+  try { page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}&before=${st.start}`, { stale: 0 }); }
   catch (err) { btn.disabled = false; btn.textContent = `Older (${err.message}), tap to retry`; return; }
   if (st.sel !== a || st.view !== "transcript") return;
   const prevH = s.scrollHeight;
@@ -174,7 +187,7 @@ const loadOlder = coalesce(async () => {
   if (st.start > 0) { btn.disabled = false; btn.textContent = "Older"; } else btn.remove();
   s.scrollTop += s.scrollHeight - prevH; // keep the reader where they were
   watchOlder();
-});
+}
 
 $("scroll").addEventListener("click", (e) => {
   if (!st.sel || st.view !== "transcript") return;
@@ -193,28 +206,61 @@ function jumpShow(on) {
 $("jump").onclick = () => { toBottom($("scroll")); jumpShow(false); };
 $("scroll").addEventListener("scroll", () => { if (!$("jump").hidden && atBottom($("scroll"))) jumpShow(false); }, { passive: true });
 
-const loadNewer = coalesce(async () => {
-  const a = st.sel;
-  if (!a || st.view !== "transcript" || st.end === null || !$("convo")) return;
-  const stick = atBottom($("scroll"));
-  const page = await api(`/api/transcript?t=${encodeURIComponent(a.target)}&after=${st.end}`);
-  if (st.sel !== a) return;
-  if (page.start !== st.end) { load(); return; } // fell too far behind: server sent the newest page
-  st.end = page.end;
-  if (page.events.length) {
-    convoAppend($("convo"), page.events);
-    if (stick) toBottom($("scroll")); else jumpShow(true);
-  }
+// The events after the last one drawn, appended as each read lands: query.js's read under its own
+// key (`#newer`, so the whole page's and an older page's reads never take it), from `newer.at`. An
+// event moves `at` to the end drawn and marks the key stale. query.js shares a read out, and a mark
+// while one is out reads once more after it lands (from the end that read brought), so a storm of
+// writes costs one trailing read and the last write is never missed; a read that lands unmarked
+// clears `at`, so no later mark or show reads an old end. A failed read says so under the conversation until the next one lands. The
+// transcript stays in memory only.
+const newer = { at: null, rev: 0 };
+const newerPath = () => (st.sel && st.view === "transcript" && newer.at !== null ? `/api/transcript?t=${encodeURIComponent(st.sel.target)}&after=${newer.at}#newer` : null);
+const newerQ = queryTab("transcript", {
+  shown: () => !!newerPath() && !!$("convo"),
+  reads: () => [newerPath()],
+  keep: false,
+  got(p, path) {
+    if (!path || p.path !== path || p.data === undefined || p.rev === newer.rev) return;
+    newer.rev = p.rev;
+    const page = p.data;
+    if (page.start !== st.end) { load(); return; } // fell too far behind: server sent the newest page
+    const stick = atBottom($("scroll"));
+    st.end = page.end;
+    newer.at = p.stale ? st.end : null; // marked while out: read on from the new end; else nothing left to read
+    const box = $("newer-err"); if (box) box.innerHTML = ""; // a read landed: no error to show
+    if (page.events.length) {
+      convoAppend($("convo"), page.events);
+      if (stick) toBottom($("scroll")); else jumpShow(true);
+    }
+  },
+  draw() {
+    const path = newerPath(), p = path && queryPeek(path), box = $("newer-err");
+    if (box) box.innerHTML = p && p.err && p.errPath === path ? errPanel(`Newer events ${NOT_READ}: ${p.err}`) : "";
+  },
 });
+function loadNewer() {
+  if (!st.sel || st.view !== "transcript" || st.end === null || !$("convo")) return Promise.resolve();
+  newer.at = st.end;
+  queryStale(newerPath());
+  return newerQ.read();
+}
 
-const loadScreen = coalesce(async () => {
-  const a = st.sel;
-  if (!a || st.view !== "screen") return;
-  const text = await api(`/api/screen?t=${encodeURIComponent(a.target)}`);
-  if (st.sel !== a) return;
-  $("scroll").innerHTML = `<pre id="screen">${esc(String(text).replace(/\s+$/, ""))}</pre>`;
-  toBottom($("scroll"));
+// The open session's screen, whole each read: query.js shares a read out and reads once more after
+// it when a `sessions` event marked it stale meanwhile. A failed read shows above the last screen.
+const screenPath = () => (st.sel && st.view === "screen" ? `/api/screen?t=${encodeURIComponent(st.sel.target)}` : null);
+const screenQ = queryTab("screen", {
+  shown: () => !!screenPath(),
+  reads: () => [screenPath()],
+  keep: false,
+  draw() {
+    const path = screenPath(), p = path && queryPeek(path);
+    if (!p || (p.path !== path && p.errPath !== path)) return;
+    const text = p.path === path && p.data !== undefined ? `<pre id="screen">${esc(String(p.data).replace(/\s+$/, ""))}</pre>` : "";
+    $("scroll").innerHTML = (p.err ? errPanel(p.err, { card: true }) : "") + text;
+    toBottom($("scroll"));
+  },
 });
+const loadScreen = () => screenQ.refresh();
 
 function showView(v) {
   st.view = v;
@@ -250,8 +296,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "ops", "alerts", "infra", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "agents", "flow", "sessions", "log", "costs", "stack", "settings", "ops", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "ops": "ops", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
@@ -622,17 +668,16 @@ function catchUp(read) {
 function dispatch(ev) {
   // A server cache landed a refresh behind the answer it gave (cache.rs): the reads made from it
   // are stale (query.js QUERY_READY), and a shown one reads again and gets the fresh answer from
-  // memory. A tab not yet on query.js reads everything again. The sidebar is its own cache.
+  // memory (the sidebar's /api/agents too).
   if (ev.kind === "ready") {
-    if (ev.of === "agents") return refreshAgents();
     queryReady(ev.of);
-    if (TABS[st.tab] && !TABS[st.tab].query) TABS[st.tab].onEvent({ kind: "resync" });
     return null;
   }
   let read = null;
   if (ev.kind === "sessions" || ev.kind === "resync") {
     read = refreshAgents();
-    if (st.view === "screen") loadScreen();
+    // A resync reads the screen once, below with the transcript.
+    if (ev.kind === "sessions" && st.view === "screen") loadScreen();
   }
   if (ev.kind === "asks" || ev.kind === "resync") {
     refreshAsks();
@@ -647,7 +692,7 @@ function dispatch(ev) {
   return read;
 }
 
-// A page in a background browser tab reads nothing: events (and poll ticks, ui.js) that arrive
+// A page in a background browser tab reads nothing: events (and timer ticks, query.js) that arrive
 // while it is hidden only mark it behind, and coming back into view replays them as one resync.
 // A dashboard left open all day then costs the server nothing until someone looks at it.
 let behind = false;
@@ -669,6 +714,9 @@ function connect() {
     const read = refreshAgents();
     refreshAsks();
     if (st.sel) load();
+    // The action table (GET /api/action) is the server binary's own: it changes only with a new
+    // one, which drops the stream, and no event names it. So a reopen after a drop reads it again.
+    if (was) abRead();
     if (was) catchUp(read); else showConn();
     drawnCheck();
   };
