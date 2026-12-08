@@ -38,7 +38,7 @@ pub fn sheet_path(dir: &Path) -> PathBuf {
 /// The two are not symmetric. `Human` is the QUEUE - every open item, whoever does it, and
 /// where done-ness is recorded. `Agent` is the WORKING board - subtasks and state under a
 /// queue row, so interrupted work can be resumed. Neither is a filtered view of the other.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Lane {
     Human,
     Agent,
@@ -48,11 +48,32 @@ impl Lane {
     /// The directory whose task sheet this lane reads and writes.
     ///
     /// One parser, two paths: `project_tasks::task_sheet` resolves any dir carrying a
-    /// `## Tasks`, and the agent scaffold carries one deliberately for this reason.
+    /// `## Tasks`, and the agent scaffold carries one deliberately for this reason. A
+    /// [`one_sheet`] project has one path: both lanes are its own sheet, and a row's `#owner/`
+    /// (else human, the file it sits in) tells them apart.
     pub(crate) fn dir(self, project: &Path) -> PathBuf {
         match self {
-            Lane::Human => project.to_path_buf(),
-            Lane::Agent => projects::agent_dir(project),
+            Lane::Agent if !one_sheet(project) => projects::agent_dir(project),
+            _ => project.to_path_buf(),
+        }
+    }
+
+    /// The lane that is not this one.
+    pub(crate) fn other(self) -> Lane {
+        match self {
+            Lane::Human => Lane::Agent,
+            Lane::Agent => Lane::Human,
+        }
+    }
+
+    /// The lanes a reader of both sheets walks for `project`: both, or the human sheet alone in a
+    /// [`one_sheet`] project, so its one file is read once. Such a reader takes each row's lane
+    /// from [`row_lane`].
+    pub(crate) fn sheets(project: &Path) -> &'static [Lane] {
+        if one_sheet(project) {
+            &[Lane::Human]
+        } else {
+            &[Lane::Human, Lane::Agent]
         }
     }
 
@@ -63,13 +84,128 @@ impl Lane {
             Lane::Agent => "agent",
         }
     }
+
+    /// The lane a `human` or `agent` word names, any case; None for any other word.
+    pub(crate) fn parse(word: &str) -> Option<Lane> {
+        match word.to_ascii_lowercase().as_str() {
+            "human" => Some(Lane::Human),
+            "agent" => Some(Lane::Agent),
+            _ => None,
+        }
+    }
+
+    /// The `#owner/<human|agent>` tag that names this lane as a row's owner.
+    pub(crate) fn owner_tag(self) -> String {
+        format!("#{OWNER}{}", self.name())
+    }
+}
+
+/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row,
+/// whichever sheet it sits on (plan ar-7683). Until every row carries one, a row with none is
+/// owned by its file's lane ([`owner_or`]).
+pub(crate) const OWNER: &str = "owner/";
+
+/// The values of every `#owner/` tag before the row's marker, lower-cased, valid or not: a tag
+/// inside a proof stamp is record, not routing.
+pub(crate) fn owner_words(line: &str) -> Vec<String> {
+    let head = line.find("<!--").map_or(line, |i| &line[..i]);
+    md::find_hashtags(head)
+        .into_iter()
+        .filter_map(|t| t.strip_prefix(OWNER).map(str::to_string))
+        .collect()
+}
+
+/// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
+/// (`notes doctor --projects` lists that one). The first tag wins, as the shell reader
+/// `row_owner_set` (`.local/lib/row-tags.sh`) reads it.
+pub(crate) fn owner_of(line: &str) -> Option<Lane> {
+    owner_words(line).first().and_then(|w| Lane::parse(w))
+}
+
+/// Who does the row: its `#owner/` tag, else the lane of the sheet `file` it sits on.
+pub(crate) fn owner_or(line: &str, file: Lane) -> Lane {
+    owner_of(line).unwrap_or(file)
+}
+
+/// The lane of a row read from sheet `sheet`: that sheet, or on one sheet (`one`, the project's
+/// [`one_sheet`] read once by the caller) the row's owner, since there both lanes are one file.
+pub(crate) fn row_lane(line: &str, sheet: Lane, one: bool) -> Lane {
+    if one {
+        owner_or(line, sheet)
+    } else {
+        sheet
+    }
+}
+
+/// [`row_lane`] for a row of `project`'s sheet `sheet`, for a caller that has not read
+/// [`one_sheet`] already.
+pub(crate) fn lane_at(line: &str, sheet: Lane, project: &Path) -> Lane {
+    row_lane(line, sheet, one_sheet(project))
+}
+
+/// The head line that puts a project in one-sheet mode (plan ar-7683-p4): its own sheet holds
+/// every row, each carrying its `#owner/`, and it has no `agent/README.md`. Written by
+/// `notes ptask <p> one-sheet --apply`.
+pub(crate) const ONE_SHEET: &str = "Sheet: one";
+
+/// Does a sheet's head (the lines above its first `## `) carry the [`ONE_SHEET`] line?
+pub(crate) fn is_marked(content: &str) -> bool {
+    content
+        .lines()
+        .take_while(|l| !l.starts_with("## "))
+        .any(|l| l.trim() == ONE_SHEET)
+}
+
+/// Is `project` on one sheet: its task sheet (the file every verb writes) carries [`ONE_SHEET`]
+/// and it has no agent sheet. Both, so an agent sheet written after the move is read, never
+/// lost. The stat comes first: every project still on two sheets answers without a read.
+pub(crate) fn one_sheet(project: &Path) -> bool {
+    !sheet_path(project).exists()
+        && crate::project_tasks::task_sheet(project)
+            .and_then(|s| fs::read_to_string(s).ok())
+            .is_some_and(|c| is_marked(&c))
+}
+
+/// `block` with each open row owned by `lane` when the add lands on a [`one_sheet`] project's
+/// agent lane: there the file no longer says who does a row, so the tag must. A row whose own
+/// tag names an owner keeps it.
+pub(crate) fn stamp_lane(block: Vec<String>, lane: Lane, project: &Path) -> Vec<String> {
+    if lane != Lane::Agent || !one_sheet(project) {
+        return block;
+    }
+    block
+        .into_iter()
+        .map(|l| {
+            if md::is_open_task(&l) && owner_words(&l).is_empty() {
+                md::add_tag(&l, &lane.owner_tag())
+            } else {
+                l
+            }
+        })
+        .collect()
+}
+
+/// `text` owned by `who`: its `#owner/` tag added when it has none. Refuses a text whose own tag
+/// names another owner, so `ptask add --owner` never writes two.
+pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
+    let Some(who) = who else {
+        return Ok(text.to_string());
+    };
+    match owner_words(text).first() {
+        None => Ok(md::add_tag(text, &who.owner_tag())),
+        Some(w) if Lane::parse(w) == Some(who) => Ok(text.to_string()),
+        Some(w) => anyhow::bail!(
+            "the text says #{OWNER}{w} and --owner says {}: give one owner, so nothing was added",
+            who.name()
+        ),
+    }
 }
 
 /// The body a fresh agent sheet starts with: title, a link home, and the empty sections. No
 /// `Version:` line: the board follows its sheet, whose `Version:` an untagged row belongs to.
 ///
-/// Deliberately the same skeleton `projects::sheet_body` writes for the human, because every
-/// reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
+/// Deliberately the skeleton `projects::sheet_body` writes for the human, less its typing slot,
+/// because every reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
 /// human sheet's reader. A different skeleton here would mean a second parser, and a second
 /// parser is a second set of bugs.
 fn body(project: &str, home: &str) -> String {
@@ -80,7 +216,7 @@ fn body(project: &str, home: &str) -> String {
     };
     format!(
         "# {project} - agent board\n{link}\n{}",
-        crate::sheet::skeleton()
+        crate::sheet::board_skeleton()
     )
 }
 
@@ -91,7 +227,7 @@ fn body(project: &str, home: &str) -> String {
 /// under the agents mid-task.
 pub fn ensure(dir: &Path, project: &str, home: &str) -> Result<bool> {
     let path = sheet_path(dir);
-    if path.exists() {
+    if path.exists() || one_sheet(dir) {
         return Ok(false);
     }
     if let Some(parent) = path.parent() {
@@ -569,7 +705,13 @@ pub fn ensure_pair(
     let Ok(content) = fs::read_to_string(&sheet) else {
         return Ok(());
     };
-    let mut head = vec![link_line(agent_home)];
+    // A one-sheet project has no agent board to link: `with_head` drops the line.
+    let one = one_sheet(dir);
+    let mut head = vec![if one {
+        String::new()
+    } else {
+        link_line(agent_home)
+    }];
     head.extend(docs.lines().map(str::to_string));
     if let Some(out) = with_head(&content, &head) {
         md::write_atomic(&sheet, &out)?;
@@ -591,11 +733,14 @@ fn vault_rel(vault: &Path, file: &Path) -> String {
 }
 
 /// One project's agent sheet, created if absent, with the home link `ensure_all` would give
-/// it.
+/// it; a [`one_sheet`] project's own sheet.
 ///
 /// The on-demand path for `ptask --agent`, and it goes through `ensure` rather than
 /// `project_tasks::ensure_task_sheet`: that one scaffolds a bare sheet with no link home.
 pub fn ensure_for(p: &crate::config::Profile, dir: &Path, project: &str) -> Result<PathBuf> {
+    if one_sheet(dir) {
+        return crate::project_tasks::ensure_task_sheet(dir, project);
+    }
     let home = crate::project_tasks::task_sheet(dir)
         .map(|s| vault_rel(&p.vault, &s))
         .unwrap_or_default();
@@ -660,7 +805,43 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_sheet_is_the_same_skeleton_the_human_gets() {
+    fn a_rows_owner_is_its_owner_tag_else_its_files_lane() {
+        let tagged = "- [ ] fix(x): y #high #owner/Agent <!-- id:dm-1 -->";
+        assert_eq!(owner_of(tagged), Some(Lane::Agent));
+        assert_eq!(owner_or(tagged, Lane::Human), Lane::Agent);
+        // NEGATIVE CONTROL: no tag, a tag in the proof stamp, or a value that is no lane: the file.
+        for line in [
+            "- [ ] fix(x): y #high <!-- id:dm-1 -->",
+            "- [x] fix(x): y #high <!-- id:dm-1 moved from #owner/agent -->",
+            "- [ ] fix(x): y #owner/bob <!-- id:dm-1 -->",
+        ] {
+            assert_eq!(owner_of(line), None, "{line}");
+            assert_eq!(owner_or(line, Lane::Human), Lane::Human, "{line}");
+        }
+        assert_eq!(
+            owner_words("- [ ] a #owner/bob #owner/human"),
+            ["bob", "human"]
+        );
+    }
+
+    #[test]
+    fn with_owner_adds_one_owner_tag_and_refuses_a_second() {
+        let row = "fix(x): y #high";
+        assert_eq!(with_owner(row, None).unwrap(), row);
+        assert_eq!(
+            with_owner(row, Some(Lane::Agent)).unwrap(),
+            "fix(x): y #high #owner/agent"
+        );
+        let owned = "fix(x): y #owner/agent";
+        assert_eq!(with_owner(owned, Some(Lane::Agent)).unwrap(), owned);
+        let err = with_owner(owned, Some(Lane::Human))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing was added"), "{err}");
+    }
+
+    #[test]
+    fn a_fresh_board_is_the_human_skeleton_less_its_slot() {
         let b = body("notes-cockpit", "lab/projects/current/notes-cockpit/README");
         assert!(
             b.starts_with("# notes-cockpit - agent board\nHuman sheet: "),
@@ -670,7 +851,11 @@ mod tests {
             !b.contains("Version:"),
             "the board follows its sheet's version:\n{b}"
         );
-        assert!(b.ends_with(&crate::sheet::skeleton()), "{b}");
+        assert!(b.ends_with(&crate::sheet::board_skeleton()), "{b}");
+        assert!(
+            !b.lines().any(crate::md::is_empty_unchecked),
+            "no slot on a board:\n{b}"
+        );
         // The human's reader must find the section, or nothing downstream sees this file.
         assert!(crate::sheet::has_tasks(&b), "{b}");
     }

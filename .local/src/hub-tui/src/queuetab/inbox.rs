@@ -98,7 +98,7 @@ fn row(l: &InboxLine, v: &QueueView, p: Palette) -> Vec<Cell> {
     vec![
         (if ok { "[x]" } else { "[ ]" }).into(),
         l.from.clone().into(),
-        l.source.into(),
+        l.source.to_string().into(),
         l.text.clone().into(),
         says,
     ]

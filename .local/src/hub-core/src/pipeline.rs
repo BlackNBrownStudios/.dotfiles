@@ -74,6 +74,45 @@ pub struct CapToday {
     pub rows: Vec<CapRow>,
 }
 
+/// One board's promotions over 24h.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct BoardCount {
+    pub project: String,
+    pub n: u64,
+}
+
+/// One reason the promote stage held or refused rows over 24h, and how many.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct PromoteWhy {
+    /// `held` or `refused`.
+    pub action: String,
+    pub why: String,
+    pub n: u64,
+}
+
+/// The promote stage's own events over 24h (fleet-bench `pipeline_gates`, from the chain event
+/// log), with the low water that bounds it and the machine that runs it.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct PromoteDay {
+    pub promoted: u64,
+    pub held: u64,
+    pub refused: u64,
+    /// Minutes since the last promotion; None when none fell in the window.
+    pub last_min: Option<f64>,
+    /// The boards most promoted from, most first (top 4).
+    #[serde(default)]
+    pub by_board: Vec<BoardCount>,
+    /// The top 3 held and refused reasons.
+    #[serde(default)]
+    pub why_top: Vec<PromoteWhy>,
+    /// `dispatch.LOW_WATER`; None when the setting could not be read.
+    pub low_water: Option<u64>,
+    /// The queued step's count when the snapshot was taken.
+    pub queued: Option<u64>,
+    /// The fleet lease holder, the machine that promotes; None when unread.
+    pub holder: Option<String>,
+}
+
 /// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
@@ -115,6 +154,9 @@ pub struct Step {
     /// The intake stage's cap counts today; None when `notes ingest cap` could not be read.
     #[serde(default)]
     pub cap_today: Option<CapToday>,
+    /// The promote stage's 24h counts; None when the chain event log could not be read.
+    #[serde(default)]
+    pub promote_24h: Option<PromoteDay>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
@@ -174,6 +216,14 @@ fn read_file(path: &Path) -> Result<Option<Pipeline>, String> {
 /// The snapshot. Ok(None) when fleet-bench has written none.
 pub fn read() -> Result<Option<Pipeline>, String> {
     read_file(&crate::boards::pipeline_snapshot())
+}
+
+/// When the snapshot `read` reads was last written, or None with none: a reader that keeps what it
+/// drew from the snapshot keys it by this.
+pub fn written() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::boards::pipeline_snapshot())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 /// The stamp: a clock time for today, with the date when the snapshot was last written on an
@@ -328,8 +378,12 @@ pub(crate) mod tests {
     fn the_stamp_says_when_the_snapshot_was_written() {
         let mut p = snapshot(&[("queued", 3, 60.0, 0.5)]);
         assert_eq!(p.as_of_label(), None, "unknown age adds nothing");
-        p.as_of = Some(Local::now().timestamp() - 60);
-        assert_eq!(p.as_of_label(), Some(clock(p.as_of.unwrap())));
+        let t = Local::now().timestamp() - 60;
+        p.as_of = Some(t);
+        // A minute ago is yesterday in the first minute of a day, so the label may carry the date
+        // (CI, 2026-12-08 00:00:05Z); the day rule is checked on a fixed clock below.
+        let label = p.as_of_label().unwrap();
+        assert!(label.ends_with(&clock(t)), "{label}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
-  source "$REPO_ROOT/.local/bin/agent-queue"
+  source "$REPO_ROOT/.local/src/agent-queue/agent-queue"
 }
 
 # stub_item <slug> <from>: one open, row-less queue item as `agent-queue list --json` prints it.

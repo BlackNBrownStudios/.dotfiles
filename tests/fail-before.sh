@@ -6,7 +6,7 @@
 #
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
-# but adds or changes a line outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
+# but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it, runs in a worktree of
 # the merge base, so the test meets the code before the fix. At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
@@ -42,7 +42,10 @@ BATS="$TESTS/vendor/bats-core/bin/bats"
 # cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches. A hunk that
 # only deletes lines touches the block it deleted from. When no block is touched but an added or changed
 # line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
-# outside blocks, or changes only the mode, counts none. raw is the description as written, what bats
+# outside blocks, changes only comments there (a `# shard-seconds:` declaration), or changes only the
+# mode, counts none. A `# bats ...` directive is not a comment: it changes which cases run. Why: a
+# declaration edit counted every case of four heavy files, about 3,100 s on one pool pod, cut at the
+# job's 10-minute guard (PR #4896, ar-7879). raw is the description as written, what bats
 # --filter matches; name is it unescaped, as TAP prints it. A one-line block (@test "x" { true; }) counts.
 cases() {
   awk 'FILENAME == ARGV[1] { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
@@ -53,7 +56,7 @@ cases() {
       raw = name
       if (q == "\"") gsub(/\\"/, "\"", name)
       start = FNR; hit = 0; open = 1; one = /\}[ \t]*$/; all[++n] = raw "\t" name }
-    !open && (FNR in ch) { outside = 1 }
+    !open && (FNR in ch) && (!/^[ \t]*#/ || /^[ \t]*#[ \t]*bats[ \t]/) { outside = 1 }
     open && ((FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
     open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit) { print all[n]; any = 1 } }
     END { if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
@@ -82,6 +85,17 @@ trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -r
 git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
+# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
+# a fresh worktree, and this image has no toolchain, so the base borrows this checkout's build too. It is
+# sound while the front only execs the base's own bash entry; a phase that ports a verb natively builds
+# the base's binary here instead, or the base would run this change's port.
+# shellcheck source=../.local/lib/crate-links.sh
+. "$ROOT/.local/lib/crate-links.sh"
+while IFS=$'\t' read -r _ t; do
+  t=${t#"$tree/base/"}
+  [ ! -e "$tree/base/$t" ] && [ -f "$ROOT/$t" ] || continue
+  mkdir -p "$tree/base/${t%/*}" && cp -p "$ROOT/$t" "$tree/base/$t"
+done < <(crate_links "$tree/base")
 
 total=0 real=0
 while read -r f; do

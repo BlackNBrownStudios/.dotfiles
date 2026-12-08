@@ -2,7 +2,6 @@
 # fleet-sessions waits (lib/facts.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
 # live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 74 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

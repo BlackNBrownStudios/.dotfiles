@@ -438,6 +438,26 @@ pub(crate) fn version_line(content: &str, v: V) -> String {
     format!("Version: {}{stage}", fmt_version(v))
 }
 
+/// `content` with the head `Version:` line naming `v`, its tags kept.
+pub(crate) fn set_version(content: &str, v: V) -> String {
+    let line = version_line(content, v);
+    let mut in_head = true;
+    let mut done = false;
+    let lines: Vec<&str> = content
+        .lines()
+        .map(|l| {
+            in_head &= !l.trim_start().starts_with("## ");
+            if in_head && !done && l.trim_start().starts_with("Version:") {
+                done = true;
+                &line
+            } else {
+                l
+            }
+        })
+        .collect();
+    format!("{}\n", lines.join("\n"))
+}
+
 /// The `## PRs` section a frozen note ends in: every PR named on the version's closed rows of
 /// both lanes, in row order and without repeats. A dropped row shipped nothing, so its PRs are
 /// left out. Empty when no row names one.
@@ -589,8 +609,9 @@ pub(super) fn align_agent_board(dir: &Path) -> Result<Option<String>> {
 }
 
 /// `notes projects --release <name> [--patch|--minor|--major] [--force]` - close the current
-/// version and open the next on the working sheet. With no level the bump is derived from what
-/// the version holds ([`derived_bump`]); a level given overrides it.
+/// version and open the next on the working sheet. With no level the version is numbered by
+/// what it holds ([`cut_version`]: the minor above the last frozen one when a feature closed in
+/// it) and the next opens as its patch; a level given bumps the next instead.
 ///
 /// 1. **Gate.** A version with open rows does not close: closing one means its work is
 ///    finished, or a human aimed it elsewhere with `notes ptask <name> move "<q>" --to <ver>`.
@@ -635,18 +656,12 @@ pub fn release(
         refuse_unplanned_rolls(t, cur, level.is_some() || next_at.is_some() || carry)?;
         return record_unplanned_tag(log, &dir, name, &content, t, cur);
     }
-    let ix = crate::epics::Index::of(&dir, Some(cur));
-    let (next, feature) = next_version_of(cur, &ix, level, next_at, renumber)?;
-    if let Some(f) = feature {
-        println!("bump: minor, a feature closed in {}: {f}", fmt_version(cur));
-    }
-    check_next_above_tag(tag, next, cur)?;
+    let n = numbered(&dir, name, content, cur, (level, next_at, renumber, tag))?;
+    let (content, cur, next, ix) = (n.content, n.cur, n.next, n.ix);
     // The note's name: the tag that shipped the version, else the version itself.
     let shipped = tag.unwrap_or(cur);
-    // The window's score, read before anything below moves a row.
     let today = chrono::Local::now().date_naive();
     let promised = target_of(&content).filter(|t| t.0 == cur);
-    let score = crate::window::scored(&dir, cur, &ix, today, promised)?;
 
     // The tag freezes what it shipped: each closed row goes by the first tag containing its
     // commit (`shipped`), so a late close of an earlier tag's work goes to that tag and a merge
@@ -671,6 +686,9 @@ pub fn release(
 
     // 2. the freeze
     let (frozen, append) = frozen_note_path(&dir, shipped, carry)?;
+    n.renumbered.map(|r| r.apply(&sheet)).transpose()?;
+    // The window's score, read under the version's own number before anything below moves a row.
+    let score = crate::window::scored(&dir, cur, &ix, today, promised)?;
     // Rows an earlier tag shipped go to that tag's version, notes first: a failure before the
     // sheet is written leaves them in both, and a re-run writes each id once.
     ship_earlier(&dir, name, &earlier, project_tasks::SHEET_DONE_ROWS)?;
@@ -738,29 +756,23 @@ pub(super) fn refuse_unplanned_rolls(t: V, cur: V, rolls: bool) -> Result<()> {
 }
 
 /// The version a release of `cur` opens: `--next` when given (checked by
-/// [`next_target_check`]), else `cur` bumped by `level`, or by [`derived_bump`] with no level.
-/// The second value is the closed feature that derived a minor bump, for the caller to print.
+/// [`next_target_check`]), else `cur` bumped by `level`, else the patch above `cur`. A version
+/// is numbered by its own epics when it is cut ([`cut_version`]), so the one after it always
+/// opens as a patch.
 pub(super) fn next_version_of(
     cur: V,
-    ix: &crate::epics::Index,
     level: Option<Bump>,
     next_at: Option<&str>,
     renumber: bool,
-) -> Result<(V, Option<String>)> {
+) -> Result<V> {
     match next_at {
         None if renumber => bail!("--renumber needs --next vX.Y.Z"),
-        None => {
-            let (bump, feature) = match level {
-                Some(l) => (l, None),
-                None => derived_bump(ix, cur),
-            };
-            Ok((next_version(Some(cur), bump), feature))
-        }
+        None => Ok(next_version(Some(cur), level.unwrap_or(Bump::Patch))),
         Some(v) => {
             let v = parse_version(v.trim())
                 .ok_or_else(|| anyhow::anyhow!("--next wants vX.Y.Z, got '{v}'"))?;
             next_target_check(v, cur, renumber)?;
-            Ok((v, None))
+            Ok(v)
         }
     }
 }

@@ -16,11 +16,11 @@ use crate::host_history::{self, HostHistory};
 use crate::host_now::{self, HostNow};
 use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
-use crate::machines::{Machine, DISK_LOW, MEM_HIGH};
+use crate::machines::Machine;
 use crate::run_detail;
 use crate::session_page::Part;
 use crate::table::{Row, Val};
-use crate::workload::{self, HostSplit};
+use crate::workload::{self, HostSpace};
 
 /// What the page says for a name the Machines table does not have.
 pub const NO_MACHINE: &str = "no machine named";
@@ -37,7 +37,7 @@ const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// part.
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
 pub struct SlotUse {
-    /// The runner's name, the pod kind, or a class of `workload::CLASSES`.
+    /// The runner's name, the pod kind, or a class of its split (`workload`).
     pub slot: String,
     /// A runner as `ci::runners_now` says it (busy, idle or off); a pod kind `busy` while one of
     /// its pods runs a job, `starting` while placed and not yet running, `reserved` for a
@@ -295,7 +295,7 @@ pub fn build(
         .map_err(|e| errors.push(format!("now: {e}")))
         .ok();
     let (recent_jobs, rebooted) = jobs(archive, boot_pods, m, &runners, &names, &mut errors);
-    let mut page_parts = parts(m, infra.space.host(&m.host), infra.grafana.as_deref(), now);
+    let mut page_parts = parts(m, &infra.space.host_or(m), infra.grafana.as_deref(), now);
     page_parts.extend(rebooted);
     let alerts = alerts
         .map(|a| naming(a, &names))
@@ -391,7 +391,7 @@ fn when(epoch: i64) -> String {
 }
 
 /// Its row as labelled parts: Now, CI, Up since, Grafana.
-fn parts(m: &Machine, split: Option<&HostSplit>, grafana: Option<&str>, at: u64) -> Vec<Part> {
+fn parts(m: &Machine, split: &HostSpace, grafana: Option<&str>, at: u64) -> Vec<Part> {
     let mut out = vec![];
     let now = match m.cpu {
         Some(cpu) => {
@@ -449,10 +449,10 @@ fn parts(m: &Machine, split: Option<&HostSplit>, grafana: Option<&str>, at: u64)
 }
 
 /// The Space part: `cores 6.9 of 16 busy (ci 5.8, apps 0.4), mem 39 of 64G, disk 190 of 500G
-/// free`, the classes being the machine's split (`workload`) and each reading it lacks said as
-/// no data; none for a machine with no reading at all.
-fn space(m: &Machine, split: Option<&HostSplit>) -> Option<Part> {
-    if [m.cpu, m.mem_used, m.disk_avail]
+/// free`, read off the machine's row of the Space table (`workload::HostSpace`), each reading it
+/// lacks said as no data; none for a machine with no reading at all.
+fn space(m: &Machine, h: &HostSpace) -> Option<Part> {
+    if [m.cpu, h.mem_used, h.disk_avail]
         .iter()
         .all(Option::is_none)
     {
@@ -460,10 +460,10 @@ fn space(m: &Machine, split: Option<&HostSplit>) -> Option<Part> {
     }
     let no = crate::reading::NO_DATA;
     // Each class using cores, the free ones left out: what the busy cores are.
-    let used: Vec<String> = split
-        .into_iter()
-        .flat_map(|h| &h.classes)
-        .filter(|u| u.class != "free")
+    let used: Vec<String> = h
+        .classes
+        .iter()
+        .filter(|u| u.class != workload::FREE)
         .filter_map(|u| {
             Some(format!(
                 "{} {}",
@@ -472,22 +472,21 @@ fn space(m: &Machine, split: Option<&HostSplit>) -> Option<Part> {
             ))
         })
         .collect();
-    let cores = match (workload::busy_cores(m), m.cores) {
+    let cores = match (h.busy, h.cores) {
         (Some(b), Some(c)) if used.is_empty() => format!("cores {} of {c:.0} busy", short(b)),
         (Some(b), Some(c)) => format!("cores {} of {c:.0} busy ({})", short(b), used.join(", ")),
         _ => format!("cores {no}"),
     };
-    let mem = match (m.mem_used, m.mem_total) {
+    let mem = match (h.mem_used, h.mem_total) {
         (Some(u), Some(t)) => format!("mem {} of {}G", whole(u / GIB), whole(t / GIB)),
         _ => format!("mem {no}"),
     };
-    let disk = match (m.disk_avail, m.disk_size) {
+    let disk = match (h.disk_avail, h.disk_size) {
         (Some(a), Some(s)) => format!("disk {} of {}G free", whole(a / GIB), whole(s / GIB)),
         _ => format!("disk {no}"),
     };
-    // Amber on the disk and memory it prints, so the colour and the numbers are one reading.
-    let low = matches!((m.disk_avail, m.disk_size), (Some(a), Some(s)) if s > 0.0 && a / s < DISK_LOW)
-        || matches!((m.mem_used, m.mem_total), (Some(u), Some(t)) if t > 0.0 && u / t >= MEM_HIGH);
+    // Amber on the disk and memory the row marks, so the colour and the numbers are one reading.
+    let low = h.hot.iter().any(|k| *k == "mem" || *k == "disk");
     Some(Part::new("Space", format!("{cores}, {mem}, {disk}")).warn(low))
 }
 
@@ -935,9 +934,10 @@ mod tests {
             ..Machine::default()
         };
         // 38% free on the printed disk while another disk is at 5%: plain.
-        assert!(!space(&m(38.0, 0.05), None).unwrap().warn);
+        let row = |m: &Machine| workload::Space::default().host_or(m);
+        assert!(!space(&m(38.0, 0.05), &row(&m(38.0, 0.05))).unwrap().warn);
         // 10% free on the printed disk: amber, whatever the fullest one says.
-        assert!(space(&m(10.0, 0.5), None).unwrap().warn);
+        assert!(space(&m(10.0, 0.5), &row(&m(10.0, 0.5))).unwrap().warn);
     }
 
     #[test]

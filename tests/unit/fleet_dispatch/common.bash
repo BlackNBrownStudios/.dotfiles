@@ -133,6 +133,11 @@ setup() {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
+  # What the k3s nodes' pods book (hub booked, read_booked): $NOTES_FIXTURE/hub.booked, else nothing booked; hub.rc,
+  # when present, is a cluster that did not answer.
+  stub hub '[ "$*" = "booked --json" ] || exit 2
+[ ! -e "$NOTES_FIXTURE/hub.rc" ] || { echo "hub booked: http://prom.test did not answer (curl exit status: 7)" >&2; exit "$(cat "$NOTES_FIXTURE/hub.rc")"; }
+cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub fleet-triage 'exit 0'
   stub fleet-shepherd 'exit 1'
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
@@ -203,7 +208,7 @@ started_item() {
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
-# `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
+# `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
@@ -251,7 +256,7 @@ case "${args[0]}" in
             tags_cased: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0]],
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
-            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
+            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""), owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // null),
             # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
             dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
@@ -271,9 +276,10 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
-    # and, on its second line, the reason notes says on stderr
-    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
+    # a sheet that refuses the row: touch $F/refuse.<project> (or $F/refuse.<project>.<lane>, one side only), or write
+    # notes' exit code in it (6: the gate or the daily cap) and, on its second line, the reason notes says on stderr
+    r="$F/refuse.$p"; [ -f "$r" ] || r="$F/refuse.$p.$lane"
+    [ "${args[2]}" != add ] || [ ! -f "$r" ] || { sed -n 2p "$r" >&2; exit "$(grep -m1 . "$r" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
     [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
     [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
@@ -752,6 +758,26 @@ regate_gh() {
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
+# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+steps_gh() {
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in
+api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+*"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
+*) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+}
+lost_rollup() {
+  local head=$1; shift
+  jq -cn --arg h "$head" '[["fast (1/2)", "FAILURE", 11, "10:00:00", "10:10:00"], ["lint", "SUCCESS", 12, "10:00:00", "10:01:00"], ["gate", "FAILURE", 13, "10:10:05", "10:10:09"]]
+    | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+        startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
+  jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
+  jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
+}
 ann() {
   local id=$1; shift
   printf '%s\n' "$@" "Process completed with exit code 1." |
@@ -1069,6 +1095,7 @@ all:
         fleet_place: ${2:-true}
       hosts:
         razer-laptop:
+          ${WORKER_AGENT_CPUS:+agent_cpus: $WORKER_AGENT_CPUS}
           fleet_first: ${3:-[]}
           fleet_harnesses: ${4:-[]}
           fleet_repos:

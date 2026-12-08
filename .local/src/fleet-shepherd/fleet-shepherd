@@ -133,7 +133,7 @@ SHEPHERD_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 RUN_LOCKED="${FLEET_SHEPHERD_RUN_LOCKED:-}"; unset FLEET_SHEPHERD_RUN_LOCKED
 NAME="${AGENTCTL_NAME:-shepherd}"
 # shellcheck source=../lib/shepherd-stores.sh
-. "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, and PARKED_DIR: claude-acct park's files (check, pass)
+. "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, TAKEOVERS, and PARKED_DIR: claude-acct park's files (check, pass)
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 LEASE="$LEDGER/.lease"
 BLOCKED="$LEDGER/.blocked"   # this pass's `fleet-assess --blocked` rows; .prev holds the last pass's
@@ -244,7 +244,6 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 # revisit when `fleet-shepherd stats` shows takeovers_24h and takeovers_failed_24h for a week. The tries
 # are the human's (ar-3741: two failed takeovers, then a page).
 : "${FLEET_SHEPHERD_TAKEOVER_MIN:=60}" "${FLEET_SHEPHERD_TAKEOVER_TRIES:=2}"
-TAKEOVERS="$LEDGER/.takeover" # close\t<branch>\t<epoch>\t<sid>: each window closed for takeover; page\t<sid>\t<fact>: each failed takeover, paged once
 BUDGETS="$LEDGER/.budget"     # <item>\t<budgets reached>\t<extended|parked|pending|left>: each checkpoint, once
 PRPARKS="$LEDGER/.pr-park"    # <session id>\t<pr ref>\t<pending|left>: the last outcome of each PR-wait park that did not take, logged on a change; a park that takes clears it
 SHARED_ITEMS="$LEDGER/.shared"  # <fact>\t<item slug | row:<board row>>: what owns each shared red episode

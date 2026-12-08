@@ -53,12 +53,19 @@ pub(super) type LaneRows = Vec<(Lane, String)>;
 pub(super) fn release_view(dir: &std::path::Path, want: V) -> (LaneRows, LaneRows) {
     let ver = crate::projects::fmt_version(want);
     let (mut open, mut closed) = (Vec::new(), Vec::new());
+    // On one sheet a row's lane is its owner ([`crate::agent_sheet::row_lane`]).
+    let one = crate::agent_sheet::one_sheet(dir);
+    let tag = |lane: Lane| move |l: String| (crate::agent_sheet::row_lane(&l, lane, one), l);
     for lane in [Lane::Human, Lane::Agent] {
         let ldir = lane.dir(dir);
-        if let Some(c) = project_tasks::task_sheet(&ldir).and_then(|s| fs::read_to_string(s).ok()) {
+        let live = lane == Lane::Human || !one;
+        if let Some(c) = project_tasks::task_sheet(&ldir)
+            .filter(|_| live)
+            .and_then(|s| fs::read_to_string(s).ok())
+        {
             let (o, d) = release_rows(&c, project_tasks::open_version_for(&ldir), want);
-            open.extend(o.into_iter().map(|l| (lane, l)));
-            closed.extend(d.into_iter().map(|l| (lane, l)));
+            open.extend(o.into_iter().map(tag(lane)));
+            closed.extend(d.into_iter().map(tag(lane)));
         }
         // The agent note holds both lanes' rolled-off rows, each under its own section.
         let agent_note = crate::projects::agent_note_path(dir, &ver);
@@ -70,7 +77,7 @@ pub(super) fn release_view(dir: &std::path::Path, want: V) -> (LaneRows, LaneRow
             }
             Lane::Agent => note_rows(&agent_note, |sheet| !sheet),
         };
-        closed.extend(rows.into_iter().map(|l| (lane, l)));
+        closed.extend(rows.into_iter().map(tag(lane)));
     }
     (open, closed)
 }

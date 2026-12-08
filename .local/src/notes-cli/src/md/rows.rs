@@ -12,6 +12,23 @@ pub(crate) const PRIORITIES: [(&str, &str, &str); 4] = [
     ("low", "#low", "### Low"),
 ];
 
+/// A Focus task set aside until its `#due` follow-up: `(#hashtag, lane heading)`. A state, not a
+/// priority, so a parked task keeps its priority tag and goes back to that lane when it comes
+/// due (`daily::follow_up`). Mirrored by markdown.lua (PARKED).
+pub(crate) const PARKED: (&str, &str) = ("#parked", "### Parked");
+
+/// Does `line` carry the [`PARKED`] tag (any case)?
+pub(crate) fn is_parked(line: &str) -> bool {
+    find_hashtags(line)
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(&PARKED.0[1..]))
+}
+
+/// `line` without its [`PARKED`] tag, in any case.
+pub(crate) fn unpark(line: &str) -> String {
+    cut_tags(line, |t| t.eq_ignore_ascii_case(&PARKED.0[1..])).0
+}
+
 /// The level a task has when nobody has said otherwise, as an index into [`PRIORITIES`].
 ///
 /// Every task carries a priority. Before this, an untagged task meant "unranked" and the
@@ -34,7 +51,7 @@ pub fn default_priority() -> &'static str {
 /// and the empty `- [ ] ` placeholder, are returned untouched. A sheet row gets no default: an
 /// untagged sheet row is untriaged, and triage gives it a real priority.
 ///
-/// The placeholder is the load-bearing exclusion: the sweep re-emits one every run, so
+/// The placeholder is the load-bearing exclusion: the sweep re-emits one on every human sheet, so
 /// tagging it would make each sweep differ from the one before it and the file would churn
 /// forever. Prose is excluded for a simpler reason: it is not a task and cannot have a
 /// priority.
@@ -325,8 +342,15 @@ pub fn retext_task(line: &str, text: &str) -> String {
 
 /// Normalised core text of a task line, for de-duplication. Case-folded [`task_text`];
 /// every matching path (`ptask done "<query>"`, carryover dedupe) depends on that folding.
+/// The `#owner/` tag goes too: a row is the same row whoever owns it, so an owner flip or an
+/// intake line stamped `#owner/agent` still twins the row it repeats.
 pub fn task_key(line: &str) -> String {
-    task_text(line).to_lowercase()
+    let owner = crate::agent_sheet::OWNER;
+    let (text, _) = cut_tags(&task_text(line), |t| {
+        t.get(..owner.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(owner))
+    });
+    text.trim().to_lowercase()
 }
 
 /// Insert `new_lines` directly under `## heading`. If the heading is absent,

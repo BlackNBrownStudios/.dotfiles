@@ -213,6 +213,43 @@ SH
   [ "$want" != WORKING ]
 }
 
+@test "end to end: a STALLED row the shepherd paged after a failed takeover reads takeover_paged until its fact moves on (ar-8000)" {
+  clean_fixture
+  queue_item running lab:s1
+  S="$REPO_ROOT/.local/bin/fleet-sessions"
+  run "$S" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  fact="$(jq -r .fact <<<"$output")"
+  mkdir -p "$FLEET_SHEPHERD_DIR"
+  # negative controls first: another session's page, a page of another fact, and a close line for the branch mark nothing
+  printf 'page\tsid-other\t%s\npage\tsid-9\tSTALLED PR #1 CI red @feat/y\nclose\tfeat/x\t1\tsid-9\n' "$fact" > "$FLEET_SHEPHERD_DIR/.takeover"
+  run "$S" --json
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  # takeover_sample's page line for this session and its current fact marks the row
+  printf 'page\tsid-9\t%s\n' "$fact" >> "$FLEET_SHEPHERD_DIR/.takeover"
+  run "$S" --json
+  [ "$(jq -r .takeover_paged <<<"$output")" = true ]
+  [ "$(jq -r .fact <<<"$output")" = "$fact" ]
+  # the state document carries the mark, so its live count (WAITS_JQ) leaves the session out
+  . "$REPO_ROOT/.local/lib/fleet-live.sh"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
+  assert_success
+  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
+  [ "$(fleet_live_count "$SANDBOX/state.json")" = 0 ]
+  # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
+  # paged: the mark drops, and the session counts live again
+  echo draft > "$SANDBOX/wt/f"
+  panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
+  run "$S" --json
+  [ "$(jq -r .fact <<<"$output")" != "$fact" ]
+  [ "$(jq -r .takeover_paged <<<"$output")" = false ]
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
+  assert_success
+  [ "$(fleet_live_count "$SANDBOX/state.json")" = 1 ]
+}
+
 @test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
   clean_fixture
   S="$REPO_ROOT/.local/bin/fleet-sessions"
@@ -995,6 +1032,56 @@ exec %q "$@"
   CLOSE_SELF=sid-2 run collect
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
+  rm -rf "$CACHE"
+}
+
+# ar-646 (why: FLEET_ROW_SHARDS). Rows sid-1 and sid-2 meet on a fifo as their row starts: each open blocks until
+# the other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
+@test "a pass builds its rows in FLEET_ROW_SHARDS shards at once, in the panel's order, each blind row its own (ar-646)" {
+  local since=$(( $(date +%s) - 3600 )) i
+  row() { printf '{"target":"lab/s%s:1","pane":"lab/%%%s","status":"idle","plan_mode":false,"session_id":"sid-%s","cwd":"%s","idle_since":%s,"context_tokens":5,"plan_file":""}' "$1" "$1" "$1" "$SANDBOX" "$since"; }
+  for i in 1 2 3 4 5 6; do row "$i"; echo; done > "$SANDBOX/panel.jsonl"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/panel.jsonl" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  gh_script 'echo "[]"'
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
+  eval "orig_$(declare -f collect_fields)"
+  collect_fields() {
+    orig_collect_fields
+    case "$sid" in
+      sid-1) timeout "$MEET_SECS" bash -c 'read -r _ < "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      sid-2) timeout "$MEET_SECS" bash -c 'echo go > "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      sid-5) blind_row ;;
+    esac
+  }
+  CACHE="$(mktemp -d)"
+  MEET_SECS=20 FLEET_ROW_SHARDS=3 run collect
+  assert_success
+  assert_equal "$(cut -f3 <<<"$output" | paste -sd' ')" "sid-1 sid-2 sid-3 sid-4 sid-5 sid-6"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
+  assert_equal "$(grep '^sid-' "$CACHE/blind" | paste -sd' ')" sid-5
+  # The negative control: one shard builds sid-1 alone, so it never meets sid-2.
+  rm -rf "$CACHE"; : > "$SANDBOX/met"; CACHE="$(mktemp -d)"
+  MEET_SECS=2 FLEET_ROW_SHARDS=1 run collect
+  assert_success
+  assert_equal "$(cut -f3 <<<"$output" | paste -sd' ')" "sid-1 sid-2 sid-3 sid-4 sid-5 sid-6"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
+  rm -rf "$CACHE"
+}
+
+@test "pass_fill fills a pass cache once while shards miss it at once, and its file is whole when seen (ar-646)" {
+  CACHE="$(mktemp -d)"
+  fill() { echo x >> "$CACHE/fills"; printf 'a\n'; printf 'b\n'; }
+  local i
+  for i in 1 2 3 4 5 6 7 8; do { pass_fill "$CACHE/f" fill; cat "$CACHE/f" > "$CACHE/read.$i"; } & done
+  wait
+  assert_equal "$(wc -l < "$CACHE/fills")" 1
+  for i in 1 2 3 4 5 6 7 8; do assert_equal "$(paste -sd, "$CACHE/read.$i")" a,b; done
+  # A command that fails part way leaves the file empty, and still marks the fill done, so a failed read is not
+  # retried by every row.
+  pass_fill "$CACHE/g" sh -c 'echo partial; exit 1'
+  [ -e "$CACHE/g" ]
+  [ ! -s "$CACHE/g" ]
   rm -rf "$CACHE"
 }
 

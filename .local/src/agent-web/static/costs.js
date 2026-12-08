@@ -32,8 +32,8 @@ const cost = tblTab({
   },
 });
 
-// The section tables of the one Costs read (Spend's day sessions, Consumers, Sections): each keeps
-// its own view keys under its prefix (dq, cs, ssort...), and its bar and rows are drawn by its section.
+// The section tables of the one Costs read: each keeps its own view keys under its prefix (dq, cs,
+// ssort...; agent-web costs.rs names them all), and its bar and rows are drawn by its section.
 const costTable = (pre, id, table, body) => tblTab({
   tab: "costs", id, el: "costs", pre, refresh: () => cost.refresh(), render: () => cost.render(),
   table: () => cost.data && table(cost.data), body: () => body(cost.data),
@@ -42,13 +42,15 @@ const COST_TABLES = {
   d: costTable("d", "costs-day", (d) => d.day?.table, (d) => dayRows(d.day)),
   c: costTable("c", "costs-cons", (d) => d.consumers?.table, (d) => consumerRows(d.consumers)),
   s: costTable("s", "costs-sec", (d) => d.sections?.table, (d) => sectionRows(d.sections)),
+  b: costTable("b", "costs-bill", (d) => d.budget?.table, (d) => billRows(d.budget)),
+  gr: costTable("gr", "costs-grp", (d) => d.day?.group_table, (d) => groupRows(d.day)),
+  h: costTable("h", "costs-per", (d) => d.history?.table, (d) => periodRows(d.history)),
+  a: costTable("a", "costs-burn", (d) => d.burn?.table, (d) => burnRows(d.burn)),
+  t: costTable("t", "costs-tok", (d) => d.tokens?.[cost.tokWin]?.table, (d) => tokRows(d.tokens[cost.tokWin])),
+  l: costTable("l", "costs-slow", (d) => d.tokens?.langfuse?.table, (d) => slowRows(d.tokens)),
 };
-// One section table: its bar flush on its rows and its pager under them, in the block whose
-// prefix routes its events.
-const costBlock = (pre, id, t, hint, rows) => {
-  const body = tblPaged(t, rows);
-  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${body}</div></div>`;
-};
+// The keys of the columns `labels` draws, in the order tblHead draws them.
+const shownKeys = (t, labels) => tblCols(t, labels).map((c) => c.key);
 
 // Every source is a file written nightly or per call; only the token snapshots push (onEvent), so
 // the open tab re-reads on the Infra cadence; the server folds reads inside two minutes into one.
@@ -98,26 +100,46 @@ function costsSwitch(name, all, on, key, label = (x) => x) {
 // never reads as all of it. The pool and its keys are Burn rows.
 function directTile(dr) {
   const unpriced = dr.unpriced ? `<span class="warn">+${dr.unpriced} unpriced</span>, ` : "";
-  return tile("lazer direct", usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
+  return tile(TILE_WORD.lazer_direct, usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
 }
 
 // The Spend tile row on the shared tile(): the whole fleet's 24h (hub_core::fleet_cost, the TUI's
 // `fleet_head`), then the 7d and 30d nightly days and direct Lazer use, each sub saying what it counts.
 function costsTiles(d) {
   return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: "nothing read" }) + (d.totals || []).map((t) =>
-    tile(`spend ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
+    tile(`${TILE_WORD.spend} ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
       t.days ? `${t.days} nightly days to ${esc(t.through.slice(5))}, ${t.sessions} sessions` : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
     directTile(d.direct || {}) + `</div>` + (d.totals_note ? `<div class="muted fold">${esc(d.totals_note)}</div>` : "");
 }
 
 function fleetTile(f) {
-  if (f.why) return tile("fleet 24h", "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
+  if (f.why) return tile(TILE_WORD.fleet_24h, "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
   const age = f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : `as of ${when(f.as_of)}`;
-  return tile("fleet 24h", "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
+  return tile(TILE_WORD.fleet_24h, "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
 }
 
 // The Budget inner tab (hub_core::budget, the TUI's coststab.rs `budget`): this month's cash, what
-// needs a look, the bills grouped (agents, CI, infra), then the split by project and lane. List price stays on Spend.
+// needs a look and each group's (agents, CI, infra), the bills (group a column and a dropdown), then
+// the split by project and lane. List price stays on Spend.
+const BILL_COLS = {
+  bill: ["bill"], group: ["group"], kind: ["kind"], cap: ["cap", "n"], spent: ["so far", "n", true], month: ["month est.", "n", true], note: ["note"],
+};
+function billRows(b) {
+  const t = b.table;
+  if (!b.rows.length) return tblEmpty(t, "no bill read", "panel muted");
+  // A bill off ok (over, unread, unpriced) is amber on its name and its spend.
+  const cell = (x, k) => {
+    const w = x.status === "ok" ? "" : "warn";
+    if (k === "bill") return `<td class="${w}">${esc(x.name)}</td>`;
+    if (k === "spent") return `<td class="n ${w}">${esc(x.spent)}</td>`;
+    if (k === "cap" || k === "month") return `<td class="n">${esc(x[k])}</td>`;
+    if (k === "note") return `<td class="muted wrap">${esc(shownFull(x.note))}</td>`;
+    return `<td class="muted">${esc(x[k])}</td>`;
+  };
+  const keys = shownKeys(t, BILL_COLS);
+  return tblPanel(tblHead(t, BILL_COLS), b.rows.map((x) => `<tr>${keys.map((k) => cell(x, k)).join("")}</tr>`));
+}
+
 function budgetSection(d) {
   const b = d.budget || { why: "nothing read" };
   if (b.why) return secHead("budget", "Budget", null, "warn") + `<div class="panel"><span class="warn">${esc(b.why)}</span></div>`;
@@ -127,18 +149,13 @@ function budgetSection(d) {
   const level = b.stale || b.needs.length || b.partial.length ? "warn" : null;
   const partial = b.partial.length ? `<div class="warn">partial, not counted: ${esc(b.partial.join(", "))}</div>` : "";
   const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(n)}</div>`).join("") : "";
-  // A bill off ok (over, unread, unpriced) is amber on its name and its spend.
-  const row = (x) => { const w = x.status === "ok" ? "" : "warn"; return `<tr><td class="${w}">${esc(x.name)}</td><td class="muted">${esc(x.kind)}</td><td class="n">${esc(x.cap)}</td>` +
-    `<td class="n ${w}">${esc(x.spent)}</td><td class="n">${esc(x.month)}</td><td class="muted wrap">${esc(shownFull(x.note))}</td></tr>`; };
   const shares = (xs) => xs.map((x) => `${esc(x.name)} ${esc(x.usd)}`).join(", ");
-  // Each group (agents, CI, infra) is a heading row with our cash in it, then its bills.
-  const group = (g) => `<tr class="allrow"><td>${esc(g.name)}</td><td></td><td></td><td class="n">${esc(g.spent)}</td><td class="n">${esc(g.month)}</td><td></td></tr>` +
-    g.bills.map(row).join("");
+  // Our cash in each group (agents, CI, infra), so far and by month end.
+  const groups = `<div><b>By group</b> ${b.groups.map((g) => `${esc(g.name)} ${esc(g.spent)} so far, ${esc(g.month)} by month end`).join("; ")}</div>`;
   return secHead("budget", "Budget", null, level) + stale +
-    tblPanel('<tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance" data-named>so far</th><th class="n" data-role="glance" data-named>month est.</th><th>note</th></tr>', b.groups.map(group), "", {
-      lead: sum + partial + needs,
-      tail: `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div>`,
-    });
+    `<div class="panel">${sum}${groups}${partial}${needs}</div>` +
+    tblBlock("b", "costs-bill", b.table, "search, or group:ci kind:metered", () => billRows(b)) +
+    `<div class="panel"><div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div></div>`;
 }
 
 // The Spend section (hub_core::spend_history, the TUI's coststab/blocks.rs `history`, coststab.rs `spend_chart` and
@@ -168,13 +185,15 @@ function sessCell(r, k) {
 
 // A row of the group table: the day's total, a group, or the opened group. `go` is the group a click
 // opens ("" for the total, which closes the open one); a row that goes nowhere has none.
+const GRP_COLS = {
+  name: ["name"], sessions: ["sessions", "n"], cost: ["cost", "n", true], share: ["of day", "n", true], per_session: ["$/session", "n", true], est: ["est.", "n"],
+};
 function totRow(r, go, cls = "") {
   const attr = go == null ? "" : ` data-grp="${esc(go)}"`;
-  return `<tr${attr} class="${cls}"><td>${esc(r.name)}</td><td class="n">${r.sessions}</td><td class="n">${usd(r.cost)}</td>${pctCell(r.share)}` +
-    `<td class="n">${usd(r.per_session)}</td>${pctCell(r.est)}</tr>`;
+  const cell = { name: `<td>${esc(r.name)}</td>`, sessions: `<td class="n">${r.sessions}</td>`, cost: `<td class="n">${usd(r.cost)}</td>`,
+    share: pctCell(r.share), per_session: `<td class="n">${usd(r.per_session)}</td>`, est: pctCell(r.est) };
+  return `<tr${attr} class="${cls}">${Object.keys(GRP_COLS).map((k) => cell[k]).join("")}</tr>`;
 }
-const GRP_HEAD = `<tr><th data-role="lead">name</th><th class="n">sessions</th><th class="n" data-role="glance" data-named>cost</th><th class="n" data-role="glance" data-named>of day</th>` +
-  `<th class="n" data-role="glance" data-named title="what one session cost">$/session</th><th class="n">est.</th></tr>`;
 
 // The picked day's sessions: the opened one's own days over them, a row per session.
 function dayRows(dv) {
@@ -186,20 +205,25 @@ function dayRows(dv) {
   return series + tblPanel(tblHead(t, SESS_COLS), rows, "", { tail: dv.more ? `<div class="muted more">+${dv.more} more sessions</div>` : "" });
 }
 
-const grpTable = (rows, outside) => tblPanel(GRP_HEAD, rows, "", { id: "spend-groups", tail: outside });
+// The day's groups under their own view (gr): the total row on top, then the groups it keeps.
+function groupRows(dv) {
+  const t = dv.group_table, outside = dv.outside ? `<div class="muted">${esc(dv.outside)}</div>` : "";
+  const total = totRow(dv.total, null, "allrow");
+  const none = dv.groups.length ? "" : tblEmpty(t, "no group", "muted");
+  return tblPanel(tblHead(t, GRP_COLS), total + dv.groups.map((g) => totRow(g, g.name)).join(""), "", { id: "spend-groups", tail: none + outside });
+}
 
-// The table under the switches: the groups (total row on top, a click opens one), or the sessions
-// of the cut `sessions` or of an opened group, which keep the total row on top and the group's
-// beside it. Its sessions have no search, chips or dropdowns; the block's data-tbl routes a header
-// sort to its own keys (dsort, ddir).
+// The table under the switches: the groups (total row on top, a click opens one, their own search
+// and sort under gr), or the sessions of the cut `sessions` or of an opened group, which keep the
+// total row on top and the group's beside it. Its sessions have no search, chips or dropdowns; the
+// block's data-tbl routes a header sort to its own keys (dsort, ddir).
 function dayTable(dv) {
   if (dv.why) return `<div class="panel muted">${esc(dv.why)}</div>`;
+  if (!dv.group_table) return `<div class="panel muted">no session on this day</div>`;
+  if (!dv.table) return tblBlock("gr", "costs-grp", dv.group_table, "search, or a name", () => groupRows(dv));
   const outside = dv.outside ? `<div class="muted">${esc(dv.outside)}</div>` : "";
-  const total = dv.total ? totRow(dv.total, dv.in_group ? "" : null, "allrow") : "";
-  if (!dv.table) {
-    return grpTable(total + dv.groups.map((g) => totRow(g, g.name)).join(""), outside);
-  }
-  const head = grpTable(total + (dv.in_group ? totRow(dv.open, null, "sel") : ""), outside);
+  const rows = totRow(dv.total, dv.in_group ? "" : null, "allrow") + (dv.in_group ? totRow(dv.open, null, "sel") : "");
+  const head = tblPanel(tblHead(dv.group_table, GRP_COLS, true), rows, "", { id: "spend-groups", tail: outside });
   return head + `<div data-tbl="d"><div id="costs-day-body">${tblBodyFirst(dv.table, () => dayRows(dv))}</div></div>`;
 }
 
@@ -213,7 +237,7 @@ function spendTable(d) {
   const f = d.fleet_cost && !d.fleet_cost.why ? d.fleet_cost : null;
   const days = dv.has_live ? costsSwitch("day", dv.live ? [""] : ["", dv.day], dv.live ? "" : dv.day, "day", (x) => x || "last 24h") : "";
   const cuts = dv.cuts ? costsSwitch("group", dv.cuts, dv.group, "g") : "";
-  const n = dv.table ? dv.table.total : dv.groups ? dv.groups.length : null;
+  const n = dv.table ? dv.table.total : dv.group_table ? tblCount(dv.group_table) : null;
   const live = f && dv.live ? `<div class="muted">${esc(f.coverage)}</div>` + f.unpriced.map((u) => `<div class="warn">${esc(u)}</div>`).join("") : "";
   const notes = f ? live + `<div class="muted">${esc(f.foot)}</div>` : "";
   return fold("csec", secHead("", "Spend table", n),
@@ -222,22 +246,32 @@ function spendTable(d) {
     { k: "spend-table", id: "sec-sessions", open: secOpen(cost.open, "spend-table") });
 }
 
+// The year, month and day rows under their own view (h): a year or month row is a total row.
+const PERIOD_COLS = {
+  period: ["period"], total: ["total", "n"], days: ["days", "n"], per_day: ["$/day", "n", true], per_session: ["$/session", "n", true], vs_prev: ["vs prev", "n", true], est: ["est.", "n"],
+};
+function periodRows(h) {
+  const t = h.table;
+  if (!h.rows.length) return tblEmpty(t, "no period", "panel muted");
+  const keys = shownKeys(t, PERIOD_COLS);
+  const cell = (r, k) => (k === "period" ? `<td>${esc(r.period)}</td>` : `<td class="n">${k === "days" ? r.days : esc(r[k])}</td>`);
+  return tblPanel(tblHead(t, PERIOD_COLS), h.rows.map((r) => `<tr class="${r.kind === "day" ? "" : "allrow"}">${keys.map((k) => cell(r, k)).join("")}</tr>`));
+}
+
 function historySection(d) {
   const h = d.history;
   if (!h) return "";
   if (h.why) return `<div id="sec-spend">${secHead("", "Spend")}<div class="panel muted">${esc(h.why)}</div></div>`;
   const stale = h.stale ? `<div class="cline warn">stale: no snapshot for yesterday</div>` : "";
   const pace = (h.month ? `<div><span class="muted">Month</span> ${esc(h.month)}</div>` : "") + (h.last_day ? `<div><span class="muted">Last day</span> ${esc(h.last_day)}</div>` : "");
-  const row = (r) => `<tr class="${r.kind === "day" ? "" : "allrow"}"><td>${esc(r.period)}</td><td class="n">${esc(r.total)}</td><td class="n">${r.days}</td>` +
-    `<td class="n">${esc(r.per_day)}</td><td class="n">${esc(r.per_session)}</td><td class="n">${esc(r.vs_prev)}</td><td class="n">${esc(r.est)}</td></tr>`;
   const dv = d.day || {};
   const charts = `<div class="spendcharts"><div class="panel"><h3>$/day, last 30 days, click a day for its table above ${SPEND_KEY}</h3>` +
     `<div id="spend-days">${columns(spendBars(h.chart, 7), { height: 160, sel: dv.day, yfmt: usd })}</div>${pace}</div>` +
     (h.months.length ? `<div class="panel"><h3>By month</h3>${columns(spendBars(h.months, 1), { height: 160, yfmt: usd })}</div>` : "") + `</div>`;
   const periods = fold("sec-d", "Year, month and day rows",
-    tblPanel('<tr><th data-role="lead">period</th><th class="n">total</th><th class="n">days</th><th class="n" data-role="glance" data-named>$/day</th><th class="n" data-role="glance" data-named title="what one session cost on an average day">$/session</th><th class="n" data-role="glance" data-named>vs prev</th><th class="n">est.</th></tr>', h.rows.map(row), "", {
-      tail: (h.older ? older(h.older) : "") + (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : ""),
-    }) + `<div class="muted fold">${esc(h.note)}</div>`,
+    tblBlock("h", "costs-per", h.table, "search, or a month: 2026-11", () => periodRows(h)) +
+    (h.older ? older(h.older) : "") + (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : "") +
+    `<div class="muted fold">${esc(h.note)}; $/session: what one session cost on an average day</div>`,
     { k: "spend-periods", open: secOpen(cost.open, "spend-periods"), sum: ' class="muted fold"' });
   return fold("csec", secHead("", "Spend", null, h.stale ? "warn" : null), stale + charts + periods,
     { k: "spend", id: "sec-spend", open: secOpen(cost.open, "spend") });
@@ -260,11 +294,12 @@ function burnPace(b) {
 // dollar budget, which has no pace line.
 const burnCell = (b) => (b.word ?? (b.at == null ? "-" : when(b.at)));
 
-// The Burn table's columns, the TUI's header in its order; true is a number column, and the third
-// entry is the column's place in a phone's row.
-const BURN_COLS = [["source", false, ' data-role="lead"'], ["kind"], ["live", true], ["bar"], ["used", true, ' data-role="glance" data-named'], ["gone", true, ' data-role="glance" data-named'], ["reserve", true], ["room", false, ' data-role="glance"'], ["burn/h", true], ["keeps/h", true],
-  ["at burn"], ["if idle"], ["runs out"], ["resets"], ["5h", true], ["5h resets"], ["$24h", true]];
-// A key is a dollar budget: the columns that always say nothing for one are left out.
+// The Burn table's columns (hub_core::burn's Row, the TUI's header).
+const BURN_COLS = {
+  source: ["source"], kind: ["kind"], live: ["live", "n"], bar: ["bar"], used: ["used", "n", true], gone: ["gone", "n", true], reserve: ["reserve", "n"], room: ["room"],
+  burn: ["burn/h", "n"], keeps: ["keeps/h", "n"], at_burn: ["at burn"], if_idle: ["if idle"], runs_out: ["runs out"], resets: ["resets"],
+  five_hour: ["5h", "n"], five_hour_resets: ["5h resets"], cost_24h: ["$24h", "n"],
+};
 
 function burnRow(a, cols) {
   // a row with no figures: its name, then its note across the rest
@@ -277,26 +312,32 @@ function burnRow(a, cols) {
     bar: `<td>${meter(a.used / 100, null, a.unpaced || a.gone == null ? null : a.gone / 100)}</td>`,
     used: `<td class="n">${esc(a.used_text)}</td>`, gone: `<td class="n">${pc(a.gone)}</td>`, reserve: `<td class="n">${pc(a.reserve)}</td>`,
     room: `<td class="${a.room ? (a.room.ok ? "ok" : "bad") : "muted"}">${a.room ? esc(a.room.text) : "-"}</td>`,
-    "burn/h": `<td class="n${a.is_over ? " warn" : ""}">${rate(a.burn)}</td>`, "keeps/h": `<td class="n">${rate(a.sustain)}</td>`,
-    "at burn": `<td>${burnCell(a.burn_back)}</td>`, "if idle": `<td>${burnCell(a.idle_back)}</td>`, "runs out": `<td>${when(a.run_out)}</td>`, resets: `<td>${when(a.resets)}</td>`,
-    "5h": `<td class="n">${pc(a.five_hour)}</td>`, "5h resets": `<td>${when(a.five_hour_resets)}</td>`, "$24h": `<td class="n">${usd(a.cost_24h)}</td>`,
+    burn: `<td class="n${a.is_over ? " warn" : ""}">${rate(a.burn)}</td>`, keeps: `<td class="n">${rate(a.sustain)}</td>`,
+    at_burn: `<td>${burnCell(a.burn_back)}</td>`, if_idle: `<td>${burnCell(a.idle_back)}</td>`, runs_out: `<td>${when(a.run_out)}</td>`, resets: `<td>${when(a.resets)}</td>`,
+    five_hour: `<td class="n">${pc(a.five_hour)}</td>`, five_hour_resets: `<td>${when(a.five_hour_resets)}</td>`, cost_24h: `<td class="n">${usd(a.cost_24h)}</td>`,
   };
-  return `<tr>${cols.map(([t]) => cells[t]).join("")}</tr>`;
+  return `<tr>${cols.map((k) => cells[k]).join("")}</tr>`;
 }
 
-// hub-core's total row (burn::Total); the columns it has no sum for print a dash.
+// hub-core's total row (burn::Total), the sum of every source, so only under the whole list; the
+// columns it has no sum for print a dash.
 function burnTotal(f, cols) {
   if (!f) return "";
   const cells = {
     source: `<td><b>total</b></td>`, live: `<td class="n">${f.live}</td>`,
-    "burn/h": `<td class="n${f.over ? " warn" : ""}">${f.burn.toFixed(2)}</td>`, "keeps/h": `<td class="n">${f.sustain.toFixed(2)}</td>`,
-    "runs out": `<td>${when(f.run_out)}</td>`, "$24h": `<td class="n">${usd(f.cost_24h)}</td>`,
+    burn: `<td class="n${f.over ? " warn" : ""}">${f.burn.toFixed(2)}</td>`, keeps: `<td class="n">${f.sustain.toFixed(2)}</td>`,
+    runs_out: `<td>${when(f.run_out)}</td>`, cost_24h: `<td class="n">${usd(f.cost_24h)}</td>`,
   };
-  return `<tr class="tot">${cols.map(([t, num]) => cells[t] || `<td${num ? ' class="n"' : ""}>-</td>`).join("")}</tr>`;
+  return `<tr class="tot">${cols.map((k) => cells[k] || `<td${BURN_COLS[k][1] === "n" ? ' class="n"' : ""}>-</td>`).join("")}</tr>`;
 }
 
-const burnTable = (b, cols, rows) => tblTable(`<tr>${cols.map(([t, n, phone]) => `<th${n ? ' class="n"' : ""}${phone || ""}>${t}</th>`).join("")}</tr>`,
-  rows.map((a) => burnRow(a, cols)).join("") + burnTotal(b.total, cols));
+// The top-level sources under their own view (a): the pool's keys are Consumers rows.
+function burnRows(b) {
+  const t = b.table, cols = shownKeys(t, BURN_COLS);
+  if (!b.accounts.length) return tblEmpty(t, b.no_data, "panel muted");
+  const whole = t.shown === t.total && !t.pager;
+  return tblPanel(tblHead(t, BURN_COLS), b.accounts.map((a) => burnRow(a, cols)).join("") + (whole ? burnTotal(b.total, cols) : ""));
+}
 
 // The keys inside a pool are Consumers rows, so Burn only points there.
 const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(b.keys.head)}</span> <a href="${hrefTo("section", "costs/consumers")}">rows in Consumers</a></div>` : "");
@@ -318,7 +359,7 @@ function costsConsumers(d) {
   const notes = [c.stale, ...c.errors].filter(Boolean).map((e) => `<div class="warn">${esc(e)}</div>`).join("");
   return fold("csec", secHead("", "Consumers", tblCount(c.table), c.level === "ok" ? null : c.level),
     (notes ? `<div class="panel">${notes}</div>` : "") +
-    costBlock("c", "costs-cons", c.table, "search, or priority:low -status:ok", () => consumerRows(c)) +
+    tblBlock("c", "costs-cons", c.table, "search, or priority:low -status:ok", () => consumerRows(c)) +
     `<div class="panel muted">${c.pools.map((l) => `<div>${esc(l)}</div>`).join("")}<div>${esc(c.routes)}</div></div>` +
     `<div class="muted fold">${c.legend.map(([t, x]) => `${esc(t.toLowerCase())}: ${esc(x)}`).join("; ")}</div>`,
     { k: "consumers", id: "sec-consumers", open });
@@ -327,14 +368,14 @@ function costsConsumers(d) {
 function costsBurn(d) {
   const b = d.burn;
   if (!b) return "";
-  if (!b.accounts.length) return secHead("burn", "Burn") + `<div class="panel muted">${esc(b.no_data)}</div>`;
+  if (!b.table?.total) return secHead("burn", "Burn") + `<div class="panel muted">${esc(b.no_data)}</div>`;
   const cls = b.level === "bad" ? "bad" : b.level === "warn" ? "warn" : "ok";
   const held = b.drip.held ? ` <a class="warn" href="${hrefTo("tab", "sessions")}" title="${esc(b.drip.held)}">dispatch held -> Sessions</a>` : "";
   const key = isPhone() ? "burn-phone" : "burn", open = isPhone() ? !!cost.open[key] : secOpen(cost.open, key);
   return fold("csec", secHead("", "Burn", null, b.level),
     `<div class="panel"><div><span class="muted">Burn</span> <span class="burn ${cls}">${esc(b.head)}</span></div><div><span class="muted">Drip</span> ${esc(b.drip_line)}${held}</div>` +
     `<div><span class="muted">Back on pace</span> ${burnPace(b)}</div></div>` +
-    `<div class="panel kb-scroll">${burnTable(b, BURN_COLS, b.accounts.filter((a) => !a.nested))}</div>` + burnKeys(b) +
+    tblBlock("a", "costs-burn", b.table, "search, or kind:claude", () => burnRows(b)) + burnKeys(b) +
     (b.legend?.length ? `<div class="muted fold">${b.legend.map(([t, d]) => `${esc(t.toLowerCase())}: ${esc(d)}`).join("; ")}</div>` : ""),
     { k: key, id: "sec-burn", open });
 }
@@ -371,19 +412,28 @@ function costsAllowance(d) {
 const tokOpen = () => new Set((new URLSearchParams(st.views.costs || "").get("tok") || "").split(",").filter(Boolean));
 const tokLink = (path) => { const v = new URLSearchParams(st.views.costs || ""); v.set("tok", path); return withQuery(hrefTo("section", "costs/tokens"), v); };
 const tokTime = (r) => r.timed ? [r.ms < 1000 ? lfMs(r.ms) : secs(r.ms / 1e3), lfMs(Math.round(r.ms / r.timed))] : ["-", "-"];
-function tokensTable(rows) {
-  const out = [], open = tokOpen();
+const TOK_COLS = {
+  tool: ["by tool"], calls: ["calls", "n", true], output: ["output", "n", true], share: ["% of output", "", true], carried: ["re-read", "n"], time: ["time", "n"], avg: ["avg", "n"],
+};
+// The window's tool rows under their own view (t): a top-level row keeps its colour by its slot
+// (hub_core::tokens `Split::view`), so a sort or a search never recolours it; parts by their place.
+function tokRows(w) {
+  const t = w.table, out = [], open = tokOpen(), cols = shownKeys(t, TOK_COLS);
+  if (!w.tools.length) return tblEmpty(t, "no tool output in the window", "panel muted");
   const walk = (rs, depth, pre) => rs.forEach((r, i) => {
     const path = pre + (r.other ? "Other" : r.name), kids = r.parts || [], on = kids.length > 0 && open.has(path);
     const mark = kids.length ? `<span class="muted">${on ? "-" : "+"}</span> ` : "";
-    out.push(`<tr${kids.length ? ` data-tokpart="${esc(path)}" class="tokpart${on ? " sel" : ""}"` : ""}>` +
-      `<td${depth ? ` style="padding-left:${depth * 1.5}em"` : ""}>${mark}${esc(r.name)}</td><td class="n">${r.calls.toLocaleString()}</td><td class="n">${kfmt(r.chars)} ch</td>` +
-      `<td class="m">${meter(r.share, SLOTS[i] && !r.other ? SLOTS[i] : OTHER)}</td><td class="n">${(r.share * 100).toFixed(1)}%</td><td class="n">${kfmt(r.carried_tokens)}</td>` +
-      tokTime(r).map((x) => `<td class="n">${x}</td>`).join("") + `</tr>`);
+    const slot = depth ? i : r.slot, [time, avg] = tokTime(r);
+    const cells = {
+      tool: `<td${depth ? ` style="padding-left:${depth * 1.5}em"` : ""}>${mark}${esc(r.name)}</td>`, calls: `<td class="n">${r.calls.toLocaleString()}</td>`,
+      output: `<td class="n">${kfmt(r.chars)} ch</td>`, carried: `<td class="n">${kfmt(r.carried_tokens)}</td>`, time: `<td class="n">${time}</td>`, avg: `<td class="n">${avg}</td>`,
+      share: `<td class="m"><span class="mp">${meter(r.share, SLOTS[slot] && !r.other ? SLOTS[slot] : OTHER)}<span>${(r.share * 100).toFixed(1)}%</span></span></td>`,
+    };
+    out.push(`<tr${kids.length ? ` data-tokpart="${esc(path)}" class="tokpart${on ? " sel" : ""}"` : ""}>${cols.map((k) => cells[k]).join("")}</tr>`);
     if (on) walk(kids, depth + 1, path + "/");
   });
-  walk(rows, 0, "");
-  return tblTable('<tr><th data-role="lead">by tool</th><th class="n" data-role="glance" data-named>calls</th><th class="n" data-role="glance" data-named>output</th><th>share</th><th class="n" data-role="glance" data-named>% of output</th><th class="n">re-read</th><th class="n">time</th><th class="n">avg</th></tr>', out);
+  walk(w.tools, 0, "");
+  return tblPanel(tblHead(t, TOK_COLS), out);
 }
 
 const TOK_WINDOWS = { day: "yesterday", week: "7d" };
@@ -400,10 +450,10 @@ function tokensSection(d) {
     `<button class="${k === cost.tokWin ? "on" : ""}" data-tokwin="${k}">${l}</button>`).join("") + `</div>`;
   const partial = w.partial ? `<span class="warn">, ${w.partial} of ${w.days} partial</span>` : "";
   return fold("csec", secHead("", "Where the tokens go", null, t.stale ? "warn" : null),
-    stale + `<div class="panel kb-scroll">${seg}<div class="muted">${cost.tokWin === "day" && t.stale ? esc(t.date) : TOK_WINDOWS[cost.tokWin]}: ${kfmt(w.context)} context, ${kfmt(w.per_response)}/response, tool output carried ${pct(w.carried_share)} ` +
-    `(snapshot ${esc(t.date.slice(5))}, ${t.generated_at ? clock(t.generated_at * 1e3) : "-"}${partial})</div>` +
-    tokensTable(w.tools) +
-    `<div class="muted more">a + row opens: Bash by command, a tool by file type, Other to every tool; counted by claude-recall tool-output, nightly, its time the wall clock between call and result (a permission wait included); dollars per tool: <a href="${withQuery(hrefTo("cost_by", "tool"), "w=7d")}">the tool cut</a></div></div>`,
+    stale + `<div class="panel">${seg}<div class="muted">${cost.tokWin === "day" && t.stale ? esc(t.date) : TOK_WINDOWS[cost.tokWin]}: ${kfmt(w.context)} context, ${kfmt(w.per_response)}/response, tool output carried ${pct(w.carried_share)} ` +
+    `(snapshot ${esc(t.date.slice(5))}, ${t.generated_at ? clock(t.generated_at * 1e3) : "-"}${partial})</div></div>` +
+    tblBlock("t", "costs-tok", w.table, "search a tool or a command: sed", () => tokRows(w)) +
+    `<div class="muted more">a + row opens: Bash by command, a tool by file type, Other to every tool; counted by claude-recall tool-output, nightly, its time the wall clock between call and result (a permission wait included); dollars per tool: <a href="${withQuery(hrefTo("cost_by", "tool"), "w=7d")}">the tool cut</a></div>`,
     { k: key, id: "sec-tokens", open });
 }
 
@@ -414,6 +464,20 @@ const lfMs = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
 // and cost), the newest snapshot's `.langfuse` through hub-core's `tokens`. It starts open (rule 4),
 // its head amber and a line under it when the reader failed that night or the snapshot is stale. The
 // gateway's dollars are the gateway's alone; session cost is Spend's FLEET 24H, so none is summed here.
+// The slowest tools under their own view (l), slowest by total time first. A tool the tokens table
+// opens links to its rows there, where each carries its own time.
+const SLOW_COLS = { tool: ["slowest tools, by total time"], calls: ["calls", "n", true], p50: ["p50", "n"], p95: ["p95", "n", true], total: ["total", "n", true] };
+function slowRows(t) {
+  const f = t.langfuse.figures, v = t.langfuse.table, cols = shownKeys(v, SLOW_COLS);
+  if (!f.tools.length) return tblEmpty(v, "no tool timed", "panel muted");
+  const split = new Set(t[cost.tokWin].tools.filter((r) => !r.other && r.parts?.length).map((r) => r.name));
+  const cell = (x, k) => ({
+    tool: `<td>${split.has(x.tool) ? `<a href="${esc(tokLink(x.tool))}">${esc(x.tool)}</a>` : esc(x.tool)}</td>`, calls: `<td class="n">${x.calls.toLocaleString()}</td>`,
+    p50: `<td class="n">${lfMs(x.p50_ms)}</td>`, p95: `<td class="n">${lfMs(x.p95_ms)}</td>`, total: `<td class="n">${secs(x.total_s)}</td>`,
+  })[k];
+  return tblPanel(tblHead(v, SLOW_COLS), f.tools.map((x) => `<tr>${cols.map((k) => cell(x, k)).join("")}</tr>`));
+}
+
 function langfuseSection(d) {
   const t = d.tokens, lf = t?.langfuse;
   if (!t) return "";
@@ -425,18 +489,14 @@ function langfuseSection(d) {
       `<div class="muted more">read nightly by agent-usage langfuse; the Sentinel watch gateway-errors trips after two nights</div></div>`);
   }
   const shares = `<div><b>tool errors</b> ${pct(f.tool_error_share)}, <b>gateway errors</b> ${pct(f.gateway_error_share)}, <b>gateway cost</b> ${usd(f.gateway_cost_usd)}</div>`;
-  // A tool the tokens table opens links to its rows there, where each carries its own time.
-  const split = new Set(t[cost.tokWin].tools.filter((r) => !r.other && r.parts?.length).map((r) => r.name));
-  const rows = f.tools.map((x) => `<tr><td>${split.has(x.tool) ? `<a href="${esc(tokLink(x.tool))}">${esc(x.tool)}</a>` : esc(x.tool)}</td><td class="n">${x.calls.toLocaleString()}</td><td class="n">${lfMs(x.p50_ms)}</td><td class="n">${lfMs(x.p95_ms)}</td><td class="n">${secs(x.total_s)}</td></tr>`).join("");
   const models = f.gateway_models.map((m) => `${esc(m.model)} ${usd(m.cost_usd)}`).join(", ") + (f.gateway_other_models ? `, ${f.gateway_other_models} more` : "");
   const trunc = f.truncated ? `<span class="warn"> (classes partial: more errors than were paged)</span>` : "";
   return lfFold(t.stale, (t.stale ? `<div class="cline warn">stale: newest snapshot ${esc(t.date)}</div>` : "") +
-    tblPanel('<tr><th data-role="lead">slowest tools, by total time</th><th class="n" data-role="glance" data-named>calls</th><th class="n">p50</th><th class="n" data-role="glance" data-named>p95</th><th class="n" data-role="glance" data-named>total</th></tr>', rows, "", {
-      lead: shares,
-      tail: `<div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
-        `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
-        `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div>`,
-    }));
+    `<div class="panel">${shares}</div>` +
+    tblBlock("l", "costs-slow", lf.table, "search a tool", () => slowRows(t)) +
+    `<div class="panel"><div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
+      `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
+      `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div></div>`);
 }
 
 // The Sections block (hub_core::sections, the TUI's coststab/blocks.rs `sections`): what each section of
@@ -452,7 +512,7 @@ function costsSections(d) {
   const b = d.sections;
   if (!b || !b.table) return "";
   return fold("csec", secHead("", "Sections", tblCount(b.table)),
-    costBlock("s", "costs-sec", b.table, "search, or section:agent-web", () => sectionRows(b)) +
+    tblBlock("s", "costs-sec", b.table, "search, or section:agent-web", () => sectionRows(b)) +
     `<div class="muted fold">${b.notes.map(esc).join(" ")}</div>`,
     { k: "sections", id: "sec-sections", open: secOpen(cost.open, "sections") });
 }
@@ -519,9 +579,6 @@ $("costs").addEventListener("click", (e) => {
   if (sess) { const v = new URLSearchParams(st.views.costs || ""); costsView({ sid: v.get("sid") === sess.dataset.sid ? "" : sess.dataset.sid }); }
 });
 
-const pollCosts = poll("costs", cost.refresh, COSTS_REFRESH_MS);
-TABS.costs = {
-  show() { cost.render(); pollCosts(); },
-  // A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the allowance line), each sent once the server's kept read is dropped.
-  onEvent(ev) { if (st.tab === "costs" && ["costs", "settings", "resync"].includes(ev.kind)) cost.refresh(); },
-};
+// A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the
+// allowance line), each sent once the server's kept read is dropped, reads it again.
+TABS.costs = tblReads(cost, { ms: COSTS_REFRESH_MS, kinds: ["costs", "settings"] });
