@@ -1274,7 +1274,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids.sort();
         ids
     };
-    assert_eq!(Row::STATES[..4], ["mine", "agents", "epics", "all"]);
+    assert_eq!(Row::STATES[..5], ["mine", "agents", "epics", "tree", "all"]);
     // NEGATIVE CONTROL: at HEAD the first chip was `all`, every lane's tasks open and closed.
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(
@@ -1343,4 +1343,124 @@ fn a_feed_rows_parked_field_is_read_and_defaults_off() {
     let on: Row = serde_json::from_str(r#"{"parked":true}"#).unwrap();
     let off: Row = serde_json::from_str("{}").unwrap();
     assert!(on.parked && !off.parked);
+}
+
+// Who does a row is its `#owner/` tag, else its sheet (ar-7683 P3): the `mine` and `agents`
+// chips and the OWNER column read that, so an owner flip moves the row between chips with no
+// move between sheets.
+#[test]
+fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet() {
+    use crate::table::{Row as _, View};
+    let fake = Fake {
+        out: Ok(r#"{"today":"2026-12-07","rows":[
+                {"project":"ar","lane":"human","id":"ar-1","section":"next","text":"fix(a): human sheet, agent owner","owner":"agent"},
+                {"project":"ar","lane":"agent","id":"ar-2","section":"next","text":"fix(a): agent sheet, human owner","owner":"human"},
+                {"project":"ar","lane":"human","id":"ar-3","section":"next","text":"fix(a): human sheet, no tag"},
+                {"project":"ar","lane":"agent","id":"ar-4","section":"next","text":"fix(a): agent sheet, no tag"}]}"#),
+        calls: RefCell::default(),
+    };
+    let f = feed(&fake).unwrap();
+    let rows = f.board_rows(None);
+    let on = |q: &str, s: &str| -> Vec<String> {
+        let mut ids: Vec<_> = View::new::<Row>(q, s, "", "")
+            .apply(&rows)
+            .iter()
+            .filter_map(|r| r.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(on("", "mine"), ["ar-2", "ar-3"]);
+    assert_eq!(on("", "agents"), ["ar-1", "ar-4"]);
+    assert_eq!(on("owner:agent", "all"), ["ar-1", "ar-4"], "the query key");
+    assert_eq!(on("-owner:agent", "all"), ["ar-2", "ar-3"]);
+    assert_eq!(f.rows[0].val("owner"), Val::Text("agent".into()));
+    // NEGATIVE CONTROL: the sheet still names where a write lands, and notes' open count stays
+    // by the sheet until the rows move (P4).
+    assert_eq!(f.rows[0].lane, "human");
+    assert!(f.rows[0].on_board() && f.rows[3].on_board());
+    // The sheet stays a query key (`lane:`, a flow label), but the facet is the owner.
+    assert_eq!(f.rows[0].val("lane"), Val::Text("human".into()));
+    assert!(Row::FACETS.contains(&"owner") && !Row::FACETS.contains(&"lane"));
+}
+
+// The tree chip: per project, each epic then the rows under it, a story's subtasks under the
+// story, siblings in sheet order, then the rows under no epic; done rows and other projects'
+// parents never place an open row.
+/// Two epics with a story and a subtask, loose rows, a row under a closed epic, one under a
+/// parent on no sheet, one under a plain row, a cycle of `#of/` links and another project's row.
+fn tree_feed() -> Feed {
+    let fake = Fake {
+        out: Ok(r#"{"today":"2026-12-07","rows":[
+                {"project":"ar","lane":"agent","id":"ar-9","section":"next","rank":1,"text":"fix(x): loose"},
+                {"project":"ar","lane":"agent","id":"ar-5","section":"next","rank":2,"text":"feat(x): subtask","parent":"ar-3"},
+                {"project":"ar","lane":"human","id":"ar-1","type":"epic","section":"epics","rank":5,"text":"epic(x): one"},
+                {"project":"ar","lane":"human","id":"ar-2","type":"epic","section":"epics","rank":3,"text":"epic(y): two"},
+                {"project":"ar","lane":"agent","id":"ar-3","section":"now","rank":9,"text":"feat(x): story","parent":"ar-1","owner":"agent"},
+                {"project":"ar","lane":"human","id":"ar-4","section":"next","rank":1,"text":"feat(x): second story","parent":"ar-1"},
+                {"project":"ar","lane":"agent","id":"ar-6","section":"next","rank":4,"text":"feat(y): under two","parent":"ar-2"},
+                {"project":"ar","lane":"agent","id":"ar-8","section":"next","rank":3,"text":"feat(x): elsewhere","parent":"zz-1"},
+                {"project":"ar","lane":"agent","id":"ar-11","section":"next","rank":6,"text":"feat(z): under a closed epic","parent":"ar-10"},
+                {"project":"ar","lane":"agent","id":"ar-12","section":"next","rank":7,"text":"fix(c): loop a","parent":"ar-13"},
+                {"project":"ar","lane":"agent","id":"ar-13","section":"next","rank":8,"text":"fix(c): loop b","parent":"ar-12"},
+                {"project":"ar","lane":"agent","id":"ar-14","section":"next","rank":5,"text":"fix(d): plain root"},
+                {"project":"ar","lane":"agent","id":"ar-15","section":"next","rank":2,"text":"fix(d): under a plain root","parent":"ar-14"},
+                {"project":"ab","lane":"agent","id":"ab-1","section":"next","rank":1,"text":"fix(o): another project"}],
+                "done":[
+                {"project":"ar","lane":"human","id":"ar-10","type":"epic","section":"done","state":"done","text":"epic(z): shipped"},
+                {"project":"ar","lane":"agent","id":"ar-7","section":"done","state":"done","text":"feat(x): closed","parent":"ar-1"}]}"#),
+        calls: RefCell::default(),
+    };
+    feed(&fake).unwrap()
+}
+
+#[test]
+fn the_tree_chip_lists_each_projects_open_rows_epic_story_subtask() {
+    use crate::table::View;
+    let f = tree_feed();
+    let rows = f.board_rows(None);
+    let view = View::new::<Row>("", "tree", "", "");
+    assert!(view.sorted::<Row>(), "Board names each row's section");
+    let tree: Vec<(String, usize)> = view
+        .apply(&rows)
+        .iter()
+        .map(|r| (r.id.clone().unwrap(), r.depth))
+        .collect();
+    let want = [
+        ("ab-1", 0),
+        ("ar-2", 0),
+        ("ar-6", 1),
+        ("ar-1", 0),
+        ("ar-3", 1),
+        ("ar-5", 2),
+        ("ar-4", 1),
+        ("ar-11", 1),
+        ("ar-9", 0),
+        ("ar-8", 0),
+        ("ar-14", 0),
+        ("ar-15", 1),
+        ("ar-12", 0),
+        ("ar-13", 0),
+    ];
+    let got: Vec<(&str, usize)> = tree.iter().map(|(i, d)| (i.as_str(), *d)).collect();
+    // A closed epic is not on the chip, but its open row still hangs one level under it; a parent
+    // in no sheet or a cycle of #of/ links leaves a row loose, and a row under a loose row lists
+    // with it, not in the epics' run.
+    assert_eq!(got, want);
+    // NEGATIVE CONTROL: a sort the human picks wins over the tree's own order.
+    let by_id: Vec<String> = View::new::<Row>("", "tree", "id", "asc")
+        .apply(&rows)
+        .iter()
+        .filter_map(|r| r.id.clone())
+        .collect();
+    assert_eq!(by_id[0], "ab-1");
+    assert_eq!(by_id[1], "ar-1");
+    assert!(!View::new::<Row>("", "all", "", "").sorted::<Row>());
+    // The owner query narrows the tree like any chip.
+    let human: Vec<String> = View::new::<Row>("owner:human", "tree", "", "")
+        .apply(&rows)
+        .iter()
+        .filter_map(|r| r.id.clone())
+        .collect();
+    assert_eq!(human, ["ar-2", "ar-1", "ar-4"]);
 }
