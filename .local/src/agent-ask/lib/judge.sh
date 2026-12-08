@@ -205,12 +205,18 @@ human_said() {
 # succeed. A service we run is a row of home-config's credentials table (its first table, the
 # Service cell's first word, whole-word and case-blind), and the mint is its Admin path cell. An
 # rbw item is named whole, and only a specific name (one with a - . / _ or a digit) counts, so a
-# bare vendor word such as github never stands for one. A locked or absent vault is no match: rbw
-# is asked whether it is unlocked first, so post never opens an unlock prompt.
+# bare vendor word such as github never stands for one. rbw is asked whether it is unlocked first,
+# so post never opens an unlock prompt. Returns 0 when held, 1 when both checks looked and found
+# none, 2 when one could not look (the doc unreadable, the vault locked or absent, or `rbw list`
+# failed): an unseen credential is neither held nor free, so a caller that routes it to the human
+# acts on 1 alone (credential_unheld).
 held_credential() {
-  local text="$1" svc admin name
-  [ -r "$AGENT_ASK_CREDENTIALS_DOC" ] ||
+  local text="$1" svc admin name list unseen=1
+  if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
+    unseen=0
+  else
     echo "agent-ask post: $AGENT_ASK_CREDENTIALS_DOC unreadable; no service we run is checked (HOME_CONFIG)" >&2
+  fi
   if [ -r "$AGENT_ASK_CREDENTIALS_DOC" ]; then
     while IFS=$'\t' read -r svc admin; do
       [ -n "$svc" ] && grep -qiwF -- "$svc" <<<"$text" || continue
@@ -225,15 +231,23 @@ held_credential() {
       }' "$AGENT_ASK_CREDENTIALS_DOC")
   fi
   # shellcheck disable=SC2086 # a word list
-  timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1 || return 1
+  timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1 || return 2
   # shellcheck disable=SC2086 # a word list
+  list="$(timeout 5 $AGENT_ASK_RBW_CMD list 2>/dev/null)" || return 2
   while IFS= read -r name; do
     [[ "$name" =~ [-./_0-9] && ${#name} -ge 4 ]] || continue
     grep -qiwF -- "$name" <<<"$text" || continue
     printf 'a credential we hold in rbw: rbw get %s\n' "$name"
     return 0
-  done < <(timeout 5 $AGENT_ASK_RBW_CMD list 2>/dev/null)
-  return 1
+  done <<<"$list"
+  return $((1 + unseen))
+}
+
+# credential_unheld <text>: both checks of held_credential looked and none holds the credential.
+credential_unheld() {
+  local rc=0
+  held_credential "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # post_settle <file> <kind> <extra> <wait>: what settles a judged ask before any answer of the
@@ -260,14 +274,15 @@ post_settle() {
 # a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
 # answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
 route_knowledge() {
-  local f="$1" held type keys
+  local f="$1" held type keys held_rc=0
   [ "$2" = question ] && [ -z "$3" ] || return 1
   type="$(field "$f" judge_type)"
   case "$type" in
     credential_or_account)
       # The question only: the context of an ask for an outside account often names a
       # service we run, and a refusal there would keep the real ask from the human.
-      if held="$(held_credential "$(field "$f" question)")"; then
+      held="$(held_credential "$(field "$f" question)")" || held_rc=$?
+      if [ "$held_rc" -eq 0 ]; then
         # A held credential is never a human row: when the close fails the ask stays as it is.
         close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null || return 1
         echo "agent-ask post: no ask filed: this asks for $held. If the credential you need is another service's, name only that one in the ask." >&2
@@ -285,15 +300,11 @@ route_knowledge() {
   esac
   case "$type" in
     human_physical_action) route_physical "$f" post && return 2 ;;
-    # With the vault locked a held credential reads as none, so only an unlocked one is routed.
-    credential_or_account) ! rbw_locked && route_physical "$f" post && return 2 ;;
+    # A credential no check could see is not known unheld, so only one both checks cleared is routed.
+    credential_or_account) [ "$held_rc" -eq 1 ] && route_physical "$f" post && return 2 ;;
   esac
   return 1
 }
-
-# rbw_locked: the rbw vault cannot be read, so held_credential's "no match" says nothing.
-# shellcheck disable=SC2086 # a word list
-rbw_locked() { ! timeout 5 $AGENT_ASK_RBW_CMD unlocked >/dev/null 2>&1; }
 
 # reroute_action <file>: the same route for a pending action ask that post left with the human (the
 # hold or the row failed, the judge ran after post, or the type changed on a later judgment): sweep
@@ -307,7 +318,7 @@ reroute_action() {
   [ "$(field "$f" kind)" = question ] && [ -z "$(field "$f" blocker)$(field "$f" audit_of)$(field "$f" resume)" ] || return 1
   case "$(field "$f" judge_type)" in
     human_physical_action) ;;
-    credential_or_account) ! rbw_locked && ! held_credential "$(field "$f" question)" >/dev/null 2>&1 || return 1 ;;
+    credential_or_account) credential_unheld "$(field "$f" question)" || return 1 ;;
     *) return 1 ;;
   esac
   # A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
