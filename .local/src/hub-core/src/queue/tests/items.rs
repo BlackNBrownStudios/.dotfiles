@@ -228,6 +228,16 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         ],
         "a bare 812 names no repo: no page, no runs"
     );
+    assert!(Item::default().links().is_empty());
+}
+
+#[test]
+fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
+    let i = Item {
+        project: "dotfiles".into(),
+        pr: Some("Kblack0610/.dotfiles#1930".into()),
+        ..Item::default()
+    };
     let row = QueueRow {
         item: &i,
         timing: Timing::default(),
@@ -247,7 +257,6 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         None,
         "queue.js draws the PR cell from the item"
     );
-    assert!(Item::default().links().is_empty());
 }
 
 #[test]
