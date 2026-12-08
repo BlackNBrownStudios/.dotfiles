@@ -236,8 +236,14 @@ EOS
   assert_success
   refute_output --partial 'after-merge: added'
   [ ! -e "$SANDBOX/aq.add" ]
-  # two roles changed in one PR file two items, one each, each task naming its role and its command
-  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml >"$NOTES_FIXTURE/files"
+  # hc-1948: a role's markdown is read by no play, so a README-only role change adds nothing either
+  printf '%s\n' ansible/roles/ci-host/README.md ansible/roles/README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # two roles changed in one PR file two items, one each, each task naming its role and its command; a third whose README alone changed names none
+  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml ansible/roles/fleet-worker/README.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
