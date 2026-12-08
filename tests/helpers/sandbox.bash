@@ -183,6 +183,15 @@ sandbox_split_tool() {
   rm -rf "${SANDBOX:?}/src/$1"
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
+  # agent-queue's bash calls the Rust front for its store ops (`$AQ_BIN/agent-queue store`), so its bin
+  # entry is the built front, as on a node. A copy at the repo's layout, never a link: the front finds its
+  # bash four levels up from its own canonical path (front::bash_dir), which must be this copy.
+  local front="$REPO_ROOT/.local/src/fleet/target/release/$1"
+  if [ "$1" = agent-queue ] && [ -x "$front" ]; then
+    mkdir -p "$SANDBOX/src/fleet/target/release"
+    cp "$front" "$SANDBOX/src/fleet/target/release/$1"
+    ln -sfn "../src/fleet/target/release/$1" "$SANDBOX/bin/$1"
+  fi
 }
 
 # sandbox_detach_env -> every inherited name a suite must not read as its own: tmux, agentctl, session, notify and transport state
