@@ -260,6 +260,10 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=1
   assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
   [[ $stderr == *"unit: keeps 3 of its 3 shards hosted"* ]] || fail "stderr: $stderr"
+  # More such files than shards: they share the hosted shards, and the log says so.
+  SHARD_SECONDS=10 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=2 integ=1
+  assert_equal "$(runners "$output")" "hosted hosted hosted"
+  [[ $stderr == *"unit: keeps 2 of its 2 shards hosted, one per picked file heavier than the pool budget of 10s; its 3 such files share them"* ]] || fail "stderr: $stderr"
   # With no N (every shard pool, the hosted keep off) at 10 s it would take 40; three times the
   # max (9) is the ceiling.
   SHARD_POOL_MAX= SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2

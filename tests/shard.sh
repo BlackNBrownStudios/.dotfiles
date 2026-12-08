@@ -230,6 +230,8 @@ lpt() {
   local k=${SHARD_POOL_SHARDS:-0} speed=${SHARD_HOSTED_SPEED:-1} budget=${SHARD_POOL_SECONDS-}
   [[ $k =~ ^[0-9]+$ ]] || die "SHARD_POOL_SHARDS '$k' is not a whole number of shards"
   [[ -z $budget || $budget =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$budget' is not a whole number of seconds"
+  # With no table a file weighs its @test count, not seconds, and --matrix counts no heavy file.
+  [ -n "$WEIGHTS" ] || budget=
   if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
     die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
   fi
@@ -313,7 +315,9 @@ matrix() {
   done
   # A file heavier than the pool budget runs hosted (lpt): a tier keeps one hosted shard for each
   # such file it picked, so the split has one to put it on, and gives the rest back to hosted.
-  # Only with the runner split on (N set): unset, every shard runs where &job-pod says. Why: a
+  # Only with the runner split on (N set): unset, every shard runs where &job-pod says. A kept
+  # shard is hosted past the room above, so a run can hold more hosted shards than a full pick
+  # leaves it: that queue time is outside the guard, where a heavy file on the pool is a cut. Why: a
   # pick whose unit shards all went to the pool put tests/unit/pick.bats (383 s predicted) on a
   # one-core pod, where it ran about 600 s and hit the guard, and fleet_dispatch_run_holds_part2
   # (1,220 s) cannot finish on one core at all (fix-ci-pool-fast-shards-are-cut-at-the-1).
@@ -322,7 +326,7 @@ matrix() {
       ((ks[t] > 0 && ns[t] - ks[t] < heavies[t])) || continue
       keep=$((ns[t] - heavies[t]))
       ((keep >= 0)) || keep=0
-      echo "shard.sh: ${tiers[t]}: keeps $((ns[t] - keep)) of its ${ns[t]} shards hosted, one per picked file heavier than the pool budget of ${SHARD_POOL_SECONDS}s" >&2
+      echo "shard.sh: ${tiers[t]}: keeps $((ns[t] - keep)) of its ${ns[t]} shards hosted, one per picked file heavier than the pool budget of ${SHARD_POOL_SECONDS}s$( ((heavies[t] <= ns[t])) || echo "; its ${heavies[t]} such files share them")" >&2
       ks[t]=$keep
     done
   fi
