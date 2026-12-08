@@ -300,6 +300,17 @@ def check_paths(reg, spelled):
                      "agent_core::store::dir; `agent-store-check files` lists them")
 
 
+def count_report(reg, spelled):
+    """`count`'s numbers: the stores by writers, the writer debt and the paths, each beside its pin."""
+    stores = reg.get("stores") or {}
+    ws = writer_counts(stores)
+    extra, none = writer_debt(stores)
+    return {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
+            "extra_writers": extra, "extra_writers_pinned": reg.get("extra_writers_pinned"),
+            "no_writer": none, "no_writer_pinned": reg.get("no_writer_pinned"),
+            "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}
+
+
 def store_path(arg):
     return arg or os.environ.get("AGENT_STORE_DIR") or os.path.join(HOME, ".agent")
 
@@ -367,13 +378,7 @@ def main(argv):
                   if spelled else f"ok: {len(stores)} stores")
         return 1 if bad else 0
     if verb == "count":
-        spelled = scan_tree(root)[0]
-        ws = writer_counts(stores)
-        extra, none = writer_debt(stores)
-        c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
-             "extra_writers": extra, "extra_writers_pinned": reg.get("extra_writers_pinned"),
-             "no_writer": none, "no_writer_pinned": reg.get("no_writer_pinned"),
-             "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}
+        c = count_report(reg, scan_tree(root)[0])
         print(json.dumps(c) if as_json else " ".join(f"{k}={v}" for k, v in c.items()))
         return 0
     if verb == "files":
