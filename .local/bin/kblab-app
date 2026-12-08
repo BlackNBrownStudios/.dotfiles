@@ -9,7 +9,10 @@
 #   kblab-app toggle              show or hide the panel; an empty panel opens the front door
 #   kblab-app view side|wide|full|cycle   set the panel's geometry (views.conf)
 #   kblab-app home                open the front door
+#   kblab-app route <url>         the link handler (kblab-open.desktop): a kblab link opens in the
+#                                 panel, any other in views.conf's browser
 #
+# kblab-open.desktop routes links only once it is the default browser (docs/kblab-panel.md).
 # Bound in hypr/conf/keybindings.lua (Super+O, Super+Alt+O) and leader.lua (Super+A l).
 # views.conf (this repo) holds each view's geometry and the Chromium flags; sites.conf (the
 # private overlay, since the hosts are private) holds the front door and the sections. Each
@@ -164,9 +167,10 @@ served() {
     [ -f "$gen" ] || die "home-config not found: $gen"
     sites=$("$gen" --list-sites) || die "could not list sites from $gen"
     host=$(url_host "${1%%[?#]*}")
-    while IFS=$'\t' read -r _ _ site; do
+    # cut, not read: a tab is IFS whitespace, so read would merge an empty group with the url.
+    while read -r site; do
         [ "$(url_host "${site%%[?#]*}")" = "$host" ] && return 0
-    done <<<"$sites"
+    done < <(cut -s -f3 <<<"$sites")
     return 1
 }
 
@@ -181,6 +185,35 @@ open_section() {
         exit 0
     fi
     open_url "$url"
+}
+
+# route_link <url>: a link to the front door's host, or a host under it, opens in the panel; any
+# other goes to the browser line of views.conf. A backslash counts as "/", as browsers read it, so
+# a host cannot be faked after one. The scheme is matched in any case, as URL schemes are. A
+# kblab link the panel cannot open (no sites.conf, no chromium, no Hyprland) still opens in the
+# browser after the note, so a link is never lost.
+route_link() {
+    local url=$1 u home host browser
+    [[ $url == [a-zA-Z]*:* ]] || die "not a link: $url"
+    u=${url%%:*}
+    url=${u,,}:${url#*:}
+    u=${url%%[?#]*}
+    host=$(url_host "${u//\\//}")
+    if [[ $url == http*://* ]] && home=$(front) && home=$(url_host "$home") \
+        && { [ "$host" = "$home" ] || [[ $host == *."$home" ]]; }; then
+        # Its own run, not a subshell: on the left of && a subshell runs with set -e off.
+        "${BASH_SOURCE[0]}" open "$url" && return
+    fi
+    need_conf views.conf
+    browser=$(conf views.conf browser)
+    [ -n "$browser" ] || die "no browser line in $CONF/views.conf"
+    # An opener that asks the default browser would hand the link back here, forever.
+    case ${browser%% *} in
+        xdg-open | gio | sensible-browser | kblab-app | */kblab-app)
+            die "views.conf browser must name a browser, not an opener: $browser" ;;
+    esac
+    # shellcheck disable=SC2086 # browser is a command and its words
+    setsid -f $browser "$url" >/dev/null 2>&1
 }
 
 panel_toggle() {
@@ -212,7 +245,8 @@ main() {
         toggle) panel_toggle ;;
         view) [ -n "${2:-}" ] || die "usage: kblab-app view <name>|cycle"; view "$2" ;;
         home) open_home ;;
-        *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home" >&2; exit 2 ;;
+        route) [ -n "${2:-}" ] || die "usage: kblab-app route <url>"; route_link "$2" ;;
+        *) echo "usage: kblab-app open <url> | section <name> | sections | toggle | view <name>|cycle | home | route <url>" >&2; exit 2 ;;
     esac
 }
 

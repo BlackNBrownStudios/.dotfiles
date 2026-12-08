@@ -297,8 +297,9 @@ cmd_adopt_prs() {
     project=$(project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
     # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
     [ -n "$project" ] && [ -n "$(project_repo_path "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
-    # An off project gets no session from a probe either: its PR waits for the human or the project's return.
-    [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
+    # An off project gets no session from a probe either: its PR waits for the human or the project's return. A
+    # backfill project's PR is adopted (BACKFILL_OPEN): its work already started, and only new rows wait.
+    [ -z "$(BACKFILL_OPEN=1 off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
     slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue
     if [ -n "$dry" ]; then
       echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue

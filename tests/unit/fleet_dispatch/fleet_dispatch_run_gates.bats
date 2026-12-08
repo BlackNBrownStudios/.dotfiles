@@ -119,10 +119,24 @@ load 'common'
   [ -z "$(qitem queued ga-3)" ] || fail "a plain row was promoted over the low water"
 }
 
-@test "committed rows: a release row the human asked for at a set time (#requested #at/) stays on the board, as its kind is off and no row starts a cut (ucp-2709 P15)" {
-  # The timed_ask path (ar-3582) let a #requested #at/ release row start a cut session; P15 took it
-  # out, so only cut.yml cuts. A plain check row with the same gate is the negative control.
+@test "committed rows: a timed release row the human asked for is promoted with the default registry (ar-7792)" {
+  # The release kind is on by default: /release never cuts (release-guard.py; the cut lanes cut), so
+  # CD ships an approved release row with no ask. The next test turns the switch off.
   export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=1
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] release(steam): set the beta build live on default $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-1 -->"
+  agent-queue add --project game --slug r1 "r1"
+  agent-queue add --project game --slug r2 "r2"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  agent-queue show ga-1 >/dev/null 2>&1 || fail "a timed release row was not promoted with the default registry"
+}
+
+@test "committed rows: a timed row (#requested #at/) of a kind that is off stays on the board; its kind's switch holds it, not the gate" {
+  # The release kind is on by default (ar-7792: /release never cuts, the cut lanes do), so the switch is
+  # turned off in a sandbox copy. A plain check row with the same gate is the negative control.
+  export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=1
+  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"; export DISPATCH_KINDS="$SANDBOX/kinds.json"
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] release(steam): the cut $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] check(game): re-measure at its hour $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-2 -->"
@@ -130,7 +144,7 @@ load 'common'
   agent-queue add --project game --slug r2 "r2"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  ! agent-queue show ga-1 >/dev/null 2>&1 || fail "a timed release row was promoted"
+  ! agent-queue show ga-1 >/dev/null 2>&1 || fail "a timed release row was promoted with its kind off"
   agent-queue show ga-2 >/dev/null 2>&1 || fail "the timed check row (negative control) was not promoted"
 }
 
@@ -156,9 +170,12 @@ load 'common'
   assert_not_called 'wt new'
 }
 
-@test "a pass reads the gate again before each later start, and stops there still WORKED" {
+@test "a pass reads the gate again before each later round, and stops there still WORKED" {
   two_items
   export DISPATCH_PER_PASS=3
+  # A round picks both before either launches, so the load the first start makes is seen by the next round:
+  # with DISPATCH_LAUNCH_FAIL_RUN=1 the first round holds one pick (ar-4935).
+  export DISPATCH_LAUNCH_FAIL_RUN=1
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "99.0 99.0 99.0 1/1 1" > "$DISPATCH_LOADAVG"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -466,4 +483,61 @@ load 'common'
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: the queue is unreadable, so no lane is topped up'; exit 1"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
+}
+
+# backfill_ready: game (set to backfill) and app each with a row the judge reads as dispatch.
+backfill_ready() {
+  game_ready
+  project app beta "$SANDBOX/repos/app"
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  verdict app human 'fix app crash' dispatch
+  export DISPATCH_BACKFILL_PROJECTS=game
+}
+
+@test "backfill: a #dispatch/backfill project's rows wait while another board has a row that qualifies, and go once none has" {
+  backfill_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'would queue: app (beta) human'
+  refute_output --partial 'would queue: game'
+  assert_output --partial 'backfill: game wait, since other boards have rows that qualify'
+  # app's board done: the pass opens the backfill projects and takes game's row
+  : > "$NOTES_FIXTURE/rows.app.human"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'backfill: no other board has a row that qualifies, so the backfill projects (game) are read'
+  assert_output --partial 'would queue: game (beta) human, fleet, fix crash on load'
+  # negative control: with game on, its row goes beside app's (room for both) with no backfill step
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  DISPATCH_BACKFILL_PROJECTS='' DISPATCH_LOW_WATER=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'would queue: game'
+  refute_output --partial 'backfill:'
+}
+
+@test "backfill: a pass a gate stops never opens the backfill projects, nor does the low-water top-up after it" {
+  backfill_ready
+  : > "$NOTES_FIXTURE/rows.app.human"
+  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(outcome)" NOOP
+  refute_output --partial 'backfill: no other board'
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a gated pass queued a backfill row"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  refute_output --partial 'backfill: no other board'
+  refute_output --partial 'would queue: game'
+}
+
+@test "backfill: a judge stopped on its budget, with another board's row unjudged, never opens the backfill projects" {
+  game_ready
+  project app beta "$SANDBOX/repos/app"
+  row app human 'fix app crash' "- [ ] fix app crash #high $T"
+  export DISPATCH_BACKFILL_PROJECTS=game
+  stub judge-stub 'exit 75'
+  # A real run: a dry run calls no judge.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'judge stopped at its budget'
+  assert_output --partial 'backfill: game wait, since the judge stopped on its budget'
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a budget stop queued a backfill row"
 }

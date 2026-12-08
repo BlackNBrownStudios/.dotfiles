@@ -65,7 +65,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
 
@@ -132,6 +132,16 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   await click("inbox", 0, { dataset: { t: "inbox", p: "home/game", v: "on" } });
   assert.deepEqual(posts, [["/api/settings/project", { profile: "home", name: "game", field: "inbox", value: "on" }]]);
   assert.match(panel.innerHTML, /game inbox on\./);
+});
+
+test("an inbox switch marks the review and Settings' registry stale (it shows the inbox too)", async () => {
+  await shown();
+  run(`querySet("/api/settings", { groups: [] })`);
+  const b = { dataset: { t: "inbox", p: "home/game", v: "on" }, disabled: false, tagName: "BUTTON" };
+  for (const f of on.click) await f({ target: { closest: () => b } });
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(run(`queryPeek("/api/settings").stale`), true, "Settings reads again on its next show");
+  assert.equal(run(`queryPeek("/api/outbox/review").stale`), true, "the review is due a read: the panel's queryTab reads it");
 });
 
 test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line only drops", async () => {

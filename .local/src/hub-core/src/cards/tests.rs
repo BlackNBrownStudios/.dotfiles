@@ -1129,7 +1129,13 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Sessions counts the sessions the rows stand for: these rows name none.
     assert_eq!(
         parts,
-        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+        [
+            ("Your turn", "4"),
+            ("Only you", "4"),
+            ("Sessions", "0"),
+            ("Decide", "0"),
+            ("Parked", "0")
+        ]
     );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
@@ -1424,7 +1430,7 @@ fn home_draws_only_its_own_sites_cards() {
         Card::new("red", "Main red", ""),
     ];
     all.extend(grid(&Default::default()));
-    let ids: Vec<_> = home(all).iter().map(|c| c.tab).collect();
+    let ids: Vec<_> = site(&all, "work").iter().map(|c| c.tab).collect();
     assert_eq!(
         ids,
         ["needs", "board", "projects"],
