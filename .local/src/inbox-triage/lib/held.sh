@@ -6,7 +6,14 @@
 
 # admission_exempt <id>: exit 0 when that row of admission.json (QUEUE.md "Admission") exists and is active.
 # The table's one reader is the fleet crate (src/queue/admission.rs), reached as `agent-queue store`.
-admission_exempt() { "$(dirname "${BASH_SOURCE[0]}")/../../../bin/agent-queue" store admission-exempt "$1"; }
+# Exit 1 is the table's own no; any other exit (no built binary, a usage error) says so on stderr and
+# still reads as no exemption, which tightens, never loosens.
+admission_exempt() {
+  local rc=0 bin; bin="$(dirname "${BASH_SOURCE[0]}")/../../../bin/agent-queue"
+  "$bin" store admission-exempt "$1" || rc=$?
+  [ "$rc" -le 1 ] || echo "admission_exempt: $bin store admission-exempt $1 exited $rc (is the fleet crate built? lib/crate-links.sh)" >&2
+  return "$rc"
+}
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
 # `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
