@@ -117,6 +117,8 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
+        // The CHAIN strip joins the queue to the stage registry; Flow's rail reads the same.
+        a.line.stages = hub_core::stage_switch::Stages::read();
     }
 }
 
@@ -157,7 +159,6 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 fn once_flow(a: &mut App, section: Option<String>) {
     a.tab = Tab::Flow;
     a.line.pipeline = Some(hub_core::pipeline::read());
-    a.line.stages = hub_core::stage_switch::Stages::read();
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.
