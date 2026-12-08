@@ -57,13 +57,14 @@ add_stacks() {
 # hold-pending, stack-pr) with the world it reads: the programs and settings the entry names (AQ_HOLD,
 # AQ_PRESENCE, AQ_SCHEDULES, the PR cache, the desk's start window, the priority words, AGENT_QUEUE_NOW)
 # and the add under way (AQ_ADD_STACKS, AQ_ADD_PROJECT). Its glue is this entry (cmd_glue). Fd 8 is
-# closed: a probe it runs must not keep the queue lock held.
+# closed: a probe it runs must not keep the queue lock held. No hold op answers no, so exit 1 is fatal too:
+# a failed evaluation must never read as no hold.
 hold_store() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
     --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" \
-    ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} ${AQ_ADD_STACKS:+--add-stacks} 8>&- || store_rc $?
+    ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} ${AQ_ADD_STACKS:+--add-stacks} 8>&- || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
 }
 
 # hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to why the item with these header values
@@ -75,7 +76,7 @@ hold_store() {
 # gate: aq-hold-for
 hold_for() {
   local out
-  out="$(printf '%s\x1f%s\x1f%s\x1f%s\n' "$1" "$2" "${3-}" "${4-}" | hold_store hold-for)" || return
+  out="$(printf '%s\x1f%s\x1f%s\x1f%s\n' "$1" "$2" "${3-}" "${4-}" | hold_store hold-for)"
   IFS=$'\x1f' read -r -d $'\x1e' HOLD HOLD_DEAD HOLD_STACK <<<"$out"
 }
 
