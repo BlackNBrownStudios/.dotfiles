@@ -98,7 +98,7 @@ pub fn parse(session: &str, text: &str) -> Option<Parked> {
 
 /// The ledger text `claude-acct park` files, one `key=value` line a field. `ci_cancelled` is left
 /// off until cancel-ci sets it.
-pub fn render(p: &Parked) -> String {
+fn render(p: &Parked) -> String {
     let mut lines = vec![
         ("session", p.tmux_session.as_str()),
         ("server", &p.server),

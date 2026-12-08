@@ -316,10 +316,7 @@ pub fn bg_shells(proc: &Path, pid: &str) -> Vec<Shell> {
         .filter_map(|n| {
             let d = proc.join(&n);
             // A process may end mid-scan.
-            let st = fs::read_to_string(d.join("stat")).ok()?;
-            let st = st.lines().next().unwrap_or("");
-            let rest = st.rfind(") ").map_or(st, |i| &st[i + 2..]);
-            if rest.split(' ').nth(1) != Some(pid) {
+            if ppid_of(proc, &n).as_deref() != Some(pid) {
                 return None;
             }
             let raw = fs::read(d.join("cmdline")).ok()?;

@@ -265,9 +265,8 @@ enum Stop {
 
 /// The GitHub slug and branch whose runs may be cancelled, or the reason none may.
 fn scope(sh: &dyn Sh, root: &str, cwd: &str, why: &str) -> Result<(String, String), Stop> {
-    let keep = |m: String| Stop::Keep(m);
     if why == "pr" {
-        return Err(keep("a pr park waits on its runs; kept them".into()));
+        return Err(Stop::Keep("a pr park waits on its runs; kept them".into()));
     }
     if !Path::new(cwd).is_dir() {
         return Err(Stop::Fail(format!(
@@ -275,27 +274,29 @@ fn scope(sh: &dyn Sh, root: &str, cwd: &str, why: &str) -> Result<(String, Strin
         )));
     }
     if !cwd.starts_with(&format!("{root}/")) {
-        return Err(keep(format!("{cwd} is not a worktree under {root}, so its branch may be another session's; nothing cancelled")));
+        return Err(Stop::Keep(format!("{cwd} is not a worktree under {root}, so its branch may be another session's; nothing cancelled")));
     }
     let Some(branch) = sh.git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]) else {
-        return Err(keep(format!("{cwd} is on no branch; nothing cancelled")));
+        return Err(Stop::Keep(format!(
+            "{cwd} is on no branch; nothing cancelled"
+        )));
     };
     let url = sh
         .git(cwd, &["remote", "get-url", "origin"])
         .unwrap_or_default();
     let Some(slug) = github_slug(&url) else {
         let shown = if url.is_empty() { "none" } else { &url };
-        return Err(keep(format!(
+        return Err(Stop::Keep(format!(
             "origin is not GitHub ({shown}); nothing cancelled"
         )));
     };
     let Some(def) = sh.default_branch(cwd) else {
-        return Err(keep(format!(
+        return Err(Stop::Keep(format!(
             "cannot tell {slug}'s default branch; nothing cancelled"
         )));
     };
     if branch == def || branch == "main" || branch == "master" {
-        return Err(keep(format!(
+        return Err(Stop::Keep(format!(
             "{branch} is the default branch; its runs are never cancelled"
         )));
     }

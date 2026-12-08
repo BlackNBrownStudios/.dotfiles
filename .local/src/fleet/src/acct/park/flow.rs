@@ -13,7 +13,6 @@ use crate::acct::{core, token};
 use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What the command line named, then what the tmux server and the registry said of it.
 struct Run {
@@ -361,12 +360,6 @@ fn announce(c: &Ctx, env: &Env, r: &Run, f: &Found, ck: &Checked) -> Plan {
     plan
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 /// The ledger a park writes for the claude it is about to stop.
 fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
     Parked {
@@ -388,7 +381,7 @@ fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
         },
         for_item: r.a.for_item.clone(),
         pr: r.a.pr.clone(),
-        parked: now(),
+        parked: agent_core::now_secs(),
         resume: pl.base.clone(),
         item: pl.item.clone(),
         ci_cancelled: String::new(),
