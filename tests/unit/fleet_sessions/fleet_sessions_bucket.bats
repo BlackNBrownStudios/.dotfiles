@@ -1045,7 +1045,7 @@ exec %q "$@"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/panel.jsonl" > "$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
-  mkfifo "$SANDBOX/meet"
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
   eval "orig_$(declare -f collect_fields)"
   collect_fields() {
     orig_collect_fields
@@ -1059,14 +1059,14 @@ exec %q "$@"
   MEET_SECS=20 FLEET_ROW_SHARDS=3 run collect
   assert_success
   assert_equal "$(cut -f3 <<<"$output" | paste -sd' ')" "sid-1 sid-2 sid-3 sid-4 sid-5 sid-6"
-  assert_equal "$(grep -c met "$SANDBOX/met")" 2
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
   assert_equal "$(grep '^sid-' "$CACHE/blind" | paste -sd' ')" sid-5
   # The negative control: one shard builds sid-1 alone, so it never meets sid-2.
-  rm -rf "$CACHE" "$SANDBOX/met"; CACHE="$(mktemp -d)"
+  rm -rf "$CACHE"; : > "$SANDBOX/met"; CACHE="$(mktemp -d)"
   MEET_SECS=2 FLEET_ROW_SHARDS=1 run collect
   assert_success
   assert_equal "$(cut -f3 <<<"$output" | paste -sd' ')" "sid-1 sid-2 sid-3 sid-4 sid-5 sid-6"
-  [ ! -e "$SANDBOX/met" ]
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
   rm -rf "$CACHE"
 }
 
