@@ -324,10 +324,8 @@ sandbox_stubs() {
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
-  # agent-ask is a split tool: its libs sit in its folder, so the file here is a one-line launcher of the
-  # real entry (still its own file, so an override written over it cannot reach the repo).
-  printf '#!/bin/sh\nexec "%s/.local/src/agent-ask/agent-ask" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
+  # agent-ask is a split tool behind a Rust front: the folder and the built front, as the repo has them.
+  sandbox_split_tool agent-ask
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
