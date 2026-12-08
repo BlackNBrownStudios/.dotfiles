@@ -540,6 +540,47 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
 }
 
+@test "reap queues one verify for an epic two rollups list, on its home project, however many passes run (ar-8037)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  # the playground's rollup lists the game epic it holds leaves of, with its own count, and comes first
+  # (bar-93 on 2026-12-06: shape-city done 4, unity-core-playground done 1, queued as verify-bar-93-4 and -1)
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 1}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  run reconcile_epics
+  assert_success
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-4'
+  it=$(agent-queue show verify-gm-5-4 --json)
+  assert_equal "$(jq -r .project <<<"$it")" game
+  run jq -r .task <<<"$it"
+  assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
+  # a leaf landing in either rollup raises the summed count: the next round gets its one check
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 2}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  agent-queue cancel verify-gm-5-4 >/dev/null
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
+  # the home rollup still holding a leaf open holds it, however landed the playground's reads; a childless
+  # home listing (no leaves of its own there) does not, and the verify is still the home's: its epic row is there
+  agent-queue cancel verify-gm-5-5 >/dev/null
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 4}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 2, "done": 3}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 6}]},
+    {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 1, "done": 0, "childless": true}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-6'
+  assert_equal "$(agent-queue show verify-gm-5-6 --json | jq -r .project)" game
+  # an automation-off home is the epic's home still: the playground's rollup never takes its verify
+  agent-queue cancel verify-gm-5-6 >/dev/null
+  epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 1}]},
+    {"name": "game", "profile": "bnb", "automation": false, "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+}
+
 # died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).
 died() {
   agent-queue move "$1" done --status failed >/dev/null

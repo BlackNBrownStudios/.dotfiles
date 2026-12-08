@@ -200,6 +200,34 @@ load 'common'
   [ ! -e "$SANDBOX/fork.log" ] || { cat "$SANDBOX/fork.log"; false; }
 }
 
+@test "store: the core the libs call answers one process, one dir, one account's email and refuses a call it does not know" {
+  mkdir -p "$SANDBOX/proc/7" "$SANDBOX/proc/8"
+  printf 'A=1\0CLAUDE_CONFIG_DIR=%s/\0' "$ALT" > "$SANDBOX/proc/7/environ"
+  printf 'ANTHROPIC_BASE_URL=https://llm.example\0' > "$SANDBOX/proc/8/environ"
+  src
+  run acct_store config-dir 7; assert_output "$ALT"
+  run acct_store config-dir 8; assert_output ''
+  run acct_store gateway 8; assert_output https://llm.example
+  run acct_store gateway 7; assert_output ''
+  run acct_store gateway 99; assert_output ''
+  run acct_store norm-dir "$HOME/.claude/"; assert_output ''
+  run acct_store norm-dir "$ALT/"; assert_output "$ALT"
+  run acct_store email "$ALT"; assert_output ''
+  echo '{"oauthAccount":{"emailAddress":"alt@example.com"}}' > "$ALT/.claude.json"
+  echo '{"oauthAccount":{"emailAddress":"main@example.com"}}' > "$HOME/.claude.json"
+  run acct_store email "$ALT"; assert_output alt@example.com
+  run acct_store email ''; assert_output main@example.com
+  run acct_store gateway ../x; assert_failure 64
+  run acct_store nope; assert_failure 64
+}
+
+@test "store: a core that cannot run gives no account and no live rows, never the first account or an idle fleet" {
+  src
+  ACCT_BIN="$SANDBOX/no-front"
+  run acct_name "$ALT"; assert_failure 1
+  run -127 live_of  # the missing front: sh's own 127, kept by `|| return`
+}
+
 @test "textfile: publishes each account, marks a failed read, and leaves no temp file" {
   export CLAUDE_ACCT_NOW=$NOW
   week main 30 84
@@ -356,23 +384,23 @@ case "$*" in *working_cost*) echo '{"status":"success","data":{"result":[{"metri
 STUB
   export CC_PROM_URL=http://prom.test
   # a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
-  run bash -c "source '$ACCT'; session_rate nospend"
+  run bash -c "source '$ACCT_SRC'; session_rate nospend"
   assert_output "$(sed -n "s/^CLAUDE_SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
   [ ! -e "$XDG_CACHE_HOME/claude-acct/session_rate" ]
-  run bash -c "source '$ACCT'; session_rate"
+  run bash -c "source '$ACCT_SRC'; session_rate"
   assert_output 0.31
   touch -d '-1 day' "$XDG_CACHE_HOME/claude-acct/session_rate"
-  run bash -c "source '$ACCT'; session_rate nospend"
+  run bash -c "source '$ACCT_SRC'; session_rate nospend"
   assert_output 0.31
   touch "$XDG_CACHE_HOME/claude-acct/session_rate"
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
-  run bash -c "source '$ACCT'; session_rate"
+  run bash -c "source '$ACCT_SRC'; session_rate"
   assert_output 0.31
   rm "$XDG_CACHE_HOME/claude-acct/session_rate"
-  run bash -c "source '$ACCT'; session_rate"
+  run bash -c "source '$ACCT_SRC'; session_rate"
   assert_output "$(sed -n "s/^CLAUDE_SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
   # a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
-  run bash -c "source '$ACCT'; session_rate '' codex"
+  run bash -c "source '$ACCT_SRC'; session_rate '' codex"
   assert_output "$(sed -n "s/^SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
 }
 
@@ -383,7 +411,7 @@ printf '%s\n' "$@" >> "$SANDBOX/prom.args"
 echo '{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.06"]}]}}'
 STUB
   export CC_PROM_URL=http://prom.test SANDBOX
-  run bash -c "source '$ACCT'; session_rate; session_rate '' codex"
+  run bash -c "source '$ACCT_SRC'; session_rate; session_rate '' codex"
   assert_success
   run grep -cF 'max by (account) (claude_account_week_used_percent{kind=~"claude|"} offset 6h)' "$SANDBOX/prom.args"
   assert_output 1
