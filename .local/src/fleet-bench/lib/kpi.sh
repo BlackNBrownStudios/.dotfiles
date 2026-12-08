@@ -124,6 +124,9 @@ parity_kpi() {
 # kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, churn, owners and parity KPIs as one object
 kpi_live() { jq -sc 'add' <(comms_kpi) <(judge_kpi) <(ask_kpi "$1") <(startup_kpi "$1") <(sandbox_kpi "$1") <(pool_kpi "$1") <(churn_kpi "$1") <(owners_kpi) <(parity_kpi "$1"); }
 
+# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
+kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
+
 # kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
 # counted-now KPIs read null: nothing records them as of a past time. chain gives {}: it keeps only
@@ -132,7 +135,7 @@ kpi_json() {
   local lim='{}' cm=${3:-}
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   [ -n "$cm" ] || cm=$(kpi_live "$1")
-  bench_store kpi-json --at "$1" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens) \
+  kpi_store kpi-json --at "$1" \
     --counts <(kv_json <<<"$2") --limits <(printf '%s\n' "$lim") --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
     --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
@@ -142,7 +145,7 @@ kpi_json() {
 kpi_trend() {
   local ch; ch=$(churn_rows) || ch=null
   (set -o pipefail
-   bench_store kpi-trend --at "$1" --days "$2" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens) |
+   kpi_store kpi-trend --at "$1" --days "$2" |
      jq -c --slurpfile ch <(printf '%s\n' "$ch") "$JQ_LIB$CHURN_JQ"'.at as $at | del(.at) + churn_kpis($ch[0]; $at; 7)')
 }
 
@@ -1164,6 +1167,5 @@ cmd_effect() {
   cmp=$(throughput_epoch "${compare:-$((t - days * 86400))}") || { say "effect: cannot read the compare time ${compare:-T - $days days}"; return 2; }
   # a control split within N days of T would hold the change it is the control for
   [ $(( cmp > t ? cmp - t : t - cmp )) -ge $((days * 86400)) ] || { say "effect: --compare must be $days days or more from the change"; return 2; }
-  bench_store kpi-effect --ref "$ref" --at "$t" --compare "$cmp" --days "$days" --now "$(now)" --flat "$BENCH_EFFECT_FLAT" \
-    --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens) ${text:+--text}
+  kpi_store kpi-effect --ref "$ref" --at "$t" --compare "$cmp" --days "$days" --now "$(now)" --flat "$BENCH_EFFECT_FLAT" ${text:+--text}
 }
