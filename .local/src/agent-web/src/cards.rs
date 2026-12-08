@@ -79,8 +79,9 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
     Json(cards::overview(all))
 }
 
-/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget and the
-/// Overview take all of it, and `/api/home/cards` sends Work's (`cards::site`).
+/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget takes all of
+/// it whole; the Overview and the site roots take it drawn (`Card::drawn`), each site's own
+/// (`cards::site`). Home reads only Work's (`get`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
     let started = hub_core::jobs::now();

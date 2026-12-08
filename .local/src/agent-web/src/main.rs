@@ -279,6 +279,7 @@ async fn serve() -> Result<()> {
         stopping,
         watch_off,
     ));
+    warm::keep_across_restarts(&state);
     tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -452,7 +453,7 @@ async fn serve_until(
         eprintln!("agent-web: stopping; answering the requests in flight first");
         let _ = stop.send(true);
     });
-    tokio::select! {
+    let served = tokio::select! {
         r = serve => r,
         _ = async {
             let _ = stopped.wait_for(|s| *s).await;
@@ -461,7 +462,10 @@ async fn serve_until(
             eprintln!("agent-web: stopped with requests still in flight after {drain:?}");
             Ok(())
         }
-    }
+    };
+    // After the drain, so a refresh that landed during it is the one kept.
+    let _ = tokio::task::spawn_blocking(cache::save_on_stop).await;
+    served
 }
 
 /// `stream` until `stopping` turns true.

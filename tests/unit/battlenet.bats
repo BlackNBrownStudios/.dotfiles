@@ -13,7 +13,7 @@ setup() {
   stub umu-run 'exit 0'
   stub gamemoderun 'exec "$@"'
   stub curl 'echo curl-called >&2; exit 1'
-  vulkan_devices "AMD Radeon RX 7800 XT (RADV NAVI32)" "NVIDIA GeForce RTX 4060 Ti" "AMD Radeon 610M (RADV RAPHAEL_MENDOCINO)"
+  vulkan_devices "AMD Radeon RX 7700 XT (RADV NAVI32)" "NVIDIA GeForce RTX 4060 Ti" "AMD Ryzen 9 9950X3D 16-Core Processor (RADV RAPHAEL_MENDOCINO)"
   printf '#!/bin/sh\n' >"$T/proton/proton"; chmod +x "$T/proton/proton"
   : >"$T/libvulkan_radeon.so"
   : >"$T/ntsync"
@@ -46,7 +46,7 @@ install_exe() {
 @test "doctor passes a ready host and only warns that Battle.net is not installed yet" {
   run "$BN" doctor
   assert_success
-  assert_line --partial "PASS  GPU: AMD Radeon RX 7800 XT"
+  assert_line --partial "PASS  GPU: AMD Radeon RX 7700 XT"
   assert_line --partial "WARN  Battle.net is not installed in the prefix"
   refute_line --partial "FAIL"
   assert_line ready
@@ -64,7 +64,7 @@ install_exe() {
   vulkan_devices "NVIDIA GeForce RTX 4060 Ti"
   run "$BN" doctor
   assert_failure
-  assert_line --partial 'FAIL  no Vulkan device matches GPU_FILTER="7800 XT"'
+  assert_line --partial 'FAIL  no Vulkan device matches GPU_FILTER="7700 XT"'
 }
 
 @test "doctor fails when the GPU filter matches more than one device" {
@@ -109,7 +109,7 @@ install_exe() {
   run cat "$T/umu-args"
   assert_line --partial "Battle.net.exe"
   assert_line "--exec=launch WoW"
-  assert_line "VKD3D=7800 XT DXVK=7800 XT PREFIX=$T/prefix"
+  assert_line "VKD3D=7700 XT DXVK=7700 XT PREFIX=$T/prefix"
 }
 
 @test "doctor reports every check and a GPU FAIL when vulkaninfo itself errors" {
@@ -122,7 +122,7 @@ install_exe() {
 }
 
 @test "doctor passes when two drivers list the same card" {
-  vulkan_devices "AMD Radeon RX 7800 XT (RADV NAVI32)" "AMD Radeon RX 7800 XT (RADV NAVI32)" "NVIDIA GeForce RTX 4060 Ti"
+  vulkan_devices "AMD Radeon RX 7700 XT (RADV NAVI32)" "AMD Radeon RX 7700 XT (RADV NAVI32)" "NVIDIA GeForce RTX 4060 Ti"
   run "$BN" doctor
   assert_success
 }

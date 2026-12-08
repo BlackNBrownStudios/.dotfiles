@@ -209,6 +209,44 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   [ ! -e "$f" ]
 }
 
+@test "--write under agentctl declares the runner's outcome: WORKED on a write, FAILED when nothing was written" {
+  # agentctl promotes a run that wrote no last-outcome to STALLED, which latches fleet-liveness red.
+  unset BUDGET_JSON
+  export AGENTCTL_NAME=fleet-budget AGENTCTL_STATE_DIR="$HOME/agentctl-state"
+  local o="$AGENTCTL_STATE_DIR/fleet-budget/last-outcome"
+  # the verdict the runner left, "none" when it left none (the bug: agentctl then reads STALLED)
+  verdict() { cat "$o" 2>/dev/null || echo none; }
+  last_activity() { tail -n 1 "${o%/*}/activity.log" 2>/dev/null || echo none; }
+  run "$AU" budget --write
+  assert_success
+  assert_output "wrote $HOME/.agent/budget/budget.json: 0 needs"
+  run verdict
+  assert_output WORKED
+  run "$AU" budget --write --json
+  assert_success
+  run verdict
+  assert_output WORKED
+  run last_activity
+  assert_output --partial 'outcome=WORKED wrote budget.json'   # one short line, never the JSON document
+  refute_output --partial '"lines"'
+  # negative controls: a read, a check and an abbreviated flag declare nothing
+  rm "$o"
+  run "$AU" budget --json
+  run "$AU" budget check --write
+  assert_failure
+  run "$AU" budget --wri
+  assert_failure
+  [ ! -e "$o" ]
+  # a failed write is FAILED with the reason the Python side gave
+  rm "$BUDGET_LEDGER"
+  run "$AU" budget --write
+  assert_failure
+  run verdict
+  assert_output FAILED
+  run last_activity
+  assert_output --partial "why: agent-usage budget: no ledger at $BUDGET_LEDGER"
+}
+
 # aws_budget <type> <time unit> <limit> <actual> [forecast] [currency]: describe-budget's answer
 aws_budget() {
   local u="${6:-USD}" fc=""

@@ -156,9 +156,12 @@ load 'common'
   assert_not_called 'wt new'
 }
 
-@test "a pass reads the gate again before each later start, and stops there still WORKED" {
+@test "a pass reads the gate again before each later round, and stops there still WORKED" {
   two_items
   export DISPATCH_PER_PASS=3
+  # A round picks both before either launches, so the load the first start makes is seen by the next round:
+  # with DISPATCH_LAUNCH_FAIL_RUN=1 the first round holds one pick (ar-4935).
+  export DISPATCH_LAUNCH_FAIL_RUN=1
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "99.0 99.0 99.0 1/1 1" > "$DISPATCH_LOADAVG"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
