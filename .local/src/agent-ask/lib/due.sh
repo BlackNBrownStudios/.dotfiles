@@ -158,11 +158,27 @@ rejudge() {
   if [ "$rc" = "$EX_BUDGET" ]; then printf '%s\n' "$said"; return 0; fi
   if settled="$(settle_by_verdict "$f")"; then
     said="$settled"
+  elif route_late "$f"; then
+    said=routed
   elif ans="$(live_answer "$f")"; then
     if ! live_due "$f" "$ans"; then said="armed $ans"
     elif cmd_answer --by judge "$id" "$ans" 2>/dev/null; then said="answered $ans"; fi
   fi
   printf '%s\n' "$said"
+}
+
+# route_actions: route every pending ask the judge typed an action (human_physical_action or
+# credential_or_account) that a post did not route: one typed after post, a project with no sheet
+# then, or a parked one the sweep skips. An action is a sheet row, not an ask (QUEUE.md), so Needs
+# you counts it once, on the sheet. At most ROUTE_PER_PASS tried a pass (a refused one counts), each a notes call and a hold.
+route_actions() {
+  local f n=0
+  while IFS= read -r f; do
+    route_late "$f" || :
+    n=$((n + 1))
+    [ "$n" -lt "$ROUTE_PER_PASS" ] || return 0
+  done < <(ask_files --all | xargs -r -d '\n' grep -lE '^judge_type: (human_physical_action|credential_or_account)$' 2>/dev/null |
+    ask_open_files)
 }
 
 # rejudge_timed_out: judge once more a pending ask whose judge call post's guard ended. Nothing
@@ -231,6 +247,7 @@ cmd_assume_due() {
     ask_open_files)
   cmd_expire
   standing_pass
+  route_actions
   # Last, so a stalled call never holds expiry.
   rejudge_timed_out
 }

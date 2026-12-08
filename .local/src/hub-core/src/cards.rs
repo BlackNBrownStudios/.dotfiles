@@ -1265,13 +1265,20 @@ pub fn needs(home: &crate::home::Home) -> Card {
     let mut c = Card::new(
         "needs",
         "Needs you",
-        "Home's Needs you: what only the human can do; agent work is routed, not listed",
+        "Home's Needs you: every open ask and human-sheet row that waits on the human; agent work is routed, not listed",
     );
     c.big = count.to_string();
     c.unit = "waiting on you".into();
     for (label, n) in home.parts() {
-        c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
-            // Not a kind, so no list to filter to: a count of the rows already listed.
+        let counted = [
+            crate::home::ONLY_YOU,
+            crate::home::SESSIONS,
+            crate::home::DECISIONS,
+            crate::home::PARKED,
+        ];
+        c = if counted.contains(&label) {
+            // Not a kind, so no Needs list to filter to: a count of rows already listed (Only you,
+            // Sessions) or listed on their own table (Decisions, Parked).
             c.part(label, n, Level::Nodata)
         } else {
             let to = Link::to(crate::links::Kind::Needs, label);

@@ -350,7 +350,7 @@ delay_setup() {
 
 @test "delay: a hard stop or a malformed row in DELAY_RULES never makes a type live at post" {
   sandbox_runner_on ask-judge
-  local rows; for rows in 'gate@self=0' 'reversible@self=0' 'credential_or_account@repo=0' 'ship_deploy' 'ship_deploy=soon' 'ship_deploy=0' 'ship_deploy@critical=0'; do
+  local rows; for rows in 'gate@self=0' 'reversible@self=0' 'ship_deploy' 'ship_deploy=soon' 'ship_deploy=0' 'ship_deploy@critical=0'; do
     case "$rows" in ship_deploy*) fake_judge "$(score ship_deploy)" ;; *) fake_judge "$(score "${rows%%[@=]*}")" ;; esac
     run --separate-stderr env AGENT_ASK_DELAY_RULES="$rows" CLAUDE_CODE_SESSION_ID="sid-$rows" "$AGENT_ASK" post \
       --project demo --options 'yes=do it|no=leave it' --recommend yes --context "$rows is the row under test"$'\ncapability: outside-credential' "row $rows?"
@@ -360,6 +360,15 @@ delay_setup() {
     assert_line 'status: pending'
     refute_line --partial 'assume_at:'
   done
+  # credential_or_account is no ask at all once it names a human-only key: a sheet row at post
+  action_setup
+  fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
+  run --separate-stderr env AGENT_ASK_DELAY_RULES='credential_or_account@repo=0' "$AGENT_ASK" post \
+    --project demo --context $'an outside login\ncapability: outside-credential' 'a Steam partner login?'
+  assert_failure 2
+  run "$AGENT_ASK" show "$(basename "$(ls -t "$HOME"/.agent/asks/demo/*.md | head -n1)" .md)"
+  assert_line 'status: cancelled'
+  refute_line --partial 'assume_at:'
 }
 
 # A board answers outside the asking session, so the stub below strips its variables.
@@ -569,4 +578,100 @@ SH
   ! grep -q 'gm-3' "$(ask_file "$id")" || fail "an answered ask took a line"
   run "$AGENT_ASK" line nope99 'gm-4 (leave): d'
   assert_failure 1
+}
+
+# an action ask no post routed: assume-due and a rejudge route it to the sheet
+
+# action_setup: the hold command logs its calls; the queue read works, so no item holds an ask.
+action_setup() {
+  queue_stub
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
+  chmod +x "$BATS_TEST_TMPDIR/hold"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-2 -->' > "$NOTES_FIXTURE/ptask.added"
+}
+
+# typed <id> <judge type>: the type a judge gave a filed ask.
+typed() { printf 'judge_type: %s\n' "$2" >> "$(ask_file "$1")"; }
+
+@test "assume-due routes a pending action ask, parked or not; a gate, a resume and a decision stay asks" {
+  action_setup
+  local ctx=$'the drive is in the drawer\ncapability: physical'
+  local keyed parked unkeyed gate resumed decision
+  keyed="$("$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  parked="$("$AGENT_ASK" post --project demo --context "$ctx" 'plug in the other drive?')"
+  unkeyed="$("$AGENT_ASK" post --project demo 're-run run 65?')"
+  gate="$("$AGENT_ASK" post --project demo --context "$ctx" --kind gate 'plug in a third drive?')"
+  resumed="$("$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in a fourth drive?')"
+  decision="$("$AGENT_ASK" post --project demo 'ship it?')"
+  local id; for id in "$keyed" "$parked" "$unkeyed" "$gate" "$resumed"; do typed "$id" human_physical_action; done
+  typed "$decision" ship_deploy
+  printf 'parked_until: 2099-01-01T00:00:00+0000\nparked_by: idle\n' >> "$(ask_file "$parked")"
+  run "$AGENT_ASK" assume-due
+  assert_success
+  # an action naming a human-only capability is a `run(...)` sheet row and a hold, parked or not
+  for id in "$keyed" "$parked"; do
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: cancelled'
+    assert_line --regexp '^closed_reason: routed: an action, not a decision: sheet row sh-2, hold human-'
+    assert_called "agent-hold release human-$id"
+  done
+  assert_called 'notes ptask demo add run(demo): plug in the drive?'
+  assert_called '--detail capability: physical'
+  # one that names none is the agent's: a board row, never a silent cancel
+  run "$AGENT_ASK" show "$unkeyed"
+  assert_line 'status: cancelled'
+  assert_line --regexp "^closed_reason: routed: an action outside the human-only table is the agent's"
+  assert_called 'ptask demo --agent add chore(ask): re-run run 65? (ask '"$unkeyed"')'
+  # a gate, an ask with its own resume and a decision are the asker's or the human's to read
+  for id in "$gate" "$resumed" "$decision"; do
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: pending'
+  done
+  # a second pass files nothing more
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AGENT_ASK" assume-due
+  refute grep -q 'ptask' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "assume-due leaves an action ask a queue item holds, or an unread queue, and a row that cannot be added" {
+  action_setup
+  local ctx=$'the drive is in the drawer\ncapability: physical' id
+  id="$("$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?')"
+  typed "$id" human_physical_action
+  # an unread queue shows every held ask as free, so nothing is routed
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/aq-stub"
+  run "$AGENT_ASK" assume-due
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute grep -q 'ptask' "$NOTES_FIXTURE/calls.log"
+  # the sheet refuses the row: the hold is taken back and the ask stays
+  queue_stub
+  echo 1 > "$NOTES_FIXTURE/ptask.add.rc"
+  run "$AGENT_ASK" assume-due
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  run tail -n1 "$BATS_TEST_TMPDIR/hold.calls"
+  assert_output --regexp '^release human-'
+  # an open twin of the row (exit 3) is the row: the ask routes to it
+  echo 3 > "$NOTES_FIXTURE/ptask.add.rc"
+  run "$AGENT_ASK" assume-due
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: cancelled'
+}
+
+@test "sweep: a rejudge that types an ask an action routes it to the sheet" {
+  action_setup
+  local id; id="$("$AGENT_ASK" post --project demo --context $'the drive is in the drawer\ncapability: physical' 'plug in the drive?')"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run "$AGENT_ASK" sweep demo
+  assert_success
+  assert_output --regexp "demo	$id	routed"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: cancelled'
+  assert_called "agent-hold release human-$id"
 }

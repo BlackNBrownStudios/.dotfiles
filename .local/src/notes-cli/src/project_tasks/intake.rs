@@ -145,6 +145,7 @@ fn propose(
     if let Some(why) = projects::row_findings(&block.join("\n"), grammar).first() {
         bail!("{why}, so nothing was added");
     }
+    refuse_decision(writer, d.lane, &block[0])?;
     note_refused(writer, inbox);
     if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);

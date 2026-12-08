@@ -784,7 +784,7 @@ cmd_list() {
   done
 }
 
-# chore_row_open <resource>: exit 0 while a row not ticked `[x]` carries route_physical's
+# chore_row_open <resource>: exit 0 while a row not ticked `[x]` carries route_action's
 # `agent-hold release <resource>)` on a lab sheet (a README.md) or in the outbox, where a row waits
 # for inbox-triage. Only those files: a doc quoting the row is no record of it. hub-core holds.rs
 # `chore_open` is the same test for the hub.
@@ -804,7 +804,7 @@ chore_row_open() {
 # before it pages (--days or AGENT_HOLD_AGE_DAYS sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
-# A chore hold (set by agent-ask's route_physical for a physical action) is also left out while its
+# A chore hold (set by agent-ask's route_action for a physical action) is also left out while its
 # sheet row is open: that row, on the human's sheet, is the chore's record, and a chore not done in a
 # day is no hold forgotten. Once the row is closed or gone the hold counts: its work ended and nobody
 # released it (ar-4665).

@@ -20,10 +20,10 @@ pub struct Score {
     pub value: i64,
     /// What it holds, in words: "session, 3 phases, 2 queued", empty when nothing.
     pub holds: String,
-    /// A sheet row's priority (`urgent` or `high`, `SHEET_PRIORITIES`). Every sheet row ranks
-    /// after every live wait with the same `human`, since a live wait stops work already running
-    /// and a to-do does not; among sheet rows, `high` follows `urgent`. A live
-    /// wait has none.
+    /// A sheet row's priority word, as the feed words it (`urgent` ... `low`, or `empty` with none).
+    /// Every sheet row ranks after every live wait with the same `human`, since a live wait stops
+    /// work already running and a to-do does not; among sheet rows the priority order
+    /// (`priority::words`) decides and a word it does not know ranks last. A live wait has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
 }

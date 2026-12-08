@@ -552,7 +552,7 @@ fn a_row_carries_its_label_holds_and_kind_words_and_an_ask_row_its_whole_record(
 fn the_waiting_count_is_what_needs_you_lists_and_links_home() {
     let h = build(Some(&state()), None, None, None, NOW);
     let w = h.waiting();
-    assert_eq!(w.count, h.needs.len());
+    assert_eq!(w.count, h.needs.len() + h.decisions.len() + h.parked);
     // The session behind the ask (lab/repo-agent-1:1) and the one at a dialog (hub/dotfiles:2).
     assert_eq!(w.sessions, 2);
     assert_eq!(w.href, crate::links::Link::tab("home").href());
@@ -1025,7 +1025,10 @@ fn needs_you_lists_only_what_the_human_owns_and_ranks_from_one() {
     let ranks: Vec<usize> = h.needs.iter().map(|n| n.rank).collect();
     assert_eq!(ranks, (1..=h.needs.len()).collect::<Vec<_>>());
     // The count is the list, and the split sums to it.
-    assert_eq!(h.waiting().count, h.needs.len());
+    assert_eq!(
+        h.waiting().count,
+        h.needs.len() + h.decisions.len() + h.parked
+    );
     assert_eq!(
         h.split().iter().map(|(_, n)| n).sum::<usize>(),
         h.needs.len()
@@ -1053,6 +1056,12 @@ fn sheet(id: &str, lane: &str, ty: &str, priority: &str, since: &str) -> Row {
     }
 }
 
+fn owned_by_agent() -> Row {
+    let mut r = sheet("tr-201", "human", "run", "urgent", "2026-11-01");
+    r.owner = Some("agent".into());
+    r
+}
+
 fn board() -> Result<Feed, String> {
     let mut doing = sheet("tr-9", "human", "run", "urgent", "2026-11-01");
     doing.state = "doing".into();
@@ -1065,12 +1074,15 @@ fn board() -> Result<Feed, String> {
             sheet("tr-50", "human", "run", "urgent", "2026-11-04"),
             // Worked by the queue item behind ask a1, so the ask stands for it.
             sheet("tr-51", "human", "decide", "urgent", "2026-11-04"),
-            // None of these needs the human: a #low row, work an agent can take, a row on
-            // the agent board and a row the human already started.
+            // Every open human row waits, whatever its priority or type.
             sheet("tr-119", "human", "decide", "low", "2026-11-01"),
             sheet("tr-38", "human", "feat", "high", "2026-11-01"),
+            // None of these needs the human: a row on the agent board, a row the human already
+            // started, an epic (a container of rows) and a row an agent owns by its tag.
             sheet("ar-1", "agent", "run", "urgent", "2026-11-01"),
             doing,
+            sheet("tr-200", "human", "epic", "high", "2026-11-01"),
+            owned_by_agent(),
         ],
         ..Feed::default()
     })
@@ -1087,8 +1099,10 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
     let h = build_all(Some(&state()), Some(&q), Some(&board()), None, NOW);
     let rows: Vec<(Kind, &str)> = h.needs.iter().map(|n| (n.kind, n.id.as_str())).collect();
     // The #urgent row has waited longer than the ask, but every live wait leads: it stops
-    // running work and a to-do does not. The #high row follows the #urgent one; the older
-    // normal one waits on the sheet; conditions stay last.
+    // running work and a to-do does not. Every other open row of the sheet follows by priority,
+    // then wait (a #low row and an untagged one too, whatever its type): none is hidden, so the
+    // count is the sheet. Conditions stay last; the agent's row, an epic and the one the human
+    // started are no wait.
     assert_eq!(
         rows,
         [
@@ -1096,6 +1110,10 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
             (Kind::Session, "hub/dotfiles:2"),
             (Kind::Sheet, "tr-50"),
             (Kind::Sheet, "tr-117"),
+            (Kind::Sheet, "tr-38"),
+            (Kind::Sheet, "tr-120"),
+            (Kind::Sheet, "tr-119"),
+            (Kind::Sheet, "tr-121"),
             (Kind::Nightly, "repo"),
         ]
     );
@@ -1130,6 +1148,10 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
             .map(|n| n.id.clone())
             .collect()
     };
+    let all = ["tr-50", "tr-117", "tr-38", "tr-120", "tr-119", "tr-121"];
+    let without = |gone: &[&str]| -> Vec<&'static str> {
+        all.into_iter().filter(|id| !gone.contains(id)).collect()
+    };
     // Running with no session, so it is no need itself, and its row was never started: its `row:`
     // and `takes:` still name open human rows.
     let mut running = item("works", State::Running, None);
@@ -1139,18 +1161,18 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
         items: vec![running],
         ..Default::default()
     };
-    assert!(sheet_ids(&q).is_empty());
+    assert_eq!(sheet_ids(&q), without(&["tr-117", "tr-50"]));
     // Negative control: with `takes` and `row` gone, every open row is listed again.
     q.items[0].takes = None;
     q.items[0].row = None;
-    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+    assert_eq!(sheet_ids(&q), all);
     // A queued item already claims what it takes (agent-queue's `live_owner`); a done one works
     // nothing.
     q.items[0].takes = Some("trader:tr-50".into());
     q.items[0].state = State::Queued;
-    assert_eq!(sheet_ids(&q), ["tr-117"]);
+    assert_eq!(sheet_ids(&q), without(&["tr-50"]));
     q.items[0].state = State::Done;
-    assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
+    assert_eq!(sheet_ids(&q), all);
 }
 
 #[test]
@@ -1200,7 +1222,10 @@ fn an_ask_whose_task_is_the_row_stands_for_it_and_a_failed_board_read_is_said() 
         .filter(|n| n.kind == Kind::Sheet)
         .map(|n| n.id)
         .collect();
-    assert_eq!(ids, ["tr-51", "tr-117"]);
+    assert_eq!(
+        ids,
+        ["tr-51", "tr-117", "tr-38", "tr-120", "tr-119", "tr-121"]
+    );
     let h = build(
         Some(&state()),
         None,
@@ -1424,7 +1449,8 @@ fn an_old_or_missing_fleet_state_says_so_and_a_fresh_one_says_nothing() {
 }
 
 /// Needs you lists only what cannot wait: an ask the judge levelled below critical goes to
-/// `decisions` (the briefing's daily batch), never into Needs you or its count (ar-4072).
+/// `decisions` (the briefing's daily batch), never into Needs you's rows (ar-4072); the headline
+/// count still holds it, so nothing is hidden.
 #[test]
 fn a_levelled_ask_is_a_decision_not_a_need() {
     let mut st = state();
@@ -1445,22 +1471,88 @@ fn a_levelled_ask_is_a_decision_not_a_need() {
     for id in ["a1", "a3", "hub/dotfiles:2"] {
         assert!(needs.contains(&id.to_string()), "{id}: {needs:?}");
     }
-    // The count is the unsplit human list less the one decision.
+    // The count is the unsplit human list, the decision included: it is listed apart, never hidden.
     let (human, _) = by_owner(super::needs(&st, None, None, None));
-    assert_eq!(h.waiting().count, human.len() - 1);
+    assert_eq!(h.waiting().count, human.len());
+    assert_eq!(h.waiting().count, h.needs.len() + h.decisions.len());
     assert!(h.decisions.iter().all(|n| n.rank >= 1));
     let v = serde_json::to_value(&h).unwrap();
     assert_eq!(v["decisions"].as_array().map(Vec::len), Some(1), "{v}");
 }
 
 #[test]
-fn the_human_only_kinds_come_from_kinds_json() {
-    for kind in ["run", "decide", "check"] {
-        assert!(human_only(kind), "{kind}");
+fn a_sheet_row_needs_the_human_unless_it_is_an_epic_the_agents_or_not_open() {
+    let open = |ty: &str, priority: &str| sheet("tr-1", "human", ty, priority, "2026-11-01");
+    // Any open human-lane row waits, whatever its type or priority: the row, not the word, decides.
+    for ty in ["run", "decide", "check", "fix", "feat", "nope"] {
+        for priority in ["urgent", "high", "normal", "low", ""] {
+            assert!(needs_the_human(&open(ty, priority)), "{ty} #{priority}");
+        }
     }
-    for kind in ["fix", "feat", "epic", "nope"] {
-        assert!(!human_only(kind), "{kind}");
-    }
+    // Negative controls: an epic, an agent-owned row, a started row and the agent's lane.
+    assert!(!needs_the_human(&open("epic", "urgent")));
+    assert!(!needs_the_human(&owned_by_agent()));
+    let mut human_owned = open("run", "urgent");
+    human_owned.owner = Some("human".into());
+    assert!(needs_the_human(&human_owned));
+    let mut doing = open("run", "urgent");
+    doing.state = "doing".into();
+    assert!(!needs_the_human(&doing));
+    assert!(!needs_the_human(&sheet(
+        "ar-1",
+        "agent",
+        "run",
+        "urgent",
+        "2026-11-01"
+    )));
+}
+
+/// The one count: every open ask and every open human-sheet row, nothing hidden. A decision (a
+/// batchable pending ask), a parked ask and a sheet row of any priority are in the headline, and
+/// the parts add up to it.
+#[test]
+fn the_headline_counts_every_open_item_and_its_parts_add_up_to_it() {
+    let mut st = state();
+    st["asks"] = json!([
+        {"id": "a1", "project": "repo", "question": "Critical?", "kind": "question",
+         "judge_level": "critical", "created": 1793894400},
+        {"id": "a2", "project": "repo", "question": "Fleet level?", "kind": "question",
+         "judge_level": "fleet", "created": 1793894400},
+    ]);
+    st["parked_asks_list"] = json!([
+        {"id": "p1", "project": "repo", "question": "Later?", "kind": "question"},
+        {"id": "p2", "project": "repo", "question": "Later too?", "kind": "question"},
+        // An audit reviews an answer and lists nothing, parked or not.
+        {"id": "p3", "project": "repo", "question": "Audit", "kind": "question", "audit_of": "a0"},
+    ]);
+    let h = build(Some(&st), None, Some(&board()), None, NOW);
+    assert_eq!(h.parked, 2, "an audit is not a parked decision");
+    assert_eq!(h.decisions.len(), 1);
+    let sheet_rows = h.needs.iter().filter(|n| n.kind == Kind::Sheet).count();
+    assert_eq!(
+        sheet_rows, 7,
+        "tr-50, tr-51, tr-117, tr-38, tr-120, tr-119, tr-121"
+    );
+    let w = h.waiting();
+    assert_eq!(w.count, h.needs.len() + h.decisions.len() + h.parked);
+    // Each share the headline holds is a part: the kinds, the decisions and the parked asks.
+    let parts = h.parts();
+    let kinds: usize = h.split().iter().map(|(_, n)| n).sum();
+    assert_eq!(kinds, h.needs.len());
+    assert!(parts.contains(&(DECISIONS, 1)) && parts.contains(&(PARKED, 2)));
+    let shares: usize = parts
+        .iter()
+        .filter(|(l, _)| *l != ONLY_YOU && *l != SESSIONS)
+        .map(|(_, n)| n)
+        .sum();
+    assert_eq!(shares, w.count, "{parts:?}");
+    // Negative control: with no parked read and no decision, neither share is counted.
+    let mut bare = st.clone();
+    bare.as_object_mut().unwrap().remove("parked_asks_list");
+    bare["asks"] = json!([]);
+    let h = build(Some(&bare), None, None, None, NOW);
+    assert_eq!((h.parked, h.decisions.len()), (0, 0));
+    assert_eq!(h.waiting().count, h.needs.len());
 }
 
 /// Each level word sends its tone beside it, the word agent-web colours a chip by.

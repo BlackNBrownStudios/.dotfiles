@@ -125,7 +125,7 @@ load 'common'
   done
 }
 
-@test "post: a credential for a service we run is refused with its admin path; an outside account is asked" {
+@test "post: a credential for a service we run is refused with its admin path; an outside account is a sheet row" {
   sandbox_runner_on ask-judge
   # The capability gate after this check has its own test below.
   export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
@@ -155,22 +155,24 @@ load 'common'
   assert_line 'status: pending'
   rm -rf "$HOME/.agent/asks/demo"
   # negative controls: a service named only past the first table, a word that only contains a
-  # service's name, a service named only in the context, and a missing doc are no match
+  # service's name, a service named only in the context, and a missing doc are no match, so the
+  # credential is the human's to make: a sheet row, no ask
   for q in 'log in to Steam on the mini?' 'add mem0x to the panel?'; do
     run "$AGENT_ASK" post --project demo "$q"
-    assert_success
+    assert_failure 2
     run cat "$(the_ask)"
-    assert_line 'status: pending'
+    assert_line 'status: cancelled'
+    assert_line --regexp '^closed_reason: routed: an action, not a decision'
     rm -rf "$HOME/.agent/asks/demo"
   done
   run "$AGENT_ASK" post --project demo --context 'for the mem0 mirror' 'a Steam partner login?'
-  assert_success
+  assert_failure 2
   run cat "$(the_ask)"
-  assert_line 'status: pending'
+  assert_line --regexp '^closed_reason: routed: an action, not a decision'
   rm -rf "$HOME/.agent/asks/demo"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
   run "$AGENT_ASK" post --project demo 'mint me a mem0 key?'
-  assert_success
+  assert_failure 2
   # and the same text under another type is not a credential ask
   rm -rf "$HOME/.agent/asks/demo"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/credentials.md"
@@ -179,7 +181,7 @@ load 'common'
   assert_success
 }
 
-@test "post: a credential held in rbw is refused with its rbw get; a locked vault or a bare word is asked" {
+@test "post: a credential held in rbw is refused with its rbw get; a locked vault or a bare word is a sheet row" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_CAPABILITIES_DOC="$BATS_TEST_TMPDIR/absent.md"
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md"
@@ -191,21 +193,23 @@ load 'common'
   run cat "$(the_ask)"
   assert_line 'status: cancelled'
   rm -rf "$HOME/.agent/asks/demo"
-  # negative control: a bare item name is too broad to match
+  # negative control: a bare item name is too broad to match, so the credential is the human's: a sheet row
   run "$AGENT_ASK" post --project demo 'a github token for the runner?'
-  assert_success
+  assert_failure 2
   run cat "$(the_ask)"
-  assert_line 'status: pending'
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: routed: an action, not a decision'
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: a locked vault matches nothing
   touch "$NOTES_FIXTURE/locked"
   run "$AGENT_ASK" post --project demo 'can I have the github-runner-exporter-pat?'
-  assert_success
+  assert_failure 2
   run cat "$(the_ask)"
-  assert_line 'status: pending'
+  assert_line 'status: cancelled'
+  assert_line --regexp '^closed_reason: routed: an action, not a decision'
 }
 
-@test "post: a physical action becomes a hold and a sheet row, with no ask; a blocker or resume stays an ask" {
+@test "post: an action becomes a hold and a sheet row, with no ask; a blocker or resume stays an ask" {
   sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] chore(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$BATS_TEST_TMPDIR/hold.calls" > "$BATS_TEST_TMPDIR/hold"
@@ -220,12 +224,14 @@ load 'common'
   assert_output ""
   [[ "$stderr" == *"Filed sheet row sh-9 and hold human-$id"* ]]
   assert_called 'notes ptask demo add'
+  assert_called 'run(demo): plug in the drive?'
+  assert_called '--detail capability: physical'
   assert_called "agent-hold release human-$id"
   run cat "$BATS_TEST_TMPDIR/hold.calls"
   assert_output "set human-$id --kind resource --by agent-ask the human must: plug in the drive? (agent-ask $id, a row on the demo sheet); release when done"
   run cat "$f"
   assert_line 'status: cancelled'
-  assert_line --regexp '^closed_reason: routed at post: .*sheet row sh-9, hold human-'
+  assert_line --regexp '^closed_reason: routed: an action, not a decision: sheet row sh-9, hold human-'
   rm -rf "$HOME/.agent/asks/demo" "$BATS_TEST_TMPDIR/hold.calls"
   : > "$NOTES_FIXTURE/calls.log"
   # negative controls: a resume runs on the answer and a gate is the asker's to read, so each
@@ -271,6 +277,24 @@ load 'common'
   refute grep -q 'ptask demo add' "$NOTES_FIXTURE/calls.log"
 }
 
+@test "post: an action on a repo with no sheet of its own files on the board the project map names" {
+  sandbox_runner_on ask-judge
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$BATS_TEST_TMPDIR/hold"
+  chmod +x "$BATS_TEST_TMPDIR/hold"
+  export AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
+  mkdir -p "$HOME/.config/shared-hooks"
+  ln -sf "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  printf '%s\n' '{"paths":{},"trackers":{"agent-runtime":{"repo":"dotfiles","lab":"agent-runtime"},"dotfiles":{"board":"agent-runtime"}}}' > "$PROJECT_MAP_FILE"
+  printf '%s\n' '- [ ] run(dotfiles): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
+  fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
+  run --separate-stderr "$AGENT_ASK" post --project dotfiles --context $'the drive is in the drawer\ncapability: physical' 'plug in the drive?'
+  assert_failure 2
+  [[ "$stderr" == *"Filed sheet row sh-9"* ]]
+  assert_called 'notes ptask agent-runtime add run(dotfiles): plug in the drive?'
+  assert_not_called 'notes ptask dotfiles add'
+}
+
 @test "post: an action ask names a human-only capability key, or it is refused; a missing doc refuses nothing" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_CREDENTIALS_DOC="$BATS_TEST_TMPDIR/absent.md" AGENT_ASK_HOLD_CMD="$BATS_TEST_TMPDIR/hold"
@@ -300,15 +324,18 @@ load 'common'
   run "$AGENT_ASK" post --project demo 'a Steam partner login?'
   assert_failure 2
   rm -rf "$HOME/.agent/asks/demo"
-  # negative control: a human-only key posts
-  run "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
-  assert_success
+  # negative control: a human-only key is the human's to do, so it is a sheet row and no ask
+  printf '%s\n' '- [ ] run(demo): a Steam partner login <!-- id:sh-4 -->' > "$NOTES_FIXTURE/ptask.added"
+  run --separate-stderr "$AGENT_ASK" post --project demo --context $'Steam is a service we do not run; rbw and SOPS hold none\ncapability: outside-credential' 'a Steam partner login?'
+  assert_failure 2
+  [[ "$stderr" == *"Filed sheet row sh-4 and hold human-"* ]]
+  assert_called '--detail capability: outside-credential'
   run cat "$(the_ask)"
-  assert_line 'status: pending'
+  assert_line 'status: cancelled'
   rm -rf "$HOME/.agent/asks/demo"
   # a prose mention of capability: before the key line does not hide the key
   run "$AGENT_ASK" post --project demo --context $'no capability: sso here, a plain partner login\ncapability: outside-credential' 'a Steam partner login?'
-  assert_success
+  assert_failure 2
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: another type needs no key
   fake_judge "$(SCORE_TYPE=ship_deploy score knowledge)"

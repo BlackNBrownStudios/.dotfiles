@@ -91,6 +91,9 @@ pub struct Row {
     /// None on a focus row.
     pub project: Option<String>,
     pub lane: String,
+    /// The row's `#owner/` tag (`human` or `agent`); None when it has none, and the sheet it sits on
+    /// is then its owner (notes-cli README, "The task row").
+    pub owner: Option<String>,
     pub version: Option<String>,
     /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
     pub r#type: Option<String>,

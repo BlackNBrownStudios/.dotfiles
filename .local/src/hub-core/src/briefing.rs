@@ -286,7 +286,7 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
 
 /// Needs you: Home.s ranking folded by kind, in the order each kind first ranks. Home holds only
 /// what the human owns (`Kind::owner`), so every row folds; the headline count is Home.s
-/// `waiting().count`, not the number of folded lines.
+/// `waiting().count` (these rows, the Decisions batch and the parked asks), not the number of folded lines.
 pub fn needs(rows: &[Need], now: i64) -> Vec<String> {
     let rows: Vec<&Need> = rows.iter().collect();
     let mut order: Vec<Kind> = vec![];

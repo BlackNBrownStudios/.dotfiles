@@ -122,6 +122,18 @@ pub fn state_with(
             unreadable(&mut state, "agent-ask");
         }
     }
+    // The parked ones, counted in Needs you's headline: parked is the human's own deferral, not
+    // an answer, so the ask is still open. (`parked_asks` on a session row is fleet-sessions' count.)
+    match ask_list(r, AskSet::Parked)
+        .ok()
+        .and_then(|asks| serde_json::to_value(asks).ok())
+    {
+        Some(asks) => state["parked_asks_list"] = asks,
+        None => {
+            state["parked_asks_list"] = json!([]);
+            unreadable(&mut state, "agent-ask");
+        }
+    }
     crate::signals::join(&mut state, signals, r, now);
     state
 }

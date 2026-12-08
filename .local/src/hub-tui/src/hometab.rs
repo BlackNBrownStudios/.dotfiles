@@ -44,9 +44,18 @@ fn more(out: &mut Vec<Line<'static>>, len: usize, shown: usize, what: &str, p: P
 fn needs(h: &Home, view: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
     if h.needs.is_empty() {
+        // Decisions and parked asks wait on the human too (`Home::waiting`), listed on their own tables.
+        let said = match h.waiting().count {
+            0 => "nothing waits on you".to_string(),
+            n => format!(
+                "no rows here; {n} wait: {} decisions, {} parked",
+                h.decisions.len(),
+                h.parked
+            ),
+        };
         out.push(Line::from(vec![
             Span::styled("NEEDS YOU  ", p.head()),
-            Span::styled("nothing waits on you", p.dim()),
+            Span::styled(said, p.dim()),
         ]));
         return out;
     }

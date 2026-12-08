@@ -40,6 +40,24 @@ pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
     why
 }
 
+/// A decision is an ask, never a sheet row (QUEUE.md "What waits on the human"): a `decide(...)`
+/// row, or one whose title is a question, that an automated writer (a session, a queue item, a
+/// runner other than the intake pair) puts on the human lane is refused, so what waits on the
+/// human has one count: open asks plus the sheet's actions. The person and the intake runners,
+/// who file the human's own words, are not held to it.
+pub(super) fn refuse_decision(writer: &Writer, lane: Lane, row: &str) -> Result<()> {
+    if lane != Lane::Human || !writer.triages() {
+        return Ok(());
+    }
+    let is_decide = projects::row_type_area(row).is_some_and(|(t, _)| t == "decide");
+    let text = md::task_text(row);
+    let last = text.split_whitespace().rfind(|w| !w.starts_with('#'));
+    if is_decide || last.is_some_and(|w| w.ends_with('?')) {
+        bail!("a decision is an ask, not a sheet row: file it with `agent-ask post` (its options and your recommendation), and a sheet row only for an action the human does; so nothing was added");
+    }
+    Ok(())
+}
+
 /// For a `block` of stamped rows (with their detail lines, as a writer is about to write them) on
 /// `lane`: the first open row that may not wait on the agent board, with why as one clause. None
 /// on the human lane, which takes any row.

@@ -36,20 +36,6 @@ pub const DOMAINS: [&str; 12] = [
     "k3s", "machines", "ci", "projects", "prod", "llm", "agents", "spend", "platform", "queue",
     "home", "other",
 ];
-/// Is `kind` a row type only the human can do: its `human_only` in fleet-dispatch's kinds.json,
-/// the home of the row kinds (notes-cli README, "The task row"). A human-sheet row of another type
-/// is work an agent can take, so it never needs the human.
-pub fn human_only(kind: &str) -> bool {
-    crate::text::kinds()
-        .get(kind)
-        .is_some_and(|v| v["human_only"] == Value::Bool(true))
-}
-
-/// The priorities a human-sheet row needs before it joins NEEDS YOU; a `#normal`, untagged
-/// (notes-cli `md::DEFAULT_PRIORITY`) or `#low` row waits on the sheet. A row that truly blocks
-/// the human is triaged to `#high`. Why: `#normal` is the default for new work, so counting it
-/// floods NEEDS YOU with to-dos that block nothing.
-pub const SHEET_PRIORITIES: [&str; 2] = ["urgent", "high"];
 /// The domains shown even when Prometheus has no status for them, so a missing one reads as no data:
 /// k3s and ci are the platform, and projects holds the playground and dotfiles CI watches that left ci.
 pub(crate) const ALWAYS: [&str; 3] = ["k3s", "ci", "projects"];
@@ -114,8 +100,9 @@ pub enum Kind {
     Session,
     /// A queue item waiting with no session or ask shown for it.
     Queue,
-    /// An open `#urgent` or `#high` row of a project's human sheet that only the human can do
-    /// ([`human_only`]), with no ask, session or queue item shown for it.
+    /// An open non-epic row of a project's human sheet that the agent does not own
+    /// ([`needs_the_human`]), whatever its priority or type, with no ask, session or queue item
+    /// shown for it.
     Sheet,
     /// A hold the human set that has stood a day (`holds::Hold::standing`): it waits on their
     /// release. Alerts shows it red too, beside the holds an agent set.
@@ -688,7 +675,8 @@ pub struct Chip {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Home {
-    /// What only the human can do: the one list and the one count every surface shows.
+    /// What waits on the human and is not a day's decision: the rows Needs you lists. The headline
+    /// count adds `decisions` and `parked` (`waiting`).
     #[serde(serialize_with = "need_rows")]
     pub needs: Vec<Need>,
     /// Agent work that Needs you used to list (`Kind::owner`): never counted as a need, kept so the
@@ -696,9 +684,14 @@ pub struct Home {
     #[serde(skip)]
     pub routed: Vec<Need>,
     /// The human's rows that can wait a day (`Need::is_decision`): the briefing's daily Decisions
-    /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
+    /// batch lists them; Needs you's rows and the pager do not (ar-4072), but the headline count
+    /// does (`waiting`), so a decision is never hidden from the one count (2026-12-07).
     #[serde(serialize_with = "need_rows")]
     pub decisions: Vec<Need>,
+    /// How many asks the human parked until a date (`agent-ask list --parked`, audits left out):
+    /// open asks all the same, so the headline counts them (`waiting`) though no row lists them
+    /// here; the Parked table does.
+    pub parked: usize,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
     pub proposals_head: String,
@@ -726,16 +719,18 @@ impl Home {
         self.health.iter().filter(|c| c.level != Level::Ok)
     }
 
-    /// How many rows Needs you lists, and where they are answered: the one count every badge
-    /// and line that says "waiting on you" shows, so none can disagree with the list.
+    /// How many things wait on the human, and where they are answered: the one count every badge
+    /// and line that says "waiting on you" shows. It is every open item with nothing hidden: the
+    /// rows Needs you lists, the day's decisions and the parked asks (`parts` names each share, so
+    /// the parts add up to it). The human, 2026-12-07: "what waits on the human has one true
+    /// count across Needs you and the human sheet".
     pub fn waiting(&self) -> Waiting {
+        let human = |n: &&Need| n.score.as_ref().is_none_or(|s| s.human);
         Waiting {
-            count: self.needs.len(),
-            human: self
-                .needs
-                .iter()
-                .filter(|n| n.score.as_ref().is_none_or(|s| s.human))
-                .count(),
+            count: self.needs.len() + self.decisions.len() + self.parked,
+            human: self.needs.iter().filter(human).count()
+                + self.decisions.iter().filter(human).count()
+                + self.parked,
             sessions: self.waiting_sessions().len(),
             href: crate::links::Link::tab("home").href(),
         }
@@ -790,12 +785,15 @@ impl Home {
             .collect()
     }
 
-    /// The Needs you card's parts, one per figure: the kind split, then `ONLY_YOU`, the rows only
-    /// the human can answer, counted here once so no reader filters the rows itself (the
-    /// shepherd's "N need you", ar-4395). `ONLY_YOU` is always there, 0 included, because a
-    /// reader must tell "none" from "not read".
+    /// The Needs you card's parts, one per figure: the kind split, then `DECISIONS` and `PARKED`
+    /// (the kind parts, `DECISIONS` and `PARKED` add up to the headline), then `ONLY_YOU`, the
+    /// rows only the human can answer, counted here once so no reader filters the rows itself
+    /// (the shepherd's "N need you", ar-4395). The last four are always there, 0 included,
+    /// because a reader must tell "none" from "not read".
     pub fn parts(&self) -> Vec<(&'static str, usize)> {
         let mut parts = self.split();
+        parts.push((DECISIONS, self.decisions.len()));
+        parts.push((PARKED, self.parked));
         let w = self.waiting();
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
@@ -803,8 +801,17 @@ impl Home {
     }
 }
 
+/// The Needs you part that counts the day's decisions (`Home::decisions`): open asks the judge
+/// levelled below critical, listed by the briefing's Decisions batch and counted in the headline.
+pub const DECISIONS: &str = "Decisions";
+
+/// The Needs you part that counts the asks the human parked until a date (`Home::parked`),
+/// counted in the headline though the Parked table lists them.
+pub const PARKED: &str = "Parked";
+
 /// The Needs you part that counts the rows only the human can answer (`Score::human`): the
-/// rows the judge left to a machine are in the headline but not here. A row with no score (a
+/// rows the judge left to a machine are in the headline but not here. A parked ask is the
+/// human's own deferral, so it is counted here whatever the judge said. A row with no score (a
 /// condition: a red, a stopped dispatch hold) is counted, since only a judged ask is ever a
 /// machine's; the shepherd's old jq filter dropped them (`null` is not true).
 pub const ONLY_YOU: &str = "Only you";
@@ -874,12 +881,14 @@ fn pr_item_failed(i: &Item) -> bool {
         && i.tag_list().any(|t| t == "tier3")
 }
 
-/// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a [`human_only`] type.
+/// A human-sheet row that needs the human: open, not an epic (a container of rows, not a wait) and
+/// not owned by the agent (`#owner/agent`). Its priority and type only rank it, never hide it: the
+/// human, 2026-12-07: "what waits on the human has one true count across Needs you and the human sheet".
 fn needs_the_human(r: &Row) -> bool {
     r.lane == "human"
         && r.state == "open"
-        && SHEET_PRIORITIES.contains(&r.priority.as_str())
-        && r.r#type.as_deref().is_some_and(human_only)
+        && r.r#type.as_deref() != Some("epic")
+        && r.owner.as_deref() != Some("agent")
 }
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -1278,6 +1287,12 @@ pub fn build(
     ));
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
+    h.parked = state["parked_asks_list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| has_decision(a))
+        .count();
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }

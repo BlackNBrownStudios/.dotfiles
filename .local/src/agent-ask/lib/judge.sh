@@ -255,7 +255,7 @@ post_settle() {
 # route_knowledge <file> <kind> <extra>: route a judged knowledge ask away from the human. Returns
 # 2 (the ask cancelled, what was filed or minted on stderr, nothing on stdout, which is an ask id
 # for every other post) for a credential we hold, an action ask that names no human-only capability
-# key, or a physical action, 1 when the ask is not routed. <extra> is non-empty for
+# key, or an action or credential ask that does (a sheet row, route_action), 1 when the ask is not routed. <extra> is non-empty for
 # a blocker ask shared by the sessions it stops, an audit of an answer or a resume run on the
 # answer; with a gate or approval (kind) each needs the ask, so only a plain question is routed.
 route_knowledge() {
@@ -281,8 +281,34 @@ route_knowledge() {
         return 2
       fi ;;
   esac
-  [ "$type" = human_physical_action ] && route_physical "$f" && return 2
+  case "$type" in credential_or_account | human_physical_action) route_action "$f" && return 2 ;; esac
   return 1
+}
+
+# route_late <file>: route_knowledge for an ask already filed, typed by the judge after post (a
+# rejudge) or by a pass over the pending ones (route_actions): the asker has gone, so nothing is
+# refused to it. An action naming a human-only capability becomes a sheet row and a hold
+# (route_action); one that names none is the agent's (capabilities.md), so it becomes an agent
+# board row, never a silent cancel. Succeeds when the ask was routed. Only a plain question no
+# session waits on: a gate, a blocker, an audit or an ask with its own resume needs the ask, and
+# one a queue item holds (or an unread queue) stays until it is free.
+route_late() {
+  local f="$1" id r type keys rc=0
+  id="$(field "$f" id)"; type="$(field "$f" judge_type)"; r="$(field "$f" resume)"
+  case "$type" in credential_or_account | human_physical_action) ;; *) return 1 ;; esac
+  [ "$(field "$f" status)" = pending ] && [ "$(field "$f" kind)" = question ] || return 1
+  [ -z "$(field "$f" blocker)$(field "$f" audit_of)" ] || return 1
+  [ -z "$r" ] || [ "$r" = "$REOPEN_RESUME" ] || return 1
+  load_queue_asks
+  [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$id" && [ -z "$(ask_sessions "$f")" ] || return 1
+  keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
+  if [ -n "$keys" ] && capability_unkeyed "$f" "$keys" >/dev/null 2>&1; then
+    file_board_row "$f" "$(field "$f" question)" >/dev/null 2>&1 || return 1
+    close_ask cancelled "$id" "routed: an action outside the human-only table is the agent's, filed as a board row (or its outbox line)" 2>/dev/null
+    return
+  fi
+  route_knowledge "$f" question "" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ]
 }
 
 # capability_unkeyed <file> <keys>: when the ask's context names none of <keys> (the human-only
@@ -307,42 +333,52 @@ capability_unkeyed() {
   printf 'capability %s is no key of the human-only table\n' "$(head -n1 <<<"$named")"
 }
 
-# route_physical <file>: a physical action is no decision, so the pending ask becomes a row on the
-# project's human sheet and a resource hold `human-<id>` the waiting work checks (agent-hold check),
-# and is cancelled. Prints what was filed on stderr, nothing on stdout. Fails, filing no hold,
-# when the sheet row cannot be added (no sheet for the project), and the ask stays the human's.
-# The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
-route_physical() {
-  local f="$1" id project profile board q hold row rid rc=0
+# named_capability <file>: the first `capability: <key>` the ask's context names, or nothing.
+named_capability() {
+  field "$1" context | grep -oE '(^|[^A-Za-z0-9_-])capability: *[A-Za-z0-9-]+' | sed 's/^.*capability: *//' | awk 'NR==1'
+}
+
+# route_action <file>: an action is no decision, so the pending ask becomes a `run(...)` row on the
+# project's human sheet (its board, project_board: dotfiles files on agent-runtime) and a resource
+# hold `human-<id>` the waiting work checks (agent-hold check), and is cancelled. Prints what was
+# filed on stderr, nothing on stdout. Fails, filing no hold, when the sheet row cannot be added,
+# and the ask stays the human's. An open twin of the row (notes exit 3) or the outbox taking it
+# (exit 4) is a routed row all the same. The row's `agent-hold release <hold>)` is what
+# `agent-hold aged` reads to tell the hold is open work; `run` is a human-only row kind, the
+# `capability:` detail the line that says why (capabilities.md), so Needs you counts it.
+route_action() {
+  local f="$1" id project profile board q hold row rid cap rc=0
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
-  board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
+  board="$(project_board "$project" 2>/dev/null)"; board="${board:-$project}"
   q="$(board_text "$(field "$f" question)")"
+  cap="$(named_capability "$f")"
   hold="human-$id"
   # The hold first: work waits on it, and a row the human could not tie to a hold would be a
   # second copy of the ask. A row that fails takes the hold back.
   # shellcheck disable=SC2086 # a word list
   if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask \
-      "the human must: $q (agent-ask $id, a row on the $project sheet); release when done" >/dev/null 2>&1; then
-    echo "agent-ask post: a physical action, but hold $hold could not be set; the ask stays with the human" >&2
+      "the human must: $q (agent-ask $id, a row on the $board sheet); release when done" >/dev/null 2>&1; then
+    echo "agent-ask post: an action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
-  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "chore($project): $q (agent-ask $id; when done: agent-hold release $hold)" 2>/dev/null)" || rc=$?
-  # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
-  if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
+  row="$(notes ptask ${profile:+--profile "$profile"} "$board" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold)" ${cap:+--detail "capability: $cap"} 2>/dev/null)" || rc=$?
+  # 3: an open twin is the row; 4: the sheet row waits in the outbox for inbox-triage. The hold
+  # stands and the ask is routed either way.
+  if [ "$rc" != 0 ] && [ "$rc" != 3 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask post: a physical action, but no row could be added to the $project sheet; the ask stays with the human" >&2
+    echo "agent-ask post: an action, but no row could be added to the $board sheet (notes exit $rc); the ask stays with the human" >&2
     return 1
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
-  [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
-  if ! close_ask cancelled "$id" "routed at post: a physical action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+  [ "$rc" != 4 ] || rid="(in the outbox for the $board sheet)"
+  if ! close_ask cancelled "$id" "routed: an action, not a decision: sheet row ${rid:-on $board}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask post: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
+    echo "agent-ask post: sheet row ${rid:-on $board} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  echo "agent-ask post: no ask filed: a physical action is the human's to do, not to decide. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
+  echo "agent-ask post: no ask filed: an action is the human's to do, not to decide. Filed sheet row ${rid:-on $board} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it." >&2
 }
 
 ask_shape() { jq -Rrn "$JQ_SHAPE"'input | shape' <<<"$1"; }

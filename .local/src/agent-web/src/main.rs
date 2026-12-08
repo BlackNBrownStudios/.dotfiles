@@ -948,7 +948,7 @@ async fn home_board(
     Ok(Json(home_shown(home, &q)))
 }
 
-/// How many rows Needs you lists and where they are answered (`Home::waiting`): the one count the
+/// How many things wait on the human and where they are answered (`Home::waiting`: Needs you's rows, the decisions and the parked asks): the one count the
 /// sidebar badge, the Queue and Log show. A failed read is a 502 the badge says, never a 0.
 async fn home_waiting(State(s): State<Shared>) -> ApiResult<Json<hub_core::home::Waiting>> {
     home_read(&s)
