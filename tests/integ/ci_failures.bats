@@ -150,6 +150,13 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(jq -c '[.jobs[].id]' "$CACHE/jobs-104-1.json")" "[1049,1041]"
 }
 
+@test "every reader of an attempt's jobs list pages at schedules-sync's JOBS_PAGE: ci-failures and the hub run page too (ar-2940)" {
+  page=$(sed -n 's/^JOBS_PAGE = \([0-9]*\)$/\1/p' "$REPO_ROOT/.local/src/schedules-sync/schedules_sync/config.py")
+  [ -n "$page" ]
+  assert_equal "$(sed -n 's/^JOBS_PAGE = \([0-9]*\)$/\1/p' "$SCRIPT")" "$page"
+  assert_equal "$(grep -o 'attempts/{}/jobs?per_page=[0-9]*' "$REPO_ROOT/.local/src/hub-core/src/run_page.rs" | cut -d= -f2)" "$page"
+}
+
 @test "negative control: an attempt in neither the archive nor the cache has no jobs, so its red is not read (104)" {
   jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
   assert_equal "$(field "d['red_runs']")" "4"

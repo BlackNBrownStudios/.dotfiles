@@ -77,7 +77,8 @@ WORKSPACE = re.compile(r"\S*?/(?:_work|work)/[^/\s]+/[^/\s]+/")
 SCHEDULES_SYNC = os.environ.get("SCHEDULES_SYNC", "schedules-sync")
 # An attempt's jobs per page read from gh: GitHub's default. A bigger page can be one GitHub never
 # serves: kblack0610-lab/.dotfiles run 47977256956 attempt 2 (65 jobs) answered 502 to every
-# per_page=65 or 100 read and served pages of 50 and 30 (ar-2940); schedules-sync's JOBS_PAGE is the same.
+# per_page=65 or 100 read and served pages of 50 and 30 (ar-2940). schedules-sync's JOBS_PAGE is the
+# one value; ci_failures.bats holds this and the hub run page to it.
 JOBS_PAGE = 30
 
 
