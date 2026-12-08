@@ -152,7 +152,7 @@ async function triSet(key, value) {
   tri.said = null;
   triRender();
   try {
-    await mutate({ route: "/api/settings/project", pending: `tri:inbox:${key}`, params: { profile, name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings"], throws: true });
+    await mutate({ route: "/api/settings/project", pending: `tri:inbox:${key}`, params: { profile, name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings/projects"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   triRender();

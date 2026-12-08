@@ -60,17 +60,18 @@ for (const c of CASES) {
   });
 }
 
-// Reports' read starts at page load for the tab button's badge: the show shares it, so the page
-// reads /api/reports once in all, and the kept copy draws the tab and the badge before it lands.
+// Reports' head read starts at page load for the tab button's badge: the show shares it, so the
+// page reads /api/reports once in all, and the kept copy draws the tab and the badge before it
+// lands. The two tables are the show's own reads.
 test("reports draws the kept answer and badge at once and the load's read is the show's", async () => {
-  const day = (word, unread) => ({ today: "2026-11-24", tiles: [], sections: [{ id: "stream", title: word, folded: false, rows: [] }], moved: "", archive: [], older_days: 0, unread });
+  const day = (word, unread) => ({ today: "2026-11-24", moved: word, unread });
   const p = page({ kept: { "/api/reports": day("KEPT-REPORTS", 3) } });
   assert.match(p.el("reports-badge").innerHTML, /kb-badge">3</, "the badge draws from the kept copy at load");
   const from = p.sent.length;
   await p.show("reports");
   assert.match(p.el("reports").innerHTML, /KEPT-REPORTS/, "the kept answer draws at once");
-  assert.deepEqual(p.reads(0).filter((x) => x === "/api/reports"), ["/api/reports"], "one read in all, the load's");
-  assert.deepEqual(p.reads(from), [], "the show sends none of its own");
+  assert.deepEqual(p.reads(0).filter((x) => x === "/api/reports"), ["/api/reports"], "one head read in all, the load's");
+  assert.deepEqual(p.reads(from).map((x) => x.split("?")[0]).sort(), ["/api/reports/archive", "/api/reports/today"], "the show sends the two tables' reads");
   await p.answer({ "/api/reports": day("fresh", 0) });
   assert.doesNotMatch(p.el("reports").innerHTML, /KEPT-REPORTS/, "the answer redraws the tab");
   assert.equal(p.el("reports-badge").innerHTML, "", "and the badge");
