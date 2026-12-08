@@ -37,7 +37,7 @@ pub struct TableQuery {
 }
 
 /// Every row, the state document under it and what could not be read.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Read {
     pub(crate) rows: Vec<SessionRow>,
     state: Vec<Value>,
@@ -96,6 +96,11 @@ fn render(r: &Read, q: &TableQuery) -> String {
 }
 
 impl Cache {
+    /// Its kept read survives a restart (`cache/kept.rs`).
+    pub fn keep_across_restarts(&self) {
+        self.table.keep_across_restarts();
+    }
+
     /// The table's rows: the sessions are the sidebar's read (`live.rs`) and the queue items are
     /// the Flow tab's (`queue::Cache`), so this runs neither `collect_all` nor `agent-queue`.
     pub(crate) async fn read(&self, s: &Shared) -> Result<Arc<Read>, String> {

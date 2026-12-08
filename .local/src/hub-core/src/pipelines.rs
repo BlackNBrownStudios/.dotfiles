@@ -222,6 +222,49 @@ pub struct DetailRun {
     pub link: Link,
 }
 
+impl DetailRun {
+    /// Its conclusion, or its state while it has none.
+    fn result(&self) -> &str {
+        self.conclusion.as_deref().unwrap_or(&self.state)
+    }
+}
+
+/// An opened pipeline's last runs are a table (`hub_core::table`): agent-web serves them under the
+/// `lr` view keys of `/api/pipelines/detail`, newest first as read.
+impl Row for DetailRun {
+    const COLUMNS: &'static [&'static str] =
+        &["started", "result", "branch", "event", "title", "took"];
+    const STATES: &'static [&'static str] = &["all", "failed", "passed"];
+    const FACETS: &'static [&'static str] = &["result", "branch", "event"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "title";
+    const GLANCE: &'static [&'static str] = &["started", "result"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "started" => Val::Num(self.started as f64),
+            "result" => Val::word(self.result()),
+            "branch" => Val::word(&self.branch),
+            "event" => Val::word(&self.event),
+            "title" => Val::word(self.title.text()),
+            "took" => Val::from(self.took.map(|t| t as f64)),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "failed" => crate::run_detail::failed(self.result()),
+            "passed" => self.result() == "success",
+            _ => true,
+        }
+    }
+
+    fn link(&self, col: &str) -> Option<Link> {
+        (col == "started").then(|| self.link.clone())
+    }
+}
+
 /// What the view is built from: state.json, the night runners and their starts.
 #[derive(Debug, Default, Clone)]
 pub struct Sources {
@@ -1162,5 +1205,39 @@ mod tests {
         assert_eq!(ids, [1]);
         assert!(t.runs[0].link.href().starts_with("#infra/runs/"));
         assert!(detail(&s, &r, "Org/game", "nope.yml").is_none());
+    }
+
+    #[test]
+    fn a_pipelines_last_runs_filter_by_facet_chip_and_word() {
+        use crate::table::View;
+        let r = |id: u64, branch: &str, c: Option<&str>, title: &str| DetailRun {
+            id,
+            attempt: 1,
+            started: NOW - id as i64 * H,
+            branch: branch.into(),
+            event: "push".into(),
+            title: crate::display::Shown::title(title),
+            state: "running".into(),
+            conclusion: c.map(str::to_string),
+            took: Some(600),
+            link: Link::to(Kind::CiRun, format!("game/{id}")),
+        };
+        let runs = [
+            r(1, "main", Some("success"), "bump deps"),
+            r(2, "fix/gate", Some("failure"), "fix the gate"),
+            r(3, "main", None, "nightly"),
+        ];
+        let ids = |v: View| -> Vec<u64> { v.summary(&runs).0.iter().map(|r| r.id).collect() };
+        assert_eq!(
+            ids(View::new::<DetailRun>("branch:main", "", "", "")),
+            [1, 3]
+        );
+        assert_eq!(ids(View::new::<DetailRun>("", "failed", "", "")), [2]);
+        assert_eq!(
+            ids(View::new::<DetailRun>("result:running", "", "", "")),
+            [3],
+            "no conclusion reads as its state"
+        );
+        assert_eq!(ids(View::new::<DetailRun>("gate", "", "", "")), [2]);
     }
 }
