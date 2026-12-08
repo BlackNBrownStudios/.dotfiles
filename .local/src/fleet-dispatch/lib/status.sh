@@ -804,10 +804,7 @@ cmd_headroom() {
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
-  # The room a pass starts into (pass_room): this machine's free units, never below 0, plus the workers'.
-  units_max=$(holder_units) slots=$(( units_max - live )) remote=$(workers_free)
-  [ "$slots" -ge 0 ] || slots=0
-  slots=$(( slots + remote ))
+  units_max=$(holder_units) remote=$(workers_free); slots=$(( (units_max > live ? units_max - live : 0) + remote ))
   # The fleet's room under the target bounds the units a pass may fill; unknown, it is none.
   [ "$slots" -le $(( TARGET - ${TOTAL_LIVE:-$TARGET} )) ] || slots=$(( TARGET - ${TOTAL_LIVE:-$TARGET} ))
   cores=$(pace_cores)
