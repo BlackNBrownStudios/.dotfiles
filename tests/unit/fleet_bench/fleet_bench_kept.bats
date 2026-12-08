@@ -3,7 +3,7 @@
 # A stub fleet-bench sources kept.sh over one cmd_kpi that counts its runs and prints $SANDBOX/kpi.src, so each
 # case says how many times the read ran; setsid is a stub that logs each start and runs the refresh behind in the
 # foreground, so the test reads its result with no wait. The wiring in fleet-bench's main: consolidation_ledger.bats.
-# shard-seconds: 6 (an estimate: five stub cases, about 1 s a test)
+# shard-seconds: 8 (an estimate: seven stub cases, about 1 s a test)
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -105,4 +105,33 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   assert_output one
   assert_equal "$(runs)" 1
   [ ! -e "$SANDBOX/setsid.log" ] || fail "a refresh started under the lock: $(cat "$SANDBOX/setsid.log")"
+}
+
+@test "a refresh behind that fails keeps the last read as the answer and leaves its output in .err; the next run that works removes it" {
+  "$SUBJECT" kpi >/dev/null
+  touch -d '-11 minutes' "$BENCH_KEPT_DIR/kpi.out"
+  touch "$KEPT_FAIL"
+  run "$SUBJECT" kpi
+  assert_output one
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out.err")" broken
+  assert_equal "$(kept_files)" 'kpi.out kpi.out.err '
+  rm "$KEPT_FAIL"
+  run "$SUBJECT" kpi --live
+  assert_output one
+  assert_equal "$(kept_files)" 'kpi.out '
+}
+
+@test "--live runs now under a lock another read holds, with no wait; a kept read dated ahead of now is no answer" {
+  "$SUBJECT" kpi >/dev/null
+  echo two > "$KEPT_SRC"
+  exec 8>"$BENCH_KEPT_DIR/kpi.out.lock"
+  flock 8
+  BENCH_KEPT_WAIT_S=60 run timeout 20 "$SUBJECT" kpi --live   # timeout: a guard, so a wait fails the case, not the run
+  exec 8>&-
+  assert_success
+  assert_output two
+  echo three > "$KEPT_SRC"
+  touch -d '+1 hour' "$BENCH_KEPT_DIR/kpi.out"
+  run "$SUBJECT" kpi
+  assert_output three
 }

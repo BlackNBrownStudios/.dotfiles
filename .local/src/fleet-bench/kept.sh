@@ -22,29 +22,40 @@ kept() {
     "cmd_$verb" "${opts[@]}"; return
   fi
   {
-    # The refresh behind: one at a time, and none while a read runs now (it keeps the same file).
-    if [ -n "${BENCH_KEPT_BEHIND:-}" ]; then unset BENCH_KEPT_BEHIND; flock -n 9 || return 0; kept_run "$f" "$verb" "${opts[@]}" >/dev/null; return; fi
+    # The refresh behind: one at a time, and none while a read runs now (it keeps the same file). One that fails
+    # leaves its output in <file>.err, which a read on a terminal names, and the next run that works removes it.
+    if [ -n "${BENCH_KEPT_BEHIND:-}" ]; then
+      unset BENCH_KEPT_BEHIND; flock -n 9 || return 0
+      if kept_run "$f" "$verb" "${opts[@]}" >"$f.err.$$" 2>&1; then rm -f -- "$f.err.$$"; else mv -f -- "$f.err.$$" "$f.err"; fi
+      return 0
+    fi
     age=$(kept_age "$f")
     if [ "$live" = 0 ] && [ -n "$age" ] && [ "$age" -lt "$BENCH_KEPT_MAX_S" ]; then
       kept_print "$f" "$age"
       [ "$age" -lt "$BENCH_KEPT_FRESH_S" ] || kept_behind "$f" "$verb" "${opts[@]}"
       return 0
     fi
-    # Nothing kept, too old, or --live: run it now, but after a read already running, whose result may serve.
-    flock -w "$BENCH_KEPT_WAIT_S" 9 || true
+    # Nothing kept or too old: run it now, but after a read already running, whose result may serve. --live waits on
+    # none: it runs now, whatever runs behind.
+    if [ "$live" = 1 ]; then flock -n 9 || true; else flock -w "$BENCH_KEPT_WAIT_S" 9 || true; fi
     age=$(kept_age "$f")
     if [ "$live" = 0 ] && [ -n "$age" ] && [ "$age" -lt "$BENCH_KEPT_FRESH_S" ]; then kept_print "$f" "$age"; return 0; fi
     kept_run "$f" "$verb" "${opts[@]}"
   } 9>"$f.lock"
 }
 
-# kept_age <file> -> its age in seconds; nothing when it is missing
-kept_age() { local m; m=$(stat -c %Y -- "$1" 2>/dev/null) && echo $(( $(date +%s) - m )); }
+# kept_age <file> -> its age in seconds; nothing when it is missing or dated ahead of now (no age to trust)
+kept_age() {
+  local m a
+  m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
+  a=$(( $(date +%s) - m ))
+  [ "$a" -lt 0 ] || echo "$a"
+}
 
 # kept_print <file> <age> -> the kept output; on a terminal, how old it is on stderr (a reader of the JSON sees only it)
 kept_print() {
   cat -- "$1"
-  [ ! -t 2 ] || say "kept $(( $2 / 60 )) min ago$([ "$2" -lt "$BENCH_KEPT_FRESH_S" ] || echo ', a fresh read runs behind'); --live reads now"
+  [ ! -t 2 ] || say "kept $(( $2 / 60 )) min ago$([ "$2" -lt "$BENCH_KEPT_FRESH_S" ] || echo ', a fresh read runs behind')$([ ! -s "$1.err" ] || echo ", the last refresh failed ($1.err)"); --live reads now"
 }
 
 # kept_run <file> <verb> [option] -> the verb run now, its output kept in <file> when it exits 0, printed, and its status
@@ -52,7 +63,7 @@ kept_run() {
   local f=$1 verb=$2 rc=0
   shift 2
   "cmd_$verb" "$@" >"$f.$$" 9>&- || rc=$?
-  if [ "$rc" = 0 ]; then mv -f -- "$f.$$" "$f"; cat -- "$f"; else cat -- "$f.$$"; rm -f -- "$f.$$"; fi
+  if [ "$rc" = 0 ]; then mv -f -- "$f.$$" "$f"; rm -f -- "$f.err"; cat -- "$f"; else cat -- "$f.$$"; rm -f -- "$f.$$"; fi
   return "$rc"
 }
 

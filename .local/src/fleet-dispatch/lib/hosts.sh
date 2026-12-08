@@ -636,7 +636,7 @@ cmd_hosts() {
   for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
   if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
     if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
-    hosts_text <<<"$rows"
+    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last pass's snapshot"
     kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
     return 0
   fi
