@@ -5,7 +5,7 @@
 
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
-OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610/.dotfiles}"
+OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610-lab/.dotfiles}"
 OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.
@@ -123,12 +123,14 @@ overlay_reds() {
 overlay_list() { sed ':a;N;$!ba;s/\n/; /g' <<<"$1"; }
 
 # overlay_private_pr -> <owner>/<repo>#<n> of the open Forgejo .dotfiles-private PR whose first "Item:" line names the item, or
-# nothing. Forgejo only: the private repo lives there (its checkout's origin), and GitHub's copy is a mirror whose PR numbers differ;
+# nothing. Forgejo only: the private repo lives there, under the owner of its checkout's origin (not the public PR's), and GitHub's copy is a mirror whose PR numbers differ;
 # a failed search returns 1 with its error.
 overlay_private_pr() {
-  local hits
+  local hits owner
   [ -n "$item" ] || return 0
-  hits=$(pr_open_naming "$item") || { printf '%s' "$hits"; return 1; }
+  owner=$(git -C "$OVERLAY_PRIVATE" config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p')
+  [ -n "$owner" ] || { printf 'the origin of %s names no owner' "$OVERLAY_PRIVATE"; return 1; }
+  hits=$(pr_open_naming "$item" "$owner") || { printf '%s' "$hits"; return 1; }
   jq -r --arg s "$item" "$FIRST_ITEM_JQ"' [.[] | select(first_item == $s)
     | select(.forge == "fj" and (.repository.nameWithOwner | ascii_downcase | endswith("/.dotfiles-private")))][0] // empty
     | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$hits"

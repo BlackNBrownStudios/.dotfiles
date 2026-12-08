@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # This file is SOURCED, never executed, so it carries a shell directive rather than a shebang.
 #
-# stage-hold.sh - a pipeline stage's switch. Each stage of the stage registry (`flow.json`) names one
-# agent-hold resource, its `hold`, and that hold is the stage's only switch: it records who, why, since and
+# stage-hold.sh - a pipeline stage's switch. Each stage of the stage registry (`flow.json`) but intake names one
+# agent-hold resource, its `hold` (a stage that names none, or is not an arrow, reads as held here), and that hold is the stage's only switch: it records who, why, since and
 # until, and Home and Alerts already show it (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # The registry is $AGENT_FLOW_FILE, else ~/.config/agentctl/flow.json, as notes-cli reads it. The check runs
 # $STAGE_HOLD_BIN, else the agent-hold on PATH (agent-land points it at its own HOLD_BIN).
@@ -13,7 +13,7 @@
 #       its stage, as dispatch's gate refuses what it cannot read, and the line says so.
 #   stage_free <stage> [flags...]   the inverse, silent: a command a `*_HOLD_CMD` seam can run (exit 0 = go).
 #   stage_hold <stage>   the stage's hold resource on stdout; rc 1 and why on stderr when the registry cannot say.
-#   stage_ids            each stage id, one a line, in registry order.
+#   stage_ids            each stage id with a hold, one a line, in registry order (intake names none: no switch).
 
 stage_file() { printf '%s\n' "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}"; }
 
@@ -36,4 +36,4 @@ stage_held() {
 
 stage_free() { ! stage_held "$@" >/dev/null; }
 
-stage_ids() { jq -r '.arrows[].id' "$(stage_file)" 2>/dev/null; }
+stage_ids() { jq -r '.arrows[] | select((.hold | strings | length) > 0) | .id' "$(stage_file)" 2>/dev/null; }
