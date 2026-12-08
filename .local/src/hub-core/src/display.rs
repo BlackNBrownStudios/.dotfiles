@@ -631,9 +631,12 @@ mod tests {
     fn a_written_value_reads_back_without_a_second_clean() {
         type Read = fn(serde_json::Value) -> Result<Shown, serde_json::Error>;
         type Make = fn(&str) -> Shown;
-        let reads: [(Make, Read); 3] = [
+        let reads: [(Make, Read); 6] = [
             (Shown::name, |v| read::name(v)),
             (Shown::title, |v| read::title(v)),
+            (Shown::sub, |v| read::sub(v)),
+            (Shown::chip, |v| read::chip(v)),
+            (Shown::next, |v| read::next(v)),
             (Shown::note, |v| read::note(v)),
         ];
         for (make, read) in reads {
@@ -641,6 +644,9 @@ mod tests {
                 "feat(data): /book passes mu, basket sigma and record years into book.budget (tr-504)",
                 "feat(ui): /accounts Venues table fits 1280; checks one cut line each, \u{2026}",
                 "fix(review): /code-review high findings on the P7 dedupe",
+                // Over every role's word and char caps, so the read-back cuts a cut text.
+                "feat(web): /desk page with lot size notes, best dry run per day and weather bets, \
+                 each with its own table of fills, fees, slippage and the venue it ran on today",
             ] {
                 let s = make(raw);
                 let back = read(serde_json::to_value(&s).unwrap()).unwrap();
