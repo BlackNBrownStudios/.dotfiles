@@ -100,14 +100,17 @@ fn tail(path: &Path) -> Result<String, String> {
     f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(if from > 0 {
-        text.split_once('\n').map_or(String::new(), |(_, r)| r.to_string())
+        text.split_once('\n')
+            .map_or(String::new(), |(_, r)| r.to_string())
     } else {
         text
     })
 }
 
 fn epoch(stamp: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(stamp).ok().map(|t| t.timestamp())
+    DateTime::parse_from_rfc3339(stamp)
+        .ok()
+        .map(|t| t.timestamp())
 }
 
 /// The newest `[<stamp>] outcome=<WORD> <reason>` line of `activity.log`: (epoch, outcome, reason).
@@ -130,7 +133,9 @@ pub fn last_pass(passes: &str, log: &str) -> Option<LastPass> {
     let at_epoch = epoch(&at);
     let outcome = v["outcome"].as_str().unwrap_or_default().to_string();
     let reason = last_outcome(log)
-        .filter(|(e, o, _)| *o == outcome && at_epoch.is_some_and(|a| (e - a).abs() <= SAME_PASS_SECS))
+        .filter(|(e, o, _)| {
+            *o == outcome && at_epoch.is_some_and(|a| (e - a).abs() <= SAME_PASS_SECS)
+        })
         .map(|(_, _, why)| why)
         .unwrap_or_default();
     Some(LastPass {
@@ -178,7 +183,14 @@ fn binding_of(h: &Value) -> Option<&'static str> {
     }
 }
 
-fn row(key: &str, label: &str, now: String, cap: String, room: Option<String>, note: &str) -> Limit {
+fn row(
+    key: &str,
+    label: &str,
+    now: String,
+    cap: String,
+    room: Option<String>,
+    note: &str,
+) -> Limit {
     Limit {
         key: key.into(),
         label: label.into(),
@@ -197,7 +209,11 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             "pace",
             "Pace",
             format!("{} live", num(&h["total_live"])),
-            format!("{} ({} target)", num(&h["target"]), h["target_when"].as_str().unwrap_or("?")),
+            format!(
+                "{} ({} target)",
+                num(&h["target"]),
+                h["target_when"].as_str().unwrap_or("?")
+            ),
             None,
             "live Claude sessions against the target",
         ),
@@ -229,7 +245,8 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             "red",
             "Red floor",
             num(&h["red_live"]),
-            (h["red_floor"].as_i64().unwrap_or(0) + h["red_watch"].as_i64().unwrap_or(0)).to_string(),
+            (h["red_floor"].as_i64().unwrap_or(0) + h["red_watch"].as_i64().unwrap_or(0))
+                .to_string(),
             None,
             "under it a red passes the pace, load and fleet-assess",
         ),
@@ -239,7 +256,14 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
 /// The per-pass cap, when the conf sets one (0 is none).
 fn per_pass_limit(h: &Value) -> Option<Limit> {
     let cap = h["per_pass"].as_i64().filter(|n| *n > 0)?;
-    let mut l = row("per_pass", "Per pass", num(&h["could_start"]), cap.to_string(), None, "starts one pass may take");
+    let mut l = row(
+        "per_pass",
+        "Per pass",
+        num(&h["could_start"]),
+        cap.to_string(),
+        None,
+        "starts one pass may take",
+    );
     l.binding = h["per_pass_limited"] == true;
     Some(l)
 }
@@ -282,7 +306,14 @@ pub fn limits(h: &Value) -> Vec<Limit> {
     out.extend(per_pass_limit(h));
     out.extend(share_limits(h));
     if bound == Some("gate") {
-        let mut l = row("gate", "Gate", h["held"].as_str().unwrap_or_default().into(), String::new(), None, "");
+        let mut l = row(
+            "gate",
+            "Gate",
+            h["held"].as_str().unwrap_or_default().into(),
+            String::new(),
+            None,
+            "",
+        );
         l.binding = true;
         out.push(l);
     }
@@ -336,7 +367,10 @@ pub fn build(
     match headroom {
         Ok(h) => {
             out.limits = limits(h);
-            out.held = h["held"].as_str().filter(|s| !s.is_empty()).map(String::from);
+            out.held = h["held"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(String::from);
         }
         Err(e) => out.limits_error = Some(e),
     }
@@ -366,30 +400,68 @@ mod tests {
             json!("run units: every one of the 6 is used"),
             json!("slots"),
         ));
-        let bound: Vec<_> = l.iter().filter(|l| l.binding).map(|l| l.key.as_str()).collect();
+        let bound: Vec<_> = l
+            .iter()
+            .filter(|l| l.binding)
+            .map(|l| l.key.as_str())
+            .collect();
         assert_eq!(bound, ["units"]);
         let units = l.iter().find(|l| l.key == "units").unwrap();
-        assert_eq!((units.now.as_str(), units.cap.as_str(), units.room.as_deref()), ("6", "6", Some("0")));
+        assert_eq!(
+            (
+                units.now.as_str(),
+                units.cap.as_str(),
+                units.room.as_deref()
+            ),
+            ("6", "6", Some("0"))
+        );
     }
 
     #[test]
     fn the_pace_target_and_the_load_bind_apart() {
-        let pace = limits(&headroom(json!("pace target: 50 live sessions, the away target is 50"), json!("slots")));
-        assert_eq!(pace.iter().filter(|l| l.binding).map(|l| l.key.as_str()).collect::<Vec<_>>(), ["pace"]);
-        let load = limits(&headroom(json!("load 19.4 over the 12.6 cap"), json!("load")));
-        assert_eq!(load.iter().filter(|l| l.binding).map(|l| l.key.as_str()).collect::<Vec<_>>(), ["load"]);
+        let pace = limits(&headroom(
+            json!("pace target: 50 live sessions, the away target is 50"),
+            json!("slots"),
+        ));
+        assert_eq!(
+            pace.iter()
+                .filter(|l| l.binding)
+                .map(|l| l.key.as_str())
+                .collect::<Vec<_>>(),
+            ["pace"]
+        );
+        let load = limits(&headroom(
+            json!("load 19.4 over the 12.6 cap"),
+            json!("load"),
+        ));
+        assert_eq!(
+            load.iter()
+                .filter(|l| l.binding)
+                .map(|l| l.key.as_str())
+                .collect::<Vec<_>>(),
+            ["load"]
+        );
         assert_eq!(load.iter().find(|l| l.key == "load").unwrap().now, "12");
     }
 
     #[test]
     fn a_hold_that_is_no_limit_is_a_gate_row_and_nothing_held_binds_none() {
-        let gate = limits(&headroom(json!("account claude: weekly pace"), json!("account")));
+        let gate = limits(&headroom(
+            json!("account claude: weekly pace"),
+            json!("account"),
+        ));
         let g = gate.iter().find(|l| l.binding).unwrap();
-        assert_eq!((g.key.as_str(), g.now.as_str()), ("gate", "account claude: weekly pace"));
+        assert_eq!(
+            (g.key.as_str(), g.now.as_str()),
+            ("gate", "account claude: weekly pace")
+        );
         let free = limits(&headroom(Value::Null, Value::Null));
         assert!(free.iter().all(|l| !l.binding), "no hold, no binding limit");
         let empty = limits(&headroom(json!("nothing runnable"), Value::Null));
-        assert!(empty.iter().all(|l| !l.binding), "an empty queue is no limit");
+        assert!(
+            empty.iter().all(|l| !l.binding),
+            "an empty queue is no limit"
+        );
     }
 
     #[test]
@@ -400,15 +472,21 @@ mod tests {
         h["per_pass_limited"] = json!(true);
         h["could_start"] = json!(5);
         let l = limits(&h);
-        let bound: Vec<_> = l.iter().filter(|l| l.binding).map(|l| l.key.as_str()).collect();
+        let bound: Vec<_> = l
+            .iter()
+            .filter(|l| l.binding)
+            .map(|l| l.key.as_str())
+            .collect();
         assert_eq!(bound, ["per_pass", "share"]);
     }
 
     #[test]
     fn the_pass_is_the_last_line_and_takes_the_log_reason_of_the_same_pass() {
         let passes = concat!(
-            r#"{"ts":"2026-12-05T12:07:20-08:00","outcome":"WORKED","gate":"","started":1,"floor":false}"#, "\n",
-            r#"{"ts":"2026-12-05T12:09:00-08:00","outcome":"NOOP","gate":"load","started":0,"floor":false}"#, "\n",
+            r#"{"ts":"2026-12-05T12:07:20-08:00","outcome":"WORKED","gate":"","started":1,"floor":false}"#,
+            "\n",
+            r#"{"ts":"2026-12-05T12:09:00-08:00","outcome":"NOOP","gate":"load","started":0,"floor":false}"#,
+            "\n",
         );
         let log = concat!(
             "[2026-12-05T12:07:20-08:00] outcome=WORKED started queue item a\n",
@@ -416,7 +494,10 @@ mod tests {
             "[2026-12-05T12:09:01-08:00] outcome=NOOP no row qualifies this pass\n",
         );
         let p = last_pass(passes, log).unwrap();
-        assert_eq!((p.outcome.as_str(), p.gate.as_str(), p.started), ("NOOP", "load", 0));
+        assert_eq!(
+            (p.outcome.as_str(), p.gate.as_str(), p.started),
+            ("NOOP", "load", 0)
+        );
         assert_eq!(p.reason, "no row qualifies this pass");
         let other = last_pass(passes, "[2026-12-05T11:00:00-08:00] outcome=NOOP old\n").unwrap();
         assert_eq!(other.reason, "", "another pass's reason is not this one's");
@@ -427,7 +508,11 @@ mod tests {
     fn the_tail_drops_the_cut_first_line_and_a_missing_log_is_none() {
         let d = std::env::temp_dir().join(format!("dispatch-now-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        assert_eq!(read_pass(&d), Ok(None), "no pass recorded yet is not an error");
+        assert_eq!(
+            read_pass(&d),
+            Ok(None),
+            "no pass recorded yet is not an error"
+        );
         let line = r#"{"ts":"2026-12-05T12:09:00-08:00","outcome":"WORKED","gate":"","started":1,"floor":false}"#;
         let mut body = "x".repeat(TAIL_BYTES as usize);
         body.push('\n');
@@ -448,9 +533,24 @@ mod tests {
             open,
             ..ProjectRow::default()
         };
-        let w = waiting(&[row("a", "on", 9), row("b", "off", 29), row("c", "backfill", 209), row("d", "off", 29)]);
-        let got: Vec<_> = w.iter().map(|w| (w.project.as_str(), w.dispatch, w.open)).collect();
-        assert_eq!(got, [("bnb/c", "backfill", 209), ("bnb/b", "off", 29), ("bnb/d", "off", 29)]);
+        let w = waiting(&[
+            row("a", "on", 9),
+            row("b", "off", 29),
+            row("c", "backfill", 209),
+            row("d", "off", 29),
+        ]);
+        let got: Vec<_> = w
+            .iter()
+            .map(|w| (w.project.as_str(), w.dispatch, w.open))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("bnb/c", "backfill", 209),
+                ("bnb/b", "off", 29),
+                ("bnb/d", "off", 29)
+            ]
+        );
     }
 
     #[test]
@@ -459,6 +559,10 @@ mod tests {
         let d = build(Err("no state".into()), Err("stale".into()), Ok(&q), &[]);
         assert_eq!(d.pass_error.as_deref(), Some("no state"));
         assert_eq!(d.limits_error.as_deref(), Some("stale"));
-        assert_eq!(d.counts, Some(Counts::default()), "no stats reads as none, never zero");
+        assert_eq!(
+            d.counts,
+            Some(Counts::default()),
+            "no stats reads as none, never zero"
+        );
     }
 }

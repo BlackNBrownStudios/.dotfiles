@@ -49,6 +49,9 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
     };
     // The projects come from the same page the switch table below it draws; a failed read leaves
     // the list empty and the table says why.
-    let rows = page.as_ref().map(|p| p.projects.rows.as_slice()).unwrap_or_default();
+    let rows = page
+        .as_ref()
+        .map(|p| p.projects.rows.as_slice())
+        .unwrap_or_default();
     Ok(Json(dispatch_now::build(pass, headroom, queue_read, rows)))
 }

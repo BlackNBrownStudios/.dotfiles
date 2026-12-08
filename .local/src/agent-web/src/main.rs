@@ -388,7 +388,11 @@ fn router(state: Shared) -> Router {
         .route("/api/reports", get(reports::get))
         .route("/api/reports/read", post(reports::read))
         .merge(settings::routes().merge(action::routes()))
-        .merge(outbox::routes().merge(queue::routes()).merge(dispatch_now::routes()))
+        .merge(
+            outbox::routes()
+                .merge(queue::routes())
+                .merge(dispatch_now::routes()),
+        )
         .route("/api/shepherd", get(shepherd::get))
         .route("/api/outcomes", get(outcomes::ranked))
         .route("/api/outcomes/card", get(outcomes::card))
