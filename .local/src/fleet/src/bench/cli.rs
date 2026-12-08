@@ -20,8 +20,18 @@
 //! - `kpi-trend <rows> --at EPOCH --days N`: one compact row a day, each ending in `at`.
 //! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
 //!   [--text]`: effect's JSON, compact, or with `--text` its table.
+//!
+//! The flow ops read the session samples (`--rows`, a file of progress rows, as progress_cat
+//! prints them):
+//!
+//! - `flow --rows FILE --from EPOCH --to EPOCH [--hourly] [--text]`: phases in against phases out
+//!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
+//! - `vs --rows FILE --baseline FILE --now EPOCH [--text]`: the frozen forecast in FILE against
+//!   what the fleet did since, compact JSON or with `--text` its lines.
+//! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
+//!   line for each frozen forecast in FILE that resolved.
 
-use super::{board, kpi, outcomes};
+use super::{board, flow, kpi, outcomes};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -125,6 +135,7 @@ fn dispatch(c: &Call) -> Result<(), Fail> {
             let items = board::first(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
             print(&board::tree(&feed, &items, t))?;
         }
+        "flow" | "vs" | "forecast-scores" => flow_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -216,8 +227,62 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
+fn number(c: &Call, flag: &str) -> Result<f64, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a number", c.op))
+}
+
+/// The flow ops over the session samples in `--rows`.
+fn flow_op(c: &Call) -> Result<(), Fail> {
+    let rows = |c: &Call| -> Result<Vec<json::Value>, Fail> {
+        board::values(Path::new(need(c, "--rows")?)).map_err(Fail::Read)
+    };
+    match c.op.as_str() {
+        "flow" => {
+            flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
+            let (a, b) = (whole::<i64>(c, "--from")?, whole::<i64>(c, "--to")?);
+            let rows = rows(c)?;
+            let mut f = flow::flow(&flow::Log::new(&rows), a as f64, b as f64);
+            if c.flag("--hourly").is_none() {
+                f.retain(|(k, _)| k != "hourly");
+            }
+            let f = json::Value::Obj(f);
+            print(&match c.flag("--text") {
+                Some(_) => flow::flow_text(&f),
+                None => f.to_json() + "\n",
+            })
+        }
+        "vs" => {
+            flags_only(c, &["--rows", "--baseline", "--now", "--text"])?;
+            let t = whole::<i64>(c, "--now")?;
+            let b = board::first(Path::new(need(c, "--baseline")?)).map_err(Fail::Read)?;
+            let rows = rows(c)?;
+            let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
+            print(&match c.flag("--text") {
+                Some(_) => flow::vs_text(&v),
+                None => v.to_json() + "\n",
+            })
+        }
+        _ => {
+            flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
+            let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
+            let todo = board::values(Path::new(need(c, "--todo")?)).map_err(Fail::Read)?;
+            let rows = rows(c)?;
+            let log = flow::Log::new(&rows);
+            let mut out = String::new();
+            for b in &todo {
+                if let Some(s) = flow::forecast_score(&log, b, t as f64, hz).map_err(Fail::Read)? {
+                    out += &(s.to_json() + "\n");
+                }
+            }
+            print(&out)
+        }
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--text"])
+    match Call::parse(args, &["--text", "--hourly"])
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
@@ -346,6 +411,65 @@ mod tests {
             1,
             "--limits is not JSON"
         );
+    }
+
+    #[test]
+    fn the_flow_ops_need_their_flags_and_fail_on_rows_or_a_baseline_they_cannot_read() {
+        let (s, empty, bad) = kpi_scratch("bench-cli-flow");
+        write(&s.0.join("base"), r#"{"made_epoch":1,"schedule":[]}"#);
+        let base = s.0.join("base").display().to_string();
+        let flow = |rows: &str, more: &[&str]| {
+            let mut a = vec!["flow", "--rows", rows, "--from", "1", "--to", "2"];
+            a.extend_from_slice(more);
+            run_args(&a)
+        };
+        assert_eq!(flow(&empty, &[]), 0);
+        assert_eq!(flow(&empty, &["--hourly", "--text"]), 0);
+        assert_eq!(flow(&bad, &[]), 1, "rows that are not JSON");
+        assert_eq!(flow(&empty, &["--keep", "x"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["flow", "--rows", &empty, "--to", "2"]),
+            EX_USAGE,
+            "needs --from"
+        );
+        assert_eq!(
+            run_args(&["vs", "--rows", &empty, "--now", "2"]),
+            EX_USAGE,
+            "needs --baseline"
+        );
+        assert_eq!(
+            run_args(&[
+                "vs",
+                "--rows",
+                &empty,
+                "--baseline",
+                &base,
+                "--now",
+                "2",
+                "--text"
+            ]),
+            0
+        );
+        assert_eq!(
+            run_args(&["vs", "--rows", &empty, "--baseline", &empty, "--now", "2"]),
+            1,
+            "a null baseline has no made_epoch"
+        );
+        let scores = |hz: &str| {
+            run_args(&[
+                "forecast-scores",
+                "--rows",
+                &empty,
+                "--todo",
+                &base,
+                "--now",
+                "2",
+                "--horizon",
+                hz,
+            ])
+        };
+        assert_eq!(scores("0.5"), 0);
+        assert_eq!(scores("x"), EX_USAGE);
     }
 
     #[test]

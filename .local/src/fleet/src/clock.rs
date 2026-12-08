@@ -82,6 +82,15 @@ pub fn utc_z(t: i64) -> String {
     format!("{}Z", &iso[..19])
 }
 
+/// jq's `hm` (`strflocaltime("%a %H:%M")`) for `t`: `Tue 13:41`, the weekday as the C and
+/// English locales write it.
+pub fn local_hm(t: i64) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let tm = broken_down(t, true);
+    let day = DAYS[tm.wday.rem_euclid(7) as usize];
+    format!("{day} {:02}:{:02}", tm.hour, tm.min)
+}
+
 /// `strflocaltime("%Gw%V")` for `t`: the ISO 8601 week-based year and week, `2026w49`.
 pub fn local_iso_week(t: i64) -> String {
     let tm = broken_down(t, true);
@@ -133,6 +142,17 @@ mod tests {
         ] {
             assert_eq!(local_iso_week(t), want, "t={t}");
         }
+    }
+
+    #[test]
+    fn local_hm_is_a_weekday_and_a_time() {
+        let s = local_hm(now());
+        assert_eq!(s.len(), 9, "{s}");
+        assert!(
+            ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].contains(&&s[..3]),
+            "{s}"
+        );
+        assert_eq!((&s[3..4], &s[6..7]), (" ", ":"), "{s}");
     }
 
     #[test]
