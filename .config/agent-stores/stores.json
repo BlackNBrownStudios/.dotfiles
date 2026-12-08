@@ -20,7 +20,7 @@
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
     "daylog": {"writers": [".local/bin/day-log", ".local/lib/day-log-snapshots.py"], "holds": "day-log JSON records, daily and weekly"},
-    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh", ".local/src/agent-queue/lib/add.sh"], "holds": "the dispatch log, verdicts, headroom and pane records"},
+    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project, and the retired judge's archive"},
     "event-catalogue": {"writer": ".local/bin/event-catalogue", "holds": "the generated event catalogue"},

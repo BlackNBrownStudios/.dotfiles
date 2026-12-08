@@ -528,7 +528,7 @@ pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
 }
 
-/// `fleet-dispatch`'s dir: `verdicts.jsonl` and `log.md` (its `FLEET_DISPATCH_DIR`).
+/// `fleet-dispatch`'s dir: `verdicts.jsonl` and its state files (its `FLEET_DISPATCH_DIR`).
 pub fn dispatch_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
