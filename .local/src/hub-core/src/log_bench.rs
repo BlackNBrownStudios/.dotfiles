@@ -87,11 +87,11 @@ pub fn sessions(rec: &Value) -> Vec<BenchSession> {
 /// The chips are the sessions worth a look: one that stalled, one with a CI red, one that merged.
 impl Row for BenchSession {
     const COLUMNS: &'static [&'static str] = &[
-        "what", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost",
+        "name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost",
     ];
     const STATES: &'static [&'static str] = &["all", "merged", "stalled", "red"];
     const FACETS: &'static [&'static str] = &["phase"];
-    const LEAD: &'static str = "what";
+    const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["phase", "prs", "working"];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("merged", "the session merged at least one PR"),
@@ -103,7 +103,7 @@ impl Row for BenchSession {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "what" => Val::word(&self.what()),
+            "name" => Val::word(&self.what()),
             "phase" => self.phase.as_deref().map_or(Val::None, Val::word),
             "prs" => self.prs_merged.into(),
             "working" => self.working_h.into(),

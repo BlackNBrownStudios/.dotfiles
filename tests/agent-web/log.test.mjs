@@ -56,12 +56,12 @@ const rec = (o = {}) => {
     usage: [], waiting: {}, hours: g, projects: [...g.rows.map((r) => r.project), "bnb-platform"], ...o };
 };
 // The sessions table the server serves apart from the record (hub_core::log_bench): the rows and the summary a read leaves in logBench.
-const BENCH_KEYS = ["what", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"];
+const BENCH_KEYS = ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"];
 const benchData = (rows) => ({
   rows,
   table: {
     q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }, { name: "stalled", n: 0 }], facets: [],
-    columns: BENCH_KEYS.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "what" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })),
+    columns: BENCH_KEYS.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "name" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })),
   },
 });
 function draw(r, sessions = []) {

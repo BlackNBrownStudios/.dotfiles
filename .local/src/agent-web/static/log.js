@@ -105,7 +105,7 @@ function byHour(rec) {
 // line plus phase, PRs and hours working, and a tap shows the rest. Its cost is Costs Spend's
 // session row, not a column here; the rows still run costliest first.
 const BENCH_COLS = {
-  what: ["what", "wrap"], phase: ["phase", "n"], prs: ["PRs", "n"], working: ["working", "n"], waiting: ["waiting", "n"],
+  name: ["what", "wrap"], phase: ["phase", "n"], prs: ["PRs", "n"], working: ["working", "n"], waiting: ["waiting", "n"],
   stalled: ["stalled", "n"], reds: ["CI reds", "n"], ctx: ["peak ctx", "n"], session: ["session"],
 };
 const hrs = (h) => (h == null ? "-" : `${h}h`);
