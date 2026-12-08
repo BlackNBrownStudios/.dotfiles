@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-usage langfuse: the reader's shape, over stub curl and rbw. The stub answers each
+# agent-usage langfuse: the reader's shape, over a stub curl and a key file. The stub answers each
 # query from its span name and dimension, so the test pins what the reader asks for too.
 
 bats_require_minimum_version 1.5.0
@@ -11,8 +11,8 @@ setup() {
   sandbox_init basic
   AU="$REPO_ROOT/.local/bin/agent-usage"
   export SO_LF_URL=http://lf.test CURL_LOG="$BATS_TEST_TMPDIR/curl.log" CURL_STDIN="$BATS_TEST_TMPDIR/curl.stdin"
-  export LF_RBW="$BATS_TEST_TMPDIR/rbw" LF_CURL="$BATS_TEST_TMPDIR/curl"
-  printf '#!/bin/sh\necho pk:sk\n' > "$LF_RBW"
+  export SO_LF_KEY_FILE="$BATS_TEST_TMPDIR/langfuse-api.key" LF_CURL="$BATS_TEST_TMPDIR/curl"
+  echo pk:sk > "$SO_LF_KEY_FILE"
   cat > "$LF_CURL" <<'STUB'
 #!/usr/bin/env bash
 cat >> "$CURL_STDIN"
@@ -35,7 +35,7 @@ case "$*" in
     {"name":"Plugin.load","count_count":"8","p50_latency":3,"p95_latency":3,"sum_latency":99000}]}' ;;
 esac
 STUB
-  chmod +x "$LF_RBW" "$LF_CURL"
+  chmod +x "$LF_CURL"
 }
 
 lf() { "$AU" langfuse --since 2026-01-01T00:00:00-08:00 --until 2026-01-02T00:00:00-08:00; }
@@ -83,21 +83,51 @@ lf() { "$AU" langfuse --since 2026-01-01T00:00:00-08:00 --until 2026-01-02T00:00
   [[ "$stderr" == *'curl exit 22'* ]]
 }
 
-@test "a missing rbw is a reason, not a traceback" {
-  export LF_RBW=/nonexistent/rbw
-  run --separate-stderr lf
-  assert_failure 1
-  [[ "$stderr" == 'langfuse: /nonexistent/rbw: FileNotFoundError' ]]
+@test "the key is the file alone: a node whose rbw fails still reads (razer-laptop, 2026-12-05)" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\necho "$*" >> "%s/rbw.calls"\nexit 1\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/rbw"
+  chmod +x "$BATS_TEST_TMPDIR/bin/rbw"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" run --separate-stderr lf
+  assert_success
+  assert_equal "$(jq -c '.gateway.calls' <<<"$output")" 10
+  assert [ ! -e "$BATS_TEST_TMPDIR/rbw.calls" ]
 }
 
-@test "no rbw entry and no URL each name what is missing" {
-  printf '#!/bin/sh\nexit 1\n' > "$LF_RBW"
+@test "a missing or blank key file, and no URL, each name what is missing" {
+  rm "$SO_LF_KEY_FILE"
   run --separate-stderr lf
   assert_failure 1
-  [[ "$stderr" == *'no key (rbw langfuse-api)'* ]]
+  assert_equal "$output" ''
+  [[ "$stderr" == "langfuse: no key ($SO_LF_KEY_FILE is missing, unreadable or blank: fleet-node files)" ]]
+  printf ' \n' > "$SO_LF_KEY_FILE"
+  run --separate-stderr lf
+  [[ "$stderr" == *"no key ($SO_LF_KEY_FILE is missing"* ]]
   unset SO_LF_URL
   export AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/none"
   run --separate-stderr lf
   assert_failure 1
   [[ "$stderr" == *'no URL'* ]]
+}
+
+@test "--key-file prints the path from the env, else the nightly-measure conf, with ~ expanded" {
+  run "$AU" langfuse --key-file
+  assert_success
+  assert_output "$SO_LF_KEY_FILE"
+  unset SO_LF_KEY_FILE
+  export AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/conf"
+  mkdir -p "$AGENTCTL_CONF_DIR"
+  echo 'SO_LF_KEY_FILE=~/.local/state/agentctl/langfuse-api.key' > "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  run "$AU" langfuse --key-file
+  assert_success
+  assert_output "$HOME/.local/state/agentctl/langfuse-api.key"
+  rm "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  run --separate-stderr "$AU" langfuse --key-file
+  assert_failure 1
+  [[ "$stderr" == 'langfuse: no key file (SO_LF_KEY_FILE, or the nightly-measure conf)' ]]
+}
+
+@test "a window needs both ends unless --key-file" {
+  run --separate-stderr "$AU" langfuse --since 2026-01-01T00:00:00Z
+  assert_failure 2
+  [[ "$stderr" == *'--since and --until are required'* ]]
 }
