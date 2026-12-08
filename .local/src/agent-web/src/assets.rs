@@ -480,13 +480,13 @@ mod tests {
     }
 
     #[test]
-    fn the_candidates_headers_are_hub_cores_columns() {
-        // qCandRow writes its cells in this order, so the map must be COLUMNS, in order.
+    fn the_backlog_headers_are_task_list_columns() {
+        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
+        // so each key its map names is a `tasks::Row` column.
         use hub_core::table::Row;
-        assert_eq!(
-            col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {"),
-            hub_core::queue::Candidate::COLUMNS
-        );
+        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
+            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
+        }
     }
 
     #[test]
@@ -648,16 +648,24 @@ mod tests {
     }
 
     #[test]
-    fn the_page_picks_the_states_the_server_lists() {
+    fn each_flow_chip_reads_a_stage_the_server_serves() {
         let js = include_str!("../static/queue.js");
-        let picks: Vec<String> = crate::queue::PICKS
-            .iter()
-            .map(|s| format!("\"{s}\""))
+        let line = js
+            .lines()
+            .find(|l| l.starts_with("const Q_STAGE = {"))
+            .expect("queue.js maps each chip to its stage (Q_STAGE)");
+        let stages: Vec<&str> = line
+            .split(':')
+            .skip(1)
+            .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert!(
-            js.contains(&format!("const Q_PICKS = [{}];", picks.join(", "))),
-            "queue.js Q_PICKS is the states the server's table lists"
-        );
+        assert_eq!(stages.len(), 4, "four chips: {line}");
+        for s in stages {
+            assert!(
+                hub_core::tasks::PRESET_STAGES.contains(&s),
+                "queue.js reads /api/tasks/{s}, a stage the server has no preset for"
+            );
+        }
     }
 
     #[test]
@@ -685,16 +693,16 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real queue columns (`#` is quoted in the map), and its
-        // chip is a state the table lists.
+        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
+        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
         use hub_core::table::Row;
-        let states = hub_core::queue::QueueRow::<'static>::STATES;
         for (sec, key) in [
             ("ready", "ready"),
             ("running", "running"),
+            ("waiting", "waiting"),
             ("on a PR", "\"on a PR\""),
+            ("done", "done"),
         ] {
-            assert!(states.contains(&sec), "{sec} is a chip");
             let head = format!("  {key}: {{");
             let line = js
                 .lines()
@@ -708,13 +716,7 @@ mod tests {
                 .collect();
             assert!(keys.contains(&"title"), "{sec}: {keys:?}");
             for key in keys {
-                assert!(
-                    hub_core::queue::QueueRow::<'static>::COLUMNS
-                        .iter()
-                        .copied()
-                        .any(|c| c == key),
-                    "{sec}: {key}"
-                );
+                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
             }
         }
     }
