@@ -357,11 +357,12 @@ owner_needs() {
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
 # reader so no second list of paths lives here; "|<line>" when a reader cannot say. Not a tab: read folds a
-# leading one, as IFS whitespace. Over ssh, PATH has no ~/.local/bin, where model-lane and the settings
-# CLI it calls are stowed, so it runs with that dir first.
+# leading one, as IFS whitespace. Over ssh, PATH has no ~/.local/bin, where model-lane, agent-usage and
+# the CLIs they call are stowed, so each runs with that dir first.
 lease_files() {
-  local ml p harn="${HOME}/.config/agentctl/harnesses.json"
+  local ml au p harn="${HOME}/.config/agentctl/harnesses.json"
   ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
+  au=$(PATH="$HOME/.local/bin:$PATH" command -v agent-usage 2>/dev/null) || au="$HOME/.local/bin/agent-usage"
   if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
     printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
   else
@@ -371,6 +372,11 @@ lease_files() {
     printf '%s|%s\n' "$p" "session-outcomes and claude-acct read gateway spend with it, and without it no gateway cost is recorded"
   else
     printf '|%s\n' "$harn names no gateway.reader_key_file: stow the private overlay"
+  fi
+  if p=$(PATH="$HOME/.local/bin:$PATH" "$au" langfuse --key-file 2>/dev/null) && [ -n "$p" ]; then
+    printf '%s|%s\n' "$p" "agent-usage langfuse and session-outcomes read Langfuse with it, and without it the token-usage snapshot has no langfuse section (gateway-errors trips) and no session scores are pushed"
+  else
+    printf '|%s\n' "agent-usage cannot say where its Langfuse key is ($au langfuse --key-file): stow the private overlay at main"
   fi
 }
 
