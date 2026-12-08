@@ -378,12 +378,12 @@ capability_unkeyed() {
 # --ask`): the release answers it `done` (agent-ask released), which runs the resume and tells each
 # session on the blocker, and a later post on that blocker joins it (blocker_ask). Prints what was
 # filed on stderr, nothing on stdout. Fails, filing no hold, when the sheet row cannot be added (no
-# sheet for the project), and the ask stays the human's.
+# sheet for the project), and the ask stays the human's. The sheet is the one project_board names (dotfiles -> agent-runtime): a repo with no sheet of its own takes no row.
 # The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
 route_physical() {
   local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0 carry=() then=""
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
-  board="$(project_lab_names "$project" 2>/dev/null | awk 'NR==1')"
+  board="$(project_board "$project" 2>/dev/null)"; board="${board:-$project}"
   q="$(board_text "$(field "$f" question)")"
   hold="human-$id"
   if [ -n "$(field "$f" resume)$(field "$f" blocker)" ]; then
@@ -394,30 +394,30 @@ route_physical() {
   # second copy of the ask. A row that fails takes the hold back.
   # shellcheck disable=SC2086 # a word list
   if ! $AGENT_ASK_HOLD_CMD set "$hold" --kind resource --by agent-ask "${carry[@]}" \
-      "the human must: $q (agent-ask $id, a row on the $project sheet); release when done" >/dev/null 2>&1; then
+      "the human must: $q (agent-ask $id, a row on the $board sheet); release when done" >/dev/null 2>&1; then
     echo "agent-ask $when: an action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
-  row="$(notes ptask ${profile:+--profile "$profile"} "${board:-$project}" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>/dev/null)" || rc=$?
+  row="$(notes ptask ${profile:+--profile "$profile"} "$board" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>/dev/null)" || rc=$?
   # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
   if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask $when: an action, but no row could be added to the $project sheet; the ask stays with the human" >&2
+    echo "agent-ask $when: an action, but no row could be added to the $board sheet; the ask stays with the human" >&2
     return 1
   fi
   rid="$(sed -n '/<!-- id:/{s/.*<!-- id:\([^ ]*\) -->.*/\1/p;q;}' <<<"$row")"
-  [ "$rc" != 4 ] || rid="(in the outbox for the $project sheet)"
+  [ "$rc" != 4 ] || rid="(in the outbox for the $board sheet)"
   # routed_hold first: it is inert on a pending ask (is_routed), and an ask cancelled without it
   # would be one no release answers.
   if ! fm_set "$f" routed_hold "$hold" ||
-      ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $project}, hold $hold" 2>/dev/null; then
+      ! close_ask cancelled "$id" "routed at $when: an action, not a decision: sheet row ${rid:-on $board}, hold $hold" 2>/dev/null; then
     # shellcheck disable=SC2086 # a word list
     $AGENT_ASK_HOLD_CMD release "$hold" >/dev/null 2>&1 || true
-    echo "agent-ask $when: sheet row ${rid:-on $project} filed, but the ask could not be closed; it stays with the human" >&2
+    echo "agent-ask $when: sheet row ${rid:-on $board} filed, but the ask could not be closed; it stays with the human" >&2
     return 1
   fi
-  echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $project} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
+  echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $board} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
 }
 
 # is_routed <file>: the ask was routed to the human's sheet (route_physical): cancelled, its
