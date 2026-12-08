@@ -45,9 +45,9 @@ curl -fsS -o /dev/null --max-time 5 --retry "$READY_SECS" --retry-delay 1 --retr
   --retry-connrefused "http://127.0.0.1:$port/healthz" 2>/dev/null ||
   die "agent-web did not answer http://127.0.0.1:$port/healthz within ${READY_SECS}s of its restart"
 
-# pass <name> <budget ms>: one agent-web-shot run; its lines on stdout, and one word in $summary.
+# time_pass <name> <budget ms>: one agent-web-shot run; its lines on stdout, and one word in $summary.
 fail=0 summary=()
-pass() {
+time_pass() {
   local out rc err slow
   err=$(mktemp) || die "cannot make a temp file"
   out=$("$SHOT" --login --time --every-tab --budget "$2" 2>"$err")
@@ -69,8 +69,8 @@ pass() {
   rm -f "$err"
 }
 
-pass cold "$COLD_MS"
-pass warm "$WARM_MS"
+time_pass cold "$COLD_MS"
+time_pass warm "$WARM_MS"
 line=''
 for s in "${summary[@]}"; do line+="${line:+; }$s"; done
 echo "agent-web deploy check: $line"
