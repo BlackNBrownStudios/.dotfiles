@@ -206,6 +206,7 @@ type InfraRead = (
 );
 
 /// What Home is built from, each the kept read behind it.
+#[derive(Clone)]
 pub(crate) struct HomeReads {
     pub(crate) parts: Arc<crate::HomeParts>,
     pub(crate) feed: Arc<Result<Feed, String>>,

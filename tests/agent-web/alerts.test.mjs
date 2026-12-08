@@ -38,10 +38,11 @@ const ctx = vm.createContext({
 // The server's firing rows whole, the last `show`'s: the list sends them slim (alerts::FiringRow),
 // and an opened row reads its own, /api/alerts/row (alerts::row).
 let served = [];
-const rowKey = (a) => `${a.source}|${a.what.text}|${a.place}`;
 function rowRead(url) {
-  const m = /^\/api\/alerts\/row\?key=(.*)$/.exec(String(url));
-  return m ? { at: NOW, row: served.find((a) => rowKey(a) === decodeURIComponent(m[1])) || null } : null;
+  const [path, qs] = String(url).split("?");
+  if (path !== "/api/alerts/row") return null;
+  const q = new URLSearchParams(qs);
+  return { at: NOW, row: served.find((a) => a.source === q.get("source") && a.what.text === q.get("what") && a.place === q.get("place")) || null };
 }
 const slim = ({ about, action, evidence, pages, ...a }) => ({ ...a, ...(pages?.length ? { alerts: pages.length } : {}), ...(pages?.length === 1 ? { page: pages[0].what } : {}) });
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
@@ -250,6 +251,12 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
   assert.match(h, /<b>Where<\/b> GitHub, unity/);
   assert.match(h, /<b>What to do<\/b> read the run/);
   assert.match(h, /<pre class="joblog">PlayMode 2 failed<\/pre>/);
+  // The next list read re-reads the open row, and its words stay on while that read runs.
+  alst.data = { ...alst.data, at: NOW + 60 };
+  run("alst.render()");
+  assert.match(box.innerHTML, /<pre class="joblog">PlayMode 2 failed<\/pre>/, "no flash of Reading...");
+  assert.ok(!box.innerHTML.includes("Reading..."));
+  await settle();
 });
 
 test("a source that failed is an error line, and nothing firing says so", () => {

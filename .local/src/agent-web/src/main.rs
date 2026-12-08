@@ -1014,6 +1014,11 @@ async fn directory(
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
 /// build is kept while each read under it is the same one (`cards::home`).
 async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
+    home_built(s).await.map(|(home, _)| home)
+}
+
+/// Home and the reads it was built from.
+async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String> {
     let (infra, queue, parts, feed) = tokio::join!(
         s.infra.answer(),
         s.queue.reads(),
@@ -1026,7 +1031,7 @@ async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
         queue,
         infra,
     };
-    cards::home(reads).await
+    Ok((cards::home(reads.clone()).await?, reads))
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the
@@ -1034,13 +1039,12 @@ async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
 async fn home_inputs(
     s: Shared,
 ) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
-    let (home, queue, parts) = tokio::join!(
-        home_read(&s),
-        s.queue.reads(),
-        s.home.get((), HomeParts::read)
-    );
-    let (home, parts) = (home?, parts?);
-    cache::off(move || ((*home).clone(), parts.state.clone(), queue.queue())).await
+    let (home, reads) = home_built(&s).await?;
+    cache::off(move || {
+        let queue = reads.queue.queue();
+        ((*home).clone(), reads.parts.state.clone(), queue)
+    })
+    .await
 }
 
 /// Home's reads that no other tab keeps: the fleet state with its live asks and the open

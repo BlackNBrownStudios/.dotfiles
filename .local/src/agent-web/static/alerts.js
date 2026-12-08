@@ -106,17 +106,18 @@ function alertCount(a) {
 }
 
 // An opened row's words and a rule's alerts are their own read, /api/alerts/row (the list sends
-// what the tables draw), made once per row and list read: { row } once it lands (row null when it
-// stopped firing), { err } when it failed, else null while it reads.
+// what the tables draw), made once per row and list read: { row } once one landed (row null when it
+// stopped firing), { err } when the first failed, else null while it reads.
 function alertFull(a) {
-  const path = `/api/alerts/row?key=${encodeURIComponent(alertKey(a))}`, ask = `${path}@${alst.data?.at}`;
+  const path = `/api/alerts/row?${new URLSearchParams({ source: a.source, what: shownFull(a.what), place: a.place })}`, ask = `${path}@${alst.data?.at}`;
   if (alst.asked !== ask) {
     alst.asked = ask;
     query(path, { stale: 0 }).then(() => alst.render(), () => alst.render());
   }
+  // A re-read after the list's keeps the last words on the open row until it lands.
   const got = queryPeek(path);
-  if (got?.err && got.errPath === path && !got.fetching) return { err: got.err };
-  return got?.data && got.path === path && !got.fetching ? { row: got.data.row } : null;
+  if (got?.data && got.path === path) return { row: got.data.row };
+  return got?.err && got.errPath === path && !got.fetching ? { err: got.err } : null;
 }
 
 function alertDetail(a) {

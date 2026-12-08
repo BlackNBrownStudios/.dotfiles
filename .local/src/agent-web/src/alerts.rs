@@ -118,7 +118,7 @@ struct FiringRow<'a> {
     fixing_by: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pr_url: Option<&'a str>,
-    /// Part of the row's key (`row_key`).
+    /// Part of the row's key (`RowQuery`).
     place: &'a str,
     /// A rule's alert count, one per place it fires; none on a row of its own.
     #[serde(skip_serializing_if = "is_zero")]
@@ -188,11 +188,6 @@ impl<'a> WatchRow<'a> {
             place: &w.place,
         }
     }
-}
-
-/// A firing row's key, `source|what|place`, as the page keys an opened row (alerts.js `alertKey`).
-fn row_key(a: &Alert) -> String {
-    format!("{}|{}|{}", a.source, a.what.full(), a.place)
 }
 
 type RedsRead = Result<Vec<reds::Red>, String>;
@@ -312,15 +307,15 @@ impl Cache {
         self.read(infra).await.map(|a| a.pages().cloned().collect())
     }
 
-    /// The firing row `key` names, whole: its words and a rule's alerts (`/api/alerts/row`).
-    async fn row(&self, infra: &infra::Cache, key: &str) -> Result<RowBody, String> {
-        self.read(infra).await.map(|a| row_of(&a, key))
+    /// The firing row `q` names, whole: its words and a rule's alerts (`/api/alerts/row`).
+    async fn row(&self, infra: &infra::Cache, q: &RowQuery) -> Result<RowBody, String> {
+        self.read(infra).await.map(|a| row_of(&a, q))
     }
 }
 
-/// The firing row of `a` that `key` names, whole.
-fn row_of(a: &Alerts, key: &str) -> RowBody {
-    let row = a.firing.iter().find(|r| row_key(r) == key).cloned();
+/// The firing row of `a` that `q` names, whole.
+fn row_of(a: &Alerts, q: &RowQuery) -> RowBody {
+    let row = a.firing.iter().find(|r| q.names(r)).cloned();
     RowBody { at: a.at, row }
 }
 
@@ -331,19 +326,29 @@ pub struct RowBody {
     row: Option<Alert>,
 }
 
+/// A firing row's key, its source, what and place, as the page keys an opened row (alerts.js
+/// `alertKey`); each its own field, so a `|` in one never names another row.
 #[derive(Deserialize)]
 pub struct RowQuery {
-    key: String,
+    source: String,
+    what: String,
+    place: String,
 }
 
-/// `/api/alerts/row?key=<source|what|place>`: an opened firing row's words and a rule's alerts,
-/// from the read the list was drawn from.
+impl RowQuery {
+    fn names(&self, a: &Alert) -> bool {
+        a.source == self.source && a.what.full() == self.what && a.place == self.place
+    }
+}
+
+/// `/api/alerts/row?source=&what=&place=`: an opened firing row's words and a rule's alerts, from
+/// the newest kept read, which is the list's unless a newer one landed since.
 pub async fn row(
     State(s): State<Shared>,
     Query(q): Query<RowQuery>,
 ) -> crate::ApiResult<Json<RowBody>> {
     s.alerts
-        .row(&s.infra, &q.key)
+        .row(&s.infra, &q)
         .await
         .map(Json)
         .map_err(|e| crate::bad(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -737,15 +742,27 @@ mod tests {
         assert_eq!(v["rows"][1]["alerts"], 1);
         assert_eq!(v["rows"][1]["page"]["text"], "watch-3 tripped");
         // The opened row: the key the page sends names it, words and alerts included.
-        let key = row_key(&a.firing[0]);
-        assert_eq!(key, "alertmanager|watch-0 tripped|razer-laptop:/srv/0");
-        let got = serde_json::to_value(row_of(&a, &key)).unwrap();
+        let key = |r: &Alert| RowQuery {
+            source: r.source.clone(),
+            what: r.what.full().to_string(),
+            place: r.place.clone(),
+        };
+        let got = serde_json::to_value(row_of(&a, &key(&a.firing[0]))).unwrap();
         assert_eq!(got["row"]["pages"].as_array().unwrap().len(), 257);
         assert_eq!(got["row"]["about"], a.firing[0].about);
-        let got = serde_json::to_value(row_of(&a, &row_key(&a.firing[2]))).unwrap();
+        let got = serde_json::to_value(row_of(&a, &key(&a.firing[2]))).unwrap();
         assert_eq!(got["row"]["evidence"], a.firing[2].evidence);
-        // negative control: a row that stopped firing is none, never another row.
-        let got = serde_json::to_value(row_of(&a, "sentinel|gone|nowhere")).unwrap();
+        // negative controls: a row that stopped firing is none, and a `|` moved between fields
+        // names no row.
+        let mut gone = key(&a.firing[2]);
+        gone.what = "gone".into();
+        let got = serde_json::to_value(row_of(&a, &gone)).unwrap();
+        assert_eq!(got["row"], serde_json::Value::Null);
+        a.firing[0].what = Shown::note("a|b");
+        a.firing[0].place = "c".into();
+        let mut moved = key(&a.firing[0]);
+        (moved.what, moved.place) = ("a".into(), "b|c".into());
+        let got = serde_json::to_value(row_of(&a, &moved)).unwrap();
         assert_eq!(got["row"], serde_json::Value::Null);
     }
 }
