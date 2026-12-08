@@ -267,7 +267,7 @@ active_items() {
 # worker asks tmux about each of its sessions (host_sessions): one ssh a session was 12.4 s of every kick round
 # with 79 worker sessions (2026-12-07, ar-8066).
 room_sessions() {
-  local host t i
+  local host t i r
   local -a row=() rc=()
   local -A targets=()
   fleet_hosts >/dev/null
@@ -277,22 +277,23 @@ room_sessions() {
   for host in "${!targets[@]}"; do
     mapfile -t rc < <(host_sessions "$host" "${targets[$host]}")
     i=0
-    for t in ${targets[$host]}; do echo "$host|${t%%:*}|${t#*:} ${rc[i]:-0}"; i=$((i + 1)); done
+    for t in ${targets[$host]}; do
+      r=0; [ "${rc[i]:-}" != 1 ] || r=1
+      echo "$host|${t%%:*}|${t#*:} $r"; i=$((i + 1))
+    done
   done
 }
 
-# host_sessions <host> <server:session ...> -> session_live's rc for each, one a line in the order given, from one
-# ssh: 1 only when tmux says the session is gone or the worker left the roster; 0 when it is there or the worker
-# could not be asked (cannot-tell is live, as session_live).
+# host_sessions <host> <server:session ...> -> tmux has-session's rc for each, one a line in the order given, from one
+# ssh; 1 for each when the worker left the roster; nothing when the ssh failed or its answer fell short, which
+# room_sessions reads as live (cannot-tell is live, as session_live).
 host_sessions() {
   local out t n=0
   for t in $2; do n=$((n + 1)); done
   if ! fleet_host "$1" >/dev/null; then for t in $2; do echo 1; done; return 0; fi
   # shellcheck disable=SC2016 # the worker's shell expands these
   out=$(fleet_host_run "$1" env FLEET_ROOM_SESSIONS="$2" sh -c 'for t in $FLEET_ROOM_SESSIONS; do tmux -L "${t%%:*}" has-session -t "=${t#*:}" 2>/dev/null; echo $?; done' 2>/dev/null)
-  # A short answer (the ssh failed, or broke off) tells nothing of the rest: each reads live.
-  [ "$(grep -c . <<<"$out")" = "$n" ] || out=''
-  for t in $2; do echo 0; done | awk -v out="$out" 'BEGIN { n = split(out, a, "\n") } { print (NR <= n && a[NR] == "1") ? 1 : 0 }'
+  [ "$(grep -c . <<<"$out")" != "$n" ] || printf '%s\n' "$out"
 }
 
 live_where() {
