@@ -136,12 +136,16 @@ start_items() {
 }
 
 # start_units <item json> <host> <sign> -- take (-1) or give back (1) the run units an item's start holds:
-# its worker's (HOST_FREE) when placed on one, else this runner's (UNITS_FREE). start_items takes them at the
+# its worker's (HOST_FREE) when placed on one, else this runner's (UNITS_FREE) and the holder cap's (HOLDER_FREE,
+# which a floor's own UNITS_FREE does not reset). start_items takes them at the
 # pick, so the next pick of its round sees them gone, and gives them back for a launch that did not start.
 start_units() {
   local u; u=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   if [ -n "$2" ]; then HOST_FREE[$2]=$(( HOST_FREE[$2] + $3 * u ))
-  else UNITS_FREE=$(( UNITS_FREE + $3 * u )); fi
+  else
+    UNITS_FREE=$(( UNITS_FREE + $3 * u ))
+    [ -z "${HOLDER_FREE:-}" ] || HOLDER_FREE=$(( HOLDER_FREE + $3 * u ))
+  fi
 }
 
 # start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until <cap>
@@ -374,7 +378,8 @@ pick_holds() {
 # - With another peer holding the lease, it is that peer's worker, named only by `place_host last`: after the other
 #   workers and the holder's own room, or ahead of the holder for an item the holder cannot run (here_runs: no
 #   checkout or cluster login there). ar-7609.
-# A start here needs the item to fit in UNITS_FREE and, when there are fleet workers to go to, this machine's own
+# A start here needs the item to fit in UNITS_FREE and the holder cap's HOLDER_FREE (holder_takes, which a floor's
+# own UNITS_FREE does not lift; only an item no worker may run starts past it) and, when there are fleet workers to go to, this machine's own
 # pace open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first
 # names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
@@ -397,11 +402,12 @@ pick_item() {
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
     # so a trainee start reads it here either way.
     if host=$(place_ahead "$it"); then :
-    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
+    elif [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
     elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
       ! cluster_login_item "$it" || why+=", and $(cluster_login_why "$it" -)"
+    elif ! holder_takes "$it" "$need"; then uwait=1; why="this machine's holder cap has $(( HOLDER_FREE > 0 ? HOLDER_FREE : 0 )) run units left of $(holder_cap) (DISPATCH_HOLDER_MAX_LIVE, sessions waiting on the human counted), and no fleet worker takes it"
     elif cwhy=$(cluster_login_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     fi
@@ -527,7 +533,7 @@ preempt_pick() {
   # open worker) it would interrupt a session for a start that cannot run here.
   [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
   PREEMPT_PARKED=1
-  UNITS_FREE=$(( $(holder_units) - $(live_units) ))
+  own_room "$(live_units)"
   pick_item "$PICK_RESERVED"
 }
 
@@ -562,7 +568,7 @@ parked_by() {
 # its units back ahead of any new start; a dispatch hold holds it too.
 unpark_preempted() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
-  local ledgers f free key sess server w units out items urgent keep=0 held first
+  local ledgers f free key sess server w units out items urgent keep=0 held first UNITS_FREE HOLDER_FREE
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
   ! stage_held dispatch >/dev/null || return 0
@@ -580,7 +586,7 @@ unpark_preempted() {
       say "$held"
     fi
   fi
-  free=$(( $(holder_units) - $(live_units) - keep ))
+  own_room "$(live_units)"; free=$(( UNITS_FREE - keep ))
   items=$(item_sessions)
   while IFS=$'\t' read -r _ f; do
     key=${f##*/}
