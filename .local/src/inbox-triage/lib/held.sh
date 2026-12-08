@@ -4,7 +4,10 @@
 # chain event log's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses,
 # and agentctl-inbox-plan (cap_blocked); both set REASONS_TSV and source admission-table.sh.
 
-# held_count <from> <text>: one line counted held once a sweep, whichever pass or sweep step finds it.
+declare -gA HELD_LINES=()   # the lines counted held this sweep, by from, TAB, text (held_count); sweep resets it
+
+# held_count <from> <text>: one line counted held once a sweep, whichever pass or sweep step finds it,
+# so identical lines of one inbox count once.
 held_count() {
   local k="$1"$'\t'"$2"
   [ -z "${HELD_LINES[$k]:-}" ] || return 0
@@ -12,7 +15,7 @@ held_count() {
 }
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
-# `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
+# `held: <why>` and counted in left and held alike (a line held in an earlier sweep is counted held only: held_waiting). <why> starts `cap <board>:`, which pass reads to skip the line
 # while that board has no room and ask it again once it has (QUEUE.md "Admission").
 hold() { held_count "$1" "$2"; HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; }
 
@@ -21,10 +24,12 @@ hold() { held_count "$1" "$2"; HELD_WHY="held: $3"; left "$1" "$2" "$HELD_WHY"; 
 # map). They are not asked again while the board has no room, so the fresh filter skips them and the
 # sweep would report `left 0, held 0` over a full inbox (ar-8223); pass calls this before that filter.
 held_waiting() {
-  local from text
-  while IFS=$'\x1f' read -r from text; do
+  local from text out
+  out="$(jq -j --slurpfile rec <(printf '%s' "$2") '($rec[0].held // {}) as $held | .[] | select($held[.from + "\t" + .text])
+    | .from, "\u001f", .text, "\u0000"' <<<"$1")" || { say "the held lines did not read"; return 1; }
+  while IFS=$'\x1f' read -r -d '' from text; do
     held_count "$from" "$text"
-  done < <(jq -r --slurpfile rec <(printf '%s' "$2") '($rec[0].held // {}) as $held | .[] | select($held[.from + "\t" + .text]) | [.from, .text] | join("\u001f")' <<<"$1")
+  done <<<"$out"
 }
 
 # cap_load: every board's room under the daily cap today (`notes ingest cap`), read into CAP_ROOMS
