@@ -1273,10 +1273,27 @@ pub fn needs(home: &crate::home::Home) -> Card {
         c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
             // Not a kind, so no list to filter to: a count of the rows already listed.
             c.part(label, n, Level::Nodata)
+        } else if label == crate::home::DECIDE {
+            // The day's decisions wait on the human but not now: counted, never in the headline.
+            c.part(label, n, lvl(n, Level::Warn))
+        } else if label == crate::home::PARKED {
+            c.part(label, n, Level::Ok)
         } else {
             let to = Link::to(crate::links::Kind::Needs, label);
             c.part_to(label, n, lvl(n, Level::Warn), Some(to))
         };
+    }
+    // The bar is every pending ask: act now (red), the day's decisions (amber), parked (green).
+    // With neither, one segment would only repeat the big number.
+    if !home.decisions.is_empty() || !home.parked.is_empty() {
+        c = c.bar(home.parked.len(), home.decisions.len(), count);
+    }
+    if let Some(next) = home.parked_next() {
+        let head = format!("{} parked", home.parked.len());
+        c = c.rows(
+            "Parked",
+            vec![row(head, format!("next back {next}"), Level::Ok, None)],
+        );
     }
     // Nothing waiting is a green zero, never no data: Home answered.
     c.level = lvl(count, Level::Warn);

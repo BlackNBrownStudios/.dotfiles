@@ -699,6 +699,10 @@ pub struct Home {
     /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
     #[serde(serialize_with = "need_rows")]
     pub decisions: Vec<Need>,
+    /// The asks the human parked until a date (`agent-ask park`), soonest back first: Needs you's
+    /// Parked part counts them, and none is a row of `needs` or `decisions`. One that came back
+    /// is a pending ask again and is counted there, never here.
+    pub parked: Vec<Parked>,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
     pub proposals_head: String,
@@ -799,6 +803,10 @@ impl Home {
         let w = self.waiting();
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
+        // Every pending ask is in exactly one of Question (the kind split), Decide or Parked
+        // (a test fails when one is in none or two), so the parts add up to the open asks.
+        parts.push((DECIDE, self.decisions.len()));
+        parts.push((PARKED, self.parked.len()));
         parts
     }
 }
@@ -812,6 +820,62 @@ pub const ONLY_YOU: &str = "Only you";
 /// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
 /// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
 pub const SESSIONS: &str = "Sessions";
+
+/// The Needs you part that counts the day's decisions (`Home::decisions`): pending asks the judge
+/// levelled below critical and plans waiting on approval. Listed on Home's Decide fold, never in
+/// the headline.
+pub const DECIDE: &str = "Decide";
+
+/// The Needs you part that counts the asks parked until a date (`Home::parked`), kept out of the
+/// headline so a parked ask never pages.
+pub const PARKED: &str = "Parked";
+
+/// One parked ask, as Needs you counts it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Parked {
+    pub id: String,
+    pub project: String,
+    /// Until when (UTC, as `agent-ask list` words it).
+    pub parked_until: String,
+    pub title: String,
+}
+
+impl Home {
+    /// When the soonest parked ask comes back, as "Dec 9"; None with none parked.
+    pub fn parked_next(&self) -> Option<String> {
+        let at = self.parked.iter().map(|p| p.parked_until.as_str()).min()?;
+        let day = at.get(..10).unwrap_or(at);
+        Some(
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
+        )
+    }
+}
+
+/// The parked asks of `state["parked"]` (`boards::state`), soonest back first. An ask that is
+/// also pending is left out, so no ask is in two parts.
+fn parked_of(state: &Value) -> Vec<Parked> {
+    let pending: HashSet<&str> = state["asks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| str_of(a, "id"))
+        .collect();
+    let mut out: Vec<Parked> = state["parked"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| !pending.contains(str_of(a, "id")))
+        .map(|a| Parked {
+            id: str_of(a, "id").into(),
+            project: str_of(a, "project").into(),
+            parked_until: str_of(a, "parked_until").into(),
+            title: short(str_of(a, "question")),
+        })
+        .collect();
+    out.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
+    out
+}
 
 /// The count of Needs you rows and the link that opens them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1262,6 +1326,7 @@ pub fn build(
             "notes" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
+            "agent-ask-parked" => "no parked asks are counted",
             _ => continue,
         };
         h.errors.push(format!("{u} could not be read, so {what}"));
@@ -1278,6 +1343,7 @@ pub fn build(
     ));
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
+    h.parked = parked_of(state);
     if let Some(q) = queue {
         h.errors.extend(q.errors.iter().cloned());
     }

@@ -392,6 +392,8 @@ impl Runner for Fixed {
             "agent-ask list --all --pending" => self.0.clone(),
             // The answered read: the same failure, else none answered.
             "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
+            // The parked read: the same failure, else none parked.
+            "agent-ask list --all --parked" => self.0.clone().map(|_| String::new()),
             other => panic!("unexpected command: {other}"),
         }
     }
@@ -446,13 +448,15 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     assert_eq!(s["asks"][0]["recommend"], "a");
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     let s = state(&f, &Fixed(Err("agent-ask: not found".into())));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     assert_eq!(
         s["unreadable"],
-        json!(["agent-ask"]),
-        "named once for both reads"
+        json!(["agent-ask", "agent-ask-parked"]),
+        "the pending and answered reads name agent-ask once; a parked read that failed is its own line"
     );
     std::fs::write(
         &f,

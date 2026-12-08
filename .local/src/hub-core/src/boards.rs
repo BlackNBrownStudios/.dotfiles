@@ -122,6 +122,17 @@ pub fn state_with(
             unreadable(&mut state, "agent-ask");
         }
     }
+    // The parked ones, which Needs you counts apart from the pending (`Home::parked`).
+    match ask_list(r, AskSet::Parked)
+        .ok()
+        .and_then(|asks| serde_json::to_value(asks).ok())
+    {
+        Some(asks) => state["parked"] = asks,
+        None => {
+            state["parked"] = json!([]);
+            unreadable(&mut state, "agent-ask-parked");
+        }
+    }
     crate::signals::join(&mut state, signals, r, now);
     state
 }
@@ -397,7 +408,7 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
 pub enum AskSet {
     /// What waits on the human now: a parked ask is left out until its date.
     Pending,
-    /// The asks parked until a date, for Home's Parked fold.
+    /// The asks parked until a date: Home's Parked fold, and Needs you's Parked part.
     Parked,
     /// Every ask, closed ones too: a session's page counts what it filed.
     All,
