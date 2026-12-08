@@ -832,13 +832,13 @@ pub const DECIDE: &str = "Decide";
 pub const PARKED: &str = "Parked";
 
 /// One parked ask, as Needs you counts it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Parked {
     pub id: String,
     pub project: String,
     /// Until when (UTC, as `agent-ask list` words it).
     pub parked_until: String,
-    pub title: String,
+    pub title: crate::display::Shown,
 }
 
 impl Home {
@@ -867,7 +867,7 @@ fn parked_of(state: &Value) -> Vec<Parked> {
             id: str_of(a, "id").into(),
             project: str_of(a, "project").into(),
             parked_until: str_of(a, "parked_until").into(),
-            title: short(str_of(a, "question")),
+            title: crate::display::Shown::title(str_of(a, "question")),
         })
         .collect();
     out.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
