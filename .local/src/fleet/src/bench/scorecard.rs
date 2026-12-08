@@ -5,7 +5,7 @@
 
 use super::board::values;
 use super::cli::{flags_only, json_flag, need, print, whole, Fail};
-use super::kpi::median;
+use super::kpi::{median, tot};
 use crate::call::Call;
 use crate::clock;
 use crate::json::{self, Value};
@@ -26,13 +26,13 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
-/// A computed number as jq prints it.
-fn show(x: f64) -> String {
-    json::num(x)
-}
-
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
+}
+
+/// `round1` as jq prints it.
+fn num1(x: f64) -> String {
+    json::num(round1(x))
 }
 
 fn round2(x: f64) -> f64 {
@@ -59,11 +59,6 @@ fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
         })
 }
 
-/// `map(.[k]) | add // 0`.
-fn sum(rows: &[&Value], k: &str) -> f64 {
-    f(&add(rows.iter().map(|r| r.at(k))))
-}
-
 /// `add // 0` on a list, as a value.
 fn add_or0<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
     match add(vs) {
@@ -73,7 +68,7 @@ fn add_or0<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
 }
 
 /// `sort_by(-key)`: biggest first, ties in their order.
-fn biggest_first<T>(v: &mut [T], key: impl Fn(&T) -> f64) {
+fn sort_desc<T>(v: &mut [T], key: impl Fn(&T) -> f64) {
     v.sort_by(|a, b| key(b).partial_cmp(&key(a)).unwrap_or(Ordering::Equal));
 }
 
@@ -107,7 +102,7 @@ fn or_dash(v: &Value) -> String {
     }
 }
 
-fn lines(v: Vec<String>) -> String {
+fn lines(v: impl IntoIterator<Item = String>) -> String {
     v.into_iter().map(|l| l + "\n").collect()
 }
 
@@ -119,8 +114,8 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
         "bench {win}h: {} sessions, {} phases ticked, {}h waiting on you, {}h stalled, ",
         w.len(),
         add_or0(w.iter().map(|r| r.at("ticked"))).text(),
-        show(h(sum(&w, "waiting_min"))),
-        show(h(sum(&w, "stalled_min")))
+        json::num(h(tot(&w, &["waiting_min"]))),
+        json::num(h(tot(&w, &["stalled_min"])))
     );
     let mid = |k: &str| {
         let m = median(
@@ -138,11 +133,14 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
         out += &format!(
             "{} ETAs scored, median {}x of predicted",
             scores.len(),
-            show(mid("ratio")?)
+            json::num(mid("ratio")?)
         );
         let cal = scores.iter().filter(|r| r.at("cal_ratio").truthy()).count();
         if cal > 0 {
-            out += &format!(" ({cal} calibrated, median {}x)", show(mid("cal_ratio")?));
+            out += &format!(
+                " ({cal} calibrated, median {}x)",
+                json::num(mid("cal_ratio")?)
+            );
         }
     }
     if !ci.is_empty() {
@@ -166,7 +164,7 @@ fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> S
         })
         .collect();
     let mut rows: Vec<&Value> = w.iter().collect();
-    biggest_first(&mut rows, |r| f(r.at("working_min")));
+    sort_desc(&mut rows, |r| f(r.at("working_min")));
     rows.iter()
         .map(|r| session_row(r, outcomes, spend, &red).to_json() + "\n")
         .collect()
@@ -221,7 +219,7 @@ fn depth_table(rows: &[Value]) -> String {
     let mut rs: Vec<&Value> = (rows.iter())
         .filter(|r| !matches!(r.at("activity"), Value::Null))
         .collect();
-    biggest_first(&mut rs, |r| f(r.at("activity").at("tokens")));
+    sort_desc(&mut rs, |r| f(r.at("activity").at("tokens")));
     rs.truncate(15);
     if rs.is_empty() {
         return "_No session in this window has been through the nightly yet._\n".into();
@@ -240,20 +238,20 @@ fn depth_row(r: &Value) -> String {
     let calls = a.at("tool_calls");
     let tokens = f(a.at("tokens"));
     let per_pr = match gt(prs, 0.0) {
-        true => show(round1(f(a.at("test_runs")) / f(prs))),
+        true => num1(f(a.at("test_runs")) / f(prs)),
         false => "-".into(),
     };
     let errors = match gt(calls, 0.0) {
         true => format!(
             "{}%",
-            show((f(r.at("tool_errors")) * 100.0 / f(calls)).round())
+            json::num((f(r.at("tool_errors")) * 100.0 / f(calls)).round())
         ),
         false => "-".into(),
     };
     let after = a.at("tokens_after_last_edit");
     let after =
         match gt(a.at("edit_calls"), 0.0) && gt(a.at("tokens"), 0.0) && *after != Value::Null {
-            true => format!("{}%", show((f(after) * 100.0 / tokens).round())),
+            true => format!("{}%", json::num((f(after) * 100.0 / tokens).round())),
             false => "-".into(),
         };
     format!(
@@ -263,7 +261,7 @@ fn depth_row(r: &Value) -> String {
         a.at("ci_polls").text(),
         calls.text(),
         or_dash(a.at("api_messages")),
-        show(round1(tokens / 1_000_000.0))
+        num1(tokens / 1_000_000.0)
     )
 }
 
@@ -283,7 +281,7 @@ fn session_time(rows: &[Value], since: i64) -> String {
         _ => 0.0,
     };
     let mut groups = group_by(keep, |r| r.at("project"));
-    biggest_first(&mut groups, |g| g.iter().map(|r| split(r)).sum());
+    sort_desc(&mut groups, |g| g.iter().map(|r| split(r)).sum());
     if groups.is_empty() {
         return "_No session has a time split from the nightly in this window yet._\n".into();
     }
@@ -293,11 +291,7 @@ fn session_time(rows: &[Value], since: i64) -> String {
         "|---|---|---|---|---|---|---|---|".to_string(),
     ];
     for g in &groups {
-        let hours = |k: &str| {
-            show(round1(
-                f(&add(g.iter().map(|r| r.at("time_use").at(k)))) / 60.0,
-            ))
-        };
+        let hours = |k: &str| num1(f(&add(g.iter().map(|r| r.at("time_use").at(k)))) / 60.0);
         let cells = [
             "work_min",
             "gate_min",
@@ -334,7 +328,7 @@ fn windows(pj: &Value) -> Result<String, String> {
     if ps.is_empty() {
         return Ok("- no project has a window snapshot yet\n".into());
     }
-    Ok(lines(ps.iter().map(|p| window_line(p)).collect()))
+    Ok(lines(ps.iter().map(|p| window_line(p))))
 }
 
 fn window_line(p: &Value) -> String {
@@ -505,18 +499,12 @@ fn wakes(w: &Value, target: &Value, win: &str) -> Result<String, String> {
     ]))
 }
 
-/// `run_rows`: a run ledger line as {s, res, branch, repo}.
+/// `run_rows`: a run ledger line as {s, res, branch, repo}, `res` kept as whether it passed.
 struct Run {
     s: f64,
-    res: Value,
+    passed: bool,
     branch: Value,
     repo: Value,
-}
-
-impl Run {
-    fn passed(&self) -> bool {
-        self.res == s("pass")
-    }
 }
 
 fn run_rows(text: &str) -> Vec<Run> {
@@ -530,7 +518,7 @@ fn run_rows(text: &str) -> Vec<Run> {
         };
         Run {
             s: n(0) - n(1),
-            res: field(2),
+            passed: cut.get(2) == Some(&"pass"),
             branch: field(5),
             repo: field(6),
         }
@@ -564,16 +552,10 @@ impl Bottleneck<'_> {
             .copied()
             .filter(|r| gt(r.at(k), 0.0))
             .collect();
-        biggest_first(&mut top, |r| f(r.at(k)));
+        sort_desc(&mut top, |r| f(r.at(k)));
         top.truncate(3);
         let detail: Vec<String> = (top.iter())
-            .map(|r| {
-                format!(
-                    "{} {}h",
-                    r.at("target").text(),
-                    show(round1(f(r.at(k)) / 60.0))
-                )
-            })
+            .map(|r| format!("{} {}h", r.at("target").text(), num1(f(r.at(k)) / 60.0)))
             .collect();
         let top = (top.iter())
             .map(|r| {
@@ -586,7 +568,7 @@ impl Bottleneck<'_> {
         obj(vec![
             ("key", s(key)),
             ("what", s(what)),
-            ("h", Value::Num(sum(&self.w, k) / 60.0)),
+            ("h", Value::Num(tot(&self.w, &[k]) / 60.0)),
             ("unit", s("session-hours")),
             ("top", Value::Arr(top)),
             ("detail", s(&detail.join(", "))),
@@ -640,10 +622,7 @@ impl Bottleneck<'_> {
             )),
             Value::Obj(kv) => {
                 let top = (kv.iter().map(|(_, v)| v))
-                    .fold(None, |m: Option<&Value>, v| match m {
-                        Some(m) if json::cmp(v, m).is_lt() => Some(m),
-                        _ => Some(v),
-                    })
+                    .max_by(|a, b| json::cmp(a, b))
                     .filter(|v| v.truthy());
                 let top = top.cloned().unwrap_or(Value::Num(0.0));
                 if json::cmp(&top, &Value::Num(0.1)).is_ge() {
@@ -658,16 +637,16 @@ impl Bottleneck<'_> {
 
     /// `{rows, branches}`, the rows cut to the scope.
     fn data(&self) -> Value {
-        let bad: Vec<&Run> = self.runs.iter().filter(|r| !r.passed()).collect();
+        let bad: Vec<&Run> = self.runs.iter().filter(|r| !r.passed).collect();
         let all: Vec<&Run> = self.runs.iter().collect();
         let (editor, lost) = (run_hours(&all), run_hours(&bad));
         let mut branches: Vec<(Value, usize, f64)> = (group_by(bad, |r| &r.branch).into_iter())
             .map(|g| (g[0].branch.clone(), g.len(), run_hours(&g)))
             .collect();
-        biggest_first(&mut branches, |b| b.2);
+        sort_desc(&mut branches, |b| b.2);
         let mut rows = self.prom_rows();
         if lost > 0.0 {
-            let detail = format!("of {}h on all local runs", show(round1(editor)));
+            let detail = format!("of {}h on all local runs", num1(editor));
             rows.push(Self::row(
                 "runs",
                 "Local runs not passed",
@@ -707,11 +686,11 @@ impl Bottleneck<'_> {
 /// branches with the most hours on runs not passed.
 fn bottleneck_table(d: &Value) -> String {
     let mut rows: Vec<&Value> = d.at("rows").items().iter().collect();
-    let hours = |r: &Value| match r.at("h") {
-        v if v.truthy() => v.clone(),
-        _ => Value::Num(-1.0),
+    let hours = |r: &&Value| match r.at("h") {
+        v if v.truthy() => f(v),
+        _ => -1.0,
     };
-    biggest_first(&mut rows, |r| f(&hours(r)));
+    sort_desc(&mut rows, hours);
     let mut out = vec![
         "| Bottleneck | Hours | Unit | Detail |".to_string(),
         "|---|---|---|---|".to_string(),
@@ -719,7 +698,7 @@ fn bottleneck_table(d: &Value) -> String {
     out.extend(rows.iter().map(|r| {
         let cell = match r.at("h") {
             v if !v.truthy() => "?".to_string(),
-            v => v.as_f64().map_or_else(|| v.text(), |x| show(round1(x))),
+            v => v.as_f64().map_or_else(|| v.text(), num1),
         };
         let (what, unit, detail) = (
             r.at("what").text(),
@@ -733,7 +712,7 @@ fn bottleneck_table(d: &Value) -> String {
         out.extend(["", "Branches by editor-hours on runs not passed. A suite is one run per class, so the run count alone overstates a retry.", "", "| Branch | Runs not passed | Hours |", "|---|---|---|"].map(String::from));
         out.extend(branches.iter().take(5).map(|b| {
             let (name, n) = (b.at("branch").text(), b.at("not_passed").text());
-            format!("| {name} | {n} | {} |", show(round1(f(b.at("h")))))
+            format!("| {name} | {n} | {} |", num1(f(b.at("h"))))
         }));
     }
     lines(out)
@@ -744,13 +723,13 @@ fn bottleneck_stalled(d: &Value, max: &Value, span: &str) -> String {
     let rows = d.at("rows").items().iter();
     let past = rows.filter(|r| *r.at("key") == s("stalled") && json::cmp(r.at("h"), max).is_gt());
     let line = |r: &Value| {
-        let (hrs, detail) = (show(round2(f(r.at("h")))), r.at("detail").text());
+        let (hrs, detail) = (json::num(round2(f(r.at("h")))), r.at("detail").text());
         format!(
             "{hrs} session-hours stalled {span}, past {}: {detail}",
             max.text()
         )
     };
-    lines(past.map(line).collect())
+    lines(past.map(line))
 }
 
 /// bottleneck_check_pools' line: every pool past `max`, the longest first, or nothing; an error
@@ -767,12 +746,12 @@ fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String>
     if past.is_empty() {
         return Ok(String::new());
     }
-    biggest_first(&mut past, |r| f(r.at("h")));
+    sort_desc(&mut past, |r| f(r.at("h")));
     let each: Vec<String> = (past.iter())
         .map(|r| {
             let key = r.at("key").text();
             let pool = key.strip_prefix("pool:").unwrap_or(&key).to_string();
-            format!("{pool} {}h", show(round1(f(r.at("h")))))
+            format!("{pool} {}h", num1(f(r.at("h"))))
         })
         .collect();
     let max = max.text();
@@ -800,7 +779,7 @@ impl Time<'_> {
         if *self.spend == Value::Null {
             return "-".into();
         }
-        format!("${}", show(round2(self.spent(g))))
+        format!("${}", json::num(round2(self.spent(g))))
     }
 
     fn spent(&self, g: &[&Value]) -> f64 {
@@ -825,7 +804,7 @@ impl Time<'_> {
             let rest = (f(usd) - self.spent(&self.w)).max(0.0).round();
             out += &format!(
                 "; ${} of it on sessions no sample saw, the gateway and helper calls.",
-                show(rest)
+                json::num(rest)
             );
         }
         out
@@ -857,7 +836,7 @@ impl Time<'_> {
             .collect();
         ps.sort_by(json::cmp);
         ps.dedup_by(|a, b| json::cmp(a, b).is_eq());
-        let hours = |g: &[&Value], k: &str| show(round1(sum(g, k) / 60.0));
+        let hours = |g: &[&Value], k: &str| num1(tot(g, &[k]) / 60.0);
         let ps = ps.iter().filter(|p| **p != Value::Null);
         ps.map(|p| {
             let g: Vec<&Value> = self
@@ -867,7 +846,7 @@ impl Time<'_> {
                 .filter(|r| r.at("project") == p)
                 .collect();
             let e: Vec<&Run> = self.runs.iter().filter(|r| r.repo == *p).collect();
-            let bad: Vec<&Run> = e.iter().copied().filter(|r| !r.passed()).collect();
+            let bad: Vec<&Run> = e.iter().copied().filter(|r| !r.passed).collect();
             let name = p.text();
             let commits = match unread.contains(&name.as_str()) {
                 true => "?".to_string(),
@@ -880,8 +859,8 @@ impl Time<'_> {
                 hours(&g, "waiting_min"),
                 hours(&g, "stalled_min"),
                 self.cost(&g),
-                show(round1(run_hours(&e))),
-                show(round1(run_hours(&bad)))
+                num1(run_hours(&e)),
+                num1(run_hours(&bad))
             )
         })
         .collect()
@@ -892,7 +871,7 @@ impl Time<'_> {
         let mut plans: Vec<(f64, String)> = (group_by(self.w.clone(), |r| r.at("plan"))
             .into_iter())
         .map(|g| {
-            let work = round1(sum(&g, "working_min") / 60.0);
+            let work = round1(tot(&g, &["working_min"]) / 60.0);
             let plan = match g[0].at("plan") {
                 v if *v == s("") => "(no plan)".to_string(),
                 v => v.text(),
@@ -902,14 +881,14 @@ impl Time<'_> {
                 "| {plan} | {} | {} | {} | {} | {} |",
                 g[0].at("project").text(),
                 g.len(),
-                show(work),
+                json::num(work),
                 ticked.text(),
                 self.cost(&g)
             );
             (work, line)
         })
         .collect();
-        biggest_first(&mut plans, |p| p.0);
+        sort_desc(&mut plans, |p| p.0);
         plans.into_iter().take(10).map(|p| p.1).collect()
     }
 
@@ -956,7 +935,7 @@ fn rows(c: &Call, flag: &str) -> Result<Vec<Value>, Fail> {
 /// The text of the file a flag names (jq's `--rawfile`).
 fn raw(c: &Call, flag: &str) -> Result<String, Fail> {
     let p = need(c, flag)?;
-    std::fs::read_to_string(p).map_err(|e| Fail::Read(format!("{p}: {e}")))
+    super::outcomes::read(Path::new(p)).map_err(Fail::Read)
 }
 
 /// A flag's value read as one JSON value (jq's `--argjson`), keeping a number's written text.
@@ -1142,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn session_time_groups_human_sessions_by_project_biggest_first() {
+    fn session_time_groups_human_sessions_by_project_sort_desc() {
         let rows = vs(r#"
 {"project":"p","updated_epoch":100,"time_use":{"work_min":60,"gate_min":30}}
 {"project":"q","updated_epoch":100,"time_use":{"work_min":600}}

@@ -220,7 +220,8 @@ windows_section() {
     echo "- ? the projects could not be read ($BENCH_PROJECTS_CMD)"
     return 0
   fi
-  printf '%s' "$out"
+  # $() took the final newline; the op always prints at least one line
+  printf '%s\n' "$out"
 }
 
 # epics_section <now>: per project how its epic ETAs ran (each scored against its newest frozen
