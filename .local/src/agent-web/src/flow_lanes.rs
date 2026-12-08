@@ -6,17 +6,25 @@ use std::collections::HashMap;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use hub_core::flow::lanes::{self, Lanes};
 use hub_core::table::Keys;
 use serde_json::{json, Value};
 
 use crate::{bad, ApiResult, Shared};
 
+/// Flow's reads: the rail and its lanes.
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/flow", get(crate::tasks::rail))
+        .route("/api/flow/lanes", get(get_lanes))
+}
+
 /// The view keys' prefix, the same in the URL and in flow.js.
 const PRE: &str = "l";
 
-pub async fn get(
+async fn get_lanes(
     State(s): State<Shared>,
     Query(q): Query<HashMap<String, String>>,
 ) -> ApiResult<Json<Value>> {

@@ -500,8 +500,7 @@ pub fn print(p: &crate::config::Profile, json: bool, w: Window) -> anyhow::Resul
                 "items_since": since(&events, true),
                 "from": from.to_rfc3339(),
                 "to": to.to_rfc3339(),
-                "steps": rows,
-                "lanes": lanes
+                "steps": rows, "lanes": lanes
             })
         );
         return Ok(0);
