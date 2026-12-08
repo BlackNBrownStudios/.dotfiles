@@ -13,7 +13,7 @@
 #       its stage, as dispatch's gate refuses what it cannot read, and the line says so.
 #   stage_free <stage> [flags...]   the inverse, silent: a command a `*_HOLD_CMD` seam can run (exit 0 = go).
 #   stage_hold <stage>   the stage's hold resource on stdout; rc 1 and why on stderr when the registry cannot say.
-#   stage_ids            each stage id, one a line, in registry order.
+#   stage_ids            each stage id with a hold, one a line, in registry order (intake names none: no switch).
 
 stage_file() { printf '%s\n' "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}"; }
 
@@ -36,4 +36,4 @@ stage_held() {
 
 stage_free() { ! stage_held "$@" >/dev/null; }
 
-stage_ids() { jq -r '.arrows[].id' "$(stage_file)" 2>/dev/null; }
+stage_ids() { jq -r '.arrows[] | select((.hold // "") != "") | .id' "$(stage_file)" 2>/dev/null; }

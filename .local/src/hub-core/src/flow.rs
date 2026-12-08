@@ -1191,6 +1191,7 @@ impl Ctx<'_> {
             false => r.from.clone(),
         };
         let switch = match (&self.stages.error, &r.held, state) {
+            _ if r.hold.is_empty() => Toggle::None,
             (Some(_), _, _) | (None, None, LinkState::Paused) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
