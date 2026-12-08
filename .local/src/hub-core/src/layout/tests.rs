@@ -255,12 +255,11 @@ fn every_old_hash_opens_its_new_home() {
 }
 
 #[test]
-fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
+fn infra_leads_ops_then_alerts_leads_with_what_is_firing() {
     let at = |id: &str| TABS.iter().position(|t| t.id == id).unwrap();
-    assert_eq!(at("alerts") + 1, at("infra"));
-    // Alerts follows the ops root and leads ops' grouped tabs.
-    assert_eq!(TABS[at("alerts") - 1].id, "ops");
-    assert_eq!(TABS[at("alerts") - 2].site, "agents");
+    assert_eq!(at("infra") + 1, at("alerts"));
+    assert_eq!(at("alerts") + 1, at("ops"));
+    assert_eq!(TABS[at("infra") - 1].site, "agents");
     let alerts = resolve("alerts").unwrap();
     assert_eq!(
         alerts.sections,
