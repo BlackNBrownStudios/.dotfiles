@@ -885,11 +885,32 @@ EOF
   assert_equal "$(pages)" 1
   grep -q 'agent-notify.*-p high.*has not taken a write.*for 6[0-9] minutes' "$NOTES_FIXTURE/calls.log"
   rm "$BACKUP/hooks/pre-receive"
+  touch -d '-31 minutes' "${fails%/*}/backup-tried"
   run notes_on n
   assert_output --partial "backup at"
   assert_equal "$(pages)" 2
   grep -q 'agent-notify.*-p normal.*took HEAD again' "$NOTES_FIXTURE/calls.log"
   [ ! -e "$fails" ]
+}
+
+@test "a backup that keeps refusing HEAD is retried once per half hour, and origin still syncs" {
+  notes_clone n
+  local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  echo 2 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  echo 3 > "$SANDBOX/n/today.md"
+  run notes_on n
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min"
+  assert_equal "$(show "$ORIGIN" today.md)" "3"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # Past the half hour the next sync tries backup again.
+  touch -d '-31 minutes' "$tried"
+  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a backup conflict pages once while origin keeps syncing" {

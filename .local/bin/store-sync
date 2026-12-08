@@ -84,7 +84,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/feed-pulled.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -148,7 +148,7 @@ track_backup() {
   read -r first paged 2>/dev/null < "$BACKUP_FAILS"
   if [ "$1" = 0 ]; then
     [ -z "$paged" ] || notify normal "The $STORE_NAME store's backup took HEAD again on $HOST_TAG."
-    rm -f "$BACKUP_FAILS"
+    rm -f "$BACKUP_FAILS" "$SYNC_DIR/backup-tried"
     return 0
   fi
   now=$(date +%s)
@@ -1394,7 +1394,7 @@ cmd_sync() {
       if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$round" -lt "$TRIES" ]; then
         again=1; continue
       fi
-      sync_one "$r"; rc=$?
+      sync_paced "$r"; rc=$?
       case "$rc" in
         1) down[$r]=1 why[$r]="$FETCH_ERR" ;;
         2) conflict="merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}"
