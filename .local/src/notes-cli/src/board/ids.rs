@@ -2,10 +2,12 @@
 
 use super::*;
 
-/// One sheet row (1-based line, text, details) as a feed row of `sheet`.
+/// One sheet row (1-based line, text, details) as a feed row of `sheet`, read from the lane
+/// `o.2`; with `one`, that sheet is the one sheet and the row's lane is its owner.
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
     (n, line, details): (usize, &str, Vec<String>),
+    one: bool,
     today: chrono::NaiveDate,
 ) -> FeedRow {
     let (profile, project, lane, version, sheet) = o;
@@ -18,7 +20,7 @@ pub(super) fn row_of(
         sheet_row: true,
         aim: None,
     };
-    feed_row(&o, (n, line), details, today)
+    feed_row(&o.owned(line, one), (n, line), details, today)
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
@@ -40,8 +42,7 @@ pub(super) fn rows_by_id(
             .map(|l| l.trim().to_string())
             .collect()
     };
-    let mut out = Vec::new();
-    let one = crate::agent_sheet::one_sheet(dir);
+    let (mut out, one) = (Vec::new(), crate::agent_sheet::one_sheet(dir));
     for &sheet in Lane::sheets(dir) {
         let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
             continue;
@@ -57,8 +58,12 @@ pub(super) fn rows_by_id(
             .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
         for row in open.chain(done).collect::<Vec<_>>() {
             let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            let lane = crate::agent_sheet::row_lane(row.1, sheet, one);
-            out.push(row_of((profile, project, lane, &v, &path), row, today));
+            out.push(row_of(
+                (profile, project, sheet, &v, &path),
+                row,
+                one,
+                today,
+            ));
         }
     }
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
@@ -81,12 +86,12 @@ pub(super) fn rows_by_id(
                 }
                 let human =
                     !agent_note || sheet_span.as_ref().is_some_and(|s| s.contains(&r.start));
-                let sheet = if human { Lane::Human } else { Lane::Agent };
-                let lane = crate::agent_sheet::row_lane(lines[r.start], sheet, one);
+                let lane = if human { Lane::Human } else { Lane::Agent };
                 let row = (r.start + 1, lines[r.start], block(&lines, &r));
                 out.push(row_of(
                     (profile, project, lane, &version, &note),
                     row,
+                    one,
                     today,
                 ));
             }

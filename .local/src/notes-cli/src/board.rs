@@ -1039,6 +1039,24 @@ struct Origin<'a> {
     aim: Option<&'a crate::rank::Aim>,
 }
 
+impl Origin<'_> {
+    /// This origin for one `line` of its sheet: on one sheet a row's lane is its owner, so
+    /// `lane` reads the same as on two sheets. An origin off a lane (a Focus row) stays.
+    fn owned(&self, line: &str, one: bool) -> Self {
+        let lane = Lane::parse(self.lane).map_or(self.lane, |s| {
+            crate::agent_sheet::row_lane(line, s, one).name()
+        });
+        Origin { lane, ..*self }
+    }
+}
+
+/// The open rows a sheet holds for its own lane: all of them, or on one sheet the human-owned.
+fn own_open(rows: &[project_tasks::OpenRow], sheet: Lane, one: bool) -> usize {
+    let own =
+        |r: &&project_tasks::OpenRow| crate::agent_sheet::row_lane(&r.text, sheet, one) == sheet;
+    rows.iter().filter(own).count()
+}
+
 /// `done`, `doing` or `open`, by the line's checkbox.
 fn row_state(line: &str) -> &'static str {
     if md::is_checked(line) {
@@ -1197,26 +1215,18 @@ fn feed_for_dir(
     today: chrono::NaiveDate,
 ) -> (FeedProject, Vec<FeedRow>) {
     let mut rows = Vec::new();
-    let mut version = None;
-    let mut open = 0;
-    let (mut inbox, mut done_old) = (0, 0);
+    let (mut version, mut open, mut inbox, mut done_old) = (None, 0, 0, 0);
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
-    // On one sheet a row's lane is its owner, so `lane` and `open` read the same as on two.
     let one = crate::agent_sheet::one_sheet(dir);
-    let lane_of = |line: &str, sheet: Lane| crate::agent_sheet::row_lane(line, sheet, one);
     for &lane in Lane::sheets(dir) {
         let Some(w) = project_tasks::current_rows_for_dir(&lane.dir(dir)) else {
             continue;
         };
         if lane == Lane::Human {
             version = Some(w.version.clone());
-            open = w
-                .rows
-                .iter()
-                .filter(|r| lane_of(&r.text, lane) == lane)
-                .count();
+            open = own_open(&w.rows, lane, one);
         }
         inbox += w.inbox;
         done_old += w.done_old;
@@ -1230,10 +1240,7 @@ fn feed_for_dir(
             aim: aim.as_ref(),
         };
         for r in w.rows {
-            let o = Origin {
-                lane: lane_of(&r.text, lane).name(),
-                ..o
-            };
+            let o = o.owned(&r.text, one);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
@@ -1339,7 +1346,6 @@ fn done_for_dir(
         }
     };
     let mut out = Vec::new();
-    // On one sheet a closed row's lane is its owner, as an open one's is (`feed_for_dir`).
     let one = crate::agent_sheet::one_sheet(dir);
     let mut take = |o: &Origin, content: &str, ranges: Vec<std::ops::Range<usize>>| {
         let lines: Vec<&str> = content.lines().collect();
@@ -1348,10 +1354,7 @@ fn done_for_dir(
             if md::is_dropped(line) || !recent(line) {
                 continue;
             }
-            let lane = Lane::parse(o.lane).map_or(o.lane, |sheet| {
-                crate::agent_sheet::row_lane(line, sheet, one).name()
-            });
-            let o = &Origin { lane, ..*o };
+            let o = &o.owned(line, one);
             let details = lines[r.start + 1..r.end]
                 .iter()
                 .map(|l| l.trim().to_string())

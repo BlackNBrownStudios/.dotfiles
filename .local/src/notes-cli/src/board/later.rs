@@ -25,8 +25,12 @@ pub(super) fn later_rows(
             }
             let v = crate::projects::version_or_default(crate::sheet::version_of(l, cur));
             let row = (n, l.trim_end(), md::brief_details(&lines, n - 1));
-            let lane = crate::agent_sheet::row_lane(l, sheet, one);
-            out.push(row_of((profile, project, lane, &v, &path), row, today));
+            out.push(row_of(
+                (profile, project, sheet, &v, &path),
+                row,
+                one,
+                today,
+            ));
         }
     }
     out

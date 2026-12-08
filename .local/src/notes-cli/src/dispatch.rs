@@ -345,10 +345,8 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => unreachable!("routed by cmd_ptask"),
-        PtaskCmd::Lane { .. } | PtaskCmd::Owner { .. } | PtaskCmd::OneSheet { .. } => {
-            unreachable!("routed by cmd_ptask")
-        }
+        // File, Edit, Lane, Owner and OneSheet each have their own route in `cmd_ptask`.
+        _ => unreachable!("routed by cmd_ptask"),
     }
 }
 
