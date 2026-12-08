@@ -6,18 +6,12 @@
 //! asks for it only while the dispatch link shows (dashboards rule 10).
 
 use axum::extract::State;
-use axum::routing::get as read;
-use axum::{Json, Router};
+use axum::Json;
 use hub_core::dispatch_now::{self, DispatchNow};
 use serde_json::Value;
 
 use crate::cache::off;
 use crate::{ApiResult, Shared};
-
-/// The block's one route.
-pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/dispatch/now", read(get))
-}
 
 /// Why the headroom file is not there, in the header read's own words.
 fn headroom_error(errors: &[String]) -> String {

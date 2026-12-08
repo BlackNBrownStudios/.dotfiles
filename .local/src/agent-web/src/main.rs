@@ -334,7 +334,7 @@ fn router(state: Shared) -> Router {
         .route("/api/session-options", get(session_options))
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
-        .merge(capacity_routes())
+        .route("/api/sessions/capacity", get(sessions_capacity))
         .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))
@@ -1153,13 +1153,6 @@ async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-}
-
-/// The header's capacity read and the dispatch picture built on it.
-fn capacity_routes() -> Router<Shared> {
-    Router::new()
-        .route("/api/sessions/capacity", get(sessions_capacity))
-        .merge(dispatch_now::routes())
 }
 
 /// The reads that head the front pages: the Overview's vitals and sections, then Home's chain strip and card grid.
