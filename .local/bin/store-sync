@@ -4,6 +4,7 @@
 #   store-sync [--store agent|notes] [--now] [--bg]  commit, merge the remote, push origin, then backup
 #   store-sync join [--keep-dirty]                   make this agent-store clone a peer (once per machine)
 #   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
+#   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
@@ -89,6 +90,8 @@ TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
 LOCK_WAIT_S=300
+# 1 for a sync that leaves backup to the timer's bulk pass (`--no-backup`, the whole-store fresh).
+SYNC_NO_BACKUP=0 # mechanism: a flag a caller sets for one sync, not an operator choice
 # How long backup may go without taking HEAD while origin answers, before the page: an hour of a
 # dead backup rather than one bad Wi-Fi moment. Time, not a run count: write hooks run many syncs.
 BACKUP_ALERT_AFTER_S=3600
@@ -856,7 +859,9 @@ cmd_merge_lease() {
   cat -- "$3" > "$2"
 }
 
-remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null 2>&1 && echo "$r"; done; }
+remotes() { local r; for r in origin backup; do g remote get-url "$r" >/dev/null 2>&1 && { [ "$r" != backup ] || uses_backup; } && echo "$r"; done; }
+# uses_backup: this sync takes backup into account. `--no-backup` (the whole-store fresh) leaves it to the timer's bulk sync.
+uses_backup() { [ "$SYNC_NO_BACKUP" != 1 ] && has_remote backup; }
 
 # settle_closes <ref> <merge-tree output> <message>: a merge of HEAD and <ref> whose every conflict is
 # either:
@@ -1305,6 +1310,7 @@ cmd_sync() {
     case "$a" in
       --now) mode=now; paths=("${NOW_PATHS[@]}"); fwd+=("$a") ;;
       --bg) bg=1 QUIET=1 ;;
+      --no-backup) SYNC_NO_BACKUP=1 ;;
       *) die "unknown flag $a (try --help)" ;;
     esac
   done
@@ -1410,7 +1416,7 @@ cmd_sync() {
 
   local head bk="backup none"
   head=$(g rev-parse --short HEAD)
-  if has_remote backup; then
+  if uses_backup; then
     if at_head backup; then
       bk="backup at $head"; track_backup 0
     else
@@ -1418,12 +1424,14 @@ cmd_sync() {
       # With origin down too this machine is offline, which says nothing about backup.
       [ -n "${down[origin]:-}" ] || track_backup 1
     fi
+  elif [ "$SYNC_NO_BACKUP" = 1 ] && has_remote backup; then
+    bk="backup left to the timer"
   fi
   if has_remote origin && at_head origin; then
     log "COMPLETE: origin at $head, $bk"
   elif [ -n "${down[origin]:-}" ] && [ "$bk" = "backup at $head" ]; then
     log "BACKUP: origin unreachable (${why[origin]}); the write is on backup at $head"
-  elif [ -n "${down[origin]:-}" ] && [ -z "$conflict" ] && { ! has_remote backup || [ -n "${down[backup]:-}" ]; }; then
+  elif [ -n "${down[origin]:-}" ] && [ -z "$conflict" ] && { ! uses_backup || [ -n "${down[backup]:-}" ]; }; then
     log "SKIP: no remote reachable (${why[origin]}); $(g rev-list --count "refs/remotes/origin/$BRANCH..HEAD" 2>/dev/null || echo some) commit(s) kept for the next sync"
   else
     log "ERROR: origin did not take $head after $TRIES rounds: ${why[origin]:-unknown}; $bk"

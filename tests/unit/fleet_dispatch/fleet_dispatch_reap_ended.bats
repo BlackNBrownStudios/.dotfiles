@@ -28,8 +28,8 @@ gone_remote_item() {
   worker '2.0 16 1 50'
   remote_item fix-crash
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
-  # agent-queue syncs in the background (--bg) on every read and write; only the reap's own foreground sync reads origin here.
-  stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"; case " $* " in *" --bg "*) exit 0 ;; esac
+  # agent-queue syncs in the background (--bg) on every read and write, and the reap's check reads the notes store beside the agent one; only the reap's own foreground read of the agent store reads origin here.
+  stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"; case " $* " in *" --bg "*|*" --store notes "*) exit 0 ;; esac
 [ ! -e "$NOTES_FIXTURE/origin-down" ] || exit 1
 [ -e "$NOTES_FIXTURE/origin-close" ] || exit 0
 # the flag goes first: agent-queue syncs after a write, which would run this stub again
@@ -653,8 +653,8 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   : > "$NOTES_FIXTURE/origin-close"
   run cmd_reap
   assert_success
-  # A full sync: a clean `--now` fetches nothing (ar-6542).
-  grep -qxE 'store-sync *' "$NOTES_FIXTURE/calls.log" || fail "reap did not run a full sync in the foreground before settling"
+  # An origin read (`fresh`): a clean `--now` fetches nothing (ar-6542), and a full sync waits on the backup push (ar-8263).
+  grep -qx 'store-sync fresh' "$NOTES_FIXTURE/calls.log" || fail "reap did not read origin in the foreground before settling"
   refute_output --partial 'failed queue item fix-crash'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" ok
@@ -673,9 +673,9 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   [ -z "$(qitem running fix-crash)" ] || fail "kept an item whose remote session is gone once origin answered"
 }
 
-@test "reap counts a store whose sync reached no origin as not fresh, whatever store-sync exits" {
+@test "reap counts a store that could not be read at origin as not fresh, so it settles no peer host's item" {
   gone_remote_item
-  stub store-sync-age 'exit 1'
+  stub store-sync 'exit 1'
   run cmd_reap
   [ -n "$(qitem running fix-crash)" ] || fail "settled a peer host's item with no COMPLETE sync"
 }

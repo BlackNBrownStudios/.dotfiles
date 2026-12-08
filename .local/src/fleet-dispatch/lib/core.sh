@@ -68,6 +68,26 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # reader is a chain event (dispatch_event, skip_event), never a logline.
 logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
+# stores_fresh [<line>] -- this machine's stores hold origin as of now, once a process (STORES_FRESH): the one read gate of fill
+# (the board in ~/.notes and the queue in ~/.agent: a clone behind origin promotes a row another host just gated (#at/) or
+# started, ar-5954) and of reap (an item a peer host's session closed ok reads closed here, not running: a reap that fails
+# the stale running copy makes a second close of it, a merge conflict that stops the peer's sync, ar-4091). Each store runs
+# `store-sync fresh`, side by side, each bounded by WORKER_PULL_SECS: the exit is the verdict (the fetched origin tip is in
+# HEAD), read from the clone, never from the age of a sync.log line. Origin already in HEAD costs a fetch; otherwise it
+# merges with the backup push skipped, which a full sync waited on for minutes while GitHub refused two 160 MB bundles, so
+# fill held 33 passes and its queue drained (2026-12-08, ar-8263). <line> is logged once when the answer is no.
+stores_fresh() {
+  if [ -z "${STORES_FRESH:-}" ]; then
+    local pa pn ok=1
+    timeout "$WORKER_PULL_SECS" store-sync fresh </dev/null >/dev/null 2>&1 & pa=$!
+    timeout "$WORKER_PULL_SECS" store-sync --store notes fresh </dev/null >/dev/null 2>&1 & pn=$!
+    wait "$pa" || ok=0
+    wait "$pn" || ok=0
+    if [ "$ok" = 1 ]; then STORES_FRESH=yes; else STORES_FRESH=no; [ -z "${1:-}" ] || logline "$1"; fi
+  fi
+  [ "$STORES_FRESH" = yes ]
+}
+
 stage_of() {
   [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
   local page
