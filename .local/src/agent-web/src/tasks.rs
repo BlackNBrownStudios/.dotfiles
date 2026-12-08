@@ -188,10 +188,37 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
     Ok(Json(shown(&got.of(), &q)))
 }
 
+/// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
+/// registry with its holds, and each stage list's total.
+pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
+    // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
+    // Each node's count is its stage list's total (`tasks::counts`), the rows its table lists.
+    let (mut queue, verdict, counts) =
+        tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
+    queue.verdict = Some(verdict);
+    tokio::task::spawn_blocking(move || {
+        let read = hub_core::pipeline::read();
+        let stages = hub_core::stage_switch::Stages::read();
+        let now = chrono::Utc::now().timestamp();
+        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's.
+        let line = hub_core::flow::Rail::build_counted(
+            Some(&queue),
+            Some(&read),
+            &stages,
+            now,
+            Some(&counts),
+        );
+        serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 /// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. With the
 /// board unread, the stages its rows fill (the backlog, done's closed rows) have none, so the rail
 /// says it does not know rather than a short count; the queue's stages still count.
-pub async fn counts(s: &Shared) -> BTreeMap<String, u64> {
+async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
     counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())
