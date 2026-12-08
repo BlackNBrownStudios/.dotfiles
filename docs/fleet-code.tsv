@@ -1202,6 +1202,7 @@ fleet-bench	bench_read	.local/src/fleet-bench/lib/core.sh
 fleet-bench	par_open	.local/src/fleet-bench/lib/core.sh
 fleet-bench	par_go	.local/src/fleet-bench/lib/core.sh
 fleet-bench	par_wait	.local/src/fleet-bench/lib/core.sh
+fleet-bench	par_failed	.local/src/fleet-bench/lib/core.sh
 fleet-bench	outcomes_newest	.local/src/fleet-bench/lib/core.sh
 fleet-bench	outcomes_latest	.local/src/fleet-bench/lib/core.sh
 fleet-bench	ci_claimed	.local/src/fleet-bench/lib/core.sh
@@ -1358,7 +1359,10 @@ fleet-bench	kpi_canary	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_tokens	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	parity_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_live	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	no_stderr	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	pool_reads	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	churn_go	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	churn_events	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_reads	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_trend	.local/src/fleet-bench/lib/kpi.sh
