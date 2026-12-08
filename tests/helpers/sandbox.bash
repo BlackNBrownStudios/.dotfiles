@@ -179,11 +179,11 @@ sandbox_real_tools() {
   export REAL_TMUX REAL_FZF
 }
 
-# sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
+# sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
 # A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
-# the built front in $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> a script that execs it, so the front finds the
+# the built front copied to $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> linking to it, so the front finds the
 # copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
 sandbox_split_tool() {
   local front="fleet/target/release/$1"
@@ -192,15 +192,21 @@ sandbox_split_tool() {
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    # A binary is about 1 MB and every sandboxed test runs this (sandbox_stubs), in a /tmp that is memory
-    # and keeps each test's directory until the run ends: one copy a run, hard linked into each sandbox.
-    local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
-    [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
-    ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
-    # The bin entry is this sandbox's own file, never a link to the shared inode: a test that restubs it with
-    # `cat > "$SANDBOX/bin/<tool>"` would write through a link into every later sandbox's front (ar-8088).
-    printf '#!/bin/sh\nexec %q "$@"\n' "$SANDBOX/src/$front" > "$SANDBOX/bin/$1"
-    chmod +x "$SANDBOX/bin/$1"
+    if [ "${2:-}" = shared ]; then
+      # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
+      # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
+      # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
+      # link to it: a test that restubs the tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
+      local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
+      [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
+      ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    else
+      cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
+      ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+    fi
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
@@ -332,7 +338,7 @@ sandbox_stubs() {
     chmod +x "$SANDBOX/bin/$b"
   done
   # agent-ask is a split tool behind a Rust front: the folder and the built front, as the repo has them.
-  sandbox_split_tool agent-ask
+  sandbox_split_tool agent-ask shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
