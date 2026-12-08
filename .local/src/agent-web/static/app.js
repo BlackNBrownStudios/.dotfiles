@@ -415,6 +415,16 @@ function innerRoute(r) {
 const SITE = (() => {
   try { return JSON.parse(document.querySelector('meta[name="kb-site"]')?.content || "null"); } catch (e) { return null; }
 })();
+// A write is accepted only from the origin the server builds for this host (hosts.rs `same_origin`).
+// A page opened at another address (a LAN IP, an http URL, a frame under another host such as a
+// Home Assistant panel) reads fine and then answers 403 to every save and action, so it says so
+// at the top before the first click, with the address that works.
+(() => {
+  const from = SITE && SITE.origins && SITE.origins[SITE.site], el = document.getElementById("write-off");
+  if (!from || !el || from === location.origin) return;
+  el.innerHTML = `Saves and actions from ${esc(location.origin)} are refused. Open <a href="${esc(from + "/" + location.hash)}">${esc(from)}</a> to change anything.`;
+  el.hidden = false;
+})();
 // The site's name as the server wrote it in <title> (assets.rs `page`), read before setTab
 // prefixes the open tab's.
 const SITE_NAME = (document.title || "").trim();

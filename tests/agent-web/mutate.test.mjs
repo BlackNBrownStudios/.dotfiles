@@ -391,3 +391,26 @@ test("a write that reads first with no pending id is refused before anything is 
   await p.settle();
   assert.deepEqual(p.sent, []);
 });
+
+// An action row's required params come from the action table (actbar.js abRow), so a write that
+// leaves one blank is refused with no request, whichever page sent it (item-return's why).
+test("an action row's blank required param is refused before any request, from the table's rows", async () => {
+  const p = page();
+  p.run(`globalThis.abRow = (n) => ({ "item-return": { label: "Return to board", params: [{ name: "target", required: true }, { name: "why", required: true }, { name: "note", required: false }] } })[n]`);
+  const pend = p.control("ret:a");
+  for (const params of [{ target: "a-1" }, { target: "a-1", why: "   " }, {}]) {
+    await assert.rejects(p.run(`mutate({ action: "item-return", params: ${JSON.stringify(params)}, pending: "ret:a", throws: true })`),
+      params.target ? /Return to board needs why\./ : /needs target and why\./);
+    assert.equal(pend.disabled, false, "the control is freed by the refusal");
+  }
+  assert.deepEqual(p.sent, [], "nothing was sent");
+  // Negative control: with the required ones typed it goes, an optional one left out.
+  p.run(`globalThis.done = mutate({ action: "item-return", params: { target: "a-1", why: "stale" }, pending: "ret:a", throws: true })`);
+  await p.settle();
+  assert.deepEqual(p.sent.map((s) => [s.path, s.body]), [["/api/action/item-return", { target: "a-1", why: "stale" }]]);
+  await p.answer(200, { output: "ok" });
+  // A row the table does not hold (not read yet) is the server's to refuse.
+  p.run(`globalThis.done2 = mutate({ action: "gone", params: {}, throws: true })`);
+  await p.settle();
+  assert.equal(p.sent.at(-1).path, "/api/action/gone");
+});

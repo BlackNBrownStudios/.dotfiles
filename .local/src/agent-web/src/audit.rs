@@ -13,7 +13,7 @@ use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
-use crate::{phone, Shared};
+use crate::{hosts, phone, Shared};
 
 /// The largest body read, and the largest any route takes (`router`'s DefaultBodyLimit): a
 /// note save is up to 1 MB of text.
@@ -426,7 +426,15 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
             .then(|| phone::TOKEN_ACTOR.to_string())
     };
     let Some(actor) = crate::signed_in(&s, req.headers()).or_else(keyed) else {
-        return next.run(req).await;
+        // A write from a page the cookie is not sent to (another host, another scheme) has no
+        // actor, and the guards answer it before require_auth: the one refusal the log would
+        // miss, so the guard marks its answer (`hosts::Refused`) and it is recorded here.
+        let (method, path) = (req.method().clone(), req.uri().path().to_string());
+        let res = next.run(req).await;
+        if let Some(r) = res.extensions().get::<hosts::Refused>() {
+            record(refused(&method, &path, &r.origin, res.status())).await;
+        }
+        return res;
     };
     let (parts, body) = req.into_parts();
     let bytes = match to_bytes(body, BODY_MAX).await {
@@ -464,6 +472,20 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
     ));
     record(e).await;
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// A write refused before any session was known: no actor, the path as the target, and the
+/// origin (or unknown host) it came from.
+pub(crate) fn refused(method: &Method, path: &str, origin: &str, status: StatusCode) -> Entry {
+    let mut e = Entry::new(
+        "unsigned",
+        "write.refused",
+        &format!("{method} {path}"),
+        "web",
+    )
+    .to(serde_json::json!({ "origin": origin }));
+    e.outcome = audit::failed(&status.to_string());
+    e
 }
 
 async fn record(e: Entry) {
