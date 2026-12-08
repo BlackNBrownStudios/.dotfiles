@@ -103,6 +103,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
+    ("tasks.js", JS, include_bytes!("../static/tasks.js")),
     ("ladder.js", JS, include_bytes!("../static/ladder.js")),
     (
         "departments.js",

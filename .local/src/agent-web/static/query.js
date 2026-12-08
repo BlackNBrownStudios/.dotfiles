@@ -170,6 +170,7 @@ const QUERY_READY = {
   "/api/settings": ["settings"],
   "/api/projects": ["projects"],
   "/api/board": ["queue"],
+  "/api/tasks": ["queue", "inbox", "queue-candidates"],
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],
