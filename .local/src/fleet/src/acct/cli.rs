@@ -90,14 +90,7 @@ const ROW_FLAGS: [&str; 22] = [
 impl Call {
     /// Flags beyond `COMMON` this op reads; any other is a refused call.
     fn flags_in(&self, own: &[&str]) -> Result<(), String> {
-        match self
-            .flags
-            .iter()
-            .find(|(k, _)| !COMMON.contains(&k.as_str()) && !own.contains(&k.as_str()))
-        {
-            Some((k, _)) => Err(format!("{}: no flag {k}", self.op)),
-            None => Ok(()),
-        }
+        self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
     }
 
     fn text(&self, name: &str) -> String {
@@ -222,30 +215,36 @@ fn dispatch(c: &Call) -> Result<(), String> {
                     .as_encoded_bytes(),
             );
         }
-        "usage-row" => {
-            c.words_at_most(0)?;
-            emit(usage::row(&row_inputs(c)?).to_json().as_bytes());
-        }
-        "fold" => {
-            c.words_at_most(0)?;
-            c.flags_in(&[])?;
-            let mut out = std::io::stdout().lock();
-            for r in usage::fold(stdin_rows()?) {
-                let _ = writeln!(out, "{}", r.to_json());
-            }
-        }
-        "fleet" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--now"])?;
-            let now = c.number("--now")? as i64;
-            emit(
-                usage::fleet(&stdin_rows()?, now, usage::over_factor())
-                    .to_json()
-                    .as_bytes(),
-            );
-        }
+        "usage-row" => usage_row(c)?,
+        "fold" => fold(c)?,
+        "fleet" => fleet(c)?,
         op => return Err(format!("no op {op}")),
     }
+    Ok(())
+}
+
+fn usage_row(c: &Call) -> Result<(), String> {
+    c.words_at_most(0)?;
+    emit(usage::row(&row_inputs(c)?).to_json().as_bytes());
+    Ok(())
+}
+
+fn fold(c: &Call) -> Result<(), String> {
+    c.words_at_most(0)?;
+    c.flags_in(&[])?;
+    let mut out = std::io::stdout().lock();
+    for r in usage::fold(stdin_rows()?) {
+        let _ = writeln!(out, "{}", r.to_json());
+    }
+    Ok(())
+}
+
+fn fleet(c: &Call) -> Result<(), String> {
+    c.words_at_most(0)?;
+    c.flags_in(&["--now"])?;
+    let now = c.number("--now")? as i64;
+    let pool = usage::fleet(&stdin_rows()?, now, usage::over_factor());
+    emit(pool.to_json().as_bytes());
     Ok(())
 }
 

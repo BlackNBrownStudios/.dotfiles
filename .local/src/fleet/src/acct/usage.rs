@@ -145,8 +145,25 @@ fn pts(n: f64) -> String {
     format!("{} point{}", json::num(c), if c == 1.0 { "" } else { "s" })
 }
 
-/// One row, keys in the order `usage_json` printed them.
-pub fn row(i: &Inputs) -> Value {
+/// A value `jq`'s `//` keeps (neither null nor false nor empty here), else null.
+fn kept(v: &Value) -> Value {
+    if v.truthy() {
+        v.clone()
+    } else {
+        Value::Null
+    }
+}
+
+fn text_or_null(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.to_string())
+    }
+}
+
+/// The usage reading's numbers: week and 5 hour use, the week's reset and how much of it is gone.
+fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
     let seven = i.usage.at("seven_day");
     let used = Some(seven.at("utilization"))
         .filter(|v| v.truthy())
@@ -174,120 +191,81 @@ pub fn row(i: &Inputs) -> Value {
         Value::Str(s) if !s.is_empty() => jq_epoch(s),
         _ => None,
     };
-    let reached = i.usage.at("reached").truthy();
-    let burn = i.cost * i.rate;
-    let usd_24h = if i.email.is_empty() || matches!(i.spend, Value::Null) {
-        Value::Null
-    } else {
-        i.spend.or(&i.email, &Value::Num(0.0)).clone()
-    };
-    let max_live = text_num(&i.max_live);
-    let r = Calc {
+    Calc {
         used,
         gone,
         resets,
         window,
         paced,
         five,
-        reached,
-        burn,
+        five_resets,
+        reached: i.usage.at("reached").truthy(),
+        burn: i.cost * i.rate,
         live: i.live,
         working: i.working,
-        max_live: number(&max_live),
+        max_live: number(max_live),
         now: i.now as f64,
         over: i.over,
-    };
+    }
+}
+
+/// One row, keys in the order `usage_json` printed them.
+pub fn row(i: &Inputs) -> Value {
+    let max_live = text_num(&i.max_live);
+    let r = calc_of(i, &max_live);
     let sustain = r.sustain();
     let room = r.room(i.slack, i.room_reserve, i.state == "unread");
     let why = r.why(&room, i.slack, i.room_reserve, &i.basis);
     let mut room = room.value(i.slack, i.room_reserve);
     room.put("why", Value::Str(why));
+    let usd_24h = if i.email.is_empty() || matches!(i.spend, Value::Null) {
+        Value::Null
+    } else {
+        i.spend.or(&i.email, &Value::Num(0.0)).clone()
+    };
+    let at = |t: Option<i64>| t.map_or(Value::Null, |t| Value::Num(t as f64));
     Value::obj(vec![
         ("name", Value::Str(i.name.clone())),
         ("kind", Value::Str(i.kind.clone())),
         ("dir", Value::Str(i.dir.clone())),
         ("email", Value::Str(i.email.clone())),
         ("state", Value::Str(i.state.clone())),
-        ("paced", Value::Bool(paced)),
-        ("window", Value::Num(window)),
+        ("paced", Value::Bool(r.paced)),
+        ("window", Value::Num(r.window)),
         ("reserve", Value::Num(i.room_reserve)),
-        (
-            "plan",
-            Some(i.usage.at("plan"))
-                .filter(|v| v.truthy())
-                .cloned()
-                .unwrap_or(Value::Null),
-        ),
-        ("reached", Value::Bool(reached)),
-        (
-            "parent",
-            if i.parent.is_empty() {
-                Value::Null
-            } else {
-                Value::Str(i.parent.clone())
-            },
-        ),
+        ("plan", kept(i.usage.at("plan"))),
+        ("reached", Value::Bool(r.reached)),
+        ("parent", text_or_null(&i.parent)),
         ("alert", Value::Bool(i.alert != "off")),
         ("max_live", max_live),
-        (
-            "max_live_basis",
-            if i.basis.is_empty() {
-                Value::Null
-            } else {
-                Value::Str(i.basis.clone())
-            },
-        ),
+        ("max_live_basis", text_or_null(&i.basis)),
         ("run_usd", text_num(&i.run_usd)),
         ("rpd", text_num(&i.rpd)),
-        (
-            "usd_used",
-            Some(i.usage.at("usd_used"))
-                .filter(|v| v.truthy())
-                .cloned()
-                .unwrap_or(Value::Null),
-        ),
-        (
-            "usd_max",
-            Some(i.usage.at("usd_max"))
-                .filter(|v| v.truthy())
-                .cloned()
-                .unwrap_or(Value::Null),
-        ),
-        ("five_hour", num_or_null(five)),
-        (
-            "five_hour_resets",
-            five_resets.map_or(Value::Null, |t| Value::Num(t as f64)),
-        ),
-        ("week_used", num_or_null(used)),
-        ("week_gone", num_or_null(gone)),
-        (
-            "resets",
-            resets.map_or(Value::Null, |t| Value::Num(t as f64)),
-        ),
+        ("usd_used", kept(i.usage.at("usd_used"))),
+        ("usd_max", kept(i.usage.at("usd_max"))),
+        ("five_hour", num_or_null(r.five)),
+        ("five_hour_resets", at(r.five_resets)),
+        ("week_used", num_or_null(r.used)),
+        ("week_gone", num_or_null(r.gone)),
+        ("resets", at(r.resets)),
         ("read_at", text_num(&i.read_at)),
         ("live", Value::Num(i.live)),
         ("working", Value::Num(i.working)),
         ("working_cost", Value::Num(i.cost)),
-        ("burn", Value::Num(burn)),
+        ("burn", Value::Num(r.burn)),
         ("rate", Value::Num(i.rate)),
         ("usd_24h", usd_24h),
         (
             "sustain",
-            if used.is_none() || !paced {
+            if r.used.is_none() || !r.paced {
                 Value::Null
             } else {
                 Value::Num(sustain)
             },
         ),
         ("run_out", r.run_out().map_or(Value::Null, Value::Num)),
-        (
-            "on_pace_idle",
-            r.on_pace(0.0, i.slack).map_or(Value::Null, Value::Num),
-        ),
-        (
-            "on_pace_burn",
-            r.on_pace(burn, i.slack).map_or(Value::Null, Value::Num),
-        ),
+        ("on_pace_idle", num_or_null(r.on_pace(0.0, i.slack))),
+        ("on_pace_burn", num_or_null(r.on_pace(r.burn, i.slack))),
         ("rank", Value::Num(r.rank(i.reserve))),
         ("room", room),
     ])
@@ -301,6 +279,7 @@ struct Calc {
     window: f64,
     paced: bool,
     five: Option<f64>,
+    five_resets: Option<i64>,
     reached: bool,
     burn: f64,
     live: f64,
@@ -584,12 +563,59 @@ pub fn fleet(rows: &[Value], now: i64, over: f64) -> Value {
                 && r.at("paced").truthy()
         })
         .collect();
-    struct Step {
-        left: f64,
-        week: f64,
-        at: f64,
-        hours: f64,
-    }
+    let p = pool_steps(&a, now);
+    let burn = (!a.is_empty()).then(|| sum(a.iter().map(|r| r.at("burn").f())));
+    let left = sum(p.iter().map(|s| s.left));
+    let steps: Vec<(f64, f64)> = (0..p.len())
+        .map(|k| (p[k].at, left + sum(p[..k].iter().map(|s| s.week))))
+        .collect();
+    let keeps = (!p.is_empty()).then(|| {
+        let mut m = sum(p.iter().map(|s| s.week / s.hours));
+        for (at, has) in steps.iter().filter(|(at, _)| *at > 0.0) {
+            m = m.min(has / at);
+        }
+        m
+    });
+    let rate = c.first().map(|r| kept(r.at("rate")));
+    let rate_n = rate.as_ref().map_or(0.0, Value::f);
+    let spare = match (keeps, burn) {
+        (Some(k), Some(b)) if rate_n > 0.0 => Some(((k * over - b) / rate_n).floor()),
+        _ => None,
+    };
+    let runs_out = match burn {
+        Some(b) if !p.is_empty() && b > 0.0 => steps
+            .iter()
+            .find(|(at, has)| has / b < *at)
+            .map(|(_, has)| (now + has / b * 3600.0).floor()),
+        _ => None,
+    };
+    let total = |key: &str| Value::Num(sum(c.iter().map(|r| r.at(key).f())));
+    Value::obj(vec![
+        ("live", total("live")),
+        ("working", total("working")),
+        ("working_cost", total("working_cost")),
+        ("rows", Value::Arr(a.iter().map(|r| (*r).clone()).collect())),
+        ("rate", rate.unwrap_or(Value::Null)),
+        ("burn", num_or_null(burn)),
+        ("keeps", num_or_null(keeps)),
+        ("unread", Value::Arr(unread_of(&c))),
+        ("allowed", num_or_null(keeps.map(|k| k * over))),
+        ("spare", num_or_null(spare)),
+        ("runs_out", num_or_null(runs_out)),
+    ])
+}
+
+/// One account's reset in the pool: what it holds, a full week and hours to its reset.
+struct Step {
+    left: f64,
+    week: f64,
+    at: f64,
+    hours: f64,
+}
+
+/// The pool's steps, soonest reset first. An account already past its reset counts as a full week
+/// that resets again one window on.
+fn pool_steps(a: &[&Value], now: f64) -> Vec<Step> {
     let mut p: Vec<Step> = Vec::new();
     for r in a.iter().filter(|r| !matches!(r.at("resets"), Value::Null)) {
         let at = (r.at("resets").f() - now) / 3600.0;
@@ -612,39 +638,12 @@ pub fn fleet(rows: &[Value], now: i64, over: f64) -> Value {
         });
     }
     p.sort_by(|x, y| x.at.partial_cmp(&y.at).unwrap_or(std::cmp::Ordering::Equal));
-    let burn = (!a.is_empty()).then(|| sum(a.iter().map(|r| r.at("burn").f())));
-    let left = sum(p.iter().map(|s| s.left));
-    let steps: Vec<(f64, f64)> = (0..p.len())
-        .map(|k| (p[k].at, left + sum(p[..k].iter().map(|s| s.week))))
-        .collect();
-    let keeps = (!p.is_empty()).then(|| {
-        let mut m = sum(p.iter().map(|s| s.week / s.hours));
-        for (at, has) in &steps {
-            if *at > 0.0 {
-                m = m.min(has / at);
-            }
-        }
-        m
-    });
-    let rate = c
-        .first()
-        .map(|r| r.at("rate"))
-        .filter(|v| v.truthy())
-        .cloned();
-    let rate_n = rate.as_ref().map_or(0.0, Value::f);
-    let spare = match (keeps, burn) {
-        (Some(k), Some(b)) if rate_n > 0.0 => Some(((k * over - b) / rate_n).floor()),
-        _ => None,
-    };
-    let runs_out = match burn {
-        Some(b) if !p.is_empty() && b > 0.0 => steps
-            .iter()
-            .find(|(at, has)| has / b < *at)
-            .map(|(_, has)| (now + has / b * 3600.0).floor()),
-        _ => None,
-    };
-    let unread: Vec<Value> = c
-        .iter()
+    p
+}
+
+/// The Claude accounts with no reading yet, each with its working sessions and since when.
+fn unread_of(c: &[&Value]) -> Vec<Value> {
+    c.iter()
         .filter(|r| r.at("state").as_str() == Some("unread"))
         .map(|r| {
             Value::obj(vec![
@@ -653,26 +652,7 @@ pub fn fleet(rows: &[Value], now: i64, over: f64) -> Value {
                 ("since", r.at("read_at").clone()),
             ])
         })
-        .collect();
-    Value::obj(vec![
-        ("live", Value::Num(sum(c.iter().map(|r| r.at("live").f())))),
-        (
-            "working",
-            Value::Num(sum(c.iter().map(|r| r.at("working").f()))),
-        ),
-        (
-            "working_cost",
-            Value::Num(sum(c.iter().map(|r| r.at("working_cost").f()))),
-        ),
-        ("rows", Value::Arr(a.iter().map(|r| (*r).clone()).collect())),
-        ("rate", rate.unwrap_or(Value::Null)),
-        ("burn", num_or_null(burn)),
-        ("keeps", num_or_null(keeps)),
-        ("unread", Value::Arr(unread)),
-        ("allowed", num_or_null(keeps.map(|k| k * over))),
-        ("spare", num_or_null(spare)),
-        ("runs_out", num_or_null(runs_out)),
-    ])
+        .collect()
 }
 
 #[cfg(test)]
@@ -817,7 +797,11 @@ mod tests {
         assert_eq!(text(&r, "week_gone"), "33.3333");
         assert_eq!(text(&r, "resets"), (NOW + 112 * 3600).to_string());
         assert_eq!(text(&r, "five_hour_resets"), (NOW + 3600).to_string());
-        assert_eq!(text(&r, "alert"), "true", "a claude row has no alert field: not off");
+        assert_eq!(
+            text(&r, "alert"),
+            "true",
+            "a claude row has no alert field: not off"
+        );
         assert_eq!(text(r.at("room"), "ok"), "true");
         assert_eq!(text(r.at("room"), "why"), "\"it has room\"");
         assert_eq!(text(&r, "on_pace_idle"), NOW.to_string());
