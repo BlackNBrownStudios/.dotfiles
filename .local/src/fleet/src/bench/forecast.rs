@@ -505,6 +505,28 @@ fn ends(e: &[Item], a: &Placed, b: &Placed) -> Value {
     ends
 }
 
+/// tmux target without its pane -> its session's (p50, slow) finish on the schedule.
+fn on_schedule(sch: &[Value]) -> Result<HashMap<&str, (Value, Value)>, String> {
+    let mut onsch = HashMap::new();
+    for r in sch {
+        let target = sample::key(r.at("target"))?;
+        let ends = (r.at("finish_p50").clone(), r.at("finish_slow").clone());
+        onsch.insert(strip_pane(target), ends);
+    }
+    Ok(onsch)
+}
+
+/// The items' count, then how many are in each state.
+fn state_counts(it: &[Value]) -> Vec<(&'static str, Value)> {
+    let count = |s: &str| {
+        let n = it.iter().filter(|x| x.at("state").as_str() == Some(s));
+        Value::Num(n.count() as f64)
+    };
+    let mut out = vec![("count", Value::Num(it.len() as f64))];
+    out.extend(["running", "queued", "review", "waiting"].map(|s| (s, count(s))));
+    out
+}
+
 /// The `.items` block: the agent queue's items placed behind the live work.
 fn items(
     i: &Input,
@@ -515,17 +537,12 @@ fn items(
 ) -> Result<Value, String> {
     let (t, slow) = (i.t as f64, r24.unwrap_or(1.0));
     let it = lines(text, "items")?;
-    let mut active = HashSet::new();
-    for x in &it {
-        active.insert(sample::key(x.at("slug"))?);
-    }
+    let active = it
+        .iter()
+        .map(|x| sample::key(x.at("slug")))
+        .collect::<Result<HashSet<_>, _>>()?;
     let (prp, flp) = paces(i, slow)?;
-    let mut onsch = HashMap::new();
-    for r in sch {
-        let target = sample::key(r.at("target"))?;
-        let ends = (r.at("finish_p50").clone(), r.at("finish_slow").clone());
-        onsch.insert(strip_pane(target), ends);
-    }
+    let onsch = on_schedule(sch)?;
     let k = slots_of(i.slots)?;
     let c = Ctx {
         t,
@@ -543,16 +560,8 @@ fn items(
         .collect::<Result<Vec<_>, _>>()?;
     let (a, b) = (qplace(&e, t, k.f(), false), qplace(&e, t, k.f(), true));
     let rows = placed(&e, &a, &b);
-    let count = |s: &str| {
-        Value::Num(
-            it.iter()
-                .filter(|x| x.at("state").as_str() == Some(s))
-                .count() as f64,
-        )
-    };
     let on = e.iter().filter(|x| x.live.is_some()).count();
-    let mut out = vec![("count", Value::Num(it.len() as f64))];
-    out.extend(["running", "queued", "review", "waiting"].map(|s| (s, count(s))));
+    let mut out = state_counts(&it);
     out.extend([
         ("slots", k),
         ("slots_known", Value::Bool(!i.slots.is_empty())),
