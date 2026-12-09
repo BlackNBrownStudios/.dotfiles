@@ -1371,12 +1371,52 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
 /// card opening its tab on its own host.
 pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
-/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+/// One Overview section: its site id from `layout::SITES`, its title, and its cards. `groups`
+/// is how the site's own root page lays those cards out under category headings (`groups`), empty
+/// for a site whose root draws them as one run.
 #[derive(Clone, Debug, Serialize)]
 pub struct Section {
     pub site: &'static str,
     pub title: &'static str,
     pub cards: Vec<Card>,
+    pub groups: Vec<Group>,
+}
+
+/// The category headings of a site's root page, in page order: a site, a heading and the cards
+/// under it, so the Ops root reads Infra first, then Alerts, then Delivery. Every card of a
+/// grouped site sits in exactly one (`every_grouped_card_is_in_one_group`); a site with no row
+/// here draws its cards as one run.
+pub const GROUPS: &[(&str, &str, &[&str])] = &[
+    ("ops", "Infra", &["health", "ci"]),
+    ("ops", "Alerts", &["red", "alerts"]),
+    ("ops", "Delivery", &["releases", "schedules"]),
+];
+
+/// One heading on a site root and the ids of the cards under it, in the order `site` gave them
+/// (red first).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Group {
+    pub title: &'static str,
+    pub cards: Vec<&'static str>,
+}
+
+/// The headings of site `id` over `cards` (`site`'s output): each `GROUPS` heading in its order
+/// with the cards `cards` has under it, a heading with none left out. Empty for a site with no
+/// `GROUPS` row.
+pub fn groups(cards: &[Card], id: &str) -> Vec<Group> {
+    GROUPS
+        .iter()
+        .filter(|(s, _, _)| *s == id)
+        .map(|(_, title, ids)| Group {
+            title,
+            cards: cards
+                .iter()
+                .filter(|c| ids.contains(&c.tab))
+                .map(|c| c.tab)
+                .collect(),
+        })
+        .filter(|g| !g.cards.is_empty())
+        .collect()
 }
 
 /// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
@@ -1384,10 +1424,14 @@ pub struct Section {
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
     OVERVIEW
         .iter()
-        .map(|id| Section {
-            site: id,
-            title: crate::layout::site(id).map_or(id, |s| s.title),
-            cards: site(&all, id),
+        .map(|id| {
+            let cards = site(&all, id);
+            Section {
+                site: id,
+                title: crate::layout::site(id).map_or(id, |s| s.title),
+                groups: groups(&cards, id),
+                cards,
+            }
         })
         .collect()
 }

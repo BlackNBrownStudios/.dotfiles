@@ -23,7 +23,8 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
 }
 
 /// A site root's page (the Agents and Ops tabs): the site's headline cards (`hub_core::cards::site`),
-/// red first, and on Agents the vitals or why there are none above them, where the vitals line
+/// red first under the site's category headings when it has them (`hub_core::cards::groups`: Ops
+/// reads Infra, then Alerts, then Delivery), and on Agents the vitals or why there are none above them, where the vitals line
 /// starts. A site with no card says so.
 pub fn site_page(
     site: &str,
@@ -43,7 +44,19 @@ pub fn site_page(
     if cards.is_empty() {
         out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
     } else {
-        out.extend(crate::hometab::cards(&cards, p, w));
+        let groups = hub_core::cards::groups(&cards, site);
+        if groups.is_empty() {
+            out.extend(crate::hometab::cards(&cards, p, w));
+        }
+        for g in groups {
+            out.push(Line::styled(g.title.to_uppercase(), p.head()));
+            let under: Vec<Card> = g
+                .cards
+                .iter()
+                .filter_map(|id| cards.iter().find(|c| c.tab == *id).cloned())
+                .collect();
+            out.extend(crate::hometab::cards(&under, p, w));
+        }
     }
     (out, at)
 }
@@ -231,6 +244,18 @@ mod tests {
     }
 
     const NO_LIST: Result<Directory, String> = Err(String::new());
+
+    #[test]
+    fn the_ops_root_heads_infra_before_alerts() {
+        let cards = hub_core::cards::grid(&Default::default());
+        let (lines, _) = site_page("ops", None, cards, Palette { no_color: true }, 100);
+        let text = lines.iter().map(plain).collect::<Vec<_>>().join("\n");
+        let at = |h: &str| text.lines().position(|l| l == h);
+        let (infra, alerts) = (at("INFRA"), at("ALERTS"));
+        assert!(infra.is_some() && alerts.is_some(), "{text}");
+        assert!(infra < alerts, "Infra above Alerts: {text}");
+        assert!(alerts < at("DELIVERY"), "{text}");
+    }
 
     fn dir_text(dir: &Result<Directory, String>) -> String {
         directory(dir, Palette { no_color: true }, 80)

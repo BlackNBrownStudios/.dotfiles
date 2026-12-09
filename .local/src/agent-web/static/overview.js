@@ -99,6 +99,19 @@ function vitalsLink() {
 // The cards of one section, or why there are none.
 const cardsOf = (s) => s.cards.length ? `<div class="kgrid">${s.cards.map(cardHtml).join("")}</div>` : `<div class="empty">${esc(NO_DATA)}</div>`;
 
+// A site root's cards under its category headings (s.groups, hub_core::cards::groups: Ops reads
+// Infra, then Alerts, then Delivery), each heading's cards red first. A site with no groups draws
+// its cards as one run, like the Overview's sections.
+function groupedCards(s) {
+  if (!s.groups || !s.groups.length) return cardsOf(s);
+  return s.groups.map((g) => {
+    const cs = g.cards.map((id) => s.cards.find((c) => c.tab === id)).filter(Boolean);
+    const bad = cs.some((c) => c.tone === "bad");
+    const warn = cs.some((c) => c.tone === "warn" || !c.tone || c.error);
+    return secHead(`${s.site}-${g.title.toLowerCase()}`, g.title, null, bad ? "bad" : warn ? "warn" : null) + cardsOf({ cards: cs });
+  }).join("");
+}
+
 // A section: its heading opens its site, then its cards (red first, from the server). A card not
 // read (no tone, or an error) marks its section amber, never as healthy as a green one.
 function sectionHtml(s) {
@@ -118,7 +131,7 @@ function drawSite(id) {
   if (!el) return;
   const s = ovst.secs && ovst.secs.find((x) => x.site === id);
   const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
-  const body = s ? cardsOf(s) : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
+  const body = s ? groupedCards(s) : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
   const title = (s && s.title) || id;
   paint(el, pageHead("", title) + (id === "agents" ? vitalsLine() : "") + err + body, ovst.open);
 }
