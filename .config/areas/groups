@@ -9,6 +9,8 @@
 @unity-core-playground  Games
 @.dotfiles              Fleet tooling
 @.dotfiles-private      Fleet tooling
+@home-config            Fleet tooling
+@asset-library          Games
 
 barrage,shape-city,shapecity                Shape City
 raiders,story                               Raiders
