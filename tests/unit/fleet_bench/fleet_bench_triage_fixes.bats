@@ -227,7 +227,7 @@ final_item() {
 
 # 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
 # ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
-@test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, or failed, did not hold" {
+@test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, failed or with an unmerged PR did not hold" {
   log_triage_setup
   lock_route
   at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
@@ -238,9 +238,9 @@ final_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  # NEGATIVE CONTROLS: the same close with no proves_at, one closed failed, and one past its proves_at with
-  # the red still here are each a try that did not hold
-  for edit in 'del(.proves_at)' '.status = "failed"' ".proves_at = \"$(at -60)\""; do
+  # NEGATIVE CONTROLS: the same close with no proves_at, one closed failed, one recording a PR it has no merge
+  # for (outcome landed, ar-5294) and one past its proves_at with the red still here are each a try that did not hold
+  for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -60)\""; do
     : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
     jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" ".finished = \$f | .proves_at = \$p | $edit" <<<"$f" >> "$ITEMS"
     run "$SUBJECT_TRIAGE" triage

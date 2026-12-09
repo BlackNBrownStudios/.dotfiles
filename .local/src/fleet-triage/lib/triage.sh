@@ -323,7 +323,7 @@ cause_tries() {
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
     | if any(.[]; .state != "done"
-                or (((.merged // "") != "" or (.status == "ok" and (.pr // "") == "" and (.proves_at // "") != ""))
+                or (((.merged // "") != "" or (.status == "ok" and (.outcome // "") != "landed" and (.proves_at // "") != ""))
                     and (settles >= $now or after_verdict)))
          or ($owned and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
