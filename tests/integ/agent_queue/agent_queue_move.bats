@@ -800,6 +800,7 @@ notes --profile bnb ptask game --agent run gm-9"
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   local runs="$NOTES_FIXTURE/systemd-run.log"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$runs" > "$SANDBOX/bin/systemd-run"
+  : > "$runs"   # present and empty: a close that sends no wake fails on the output, the bug, not on a missing file
   # The record line's instant: the notes stub keeps no ingest line, so this wrapper notes when it was written.
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
   printf '#!/usr/bin/env bash\n[ "${1:-} ${2:-} ${6:-}" != "ingest record item-moved" ] || date +%%s%%N >> "%s"\nexec "%s" "$@"\n' \
@@ -808,10 +809,10 @@ notes --profile bnb ptask game --agent run gm-9"
   # Negative control: on the holder (the sandbox's fleet-lease stub) a close's own wake is the kick's.
   "$AQ" add --project game --slug h1 "h1"
   "$AQ" move h1 done --status ok
-  [ ! -e "$runs" ] || fail "a close on the holder went over ssh: $(cat "$runs")"
+  [ ! -s "$runs" ] || fail "a close on the holder went over ssh: $(cat "$runs")"
   export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=hub FLEET_HOST=wk
   "$AQ" add --project game --slug w1 "w1"
-  [ ! -e "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
+  [ ! -s "$runs" ] || fail "an add went to the holder before its store has it: $(cat "$runs")"
   "$AQ" move w1 done --status ok
   run cat "$runs"
   assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=60 .*/fleet-host-run hub bash -c .*dispatch_wake_worker.* dispatch-wake wk [0-9]+ wk: item-moved w1$'
