@@ -56,12 +56,11 @@ fn broken_down(t: i64, local: bool) -> Tm {
     tm
 }
 
-/// `date -u -Is` for `t`: `2026-12-07T21:00:05+00:00`. UTC, so lines from every host and either
-/// side of a DST change compare as strings.
-pub fn utc_iso(t: i64) -> String {
-    let tm = broken_down(t, false);
+/// `%Y-%m-%dT%H:%M:%S` for `t`, in the local zone or UTC: the one layout every stamp below cuts.
+fn iso(t: i64, local: bool) -> String {
+    let tm = broken_down(t, local);
     format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00",
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
         tm.year + 1900,
         tm.mon + 1,
         tm.mday,
@@ -69,45 +68,33 @@ pub fn utc_iso(t: i64) -> String {
         tm.min,
         tm.sec
     )
+}
+
+/// `date -u -Is` for `t`: `2026-12-07T21:00:05+00:00`. UTC, so lines from every host and either
+/// side of a DST change compare as strings.
+pub fn utc_iso(t: i64) -> String {
+    format!("{}+00:00", iso(t, false))
 }
 
 /// `date -u +%Y-%m-%dT%H:%M:%SZ` for `t` (fmt.sh `now_utc`): the stamp the admission log keeps and
 /// compares as a string.
 pub fn utc_z(t: i64) -> String {
-    format!("{}Z", &utc_iso(t)[..19])
+    format!("{}Z", iso(t, false))
 }
 
 /// `date +%F` for `t`, in the local zone: the day a done item is filed under.
 pub fn local_day(t: i64) -> String {
-    let tm = broken_down(t, true);
-    format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
+    iso(t, true)[..10].to_string()
 }
 
 /// `printf '%(%Y-%m-%dT%H:%M)T'` for `t`, in the local zone: the minute the hold tags compare against.
 pub fn local_minute(t: i64) -> String {
-    let tm = broken_down(t, true);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}",
-        tm.year + 1900,
-        tm.mon + 1,
-        tm.mday,
-        tm.hour,
-        tm.min
-    )
+    iso(t, true)[..16].to_string()
 }
 
 /// `date +%Y%m%d-%H%M%S` for `t`, in the local zone: the stamp an item's file name opens with.
 pub fn local_stamp(t: i64) -> String {
-    let tm = broken_down(t, true);
-    format!(
-        "{:04}{:02}{:02}-{:02}{:02}{:02}",
-        tm.year + 1900,
-        tm.mon + 1,
-        tm.mday,
-        tm.hour,
-        tm.min,
-        tm.sec
-    )
+    iso(t, true).replace(['-', ':'], "").replace('T', "-")
 }
 
 /// The numbers of `s` in order, split on any other character: `2026-12-08T17:05` is 2026 12 8 17 5.
@@ -362,6 +349,15 @@ mod tests {
         let d = local_day(now());
         assert_eq!(d.len(), 10, "{d}");
         assert_eq!(&d[4..5], "-");
+    }
+
+    #[test]
+    fn local_stamp_is_the_local_minute_and_second_without_separators() {
+        let t = 1_733_605_205;
+        let (st, min) = (local_stamp(t), local_minute(t));
+        assert_eq!(st.len(), 15, "{st}");
+        assert_eq!(&st[..13], min.replace(['-', ':'], "").replace('T', "-"));
+        assert_eq!(&st[13..], "05", "{st}");
     }
 
     #[test]
