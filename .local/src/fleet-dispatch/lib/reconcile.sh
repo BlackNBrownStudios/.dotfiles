@@ -390,7 +390,7 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] || continue 2
+        [ "$rc" = 1 ] && ! cancelled_by_human "$rsn" || continue 2
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
         if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
         else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
@@ -534,8 +534,14 @@ follow_moved_gates() {
   return 0
 }
 
+# cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
+# (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
+# again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
+# YykHNN). The row keeps its dead gate, so starved (stuck_rows) lists it, as for a re-post cancelled again.
+cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
+
 repose_ask() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
   local -A A=()
   for f in question kind project options option_notes context recommend recommend_why; do
     A[$f]=$(sed -n "/^$f: */{s///p;q;}" <<<"$ask")
@@ -543,8 +549,14 @@ repose_ask() {
   ctx=${A[context]}
   [[ $ctx != "$REPOSED_MARK"* ]] || return 0
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
-  if ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
+  # The record is the new ask's id, or hold/<name> when post routed the re-post to a hold (below).
+  if [[ $new =~ ^hold/human-[A-Za-z0-9_-]+$ ]]; then gate=$new
+  elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then gate="ask/$new${g#ask/$aid}"
+  else
+    # An ask filed with no project sits in _unscoped, which post refuses as no canonical project, so the
+    # row's project asks it (ar-5747: IFvaqg on ar-3131 failed on every pass of 2026-12-07).
     q=${A[question]} kind=${A[kind]:-question} ap=${A[project]:-$p}
+    [ "$ap" != _unscoped ] || ap=$p
     # A retry-or-drop ask ask_failed_rows posted (a `cleared` verdict names it) goes back as the gate it
     # is now, so the judge answers it; ones posted before 2026-11-23 were approvals.
     [ "$kind" != approval ] || ! jq -Rne --arg a "$aid" 'any(inputs | fromjson? | objects; .verdict == "cleared" and .ask == $a)' "$VERDICTS" >/dev/null 2>&1 || kind=gate
@@ -557,112 +569,87 @@ repose_ask() {
       for n in "${!os[@]}"; do opts+="${opts:+|}${os[n]}=${ns[n]:-as the asker offered it}"; done
     fi
     ctx="$REPOSED_MARK ask $aid was cancelled (${rsn:-no reason given}) before anyone answered it, and board row $id ($p) waits on this answer.${ctx:+ $ctx}"
+    err=$(mktemp) || { say "settle_answered_gates: no temp file to pose cancelled ask $aid again ($p row $id)"; return 0; }
+    rc=0
     new=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
         ${opts:+--options "$opts"} ${A[recommend]:+--recommend "${A[recommend]}"} ${A[recommend_why]:+--why "${A[recommend_why]}"} \
-        --context "$ctx" -- "$q" </dev/null 2>/dev/null | tail -n 1)
-    [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null ||
-      { say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id"; return 0; }
+        --context "$ctx" -- "$q" </dev/null 2>"$err") || rc=$?
+    new=$(tail -n 1 <<<"$new")
+    # An action is no decision: post routes it to a human-sheet row plus hold human-<id> (route_physical), or
+    # joins one already routed (joined_reply), exit 2 with no id on stdout; both name the hold as "agent-hold
+    # check <hold>" (pinned in agent_ask_post.bats). The row waits on that hold until the human has done it.
+    # Why: read as a failed post, it was posed again every pass, 28 holds and sheet rows for 13uTud (ar-5747).
+    if [ "$rc" = 2 ] && [[ $(<"$err") =~ agent-hold\ check\ (human-[A-Za-z0-9_-]+) ]]; then
+      new="hold/${BASH_REMATCH[1]}" gate=$new
+    elif [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; then
+      gate="ask/$new${g#ask/$aid}"
+    else
+      say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($(tr -cd ' -~' <"$err" | cut -c1-200))"
+      rm -f "$err"; return 0
+    fi
+    rm -f "$err"
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
-      say "settle_answered_gates: could not record ask $new as the re-post of $aid"
+      say "settle_answered_gates: could not record $new as the re-post of $aid"
   fi
-  if np "$prof" ptask "$p" --agent tag --add "ask/$new${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+  if np "$prof" ptask "$p" --agent tag --add "$gate" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
     logline "posed cancelled ask $aid again as $new: $p row $id waits on it"
-    echo "asked again about $p: $id (ask $aid was cancelled, now ask $new)"
+    echo "asked again about $p: $id (ask $aid was cancelled, now #$gate)"
   else
-    say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$new"
+    say "settle_answered_gates: could not retag $p row $id from #$g to #$gate"
   fi
 }
 
-# reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a local day (plans_filed_today), the newest
-# approved plan first; a plan whose open phases would pass that is left for another day, whole (PLANS_HELD names it), and a smaller one
-# behind it may still fit, and one with more open phases than the whole budget files only by hand. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
-# 2026-11-30 filed the backlog the cap had held, 53 phases from 24 plans, and the human switched it off (ar-7060).
+# reconcile_plans files, every pass and with no daily cap, each orphan approved since PLAN_CUTOVER_EPOCH, the newest
+# first. plan-approved.sh files a chain at approval, so what reaches this is a plan whose epic: new proposal held that
+# add, a plan's loose rows, and a plan approved in a session the hook could not file from. A plan approved before the
+# cutover files only by hand (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then. Why: the
+# switch and the day cap (DISPATCH_PLAN_RECONCILE, DISPATCH_PLAN_RECONCILE_DAY) only rationed the backlog of old plans
+# whose first pass on 2026-11-30 filed 53 phases from 24 plans (ar-7060); filing at approval leaves no backlog to ration
+# (merry-wondering-gizmo P9).
 reconcile_plans() {
-  [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day held=
-  local max=$DISPATCH_PLAN_RECONCILE_DAY
-  day=$(date +%F)
-  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; plan_held_write; return 0; }
+  local orphans c plan project out rc board rows open loose
   orphans=$(plans_orphaned) || return 0
-  [ -n "$orphans" ] || { plan_held_write; return 0; }
+  orphans=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$orphans") || return 0   # bounded: one epoch integer
+  [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
-  start=$(plans_filed_today "$day")
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    used=$(plans_filed_today "$day")
     loose=$(jq -c '.loose[]?' <<<"$c")
-    if [ -n "$loose" ]; then
-      # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
-      n=$(grep -c . <<<"$loose")
-      if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
-      plan_file_loose "$plan" "$project" "$loose" "$day"; continue
-    fi
+    # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
+    if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
     [ -n "$open" ] || continue
-    n=$(awk -F, '{ print NF }' <<<"$open")
-    if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-      plan_filed_mark "$plan" "$open" "$n" "$day"
+      plan_filed_mark "$plan" "$open"
       logline "filed $(basename "$plan") to run its open phases ($open): nothing carries them"
     elif [ "$rc" -eq "$AQ_EX_FINISHED" ]; then
       # every open phase already landed on an item that left its box unticked: nothing to carry, so it is
       # recorded like a filing and not retried each pass; a phase opened later is filed (ar-6523)
-      plan_filed_mark "$plan" "$open" 0 "$day"
+      plan_filed_mark "$plan" "$open"
       logline "left $(basename "$plan"): its open phases ($open) already landed on items; tick its boxes"
     elif [ "$rc" -eq "$AQ_EX_HELD" ]; then
       logline "left $(basename "$plan") for next pass: ${out##*$'\n'}"
     elif plan_fix_row "$plan" "$project" "$out"; then
-      # a fix(plan) row queues no phase, so it spends nothing of the day
-      plan_filed_mark "$plan" "$open" 0 "$day"
+      plan_filed_mark "$plan" "$open"
     else
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
-  plan_held_write "$held"
-  # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
-  # which would say the same every 12 minutes.
-  used=$(plans_filed_today "$day")
-  [ "$left" -eq 0 ] && return 0
-  [ "$used" -ne "$start" ] || [ "$(cat "$PLANS_LEFT_SAID" 2>/dev/null)" != "$day" ] || return 0
-  logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
-  [ "${DRY:-0}" = 1 ] || { mkdir -p "${PLANS_LEFT_SAID%/*}" && echo "$day" > "$PLANS_LEFT_SAID"; }   # mechanism: DRY is a dry run's own mark
 }
 
-# plan_held_write [<lines>] -- PLANS_HELD rewritten to the plans this pass left (none when it left none, or filed nothing
-# for a bad DISPATCH_PLAN_RECONCILE_DAY), so a record names only what the last pass held; a pass blind to the board
-# keeps the last one
-plan_held_write() {
-  mkdir -p "$DIR" && printf '%s' "${1:-}" > "$PLANS_HELD.$$" && mv -f "$PLANS_HELD.$$" "$PLANS_HELD" && return 0
-  rm -f "$PLANS_HELD.$$"; say "reconcile_plans: could not write $PLANS_HELD"
-}
-
-# plan_held_mark <plan> <open phases> <max> <YYYY-MM-DD> -- a plan reconcile_plans leaves for another day: counted in its
-# caller's left, leftn and big, and its PLANS_HELD line ("<plan><TAB><day><TAB>day|big", big: more open phases than a
-# whole day's budget, which files only by hand) added to the caller's held, so plans_unqueued leaves it out (plan_held_today)
-plan_held_mark() {
-  left=$((left + 1)) leftn=$((leftn + $2)) big=$((big + ($2 > $3)))
-  held+="$1"$'\t'"$4"$'\t'"$( (($2 > $3)) && echo big || echo day)"$'\n'
-}
-
-# plan_filed_mark <plan> <open phases> <phases filed> <YYYY-MM-DD> -- add reconcile_plans' filing record (PLANS_FILED):
-# "<plan><TAB><n,n><TAB><phases filed><TAB><day>", the phases open then and what this filing spent of that day.
+# plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
+# phases open then (plan_carried). A record from before P9 carries two more fields, the count filed and its day, which
+# nothing reads now.
 plan_filed_mark() {
-  mkdir -p "$DIR" && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$PLANS_FILED"
+  mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED"
 }
 
-# plans_filed_today <YYYY-MM-DD> -> the phases reconcile_plans filed that local day (one pass reads one day, so a
-# pass across midnight does not mix two), summed from the PLANS_FILED records; one from before ar-7060 has no day.
-plans_filed_today() {
-  [ -s "$PLANS_FILED" ] || { echo 0; return 0; }
-  awk -F'\t' -v d="$1" '$4 == d { n += $3 } END { print n + 0 }' "$PLANS_FILED"
-}
-
-# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> <day> -- append one unchecked
+# plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>)` phase to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
@@ -678,7 +665,7 @@ plan_file_loose() {
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
   out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
   if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-    plan_filed_mark "$plan" "$open" "${#rows[@]}" "$4"
+    plan_filed_mark "$plan" "$open"
     logline "filed $(basename "$plan") a phase for each loose row (${rows[*]}): no phase took them"
   else
     logline "added a phase for each loose row (${rows[*]}) to $(basename "$plan"); filing them left for next pass: ${out##*$'\n'}"

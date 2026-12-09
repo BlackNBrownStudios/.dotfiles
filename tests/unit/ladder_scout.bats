@@ -19,7 +19,7 @@ setup() {
   cat > "$LADDER_SCOUT_SOURCES" <<'E'
 # name kind ref
 nim   litellm-key  /x/nim.key  rpm=40 priority=low
-reserve litellm-key /x/reserve.key max_live=2 alert=off
+reserve litellm-key /x/reserve.key max_live=2
 agy   agy          gemini
 codex codex        /x/codex
 E
@@ -130,6 +130,24 @@ E
   [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
 }
 
+@test "a live override of a source's priority wins over its line: nim set to must is not scouted" {
+  printf 'source.nim.priority|must|0||test\n' >> "$SETTINGS_OVERRIDES"
+  run "$SCOUT"
+  assert_success
+  refute_output --partial "nim (nim)"
+  # negative control: with the override gone the line's priority=low is read again
+  sed -i '/^source\.nim\.priority|/d' "$SETTINGS_OVERRIDES"
+  run "$SCOUT"
+  assert_output --partial "nim (nim): 2 models"
+}
+
+@test "an unreadable settings registry fails the run instead of scouting no key" {
+  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/no-registry.json" run --separate-stderr "$SCOUT"
+  assert_failure 1
+  [[ "$stderr" == *"cannot read the settings registry"* ]] || fail "$stderr"
+  refute_output --partial "nim (nim)"
+}
+
 @test "a source claude-acct does not carry on this host (exit 3) is skipped, not unread" {
   printf '#!/usr/bin/env bash\necho "not here" >&2; exit 3\n' > "$LADDER_SCOUT_ACCT"
   run --separate-stderr "$SCOUT"
@@ -185,7 +203,7 @@ E
 }
 
 # The notes-cli gate.rs wording of each exit 6 (2026-12-03, reproduced by hand on the live board).
-GATE_ERR="agent-runtime takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
+GATE_ERR="agent-runtime takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
 CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): ..."
 
 @test "a row the intake gate refuses (notes exit 6) is kept as an improvement, stamped, and the pass is WORKED (ar-4272)" {

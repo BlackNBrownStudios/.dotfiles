@@ -218,7 +218,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
 /// Each stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. With the
 /// board unread, the stages its rows fill (the backlog, done's closed rows) have none, so the rail
 /// says it does not know rather than a short count; the queue's stages still count.
-async fn counts(s: &Shared) -> BTreeMap<String, u64> {
+pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
     counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())
@@ -635,6 +635,15 @@ mod tests {
     /// One item in each queue state (r1 running two hours with no session: stuck), an old done
     /// item a link may name, an agent and a human backlog row and an inbox line, served as `asked`.
     fn staged_answer(asked: &str, query: &[(&str, &str)]) -> Value {
+        staged_counted(STAGED_QUEUE, asked, query).0
+    }
+
+    /// [`staged_answer`] over the queue `queue`, with the rail's stage counts over the same read.
+    fn staged_counted(
+        queue: &str,
+        asked: &str,
+        query: &[(&str, &str)],
+    ) -> (Value, BTreeMap<String, u64>) {
         let now = at("2026-12-07T12:00:00Z");
         let row = |id: &str, lane: &str| Row {
             project: Some("dotfiles".into()),
@@ -650,7 +659,7 @@ mod tests {
             today: "2026-12-07".into(),
             ..Feed::default()
         };
-        let all = hub_queue::parse(STAGED_QUEUE);
+        let all = hub_queue::parse(queue);
         let today: Vec<Item> = all.iter().filter(|i| i.slug != "old").cloned().collect();
         let queue = hub_queue::Queue {
             items: all,
@@ -672,7 +681,8 @@ mod tests {
         let q: HashMap<String, String> = (query.iter())
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        staged(&r, &qrows, asked, &q, now).expect("a stage")
+        let counts = counted(&rows_of(&r), &feed.today, true);
+        (staged(&r, &qrows, asked, &q, now).expect("a stage"), counts)
     }
 
     #[test]
@@ -685,6 +695,7 @@ mod tests {
             Row {
                 stage: "backlog".into(),
                 lane: "agent".into(),
+                state: "open".into(),
                 ..Row::default()
             },
         ];
@@ -728,6 +739,29 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+    }
+
+    #[test]
+    fn the_done_table_lists_every_close_its_rail_node_counts() {
+        // A landed item, a close with no merge, a retried item with two runs and an old close: the
+        // rail's done count (ar-8225: 96 against a table of 238) is the table's total.
+        let queue = concat!(
+            r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): landed"}"#,
+            "\n",
+            r#"{"slug":"d2","state":"done","status":"ok","outcome":"no-pr","project":"dotfiles","finished":"2026-12-07T10:30:00Z","task":"fix(a): no merge"}"#,
+            "\n",
+            r#"{"slug":"d3","state":"done","status":"fail","project":"dotfiles","finished":"2026-12-07T09:00:00Z","task":"fix(a): retried"}"#,
+            "\n",
+            r#"{"slug":"d3","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T11:00:00Z","task":"fix(a): retried"}"#,
+            "\n",
+            r#"{"slug":"old","state":"done","status":"ok","project":"dotfiles","finished":"2026-12-01T10:00:00Z","task":"fix(a): old"}"#,
+        );
+        let (done, counts) = staged_counted(queue, "done", &[]);
+        let listed = done["rows"].as_array().unwrap().len() as u64;
+        assert_eq!(listed, 4, "d1, d2 and both runs of d3, not old: {done}");
+        assert!(!items(&done).contains(&"old"), "{done}");
+        assert_eq!(done["all"], listed, "the table's total is its rows");
+        assert_eq!(counts.get("done"), Some(&listed), "the node counts them");
     }
 
     #[test]
@@ -804,7 +838,7 @@ mod tests {
     #[test]
     fn the_backlog_and_inbox_read_their_own_keys_and_rows() {
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog lane:agent");
+        assert_eq!(b["preset"], "stage:backlog lane:agent state:open");
         assert!(
             b["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent backlog"

@@ -10,12 +10,14 @@
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::layout;
 use hub_core::projects;
+use hub_core::release_lists;
 use hub_core::session_actions::{Runner, System};
 use hub_core::settings::{End, Set};
 use hub_core::settings_live::{
@@ -23,13 +25,14 @@ use hub_core::settings_live::{
 };
 use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
 use hub_core::settings_rows::{DispatchSwitches, IntakeSwitches};
-use hub_core::table::{self, Keys, Row};
+use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
+use crate::infra::ViewQuery;
 use crate::queue::{act, act_as};
 use crate::{bad, ApiResult};
 
@@ -111,10 +114,7 @@ fn cut<R: Row + Serialize>(
     pre: &str,
     section: &str,
 ) -> Value {
-    let k = Keys::of(q, pre);
-    let (mut rows, mut t) = k.view::<R>().summary(rows);
-    table::page(&mut rows, &mut t, k.page(), layout::page_rows(section));
-    json!({ "rows": rows, "table": t })
+    Keys::of(q, pre).page_json(rows, layout::page_rows(section))
 }
 
 /// The projects group as Flow draws it: its rows twice, once per link panel's table, each with its
@@ -299,29 +299,42 @@ async fn releases() -> ApiResult<hub_core::releases::Releases> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct AppsQuery {
-    /// A Releases app (`#releases/apps/<app>`): only its flags.
-    app: String,
-}
-
 /// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
 /// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
-/// did not read.
-pub async fn apps(Query(q): Query<AppsQuery>) -> ApiResult<Json<app_flags::Page>> {
-    if q.app.is_empty() {
-        return Ok(Json((*flags().await?).clone()));
+/// did not read. The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
+/// page's `rf` keys ask for, so each app keeps its rollout and commit and no `items`.
+pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Response> {
+    let app = q.get("app").map_or("", String::as_str);
+    if app.is_empty() {
+        return Ok(with_flags(&*flags().await?, &q));
     }
     let (p, rel) = tokio::try_join!(flags(), releases())?;
-    match app_flags::of_app(&p, &rel, &q.app) {
-        Ok(Some(page)) => Ok(Json(page)),
+    match app_flags::of_app(&p, &rel, app) {
+        Ok(Some(page)) => Ok(with_flags(&page, &q)),
         Ok(None) => Err(bad(
             StatusCode::NOT_FOUND,
-            format!("Releases has no app {}", q.app),
+            format!("Releases has no app {app}"),
         )),
         Err(e) => Err(bad(StatusCode::BAD_GATEWAY, e)),
     }
+}
+
+/// A flags read with its flags as the `flags` table in place of each app's `items`.
+fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Response {
+    let table = crate::releases::table_of(&release_lists::flags(p), q, "flags");
+    let json = crate::infra::with_tables(p, [("flags", table)], |o| {
+        for a in o
+            .get_mut("apps")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(a) = a.as_object_mut() {
+                a.remove("items");
+            }
+        }
+    });
+    ([(header::CONTENT_TYPE, "application/json")], json).into_response()
 }
 
 #[derive(Deserialize)]

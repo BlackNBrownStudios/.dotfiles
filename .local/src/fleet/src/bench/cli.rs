@@ -1,0 +1,122 @@
+//! `fleet-bench store <op> ...`: the readers core.sh calls (its `bench_store`) until the verbs that
+//! call them are ported. Not a user verb. A call the op does not know exits EX_USAGE; a store the
+//! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
+//!
+//! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
+//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
+//!   values in FILE name.
+
+use super::outcomes;
+use crate::call::Call;
+use std::io::Write;
+use std::path::Path;
+
+pub use crate::call::EX_USAGE;
+
+enum Fail {
+    Usage(String),
+    Read(String),
+}
+
+impl From<String> for Fail {
+    fn from(e: String) -> Self {
+        Fail::Usage(e)
+    }
+}
+
+/// Refuses a word, or a flag outside `known` (a free function: `Call`'s methods are one namespace
+/// across every tool's cli).
+fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
+    if let Some(w) = c.words.first() {
+        return Err(format!("{}: no word {w}", c.op));
+    }
+    match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
+        None => Ok(()),
+    }
+}
+
+fn dispatch(c: &Call) -> Result<(), Fail> {
+    match c.op.as_str() {
+        "outcomes-newest" => {
+            flags_only(c, &["--dir", "--rows"])?;
+            let dir = c
+                .flag("--dir")
+                .ok_or_else(|| "outcomes-newest needs --dir".to_string())?;
+            let only = match c.flag("--rows") {
+                Some(f) => Some(outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
+                None => None,
+            };
+            let files = outcomes::files(Path::new(dir)).map_err(Fail::Read)?;
+            let rows = outcomes::newest(&files, only.as_ref()).map_err(Fail::Read)?;
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            for text in rows.values() {
+                let _ = out.write_all(text.as_bytes());
+                let _ = out.write_all(b"\n");
+            }
+        }
+        op => return Err(Fail::Usage(format!("no op {op}"))),
+    }
+    Ok(())
+}
+
+pub fn run(args: &[String]) -> i32 {
+    match Call::parse(args, &[])
+        .map_err(Fail::Usage)
+        .and_then(|c| dispatch(&c))
+    {
+        Ok(()) => 0,
+        Err(Fail::Usage(e)) => {
+            eprintln!("fleet-bench: store: {e}");
+            EX_USAGE
+        }
+        Err(Fail::Read(e)) => {
+            eprintln!("fleet-bench: store: {e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    fn run_args(a: &[&str]) -> i32 {
+        run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_call_the_op_does_not_know_is_a_usage_error() {
+        assert_eq!(run_args(&[]), EX_USAGE);
+        assert_eq!(run_args(&["nope"]), EX_USAGE);
+        assert_eq!(run_args(&["outcomes-newest"]), EX_USAGE, "needs --dir");
+        assert_eq!(run_args(&["outcomes-newest", "--dir"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["outcomes-newest", "--dir", "/d", "--keep", "."]),
+            EX_USAGE
+        );
+        assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
+    }
+
+    #[test]
+    fn an_empty_store_prints_nothing_and_a_bad_one_exits_1() {
+        assert_eq!(run_args(&["outcomes-newest", "--dir", "/no/such/dir"]), 0);
+        let s = Scratch::new("bench-cli");
+        write(&s.0.join("p/1.jsonl"), "{\"session_id\":\n");
+        let d = s.0.display().to_string();
+        assert_eq!(run_args(&["outcomes-newest", "--dir", &d]), 1);
+        write(&s.0.join("p/1.jsonl"), "{}\n");
+        let rows = s.0.join("rows").display().to_string();
+        assert_eq!(
+            run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
+            1,
+            "no rows file"
+        );
+        write(&s.0.join("rows"), "");
+        assert_eq!(
+            run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
+            0
+        );
+    }
+}

@@ -172,6 +172,26 @@ repo_of() {
   assert_failure 1
 }
 
+@test "pr_store --partial prints what a stale all printed on 1, and nothing on any other failure" {
+  source "$REPO_ROOT/.local/lib/main-state.sh"
+  ss_stub
+  ss_answer prs.out '[{"number":1}]'
+  ss_answer prs.rc 1
+  run pr_store --partial all --state merged
+  assert_failure 1
+  assert_output '[{"number":1}]'
+  run calls
+  assert_output 'schedules-sync prs all --state merged'
+  # NEGATIVE CONTROL: without --partial, rc 1 prints nothing; with it, rc 2 prints nothing
+  run pr_store all --state merged
+  assert_failure 1
+  assert_output ''
+  ss_answer prs.rc 2
+  run pr_store --partial all --state merged
+  assert_failure 1
+  assert_output ''
+}
+
 # checkout_fixture: $CLONE with one commit, a linked worktree $LINKED of it, a submodule $SUP/sub (its
 # own worktree $SUBWT), and a bare repo $BARE. file:// submodules are refused by default since git 2.38.1.
 checkout_fixture() {

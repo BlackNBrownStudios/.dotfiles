@@ -232,7 +232,7 @@ reap_close_ok() {
 # line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
-# board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
+# board (intake_gated, every board by default) refuses a row with no evidenced reason (notes exit 6, ar-7558).
 # An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
 # valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
 # valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).
@@ -318,13 +318,15 @@ host_lost() {
   [ "${REAP_HOST[$h]}" = 1 ]
 }
 
-# restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
+# holds that Claude session, or, for an item that records none, a conversation in that tmux
 # session: restore has not reopened it yet. A record that will not read holds every session of its
 # server, since cannot-tell is live. REAP_LOST caches one read per pass.
 # Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
 # record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
-# record pinned 31 such items in running for a day (2026-12-06, ar-7853).
+# record pinned 31 such items in running for a day (2026-12-06, ar-7853). Only the item's newest Claude
+# counts (reap_once passes it alone): an item dispatch restarted after the death owns a later Claude, so
+# its earlier one on the record is not its session; any-of pinned 4 such items on razer for 15h (2026-12-08).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -498,14 +500,16 @@ settle_row() {
 # return 1, doing nothing. A drop notes refuses leaves the row started and is reported once by reap_stuck; the
 # next pass tries again. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started here and
 # dispatched again within the hour; ar-7884: ar-3360, cancelled as a duplicate, went back to Next up.
+# DROPS_ROW_JQ is that test, which row_newer_item reads too.
+# shellcheck disable=SC2016  # literal jq
+DROPS_ROW_JQ='def drops_row: .status == "cancelled" and (.end_reason // "") != "returned" and (.cancel_why // "") != ""
+  and ((.cancel_as // "") != "" or (.cancel_why | test("\\((ask [A-Za-z0-9_-]+|the human: \u0027.*\u0027)\\)$")));'
 cancel_drop() {
   local it=$1 prof=$2 project=$3 key=$4 why as slug err said
   shift 4
-  IFS=$'\x1f' read -r why as < <(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned")
-    | [.cancel_why // "", .cancel_as // ""] | join("\u001f")' <<<"$it")
-  if [ -n "$as" ] && [ -n "$why" ]; then said="cancelled as $as"
-  elif grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why"; then said="the human cancelled it"
-  else return 1; fi
+  IFS=$'\x1f' read -r why as < <(jq -r "$DROPS_ROW_JQ"'select(drops_row) | [.cancel_why, .cancel_as // ""] | join("\u001f")' <<<"$it")
+  [ -n "$why" ] || return 1
+  if [ -n "$as" ]; then said="cancelled as $as"; else said="the human cancelled it"; fi
   slug=$(jq -r .slug <<<"$it")
   if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
@@ -520,17 +524,17 @@ cancel_drop() {
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
-# fill starts the row), or ended ok after it (its landing closes the row: land_orphan). The row started is that item's, so an older run settling again (reap reads two
-# days of ended items) must not un-start it or count its own failure twice: on 2026-11-21 one failed
-# item un-started ar-4041 under its rerun three times, and its two "failures" asked about a row whose
-# PR had merged (ar-4678). A queue that cannot be read reads as none, the behaviour before.
+# fill starts the row), ended ok after it (its landing closes the row: land_orphan), or ended at or after it in a cancel that drops the row (drops_row: cancel_drop).
+# The row is that item's, so an older run settling again (reap reads two days of ended items) must not un-start it or count its own failure twice (ar-4678: one failed item un-started ar-4041 under its rerun three times), nor un-start it before the newer cancel can drop it (ar-7930: the row came back to the board).
+# A queue that cannot be read reads as none, the behaviour before.
 row_newer_item() {
   local row fin file since
   IFS=$'\x1f' read -r row fin file < <(jq -r '[.row // "", .finished // "", .file // ""] | join("\u001f")' <<<"$1")
   since=$(date -d "${fin:0:10} -1 day" +%F 2>/dev/null) || since=$(date -d '-2 days' +%F)
   { agent-queue list --json 2>/dev/null; agent-queue list --json --state done --since "$since" 2>/dev/null; } |
     jq -se --arg r "$row" --arg f "$fin" --arg file "$file" \
-      'any(.[]; .row == $r and .file != $file and (.state != "done" or (.status == "ok" and (.finished // "") > $f)))' >/dev/null
+      "$DROPS_ROW_JQ"'any(.[]; .row == $r and .file != $file and (.state != "done" or ((.finished // "") as $n
+        | (.status == "ok" and $n > $f) or (drops_row and $n >= $f))))' >/dev/null
 }
 
 # item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR; fails when its forge cannot
@@ -1254,23 +1258,6 @@ reap_replays() {
   done
 }
 
-# store_fresh -- this machine's store holds origin as of now, once a reap: an item a peer host's session closed ok reads closed here, not running.
-# A worker's session closes its item in its own clone and pushes it; this clone lags that by up to a sync, and a reap that fails the stale running
-# copy makes a second close of the same item, a merge conflict that stops the peer's sync (razer-laptop, 2026-11-20: 5 items closed ok, each failed here 1 to 24 minutes later, ar-4091).
-# It runs a full sync, never `--now`, for board_fresh's reason: a clean `--now` fetches nothing, so the age check passed on the last write's push
-# and a reap requeued the stale running copy of an item razer-laptop had closed two minutes before (after-deploy-3792-ce29a78-dotfiles, 2026-11-27, ar-6542).
-# The check, not store-sync's exit code, is the verdict (worker_store_pull): a SKIP or BACKUP exits 0.
-store_fresh() {
-  if [ -z "${REAP_FRESH:-}" ]; then
-    if timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1 && store-sync-age --max-min 2 </dev/null >/dev/null 2>&1; then
-      REAP_FRESH=yes
-    else
-      REAP_FRESH=no
-    fi
-  fi
-  [ "$REAP_FRESH" = yes ]
-}
-
 # cmd_reap -- reap_once under $DIR/.reap, so one reap runs at a time: a pass reaps under its own lock,
 # but the shepherd runs `fleet-dispatch reap` beside it, and two reapers each posed a cancelled ask
 # again before either recorded it (2026-11-23 10:37: rrAFt6, zMcaQs and XqrCXG, two new asks each,
@@ -1315,7 +1302,7 @@ reap_done_rows() {
 
 reap_once() {
   local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST REAP_FRESH REAP_WATCH_BUSY; REAP_HOST=()
+  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
@@ -1337,7 +1324,7 @@ reap_once() {
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
-    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
+    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
@@ -1355,7 +1342,7 @@ reap_once() {
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
-      [ -z "$host" ] || store_fresh || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
       settle_item "$slug" "${sess:-${sids##* }}" "$lost"
       settle_row "$slug"
       # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.

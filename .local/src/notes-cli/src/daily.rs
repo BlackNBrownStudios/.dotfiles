@@ -206,7 +206,7 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
     focus_keep.extend(unseen(promoted, &mut focus_keys));
 
     // The BACKLOG returns what sat there `MAX_DAYS`, at #low, so a someday list cannot bury a task.
-    let _backlog_lock = crate::backlog::lock(p)?;
+    let _backlog_lock = p.lock(crate::backlog::LOCK)?;
     let backlog_before = fs::read_to_string(&p.backlog).unwrap_or_default();
     let (returned, backlog_after) = crate::backlog::stale(&backlog_before, today);
     let n_returned = returned.iter().filter(|l| md::is_task(l)).count();

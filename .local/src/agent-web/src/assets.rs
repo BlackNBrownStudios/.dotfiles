@@ -191,14 +191,14 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A site's root tab (its id is the site's: kblab, agents, ops) is hidden too: the switcher's link
-/// opens it, rather than list the same name twice.
+/// A tab whose id is the site's (kblab, agents, ops) is hidden too, to avoid repeating the site
+/// name. The switcher opens the site's first tab; Ops' cards stay reachable at `#ops`.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let (mut site, mut group) = ("", "");
     for t in &hub_core::layout::TABS {
-        // A site's root (its id is the site's) is the switcher's link, so its button stays hidden.
+        // Keep the site name from appearing twice in its navigation.
         let shown = only.is_none_or(|o| o == t.site && t.id != t.site);
         let head = match only {
             None if t.site != site => site_heading(t.site),
@@ -488,6 +488,60 @@ mod tests {
     }
 
     #[test]
+    fn the_release_lists_prefixes_are_the_servers() {
+        // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
+        // under releases::TABLES', so the two are one map.
+        let js = include_str!("../static/releases.js");
+        let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
+        let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
+        let pairs: Vec<(&str, &str)> = body
+            .split(',')
+            .filter_map(|p| p.split_once(':'))
+            .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+            .collect();
+        assert_eq!(pairs, crate::releases::TABLES);
+    }
+
+    #[test]
+    fn the_release_lists_headers_are_hub_cores_columns() {
+        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
+        use hub_core::table::Row;
+        let js = include_str!("../static/releases.js");
+        assert_eq!(
+            col_keys(js, "const REL_CH_COLS = {"),
+            hub_core::releases::Release::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_HIST_COLS = {"),
+            hub_core::release_graph::Shipment::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_BUILD_COLS = {"),
+            hub_core::releases::AppBuild::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_FLAG_COLS = {"),
+            hub_core::release_lists::Flag::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_CUT_COLS = {"),
+            hub_core::release_page::Cut::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_ROW_COLS = {"),
+            hub_core::version_page::Row::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_APP_COLS = {"),
+            hub_core::version_page::AppRelease::COLUMNS
+        );
+        assert_eq!(
+            col_keys(js, "const REL_INC_COLS = {"),
+            hub_core::app_status::Incident::COLUMNS
+        );
+    }
+
+    #[test]
     fn the_backlog_headers_are_task_list_columns() {
         // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
         // so each key its map names is a `tasks::Row` column.
@@ -631,7 +685,7 @@ mod tests {
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink, qst.open, acts)"),
+            queue.contains("railPanel(e, isLink, qst.open, acts, railSnap("),
             "the picked entry's panel is under the rail"
         );
         assert!(

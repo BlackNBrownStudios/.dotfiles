@@ -4,6 +4,7 @@
 
 pub mod acct;
 pub mod ask;
+pub mod bench;
 pub mod call;
 pub mod clock;
 pub mod forge;
@@ -23,6 +24,7 @@ pub mod front {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "agent-ask" => Some(env!("FLEET_BASH_HASH_AGENT_ASK")),
+            "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             _ => None,
         }
     }
@@ -331,12 +333,9 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            front::bash_hash("claude-acct"),
-            "one hash a tool"
-        );
-        assert_ne!(Some(bash), front::bash_hash("agent-ask"));
+        for other in ["claude-acct", "agent-ask", "fleet-bench"] {
+            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
+        }
         assert_eq!(front::bash_hash("agent-land"), None);
     }
 }

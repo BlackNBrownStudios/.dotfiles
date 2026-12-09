@@ -236,8 +236,14 @@ EOS
   assert_success
   refute_output --partial 'after-merge: added'
   [ ! -e "$SANDBOX/aq.add" ]
-  # two roles changed in one PR file two items, one each, each task naming its role and its command
-  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml >"$NOTES_FIXTURE/files"
+  # hc-1948: a role's markdown is read by no play, so a README-only role change adds nothing either
+  printf '%s\n' ansible/roles/ci-host/README.md ansible/roles/README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # two roles changed in one PR file two items, one each, each task naming its role and its command; a third whose README alone changed names none
+  printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml ansible/roles/fleet-worker/README.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
@@ -317,6 +323,31 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_success
   assert_line --partial "after-merge: added after-merge-"
   assert_line --partial ": apply ansible role it's"
+}
+
+@test "after-merge: a role's own markdown names no role, its files/ markdown does, and beside another path the step still fires (hc-1948)" {
+  local tpl='apply ansible role {role}' sha
+  sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
+  s() { printf 'after-merge-%s-%s-%s-r' "$sha" "${2:-42}" "$(printf '%s' "$1" | sha1sum | cut -c1-5)"; }
+  printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" 'ansible/ check ansible' >"$NOTES_FIXTURE/after-merge"
+  aq_add_stub
+  # NEGATIVE CONTROL: a README in any case, under either line's directory, adds neither step
+  printf '%s\n' ansible/roles/ci-host/README.MD ansible/roles/README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # markdown a task may copy (files/) is applied with its role
+  printf '%s\n' ansible/roles/ci-host/README.md ansible/roles/ci-host/files/motd.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  # a README beside the inventory still reaches every role
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
+  printf '%s\n' ansible/roles/fleet-worker/README.md ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added after-merge-$sha-42-r: apply ansible role all"
 }
 
 @test "partial landing holds after items and the board until the other repo lands" {

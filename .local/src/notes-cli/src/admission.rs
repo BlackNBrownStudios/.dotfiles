@@ -3,7 +3,7 @@
 //! skips, why and its owner. The code names a row by id (the constants below) at the place it would skip a
 //! check, and asks [`Table::on`]: a row that is absent or `active: false` is no exemption, so the check runs.
 //! With no readable table nothing is exempt and one stderr line says so: a missing table tightens intake,
-//! it never loosens it. The shell reader is `.local/src/agent-queue/lib/admission-table.sh`; both read the same file:
+//! it never loosens it. The other reader is the fleet crate's `src/queue/admission.rs`; both read the same file:
 //! `$AGENT_ADMISSION_FILE`, else `~/.config/agentctl/admission.json` (the private overlay). A unit test
 //! with no variable set reads the fixture `tests/fixtures/admission/admission.json`; a test that spawns the
 //! binary sets the variable to it.
@@ -17,7 +17,7 @@ pub const GATE_WANT: &str = "notes-gate-want";
 pub const GATE_EPIC: &str = "notes-gate-epic";
 /// The evidence gate: health work as `notes improve --check` judges it.
 pub const GATE_HEALTH: &str = "notes-gate-health";
-/// The evidence gate: a `#why/<slug>` whose reason is urgent, high or `sot`.
+/// The evidence gate: a `#why/<slug>` whose reason is urgent or high.
 pub const GATE_WHY: &str = "notes-gate-why";
 /// The evidence gate: a plan phase's split pass.
 pub const GATE_SPLIT: &str = "notes-gate-split";
