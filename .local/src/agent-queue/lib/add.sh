@@ -528,7 +528,7 @@ add_row_prio() {
 # files it #low, which ranks last (before ar-4626 the sweep put it on a backlog tier no pass took: ucp-2567, 2568
 # and 2569 sat there for 11 hours, 2026-11-21, ar-4451). Gated on what its item waited on, it is pinned
 # (gate_open) and pull-after starts it when that blocker closes ok. A blocker that closed or died is no
-# gate; one with an open PR still is, since a landing is no plan phase (stack_dependent). Nothing for any other follow-up.
+# gate; one with an open PR still is, since a landing is no plan phase (src/queue/hold.rs stack_dependent). Nothing for any other follow-up.
 landing_after() {
   local f s out=''
   [ -n "$1" ] && ! caller_pull || return 0
@@ -956,7 +956,7 @@ cmd_add() {
 start_at_add() {
   local h w
   w="$(waits_turn "$2" "$3")" && { echo "$w"; return 0; }
-  # A free desk resource still goes to its best-ranked waiter first (desk_wait).
+  # A free desk resource still goes to its best-ranked waiter first (src/queue/hold.rs desk_wait).
   h="$(hold_reason "$1")"
   [ -z "$h" ] || { echo "agent-queue: $2 waits its turn ($h), so a dispatch pass starts it"; return 0; }
   w="$(dispatch_held "$2" 2>&1)" && { echo "$w" >&2; return 0; }

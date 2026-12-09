@@ -47,10 +47,6 @@ phases_landed_by() {
 
 plan_phase_task() { [[ "$1" =~ $PHASE_BRIEF_RE ]] && [ -f "${BASH_REMATCH[3]}" ]; }
 
-# plan_phase_item <item file> -- the item is a plan's phase: its plan: line (add_plan), else its brief
-# (plan_phase_task: a phase promoted from its row).
-plan_phase_item() { [ -n "$(fm_get "$1" plan)" ] || plan_phase_task "$(fm_body "$1")"; }
-
 # plan_items_live <plan> -> the slugs of the plan's items already active, the calling session's own not counted
 # (live_owner plan, which stops the command when the queue cannot be read).
 plan_items_live() {
