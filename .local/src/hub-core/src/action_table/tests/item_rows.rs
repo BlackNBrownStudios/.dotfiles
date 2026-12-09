@@ -54,6 +54,29 @@ fn each_item_row_runs_its_agent_queue_verb_after_a_confirm() {
     );
 }
 
+/// A drag asks nothing: the row runs unconfirmed, after another item or first, and nothing else.
+#[test]
+fn item_place_runs_agent_queue_place_after_a_slug_or_first_and_nothing_else() {
+    let (r, said) = ran("item-place", &[("target", "a-1"), ("after", "b-2")], false);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(said, ["agent-queue place a-1 --after b-2"]);
+    let (r, said) = ran("item-place", &[("target", "a-1"), ("first", "1")], false);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(said, ["agent-queue place a-1 --first"]);
+    // Negative controls: no anchor, both anchors, a flag for a slug, a `first` that is not the flag.
+    for kv in [
+        &[("target", "a-1")][..],
+        &[("target", "a-1"), ("after", "b-2"), ("first", "1")],
+        &[("target", "a-1"), ("after", "--clear")],
+        &[("target", "--first"), ("first", "1")],
+        &[("target", "a-1"), ("first", "yes")],
+    ] {
+        let (r, said) = ran("item-place", kv, true);
+        assert!(r.is_err() && said.is_empty(), "{kv:?} ran: {said:?}");
+    }
+    assert_eq!(audit_action(&find("item-place").unwrap()), "item.placed");
+}
+
 #[test]
 fn a_repo_hold_is_scoped_to_the_repo_and_refused_while_one_stands() {
     let kv = [

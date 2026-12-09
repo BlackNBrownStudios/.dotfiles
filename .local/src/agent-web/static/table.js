@@ -559,3 +559,50 @@ if (typeof MutationObserver !== "undefined") {
 
 // A table's count for its section head: the total, or "shown of total" while a query narrows it.
 const tblCount = (t) => (t.shown === t.total ? t.total : `${t.shown} of ${t.total}`);
+
+// Row drag (ar-8246): a row drawn with tblDragRow(id) can be dragged between the other rows of its
+// table. tblDrag(root, onDrop) calls onDrop(id, at) for a drop, `at` being { after: <id of the row
+// it now sits under> } or { first: true } when it went to the top; a drop that leaves the row
+// where it is calls nothing. What the drop writes is the tab's, never this file's.
+const tblDragRow = (id) => ` draggable="true" data-drag="${esc(id)}"`;
+
+// Where a row dropped on `over`, above it when `before`, goes among `ids` (the table's row ids in
+// order): the row it follows, or first; null when that is the place it already has.
+function tblDropAt(ids, drag, over, before) {
+  if (drag === over || !ids.includes(drag) || !ids.includes(over)) return null;
+  const rest = ids.filter((x) => x !== drag), at = rest.indexOf(over) + (before ? 0 : 1);
+  if (at === ids.indexOf(drag)) return null;
+  return at === 0 ? { first: true } : { after: rest[at - 1] };
+}
+
+function tblDrag(root, onDrop) {
+  let drag = "";
+  const rowOf = (e) => e.target.closest?.("tr[data-drag]");
+  const above = (e, tr) => { const r = tr.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+  const clear = () => root.querySelectorAll("tr.drop-above, tr.drop-below").forEach((r) => r.classList.remove("drop-above", "drop-below"));
+  root.addEventListener("dragstart", (e) => {
+    const tr = rowOf(e);
+    if (!tr || e.target !== tr) return; // a link or a selection dragged inside the row is not the row
+    drag = tr.dataset.drag;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", drag);
+  });
+  root.addEventListener("dragover", (e) => {
+    const tr = rowOf(e);
+    if (!drag || !tr) return;
+    e.preventDefault();
+    clear();
+    if (tr.dataset.drag !== drag) tr.classList.add(above(e, tr) ? "drop-above" : "drop-below");
+  });
+  root.addEventListener("drop", (e) => {
+    const tr = rowOf(e);
+    if (!drag || !tr) return;
+    e.preventDefault();
+    const id = drag, ids = [...tr.closest("table").querySelectorAll("tr[data-drag]")].map((r) => r.dataset.drag);
+    const at = tblDropAt(ids, id, tr.dataset.drag, above(e, tr));
+    clear();
+    drag = "";
+    if (at) onDrop(id, at);
+  });
+  root.addEventListener("dragend", () => { clear(); drag = ""; });
+}

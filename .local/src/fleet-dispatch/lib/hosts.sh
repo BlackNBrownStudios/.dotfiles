@@ -166,7 +166,7 @@ harness_prep() {
 # store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age --origin's
 # red line: a merge conflict with origin, no sync that reached it in 30 minutes, or a log it cannot read), or
 # nothing while it is current. A worker starts from its own clone, so a start there would not find its item, and
-# reap cannot settle one (store_fresh) (ar-7271). The line names this machine, the dispatcher: printed after a
+# reap cannot settle one (stores_fresh) (ar-7271). The line names this machine, the dispatcher: printed after a
 # worker's name it read as that worker's store, and razer-laptop's split read as the workstation's (ar-7832).
 store_split_why() {
   local out

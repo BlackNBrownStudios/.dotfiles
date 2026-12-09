@@ -182,7 +182,7 @@ sandbox_real_tools() {
   export REAL_TMUX REAL_FZF
 }
 
-# sandbox_split_tool <tool> -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
+# sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
 # A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
@@ -195,8 +195,27 @@ sandbox_split_tool() {
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
-    ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+    if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
+      # No built front (a run that is not CI's: the overlay gate and queue-doc.yml run registry suites that never call
+      # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    elif [ "${2:-}" = shared ]; then
+      # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
+      # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
+      # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
+      # link to it: a test that restubs the tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
+      local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
+      [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
+      ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    else
+      cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
+      ln -sfn "../src/$front" "$SANDBOX/bin/$1"
+    fi
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
@@ -327,10 +346,8 @@ sandbox_stubs() {
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
-  # agent-ask is a split tool: its libs sit in its folder, so the file here is a one-line launcher of the
-  # real entry (still its own file, so an override written over it cannot reach the repo).
-  printf '#!/bin/sh\nexec "%s/.local/src/agent-ask/agent-ask" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
+  # agent-ask is a split tool behind a Rust front: the folder and the built front, as the repo has them.
+  sandbox_split_tool agent-ask shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.

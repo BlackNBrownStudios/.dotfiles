@@ -180,7 +180,7 @@ propose() {
 
 @test "session line: with no twin it files on the agent board without #requested, while a human line beside it still gets it" {
   sheet '- [ ] fix(ui): the pause menu flickers on resume #agent #from/ab12cd34\n- the gun sound is off\n' '- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #low #size/s"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #high #why/runtime-fault #size/s"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
@@ -281,7 +281,7 @@ propose() {
 
 @test "session line: the same line with a file verdict still files a row, and no improvements.md appears (negative control)" {
   sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #size/s"], "lane": "agent"}'
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #high #why/runtime-fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 1'
@@ -444,7 +444,6 @@ propose() {
 }
 
 @test "--priority writes the reason with the priority; an unknown reason, or one of another level, writes nothing" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo is off <!-- id:sc-7 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "upkeep"}' '{"n": 3, "priority": "low", "why": "nope"}' '{"n": 4, "priority": "low"}'
   run "$TRIAGE" --backlog --priority --project scratch
@@ -459,7 +458,6 @@ propose() {
 }
 
 @test "--priority --reasons asks every open row with no #why/, adds the reason and keeps the row's own priority" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [ ] the menu flickers #low #why/upkeep <!-- id:sc-5 -->\n- [/] the plan phase in flight #high <!-- id:sc-6 -->\n- [/] the jump is floaty #normal <!-- id:sc-7 -->\n- [/] the logo is off <!-- id:sc-8 -->\n'
   answer '{"n": 1, "priority": "high", "why": "runtime-fault"}' '{"n": 2, "priority": "low", "why": "upkeep"}' '{"n": 3, "priority": "normal", "why": "fault"}' '{"n": 4, "priority": "low", "why": "upkeep"}'
   answer_call 2 '{"n": 1, "priority": "low", "why": "upkeep"}'
@@ -487,7 +485,6 @@ propose() {
 }
 
 @test "--priority --reasons asks a row answered at another level once more, then writes its own level's closest reason and leaves it unasked" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
@@ -506,7 +503,6 @@ propose() {
 }
 
 @test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #normal <!-- id:sc-5 -->\n- [ ] the save is slow #high <!-- id:sc-4 -->\n'
   # by line: sc-5 is row 1, sc-4 row 2. sc-5's answer says high but its reason is a normal one;
   # sc-4's says normal, so it is asked again and answers a high reason.
@@ -527,7 +523,6 @@ propose() {
 }
 
 @test "--priority asks a row with no id and writes it by its line" {
-  export INBOX_PRIORITY_CMD=model-stub
   # A hand sub-row under a reasoned row, as the person writes them (apociseum, 2026-11-03).
   # Two rows of the same words cannot be told apart by their line, so neither is asked: the write
   # would fail every night.
@@ -545,7 +540,6 @@ propose() {
 }
 
 @test "--priority --reasons --retag high says a human row it would lower and keeps a row of another priority" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n- [ ] the save is slow #normal <!-- id:sc-4 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "runtime-fault"}'
   answer_call 2 '{"n": 1, "priority": "high", "why": "runtime-fault"}'

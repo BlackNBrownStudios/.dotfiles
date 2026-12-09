@@ -72,6 +72,9 @@ pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
+/// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
+/// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
+pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
 pub const COVERAGE_REFRESH: Duration = Duration::from_secs(300);
@@ -130,9 +133,9 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Ops,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
+        Tab::Ops,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -152,8 +155,8 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -506,6 +509,8 @@ pub enum Msg {
     SprintAcross(String, Box<hub_core::sprint_page::Across>),
     /// The Costs tab's one read of every source it cuts (hub_core::costs::read).
     Costs(Box<hub_core::costs::Costs>),
+    /// The Trader card's read of the paper accounts since midnight (hub_core::money::trader_today).
+    Trader(Vec<hub_core::money::Source>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
@@ -587,12 +592,13 @@ impl Read {
 }
 
 /// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
-/// and Infra's Providers, read beside each Infra read.
+/// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
     pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
+    pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
@@ -864,6 +870,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod trader;
 
 /// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
 #[derive(Clone, Copy, Debug, PartialEq)]
