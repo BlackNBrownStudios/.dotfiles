@@ -4,8 +4,8 @@
 //! (url_host, url_repo, host_is_github, main_checkout) stay in origin-repo.sh too, since bash reads
 //! them in loops and on a worker from text; the cases here are origin_repo.bats's, so the two agree.
 
-use std::path::{Path, PathBuf};
 use crate::cmd::stdout_of;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The files whose presence says Forgejo is the repo's canonical forge (home-config's mirror
