@@ -486,8 +486,11 @@ pub(super) fn followup_refusal(
         None => false,
     };
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
-    let rows = block.iter().filter(|l| md::is_open_task(l));
-    for (i, row) in rows.enumerate() {
+    let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
+    // Every row meets the gate before any meets the cap: triage keeps a gate refusal as an
+    // improvement and holds a cap refusal in the inbox (route.sh `file_routed`), so a split with one
+    // unevidenced row is refused by the gate even when an earlier row would meet a full cap.
+    for row in &rows {
         // A plan phase's pass and a verify pass's gap under its epic pass the gate
         // (gate::pass_admits); the cap holds both.
         if let Some(why) = crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated) {
@@ -495,10 +498,12 @@ pub(super) fn followup_refusal(
                 return Ok(Some(why));
             }
         }
+    }
+    if uncapped {
+        return Ok(None);
+    }
+    for (i, row) in rows.iter().enumerate() {
         // The rows this filing already wrote count against the day too.
-        if uncapped {
-            continue;
-        }
         if let Some(why) = crate::gate::cap_refusal(p, &canon, row, how.want, i)? {
             return Ok(Some(why));
         }
@@ -610,8 +615,8 @@ pub(super) fn carry_tags(old: &str, new: &str) -> String {
         })
 }
 
-/// The board gate kinds: the tags `agent-queue gate` reads on a row (its `gate_queue_tag` arms,
-/// plus `after/` and `outbox/`, which `cmd_gate` reads itself), and `desk/`, the class `requeue --hold` puts
+/// The board gate kinds: the tags `agent-queue gate` reads on a row (the fleet crate's `queue_tag` arms,
+/// plus `after/` and `outbox/`, which the gate verb reads itself (src/queue/gate.rs)), and `desk/`, the class `requeue --hold` puts
 /// beside a hold. Each is dispatch state, not words. A kind added there is added here.
 pub(super) const GATE_KINDS: [&str; 9] = [
     "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "outbox/", "desk/",
