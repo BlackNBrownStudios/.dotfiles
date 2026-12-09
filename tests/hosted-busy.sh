@@ -36,13 +36,14 @@
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
-# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout
-# and table steps run first); a retry that would pass it is not started, and an attempt past it
+# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout,
+# table and pick steps run first); a retry that would pass it is not started, and an attempt past it
 # gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
-# Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and two weights
-# jobs counting at the same moment (each about 10 s) still read the same count, so a burst can
-# overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
+# Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and a run is
+# unseen from its count until its weights job ends (tests.yml counts after the pick, in the job's
+# last step, so that is seconds), so two runs counting in that window read the same count and a
+# burst can overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
 # whole count at DEADLINE_S, so a down API fails the count inside the weights job's 3 minutes;
 # tests.yml then runs that pick wholly on the pool with a warning.
@@ -113,8 +114,8 @@ count_run() {
   local r=$1 n ids j a
   gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  # Planned, not created: weights done or still finishing (its notice can be out before the job
-  # ends; none yet reads 0) and no fast job listed, not even fast's skipped one. A list cut at 100
+  # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
+  # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. The job names are tests.yml's
   # (tests/unit/hosted_busy.bats pins both names).
   ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
