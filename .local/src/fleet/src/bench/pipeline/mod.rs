@@ -47,22 +47,8 @@ fn epoch(v: &Value) -> Option<i64> {
 }
 
 /// The whole minutes from `e` to `t`.
-fn mins(t: i64, e: f64) -> f64 {
+fn min_since(t: i64, e: f64) -> f64 {
     ((t as f64 - e) / 60.0).floor()
-}
-
-/// Minutes as 2d3h, 1h04m or 9m.
-fn mdur(x: f64) -> String {
-    let m = x.floor();
-    if m >= 1440.0 {
-        let m = m as i64;
-        format!("{}d{}h", m / 1440, m % 1440 / 60)
-    } else if m >= 60.0 {
-        let m = m as i64;
-        format!("{}h{:02}m", m / 60, m % 60)
-    } else {
-        format!("{}m", json::num(m))
-    }
 }
 
 /// Each value with its count, most first then by value (jq's `group_by(.)` then `sort_by(-n, .)`).
@@ -150,10 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn mdur_and_tally_read_as_the_entry_wrote_them() {
-        assert_eq!(mdur(9.7), "9m");
-        assert_eq!(mdur(64.0), "1h04m");
-        assert_eq!(mdur(3060.0), "2d3h");
+    fn tally_reads_as_the_entry_wrote_it() {
         let t = tally(["b", "a", "b", "c", "d"].iter().map(|s| st(s)).collect());
         assert_eq!(
             t.to_json(),

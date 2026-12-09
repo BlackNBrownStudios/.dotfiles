@@ -4,7 +4,7 @@
 use super::gates::{gates, promote};
 use super::ingest::{flow, Reg};
 use super::steps::{steps_now, Reads, Step};
-use super::{max_of, mdur, mins, num, obj, or_null, pct_rank, put, st};
+use super::{max_of, min_since, num, obj, or_null, pct_rank, put, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -35,7 +35,7 @@ impl<'a> Ctx<'a> {
     fn new(r: &'a Reads) -> Self {
         let held_min = match r.stop.at("since") {
             Value::Null => (r.headroom != Value::Null).then_some(0.0),
-            s => s.as_f64().map(|s| mins(r.t, s)),
+            s => s.as_f64().map(|s| min_since(r.t, s)),
         };
         let flows = (r.record.at("steps").items().iter())
             .map(|s| (s.at("step").text(), s))
@@ -281,13 +281,14 @@ fn bottleneck_of(rows: &[Value]) -> Value {
 /// The worst row in one line: its step, measure against its bound, why and what clears it.
 fn headline_of(w: &Value) -> Value {
     let id = w.or("step", w.at("stage")).clone();
+    let dur = |x: f64| agent_core::fmt::dur_min(Some(x.floor() as i64));
     let of = match (w.at("score").as_f64(), w.at("measure_bound").as_f64()) {
-        (Some(s), Some(b)) => format!(" ({}% of {})", json::num((s * 100.0).round()), mdur(b)),
+        (Some(s), Some(b)) => format!(" ({}% of {})", json::num((s * 100.0).round()), dur(b)),
         _ => String::new(),
     };
     // a stopped step with no age reads "stopped", where the old jq's mdur failed the whole snapshot
     let measure = w.at("measure").as_f64();
-    let md = measure.map_or(String::new(), |m| format!(" {}", mdur(m)));
+    let md = measure.map_or(String::new(), |m| format!(" {}", dur(m)));
     let m = match id.as_str() {
         Some("dispatch") if measure.is_some() && w.at("verdict").as_str() != Some("stopped") => {
             format!("held{md}{of}")

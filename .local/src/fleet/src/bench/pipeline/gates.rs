@@ -1,6 +1,6 @@
 //! The counts two stages carry: the dispatch stage's `gates` and the promote stage's `promote_24h`.
 
-use super::{counted, max_of, mins, num, obj, pct_index, st};
+use super::{counted, max_of, min_since, num, obj, pct_index, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -86,8 +86,8 @@ fn gate_rows(mut spans: Vec<(String, i64, Option<i64>)>, t: i64) -> Value {
         }
         let last = out.last_mut().expect("pushed above");
         match end {
-            None => last.1.push(mins(t, since as f64)),
-            Some(end) if end > t - 86_400 => last.2.push(mins(end, since as f64)),
+            None => last.1.push(min_since(t, since as f64)),
+            Some(end) if end > t - 86_400 => last.2.push(min_since(end, since as f64)),
             Some(_) => {}
         }
     }
@@ -201,7 +201,7 @@ pub(super) fn promote(ev: &[Event], t: i64, low_water: &Value, holder: &str) -> 
         ("refused", num(distinct(&with("refused")) as f64)),
         (
             "last_min",
-            last.map_or(Value::Null, |e| num(mins(t, e as f64))),
+            last.map_or(Value::Null, |e| num(min_since(t, e as f64))),
         ),
         ("by_board", by_board(&p)),
         ("why_top", why_top(ev)),
