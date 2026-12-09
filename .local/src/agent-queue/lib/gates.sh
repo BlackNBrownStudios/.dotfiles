@@ -703,7 +703,7 @@ nightly_pending() {
 # AQ_PR_TTL seconds. Why: a Forgejo PR read through gh failed on every pass, uncached: 5,241 REST
 # calls on 2026-11-14.
 pr_state() {
-  local ref="$1" f state dir
+  local ref="$1" f state dir list=""
   f="$AQ_PR_CACHE/$(printf '%s' "$ref" | tr '/#' '__')"
   if [ -f "$f" ]; then
     state="$(cat "$f")"
@@ -712,15 +712,17 @@ pr_state() {
     fi
   fi
   dir="$(so_pr_dir "$ref")"
-  if pr_listed_open "$ref" "$dir"; then state=OPEN
+  if list="$(pr_listed_open "$ref" "$dir")"; then state=OPEN
   else state="$(so_pr_view "$ref" "$dir" state .state)" || state=""
   fi
   mkdir -p "$AQ_PR_CACHE" && printf '%s\n' "$state" > "$f"
+  # An answer from the list is as old as the list, so a merge shows within one TTL, not two.
+  [ -z "$list" ] || touch -r "$list" "$f"
   echo "$state"
 }
 
-# pr_listed_open <owner/repo#N> <checkout> -- the PR is in its repo's open-PR list, which gh reads once
-# per repo per AQ_PR_TTL into $AQ_PR_CACHE/_open_<owner>_<repo>. Only a ref so_ref_forgejo reads on gh
+# pr_listed_open <owner/repo#N> <checkout> -> the list file, when the PR is in its repo's open-PR list,
+# which gh reads once per repo per AQ_PR_TTL into $AQ_PR_CACHE/_open_<owner>_<repo>. Only a ref so_ref_forgejo reads on gh
 # (rc 1) is listed; a Forgejo one is read alone as before. A failed read caches "unread", which names no
 # PR, so every PR falls to its own read and nothing is answered wrong. Why: one `pr view` per held PR
 # per TTL was 723 calls/h on the App (2026-12-08), which ran its 5,000 out and spilled onto the
@@ -738,7 +740,7 @@ pr_listed_open() {
       || echo unread > "$tmp"
     mv -f "$tmp" "$l"
   fi
-  grep -qx "${ref##*#}" "$l"
+  grep -qx "${ref##*#}" "$l" && printf '%s\n' "$l"
 }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes

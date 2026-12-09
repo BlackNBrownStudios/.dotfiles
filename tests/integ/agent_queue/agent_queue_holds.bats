@@ -861,6 +861,11 @@ p5 pr:Org/game#5 not merged
 p6 "
   assert_equal "$(grep -c '^gh pr list -R Org/game --state open' "$SANDBOX/gh.log")" 1
   assert_equal "$(grep '^gh pr view' "$SANDBOX/gh.log" | cut -d' ' -f1-4)" "gh pr view 6"
+  # An answer from a list read a minute ago is a minute old too, so a merge shows within one TTL.
+  touch -d '-60 seconds' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"; rm "$AGENT_QUEUE_PR_CACHE/Org_game_1"
+  "$AQ" list --json >/dev/null
+  assert_equal "$(stat -c %Y "$AGENT_QUEUE_PR_CACHE/Org_game_1")" "$(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game")"
+  assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")" 1
   # NEGATIVE CONTROL: the list fails, so each PR is read alone and still answers right.
   : > "$SANDBOX/gh.log"; rm -rf "$AGENT_QUEUE_PR_CACHE"
   printf '%s\n' 1 2 3 4 5 | while read -r n; do echo OPEN > "$SANDBOX/pr-$n"; done
