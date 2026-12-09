@@ -4,10 +4,17 @@
 //! Exit: 0 done; 1 the op's own no (no such item); EX_TEMPFAIL the lock stayed busy (the miss is
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
 //! EX_IOERR a write that failed. A wrapper reads any exit but 1 and EX_TEMPFAIL as fatal.
+//!
+//! `accounts` and `account-name [DIR]` are the Claude accounts file (agent-core's account.rs) for
+//! agent-queue's and fleet-dispatch's bash, which may call no tool but this one (shape-grow
+//! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
-use super::{admission, admitops, asks, gateops, hold, lock, miss, owners, store, tags};
+use super::{
+    addops, admission, admitops, asks, gateops, hold, lock, miss, owners, store, storyops, tags,
+};
 use crate::call::Call;
 use crate::clock;
+use agent_core::admission::Table;
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::os::fd::FromRawFd;
@@ -140,7 +147,7 @@ fn busy_named(t: &lock::Taker) -> i32 {
 /// `read` under the shared queue lock, taken and let go here, unless the caller holds one
 /// (`--held`) or there is no queue yet (lock_read's rule). `Err` is the exit for a lock that stayed
 /// busy, its miss written.
-fn read_shared<T>(
+pub(crate) fn read_shared<T>(
     c: &Call,
     dir: &Path,
     read: impl FnOnce() -> T,
@@ -272,8 +279,8 @@ fn op_ask_options(c: &Call) -> Result<i32, String> {
     let root = asks_root(c)?;
     let id = c.word(0, "an ask id")?;
     let id = id.split('=').next().unwrap_or(id);
-    if let Some(text) = asks::read(&root, id) {
-        lines(&asks::options(&text));
+    if let Some(ask) = asks::read(&root, id) {
+        lines(&asks::options(&ask));
     }
     Ok(0)
 }
@@ -281,7 +288,7 @@ fn op_ask_options(c: &Call) -> Result<i32, String> {
 /// An ask's options for the tag ops: none for an id with no ask.
 pub(crate) fn options_of(root: &Path, id: &str) -> Vec<String> {
     asks::read(root, id)
-        .map(|t| asks::options(&t))
+        .map(|a| asks::options(&a))
         .unwrap_or_default()
 }
 
@@ -321,14 +328,7 @@ fn op_pull_ok(c: &Call) -> Result<i32, String> {
     if sig.is_empty() {
         return Ok(EX_NO);
     }
-    let Ok(table) = admission::Table::load() else {
-        eprintln!(
-            "admission: {} is unreadable, so no intake exemption applies (the overlay's .config/agentctl/admission.json)",
-            admission::file().display()
-        );
-        return Ok(EX_NO);
-    };
-    match table.pull_ok(&sig) {
+    match admission::pull_ok(&Table::load_or_none(), &sig) {
         Some(ok) => Ok(i32::from(!ok)),
         None => Err(format!("pull-ok: no such signal in {}", sig.join(","))),
     }
@@ -338,21 +338,12 @@ fn op_pull_ok(c: &Call) -> Result<i32, String> {
 /// and exempts nothing.
 fn op_admission_exempt(c: &Call) -> Result<i32, String> {
     let id = c.word(0, "a row id")?;
-    match admission::Table::load() {
-        Ok(t) => Ok(i32::from(!t.exempt(id))),
-        Err(_) => {
-            eprintln!(
-                "admission: {} is unreadable, so no intake exemption applies (the overlay's .config/agentctl/admission.json)",
-                admission::file().display()
-            );
-            Ok(EX_NO)
-        }
-    }
+    Ok(i32::from(!Table::load_or_none().on(id)))
 }
 
 /// `admission-rows`: the table, a tab line a row; exit 1 with why when it cannot be read.
 fn op_admission_rows(_: &Call) -> Result<i32, String> {
-    match admission::Table::load() {
+    match Table::load() {
         Ok(t) => {
             lines(&t.listing());
             Ok(0)
@@ -535,7 +526,6 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
-        "plan-phase" => &["--line"],
         "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
@@ -577,13 +567,23 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
         "overlaps" => op_overlaps(c),
-        "plan-phase" => Ok(
-            owners::task_plan_phase(c.need("--line")?).map_or(EX_NO, |(f, n)| {
-                println!("{f}\t{n}");
-                0
-            }),
-        ),
         "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
+        "accounts" if c.words.is_empty() => {
+            print!(
+                "{}",
+                crate::acct::accounts::accounts_lines(&agent_core::account::load())
+            );
+            Ok(0)
+        }
+        "account-name" if c.words.len() <= 1 => {
+            let dir = c.words.first().map_or("", String::as_str);
+            println!(
+                "{}",
+                agent_core::account::name_of(dir, &agent_core::account::load())
+            );
+            Ok(0)
+        }
+        op @ ("accounts" | "account-name") => Err(format!("store: {op}: too many words")),
         op => Err(format!("store: no op {op}")),
     }
 }
@@ -618,7 +618,11 @@ pub fn run(args: &[String]) -> i32 {
     };
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // An op module checks its own flags.
-        if let Some(r) = gateops::op(&c).or_else(|| admitops::op(&c)) {
+        if let Some(r) = gateops::op(&c)
+            .or_else(|| admitops::op(&c))
+            .or_else(|| addops::op(&c))
+            .or_else(|| storyops::op(&c))
+        {
             return r;
         }
         // lock-miss is a user's verb: it says its own usage.
@@ -676,8 +680,6 @@ mod tests {
         );
         assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
         assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
-        assert_eq!(exit(d, &["plan-phase", "--line", "P6 of /p/x.md"]), 0);
-        assert_eq!(exit(d, &["plan-phase", "--line", "fix it"]), EX_NO);
         assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 

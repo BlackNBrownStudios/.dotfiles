@@ -57,9 +57,10 @@ land_row() {
 # row_done_items -- ROW_DONE: every done queue item that names a row and a PR, a JSON object a line,
 # read once a process (about 2 s over every done item) and only by a pass that needs it.
 row_done_items() {
-  [ -z "${ROW_DONE_READ:-}" ] || return 0
-  ROW_DONE=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
-  ROW_DONE_READ=1
+  [ -z "${ROW_DONE+set}" ] || return 0
+  local d
+  d=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
+  ROW_DONE=$d
 }
 
 # promote_cut <project> <id> -- exit 0 when the row's promote stopped between its two writes: in the notes ingest
@@ -390,7 +391,13 @@ settle_answered_gates() {
         # did not answer, so the next pass reads it again. 1: no merged PR, so the work is not done.
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
-        [ "$rc" = 1 ] && ! cancelled_by_human "$rsn" || continue 2
+        [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" || continue 2
+        if cancelled_by_human "$rsn"; then
+          # Their words close the row only when they say so, dated, and no other gate still holds it; a row
+          # left on the dead gate stays for starved, as does one on a cancelled decision sheet (ar-8367).
+          [ -n "$sheet" ] || ! cancel_closes_row "$rsn" "$t" "$g" || drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+          continue 2
+        fi
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
         if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
         else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
@@ -422,7 +429,7 @@ dead_rows() {
     ids=()
     for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
     more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
-    json=$(jq -c --argjson m "$more" '.rows += ($m.rows // [])' <<<"$json") || return 1
+    json=$(jq -c --slurpfile m <(printf '%s\n' "$more") '.rows += ($m[0].rows // [])' <<<"$json") || return 1
     want=()
     for c in $(jq -r '.rows[]? | .dup // empty' <<<"$more"); do
       [ -n "${SEEN[$c]:-}" ] || { SEEN[$c]=1; want+=("$c"); }
@@ -537,8 +544,69 @@ follow_moved_gates() {
 # cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
 # (fleet-asks, "Stuck asks"): the human deciding, not nobody, so neither the ask nor a sheet's rows are posed
 # again. Posed again, it asked what they had dismissed (8 of 25 re-posts by 2026-12-08, 5gadqT came back as
-# YykHNN). The row keeps its dead gate, so starved (stuck_rows) lists it, as for a re-post cancelled again.
+# YykHNN). Its row stays on the dead gate for starved (stuck_rows), unless cancel_closes_row says their words close it
+# (db-724 on uK4PEW kept starved red, ar-5747).
 cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
+
+# cancel_closes_row <closed reason> <row tags> <dead gate> -- true when the cancel is the human's dated words
+# ("human <date>: ...", an agent can write "the human:") and they say to close or skip the work, and no other gate
+# of the row is still pending. "releases are not human rows" says the question was wrong, not that the work is.
+cancel_closes_row() {
+  local rsn=$1 t=$2 dead=$3 g
+  [[ $rsn =~ ^human\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*: ]] || return 1
+  grep -Eiq "$SETTLE_SKIP_RE|\b(close|closed)\b" <<<"${rsn#*:}" || return 1
+  for g in $t; do
+    [ "$g" != "$dead" ] && [ -n "${GATE_ST[$g]+x}" ] && [ "${GATE_ST[$g]}" != dead ] && return 1
+  done
+  return 0
+}
+
+# drop_cancelled_row <profile> <project> <row id> <gate> <ask id> <closed reason> -- the human's cancel closes the
+# row it gated, as their skip does (settle_other_answer). The gate is written without its #, which reads as a tag.
+drop_cancelled_row() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 rsn=$6 why
+  why="ask $aid was cancelled, and its gate $g waited on it: $rsn"
+  if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+    logline "dropped $p row $id: $why"
+  else
+    say "settle_answered_gates: could not drop $p row $id ($why)"
+  fi
+}
+
+# settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> -- a
+# row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row plus a hold, the ask closed
+# with `routed_hold:`). That ask is never posed again: a post files a second hold and row for the same act, and with
+# the hold gone a new one each time (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled after
+# it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the act is
+# off whatever its hold says, own or joined: the row keeps its dead gate for starved, dropped only when the human's
+# dated words say close (cancel_closes_row). Otherwise its gate follows the hold: a standing hold gates the row
+# (#hold/<hold>), and a hold gone means the human did the act, so the dead gate comes off. A hold agent-hold cannot
+# read leaves the row for the next pass. Returns 1, doing nothing, for an ask never routed, which the caller settles
+# as any cancel.
+settle_routed_gate() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 rh rc=0
+  rh=$(sed -n '/^routed_hold: */{s///p;q;}' <<<"$ask")
+  [ -n "$rh" ] || return 1
+  if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
+    [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
+    cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g" && drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+    return 0
+  fi
+  agent-hold check --no-caller "$rh" </dev/null >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0|1) ;; *) say "settle_answered_gates: hold $rh of routed ask $aid could not be read ($p row $id)"; return 0 ;; esac
+  if [ "$rc" = 1 ]; then
+    if np "$prof" ptask "$p" --agent tag --add "hold/$rh" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+      logline "moved $p row $id from #$g to #hold/$rh: ask $aid was routed to the human's sheet as that hold"
+    else
+      say "settle_answered_gates: could not retag $p row $id from #$g to #hold/$rh"
+    fi
+  elif np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+    logline "took #$g off $p row $id: ask $aid was routed as hold $rh, which the human released"
+  else
+    say "settle_answered_gates: could not take #$g off $p row $id"
+  fi
+  return 0
+}
 
 repose_ask() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
@@ -764,6 +832,6 @@ epic_verify_task() {
   echo "Verify epic $3 on $2: \"$4\". Every leaf has landed, so it waits on proof of its outcome, and a PR only proves a leaf landed."
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
-  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off), leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
+  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }

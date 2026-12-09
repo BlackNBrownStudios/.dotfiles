@@ -59,7 +59,7 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger; quarantine: Sentinel's, taken on any machine), never the bulk logs.
+    # What a write hook (--now) commits: the coordination state (intake: the per-host ledger `notes log` reads; quarantine: Sentinel's, taken on any machine), never the bulk logs.
     NOW_PATHS=(queue asks presence lease-ready intake quarantine)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
@@ -539,20 +539,25 @@ cmd_merge_lesson() {
 # plain union keeps both ticked copies of the phase line (ar-7188).
 cmd_merge_plan() {
   [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
-  local tmp rc=0
+  local tmp rc
   tmp=$(mktemp) || return 1
-  git merge-file -q -p "$2" "$1" "$3" > "$tmp" || rc=$?
-  if [ "$rc" != 0 ]; then
-    # A count of conflicts is 1..127; an error (a binary side) is 255 and settles nothing.
-    [ "$rc" -lt 128 ] || { rm -f "$tmp"; return 1; }
-    rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$tmp.d3" || rc=$?
-    [ "$rc" -lt 128 ] || { rm -f "$tmp" "$tmp.d3"; return 1; }
-    awk -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$tmp.d3" > "$tmp" || { rm -f "$tmp" "$tmp.d3"; return 1; }
-    rm -f "$tmp.d3"
-  fi
-  cat "$tmp" > "$2"
+  settle_merge "$1" "$2" "$3" "$tmp" && cat "$tmp" > "$2"
   rc=$?
   rm -f "$tmp"
+  return "$rc"
+}
+
+# settle_merge <base> <ours> <theirs> <out> [awk -v args]: the text merge into <out>; each conflicted hunk settles by
+# merge-plan.awk (cmd_merge_plan, cmd_merge_board). A count of conflicts is 1..127; an error (a binary side) is 255.
+settle_merge() {
+  local rc=0
+  git merge-file -q -p "$2" "$1" "$3" > "$4" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" -lt 128 ] || return 1
+  rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$4.d3" || rc=$?
+  [ "$rc" -lt 128 ] && awk "${@:5}" -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$4.d3" > "$4"
+  rc=$?
+  rm -f "$4.d3"
   return "$rc"
 }
 
@@ -612,7 +617,8 @@ proj_hi() {
 #     project at HEAD and each remote tip (the other host's row is already published), and every other
 #     mention of the old id on a line this side added (`#after/`, `#of/`, `#from/`) follows it. A clash across
 #     two files of a project is cross_renumber's: git runs this driver only on a file both sides changed.
-#  2. The text merge; a conflict in it falls back to the union of both sides' lines.
+#  2. The text merge, each conflicted hunk settled by merge-plan.awk's `board` rule (settle_merge). The union it
+#     replaced put back outbox lines one host consumed beside the other's append: filed twice (ar-8531).
 #  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's;
 #     when both do, the one whose checkbox moved off the base's, and of two moves the close (ar-6521: a
 #     host's start beat the other host's merged close, and the row stood open with its work landed), else
@@ -662,11 +668,7 @@ cmd_merge_board() {
   if [ -s "$tmp/pairs" ]; then
     rename_ids "$tmp/pairs" "$1" "$2" > "$tmp/ours" && cat "$tmp/ours" > "$2" || { rm -rf "$tmp"; return 1; }
   fi
-  git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"
-  if [ $? -ne 0 ]; then
-    git merge-file -q -p --union "$2" "$1" "$3" > "$tmp/out"
-    [ $? -lt 128 ] || { rm -rf "$tmp"; return 1; }
-  fi
+  settle_merge "$1" "$2" "$3" "$tmp/out" -v board=1 || { rm -rf "$tmp"; return 1; }
   awk -v re="$rowid" -F'\t' '
     # box <line>: its checkbox character, "x" for a closed row
     function box(s) { return match(s, /^[ \t]*- \[.\]/) ? tolower(substr(s, RSTART + RLENGTH - 2, 1)) : "" }
@@ -693,7 +695,7 @@ cmd_merge_board() {
         if (id == "" || !(id in keep)) { print L[i]; continue }
         if (ord[i] != keep[id]) { if (isrow[i] && !(id in said)) { said[id] = 1; print id > "/dev/stderr" } continue }
         print L[i]
-        # A union of two edits of one row puts its note after the last copy, which may be the dropped one.
+        # A settled hunk of two edits of one row puts its note after the last copy, which may be the dropped one.
         if (isrow[i] && !((id, keep[id]) in hascont))
           for (j = 1; j <= k[id]; j++) if (j != keep[id] && ((id, j) in hascont)) {
             for (m = 1; m <= n; m++) if (who[m] == id && ord[m] == j && !isrow[m]) print L[m]

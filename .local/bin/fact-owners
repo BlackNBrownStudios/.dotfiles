@@ -102,7 +102,7 @@ def fn_body(path, fn):
 
 
 def takes_flock(path, fn):
-    pat = r"\bflock\b" + (r"|\.(try_)?lock\(\)" if path.endswith(".rs") else "")
+    pat = r"\bflock\b" + (r"|\.(try_)?lock\(\)|\bflock_within\b" if path.endswith(".rs") else "")
     return any(re.search(pat, ln) for ln in code_lines(fn_body(path, fn)))
 
 
@@ -231,7 +231,10 @@ def check_cells(doc):
             bad.append(f"{r['fact']}: no writer {file}")
             continue
         lk = "-" if r["lock"] == "-" else (spans(r["lock"]) or ["-"])[0]
-        if lk != "-" and not takes_flock(os.path.join(root, file), lk):
+        lfile = file
+        if ":" in lk:
+            lfile, lk = lk.split(":", 1)
+        if lk != "-" and not takes_flock(os.path.join(root, lfile), lk):
             bad.append(f"{r['fact']}: its lock {lk} takes no flock")
         for fn in fns:
             f = file

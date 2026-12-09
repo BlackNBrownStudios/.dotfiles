@@ -14,6 +14,8 @@
 #   fleet-lease holder [--lease L]  the holder held reads (this machine's or another's name, alone),
 #                                no network: exit 0 a live holder known, 2 none
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
+#   fleet-lease units [--lease L]  the systemd user units its holder runs as the lease's singletons, one a line
+#                                (fleet-dispatch mem keeps memory for them on the holder)
 #   fleet-lease homes            HOMES_FILE's machines, first choice first (fleet-node ready checks it
 #                                can log in to each)
 #   fleet-lease check [--lease L]  the watch probe, from any machine: exit 0 the remote that decides
@@ -495,11 +497,13 @@ cmd_status() {
     if [ "$tip" = - ]; then out+=("$r: no lease yet")
     elif [ "$e" -le "$t" ]; then out+=("$r: free, $h's lease lapsed at $(hm "$e")")
     else out+=("$r: $h holds it until $(hm "$e")$([ "$h" != "$ME" ] || echo ' (this machine)')"); fi
+    # bounded: a number, flag or timestamp
     json+=("$(jq -nc --arg r "$r" --arg h "$h" --argjson e "$e" --argjson t "$t" \
       '{remote: $r, reached: true, holder: (if $h == "-" then null else $h end), expires: $e, live: ($e > $t)}')")
   done
   if [ "${1:-}" = --json ]; then
-    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson cand "$([ -f "$NOLEASE" ] && echo false || echo true)" '{me: $me, lease: $lease, held: $held, candidate: $cand, remotes: .}'
+    # bounded: the held trainee routes, a handful
+    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --slurpfile cand <(printf '%s\n' "$([ -f "$NOLEASE" ] && echo false || echo true)") '{me: $me, lease: $lease, held: $held, candidate: $cand[0], remotes: .}'
   else
     if held; then echo "this machine ($ME) holds the $NAME lease"
     elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"
@@ -518,6 +522,7 @@ cmd_check() {
   j=$(cmd_status --json) || { echo "unreadable: fleet-lease status failed"; exit 2; }
   jq -e '[.remotes[] | select(.reached)] | length > 0' <<<"$j" >/dev/null ||
     { echo "unreadable: no lease remote answered"; exit 2; }
+  # bounded: a number, flag or timestamp; a numeric setting
   faults=$(jq -r --argjson t "$(now)" --argjson m "$MARGIN_S" '
     ([.remotes[] | select(.reached)][0]) as $d
     | (if .held == ($d.holder == .me) then empty
@@ -538,8 +543,9 @@ case "${1:-}" in
   holder) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease holder [--lease L]"; cmd_holder ;;
   status) shift; pick_lease "$@"; cmd_status "${ARGS[@]}" ;;
   check) shift; pick_lease "$@"; cmd_check ;;
+  units) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease units [--lease L]"; units ;;
   homes) homes ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;
-  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | homes (held, tenure, holder, status and check take --lease <${LEASES// /|}>)" ;;
+  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | units | homes (held, tenure, holder, status, check and units take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac
