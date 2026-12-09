@@ -320,7 +320,7 @@ cause_tries() {
 # row. 2026-11-20 (ar-4064): tries were counted over the whole window, so a watch that cleared and
 # tripped again found its tries spent by an earlier trip, and 12 of 22 tripped watches had no owner.
 # A watch that flaps gets TRIAGE_FIX_TRIES items and one escalation a trip by design (every trip has an owner, ar-1531);
-# only a trip that outlasts watch_after is a red, which bounds how often that can be. On an alert route the
+# only a trip that outlasts its patience (reds.sh reds_watch) is a red, which bounds how often that can be. On an alert route the
 # owner of a later trip can be the ask an earlier trip's item recorded (triage_ask_stands), not a new item.
 watch_trip() {
   local n

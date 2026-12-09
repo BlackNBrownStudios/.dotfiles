@@ -28,6 +28,8 @@ struct RegMatch {
 struct RegexT([u8; 256]);
 
 const REG_EXTENDED: c_int = 1; // mechanism: the same on glibc, musl and macOS
+const REG_ICASE: c_int = 2; // mechanism: the same on glibc, musl and macOS
+const REG_NOTBOL: c_int = 1; // mechanism: the same on glibc, musl and macOS
 #[cfg(target_os = "macos")]
 const LC_ALL: c_int = 0; // mechanism: <locale.h>
 #[cfg(not(target_os = "macos"))]
@@ -75,14 +77,63 @@ pub struct Ere(Option<Box<RegexT>>);
 
 impl Ere {
     pub fn new(pat: &str) -> Ere {
+        Ere::compile(pat, REG_EXTENDED)
+    }
+
+    /// Case folded, as `grep -iE` matches.
+    pub fn icase(pat: &str) -> Ere {
+        Ere::compile(pat, REG_EXTENDED | REG_ICASE)
+    }
+
+    fn compile(pat: &str, flags: c_int) -> Ere {
         locale();
         let Ok(c) = CString::new(pat) else {
             return Ere(None);
         };
         let mut re = Box::new(RegexT([0; 256]));
         // SAFETY: re is a buffer larger than regex_t on every libc; regcomp fills it.
-        let rc = unsafe { regcomp(&mut *re, c.as_ptr(), REG_EXTENDED) };
+        let rc = unsafe { regcomp(&mut *re, c.as_ptr(), flags) };
         Ere((rc == 0).then_some(re))
+    }
+
+    /// The byte span of the first match in `text[from..]`, as offsets into `text`; past the start
+    /// `^` does not match (REG_NOTBOL), and `\b` reads `from` as a line start, so a pattern that
+    /// opens on a word boundary must not be resumed mid-word.
+    fn find_at(&self, text: &[u8], from: usize) -> Option<(usize, usize)> {
+        let re = self.0.as_ref()?;
+        let c = CString::new(&text[from..]).ok()?;
+        let mut m = [RegMatch { so: -1, eo: -1 }; 1];
+        let flags = if from > 0 { REG_NOTBOL } else { 0 };
+        // SAFETY: re was compiled by regcomp; m holds one entry.
+        let rc = unsafe { regexec(&**re, c.as_ptr(), 1, m.as_mut_ptr(), flags) };
+        (rc == 0 && m[0].so >= 0).then(|| (from + m[0].so as usize, from + m[0].eo as usize))
+    }
+
+    /// sed's `s/<re>/<with>/` (`all`: `s///g`), `with` taken literally: each match, leftmost
+    /// longest, left to right, the search going on after it; an empty match moves on one byte. Over
+    /// bytes, since under the C locale a match may end inside a character.
+    pub fn replace(&self, text: &str, with: &str, all: bool) -> String {
+        let t = text.as_bytes();
+        let mut out = Vec::with_capacity(t.len());
+        let mut at = 0;
+        while at <= t.len() {
+            let Some((a, b)) = self.find_at(t, at) else {
+                break;
+            };
+            out.extend_from_slice(&t[at..a]);
+            out.extend_from_slice(with.as_bytes());
+            at = b;
+            if a == b {
+                out.extend_from_slice(t.get(b..=b).unwrap_or_default());
+                at += 1;
+            }
+            if !all {
+                break;
+            }
+        }
+        out.extend_from_slice(t.get(at..).unwrap_or_default());
+        String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
 
     /// The byte span of each group of the first match (group 0 the whole match), `None` for a
@@ -158,6 +209,29 @@ mod tests {
             Ordering::Less,
             "a NUL compares by bytes"
         );
+    }
+
+    #[test]
+    fn replace_runs_as_sed_s_does() {
+        let n = Ere::new("[0-9]+");
+        assert_eq!(n.replace("a1 b22 c", "N", true), "aN bN c");
+        assert_eq!(n.replace("a1 b22 c", "N", false), "aN b22 c");
+        assert_eq!(n.replace("none", "N", true), "none");
+        let start = Ere::new("^x");
+        assert_eq!(
+            start.replace("xxx", "y", true),
+            "yxx",
+            "^ matches only at the start"
+        );
+        let empty = Ere::new("z*");
+        assert_eq!(empty.replace("ab", "-", true), "-a-b-");
+        let hex = Ere::new(r"\b[0-9a-f]{7,}\b");
+        assert_eq!(
+            hex.replace("at deadbeef1 and cafebabe0x", "H", true),
+            "at H and cafebabe0x"
+        );
+        assert!(Ere::icase("error").is_match("FATAL ERROR here"));
+        assert!(!Ere::new("error").is_match("FATAL ERROR here"));
     }
 
     #[test]

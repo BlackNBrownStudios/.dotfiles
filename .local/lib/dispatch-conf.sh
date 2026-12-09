@@ -50,7 +50,7 @@ dispatch_switches_off() {
 
 # dispatch_off_list -> the DISPATCH_OFF_PROJECTS value: the environment's when it is set (a test, a hand override),
 # else the pages' #dispatch/off tags; rc 1 when dispatch_switches cannot read them. agentctl-release-cut and
-# fleet-bench's off watches (watch_off, the PR classes) read the list through this.
+# fleet-bench's off watches (reds.sh reds_watch, the PR classes) read the list through this.
 dispatch_off_list() {
   local sw
   [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || { printf '%s\n' "$DISPATCH_OFF_PROJECTS"; return 0; }

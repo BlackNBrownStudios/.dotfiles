@@ -7,7 +7,10 @@
 //! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
+use super::routes::{is_space, listed, watch_key, Ctx};
+use super::watch::{self, Sed};
 use crate::clock::c_space;
+use crate::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -310,6 +313,337 @@ pub fn watch_since(watch_state: &Path, watch: &str) -> Result<Option<String>, St
         .then(|| String::from_utf8_lossy(first).into_owned()))
 }
 
+/// A text cut to at most `n` bytes, as `cut -c1-n` cuts, kept whole at a character's start so the
+/// row stays UTF-8.
+fn cut(s: &str, n: usize) -> &str {
+    let mut end = s.len().min(n);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
+/// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
+/// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
+/// case-folded `err_re` matches (`grep -aiE`), tabs and CRs dropped, `<name> TAB <err start> TAB
+/// <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it fed read none.
+pub fn log_lines(sd: &Path, since: i64, err_re: &str) -> Result<Vec<u8>, String> {
+    use crate::json::{self, Value};
+    use std::cmp::Ordering;
+    use std::io::{Read, Seek, SeekFrom};
+    let ledger = sd.join("runs.jsonl");
+    let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    let Ok(runs) = json::stream(&String::from_utf8_lossy(&b))
+        .map(|r| r.map(|(v, _)| v))
+        .collect::<Result<Vec<Value>, _>>()
+    else {
+        return Ok(Vec::new());
+    };
+    let (zero, from) = (Value::Num(0.0), Value::Num(since as f64));
+    let mut kept = Vec::new();
+    for r in &runs {
+        if json::cmp(r.or("finished", &zero), &from) == Ordering::Less {
+            continue;
+        }
+        // jq's `.err[0]` fails the whole read on a run that is no object or an err that is no array
+        let err = r.at("err");
+        if !matches!(r, Value::Obj(_) | Value::Null) || !matches!(err, Value::Arr(_) | Value::Null)
+        {
+            return Ok(Vec::new());
+        }
+        let at = |i: usize| err.items().get(i).and_then(Value::as_f64);
+        if matches!((at(0), at(1)), (Some(a), Some(b)) if b >= a) {
+            kept.push(r);
+        }
+    }
+    kept.sort_by(|a, b| json::cmp(a.at("finished"), b.at("finished")));
+    let tsv = |v: &Value| match v {
+        Value::Null => String::new(),
+        Value::Str(s) => s
+            .replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r"),
+        v => v.to_json(),
+    };
+    let (re, norm) = (Ere::icase(err_re), Sed::log_norm());
+    let mut out = Vec::new();
+    for r in kept {
+        let err = r.at("err");
+        let (name, a_text, b_text) = (
+            tsv(r.at("name")),
+            tsv(&err.items()[0]),
+            tsv(&err.items()[1]),
+        );
+        // the bash read each through `[ -ge ]`, which takes a whole number only
+        let (Ok(a), Ok(b)) = (a_text.parse::<i64>(), b_text.parse::<i64>()) else {
+            continue;
+        };
+        let f = sd.join(format!("{name}.stderr.log"));
+        let Ok(mut file) = std::fs::File::open(&f) else {
+            continue;
+        };
+        if name.is_empty()
+            || file
+                .metadata()
+                .map_or(true, |m| (m.len() as i128) < i128::from(b))
+        {
+            continue;
+        }
+        out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
+        if b <= a || a < 0 {
+            continue;
+        }
+        let mut range = Vec::new();
+        if file.seek(SeekFrom::Start(a as u64)).is_err()
+            || file.take((b - a) as u64).read_to_end(&mut range).is_err()
+        {
+            continue;
+        }
+        for line in range.split(|&c| c == b'\n') {
+            if line.is_empty() || !re.is_match(&String::from_utf8_lossy(line)) {
+                continue;
+            }
+            // tr -d '\t\r', and bash's read drops a NUL
+            let line: Vec<u8> = line
+                .iter()
+                .copied()
+                .filter(|c| !matches!(c, b'\t' | b'\r' | 0))
+                .collect();
+            out.extend_from_slice(format!("{name}\t{a_text}\t").as_bytes());
+            out.extend_from_slice(norm.run(&String::from_utf8_lossy(&line)).as_bytes());
+            out.push(b'\t');
+            out.extend_from_slice(&line);
+            out.push(b'\n');
+        }
+    }
+    Ok(out)
+}
+
+/// What the watch half of triage_rows, watch_keys and watch_tripped_since read beside the routes
+/// settings: the store's quarantine dir (empty when it could not be found), the off projects
+/// (`None` when dispatch_off_list could not read them), the priority words (priority.sh's
+/// PRIO_WORDS, most urgent first), the patience at TRIP (TRIAGE_WATCH_AFTER, and
+/// TRIAGE_WATCH_HIGH_AFTER at high) and the alerts the aggregate watch lists (triage_alerts' lines).
+pub struct WatchReds {
+    pub ctx: Ctx,
+    pub quarantine: String,
+    pub off: Option<String>,
+    pub prio: Vec<String>,
+    pub after: i64,
+    pub high_after: i64,
+    pub alerts: String,
+}
+
+impl WatchReds {
+    fn manifest(&self, n: &str) -> String {
+        format!("{}/{n}.yaml", self.ctx.watches)
+    }
+
+    fn state_file(&self, n: &str, ext: &str) -> Option<String> {
+        watch::cat(&format!("{}/{n}.{ext}", self.ctx.state))
+    }
+
+    /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
+    /// for a level that is no word, capped at high (a red is never urgent on its own).
+    fn rank(&self, level: &str) -> usize {
+        let at = |w: &str| self.prio.iter().position(|p| p == w);
+        let high = at("high").unwrap_or(0);
+        at(level).or_else(|| at("low")).unwrap_or(0).max(high)
+    }
+
+    /// watch_pri: the `#<word>` a red row at that watch level files at.
+    fn pri(&self, level: &str) -> String {
+        format!(
+            "#{}",
+            self.prio.get(self.rank(level)).map_or("", String::as_str)
+        )
+    }
+
+    /// watch_after: seconds a watch of that severity stays at TRIP before it is a red.
+    fn patience(&self, severity: &str) -> i64 {
+        match self.prio.get(self.rank(severity)).map(String::as_str) {
+            Some("high") => self.high_after,
+            _ => self.after,
+        }
+    }
+
+    /// watch_off: the watch's `project:` is one the human turned off; like a paused watch it is no
+    /// live red. Off projects that cannot be read are said and read as on, so the red still files.
+    fn off(&self, n: &str) -> bool {
+        let Some(p) = watch::field(&self.manifest(n), "project").filter(|p| !p.is_empty()) else {
+            return false;
+        };
+        match &self.off {
+            Some(list) => format!(" {list} ").contains(&format!(" {p} ")),
+            None => {
+                eprintln!("fleet-bench: watch {n}: the off projects (#dispatch/off) cannot be read, so it files as on");
+                false
+            }
+        }
+    }
+
+    /// watch_tripped_since: when the watch tripped, once it is past triage's patience for its
+    /// manifest's severity; never for a paused or an off watch, nor a stale TRIP (this host's Sentinel
+    /// stopped polling it: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high
+    /// hc-1376 on 11-30 while the lease holder read OK).
+    pub fn tripped_since(&self, n: &str, now: i64) -> Option<String> {
+        if watch::paused(&self.ctx.watches, n)
+            || self.state_file(n, "state").as_deref() != Some("TRIP")
+        {
+            return None;
+        }
+        let lastrun = self.state_file(n, "lastrun").unwrap_or_default();
+        if watch::is_stale(&self.manifest(n), &lastrun, now) || self.off(n) {
+            return None;
+        }
+        let since = self.state_file(n, "since")?;
+        let t: i64 = since
+            .parse()
+            .ok()
+            .filter(|_| since.bytes().all(|b| b.is_ascii_digit()))?;
+        (now - t >= self.patience(&watch::severity(&self.manifest(n)))).then_some(since)
+    }
+
+    fn alert_lines(&self) -> Vec<Vec<String>> {
+        self.alerts
+            .trim_end_matches('\n')
+            .split('\n')
+            .filter(|_| !self.alerts.trim_end_matches('\n').is_empty())
+            .map(|l| super::routes::tab_read(l, 2))
+            .collect()
+    }
+
+    /// The watch half of triage_rows: key, text and priority (tab-separated) for each watch held at
+    /// TRIP past its patience. A quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner
+    /// and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
+    /// filed now, as the why (ar-3916). The aggregate Alertmanager watch files a row for each
+    /// firing alert it lists instead of its own, so each alert has a cause and an item of its own.
+    pub fn rows(&self, now: i64) -> String {
+        let mut out = String::new();
+        let norm = Sed::log_norm();
+        for (_, n) in listed(&self.ctx.state, ".state") {
+            let Some(since) = self.tripped_since(&n, now) else {
+                continue;
+            };
+            let mut unc = None;
+            if watch::quarantine_open(&self.quarantine, &n, now) {
+                let Some(first) = watch::uncovered(&self.quarantine, &self.ctx.state, &n)
+                    .into_iter()
+                    .next()
+                else {
+                    continue;
+                };
+                let owner = watch::read_fields(&format!("{}/{n}.quarantine", self.quarantine))
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_default();
+                unc = Some((first, owner));
+            }
+            let pri = self.pri(&watch::trip_level(&self.manifest(&n), &self.ctx.state));
+            let alerts = self.alert_lines();
+            if n == self.ctx.alert_watch && !alerts.is_empty() {
+                let (w, day) = (
+                    &self.ctx.alert_watch,
+                    crate::clock::local_day(since.parse().unwrap_or(0)),
+                );
+                for f in alerts {
+                    let (name, id) = (&f[0], &f[1]);
+                    out.push_str(&format!(
+                        "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
+                    ));
+                }
+                continue;
+            }
+            let what = what(&self.manifest(&n));
+            let red = match &unc {
+                Some((l, _)) => l.clone(),
+                None => watch::red_lines(&format!("{}/{n}.out", self.ctx.state))
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default(),
+            };
+            let mut why = cut(&norm.run(&red).replace('#', ""), 100).to_string();
+            if let Some((_, owner)) = &unc {
+                why.push_str(&format!(" (not covered by the quarantine {owner} holds)"));
+            }
+            let title = self.ctx.watch_title(&n, &since);
+            let why = if why.is_empty() {
+                String::new()
+            } else {
+                format!(", why: {why}, evidence: watch-companion-loop list --long {n}")
+            };
+            let what = if what.is_empty() {
+                "no manifest".to_string()
+            } else {
+                what
+            };
+            out.push_str(&format!(
+                "{}\t{title}, expected: {what}{why}\t{pri}\n",
+                watch_key(&title)
+            ));
+        }
+        out
+    }
+
+    /// watch_keys: the row key of every watch in `state` (watch_title, its trip day from `.since`, else
+    /// 1970-01-01), less a paused or off one, and at TRIP less the aggregate alert watch while it lists
+    /// alerts (its alerts are its rows).
+    pub fn keys(&self, state: &str) -> String {
+        let mut out = String::new();
+        for (path, n) in listed(&self.ctx.state, ".state") {
+            if watch::cat(&path).as_deref() != Some(state)
+                || watch::paused(&self.ctx.watches, &n)
+                || self.off(&n)
+            {
+                continue;
+            }
+            if state == "TRIP" && n == self.ctx.alert_watch && !self.alert_lines().is_empty() {
+                continue;
+            }
+            let since = watch_since(Path::new(&self.ctx.state), &n)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "0".into());
+            out.push_str(&watch_key(&self.ctx.watch_title(&n, &since)));
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// A manifest's `what:`, one line or a folded block, its first sentence (the healthy state), cut to
+/// 100 bytes; empty for none.
+fn what(manifest: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let lines = super::routes::lines_of(manifest);
+    let mut on = false;
+    for l in &lines {
+        if let Some(rest) = l.strip_prefix("what:") {
+            let rest = rest.trim_start_matches(is_space);
+            let rest = rest
+                .strip_prefix('>')
+                .or_else(|| rest.strip_prefix('|'))
+                .map_or(rest, |r| r.strip_prefix('-').unwrap_or(r));
+            let rest = rest.trim_start_matches(is_space);
+            on = true;
+            if !rest.is_empty() {
+                parts.push(rest);
+            }
+        } else if on && l.starts_with(is_space) {
+            parts.push(l.trim_start_matches(is_space));
+        } else if on {
+            break;
+        }
+    }
+    let mut text: String = parts.iter().map(|p| format!("{p} ")).collect();
+    if let Some(i) = text.find(". ") {
+        text.truncate(i + 1);
+    }
+    cut(text.trim_end_matches(is_space), 100).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,5 +852,215 @@ mod tests {
         assert_eq!(watch_since(&d.0, "none"), Ok(None));
         std::fs::create_dir(d.0.join("dir.since")).unwrap();
         assert!(watch_since(&d.0, "dir").is_err());
+    }
+
+    #[test]
+    fn log_lines_reads_each_run_range_oldest_first_and_its_error_lines() {
+        let s = Scratch::new("triage-log-lines");
+        let log = "boot ok\nERROR: open \"/tmp/a b\" failed 12 times\nfine\n[12:00] error at deadbeef12\n";
+        write(&s.0.join("a.stderr.log"), log);
+        write(&s.0.join("b.stderr.log"), "short\n");
+        write(&s.0.join("c.stderr.log"), "old error\n");
+        let n = log.len();
+        write(
+            &s.0.join("runs.jsonl"),
+            &format!(
+                "{{\"name\":\"b\",\"finished\":300,\"err\":[0,99]}}\n\
+                 {{\"name\":\"a\",\"finished\":200,\"err\":[0,{n}]}}\n\
+                 {{\"name\":\"c\",\"finished\":50,\"err\":[0,9]}}\n\
+                 {{\"name\":\"a\",\"finished\":250,\"err\":[8,8]}}\n\
+                 {{\"name\":\"a\",\"finished\":260,\"err\":[9,3]}}\n"
+            ),
+        );
+        let out = String::from_utf8(log_lines(&s.0, 100, "error|fail").unwrap()).unwrap();
+        assert_eq!(
+            out,
+            "a\t0\n\
+             a\t0\tERROR: open \"Q\" failed N times\tERROR: open \"/tmp/a b\" failed 12 times\n\
+             a\t0\terror at H\t[12:00] error at deadbeef12\n\
+             a\t8\n",
+            "the old run, the reversed range and the range past its log's end are no run"
+        );
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"a\",\"finished\":200,\"err\":{}}\n",
+        );
+        assert_eq!(
+            log_lines(&s.0, 100, "error").unwrap(),
+            b"",
+            "jq failed on .err[0] of an object"
+        );
+        write(&s.0.join("runs.jsonl"), "not json\n");
+        assert_eq!(log_lines(&s.0, 100, "error").unwrap(), b"");
+        assert!(log_lines(&s.0.join("none"), 100, "error").is_err());
+    }
+
+    fn reds(s: &Scratch) -> WatchReds {
+        let d = s.0.display().to_string();
+        WatchReds {
+            ctx: Ctx::new(
+                &format!("{d}/routes"),
+                &format!("{d}/watches"),
+                &format!("{d}/state"),
+                &format!("{d}/skills"),
+                6,
+                "alertmanager-fleet",
+                "no-such-notes-command",
+                r"^check\(watch\): ([A-Za-z0-9._-]+)",
+                r"^check\([a-z0-9-]+\)$",
+            ),
+            quarantine: format!("{d}/quarantine"),
+            off: Some("game".into()),
+            prio: ["urgent", "high", "normal", "low"]
+                .map(String::from)
+                .to_vec(),
+            after: 3600,
+            high_after: 600,
+            alerts: String::new(),
+        }
+    }
+
+    fn tripped(s: &Scratch, n: &str, since: i64, manifest: &str, out: &str) {
+        write(&s.0.join(format!("watches/{n}.yaml")), manifest);
+        write(&s.0.join(format!("state/{n}.state")), "TRIP\n");
+        write(&s.0.join(format!("state/{n}.since")), &format!("{since}\n"));
+        // polled a second before the tests' now: fresh
+        write(&s.0.join(format!("state/{n}.lastrun")), "999999\n");
+        write(&s.0.join(format!("state/{n}.out")), out);
+    }
+
+    #[test]
+    fn a_watch_level_ranks_on_the_priority_words_capped_at_high() {
+        let s = Scratch::new("triage-watch-rank");
+        let r = reds(&s);
+        assert_eq!(r.pri("urgent"), "#high");
+        assert_eq!(r.pri("normal"), "#normal");
+        assert_eq!(r.pri("nonsense"), "#low");
+        assert_eq!(
+            (r.patience("high"), r.patience("urgent"), r.patience("low")),
+            (600, 600, 3600)
+        );
+    }
+
+    #[test]
+    fn a_watch_past_its_patience_files_a_row_with_its_what_and_why() {
+        let s = Scratch::new("triage-watch-rows");
+        let now = 1_000_000;
+        let disk = "what: >-\n  The disk has room. It is\n  checked hourly.\nseverity: high # paged\ninterval: 5m\n";
+        tripped(
+            &s,
+            "disk",
+            now - 700,
+            disk,
+            "noise\nRED disk 91% full at /var/lib\n",
+        );
+        tripped(&s, "young", now - 700, "what: fine\n", "boom\n");
+        tripped(
+            &s,
+            "away",
+            now - 7200,
+            "what: fine\nproject: game\n",
+            "boom\n",
+        );
+        tripped(&s, "nap", now - 7200, "what: fine\n", "boom\n");
+        write(&s.0.join("watches/nap.yaml.paused"), "");
+        tripped(&s, "bare", now - 7200, "severity: urgent\n", "\n");
+        write(&s.0.join("state/bare.level"), "low\n");
+        let r = reds(&s);
+        let title = |n: &str, t: i64| {
+            format!(
+                "check(watch): {n} tripped since {}",
+                crate::clock::local_day(t)
+            )
+        };
+        let (dt, bt) = (title("disk", now - 700), title("bare", now - 7200));
+        assert_eq!(
+            r.rows(now),
+            format!(
+                "{}\t{bt}, expected: no manifest\t#low\n\
+                 {}\t{dt}, expected: The disk has room., why: RED disk N% full at P, evidence: watch-companion-loop list --long disk\t#high\n",
+                watch_key(&bt),
+                watch_key(&dt),
+            ),
+            "young waits out normal's patience, away's project is off, nap is paused; bare's trip level sets its priority, its severity its patience"
+        );
+        assert_eq!(r.tripped_since("disk", now), Some((now - 700).to_string()));
+        write(
+            &s.0.join("state/disk.lastrun"),
+            &format!("{}\n", now - 3 * 300 - 1),
+        );
+        assert_eq!(r.tripped_since("disk", now), None, "a stale TRIP is no red");
+        assert_eq!(
+            r.keys("TRIP"),
+            format!(
+                "{}\n{}\n{}\n",
+                watch_key(&bt),
+                watch_key(&dt),
+                watch_key(&title("young", now - 700))
+            ),
+            "keys take every TRIP whatever its age, less a paused or off one"
+        );
+    }
+
+    #[test]
+    fn a_quarantine_holds_the_row_until_it_names_an_uncovered_red() {
+        let s = Scratch::new("triage-watch-quarantine");
+        let now = 1_000_000;
+        tripped(
+            &s,
+            "w",
+            now - 7200,
+            "what: up\n",
+            "RED a down\nRED b down\n",
+        );
+        write(
+            &s.0.join("quarantine/w.quarantine"),
+            &format!("{} kim {} because\n", now + 60, now - 60),
+        );
+        write(
+            &s.0.join("quarantine/w.quarantine.covers"),
+            "RED a down\nRED b down\n",
+        );
+        let r = reds(&s);
+        assert_eq!(r.rows(now), "");
+        write(&s.0.join("state/w.out"), "RED a down\nRED c 5 down\n");
+        let t = format!(
+            "check(watch): w tripped since {}",
+            crate::clock::local_day(now - 7200)
+        );
+        assert_eq!(
+            r.rows(now),
+            format!(
+                "{}\t{t}, expected: up, why: RED c N down (not covered by the quarantine kim holds), evidence: watch-companion-loop list --long w\t#normal\n",
+                watch_key(&t)
+            )
+        );
+    }
+
+    #[test]
+    fn the_alert_watch_files_a_row_for_each_alert_it_lists() {
+        let s = Scratch::new("triage-watch-alerts");
+        let now = 1_000_000;
+        tripped(
+            &s,
+            "alertmanager-fleet",
+            now - 7200,
+            "what: quiet\n",
+            "RED x\n",
+        );
+        let mut r = reds(&s);
+        r.alerts = "DiskFull\thost-a\nNodeDown\thost-b\n".into();
+        let day = crate::clock::local_day(now - 7200);
+        let row = |a: &str, id: &str| {
+            format!("check(alert): {a} {id} firing\tcheck(alert): {a} {id} firing, alertmanager-fleet tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long alertmanager-fleet\t#normal\n")
+        };
+        assert_eq!(
+            r.rows(now),
+            row("DiskFull", "host-a") + &row("NodeDown", "host-b")
+        );
+        assert_eq!(r.keys("TRIP"), "", "its alerts are its rows");
+        r.alerts = String::new();
+        assert!(r.rows(now).contains("expected: quiet, why: RED x"));
+        assert_eq!(r.keys("TRIP").lines().count(), 1);
     }
 }

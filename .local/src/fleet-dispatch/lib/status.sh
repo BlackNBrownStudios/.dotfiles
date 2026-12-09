@@ -133,7 +133,7 @@ cmd_starved() {
   # A dry trainee pool is named but does not trip: only the board's supply clears it, and an idle free
   # key costs nothing (ask 0BQraJ, 2026-11-27: it re-tripped six times from 11-24 with nothing to fix, ar-5747).
   # It prints first, and the stuck rows last on each return they alone trip (starved_side): triage
-  # files a red under the evidence's last line (watch_red_lines). A return that trips for more names
+  # files a red under the evidence's last line (fleet-bench's watch red lines, src/bench/watch.rs). A return that trips for more names
   # them before its own lines. 2026-11-29: a dead #after/ask- gate tripped this, and its row read
   # "trainee pool dry" (ar-5747).
   dry=$(trainee_dry "$cut")
@@ -241,7 +241,7 @@ starved_side() {
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
 # mighty-dawn Telemetry, P16). The record is taken before route, so rows newly out of contract at each pass, which route
 # then moves, are no streak. On a return only these trip, the KPI line is the evidence's last, so the red triage files
-# from it (watch_red_lines) signs the same whichever rows they are.
+# from it (fleet-bench's watch red lines) signs the same whichever rows they are.
 unowned_streak() {
   [ -f "$UNOWNED_LOG" ] || return 0
   tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" '
