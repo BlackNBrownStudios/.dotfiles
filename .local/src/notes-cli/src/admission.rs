@@ -25,6 +25,8 @@ pub const GATE_SPLIT: &str = "notes-gate-split";
 pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
 /// The evidence gate: fleet-dispatch's verify row of a landed epic, under that epic.
 pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
+/// The evidence gate: fleet-bench's keyed red at a reason of normal or above, by its owed origin `red`.
+pub const GATE_RED: &str = "notes-gate-red";
 /// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 /// The daily cap: the person's `--want` on a human channel.
@@ -35,6 +37,9 @@ pub const CAP_PERSON: &str = "notes-cap-person";
 pub const CAP_STORY: &str = "notes-cap-story";
 /// The daily cap: a plan's phase row, whose plan came in through a row the cap counted.
 pub const CAP_PLAN: &str = "notes-cap-plan";
+/// The daily cap and its count: a landed epic's verify row and its pass's gaps, by their owed origin
+/// `verify`. The per-project pause still holds them.
+pub const CAP_VERIFY: &str = "notes-cap-verify";
 /// The daily cap and the per-project pause: a row whose `#why/` is a reason at level urgent, a fault
 /// happening now. A `#why/` at high still waits.
 pub const CAP_URGENT: &str = "notes-cap-urgent";
@@ -157,11 +162,13 @@ mod tests {
             GATE_SPLIT,
             GATE_VERIFY_GAP,
             GATE_VERIFY_CHECK,
+            GATE_RED,
             GATE_HAND_TOOL,
             CAP_WANT,
             CAP_PERSON,
             CAP_STORY,
             CAP_PLAN,
+            CAP_VERIFY,
             CAP_URGENT,
             CAP_SPLIT,
             CAP_EPIC,

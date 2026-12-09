@@ -5,7 +5,9 @@
 # upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) of a triage row, by
 # its priority: a firing alert at #high is a firing-alert, which the board's daily cap never holds
 # (ar-4296); any other red at #high is a runtime fault, at #normal a fault, at #low a minor fault, and
-# a lesson at #low is upkeep. Every row it files carries one, since the nightly priority pass asks a
+# a lesson at #low is upkeep. A keyed red at normal or above passes the board's evidence gate, so a
+# #normal fault gets a row and an owner, never only an improvements.md line (notes-gate-red, ask KTWlyo);
+# the daily cap still holds it like any row. Every row it files carries one, since the nightly priority pass asks a
 # row with a priority but no reason only in its --reasons mode (a #normal watch row filed bare was a
 # prio_default, ar-6525). Any other priority files without one, and the pass judges it.
 upsert_why() {

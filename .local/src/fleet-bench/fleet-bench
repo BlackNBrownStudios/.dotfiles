@@ -1202,14 +1202,14 @@ def cell($label; $v): if $v == null then empty else "\($label)\($v)" end;
 # closed, dropped, reopened, followups, admitted, refused}}} from the ingest events (inflow_events) and the merge dates; churn_kpis reads the $d complete days
 # before the day of $at (a rate is never read from a part day), clipped to the record's first day.
 # filed: a row's first added or filed event, counted once; followups: those no runner or hand wrote, a session's own (its 8-hex id is the writer
-# and no origin); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
+# and no origin, or `verify`: a verify session's gap row, which notes stamps since ask KTWlyo); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
 # admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and turned away, as `notes ingest cap` counts them.
 CHURN_JQ='
 def churn_rows($merges; $cap):
   . as $ev
   | ([$ev[] | select(.action == "added" or .action == "filed")] | group_by(.id) | map(min_by(.ts))) as $arr
   | ([($arr[] | {d: .ts[0:10], k: "filed"}),
-      ($arr[] | select((.origin == null or .origin == "") and ((.by // "") | test("^[0-9a-f]{8}$"))) | {d: .ts[0:10], k: "followups"}),
+      ($arr[] | select((.origin == null or .origin == "" or .origin == "verify") and ((.by // "") | test("^[0-9a-f]{8}$"))) | {d: .ts[0:10], k: "followups"}),
       ($ev[] | select(.action == "done" or (.action == "settled" and (.pr // "") != "")) | {d: .ts[0:10], k: "closed"}),
       ($ev[] | select(.action == "dropped" or .action == "dup") | {d: .ts[0:10], k: "dropped"}),
       ($ev[] | select(.action == "reopened") | {d: .ts[0:10], k: "reopened"}),

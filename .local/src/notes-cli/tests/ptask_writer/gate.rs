@@ -2,7 +2,7 @@
 //! it holds.
 
 use super::caller::as_writer;
-use super::{add_as, add_from, ids, ok, Home, CHECK, GOAL, HAND, TRIAGE_OFF};
+use super::{add_as, add_from, ids, ok, outbox, Home, CHECK, GOAL, HAND, TRIAGE_OFF};
 use std::fs;
 
 impl Home {
@@ -426,7 +426,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
 }
 
 #[test]
-fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up() {
+fn a_verify_pass_gap_under_its_epic_files_on_a_full_day_and_the_cap_holds_the_rest() {
     let h = Home::new("gate-cap-verify");
     h.gate();
     ok(&h.run(&[
@@ -454,13 +454,15 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
         c.output().unwrap()
     };
-    // The verify pass's gap under its epic passes the gate, and the cap holds it, as it holds the
-    // same pass's row not under its epic and another item's row under the epic.
+    // The verify pass's gap under its epic passes the gate and the cap, and leaves the count
+    // (notes-cap-verify, ask KTWlyo), even with no #origin/verify on a line typed into an inbox.
+    ok(&file(
+        "focus ring",
+        "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1",
+    ));
+    // NEGATIVE CONTROLS: the cap holds the same pass's row not under its epic and another item's
+    // row under the epic.
     for (pick, row) in [
-        (
-            "focus ring",
-            "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1",
-        ),
         (
             "logs twice",
             "fix(ui): the pause menu logs twice #high #why/runtime-fault #size/s",
@@ -476,13 +478,12 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         assert!(err.contains("10 new agent rows"), "{err}");
     }
     let board = h.board();
+    assert!(board.contains("focus ring"), "{board}");
     assert!(
-        !board.contains("focus ring")
-            && !board.contains("logs twice")
-            && !board.contains("drops input"),
+        !board.contains("logs twice") && !board.contains("drops input"),
         "{board}"
     );
-    assert_eq!(h.cap_today(), (10, 3));
+    assert_eq!(h.cap_today(), (10, 2));
 }
 
 #[test]
@@ -571,4 +572,197 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
             && !board.contains("redraws"),
         "{board}"
     );
+}
+
+/// A landed epic's verify row and a red at normal or above are board work (ask KTWlyo): notes stamps
+/// each with its owed origin on the outbox line, by who wrote it and what it is.
+#[test]
+fn a_verify_row_and_a_keyed_red_wait_in_the_outbox_with_their_owed_origin_and_nothing_else_gets_one(
+) {
+    let h = Home::new("owed-outbox");
+    let dispatch = [("AGENTCTL_NAME", "fleet-dispatch")];
+    let bench = [("AGENTCTL_NAME", "fleet-bench")];
+    let key = "check(watch): links tripped since";
+    let inboxed = |o: std::process::Output| {
+        assert_eq!(
+            o.status.code(),
+            Some(4),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    inboxed(add_as(
+        &h,
+        &dispatch,
+        &[],
+        "check(epics): verify dm-1 the pause menu feels instant #high #of/dm-1",
+    ));
+    inboxed(add_as(
+        &h,
+        &bench,
+        &["--key", key, "--why", "fault"],
+        &format!("{key} 2026-12-08 #normal #size/s"),
+    ));
+    // NEGATIVE CONTROLS: a low red, an unkeyed fleet-bench row and dispatch's verify row of one
+    // epic under another carry none.
+    let low = "check(watch): lint tripped since";
+    inboxed(add_as(
+        &h,
+        &bench,
+        &["--key", low, "--why", "minor-fault"],
+        &format!("{low} 2026-12-08 #low #size/s"),
+    ));
+    inboxed(add_as(
+        &h,
+        &bench,
+        &["--why", "fault"],
+        "fix(bench): an unkeyed fault #normal #size/s",
+    ));
+    inboxed(add_as(
+        &h,
+        &dispatch,
+        &[],
+        "check(epics): verify dm-2 the pause menu redraws #high #of/dm-1",
+    ));
+    let out = outbox(&h);
+    let line = |words: &str| {
+        out.lines()
+            .find(|l| l.contains(words))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(line("feels instant").contains("#origin/verify"), "{out}");
+    assert!(line("links tripped").contains("#origin/red"), "{out}");
+    for words in ["lint tripped", "unkeyed fault", "redraws"] {
+        assert!(
+            !line(words).is_empty() && !line(words).contains("#origin/"),
+            "{words}: {out}"
+        );
+    }
+    // A caller never types one.
+    let o = add_as(
+        &h,
+        &bench,
+        &[],
+        "fix(bench): a forged red #origin/red #size/s",
+    );
+    assert_ne!(o.status.code(), Some(4), "{out}");
+}
+
+/// A red the gate would keep as an improvement files by its owed origin on either door (ask
+/// KTWlyo: 20 of 22 reds had no owner), and the daily cap still holds it like any row.
+#[test]
+fn a_keyed_red_at_normal_passes_the_gate_and_the_cap_still_holds_it() {
+    let h = Home::new("gate-red");
+    h.gate();
+    let key = "check(watch): links tripped since";
+    let bench = [("AGENTCTL_NAME", "fleet-bench"), TRIAGE_OFF];
+    ok(&add_as(
+        &h,
+        &bench,
+        &["--key", key, "--why", "fault"],
+        &format!("{key} 2026-12-08 #normal #size/s"),
+    ));
+    assert!(h.board().contains("links tripped"), "{}", h.board());
+    // NEGATIVE CONTROLS: the same red unkeyed, a low red, and a session's row at fault.
+    for (env, flags, row) in [
+        (
+            bench.to_vec(),
+            vec!["--why", "fault"],
+            "fix(bench): an unkeyed fault #normal #size/s",
+        ),
+        (
+            bench.to_vec(),
+            vec![
+                "--key",
+                "check(watch): lint tripped since",
+                "--why",
+                "minor-fault",
+            ],
+            "check(watch): lint tripped since 2026-12-08 #low #size/s",
+        ),
+        (
+            vec![HAND, TRIAGE_OFF],
+            vec!["--why", "fault"],
+            "fix(ui): a session's fault #normal #size/s",
+        ),
+    ] {
+        let o = add_as(&h, &env, &flags, row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("evidenced fault"), "{err}");
+    }
+    // The triage door: a line notes stamped #origin/red files.
+    h.inbox_reds();
+    ok(&h.file_red("ci tripped"));
+    assert!(h.board().contains("ci tripped"), "{}", h.board());
+}
+
+#[test]
+fn the_daily_cap_holds_a_red_like_any_row() {
+    let h = Home::new("cap-red");
+    h.gate();
+    fill_the_day(&h);
+    h.inbox_reds();
+    let o = h.file_red("ci tripped");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(err.contains("10 new agent rows"), "{err}");
+    assert!(!h.board().contains("ci tripped"), "{}", h.board());
+}
+
+impl Home {
+    /// fleet-bench's red as its outbox line reaches demo's inbox, `#origin/red` stamped by notes.
+    fn inbox_reds(&self) {
+        let sheet = self.sheet().replace(
+            "## Inbox\n",
+            "## Inbox\n- #agent #from/fleet-bench #origin/red check(watch): ci tripped since 2026-12-08 #normal #why/fault\n",
+        );
+        fs::write(self.0.join("notes/projects/current/demo/README.md"), sheet).unwrap();
+    }
+
+    /// inbox-triage files demo's inbox line `pick` as a red row, as its sweep does.
+    fn file_red(&self, pick: &str) -> std::process::Output {
+        let row = "check(watch): ci tripped since 2026-12-08 #normal #why/fault #size/s";
+        let mut c = self.cmd(&[
+            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "--detail", CHECK,
+        ]);
+        as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
+        c.output().unwrap()
+    }
+}
+
+/// The verify row fleet-dispatch files while triage is off passes a full day and leaves the count;
+/// a paused board still holds it.
+#[test]
+fn a_verify_row_files_on_a_full_day_and_waits_on_a_paused_board() {
+    let h = Home::new("cap-verify-row");
+    h.gate();
+    ok(&h.run(&[
+        "ptask",
+        "demo",
+        "add",
+        "epic(ui): the pause menu feels instant",
+    ]));
+    fill_the_day(&h);
+    let dispatch = [("AGENTCTL_NAME", "fleet-dispatch"), TRIAGE_OFF];
+    ok(&add_as(
+        &h,
+        &dispatch,
+        &[],
+        "check(epics): verify dm-1 the pause menu feels instant #high #of/dm-1",
+    ));
+    assert!(h.board().contains("verify dm-1"), "{}", h.board());
+    assert_eq!(h.cap_today(), (10, 0));
+    ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"]));
+    let o = add_as(
+        &h,
+        &dispatch,
+        &[],
+        "check(epics): verify dm-1 the pause menu opens fast #high #of/dm-1",
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(err.contains("paused"), "{err}");
 }

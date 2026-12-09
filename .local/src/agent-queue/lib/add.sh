@@ -137,7 +137,8 @@ epic_tag() {
 # Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
 # on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
 # daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
-# any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
+# any agent row, but for a landed epic's verify, which notes itself passes (notes-cap-verify, ask KTWlyo,
+# which overrode the human's 2026-11-29 keep-cap after 20 of 34 landed epics waited on it). Either
 # way notes files it at once only from the human or an intake runner (its unit): every other writer, a
 # session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
 # (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped

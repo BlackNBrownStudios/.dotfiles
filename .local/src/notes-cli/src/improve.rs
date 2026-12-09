@@ -335,16 +335,26 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
     health(&one_line(text))
 }
 
-/// Why `text` belongs on the board and never in `improvements.md`: health work, or a follow-up of
+/// Why `text` belongs on the board and never in `improvements.md`: health work, a follow-up of
 /// a verify pass (`gate::verify_epic_of` on `text` or its session `line`, read before [`one_line`]
-/// drops `#from/`). A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
+/// drops `#from/`), or a line notes stamped with an owed origin (`#origin/verify`, `#origin/red`;
+/// `Writer::owed`). A verify gap shelved leaves its epic landed with its verify spent (ar-6520), and
+/// a red shelved has no owner (ask KTWlyo).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
-    health_of(text).or_else(|| {
-        std::iter::once(text)
-            .chain(line)
-            .any(|t| crate::gate::verify_epic_of(p, t).is_some())
-            .then_some("a gap a verify pass found in its epic")
-    })
+    let lines = || std::iter::once(text).chain(line);
+    health_of(text)
+        .or_else(|| {
+            lines()
+                .any(|t| crate::gate::verify_epic_of(p, t).is_some())
+                .then_some("a gap a verify pass found in its epic")
+        })
+        .or_else(|| {
+            lines().find_map(|t| match crate::project_tasks::carried_origin(t) {
+                Some(crate::project_tasks::ORIGIN_VERIFY) => Some("a landed epic's verify"),
+                Some(crate::project_tasks::ORIGIN_RED) => Some("a red the board owes an owner"),
+                _ => None,
+            })
+        })
 }
 
 /// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is

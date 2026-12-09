@@ -7,7 +7,10 @@
 //! - a fault happening now: a `#why/` at level urgent (`notes-cap-urgent`, [`urgent_in`]); a `#why/`
 //!   at high still waits;
 //! - a split or rewrite of a row already on the board (`ptask split`, `notes-cap-split`);
-//! - a plan's phases and a story row (`Writer::capped`).
+//! - a plan's phases and a story row (`Writer::capped`);
+//! - a landed epic's verify row and the gaps its pass finds under it (origin `verify`,
+//!   `notes-cap-verify`, [`owed_refusal`]; ask KTWlyo): a verify checks merged work. The pause still
+//!   holds them, and the count leaves them out.
 //!
 //! The evidence gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
 //! config, agent-runtime by default) a session's row enters the board only as an evidenced fault,
@@ -24,7 +27,9 @@
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
 //! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, fleet-dispatch's
-//! verify row of a landed epic ([`verify_check`]; ar-7586), a plan's phase or story row (by its
+//! verify row of a landed epic ([`verify_check`]; ar-7586), fleet-bench's keyed red at a reason of
+//! normal or above (origin `red`, `notes-gate-red`, [`red_reason`]; ask KTWlyo: a normal red kept
+//! as an improvement had no owner, and the cap still holds it), a plan's phase or story row (by its
 //! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
@@ -174,8 +179,15 @@ fn phase_of(events: &[Event], id: &str) -> bool {
 /// every leaf landed and its verify slug spent, so nothing ever checks it again (ar-6520: 33 gaps
 /// of 13 passes went to improvements, 14 epics stuck).
 fn verify_gap(p: &Profile, from: &str, row: &str) -> bool {
-    admission::exempt(admission::GATE_VERIFY_GAP)
-        && verify_epic_from(p, from).is_some_and(|epic| under_epic(row, &epic))
+    admission::exempt(admission::GATE_VERIFY_GAP) && verify_tie(p, from, row)
+}
+
+/// Whether `row`, from item `from`, sits under the epic that item verifies ([`verify_epic_from`]):
+/// the tie of a verify pass's gap, read before the record is, as a row with no `#of/` has none.
+pub(crate) fn verify_tie(p: &Profile, from: &str, row: &str) -> bool {
+    let of = crate::md::find_hashtags(row);
+    of.iter().any(|t| t.starts_with("of/"))
+        && verify_epic_from(p, &from.to_lowercase()).is_some_and(|epic| under_epic(row, &epic))
 }
 
 /// The epic `line`'s `#from/<item>` verifies, when that item is a `check(epics): verify <epic>`
@@ -216,9 +228,10 @@ fn checked_epic(text: &str) -> Option<String> {
 
 /// Whether `row` is the verify of the epic it sits under: `check(epics): verify <epic> ...` with
 /// `#of/<epic>`, the story row of the verify item fleet-dispatch's reconcile_epics queues for a
-/// landed epic. The gate admits it from that runner alone (`Writer::verifies_epic`), and the daily
-/// cap still holds it (ask TCxbia, keep-cap): refused at the gate, no agent-runtime epic got a
-/// verify after 2026-12-02 and landed_unverified only grew (ar-7586).
+/// landed epic. The gate admits it from that runner alone (`Writer::verifies_epic`; refused at the
+/// gate, no agent-runtime epic got a verify after 2026-12-02, ar-7586), and it and its pass's gaps
+/// pass the daily cap by their owed origin `verify` ([`owed_refusal`]; ask KTWlyo, which replaced
+/// TCxbia's keep-cap: 20 of 34 landed_unverified epics waited on the cap).
 pub(crate) fn verify_check(row: &str) -> bool {
     checked_epic(row).is_some_and(|epic| under_epic(row, &epic))
 }
@@ -249,7 +262,7 @@ fn board_of(e: &Event) -> &str {
 /// filer put on the board (`added`) or inbox-triage filed from the outbox (`filed`). Left out, as
 /// work already on the board and each by its row of admission.json: a story row (the board's copy
 /// of an item already started, `ingest::ORIGIN_STORY`), a plan's phase (`project_tasks::ORIGIN_PLAN`),
-/// the person's own add (no origin, writer `human`) and a `--want` on a human channel, an epic, and
+/// a landed epic's verify row or gap (`project_tasks::ORIGIN_VERIFY`), the person's own add (no origin, writer `human`) and a `--want` on a human channel, an epic, and
 /// a `dup`, which joins an open row and so is no new one.
 pub(crate) fn counts_toward_cap(e: &Event, project: &str) -> bool {
     counts_in(admission::table(), e, project)
@@ -271,6 +284,8 @@ fn counts_in(t: &Table, e: &Event, project: &str) -> bool {
         && !(e.origin.as_deref() == Some(ingest::ORIGIN_STORY) && t.on(admission::CAP_STORY))
         && !(e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
             && t.on(admission::CAP_PLAN))
+        && !(e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_VERIFY)
+            && t.on(admission::CAP_VERIFY))
         && !(e.origin.is_none() && e.by == "human" && t.on(admission::CAP_PERSON))
         && !(t.on(admission::CAP_EPIC) && crate::epics::is_epic(&e.text))
 }
@@ -445,6 +460,37 @@ pub(crate) fn cap_refusal(
 ) -> Result<Option<String>> {
     valve(p, project, row, want, pending, false)
 }
+
+/// [`cap_refusal`] for a row the board owes a landed epic (origin `verify`, `notes-cap-verify`):
+/// only a paused board holds it, as it holds a fault happening now; the cap's count leaves it out
+/// ([`counts_in`]), so it never takes a new row's place.
+pub(crate) fn owed_refusal(
+    p: &Profile,
+    project: &str,
+    row: &str,
+    pending: usize,
+) -> Result<Option<String>> {
+    if crate::projects::intake_paused(p, project) {
+        return valve(p, project, row, None, pending, false);
+    }
+    Ok(None)
+}
+
+/// Whether `row`'s `#why/` is a reason at level normal or above: fleet-bench's keyed row with one
+/// is a red the board owes an owner (`Writer::owed`); `minor-fault` and `upkeep` (low) are not.
+/// An unreadable reason list makes no red, so it tightens intake, never loosens it.
+pub(crate) fn red_reason(row: &str) -> bool {
+    let Some(slug) = reasons::slug_of(row) else {
+        return false;
+    };
+    reasons::load().is_ok_and(|all| {
+        all.iter()
+            .any(|r| r.slug == slug && RED_LEVELS.contains(&r.priority.as_str()))
+    })
+}
+
+/// The reason levels of a red: a fault that matters now or soon, not a low one.
+const RED_LEVELS: [&str; 3] = ["urgent", "high", "normal"];
 
 /// [`cap_refusal`] for a row `ptask split` writes in place of a board row: work already on the
 /// board, so it passes the valve while `notes-cap-split` is on, and the pass is on the record.

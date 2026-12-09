@@ -288,7 +288,8 @@ fn write_row(
         "ptask",
         &format!("added to {} ({})", d.path.display(), d.name),
     );
-    let mut ev = added_event(writer, d.name, d.lane, &block[0], d.want);
+    let owed = writer.owed(p, &block[0]);
+    let mut ev = added_event(writer, d.name, d.lane, &block[0], d.want, owed);
     ev.overlaps = overlaps;
     crate::ingest::record(p, &ev);
     for l in &block {
@@ -298,16 +299,22 @@ fn write_row(
 }
 
 /// The `added` event of a row `writer` files on `lane`: only [`file`] writes one for a board row.
+/// Its origin is the one the board owes the row by (`Writer::owed`), which the cap's count reads
+/// as triage's `filed` event carries it, else the writer's name.
 fn added_event(
     writer: &Writer,
     name: &str,
     lane: Lane,
     row: &str,
     want: Option<&str>,
+    owed: Option<&str>,
 ) -> crate::ingest::Event {
     let mut ev = crate::ingest::Event::row("added", name, "", lane.name(), row);
     ev.want = want.map(str::to_string);
-    ev.origin = writer.name.clone().filter(|_| lane == Lane::Agent);
+    ev.origin = owed
+        .map(str::to_string)
+        .or_else(|| writer.name.clone())
+        .filter(|_| lane == Lane::Agent);
     ev.why = writer.added_why();
     ev
 }

@@ -135,10 +135,20 @@
     {
       "id": "notes-gate-verify-check",
       "layer": "notes-cli",
-      "who": "fleet-dispatch (AGENTCTL_NAME=fleet-dispatch), filing its own row while inbox-triage is off",
+      "who": "fleet-dispatch (AGENTCTL_NAME=fleet-dispatch): its own row while inbox-triage is off, or its outbox line notes stamped #origin/verify",
       "trigger": "a check(epics): verify <epic> row that is #of/<that epic>: the story row of the verify item reconcile_epics queues",
       "skips": "gate",
-      "reason": "a landed epic needs its verify to close, and the daily cap still holds the row (ask TCxbia keep-cap); refused at the gate, landed_unverified only grew (ar-7586)",
+      "reason": "a landed epic needs its verify to close; refused at the gate, landed_unverified only grew (ar-7586). The cap pass is notes-cap-verify (ask KTWlyo)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-gate-red",
+      "layer": "notes-cli",
+      "who": "fleet-bench (AGENTCTL_NAME=fleet-bench), fleet-triage's board_upsert with --key",
+      "trigger": "origin red: a keyed red whose #why/ is a reason at normal or above (fault, runtime-fault, firing-alert), stamped #origin/red by notes on its outbox line",
+      "skips": "gate",
+      "reason": "a normal red kept as an improvement has no owner, so triage_promote never queues its fix (ask KTWlyo: 20 of 22 reds had none); the daily cap still holds it",
       "owner": "human",
       "active": true
     },
@@ -189,6 +199,16 @@
       "trigger": "origin plan: a phase row of a plan that came in through a row the cap counted",
       "skips": "cap",
       "reason": "no new work",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-verify",
+      "layer": "notes-cli",
+      "who": "fleet-dispatch's verify row of a landed epic and a verify item's session",
+      "trigger": "origin verify: a check(epics): verify <epic> row #of/<that epic>, or a gap a verify item files #of/<its epic>, stamped #origin/verify by notes",
+      "skips": "cap",
+      "reason": "a verify only checks merged work, and 20 of 34 landed_unverified epics waited on the cap (ask KTWlyo); the pause still holds it and the count leaves it out",
       "owner": "human",
       "active": true
     },

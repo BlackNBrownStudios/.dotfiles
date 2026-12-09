@@ -76,17 +76,22 @@ setup() {
   assert_output --regexp '^held: cap scratch: no room today for 1 '
 }
 
-@test "a queue session's plan phase or story row is work already on the board: the cap holds none (ar-7103)" {
+@test "a queue session's plan phase or story row, or a landed epic's verify, is work already on the board: the cap holds none (ar-7103, ask KTWlyo)" {
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; FILED_ROWS=1; return 0; }
   CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
   cap_load   # a sweep reads the board's room once, before its first line
-  for o in plan agent-queue; do
+  for o in plan agent-queue verify; do
     file_routed outbox "fix(x): phase #from/q1 #origin/$o #agent" "fix(x): phase #origin/$o #agent" scratch '' 0 --lane agent --want outbox
   done
   [ ! -e "$LOG/left" ] || fail "held: $(cat "$LOG/left")"
   run grep -c . "$LOG/filed"
-  assert_output 2
-  # NEGATIVE CONTROL: another origin, or one only spelled like it, is new work the cap holds.
+  assert_output 3
+  # NEGATIVE CONTROL: a red counts like any row (notes-gate-red is a gate pass, not a cap pass), and
+  # another origin, or one only spelled like it, is new work the cap holds.
+  file_routed outbox 'fix(x): a red #from/fleet-bench #origin/red #agent' 'fix(x): a red #origin/red #agent' scratch '' 0 --lane agent --want outbox || true
+  run cat "$LOG/left"
+  assert_output --regexp '^held: cap scratch: no room today for 1 '
+  rm -f "$LOG/left"
   file_routed outbox 'fix(x): a line #origin/planned #agent' 'fix(x): a line #origin/planned #agent' scratch '' 0 --lane agent --want outbox || true
   run cat "$LOG/left"
   assert_output --regexp '^held: cap scratch: no room today for 1 '
@@ -144,6 +149,7 @@ setup() {
   AGENT_ADMISSION_FILE="$LOG/admission.json"
   agent_new 'fix(x): phase #origin/plan #agent' --want outbox || fail "a phase with its row off did not count"
   agent_new 'fix(x): story #origin/agent-queue #agent' --want outbox && fail "a story row with its row on counted"
+  agent_new 'check(epics): verify ar-1 x #origin/verify #of/ar-1 #agent' --want outbox && fail "a verify row with notes-cap-verify on counted"
   return 0
 }
 
