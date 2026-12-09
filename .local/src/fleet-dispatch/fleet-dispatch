@@ -423,8 +423,8 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # kind that is off never dispatches a row (release is on: policy.md, ar-7792).
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
-declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=() KIND_CORE=()
-# CORE_ROW: the ids of the rows under a core epic (core_row_ids), one a line; load_extras fills it, core_row_under reads it.
+declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
+# CORE_ROW: core_row_ids' verdict line for each board row (core kind, core epic); load_extras fills it, core_off_set reads it.
 CORE_ROW=""
 KINDS_LOADED=0
 
