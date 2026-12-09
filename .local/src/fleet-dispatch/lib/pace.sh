@@ -723,11 +723,11 @@ chain_floor_start() {
 
 # other_source_start <item json lines> <why> -- past a full Claude pace target, start the items that route
 # to a non-Claude source with room: the target is Claude's budget (pace_target), so codex, go, ocfree and
-# the gateway teams wait on their own room (max_live, reserve and budget, in claude-acct room --json), never on it.
+# the gateway teams wait on their own room (pace, reserve, budget and rpm cap, in claude-acct room --json), never on it.
 # CLAUDE_FULL=1 makes route refuse claude, so an item starts only on another candidate. Tried: an item pinned
 # to a harness whose source has room (a non-Claude lane's canary among them), one whose cached verdict (lane_cached) names such a harness, and at
 # most one unclassified item a slot (its verdict is cached when it routes nowhere, so a pass asks
-# model-lane little). Bound: the free slots of the sources with room (their cap less live: room --json max_live is max_live or rpm over run_rpm; 1 a pass for one
+# model-lane little). Bound: the free slots of the sources with room (their cap less live: room --json max_live is rpm over run_rpm; 1 a pass for one
 # with no cap), at most DISPATCH_PER_PASS when set; start_items reads the gate again each start.
 # Rc FLOOR_SHUT when nothing is due.
 other_source_start() {
