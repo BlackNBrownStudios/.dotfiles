@@ -72,7 +72,7 @@ for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
 }
 const briefing = {
   since: iso(ago(600)), since_label: "since last night", errors: [], ok_line: "4 more lanes green",
-  rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: TEXT[i + 3], details: [], fix: null })),
+  rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: shown("note", TEXT[i + 3]), details: [], fix: null })),
 };
 
 // A table's page size as agent-web pages it (hub_core::layout::page_rows): its PAGE_ROWS entry, else
@@ -259,7 +259,7 @@ const sessions = {
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
-const capacity = { parts: [{ text: "39 live", warn: false, action: null, confirm: "" }, { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], unlinked: 0, live: 39, errors: [] };
+const capacity = { parts: [{ name: "LIVE", value: "39", sub: "20 hand, 14 dispatched (3/40 run units, 3 per pass), 5 other", text: "39 live", warn: false, action: null, confirm: "" }, { name: "SHEPHERD", value: "stopped", sub: "", text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], unlinked: 0, live: 39, errors: [] };
 // GET /api/action: hub-core action_table rows as a page reads them, the ones the bars draw.
 const row = (name, label, on, o = {}) => ({ name, label, describe: `${label.toLowerCase()} it`, danger: false, confirm: "once", on, params: [], ...o });
 const TARGET = [{ name: "target", kind: "word", required: true }];

@@ -37,7 +37,7 @@
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
 #       fleet-dispatch skips the item while that one is running, waiting or in review; a --running add marks that item likewise, or tells its session (add_overlap, overlap_settle; ar-7421).
-#       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
+#       Any other item not from the board files its own story row: see file_story; the row names agent-queue as its origin when the item continues work already on the ledger (story_owed), and a refusal by the board's intake queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
@@ -60,6 +60,12 @@
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
 #       place writes pos: on queued items, the human's place (a drag in agent-web's queued table, the action row item-place): the order puts placed items first, after red ones only, by pos; a drop after an unplaced row places the items above it too; --clear takes the place back; a start ends it (ar-8246)
+#   drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N | pull URL>) --why <text>    close an item its evidence says needs no run, with no ask:
+#       --dup-of needs the twin live (queued, running, waiting or in review) and of the same project, --done-by a PR gh says merged; --why says what is the same or what the PR did.
+#       It closes as cancelled with cancel_as: duplicate or done and cancel_why: "duplicate of <twin>: <why>" or "done by <PR>: <why>", so reap drops its board row (cancel_drop).
+#       The check is the proof, so work the human asked for needs no --ask or --quote (cancel_guard), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
+#   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
+#       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
 #   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
@@ -93,8 +99,10 @@
 #       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
 #       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
 #       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
-#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
+#   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
 #       set title= retitles an item, a done one too, on one line as add --title writes it
+#       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
+#       (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
@@ -121,9 +129,10 @@
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
 #   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
 #       #ask/<id>, held on an ask (that ask only, given one)
-#   human-work <ask id>   each active item the human asked for (from: human, or #requested) that the ask, once answered, could
-#       take off the queue: its resume cancels it or returns it with --drop or with no board row, or the ask names it and offers a
-#       cancel or drop option. agent-ask makes such an ask an approval, so only the human answers it (ar-5962)
+#   human-work <ask id> [--answer <a>]   each active item the human asked for (from: human, or #requested) that the ask, once
+#       answered (with <a>, given that answer), could take off the queue: its resume cancels it or returns it with --drop or with
+#       no board row, or the ask names it, offers a cancel or drop option and <a> is one. agent-ask holds such an answer for the
+#       human, so only the human drops their own work (ar-5962)
 #   reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]   a falsely-done item back to running (or waiting),
 #       its row started again. A failed close reopens as it is, and so does one returned behind an ask once its row is open
 #       with every gate clear and no other live item on it (the ask's resume lands under it, ar-8222); an ok close only with --unland naming the PR it
@@ -318,7 +327,7 @@ AQ_EX_FINISHED=4
 # (fleet-dispatch), never by a count of queued items (the human, 2026-12-06, ar-7863). A board hold writes no
 # item, logs one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
 AQ_EX_HELD=5
-# An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
+# An add whose board row the board's intake refused (notes exit 6): nothing was written. A --plan
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
@@ -705,7 +714,7 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss credit-of overlaps grant-names ask-holds human-work glue"
+AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evidence credit-of overlaps grant-names ask-holds human-work glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -715,13 +724,14 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  claim | cancel | return | move | requeue | handoff | start | reopen) fresh_item "${2:-}" ;;
+  claim | cancel | drop | return | move | requeue | handoff | start | reopen) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | place | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | drop | return | reclose | bump | place | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  drop-evidence) shift; cmd_drop_evidence "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

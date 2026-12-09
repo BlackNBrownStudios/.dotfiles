@@ -139,6 +139,58 @@ impl Value {
     }
 }
 
+impl Value {
+    /// An object of these keys in this order, as a jq object literal builds it.
+    pub fn obj(kv: Vec<(&str, Value)>) -> Value {
+        Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
+    /// a new one goes last. A non-object is left as it is.
+    pub fn put(&mut self, key: &str, v: Value) {
+        if let Value::Obj(kv) = self {
+            match kv.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = v,
+                None => kv.push((key.to_string(), v)),
+            }
+        }
+    }
+
+    /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
+    /// which are always numbers when present).
+    pub fn f(&self) -> f64 {
+        match self {
+            Value::Num(n) => *n,
+            _ => 0.0,
+        }
+    }
+}
+
+/// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
+pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    keyed.into_iter().map(|(_, x)| x).collect()
+}
+
+/// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.
+pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    let mut out: Vec<Vec<T>> = Vec::new();
+    let mut last: Option<Value> = None;
+    for (k, x) in keyed {
+        match (&last, out.last_mut()) {
+            (Some(l), Some(g)) if cmp(l, &k).is_eq() => g.push(x),
+            _ => {
+                out.push(vec![x]);
+                last = Some(k);
+            }
+        }
+    }
+    out
+}
+
 /// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
 /// element), objects (by their sorted keys, then those keys' values).
 pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
@@ -180,9 +232,19 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
-/// A number as jq prints it: whole numbers without a fraction.
+/// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
+/// double, NaN as null.
 pub fn num(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e17 {
+    if n.is_nan() {
+        "null".into()
+    } else if n.is_infinite() {
+        let max = "1.7976931348623157e+308";
+        if n < 0.0 {
+            format!("-{max}")
+        } else {
+            max.into()
+        }
+    } else if n.fract() == 0.0 && n.abs() < 1e17 {
         format!("{}", n as i64)
     } else {
         format!("{n}")
@@ -519,6 +581,13 @@ mod tests {
         assert_eq!(quote("a\"\\\n\u{1}"), r#""a\"\\\n\u0001""#);
         assert_eq!(num(4242.0), "4242");
         assert_eq!(num(2.5), "2.5");
+        assert_eq!(
+            num(f64::INFINITY),
+            "1.7976931348623157e+308",
+            "jq prints infinite so"
+        );
+        assert_eq!(num(f64::NEG_INFINITY), "-1.7976931348623157e+308");
+        assert_eq!(num(f64::NAN), "null");
     }
 
     #[test]

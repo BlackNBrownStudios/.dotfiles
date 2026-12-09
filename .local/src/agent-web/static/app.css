@@ -392,6 +392,9 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tqf:empty { display: none; }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.stats { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 6px; }
+.kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+.kb-tiles.stats .ts1 { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .daynav b { margin: 0 6px; font-family: var(--mono); }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; }
@@ -614,6 +617,10 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .stiles .kb-tile { flex-direction: row; align-items: center; gap: 6px; min-height: 40px; padding: 4px 10px 4px 12px; }
   .stiles .tv { font-size: var(--fs-lg); }
   .stiles .ts1 { display: none; }
+  /* The Sessions header and the Space head: two tiles a row, a smaller figure, so the table is not pushed off the first screen. */
+  .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .kb-tiles.stats .kb-tile { padding: 6px 10px; }
+  .kb-tiles.stats .tv { font-size: var(--fs-lg); }
   /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
      tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
   .tsort { display: inline-block; }

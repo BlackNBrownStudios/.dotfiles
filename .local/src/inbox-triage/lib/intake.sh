@@ -52,8 +52,8 @@ intake_put() {
   local -A add=() drop=()
   while IFS=$'\x1f' read -r -d '' from raw text answer; do
     h="$(intake_hash "$from" "$raw")"
-    add[$from]+="$(jq -cn --arg f "$from" --arg r "$raw" --arg t "$text" --arg h "$h" --argjson a "$answer" \
-      '{lane: "inbox", from: $f, raw: $r, text: $t, hash: $h, answer: $a}')"$'\n'
+    add[$from]+="$(jq -cn --arg f "$from" --arg r "$raw" --arg t "$text" --arg h "$h" --slurpfile a <(printf '%s\n' "$answer") \
+      '{lane: "inbox", from: $f, raw: $r, text: $t, hash: $h, answer: $a[0]}')"$'\n'
     drop[$from]+=" $h"
   done
   for from in "${!add[@]}"; do
@@ -79,7 +79,7 @@ intake_keep() {
 }
 
 # file_typed <source> <raw> <text>: a typed line filed as written, `typed` its why; a dry run keeps
-# that as its answer. One the intake gate or its daily cap refuses waits in its inbox; one the agent
+# that as its answer. One the board's intake refuses waits in its inbox; one the agent
 # board's door refuses (no brief, size L, #plan) is left there for the planner. A writer's line
 # reaches here only as a fleet-bench keyed red (KEYED_JQ): its row lives on the agent board, where
 # triage reads it by key, and is no one's want, so it carries no channel, as route's does.
@@ -89,7 +89,7 @@ file_typed() {
   if is_session "$3"; then to=(--lane agent); else to=(--want "$(want_channel "$1")"); fi
   file_line "$1" "$2" "$3" "${to[@]}" --why typed
   case $? in
-    "$GATE_RC") say "$1: left in place, the intake gate or its daily cap refused it: $2" ;;
+    "$GATE_RC") say "$1: left in place, the board's intake refused it: $2" ;;
     "$DOOR_RC") leave_for_plan "$1" "$2" "$3" "$1" agent "the door: $DOOR_WHY; typed" || true ;;
   esac
 }
@@ -182,7 +182,6 @@ intake_apply_pass() {
   local live h rc=0 left off
   for h in $ONLY_HASHES; do intake_find "$h" >/dev/null || { say "no kept answer $h; --report lists them"; rc=1; }; done
   read_board || return 1
-  cap_load
   off="$(inbox_off)" || return 1
   live="$(intake_live)" || return 1
   live="$(jq -c --arg off "$off" '[.[] | select(.from as $f | $off | split("\n") | index($f) | not)]' <<<"$live")"
@@ -206,12 +205,12 @@ intake_change() {
     || { say "--change takes a JSON object of action (file, dup, skip, improvement), project, lane, rows, id, why, plan"; return 2; }
   f="$(intake_find "$1")" || { say "no kept answer $1; --report lists them"; return 1; }
   # shellcheck disable=SC2016 # jq source, not shell
-  jq -cR --arg h "$1" --argjson c "$2" 'fromjson? | if .hash != $h then . else . as $e |
-    .answer = ((.answer + {why: "changed on review"} + $c + {by: "human"})
+  jq -cR --arg h "$1" --slurpfile c <(printf '%s\n' "$2") 'fromjson? | if .hash != $h then . else . as $e |
+    .answer = ((.answer + {why: "changed on review"} + $c[0] + {by: "human"})
       | if .action == "typed" then .action = "file" else . end
       | if .action == "file" and (.rows // []) == [] then .rows = [$e.text] else . end
-      | if $c | has("project") then del(.own) else . end
-      | if ($c | has("action")) or ($c | has("id")) then del(.line_key) else . end) end' "$f" >"$f.tmp" \
+      | if $c[0] | has("project") then del(.own) else . end
+      | if ($c[0] | has("action")) or ($c[0] | has("id")) then del(.line_key) else . end) end' "$f" >"$f.tmp" \
     && mv -- "$f.tmp" "$f" || { say "answer $1 not changed"; return 1; }
   say "answer $1 changed; apply --only $1 files it"
 }
@@ -235,6 +234,7 @@ intake_report() {
   live="$(intake_live)" || return 1
   if [ "$JSON" = 1 ]; then intake_kept "$live" | jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says} | del(.lane))'; return; fi
   # shellcheck disable=SC2016 # jq source, not shell
+  # bounded: a number, flag or timestamp
   intake_kept "$live" | jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'
     def cell: tostring | gsub("[|\n]"; "/");
     "# Intake answers, \($today)", "",

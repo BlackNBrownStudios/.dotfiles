@@ -167,6 +167,96 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
+/// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
+/// fmt.sh `now_iso` writes into an ask.
+pub fn local_iso(t: i64) -> String {
+    let tm = broken_down(t, true);
+    #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
+    let off = tm.gmtoff as i64;
+    let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}{:02}",
+        tm.year + 1900,
+        tm.mon + 1,
+        tm.mday,
+        tm.hour,
+        tm.min,
+        tm.sec,
+        a / 3600,
+        a % 3600 / 60
+    )
+}
+
+/// jq's `strflocaltime("%a %H:%M")` for `t` with English day names, as the C and en_US locales the
+/// fleet runs in print them (jq follows LC_TIME): `Mon 13:00`.
+pub fn local_hm(t: i64) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let tm = broken_down(t, true);
+    let day = DAYS.get(tm.wday as usize).copied().unwrap_or("?");
+    format!("{day} {:02}:{:02}", tm.hour, tm.min)
+}
+
+/// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
+/// day past its month into the next).
+pub fn day_num(s: &str) -> Option<i64> {
+    let shape = s.len() == 10
+        && s.bytes().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        });
+    if !shape {
+        return None;
+    }
+    let (y, m, dd): (i64, i64, i64) = (
+        s[0..4].parse().ok()?,
+        s[5..7].parse().ok()?,
+        s[8..10].parse().ok()?,
+    );
+    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
+        return None;
+    }
+    Some(days_from_civil(y, m, dd))
+}
+
+/// jq's `fromdateiso8601` as UTC seconds: glibc strptime of `%Y-%m-%dT%H:%M:%SZ`, where each
+/// number may follow whitespace and takes 1 to 2 digits (4 for the year), and what follows the `Z`
+/// must be nothing or start with whitespace; anything else fails.
+pub fn from_utc_iso(s: &str) -> Result<i64, String> {
+    let bad = || format!("date \"{s}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"");
+    let b = s.as_bytes();
+    let mut at = 0;
+    let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
+        while b.get(at).is_some_and(u8::is_ascii_whitespace) || b.get(at) == Some(&0x0b) {
+            at += 1;
+        }
+        let start = at;
+        while at - start < max && b.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        let n: i64 = s.get(start..at)?.parse().ok()?;
+        (b.get(at) == Some(&then) && (lo..=hi).contains(&n)).then(|| {
+            at += 1;
+            n
+        })
+    };
+    let mut field = |max, lo, hi, then| num(max, lo, hi, then).ok_or_else(bad);
+    let y = field(4, 0, 9999, b'-')?;
+    let mo = field(2, 1, 12, b'-')?;
+    let dd = field(2, 1, 31, b'T')?;
+    let h = field(2, 0, 23, b':')?;
+    let mi = field(2, 0, 59, b':')?;
+    let se = field(2, 0, 61, b'Z')?;
+    let rest = s.get(at..).unwrap_or("");
+    if !(rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '\x0b')) {
+        return Err(bad());
+    }
+    let day = day_num(&format!("{y:04}-{mo:02}-{dd:02}")).ok_or_else(bad)?;
+    Ok(day * 86400 + h * 3600 + mi * 60 + se)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +294,54 @@ mod tests {
         let d = local_day(now());
         assert_eq!(d.len(), 10, "{d}");
         assert_eq!(&d[4..5], "-");
+    }
+
+    #[test]
+    fn local_iso_reads_back_as_the_same_second() {
+        for t in [0, 1_733_605_205, now()] {
+            let s = local_iso(t);
+            assert_eq!(s.len(), 24, "{s}");
+            assert_eq!(iso_epoch(&s), Some(t), "{s}");
+        }
+    }
+
+    #[test]
+    fn local_iso_and_hm_carry_the_local_offset_and_day() {
+        let t = 1_733_605_205;
+        let iso = local_iso(t);
+        assert_eq!(iso.len(), 24, "{iso}");
+        assert!(matches!(&iso[19..20], "+" | "-"), "{iso}");
+        assert_eq!(&iso[11..16], &local_hm(t)[4..], "the hour and minute agree");
+        assert!(
+            ["Fri ", "Sat ", "Sun "].contains(&&local_hm(t)[..4]),
+            "2024-12-07 is a Saturday in UTC, a day either side in any zone"
+        );
+    }
+
+    #[test]
+    fn days_count_as_timegm_does() {
+        assert_eq!(day_num("1970-01-01"), Some(0));
+        assert_eq!(day_num("2000-03-01"), Some(11_017));
+        assert_eq!(
+            day_num("2026-02-30"),
+            day_num("2026-03-02"),
+            "a day past its month carries"
+        );
+        assert_eq!(day_num("2026-13-01"), None);
+        assert_eq!(day_num("2026-1-01"), None);
+    }
+
+    #[test]
+    fn from_utc_iso_reads_what_fromdateiso8601_reads() {
+        assert_eq!(from_utc_iso("2026-12-02T16:37:58Z"), Ok(1796229478));
+        assert_eq!(from_utc_iso("2026-1-2T6:37:58Z"), Ok(1767335878));
+        assert!(from_utc_iso("2026-12-02T16:37:58.5Z").is_err());
+        assert!(from_utc_iso("2026-12-02 16:37:58").is_err());
+        // strptime skips blanks before a number, and jq allows a blank after the Z
+        assert_eq!(from_utc_iso(" 2026-12-02T 16:37:58Z\n"), Ok(1796229478));
+        assert_eq!(from_utc_iso("2026-12-02T16:37:58Z x"), Ok(1796229478));
+        assert!(from_utc_iso("2026-12-02T16:37:58Zjunk").is_err());
+        assert!(from_utc_iso("02026-12-02T16:37:58Z").is_err());
+        assert!(from_utc_iso("2026-12-02T16:37:62Z").is_err());
     }
 }

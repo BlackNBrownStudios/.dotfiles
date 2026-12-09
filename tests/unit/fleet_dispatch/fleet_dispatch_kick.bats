@@ -203,7 +203,8 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
   fleet_state 2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions; 2 of 4 sessions live), starting nothing'
+  assert_output --partial 'kick: run units full (4 of 4 held by this runner'\''s sessions, this machine'\''s memory room '
+  assert_output --partial '; 2 of 4 sessions live), starting nothing'
   refute_output --partial 'at the pace target'
   assert_not_called 'wt new'
   # Negative control: one unit free and the item starts.

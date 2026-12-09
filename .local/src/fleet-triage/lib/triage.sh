@@ -317,14 +317,15 @@ triage_human() {
 cause_tries() {
   local owned=false
   case "${4:-}" in alert | owned:?*) owned=true ;; esac
-  jq --arg c " cause:$2 " --arg trip "${3:-}" --argjson owned "$owned" --argjson now "$(now)" \
+  # bounded: a number, flag or timestamp; a numeric setting; a number or flag with a null or zero default
+  jq --arg c " cause:$2 " --arg trip "${3:-}" --slurpfile owned <(printf '%s\n' "$owned") --argjson now "$(now)" \
     --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" --argjson verdict "${5:-0}" \
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
     | if any(.[]; .state != "done"
                 or ((.merged // "") != "" and (settles >= $now or after_verdict)))
-         or ($owned and ($tries | closed_ok))
+         or ($owned[0] and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
 }
 

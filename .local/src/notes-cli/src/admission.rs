@@ -25,23 +25,19 @@ pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
 pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
 /// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
-/// The daily cap: the person's `--want` on a human channel.
-pub const CAP_WANT: &str = "notes-cap-want";
-/// The daily cap: a person at a terminal.
-pub const CAP_PERSON: &str = "notes-cap-person";
-/// The daily cap: agent-queue's story row.
-pub const CAP_STORY: &str = "notes-cap-story";
-/// The daily cap: a plan's phase row, whose plan came in through a row the cap counted.
-pub const CAP_PLAN: &str = "notes-cap-plan";
-/// The daily cap and the per-project pause: a row whose `#why/` is a reason at level urgent, a fault
-/// happening now. A `#why/` at high still waits.
-pub const CAP_URGENT: &str = "notes-cap-urgent";
-/// The daily cap and the per-project pause: the rows `ptask split` writes in place of a board row.
-pub const CAP_SPLIT: &str = "notes-cap-split";
-/// The cap's count: an epic is no new agent row.
-pub const CAP_EPIC: &str = "notes-cap-epic";
-/// The cap's count: a `--dup` joins an open row.
-pub const CAP_DUP: &str = "notes-cap-dup";
+/// The per-project pause: the person's `--want` on a human channel.
+pub const PAUSE_WANT: &str = "notes-pause-want";
+/// The per-project pause: a person at a terminal.
+pub const PAUSE_PERSON: &str = "notes-pause-person";
+/// The per-project pause: agent-queue's story row of an item already started.
+pub const PAUSE_STORY: &str = "notes-pause-story";
+/// The per-project pause: a plan's phase row, whose plan is already approved.
+pub const PAUSE_PLAN: &str = "notes-pause-plan";
+/// The per-project pause: a row whose `#why/` is a reason at level urgent, a fault happening now. A
+/// `#why/` at high still waits.
+pub const PAUSE_URGENT: &str = "notes-pause-urgent";
+/// The per-project pause: the rows `ptask split` writes in place of a board row.
+pub const PAUSE_SPLIT: &str = "notes-pause-split";
 
 /// The fixture's table: every row active.
 #[cfg(test)]
@@ -86,14 +82,12 @@ mod tests {
             GATE_VERIFY_GAP,
             GATE_VERIFY_CHECK,
             GATE_HAND_TOOL,
-            CAP_WANT,
-            CAP_PERSON,
-            CAP_STORY,
-            CAP_PLAN,
-            CAP_URGENT,
-            CAP_SPLIT,
-            CAP_EPIC,
-            CAP_DUP,
+            PAUSE_WANT,
+            PAUSE_PERSON,
+            PAUSE_STORY,
+            PAUSE_PLAN,
+            PAUSE_URGENT,
+            PAUSE_SPLIT,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }

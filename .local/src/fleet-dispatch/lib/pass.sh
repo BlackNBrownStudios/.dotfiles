@@ -84,6 +84,7 @@ pass_record() {
     *) gate=${PASS_GATE:-$(pass_gate "$2")} ;;
   esac
   mkdir -p "$dir" 2>/dev/null &&
+    # bounded: a number or flag with a null or zero default
     jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" \
       '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
   PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
@@ -142,7 +143,7 @@ pass_reset() {
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
 # run units), gap (the pace target less every live session) and room (the starts that fit, per-pass cap
-# included); also UNITS_FREE, HOLDER_FREE (own_room) and FLOOR_LIVE. Read after pace_target. Every count in it shares one queue read
+# included); also UNITS_FREE, HOLDER_FREE (own_room). Read after pace_target. Every count in it shares one queue read
 # (ACTIVE_SNAP, active_items) and one answer per worker session (SESSION_SNAP, room_sessions): each count read its
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
@@ -154,8 +155,7 @@ pass_room() {
   fi
   runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
-  FLOOR_LIVE=$(grep -c . <<<"$runs" || true)
-  probe_hosts "$runs"
+  probe_hosts
   RED_LIVE=$(live_reds | grep -c . || true) RED_WATCH=$(watch_reds) PLAN_LIVE=$(live_plans | grep -c . || true)
   CHAIN_LIVE=0; [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null && CHAIN_LIVE=$(live_chains | grep -c . || true)
   # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
@@ -361,6 +361,7 @@ pass_wake_room() {
 fresh_starts() {
   local since fresh
   since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
+  # bounded: a number or flag with a null or zero default
   fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
     '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
@@ -388,7 +389,7 @@ kick_start() {
   if [ "$room" -le 0 ]; then
     # Sessions under the target with every run unit held (a heavy session holds 2) read as the pace target (ar-6560).
     if [ "$gap" -gt 0 ] && [ "${UNITS_FREE:-1}" -le 0 ]; then
-      settle NOOP "kick: run units full ($live of $(holder_units) held by this runner's sessions${HOLDER_FREE:+, the holder cap also counting the ones waiting on the human}; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
+      settle NOOP "kick: run units full ($live of $TARGET held by this runner's sessions, this machine's memory room ${HOLDER_FREE:-unread}; $TOTAL_LIVE of $TARGET sessions live), starting nothing"
     else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
     return 0
   fi
@@ -481,7 +482,7 @@ cmd_run() {
     fi
   done; pass_mark floors
   if [ "$room" -le 0 ]; then
-    local full="$live of $(holder_units) run units${HOLDER_FREE:+ (the holder cap also counts the sessions waiting on the human)}${HOST_FREE[*]:+, every fleet worker full}"
+    local full="$live of $TARGET run units (this machine's memory room ${HOLDER_FREE:-unread})${HOST_ROOM[*]:+, every fleet worker full}"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE"
     # The red floor goes past a full fleet as it goes past load and the weekly pace: from 11-12 11:40
     # a fleet over its target started no red for 21h while 20 watch reds waited (ar-1531 wants an

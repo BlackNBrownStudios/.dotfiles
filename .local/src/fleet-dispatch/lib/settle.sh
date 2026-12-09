@@ -22,6 +22,29 @@ item_sessions() {
   return 0
 }
 
+# item_restarted <slug> <server> <tmux session> <started> -- the item now names a different start than the one
+# item_sessions listed: its `session:` or `started:` changed (requeued and started again). Moving to queued/ drops
+# `started:` and moving to running sets it again, so a new start never matches the old one. An item that cannot
+# be read returns false, and settle_item handles it as before.
+item_restarted() {
+  agent-queue show "$1" --json 2>/dev/null | jq -e --arg sv "$2" --arg ss "$3" --arg t "$4" '
+    ((.session // "") | index(":")) as $i
+    | [(if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end), (.started // "")] != [$sv, $ss, $t]' >/dev/null 2>&1
+}
+
+# reap_settle <slug> <server> <tmux session> <started> <session label> [lost host] -- reap_once's settle of an item
+# whose listed session is gone: settle_item, then settle_row. The list was read at the start of the pass, which can
+# run for minutes: an item requeued and started again since then belongs to its new session, so it is left with
+# its miss mark cleared (ar-8374: nc-157 failed on its ended trainee session while its next run was live). This
+# narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
+reap_settle() {
+  if item_restarted "$1" "$2" "$3" "$4"; then
+    reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
+  fi
+  settle_item "$1" "$5" "${6:-}"
+  settle_row "$1"
+}
+
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
 # `liveness` (panel, process, none); none for an agent no profile takes or a profile file that fails its check
 # (said once on stderr, and no run is then reaped on a witness: cmd_run holds the pass). An item with no agent is the
@@ -355,6 +378,7 @@ restoring() {
 cmd_row_tries() {
   [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <lane> <key> [<item>]"; return 2; }
   [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
+  # bounded: a numeric setting
   jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
     [inputs | fromjson? | objects | select(.project == $p and .lane == $l and .key == $k)
       | select(.verdict == "failed" or .verdict == "cleared")]
@@ -415,7 +439,7 @@ close_row() {
   # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
   local shared
   shared=$(agent-queue list --json --state active 2>/dev/null |
-    jq -s --argjson it "$it" 'any(.[]; (.row // "" | ascii_downcase) == ($it.row // "" | ascii_downcase) and .file != $it.file)') || return 0
+    jq -s --slurpfile it <(printf '%s\n' "$it") 'any(.[]; (.row // "" | ascii_downcase) == ($it[0].row // "" | ascii_downcase) and .file != $it[0].file)') || return 0
   [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
@@ -1029,6 +1053,7 @@ adopt_close_decision() {
   about="#${2##*#}([^0-9]|\$)${slug:+|(^|[^A-Za-z0-9_.-])$slug([^A-Za-z0-9_-]|\$)}"
   raw=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
     '{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson' 2>/dev/null) || return 2
+  # bounded: a numeric setting
   text=$(jq -r --argjson w "$DISPATCH_CLOSE_COMMENT_S" '(.closedAt // empty | fromdateiso8601) as $c
     | [.comments[] | select(.createdAt) | {b: (.body // ""), d: ($c - (.createdAt | fromdateiso8601))} | select(.d >= 0 and .d <= $w)]
     | min_by(.d) // {} | .b // "" | gsub("<!--|-->"; " ") | gsub("[^ -~]"; " ") | gsub("\\s+"; " ")' <<<"$raw" 2>/dev/null) || return 2
@@ -1374,8 +1399,7 @@ reap_once() {
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
-      settle_item "$slug" "${sess:-${sids##* }}" "$lost"
-      settle_row "$slug"
+      reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost"
       # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
       [ "$(item_state "$slug")" != "done" ] || reap_seen "$slug"
       continue

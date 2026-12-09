@@ -124,6 +124,27 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --partial 'fix(ui): the menu draws once #why/red-main #size/s #owner/agent'
 }
 
+@test "each row split from a critical line keeps the line's #why/ and #after/ (ar-8462; negative control: a split row's own reason stays, and the line's #pts/ stays on the planned row)" {
+  export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, which the board takes, as ar-6670's case
+  agent_sheet ''
+  sheet '' '- #agent #from/abcdef01 the brand kit export crashes #why/runtime-fault #high #pts/5 #after/123\n'
+  leave 'brand kit export' agent
+  answer '{"row": "fix(brand): the kit export survives #high", "goal": "the export runs", "approach": ["split the export"], "checks": ["it exports"], "size": "m", "split": [{"row": "fix(brand): the guide exports #size/s #high", "goal": "the guide exports", "check": "the guide pdf opens"}, {"row": "fix(brand): the logo set exports #size/s #high #why/red-main", "goal": "the logos export", "check": "the logo zip opens"}]}'
+  AGENTCTL_NAME=inbox-plan run "$PLAN"
+  assert_success
+  assert_output --partial 'planned 1, split into 2 rows, refused 0'
+  # Line by line: a regexp's . matches a newline, so a whole-output match would run into the next row.
+  run cat "$PROJ/scratch/agent/README.md"
+  assert_line --regexp '^- \[ \] fix\(brand\): the guide exports .*#why/runtime-fault .*#of/sc-1'
+  assert_line --regexp '^- \[ \] fix\(brand\): the logo set exports .*#why/red-main .*#of/sc-1'
+  refute_line --regexp 'the logo set exports .*#why/runtime-fault'
+  # The line's #after/ gate holds each part of the work, as row_checked gives every split row.
+  assert_line --regexp 'the guide exports .*#after/123'
+  assert_line --regexp 'the logo set exports .*#after/123'
+  assert_line --regexp '^- \[ \] fix\(brand\): the kit export survives .*#pts/5'
+  refute_line --regexp 'the (guide|logo set) exports .*#pts/'
+}
+
 @test "a planned line whose row twins an open row joins it and is not filed twice" {
   sheet '- [ ] fix(ui): the menu flickers <!-- id:sc-2 -->\n' '- the menu flickers again\n'
   leave 'menu flickers'
@@ -143,14 +164,14 @@ gated() {
   chmod +x "$SANDBOX/bin/notes"
 }
 
-@test "a line the daily cap or an intake pause does not take now waits in the Inbox, unrefused" {
+@test "a line a paused board does not take now waits in the Inbox, unrefused" {
   sheet '' '- a brand kit for the studio\n'
   leave 'brand kit'
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
   gated 'scratch is paused for intake'
   run "$PLAN"
   assert_success
-  assert_output --partial "the board's daily cap or intake pause holds it; it waits in the Inbox"
+  assert_output --partial "the board's intake holds it (scratch is paused for intake); it waits in the Inbox"
   assert_output --partial '1 waiting in the Inbox'
   run record
   refute_output --partial '"action":"refused"'
@@ -179,20 +200,25 @@ gated() {
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
 }
 
-# agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
+# agent_sheet <task lines>: scratch's agent board, the lane a machine's new rows go to.
 agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
 
-@test "the daily cap: a split row the board refuses stays on the plan as a held line, and a full board costs no call (ar-6670)" {
+# No inbox-plan code reads the daily cap (ar-8271): notes refuses a row, the plan records it.
+@test "a split row the board's intake refuses stays on the plan as a held line, and the next line is still planned (ar-6670)" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, not a person's
-  settings set intake.daily_cap 2 >/dev/null
   agent_sheet ''
-  sheet '' '- a brand kit for the studio #high #why/blocks-work #from/ar-1\n- the menu lags #from/ar-1\n'
+  sheet '' '- a brand kit for the studio #high #why/blocks-work #from/ar-1\n- the menu lags #high #why/blocks-work #from/ar-1\n'
   leave 'brand kit' agent
+  # notes refuses the logo split row (exit 6, not the gate's words) and takes every other write.
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" add "*"logo set"*) echo "scratch is paused for intake" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
   # An agent board's door takes a split row only with its brief, and the planned row sized S or M.
-  answer '{"row": "feat(brand): a brand kit #high #why/blocks-work", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m #high #why/blocks-work", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s #high #why/blocks-work", "goal": "the logos exist", "check": "the logo page shows them"}]}'
+  answers '{"row": "feat(brand): a brand kit #high #why/blocks-work", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m #high #why/blocks-work", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s #high #why/blocks-work", "goal": "the logos exist", "check": "the logo page shows them"}]}' \
+    '{"row": "fix(ui): the menu lags #high #why/blocks-work", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
-  assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"
+  assert_output --partial "split row not taken by the board's intake now: feat(brand): the logo set #size/s"
   assert_output --partial 'planned 1, split into 1 rows, refused 0'
   id="$(planned_id)"
   run cat "$PROJ/scratch/agent/README.md"
@@ -203,20 +229,13 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial "  split: 1 rows under $id"
   assert_output --partial '  held split: feat(brand): the logo set #size/s'
   run record
-  assert_output --partial '1 held by the daily cap'
-  # The board is full today: the next line waits, and no model is asked.
+  assert_output --partial "1 held by the board's intake"
+  # No count holds the next line back: it is planned, and a model is asked for it.
   leave 'menu lags' agent
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
-  assert_output --partial 'the daily cap of board scratch is full today; it waits in the Inbox'
-  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
-  inbox | grep -q 'the menu lags' || fail "the line left the Inbox"
-  # nor does a kick start a pass that could only say so
-  printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/systemctl.log"\n' >"$SANDBOX/bin/systemctl"
-  chmod +x "$SANDBOX/bin/systemctl"
-  run "$PLAN" --kick
-  assert_success
-  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "a kick started a pass for a line the cap holds: $(cat "$NOTES_FIXTURE/systemctl.log")"
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
+  refute_output --partial 'full today'
 }
 
 @test "a plan puts its row under an open epic it names, and an epic it invents costs nothing" {

@@ -35,7 +35,6 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ),
     ("models", "Models and CI", &["model", "ci"]),
     ("kpi", "KPI bars", &["kpi"]),
-    ("intake", "Intake", &["intake"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
     ("classes", "Class mix", &["classes"]),
@@ -44,9 +43,9 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's intake link draws (the daily cap and the admission window). agent-web
-/// and hub-tui both read it from `Group::inner`.
-pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+/// The registry groups Flow's intake link draws (the queue settings). agent-web and hub-tui both
+/// read it from `Group::inner`.
+pub const INTAKE_GROUPS: &[&str] = &["queue"];
 
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
@@ -639,8 +638,7 @@ pub fn end_item(runner: &dyn Runner, e: &crate::settings::End) -> Result<Item, S
     fresh_item(runner, &group, &e.key)
 }
 
-/// Read the registry and the projects, and word the page. Today's intake cap counts are on Flow's
-/// intake link (`pipeline::CapToday`), not here: Settings keeps the controls.
+/// Read the registry and the projects, and word the page.
 pub fn read(runner: &dyn Runner) -> Page {
     let mut p = page(crate::settings::read(runner));
     p.projects = projects_group(crate::projects::stats(runner));
@@ -792,7 +790,6 @@ mod tests {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
               {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
@@ -814,7 +811,6 @@ mod tests {
                 ("capacity", "fleet"),
                 ("models", "fleet"),
                 ("kpi", "bars"),
-                ("intake", "intake"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
                 ("classes", "dispatch"),
