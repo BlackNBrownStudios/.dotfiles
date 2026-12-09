@@ -14,7 +14,7 @@
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
 #   fleet-dispatch reap              settle items whose session is gone; waiting/ <-> running/ by the session; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
-#   fleet-dispatch headroom [--json] how many more queue items could start now, and the margin under each limit
+#   fleet-dispatch headroom [--json] [--live]  how many more queue items could start now, and the margin under each limit; the last pass's while it is under DISPATCH_KEPT_MIN old, --live reads now; off the fleet lease holder it runs on the holder
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
@@ -32,7 +32,7 @@
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
 #                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
-#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats and starved run on the holder (holder_hop)
+#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats, starved, headroom and hosts run on the holder (holder_hop)
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
@@ -46,7 +46,7 @@
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
-#   fleet-dispatch hosts [--json]    who holds the fleet lease; each fleet worker: placed or not, run units, load, and why it takes no session; then (text only) each project with queued items no worker can take, and why
+#   fleet-dispatch hosts [--json] [--live]  each fleet worker from the last pass's snapshot (HOSTS_SNAP) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
 #   fleet-dispatch kit                 the launchers this machine runs a fleet session on (claude, codex, opencode, agy) and srt when it can hold a run (probe_hosts and start --host ask it on each worker)
@@ -287,6 +287,8 @@ HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the
 KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
+PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
+: "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom and hosts answer from the last pass's snapshot while it is younger than this (kept_read), as stats does; 0 reads now (the tests)
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row

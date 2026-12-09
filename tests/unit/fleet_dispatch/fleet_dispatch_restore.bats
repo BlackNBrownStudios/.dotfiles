@@ -506,6 +506,39 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   grep -qF '(2026-11-28T10:02:00.000000000-08:00)' "$wake" || fail "a worker's add woke no kick"
 }
 
+# ar-8165: agent-land pulls only the machine that merged, so with razer-laptop holding the lease its own
+# landings never reached the workstation. The holder's record reads its own landings too and pulls each peer.
+@test "record on a lease holder that merged a dotfiles PR itself pulls that checkout on each peer in the same pass (ar-8165)" {
+  record_setup
+  world '10 1000' "$PANE1"
+  sandbox_fleet --self hp 0
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; [[ "$*" == *192.0.2.40* ]] || exit 255
+case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled on hp: ${@: -1}" >> "$NOTES_FIXTURE/calls.log" ;; *) echo "did its own" ;; esac'
+  stub notes 'cat > /dev/null'
+  stub autopull 'echo "autopull here $*" >> "$NOTES_FIXTURE/calls.log"'
+  export WORKER_RECORD_DIR="$SANDBOX/cursors" DOTFILES_AUTOPULL="$SANDBOX/bin/autopull" DOTFILES="$SANDBOX/dot"
+  git init -q "$DOTFILES" && git -C "$DOTFILES" remote add origin git@github.com:Me/.dotfiles.git
+  mkdir -p "$HOME/.local/state/notes"
+  local f="$HOME/.local/state/notes/ingest.jsonl"
+  echo '{"ts":"2026-12-07T14:00:00.000000000-08:00","action":"item-moved","to":"running","stage":"queue","item":"a"}' > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  assert_not_called 'pulled on hp'
+  # This machine's own agent-land closes the item: its line is in this record, read by no worker read.
+  echo '{"ts":"2026-12-07T14:01:00.000000000-08:00","action":"done","pr":"Me/.dotfiles#8165","stage":"backlog"}' >> "$f"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  assert_called "pulled on hp: 'sh' '-c' 'command -v dotfiles-autopull >/dev/null || exit 127"
+  assert_called "nohup dotfiles-autopull --now \"\$HOME/\$1\" --bg </dev/null >/dev/null 2>&1 &' 'pull' '.dotfiles'"
+  assert_called "autopull here --now $DOTFILES --bg"
+  # One pass pulls it once: the next record reads nothing new.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" record
+  assert_success
+  assert_not_called 'pulled on hp'
+  assert_not_called 'autopull here'
+}
+
 @test "restore reopens each worker's own sessions there with its flags, and a worker that does not answer is said, not failed" {
   restore_setup
   sandbox_fleet --self hp 0

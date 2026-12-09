@@ -1,5 +1,5 @@
 //! agent-ask's native surface. The read verbs (`list`, `count`, `show`, `decision`,
-//! `answer-names`) run here on agent-core's `Ask`, the one reader of an ask file; `store <op>` is
+//! `answer-names`, `resumable`) run here on agent-core's `Ask`, the one reader of an ask file; `store <op>` is
 //! the core the bash libs call (the entry's `ask_store`) until the verbs that call it are ported.
 //! `store` is not a user verb; its ops (a bare `--` before the words ends the flags):
 //! - `parked FILE`: exit 0 when FILE's `parked_until` is still ahead, else 1.
@@ -10,10 +10,16 @@
 //! - `decision-line FILE SAID`: the ask's question, the answer SAID and its option's meaning.
 //! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
+//! - `not-an-answer TEXT`, `agrees TEXT`: exit 0 when the reply is no answer, or agrees with a
+//!   recommendation, else 1 (reply).
+//! - `picked OPTIONS TEXT`: the one option the reply picks, no newline; nothing when it picks none.
+//! - `quote-picks FILE OPTION QUOTE`: exit 0 when the human's words pick OPTION of the ask in FILE;
+//!   else why, and 1 when they name another option, 2 when they name none and miss its note. An
+//!   unreadable FILE is a store error, never 1 or 2.
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
 
-use super::{drop, list};
+use super::{drop, list, reply};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
@@ -28,6 +34,7 @@ pub const VERBS: &[(&str, crate::front::Verb)] = &[
     ("show", show_verb),
     ("decision", decision_verb),
     ("answer-names", answer_names_verb),
+    ("resumable", resumable_verb),
 ];
 
 const EX_BAD_CALL: i32 = 2; // mechanism: the exit the bash verbs gave a call with no id
@@ -111,14 +118,15 @@ fn pending_count(root: &Path, key: &str, now: u64) -> usize {
 
 /// Home's Question count, the one every surface shows, `?` when it cannot be read (ar-4395).
 fn fleet_figure() -> String {
-    std::process::Command::new("hub-figure")
-        .arg("needs_question")
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "?".into())
+    crate::output(
+        std::process::Command::new("hub-figure")
+            .arg("needs_question")
+            .stderr(std::process::Stdio::null()),
+    )
+    .ok()
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    .filter(|n| !n.is_empty())
+    .unwrap_or_else(|| "?".into())
 }
 
 fn count_verb(args: &[String]) -> i32 {
@@ -202,6 +210,44 @@ fn answer_names_verb(args: &[String]) -> i32 {
     finish(answer_names_in(&asks::root(), args))
 }
 
+/// `id TAB project TAB resume TAB answer` for each answered ask of the project `args[0]` names
+/// (`--all`: every project; none: the caller's) whose `resume` has not run yet: the queue a
+/// headless producer drains, the only thing that turns an answer into an action. All three are
+/// needed: `status: answered` (not cancelled or pending), a `resume` (an ask with nothing to re-run
+/// is a question, not a gate) and no `resumed_at` (`mark-resumed` stamps it; an ask written before
+/// that key existed reads as not yet run, which is why this verb exists).
+fn resumable_in(root: &Path, args: &[String], here: impl Fn() -> String) -> String {
+    let key = args
+        .first()
+        .filter(|k| !k.is_empty())
+        .cloned()
+        .unwrap_or_else(here);
+    asks::files(root, scope_of(&key))
+        .iter()
+        .filter_map(|p| Ask::read(p))
+        .filter(|a| {
+            a.get("status") == "answered"
+                && !a.get("resume").is_empty()
+                && a.get("resumed_at").is_empty()
+        })
+        .map(|a| {
+            let f = |k| a.get(k);
+            format!(
+                "{}\t{}\t{}\t{}\n",
+                f("id"),
+                f("project"),
+                f("resume"),
+                f("answer")
+            )
+        })
+        .collect()
+}
+
+fn resumable_verb(args: &[String]) -> i32 {
+    print(&resumable_in(&asks::root(), args, here));
+    0
+}
+
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
 fn picks(rows: &str) -> String {
@@ -267,6 +313,34 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                     (String::new(), EX_MISSING)
                 }
             })
+        }
+        // The reply readers have their own table, which also owns the error for an unknown op.
+        _ => reply_op(c),
+    }
+}
+
+/// The ops that read a reply (`reply.rs`), and the error for an op no table knows.
+fn reply_op(c: &Call) -> Result<Out, String> {
+    match c.op.as_str() {
+        "not-an-answer" => Ok((
+            String::new(),
+            i32::from(!reply::not_an_answer(c.word(0, "text")?)),
+        )),
+        "agrees" => Ok((String::new(), i32::from(!reply::agrees(c.word(0, "text")?)))),
+        "picked" => {
+            let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
+            Ok((reply::picked_option(options, text).unwrap_or_default(), 0))
+        }
+        "quote-picks" => {
+            let (file, opt) = (c.word(0, "a file")?, c.word(1, "an option")?);
+            let quote = c.word(2, "the quote")?;
+            let ask = Ask::read(Path::new(file)).ok_or(format!("no ask file {file}"))?;
+            Ok(
+                match reply::quote_picks(ask.get("options"), ask.get("option_notes"), opt, quote) {
+                    Ok(()) => (String::new(), 0),
+                    Err((code, why)) => (format!("{why}\n"), code),
+                },
+            )
         }
         op => Err(format!("no op {op}")),
     }
@@ -463,6 +537,76 @@ mod tests {
         let rows = "A\ta|b\tgo with b\nB\ta|b\ta or b\nC\tyes|no\tin session: No.\nD\tyes|no\tmaybe\nbad row\n";
         assert_eq!(picks(rows), "A\tb\nC\tno\n");
         assert_eq!(picks(""), "");
+    }
+
+    #[test]
+    fn resumable_lists_answered_asks_whose_resume_has_not_run() {
+        let s = Scratch::new("ask-resumable");
+        let root = s.0.join("asks");
+        let ask = |p: &str, body: &str| write(&root.join(p), body);
+        ask(
+            "alpha/R1.md",
+            "id: R1\nproject: alpha\nstatus: answered\nresume: run: x\nanswer: go\n",
+        );
+        ask("alpha/R2.md", "id: R2\nproject: alpha\nstatus: answered\nresume: run: y\nresumed_at: 2026-12-08T00:00:00Z\n");
+        ask(
+            "alpha/R3.md",
+            "id: R3\nproject: alpha\nstatus: pending\nresume: run: z\n",
+        );
+        ask(
+            "alpha/R4.md",
+            "id: R4\nproject: alpha\nstatus: answered\nanswer: go\n",
+        );
+        ask(
+            "beta/R5.md",
+            "id: R5\nproject: beta\nstatus: answered\nresume: run: w\nanswer: b\n",
+        );
+        let go = |a: &[&str]| resumable_in(&root, &args(a), || "alpha".into());
+        assert_eq!(go(&["alpha"]), "R1\talpha\trun: x\tgo\n");
+        assert_eq!(go(&[]), go(&["alpha"]), "no key: the caller's project");
+        let mut all: Vec<_> = ids(&go(&["--all"])).iter().map(|s| s.to_string()).collect();
+        all.sort();
+        assert_eq!(all, ["R1", "R5"]);
+        assert_eq!(go(&["nobody"]), "");
+    }
+
+    #[test]
+    fn the_reply_ops_exit_by_their_reading() {
+        assert_eq!(run(&["not-an-answer", "--", "why so?"]).unwrap().1, 0);
+        assert_eq!(run(&["not-an-answer", "--", "go"]).unwrap().1, 1);
+        assert_eq!(run(&["agrees", "--", "why ask me, do it"]).unwrap().1, 0);
+        assert_eq!(
+            run(&["agrees", "--", "--no"]).unwrap().1,
+            1,
+            "a text that opens with --"
+        );
+        assert_eq!(
+            run(&["picked", "--", "a|b", "ok b"]).unwrap(),
+            ("b".into(), 0)
+        );
+        assert_eq!(
+            run(&["picked", "--", "a|b", "ok"]).unwrap(),
+            (String::new(), 0)
+        );
+        assert!(run(&["picked", "--", "a|b"]).is_err(), "needs the text");
+        let s = Scratch::new("ask-quote");
+        let f = s.0.join("p/Q.md");
+        write(
+            &f,
+            "id: Q\noptions: keep|drop\noption_notes: as is|delete the old rows\n",
+        );
+        let f = f.to_string_lossy().into_owned();
+        assert_eq!(
+            run(&["quote-picks", "--", &f, "drop", "delete the old rows"]).unwrap(),
+            (String::new(), 0)
+        );
+        assert_eq!(
+            run(&["quote-picks", "--", &f, "drop", "keep them"]).unwrap(),
+            ("they name keep, not drop\n".into(), 1)
+        );
+        assert_eq!(run(&["quote-picks", "--", &f, "drop", "yes"]).unwrap().1, 2);
+        // An unreadable file is a store error, never the reading's 1 ("they name another option").
+        assert!(run(&["quote-picks", "--", "/no/such", "drop", "x"]).is_err());
     }
 
     #[test]

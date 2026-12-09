@@ -29,7 +29,7 @@ setup() {
   mkdir -p "$PROJECT"
   export CLAUDE_PROJECT_DIR="$PROJECT"
 
-  # The store layout claude-acct plans_store makes: the one copy in _live, ~/.claude/plans a link to it.
+  # The store layout claude-acct plans-store makes: the one copy in _live, ~/.claude/plans a link to it.
   LIVE="$HOME/.agent/plans/_live"
   SRC="$HOME/.claude/plans"
   DEST="$HOME/.agent/plans/alpha"
