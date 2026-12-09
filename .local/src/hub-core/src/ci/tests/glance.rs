@@ -66,6 +66,7 @@ fn the_glance_counts_each_slot_once() {
             "runs",
             "units",
             "unity",
+            "unread",
             "up",
             "waiting",
             "waiting_more"
