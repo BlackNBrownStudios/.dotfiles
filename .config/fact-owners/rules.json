@@ -80,7 +80,6 @@
         ]
       },
       "home": [
-        ".local/lib/accounts.sh",
         ".local/src/agent-core/src/account.rs"
       ]
     }

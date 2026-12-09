@@ -39,11 +39,12 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `here_harness_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host) | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick (route_unplaced) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_why` | name | the sentence lists the kit: claude, codex | host_tool | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `route_unplaced` | default | an item route places nowhere keeps its own agent, claude when it names none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_idle` | name | reads the canary top-up's idle stamp, `$DIR/canary-idle` | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
@@ -115,6 +116,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/start.sh` | `lane_pick` | branch | the model lane picks only for a queued claude item | default | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_host_checks` | branch | a harness other than claude must be in the worker's list | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_routed` | branch | a harness other than claude records its routed model | default | keep |
+| `.local/src/fleet-dispatch/lib/start.sh` | `item_live_why` | branch | an item is live while a Claude conversation its sessions: lists runs, or, for a run type whose liveness is `process` (run_liveness), while its process_run_live process holds it (ar-8533) | liveness | keep |
 | `.local/src/fleet-dispatch/lib/status.sh` | `cmd_starved` | branch | reads the trainee dry marks | item_match | keep |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `*` | owner | the trainee run type, every function of the file: its floor, pool, batch, review, reject and patch handling, for items a free provider ran in a sandbox | item_match | ar-3981 |
 

@@ -317,14 +317,15 @@ triage_human() {
 cause_tries() {
   local owned=false
   case "${4:-}" in alert | owned:?*) owned=true ;; esac
-  jq --arg c " cause:$2 " --arg trip "${3:-}" --argjson owned "$owned" --argjson now "$(now)" \
+  # bounded: a number, flag or timestamp; a numeric setting; a number or flag with a null or zero default
+  jq --arg c " cause:$2 " --arg trip "${3:-}" --slurpfile owned <(printf '%s\n' "$owned") --argjson now "$(now)" \
     --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" --argjson verdict "${5:-0}" \
     "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
     | if any(.[]; .state != "done"
                 or ((.merged // "") != "" and (settles >= $now or after_verdict)))
-         or ($owned and ($tries | closed_ok))
+         or ($owned[0] and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
 }
 
@@ -732,15 +733,8 @@ cmd_triage() {
       shift
       # An unreadable table is a failed read, not a table with no route for any key.
       [ -r "$TRIAGE_ROUTES" ] || { say "triage --route: cannot read $TRIAGE_ROUTES"; return 2; }
-      for key in "$@"; do
-        triage_shape "${key%% *}" "${key#* }"
-        if triage_line "$text"; then
-          printf '%s\t%s\t%s\t%s\n' "$key" "$route" "$skill" "$tags"
-        else
-          printf '%s\t-\t-\t\n' "$key"
-        fi
-      done
-      return 0
+      routes_store triage-lookup "$@"
+      return
       ;;
     --backs)
       # A cause item's earlier fixes, read from the queue at its start (fleet-dispatch item_brief): the

@@ -2,7 +2,8 @@
 //! `<host>/<local day>.jsonl` a day under `p.intake_ledger` (`~/.agent/intake`, in the agent store,
 //! which store-sync carries to every host). The chain event log is per machine, so `notes log` and
 //! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it the
-//! workstation's record missed every row razer's inbox-triage filed (2026-12-07).
+//! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
+//! verdicts that turned a proposal away, which the keyed outbox dedupe reads on every host.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -18,7 +19,7 @@ fn board_of(e: &Event) -> &str {
 }
 
 /// The local days of ledger files a host keeps: `notes log --days 7` plus a day of zone skew.
-const KEEP_DAYS: i64 = 8; // mechanism: covers a week's log read plus a day of zone skew
+pub(crate) const KEEP_DAYS: i64 = 8; // mechanism: covers a week's log read plus a day of zone skew
 
 /// This host's ledger dir under `p.intake_ledger`: its short hostname. Only this host writes in it,
 /// so the agent store's sync merges each host's files with no conflict; a host with no name gets
@@ -33,10 +34,14 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 }
 
 /// Append `e` to this host's ledger, `<host>/<local day>.jsonl`, when it is an agent row added or
-/// filed on a board. The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
+/// filed on a board, or a verdict that turned away a proposal an automated writer made
+/// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
+/// off the synced store). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
+/// triage dropped is not proposed again from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
 /// effort, like [`ingest::record`], which calls it.
 pub(crate) fn note(p: &Profile, e: &Event) {
-    if e.lane != "agent" || board_of(e).is_empty() {
+    let row = e.lane == "agent" && !board_of(e).is_empty();
+    if !row && !(crate::outbox::turns_away(e) && e.text.contains("#from/")) {
         return;
     }
     let Some(dir) = dir(p) else {
@@ -80,19 +85,14 @@ fn local_day(e: &Event) -> Option<chrono::NaiveDate> {
         .map(|t| t.with_timezone(&chrono::Local).date_naive())
 }
 
-/// The other hosts' ledger events whose local day is in `from..=to`: the agent rows another machine
-/// added or filed, which this machine's chain event log never holds (it is per machine). `notes
-/// log` adds them, so the intake record (Flow's intake hours, Log's Intake) counts the fleet's
-/// rows; this host's own are in its log already. A file is named by its writer's local day, so a
-/// day either side is read too and each event is kept by its own stamp.
-///
-/// Each comes with its ledger line, so the caller can drop one this record already holds: a
-/// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
-/// record word for word, and counting both would show the row twice.
-pub(crate) fn elsewhere(
+/// The other hosts' ledger events whose local day is in `from..=to` and whose line `keep` takes.
+/// A file is named by its writer's local day, so a day either side is read too and each event is
+/// kept by its own stamp. Each comes with its ledger line ([`elsewhere`] says why).
+fn others(
     p: &Profile,
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
+    keep: impl Fn(&str) -> bool,
 ) -> Vec<(String, Event)> {
     let Ok(hosts) = std::fs::read_dir(&p.intake_ledger) else {
         return vec![];
@@ -109,6 +109,7 @@ pub(crate) fn elsewhere(
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             out.extend(
                 text.lines()
+                    .filter(|l| keep(l))
                     .filter_map(|l| Some((l, serde_json::from_str::<Event>(l).ok()?)))
                     .filter(|(_, e)| local_day(e).is_some_and(|d| d >= from && d <= to))
                     .map(|(l, e)| (l.to_string(), e)),
@@ -116,6 +117,40 @@ pub(crate) fn elsewhere(
         }
     }
     out
+}
+
+/// The agent rows other hosts added or filed whose local day is in `from..=to`, which this
+/// machine's chain event log never holds (it is per machine). `notes log` adds them, so the intake
+/// record (Flow's intake hours, Log's Intake) counts the fleet's rows; this host's own are in its
+/// log already. The verdicts the ledger keeps for the dedupe are not rows and stay out.
+///
+/// Each comes with its ledger line, so the caller can drop one this record already holds: a
+/// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
+/// record word for word, and counting both would show the row twice.
+pub(crate) fn elsewhere(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<(String, Event)> {
+    let mut rows = others(p, from, to, |_| true);
+    rows.retain(|(_, e)| !board_of(e).is_empty());
+    rows
+}
+
+/// The verdicts that turned a proposal away ([`crate::outbox::turns_away`]) other hosts made whose
+/// local day is in `from..=to`, for the keyed dedupe: this record holds only this host's own.
+pub(crate) fn verdicts_elsewhere(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<Event> {
+    others(p, from, to, |l| {
+        l.contains("\"dropped\"") || l.contains("\"moved\"")
+    })
+    .into_iter()
+    .map(|(_, e)| e)
+    .filter(crate::outbox::turns_away)
+    .collect()
 }
 
 #[cfg(test)]
@@ -183,6 +218,53 @@ mod tests {
         assert_eq!(day.iter().filter(|e| e.text.contains("theirs")).count(), 1);
         // `--days 0` still reads nothing, theirs included.
         assert!(ingest::log_events(&p, None, Some(0)).0.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_verdict_that_turned_a_proposal_away_is_ledgered_and_other_events_are_not() {
+        let dir = std::env::temp_dir().join(format!("gate-ledger-turned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let line = "#from/x check(watch): bench-stale tripped since 2026-12-08";
+        let mut edited = Event::new("dropped", "outbox", "", line);
+        edited.why = Some(crate::outbox::PUT_WHY.into());
+        let mut inboxed = Event::new("moved", "outbox", "scratch", line);
+        inboxed.why = Some(crate::outbox::INBOXED_WHY.into());
+        let mut triaged = inboxed.clone();
+        triaged.why = Some("#p: tag".into());
+        // NEGATIVE CONTROLS: a page edit's drop, a triage move, an outbox add and the person's own
+        // capture (no `#from/` writer) are no verdict the fleet reads.
+        let own = Event::new("dropped", "outbox", "", "buy milk #p:home");
+        for e in [
+            &edited,
+            &triaged,
+            &own,
+            &Event::new("added", "outbox", "", line),
+        ] {
+            note(&p, e);
+        }
+        assert!(!super::dir(&p).unwrap().exists());
+        note(&p, &Event::new("dropped", "outbox", "", line));
+        note(&p, &inboxed);
+        let day = chrono::Local::now().date_naive();
+        let kept = std::fs::read_to_string(super::dir(&p).unwrap().join(format!("{day}.jsonl")));
+        assert_eq!(kept.unwrap().lines().count(), 2);
+        // Another host's ledger: the log's reader takes rows, never these verdicts.
+        let theirs = p.intake_ledger.join("other-host");
+        std::fs::create_dir_all(&theirs).unwrap();
+        let both = [added(
+            "gungan",
+            "chore(ci): row",
+            &chrono::Local::now().to_rfc3339(),
+        )]
+        .into_iter()
+        .chain([Event::new("dropped", "outbox", "", line)]);
+        let both: Vec<Event> = both.collect();
+        std::fs::write(theirs.join(format!("{day}.jsonl")), ledger_lines(&both)).unwrap();
+        let rows = elsewhere(&p, day, day);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(verdicts_elsewhere(&p, day, day).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -23,6 +23,7 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("human", "Human in loop", &["human"]),
     ("capacity", "Capacity", &["pace", "source", "gh"]),
     ("runners", "Runners", &["runner"]),
     ("hooks", "Hooks", &["hook"]),

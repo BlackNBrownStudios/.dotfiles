@@ -429,7 +429,7 @@ dead_rows() {
     ids=()
     for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
     more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
-    json=$(jq -c --argjson m "$more" '.rows += ($m.rows // [])' <<<"$json") || return 1
+    json=$(jq -c --slurpfile m <(printf '%s\n' "$more") '.rows += ($m[0].rows // [])' <<<"$json") || return 1
     want=()
     for c in $(jq -r '.rows[]? | .dup // empty' <<<"$more"); do
       [ -n "${SEEN[$c]:-}" ] || { SEEN[$c]=1; want+=("$c"); }

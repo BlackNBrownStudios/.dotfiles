@@ -272,7 +272,8 @@ pub fn record(p: &Profile, ev: &Event) {
         }
         Ok(())
     })();
-    // `notes log` on another host reads this host's agent rows from its ledger, not this record.
+    // `notes log` on another host reads this host's agent rows from its ledger, not this record; the
+    // keyed dedupe reads its triage verdicts there too.
     crate::intake_ledger::note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());

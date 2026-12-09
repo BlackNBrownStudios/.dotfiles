@@ -1267,7 +1267,6 @@ fleet-bench	session_time_section	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	ledger_section	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	wakes_lines	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	report_line	.local/src/fleet-bench/lib/scorecard.sh
-fleet-bench	ci_file	.local/src/fleet-bench/lib/review.sh
 fleet-bench	section_cfg	.local/src/fleet-bench/lib/review.sh
 fleet-bench	merged_new	.local/src/fleet-bench/lib/review.sh
 fleet-bench	ci_keep_newest	.local/src/fleet-bench/lib/review.sh
@@ -1518,12 +1517,8 @@ fleet-bench	upsert_lock_take	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_lock_drop	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_closed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	upsert_report	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	watch_system_ids	.local/src/fleet-bench/lib/routes.sh
-fleet-bench	alert_system_ids	.local/src/fleet-bench/lib/routes.sh
-fleet-bench	system_note	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_reset_gone	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	log_recent	.local/src/fleet-triage/lib/triage.sh
-fleet-bench	triage_shape	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_route	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_filed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_open	.local/src/fleet-triage/lib/triage.sh

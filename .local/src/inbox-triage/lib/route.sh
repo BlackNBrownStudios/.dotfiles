@@ -193,6 +193,7 @@ route_ask() {
   # An outbox line can go anywhere, so with one in the batch each project shows its newest rows.
   # A project's inbox line is shown only its closest rows (below), never its whole board, which
   # on a board of a thousand rows costs more than the sweep's day budget allows.
+  # bounded: a number, flag or timestamp
   open="$(jq -r --argjson wide "$wide" '
     [.rows[] | select($wide and .project != null and .state != "done" and .id != null)] | group_by(.project)[]
     | sort_by(.since // "") | reverse | .[:8][]
@@ -207,6 +208,7 @@ route_ask() {
   closest="$(sed '/^$/d' <<<"$closest" | cut -c1-200)"
   # The system lists of the projects a line can go to: its own, or every one for an outbox line.
   local -a sysp=()
+  # bounded: harness names, one per harness; a number, flag or timestamp
   mapfile -t sysp < <(jq -r --argjson src "$srcs" --argjson wide "$wide" \
     'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board")
   systems="$(systems_of "${sysp[@]}")"

@@ -250,8 +250,9 @@ function railHtml(r, picked) {
 
 // The page head's right side: the snapshot's age (red when stale) and the graph of it.
 function railAge(r, grafana) {
+  const loop = r?.human_in_loop ? `${statePill("human in loop: on", "warn")} ` : "";
   const age = r?.as_of ? (r.stale ? `<span class="rstop">as of ${esc(r.as_of)} (stale)</span>` : `as of ${esc(r.as_of)}`)
     : r?.stale ? `<span class="rstop">age unknown</span>` : r?.reading ? "reading" : "";
   const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  return age || graph ? `<span class="muted fnote">${age}${graph}</span>` : "";
+  return loop || age || graph ? `<span class="muted fnote">${loop}${age}${graph}</span>` : "";
 }

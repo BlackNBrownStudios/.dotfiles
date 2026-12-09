@@ -39,7 +39,7 @@ fn describe(line: &Value) -> String {
     let who = holders(line).into_iter().find_map(|p| {
         procs
             .iter()
-            .find(|pr| matches!(pr.get("pid"), Some(Value::Num(n)) if *n == p))
+            .find(|pr| pr.get("pid").and_then(Value::as_f64) == Some(p))
             .map(|pr| {
                 format!(
                     "{} {}",

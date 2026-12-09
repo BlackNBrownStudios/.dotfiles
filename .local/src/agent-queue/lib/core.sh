@@ -115,11 +115,9 @@ own_session() {
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
 # The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
-# (name_of, .local/lib/accounts.sh). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"
-claude_account() { name_of "${CLAUDE_CONFIG_DIR:-}"; }
+claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -208,10 +206,16 @@ item_event() {
   local -a rec=("$@")
   for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
+  local rc=0
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@"
+    --sha "$(fm_get "$f" merged)" "$@" || rc=$?
+  # On a worker that wake reaches no kick; this one reaches the lease holder's, marked after the record line
+  # so the holder's minute import of that line wakes nothing more (dispatch_wake_worker). An add waits for the
+  # holder's store to pull it (store-sync's wake_on_pull), so only a close goes.
+  [ "$to" != done ] || dispatch_wake_holder "$action $(fm_get "$f" slug)"
+  return "$rc"
 }
 
 # An explicit --slug is a join key a caller looks up by, so it is cut only at a filename-safe length.

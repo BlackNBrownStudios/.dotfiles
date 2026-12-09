@@ -51,6 +51,19 @@ load 'common'
   assert_not_called 'start --item my-plan-p3'
 }
 
+@test "add --plan --after takes an open board row id as add does, and refuses an id no row or item has (ar-8388)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  jq -n '{rows: [{project: "level", profile: "bnb", lane: "agent", id: "lv-7", state: "open", tags: [], details: ["the blocker"]}], done: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after lv-7 --dry-run
+  assert_success
+  assert_line --index 0 --regexp '^would queue my-plan-p2	phases 2	after lv-7$'
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after lv-99 --dry-run
+  assert_failure
+  assert_output --partial "--after lv-99"
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+}
+
 @test "add --plan queues every phase, each later one held on the item before it, with no gate on its row; --dry-run writes nothing" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture

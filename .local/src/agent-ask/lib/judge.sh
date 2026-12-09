@@ -23,7 +23,8 @@ cmd_precedents() {
   asks="$(judge_ask_docs "$ASKS_ROOT" | jq -c 'select(.status == "answered"
     and (.options // "") != "" and (.recommend // "") != "" and (.kind // "") != "approval")')"
   [ -n "$asks" ] || return 0
-  jq -sr --argjson picks "$(answer_picks "$asks")" --arg before "$before" --argjson cap "$cap" "$JQ_EPOCH"'
+  # bounded: a numeric setting
+  jq -sr --slurpfile picks <(answer_picks "$asks") --arg before "$before" --argjson cap "$cap" "$JQ_EPOCH"'
     def note($o): . as $a | ($a.options | split("|") | index($o)) as $i
       | (($a.option_notes // "") | split("|")[$i // 99] // "") as $n | if $n == "" then $o else "\($o) (\($n))" end;
     map((.judge_override // "") as $over
@@ -31,7 +32,7 @@ cmd_precedents() {
           . + {said: (.assume_answer // .answer), chose: $over, at: .judge_override_at}
         elif .answered_by == "judge" then empty
         elif (.answered_by // "human") == "human" then
-          . as $a | ($picks[.id] // .answer) as $h
+          . as $a | ($picks[0][.id] // .answer) as $h
           | select(($a.options | split("|") | index($h)) and ($h | ascii_downcase) != ($a.recommend | ascii_downcase))
           | . + {said: .recommend, chose: $h, at: .answered_at}
         else empty end)
@@ -564,12 +565,13 @@ cmd_standing() {
     and ((.answered_by // "") | IN("", "human")) and ((.kind // "") | IN("question", "gate", "approval"))
     and (.audit_of // "") == "" and (.resume // "") == "" and (.answer // "") != "")')"
   [ -n "$asks" ] || return 0
-  rows="$(jq -sr --argjson picks "$(answer_picks "$asks")" --argjson bar "$(judge_conf STANDING_BAR 3)" \
+  # bounded: a numeric setting
+  rows="$(jq -sr --slurpfile picks <(answer_picks "$asks") --argjson bar "$(judge_conf STANDING_BAR 3)" \
       --argjson days "$(judge_conf STANDING_DAYS 60)" --arg orders "$(standing_orders)" \
       "$JQ_EPOCH$JQ_SHAPE"'
     ($orders | split("\n") | map(sub("=[^=]*$"; ""))) as $have
     | map(select((.answered_at | epoch) as $t | $t != null and $t >= (now - $days * 86400))
-        | . + {pick: $picks[.id], shape: (.question | shape)}
+        | . + {pick: $picks[0][.id], shape: (.question | shape)}
         | select(.pick != null))
     | group_by([.project, .kind, .shape])[]
     | sort_by(.answered_at | epoch) | .[-$bar:] as $last
