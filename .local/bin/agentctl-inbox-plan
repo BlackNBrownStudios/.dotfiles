@@ -437,13 +437,19 @@ door_refused() {
 # good, so the line is kept as an improvement of <project> and leaves the Inbox, as triage keeps a
 # gate refusal (route.sh file_routed; the human, 2026-12-08: a non-critical line never waits in the
 # inbox). A line `notes improve` refuses too (board work, exit 3) is refused, and no later pass plans
-# it again. The daily cap or a paused board clear, so the line waits in the Inbox. Returns 3.
+# it again. Any other failure, of the write or of the skip after it, records nothing, so the next pass
+# tries again (the write first, as triage's improve_line: a kept line is found kept). The daily cap or
+# a paused board clear, so the line waits in the Inbox. Returns 3, or 1 on a failure.
 gate_kept() {
   if [[ "$3" == *"takes a session's row only as"* ]]; then
-    if notes improve "$5" --why "intake gate: no evidenced fault, plan phase or ask" -- "$2" >/dev/null 2>&1 \
-      && notes ptask "$1" --exact file --skip --why "improvement: kept in $5 improvements.md" -- "$4" >/dev/null; then
+    local rc=0
+    notes improve "$5" --why "intake gate: no evidenced fault, plan phase or ask" -- "$2" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" = 0 ] && notes ptask "$1" --exact file --skip --why "improvement: kept in $5 improvements.md" -- "$4" >/dev/null; then
       say "$1: kept as an improvement of $5, the intake gate refused its row: $2"
       IMPROVED=$((IMPROVED + 1)); return 3
+    elif [ "$rc" != 3 ]; then
+      say "$1: not kept as an improvement of $5 (notes improve exit $rc, or the skip failed); the next pass tries again: $2"
+      FAILED=$((FAILED + 1)); return 1
     fi
     refused "$1" "intake gate: $(tail -n 1 <<<"$3" | clean 160)" "$2"
     DECLINED=$((DECLINED + 1)); return 3
