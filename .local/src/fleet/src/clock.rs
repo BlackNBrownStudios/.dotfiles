@@ -223,7 +223,8 @@ pub fn day_num(s: &str) -> Option<i64> {
 
 /// jq's `fromdateiso8601` as UTC seconds: glibc strptime of `%Y-%m-%dT%H:%M:%SZ`, where each
 /// number may follow whitespace and takes 1 to 2 digits (4 for the year), and what follows the `Z`
-/// must be nothing or start with whitespace; anything else fails.
+/// must be nothing or start with whitespace; anything else fails, and so do 1969-12-31T23:59:58Z
+/// and 23:59:59Z, which jq reads as timegm's -1 and -2 errors.
 pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let bad = || format!("date \"{s}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"");
     let b = s.as_bytes();
