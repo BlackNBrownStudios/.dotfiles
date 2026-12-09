@@ -294,7 +294,7 @@ fn f_on_home_queues_the_next_bad_area_once_through_agent_queue() {
             area: hub_core::briefing::Area {
                 name: "Nightly",
                 level: hub_core::briefing::Level::Bad,
-                line: "red".into(),
+                line: hub_core::display::Shown::note("red"),
                 details: vec![],
                 link: "#infra",
             },

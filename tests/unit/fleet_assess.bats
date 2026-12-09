@@ -1053,6 +1053,18 @@ gate_ledger() {
   assert_output 'fleet: no host over 95% busy (1 hosts; busiest workstation 94%)'
 }
 
+@test "busy_line: a CI-only host with its pool queued (ms-a2 97%) is counted, never judged (ar-8355)" {
+  run busy_line ms-a2 deskslim-2 <<<$'workstation 0.54\nms-a2 0.97\ndeskslim-2 0.93'
+  assert_success
+  assert_output 'fleet: no host over 90% busy (3 hosts, 2 CI-only left out; busiest workstation 54%)'
+  run busy_line ms-a2 <<<$'workstation 0.96\nms-a2 0.97'
+  assert_failure
+  assert_output 'fleet: OVER 90% busy: workstation (workstation 96%; of 2 hosts, 1 CI-only left out)'
+  run busy_line ms-a2 <<<$'ms-a2 0.97'
+  assert_success
+  assert_output 'fleet: no host over 90% busy (1 hosts, all CI-only, none judged)'
+}
+
 @test "busy_line: Prometheus not answering is said, and fails nothing" {
   run busy_line </dev/null
   assert_success
@@ -1146,11 +1158,13 @@ STUB
 }
 
 @test "fleet_lines: one cap line per agent host; a host that does not answer is unconfirmed, not a failure" {
-  busy_rows() { echo 'ws 0.4'; }
+  busy_rows() { printf 'ws 0.4\nms-a2 0.97\n'; }
+  fleet_ci_only_hosts() { echo ms-a2; }
   fleet_cap_hosts() { echo '{"name":"ws","dest":"ws","port":22,"agent_cpus":"2-15"}'; echo '{"name":"lap","dest":"lap","port":22,"agent_cpus":"1-7"}'; }
   cap_units() { case "$1" in *'"ws"'*) printf 'tmux-spawn-a.scope 2-15\ndropin 2-15\n' ;; *) return 255 ;; esac; }
   run fleet_lines
   assert_success
+  assert_line 'fleet: no host over 90% busy (2 hosts, 1 CI-only left out; busiest ws 40%)'
   assert_line 'cap: ws 2-15 live on 1 of 1 units'
   assert_line 'cap: lap 1-7 unconfirmed (did not answer)'
   cap_units() { printf 'tmux-spawn-a.scope 0-15\ndropin 2-15\n'; }
