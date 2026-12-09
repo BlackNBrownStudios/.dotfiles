@@ -542,6 +542,18 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   run grep -q 'not taken over' "$HOME/pages"; assert_failure
 }
 
+@test "takeover leaves a blind STALLED row alone, closing nothing and paging nobody, and takes a sighted one over (ar-8381)" {
+  takeover_checkout "$HOME/wt"; nudge_ago 120 1; nudge_ago 120 2
+  doc "[$(trow 1 '{"blind":true}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  ! grep -q 'not taken over' "$HOME/pages"
+  doc "[$(trow 1 '{"blind":true}'), $(trow 2 '{"blind":false}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %2 --sid 2'
+}
+
 @test "takeover reaches a fleet worker's STALLED row over ssh, closing it with the worker's wind-down.sh, and an ssh failure neither closes nor pages (ar-4973)" {
   worker_ssh
   mkdir -p "$HOME/.local/src/tmux"

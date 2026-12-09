@@ -30,7 +30,7 @@ cmd_due() {
       | ((.own_asks // 0) > 0) as $ask
       | if close_nudge then empty
         elif (finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not) then
-          if ($ask | not) and (.bucket == "STALLED" or held) and (.session_id as $sid | $off | index($sid) | not)
+          if ($ask | not) and ((.bucket == "STALLED" and ((.blind // false) | not)) or held) and (.session_id as $sid | $off | index($sid) | not)
           then "nudge \(.bucket): \(.target)\(ptag) \(.fact // "")\(say_tail)" else empty end
         elif .bucket == "NEEDS" and (.escalated | not) and (ask_wait | not) then
           "escalate \(.bucket): \(.target)\(ptag) \(.reason // ""); then: fleet-sessions escalate \(.session_id) \"\(.fact)\""
