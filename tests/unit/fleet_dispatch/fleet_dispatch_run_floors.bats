@@ -334,25 +334,31 @@ load 'fleet_dispatch_run_floors'
 }
 
 # 2026-12-08: razer-laptop held 7 to 10 run units against its holder cap of 6 for 245 of 1283 min, the floors' starts passing the cap.
-@test "holder cap: at this machine's cap a sprint floor start places on a worker or waits, and a red no worker may run starts past it (ar-7433 P6)" {
+@test "memory room: with none here a sprint floor start places on a worker or waits, and a red no worker may run waits too (ar-7433 P6)" {
   full_fleet
-  export FLEET_HOST=holder-a DISPATCH_HOLDER_MAX_LIVE="holder-a:0"
+  # Half a session above the 20% floor.
+  printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-urg", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
   agent-queue add --project game --slug sp-urg --priority urgent --tags sprint --from board:game:sp-urg "sprint, urgent" >/dev/null
-  # No worker takes it, so the floor's start waits rather than start here past the cap.
+  # No worker takes it, so the floor's start waits rather than start here past the memory room.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'started queue item sp-urg'
   assert_not_called 'wt new'
-  # A worker with a free unit takes it.
+  # A worker with room takes it.
   worker '2.0 16 1 50' true
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item sp-urg on razer-laptop on the sprint floor'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=sp-urg"
-  # A red stays on this machine (host_agent), so the red floor starts it here past the cap.
+  # A red stays on this machine (host_agent), and the red floor waits for its memory as any start here does.
   export DISPATCH_RED_FLOOR=1
   agent-queue add --project game --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'started queue item r1'
+  # NEGATIVE CONTROL: with room for a session here, the red floor starts it here, never on the worker.
+  printf 'MemTotal: 10485760 kB\nMemAvailable: 3670016 kB\n' > "$DISPATCH_MEMINFO"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item r1 on the red floor'

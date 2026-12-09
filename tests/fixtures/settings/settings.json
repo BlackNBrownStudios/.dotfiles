@@ -397,7 +397,6 @@
     "runner.*.UNITY_VERSION_FILE",
     "runner.*.WORKTREE_CAP",
     "dispatch.CLEANUP_PROJECTS",
-    "dispatch.HOLDER_MAX_LIVE",
     "dispatch.PROFILES",
     "dispatch.ROLLUP_BOARD",
     "dispatch.ROLLUP_TAGS"

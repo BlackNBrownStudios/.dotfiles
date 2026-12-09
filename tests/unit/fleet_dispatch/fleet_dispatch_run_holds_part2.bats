@@ -185,7 +185,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "an item this machine cannot run goes to the workstation ahead of here: no checkout here, or its cluster login, a red's too (ar-7609, ar-4554)" {
   project game beta "$SANDBOX/repos/game"
-  WORKER_MAX_LIVE=4 WORKER_LOCAL=1 worker '2.0 16 1 50'
+  WORKER_LOCAL=1 worker '2.0 16 1 50'
   export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
   agent-queue add --project game --slug fix-cl --priority high --tags needs:cluster "Fix the cluster job" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
