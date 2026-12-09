@@ -80,10 +80,14 @@ intake_keep() {
 
 # file_typed <source> <raw> <text>: a typed line filed as written, `typed` its why; a dry run keeps
 # that as its answer. One the intake gate or its daily cap refuses waits in its inbox; one the agent
-# board's door refuses (no brief, size L, #plan) is left there for the planner.
+# board's door refuses (no brief, size L, #plan) is left there for the planner. A writer's line
+# reaches here only as a fleet-bench keyed red (KEYED_JQ): its row lives on the agent board, where
+# triage reads it by key, and is no one's want, so it carries no channel, as route's does.
 file_typed() {
+  local to
   [ "$DRY" = 0 ] || printf '%s\x1f%s\x1f%s\x1f%s\0' "$1" "$2" "$3" '{"action":"typed"}' | intake_put
-  file_line "$1" "$2" "$3" --want "$(want_channel "$1")" --why typed
+  if is_session "$3"; then to=(--lane agent); else to=(--want "$(want_channel "$1")"); fi
+  file_line "$1" "$2" "$3" "${to[@]}" --why typed
   case $? in
     "$GATE_RC") say "$1: left in place, the intake gate or its daily cap refused it: $2" ;;
     "$DOOR_RC") leave_for_plan "$1" "$2" "$3" "$1" agent "the door: $DOOR_WHY; typed" || true ;;

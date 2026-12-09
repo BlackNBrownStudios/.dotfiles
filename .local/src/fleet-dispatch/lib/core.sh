@@ -661,7 +661,6 @@ main() {
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
-    idle-cap) cmd_idle_cap ;;
     item-tier) shift; cmd_item_tier "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     provider-holds) cmd_provider_holds ;;

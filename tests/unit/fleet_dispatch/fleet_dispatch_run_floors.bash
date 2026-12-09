@@ -19,11 +19,11 @@ full_fleet() {
   fleet_state 8
 }
 
-# pace_shut -- room under the pace target, but the one account is refused for its weekly pace alone and
-# no run floor lifts it: only the human floor starts.
+# pace_shut -- room under the pace target, but the one account is refused for its weekly pace alone:
+# only the human floor starts.
 pace_shut() {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RUN_FLOOR=0
+  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3
   fleet_state 0
   acct alt:pace:/home/u/.claude-personal
 }

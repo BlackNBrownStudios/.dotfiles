@@ -244,14 +244,6 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             "the pace reads the lower of the 1-minute load and the busy cores",
         ),
         row(
-            "floor",
-            "Run floor",
-            num(&h["floor_live"]),
-            num(&h["run_floor"]),
-            None,
-            "under it a start passes the weekly pace",
-        ),
-        row(
             "red",
             "Red floor",
             num(&h["red_live"]),
@@ -405,7 +397,7 @@ mod tests {
 
     fn headroom(held: Value, kind: Value) -> Value {
         json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
-            "load":12.0,"load_cap":12.6,"load_room":0.6,"floor_live":45,"run_floor":50,"red_live":0,"red_floor":2,
+            "load":12.0,"load_cap":12.6,"load_room":0.6,"red_live":0,"red_floor":2,
             "red_watch":0,"per_pass":0,"could_start":0,"per_pass_limited":false,
             "project_share":{"total":738,"hours":24,"projects":{"home-config":{"cap":30,"n":91,"full":false}}},
             "held":held,"held_kind":kind})

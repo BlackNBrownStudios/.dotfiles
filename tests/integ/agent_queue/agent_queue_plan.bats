@@ -187,6 +187,20 @@ load 'common'
   grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
 }
 
+@test "add --plan: the epic a board row names on a was: line is the verdict, though this machine's log still reads pending (ar-8334)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
+  # Triage ran on another machine: this log holds only the proposal, and a fix row that quotes the tag is no epic.
+  echo '{"action":"added","text":"epic(ui): a lobby #plan/my-plan"}' > "$NOTES_FIXTURE/trace"
+  jq -n '{rows: [{id: "lv-9", type: "fix", state: "open", text: "fix(x): y", details: ["was: fix(x): reads epic(ui): a lobby #plan/my-plan"]},
+                 {id: "lv-50", type: "epic", state: "open", text: "epic(ui): lobby, filed", details: ["was: epic(ui): a lobby #plan/my-plan", "was: other words"]}], done: []}' > "$NOTES_FIXTURE/board.json"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 3 ]
+}
+
 @test "add --plan: (independent) waits on --after alone, (after N) on phase N's item, unmarked lines keep the chain" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   cat > "$SANDBOX/marked.md" <<'EOF'
@@ -539,7 +553,13 @@ EOF
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
   assert_failure; assert_output --partial "pp-p2 is queued with other phases than"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
-  "$AQ" set pp-p2 phases=2 >/dev/null
+  # but a chain slug that claims no phase (no phases: line, ar-8409) is the item of the phase its slug stands for: kept, not refused,
+  # unless its task names another phase of the plan
+  sed -i '/^phases: /d' "$(item queued pp-p2)"
+  sed -i 's/Phase 2 of/Phase 1 of/' "$(item queued pp-p2)"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
+  assert_failure; assert_output --partial "pp-p2 is queued with other phases than"
+  sed -i 's/Phase 1 of/Phase 2 of/' "$(item queued pp-p2)"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from shepherd --priority low
   assert_success
   assert_output --partial "kept pp-p1, queued by an earlier add of"

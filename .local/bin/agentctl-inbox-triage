@@ -60,6 +60,9 @@ EX_NO_PROJECT=3   # `notes outbox move`: the name matches no current project
 
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 LIB="$HERE/../lib"
+# First, so its load time is no later than any file sourced below (watch_fresh).
+# shellcheck source=/dev/null
+. "$HERE/../src/inbox-triage/lib/self-reload.sh"
 # shellcheck source=/dev/null
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null
@@ -151,6 +154,13 @@ ID_LINE_RE='^(?<id>[a-z][a-z0-9]*-[0-9]+):\s'
 # it is never typed-and-filed with no model, never #requested, and a skip drops it.
 # One pattern for bash (is_session) and jq (`test`): POSIX classes work in both.
 SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
+# shellcheck source=../lib/board-keys.sh
+. "$LIB/board-keys.sh"   # BOARD_KEY_ERE
+# KEYED_JQ (jq, needs $key = BOARD_KEY_ERE): the line's title, its leading #tags aside, is a key
+# fleet-bench files a red row by. Such a line is no session's follow-up: triage_retire closes the
+# row by that title once its red clears, so it is filed as written, never retitled by the model
+# (ar-8344: check(alert) became check(security) and stayed open after its alert cleared).
+KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
 : "${INBOX_SIMILAR_TOP:=10}"
@@ -223,7 +233,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
-  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  cap_load; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -274,7 +284,7 @@ pass() {
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   held_waiting "$all" "$rec" || return 1   # counts the cap-held lines the fresh filter drops next (held.sh)
-  all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
+  all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
   leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
@@ -406,6 +416,8 @@ watch_include() {
 # notices a raise or midnight, which send no event.
 watch_sweep() {
   local rc
+  # fd and pid are watch()'s inotify reader and inotifywait, seen here by bash's dynamic scope.
+  watch_fresh "${fd:-}" "${pid:-}"
   sweep; rc=$?
   if [ "$rc" = 0 ]; then
     WAIT=0
@@ -419,6 +431,19 @@ watch_sweep() {
   else say "the sweep failed; it runs again in ${WAIT}s unless a save comes first"; fi
   local at; at=$(($(date +%s) + WAIT))
   agentctl report --name "$NAME" "detail=$SUMMARY; retry $(date -d "@$at" +%H:%M)" "next=$at" >/dev/null 2>&1 || true
+}
+
+# watch_fresh <fd> <pid>: before a sweep, a watcher whose code changed on disk since it started
+# (self_stale: the script or any file that defined one of its functions, route.sh included) closes
+# its inotify reader <fd>, stops inotifywait <pid> and execs itself with its own argv, so a merged
+# fix is live at the next sweep, not at the next restart.
+watch_fresh() {
+  local f
+  f="$(self_stale "$0")" || return 0
+  say "${f#"$HOME"/} changed since this watcher started; running the new code"
+  [ -z "$1" ] || eval "exec $1<&-"
+  [ -z "$2" ] || kill "$2" 2>/dev/null
+  exec "$0" "${ARGV[@]}"
 }
 
 # --watch: a sweep now, then one after each burst of saves, and again on the backoff after a failure. Writers (notes, nvim) replace a file
@@ -482,6 +507,7 @@ pass_done() {
 }
 
 main() {
+  ARGV=("$@")
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) DRY=1; shift ;;

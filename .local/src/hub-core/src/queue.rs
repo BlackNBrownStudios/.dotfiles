@@ -695,9 +695,9 @@ impl Item {
     /// The priority one step up (`up`) or down, or None at the end of the scale or for a
     /// priority agent-queue does not know.
     pub fn bumped(&self, up: bool) -> Option<&'static str> {
-        let i = crate::priority::rank(&self.priority)?;
+        let i = agent_core::priority::rank(&self.priority)?;
         let j = if up { i.checked_sub(1)? } else { i + 1 };
-        crate::priority::words().get(j).copied()
+        agent_core::priority::words().get(j).copied()
     }
 }
 
