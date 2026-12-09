@@ -5,6 +5,7 @@ pub mod board;
 pub mod churn;
 pub mod cli;
 pub mod findings;
+pub mod flow;
 pub mod kpi;
 pub mod live;
 pub mod outcomes;

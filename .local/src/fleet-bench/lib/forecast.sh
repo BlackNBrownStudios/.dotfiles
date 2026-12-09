@@ -102,11 +102,11 @@ progress_pace() {
 # last window's flow, the board rows behind the live work, and the agent queue's items placed
 # on the dispatcher's slots ("!" when the queue could not be read, null in .items). A fourth
 # argument `items` says the caller reads only .items (epics): the drain, a flow over every
-# sample and a third of the time, is null then. The live rows and the slots go through
+# sample, is null then. The live rows and the slots go through
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
-  local t="$1" queue="${2:-}" items="${3:-}" drain=true live names iphases sc="$SCORES" map=/dev/null slots
-  [ "${4:-}" = items ] && drain=false
+  local t="$1" queue="${2:-}" items="${3:-}" f=null live names iphases sc="$SCORES" map=/dev/null slots
+  [ "${4:-}" = items ] || { f=$(bench_store flow --rows <(progress_cat) --from "$((t - BENCH_WINDOW_H * 3600))" --to "$t") || return 1; }
   live=$(bench_read live_now)
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
@@ -121,13 +121,12 @@ forecast_json() {
       done | jq -cs 'add // {}')
   # bounded: a number, flag or timestamp; a numeric setting
   jq -cn --argjson t "$t" --argjson win "$BENCH_WINDOW_H" --slurpfile nm <(printf '%s\n' "$names") --rawfile queue <(printf '%s' "$queue") \
-     --rawfile items <(printf '%s' "$items") --slurpfile ip <(printf '%s\n' "${iphases:-"{}"}") --arg slots "$slots" --argjson drain "$drain" \
+     --rawfile items <(printf '%s' "$items") --slurpfile ip <(printf '%s\n' "${iphases:-"{}"}") --arg slots "$slots" --slurpfile fl <(printf '%s\n' "$f") \
      --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" "${CAL_ARGS[@]}" --slurpfile map "$map" \
-     --slurpfile live <(printf '%s\n' "$live") --slurpfile p <([ "$drain" = false ] || progress_cat) --slurpfile pace <(bench_read progress_pace) \
+     --slurpfile live <(printf '%s\n' "$live") --slurpfile pace <(bench_read progress_pace) \
      --slurpfile s "$sc" "$JQ_LIB"'
-    $nm[0] as $names
+    $nm[0] as $names | $fl[0] as $f
     | ($s | map(select(.done_epoch >= $t - $win * 3600) | .ratio // empty) | median) as $r24
-    | (if $drain then $p | flow($t - $win * 3600; $t) else null end) as $f
     | ($live | schedule($t; $r24 // 1; $names)) as $sch
     | ($sch | map(.left) | add // 0) as $open
     | (if $f == null then null else $f.out_per_h - $f.net_in_per_h end) as $net
@@ -265,18 +264,9 @@ cmd_vs() {
   done
   b=$(baseline_pick "$label") || { say "no baseline $label: freeze one with fleet-bench forecast --baseline <label>"; return 1; }
   t=$(now)
-  local v
-  # bounded: a number, flag or timestamp
-  v=$(progress_since "$(jq -r .made_epoch <<<"$b")" | jq -cs --slurpfile b <(printf '%s\n' "$b") --argjson t "$t" "$JQ_LIB"'vs($b[0]; $t)') || return 1
-  if [ "$json" = 1 ]; then printf '%s\n' "$v"; return 0; fi
-  jq -r "$JQ_LIB"'
-    "vs baseline \(.label) (frozen \(.made_epoch | hm), \(.hours)h ago)",
-    "  ticked: \(.ticked) of the \(.expected) phases expected by now (\(.expected_slow) at the slow end), \(.ticked_all) fleet-wide",
-    "  sessions: " + ([("finished", "ahead", "on track", "behind", "gone") as $k | select(.states[$k] != null) | "\(.states[$k]) \($k)"] | join(", ")),
-    "  scope: +\(.added) added to baseline plans, -\(.removed) removed, \(.new_plans) new plans in them, \(.started_since) sessions started since",
-    "  inflow: \(.in_per_h)/h since against \(.in_per_h_frozen)/h when frozen, out \(.out_per_h)/h",
-    (.sessions | map(select(.state == "behind")) | sort_by(-.min) | if length > 0 then "  behind:", (.[] | "    \(.target | sub("^[^/]*/"; "")): \(.ticked) of \(.expected) expected, \(.min)m past due on \(.next)") else empty end),
-    (.sessions | map(select(.state == "ahead")) | sort_by(-.min) | if length > 0 then "  ahead:", (.[] | "    \(.target | sub("^[^/]*/"; "")): \(.ticked) of \(.expected) expected, \(.min)m early") else empty end)' <<<"$v"
+  local opt=(--now "$t")
+  [ "$json" = 1 ] || opt+=(--text)
+  bench_store vs --rows <(progress_since "$(jq -r .made_epoch <<<"$b")") --baseline <(printf '%s\n' "$b") "${opt[@]}"
 }
 
 # new_forecast_scores <now> -> a score for each frozen forecast that resolved and has none yet.
@@ -289,9 +279,7 @@ new_forecast_scores() {
     ($d | map("\(.label) \(.made_epoch)")) as $done | .[] | select((.schedule // [] | length) > 0) | select(("\(.label) \(.made_epoch)") as $k | $done | index($k) | not)' "$FORECASTS")
   [ -n "$todo" ] || return 0
   min=$(jq -s 'map(.made_epoch) | min' <<<"$todo")
-  # bounded: a number, flag or timestamp; a numeric setting
-  progress_since "$min" | jq -cs --slurpfile todo <(printf '%s\n' "$todo") --argjson t "$t" --argjson hz "$BENCH_FORECAST_HORIZON_H" "$JQ_LIB"'
-    . as $p | $todo[] as $b | $p | forecast_score($b; $t; $hz)'
+  bench_store forecast-scores --rows <(progress_since "$min") --todo <(printf '%s\n' "$todo") --now "$t" --horizon "$BENCH_FORECAST_HORIZON_H"
 }
 
 # cmd_flow [--from T] [--to T] [--json] [--hourly]: phases in against phases out over a window
@@ -310,24 +298,10 @@ cmd_flow() {
   [ -n "$from" ] || from=$((to - BENCH_WINDOW_H * 3600))
   [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
   has_progress || { [ "$json" = 1 ] && echo null || echo "flow: no samples yet"; return 0; }
-  if [ "$json" = 1 ]; then
-    jq -cs --slurpfile a <(printf '%s\n' "$from") --slurpfile b <(printf '%s\n' "$to") --slurpfile hr <(printf '%s\n' "$hourly") "$JQ_LIB"'
-      flow($a[0]; $b[0]) | if $hr[0] == 1 then . else del(.hourly) end' <(progress_cat)
-    return
-  fi
-  jq -rs --slurpfile a <(printf '%s\n' "$from") --slurpfile b <(printf '%s\n' "$to") --slurpfile hr <(printf '%s\n' "$hourly") "$JQ_LIB"'
-    flow($a[0]; $b[0]) as $f
-    | "flow \($a[0] | hm) -> \($b[0] | hm) (\($f.hours | round1)h)",
-      "  out: \($f.ticked) phases ticked (\($f.out_per_h)/h)",
-      "  in:  \($f.in) phases (\($f.in_per_h)/h): \($f.started - $f.resumed_plans) plans started with \($f.started_open) open, \($f.added) added to running plans\(if $f.abandoned > 0 then ", less \($f.abandoned) abandoned" else "" end); \($f.removed) removed by rewrites",
-      "  open: \($f.open_start) at start, \($f.open_end) at end\(if $f.dropped > 0 then "; \($f.dropped) left open by sessions that ended or switched plans" else "" end)",
-      (if $f.abandoned > 0 then "  abandoned: \($f.abandoned) phases came in with plans that ended or were switched away from unfinished, kept out of in" else empty end),
-      (if $f.resumed_plans > 0 then "  resumed: \($f.resumed) phases in \($f.resumed_plans) plans another session left, taken up again and not counted in again" else empty end),
-      "  net: " + (($f.out_per_h - $f.net_in_per_h) as $d
-        | if $d > 0 then "draining \($d | round2)/h" else "not draining (in \($f.net_in_per_h)/h, out \($f.out_per_h)/h)" end),
-      ($f.by_project[] | "  \(.project): \(.ticked) out, \(.in) in, \(.removed) removed"),
-      (if $hr[0] == 1 then ($f.hourly[] | "  \(.hour | hm)  +\(.in) -\(.removed) in, \(.ticked) out, scope \(.scope), done \(.done)") else empty end)
-  ' <(progress_cat)
+  local opt=(--from "$from" --to "$to")
+  [ "$hourly" = 1 ] && opt+=(--hourly)
+  [ "$json" = 1 ] || opt+=(--text)
+  bench_store flow --rows <(progress_cat) "${opt[@]}"
 }
 
 # epic_projects [project] -> one JSON line per project with its roadmap: {name, profile, dir, rm,

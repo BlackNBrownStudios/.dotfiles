@@ -79,10 +79,20 @@
 //! - `requests --items FILE [--state FILE] --etas FILE --since EPOCH [--json]`: the human's
 //!   requests, as text or, with `--json`, compact. `--items` holds the live then the done items,
 //!   `--state` the fleet state document (none: no sessions), `--etas` the cell of each target.
+//!
+//! The flow ops read the session samples (`--rows`, a file of progress rows, as progress_cat
+//! prints them):
+//!
+//! - `flow --rows FILE --from EPOCH --to EPOCH [--hourly] [--text]`: phases in against phases out
+//!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
+//! - `vs --rows FILE --baseline FILE --now EPOCH [--text]`: the frozen forecast in FILE against
+//!   what the fleet did since, compact JSON or with `--text` its lines.
+//! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
+//!   line for each frozen forecast in FILE that resolved.
 
 use super::{
-    board, churn, findings, kpi, live, outcomes, prom, queue, requests, review, routes, sample,
-    startup,
+    board, churn, findings, flow, kpi, live, outcomes, prom, queue, requests, review, routes,
+    sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -302,7 +312,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -954,8 +964,75 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
-const SWITCHES: [&str; 7] = [
+/// A finite number of at least 0, as `--argjson` took it (it refused nan and inf).
+fn number(c: &Call, flag: &str) -> Result<f64, String> {
+    need(c, flag)?
+        .parse()
+        .ok()
+        .filter(|x: &f64| x.is_finite() && *x >= 0.0)
+        .ok_or_else(|| format!("{}: {flag} is a number of at least 0", c.op))
+}
+
+/// `v` as compact JSON, or as its text with --text.
+fn render(c: &Call, v: &json::Value, text: fn(&json::Value) -> String) -> Result<(), Fail> {
+    print(&match c.flag("--text") {
+        Some(_) => text(v),
+        None => v.to_json() + "\n",
+    })
+}
+
+/// The flow ops (flow.rs); false for an op that is none of them.
+fn flow_op(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "flow" => flow_cmd(c)?,
+        "vs" => vs_cmd(c)?,
+        "forecast-scores" => scores_cmd(c)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// flow: what came in and went out between --from and --to over the samples in --rows.
+fn flow_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows", "--from", "--to", "--hourly", "--text"])?;
+    let (a, b) = (whole::<i64>(c, "--from")?, whole::<i64>(c, "--to")?);
+    let rows = values_of(c, "--rows")?;
+    let mut f = flow::flow(&flow::Log::new(&rows), a as f64, b as f64);
+    if c.flag("--hourly").is_none() {
+        f.retain(|(k, _)| k != "hourly");
+    }
+    render(c, &json::Value::Obj(f), flow::flow_text)
+}
+
+/// vs: the --baseline forecast against the samples in --rows at --now.
+fn vs_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows", "--baseline", "--now", "--text"])?;
+    let t = whole::<i64>(c, "--now")?;
+    let b = first_at(c, "--baseline")?;
+    let rows = values_of(c, "--rows")?;
+    let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
+    render(c, &v, flow::vs_text)
+}
+
+/// forecast-scores: one line per baseline in --todo that resolves at --now.
+fn scores_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
+    let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
+    let todo = values_of(c, "--todo")?;
+    let rows = values_of(c, "--rows")?;
+    let log = flow::Log::new(&rows);
+    let mut out = String::new();
+    for b in &todo {
+        if let Some(s) = flow::forecast_score(&log, b, t as f64, hz).map_err(Fail::Read)? {
+            out += &(s.to_json() + "\n");
+        }
+    }
+    print(&out)
+}
+
+const SWITCHES: [&str; 8] = [
     "--phases",
+    "--hourly",
     "--text",
     "--json",
     "--check",
@@ -1216,6 +1293,68 @@ mod tests {
             1,
             "--limits is not JSON"
         );
+    }
+
+    #[test]
+    fn the_flow_ops_need_their_flags_and_fail_on_rows_or_a_baseline_they_cannot_read() {
+        let (s, empty, bad) = kpi_scratch("bench-cli-flow");
+        write(&s.0.join("base"), r#"{"made_epoch":1,"schedule":[]}"#);
+        let base = s.0.join("base").display().to_string();
+        let flow = |rows: &str, more: &[&str]| {
+            let mut a = vec!["flow", "--rows", rows, "--from", "1", "--to", "2"];
+            a.extend_from_slice(more);
+            run_args(&a)
+        };
+        assert_eq!(flow(&empty, &[]), 0);
+        assert_eq!(flow(&empty, &["--hourly", "--text"]), 0);
+        assert_eq!(flow(&bad, &[]), 1, "rows that are not JSON");
+        assert_eq!(flow(&empty, &["--keep", "x"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["flow", "--rows", &empty, "--to", "2"]),
+            EX_USAGE,
+            "needs --from"
+        );
+        assert_eq!(
+            run_args(&["vs", "--rows", &empty, "--now", "2"]),
+            EX_USAGE,
+            "needs --baseline"
+        );
+        assert_eq!(
+            run_args(&[
+                "vs",
+                "--rows",
+                &empty,
+                "--baseline",
+                &base,
+                "--now",
+                "2",
+                "--text"
+            ]),
+            0
+        );
+        assert_eq!(
+            run_args(&["vs", "--rows", &empty, "--baseline", &empty, "--now", "2"]),
+            1,
+            "a null baseline has no made_epoch"
+        );
+        let scores = |hz: &str| {
+            run_args(&[
+                "forecast-scores",
+                "--rows",
+                &empty,
+                "--todo",
+                &base,
+                "--now",
+                "2",
+                "--horizon",
+                hz,
+            ])
+        };
+        assert_eq!(scores("0.5"), 0);
+        assert_eq!(scores("x"), EX_USAGE);
+        for bad in ["nan", "inf", "-1"] {
+            assert_eq!(scores(bad), EX_USAGE, "a horizon of {bad}");
+        }
     }
 
     #[test]
