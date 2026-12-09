@@ -530,6 +530,8 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
         phone_table::<crate::settings_rows::DispatchSwitches>(),
+        phone_table::<crate::settings_page::Event>(),
+        phone_table::<crate::outbox::Step>(),
     ]
 }
 
