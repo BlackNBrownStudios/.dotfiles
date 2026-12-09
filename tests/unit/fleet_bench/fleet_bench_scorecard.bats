@@ -558,7 +558,7 @@ scorecard_with_data() {
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
   assert_output --partial '| ocfree:beam | 1 | 0 | 0 | 0 | 0 | 0 |'
   refute_output --partial 'opus'
-  assert_output --partial '- Nearest to promotion: no trainee pair has classed work yet'
+  assert_output --partial '- Nearest to promotion: no trainee pair waits on a promotion bar'
   # a pool the dispatcher cannot read says so, and the pair table still prints
   BENCH_TRAINEE_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
@@ -592,6 +592,20 @@ STUB
   BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output --partial '- Nearest to promotion: nim:nemotron fix/s clears every bar, so the next `model-lane score` promotes it'
+  # a harness refusal is no bar: a pair failing two bars is nearer than a refused pair
+  printf '#!/usr/bin/env bash\necho "trainee fix/s ocfree:x: stays: ocfree reports no end_reason (harnesses.json), so its ends cannot be told"\necho "trainee feat/s agy:hydrogen: stays: landed 1 < 5; rated 2 < 10"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: agy:hydrogen feat/s, held by: landed 1 < 5; rated 2 < 10'
+  printf '#!/usr/bin/env bash\necho "trainee fix/s ocfree:x: stays: ocfree reports no end_reason (harnesses.json), so its ends cannot be told"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: none; every pair with classed work is refused (ocfree:x: ocfree reports no end_reason'
+  # verdict lines in a shape the parser does not know read ?, never "no pair"
+  printf '#!/usr/bin/env bash\necho "trainee fix agy:hydrogen: stays: landed 1 < 5"\necho "trainee agy:hydrogen: stays: no classed trainee work yet"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)'
   # a verdict model-lane cannot give says so
   BENCH_PROMOTE_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"

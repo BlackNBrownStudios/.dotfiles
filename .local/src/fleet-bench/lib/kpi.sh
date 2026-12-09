@@ -478,20 +478,29 @@ models_section() {
 }
 
 # nearest_promotion_line: the one pair and class of `model-lane score --dry` (BENCH_PROMOTE_CMD) that fails the
-# fewest bars, with each bar as that command words it; ties go to the class then the pair. The bars live in
-# model-lane, so this reads its trainee lines (`trainee <class> <pair>: stays: <bar>; <bar>` or `: would promote`)
-# and keeps no figure of its own. A pair with no classed work, a promoted class and a retire have no such line.
+# fewest bars, with each bar as that command words it (one `; ` clause is one failed bar); ties go to the class
+# then the pair. The bars live in model-lane, so this reads its trainee lines (`trainee <class> <pair>: stays:
+# <bar>; <bar>` or `: would promote`) and keeps no figure of its own. A pair with no classed work, a promoted
+# class and a retire have no such line. A harness refusal (`stays: <why>`, every one names harnesses.json) is
+# no bar and no distance: it ranks after every pair failing bars. Lines that name a verdict and match none of
+# this read `?`, never "no pair".
 nearest_promotion_line() {
   local out
   out=$($BENCH_PROMOTE_CMD 2>/dev/null) || { echo "- Nearest to promotion: ? (model-lane score --dry unreadable)"; return 0; }
-  jq -Rrs '[split("\n")[] | capture("^trainee (?<cls>[a-z]+/[^ ]+) (?<pair>[^ ]+): (?<v>.*)$")?
+  jq -Rrs '[split("\n")[] | select(startswith("trainee "))] as $lines
+    | [$lines[] | capture("^trainee (?<cls>[a-z]+/[^ ]+) (?<pair>[^ ]+): (?<v>.*)$")?
       | select(.v | test("^(stays|would promote)"))
       | . + {why: (.v | sub("^stays( sent back)?: "; "")), clear: (.v | startswith("would promote"))}
-      | . + {holds: (if .clear then 0 else (.why | split("; ") | length) end)}]
-    | sort_by([.holds, .cls, .pair]) | .[0]
-    | if . == null then "- Nearest to promotion: no trainee pair has classed work yet"
-      elif .clear then "- Nearest to promotion: \(.pair) \(.cls) clears every bar, so the next `model-lane score` promotes it"
-      else "- Nearest to promotion: \(.pair) \(.cls), held by: \(.why)" end' <<<"$out"
+      | . + {refused: ((.clear | not) and (.why | contains("harnesses.json")))}
+      | . + {holds: (if .clear then 0 else (.why | split("; ") | length) end)}] as $rows
+    | ($lines | map(select(test(": (stays|would promote)") and (test(": stays: no classed trainee work yet$") | not))) | length) as $verdicts
+    | ($rows | sort_by([.refused, .holds, .cls, .pair]) | .[0]) as $n
+    | if $n != null then
+        (if $n.clear then "- Nearest to promotion: \($n.pair) \($n.cls) clears every bar, so the next `model-lane score` promotes it"
+         elif $n.refused then "- Nearest to promotion: none; every pair with classed work is refused (\($n.pair): \($n.why))"
+         else "- Nearest to promotion: \($n.pair) \($n.cls), held by: \($n.why)" end)
+      elif $verdicts > 0 then "- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)"
+      else "- Nearest to promotion: no trainee pair waits on a promotion bar" end' <<<"$out"
 }
 
 # trainee_section <now>: the trainee ladder in the scorecard. Per pair (lane trainee in model-lane's log,
