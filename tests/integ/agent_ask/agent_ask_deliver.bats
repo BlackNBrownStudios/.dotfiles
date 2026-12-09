@@ -42,12 +42,15 @@ load 'common'
   assert_not_called 'agent-queue add'
   rm "$NOTES_FIXTURE/live"
   # ar-8356: a panel that cannot be read shows no session, and unseen is not gone: nothing reopens a second copy.
+  # The resume that runs reopen is spent, so a board row carries the answer and names the rerun.
   : >"$NOTES_FIXTURE/calls.log"; : >"$NOTES_FIXTURE/unread"
   run "$AGENT_ASK" reopen "$id"
-  assert_success
+  assert_failure
   assert_output --partial 'is unseen'
+  assert_called "ship it? -> answered: go; agent-panel list failed, so sid-8 went unseen and did not reopen: agent-ask reopen $id once it reads"
   assert_not_called 'fleet-dispatch start'
   assert_not_called 'agent-queue add'
+  : >"$NOTES_FIXTURE/calls.log"
   run "$AGENT_ASK" target --reopen "$id"
   assert_failure
   assert_output --partial 'unseen, not ended'

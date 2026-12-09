@@ -601,6 +601,53 @@ relay_fixture() { # <kind> <text> <shown>
   grep -qx 'delivery: done' "$(ask_file "$unseen")"
 }
 
+# ar-8356 (validate-ar-8356-b1874139): an ask naming its item by task, with no session of its own, had no
+# session to wait on, so its delivery ended done while requeue_waiting left the item waiting, the answer spent.
+@test "answer: a task ask whose item's session the panel could not show waits, says why, and fails on the board past the cap" {
+  sandbox_runner_on ask-resume
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
+  local AQ="$AGENT_ASK_QUEUE_CMD" id capped f s
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ "${1:-}" = list ] && [ -f "$NOTES_FIXTURE/unread" ] && exit 3\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  for s in tasked:sid-1 capped-item:sid-2; do
+    "$AQ" add --project demo --slug "${s%%:*}" "work ${s%%:*}" >/dev/null
+    "$AQ" claim "${s%%:*}" --sid "${s#*:}" >/dev/null
+    "$AQ" move "${s%%:*}" running >/dev/null; "$AQ" move "${s%%:*}" waiting >/dev/null
+  done
+  id="$("$AGENT_ASK" post --project demo --task tasked 'which way?')"
+  f="$(ask_file "$id")"
+  ! grep -q '^claude_session: .' "$f" || fail "the task ask recorded a session"
+  : >"$NOTES_FIXTURE/unread"
+  "$AGENT_ASK" answer "$id" left 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_equal "$("$AQ" show tasked --json | jq -r .state)" waiting
+  grep -qx 'delivery: queued' "$f" || fail "the delivery did not wait on the unseen item's session: $(grep '^delivery' "$f")"
+  grep -q '^delivery_wait: agent-panel list failed' "$f"
+  run "$AGENT_ASK" deliver "$id"
+  assert_output --partial "delivery waits: agent-panel list failed"
+  refute_output --partial 'no delivery waiting'
+  run "$AGENT_ASK" trace "$id"
+  assert_output --partial 'waits: agent-panel list failed'
+  assert_not_called 'chore(ask)'
+  # Positive control: once the panel reads, the item goes back and the wait is cleared.
+  rm "$NOTES_FIXTURE/unread"
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_equal "$("$AQ" show tasked --json | jq -r .state)" queued
+  grep -qx 'delivery: done' "$f"
+  ! grep -q '^delivery_wait_since: .' "$f" || fail "a delivery that went kept its wait"
+  # A panel unread past AGENT_ASK_UNSEEN_MAX ends the delivery failed, so a board shows it with the reason.
+  capped="$("$AGENT_ASK" post --project demo --task capped-item 'and the docs?')"
+  : >"$NOTES_FIXTURE/unread"
+  "$AGENT_ASK" answer "$capped" go 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  grep -qx 'delivery: queued' "$(ask_file "$capped")"
+  AGENT_ASK_UNSEEN_MAX=0 "$AGENT_ASK" deliver --all 2>/dev/null
+  grep -qx 'delivery: failed' "$(ask_file "$capped")"
+  grep -q '^delivery_note: agent-panel list failed.*reached no session' "$(ask_file "$capped")"
+  assert_equal "$("$AQ" show capped-item --json | jq -r .state)" waiting
+}
+
 @test "decision: the human's answer with its meaning, and nothing before that or from the judge" {
   local id
   id="$("$AGENT_ASK" post --project demo --options 'a=take it|b=leave it' 'which one?')"

@@ -70,8 +70,10 @@ released_by() {
 # `reopen` deferred to the board row held on it, and ar-5519 sat waiting 11h unstarted.
 # An ask with options tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one,
 # so every such answer left its item waiting (ar-6520, ask KchbZD).
+# Status 2 when it left an item waiting because the panel could not show its session (live_row): the
+# caller waits for a read that works, or the item would be stranded with its answer spent.
 requeue_waiting() {
-  local f="$1" id task sids items others o slug tags want isids s opts row rc
+  local f="$1" id task sids items others o slug tags want isids s opts row rc unseen=""
   id="$(field "$f" id)" task="$(field "$f" task)" opts="$(field "$f" options)"
   sids=" $(ask_sessions "$f" | tr '\n' ' ')"
   items="$($AGENT_ASK_QUEUE_CMD list --json --state waiting 2>/dev/null)" || return 0
@@ -88,7 +90,8 @@ requeue_waiting() {
       [[ "$others" != *" $s "* ]] || continue 2
       # A session the panel could not show (status 2) is not known gone: its item stays waiting.
       rc=0; row="$(live_row "$s")" || rc=$?
-      [ "$rc" -eq 0 ] && [ -z "$row" ] || continue 2
+      [ "$rc" -ne 2 ] || { echo "agent-ask: $id names waiting item $slug, whose session $s is unseen (agent-panel list failed); it stays waiting" >&2; unseen=1; continue 2; }
+      [ -z "$row" ] || continue 2
     done
     want="$tags"
     case " $tags " in *" ask:$id "* | *" ask:$id="*) ;; *) want="${tags:+$tags }ask:$id${opts:+=${opts//|/+}}" ;; esac
@@ -107,6 +110,7 @@ requeue_waiting() {
     | select(($t != "" and .slug == $t) or ($x != null and ($s | contains(" " + $x + " ")) and ($t == "" or $x != $a))
       or (.ask // "") == $id or any((.tags // "") | splits(" +"); . == "ask:" + $id or startswith("ask:" + $id + "=")))
     | [.slug, (.tags // ""), (.sessions // "")] | join("\u001f")' <<<"$items")
+  [ -z "$unseen" ] || return 2
 }
 
 # start_held: the answer released the queue items held on its ask, and a fleet-dispatch kick starts them
@@ -139,7 +143,34 @@ cmd_deliver() {
   esac
   f="$(ask_file "$1")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$1'" >&2; return 1; }
-  deliver_one "$f" || { echo "agent-ask: $1 has no delivery waiting" >&2; return 0; }
+  local rc=0; deliver_one "$f" || rc=$?
+  [ "$rc" -ne 1 ] || echo "agent-ask: $1 has no delivery waiting" >&2
+  [ "$rc" -ne 2 ] || echo "agent-ask: $1's delivery waits: $(field "$f" delivery_wait)" >&2
+  return 0
+}
+
+# defer_delivery <file> <stamp> <why>: the claim <stamp> made goes back to the queue for the next pass
+# (fleet-state drains it), the card saying why (delivery_wait). One waiting AGENT_ASK_UNSEEN_MAX seconds
+# (1800) ends failed instead, so a board shows it "not sent": a panel that never reads would otherwise
+# hold the answer unseen with nothing saying so. Returns 2.
+defer_delivery() {
+  local f="$1" stamp="$2" why="$3"
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    [ "$(field "$f" delivery)" = delivering ] && [ "$(field "$f" delivery_at)" = "$stamp" ] || exit 0
+    local first at; first="$(field "$f" delivery_wait_since)"; [ -n "$first" ] || first="$(now_iso)"
+    at="$(date -d "$first" +%s 2>/dev/null)" || at="$(date +%s)"
+    # mechanism: a guard on a panel that never reads, not a choice: past it the failed note shows the human.
+    if [ $(( $(date +%s) - at )) -ge "${AGENT_ASK_UNSEEN_MAX:-1800}" ]; then
+      echo "agent-ask: $(field "$f" id) not delivered: $why since $first" >&2
+      FM_LOCKED=1 fm_set "$f" delivery failed delivery_at "$(now_iso)" delivery_wait "" delivery_wait_since "" \
+        delivery_note "$why since $first, so the answer reached no session"
+    else
+      FM_LOCKED=1 fm_set "$f" delivery queued delivery_at "$(now_iso)" delivery_wait "$why" delivery_wait_since "$first"
+    fi
+  ) 9>"$(dirname "$f")/.lock"
+  queue_changed
+  return 2
 }
 
 # waiting_session_rows <file> <skip>: the agent-panel row of each live session waiting on the ask, one per line,
@@ -156,9 +187,10 @@ waiting_session_rows() {
 
 # deliver_one <file>: claim the ask's delivery and run it: typed into its live session, else a
 # board row when no resume or queue item takes it, then its resume and the held items' start.
-# Fails, doing nothing, when there is no delivery to claim.
+# Fails, doing nothing, when there is no delivery to claim; status 2 when a session it would act on
+# is unseen and the claim went back to wait (defer_delivery).
 deliver_one() {
-  local f="$1" stamp lock id answer by beside="" row said held="" requeued="" note=""
+  local f="$1" stamp lock id answer by beside="" row said held="" requeued="" note="" rc
   lock="$(dirname "$f")/.lock"; stamp="$(now_iso)"
   (
     command -v flock >/dev/null 2>&1 && flock 9
@@ -183,7 +215,8 @@ deliver_one() {
   [ -n "$beside" ] || case "$by" in judge|hold) skip="$(field "$f" delivery_skip)" ;; esac
   # A session the panel could not show is not gone: a row or a resume now would double a live one's
   # work, so the claim goes back and the next pass tries again.
-  out="$(waiting_session_rows "$f" "$skip")" || { fm_set "$f" delivery queued; return 1; }
+  out="$(waiting_session_rows "$f" "$skip")" ||
+    { defer_delivery "$f" "$stamp" "agent-panel list failed, so a session waiting on it is unseen"; return 2; }
   [ -z "$out" ] || mapfile -t rows <<< "$out"
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files
@@ -192,7 +225,12 @@ deliver_one() {
   held="$(released_by "$id" "$answer")"
   # A waiting item it names whose session ended goes back to the queue the same way (requeue_waiting),
   # before the resume runs, so `reopen` reads it as a holder and does not start that session as well.
-  [ -n "$beside" ] || requeued="$(requeue_waiting "$f")"
+  rc=0; [ -n "$beside" ] || requeued="$(requeue_waiting "$f")" || rc=$?
+  if [ "$rc" = 2 ]; then
+    [ -z "$held$requeued" ] || start_held
+    defer_delivery "$f" "$stamp" "agent-panel list failed, so a waiting queue item's session is unseen"
+    return 2
+  fi
   # A live asker carries its own work on, so a prompt resume does not run beside it (start_resume); a
   # `run:` one is a script's step and does. took: the asker has the answer (read at post, or typed in),
   # so the resume is spent. A live asker the answer did not reach leaves it unspent, and a row carries it.
@@ -244,6 +282,7 @@ deliver_one() {
     # A beside answer's text is spent once it went: a later delivery reads the answer of its own.
     local spent=()
     [ -z "$beside" ] || spent=(delivery_answer "")
+    [ -z "$(field "$f" delivery_wait_since)" ] || spent+=(delivery_wait "" delivery_wait_since "")
     if [ -n "$note" ]; then
       echo "agent-ask: $id not delivered: $note" >&2
       FM_LOCKED=1 fm_set "$f" delivery failed delivery_at "$(now_iso)" delivery_note "$(oneline "$note")" "${spent[@]}"
@@ -449,12 +488,12 @@ cmd_reopen() {
   done < <(queue_holders "$id" | cut -f1)
   # Each session that closed over it (one, unless a shared blocker attached others); a failed
   # reopen files one row naming every conversation left to resume.
-  local failed=() item rc row
+  local failed=() unseen=() item rc row
   while IFS= read -r sid; do
     [ -n "$sid" ] || continue
     [[ "$covered" != *" $sid "* ]] || { echo "$id: session $sid's queue item holds it; the queue restarts that" >&2; continue; }
     rc=0; row="$(live_row "$sid")" || rc=$?
-    [ "$rc" -ne 2 ] || { echo "$id: session $sid is unseen (agent-panel list failed), so not reopened as a second copy: agent-ask reopen $id when the panel reads" >&2; continue; }
+    [ "$rc" -ne 2 ] || { echo "$id: session $sid is unseen (agent-panel list failed), so not reopened as a second copy" >&2; unseen+=("$sid"); continue; }
     [ -z "$row" ] || { echo "$id: session $sid is live; the answer went to it" >&2; continue; }
     session_resumable "$sid" || { failed+=("$sid"); continue; }
     # A process still holding it outside tmux cannot be reopened, and an item queued for it would start a second worker.
@@ -467,9 +506,13 @@ cmd_reopen() {
     if $AGENT_ASK_QUEUE_CMD move "$item" queued >/dev/null; then echo "$id: session $sid did not reopen; its queue item $item is queued for a fresh session" >&2
     else echo "$id: session $sid did not reopen, and its queue item $item could not be queued: agent-queue move $item queued" >&2; failed+=("$sid"); fi
   done < <(reopen_sessions "$f")
-  [ "${#failed[@]}" -gt 0 ] || return 0
-  local word="its session ended"; [ "${#failed[@]}" -eq 1 ] || word="${#failed[@]} of its sessions ended"
-  answer_row "$f" "$answer" "$by" "$word and did not reopen: $(printf 'claude --resume %s, ' "${failed[@]}" | sed 's/, $//')" >&2
+  # The resume that ran this is spent, so an unseen session's answer is carried by the row too.
+  [ "${#failed[@]}" -gt 0 ] || [ "${#unseen[@]}" -gt 0 ] || return 0
+  local word="its session ended" why=()
+  [ "${#failed[@]}" -eq 1 ] || word="${#failed[@]} of its sessions ended"
+  [ "${#failed[@]}" -eq 0 ] || why+=("$word and did not reopen: $(printf 'claude --resume %s, ' "${failed[@]}" | sed 's/, $//')")
+  [ "${#unseen[@]}" -eq 0 ] || why+=("agent-panel list failed, so ${unseen[*]} went unseen and did not reopen: agent-ask reopen $id once it reads")
+  answer_row "$f" "$answer" "$by" "$(printf '%s; ' "${why[@]}" | sed 's/; $//')" >&2
   return 1
 }
 

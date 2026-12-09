@@ -334,7 +334,7 @@ cmd_return() {
       tmp="$(mktemp "$f.XXXXXX")" && cp "$f" "$tmp" &&
         FM_LOCKED=1 fm_set "$tmp" status pending agent_answer "$(field "$f" answer)" \
           agent_answered_at "$(field "$f" answered_at)" returned_at "$(now_iso)" &&
-        drop_lines "$tmp" answer answered_at answered_by resumed_at delivery delivery_at delivery_note delivery_answer &&
+        drop_lines "$tmp" answer answered_at answered_by resumed_at delivery delivery_at delivery_note delivery_answer delivery_wait delivery_wait_since &&
         mv "$tmp" "$f" || { rm -f "$tmp"; exit 1; }
     ) 9>"$(dirname "$f")/.lock"; then
       printf '%s\t%s\t%s\n' "$(field "$f" project)" "$id" "$why"

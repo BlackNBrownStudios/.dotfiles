@@ -304,7 +304,7 @@ cmd_trace() {
                                       + (if ($a.answer_note // "") != "" then " (\($a.answer_note))" else "" end)),
        ev($a.judge_override_at; (if $a.judge_override == "kept" then "kept" else "overridden" end); ($a.judge_override // "") + (if ($a.judge_override_note // "") != "" then " (\($a.judge_override_note))" else "" end)),
        ev($a.delivery_at; ({queued: "queued", delivering: "sending", done: "delivered", failed: "not sent", seen: "not sent"}[$a.delivery // ""] // "delivery");
-          ({queued: "waiting for agent-ask deliver", delivering: "agent-ask deliver is running it",
+          ({queued: (if ($a.delivery_wait // "") != "" then "waits: \($a.delivery_wait)" else "waiting for agent-ask deliver" end), delivering: "agent-ask deliver is running it",
             done: $a.delivery_note, failed: $a.delivery_note,
             seen: "\($a.delivery_note // ""); the human read it"}[$a.delivery // ""] // $a.delivery)),
        ev($a.resumed_at; "resumed"; $a.resume // ""),
