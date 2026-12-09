@@ -19,7 +19,8 @@ reason_priority() { awk -F'\t' -v s="$1" '$1 == s && $1 !~ /^#/ { print $2; exit
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change. A line a paused board refused (`paused: <board>:`,
 # route.sh) waits while that board is paused (PAUSED, intake_paused's list) and is asked again once it
-# reopens. A line left for the planner (`plan: `, leave_for_plan) is the planner's until it plans the
+# reopens. A line the board refused in other words (`the board refused it:`) waits out the day it was
+# refused (TODAY, the local date), since the scripts cannot tell when that board takes it. A line left for the planner (`plan: `, leave_for_plan) is the planner's until it plans the
 # line (a later `planned` record of the same words), so no sweep asks it again; the same words typed
 # again after that are new. near: for an outbox line asked again, the projects the lines written
 # beside it were filed to (they left the outbox with their rows), from its newest left record that
@@ -29,13 +30,13 @@ record_seen() {
   since="$(for f in "$@"; do stat -c %Y "$(readlink -f "$f")" 2>/dev/null; done | sort -n | tail -1)"; since="${since:-0}"
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
-  # bounded: since is one epoch number; paused is --arg, a few board names
-  jq -cn --argjson since "$since" --arg paused "${PAUSED:-}" "$JQ_EPOCH"'
+  # bounded: since is one epoch number; paused and today are --arg, a few board names and a date
+  jq -cn --argjson since "$since" --arg paused "${PAUSED:-}" --arg today "${TODAY:-$(date +%F)}" "$JQ_EPOCH"'
     ($paused | split("\n") | map(select(. != ""))) as $paused
     | def waits: (.why // "" | capture("^paused: (?<p>[^:]+):")?) as $h | $h != null and ($paused | index($h.p)) != null;
     [inputs | select((.action == "refused" or .action == "left" or .action == "planned") and (.text | type) == "string")] as $r
     | {seen: ([$r[] | if .action == "planned" then {key: ((.from // "") + "\t" + .text), value: false}
-               else select(.action == "refused" or (if (.why // "" | startswith("paused: ")) then waits elif (.why // "" | startswith("plan: ")) then true else ((.ts | epoch) // 0) >= $since end))
+               else select(.action == "refused" or (if (.why // "" | startswith("paused: ")) then waits elif (.why // "" | startswith("plan: ")) then true elif (.why // "" | startswith("the board refused it: ")) then (.ts // "" | .[0:10]) == $today else ((.ts | epoch) // 0) >= $since end))
                | {key: ((.from // "") + "\t" + .text), value: true} end] | from_entries | with_entries(select(.value))),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \

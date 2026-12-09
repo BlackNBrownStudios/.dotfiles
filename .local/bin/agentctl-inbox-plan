@@ -434,7 +434,7 @@ gate_kept() {
     refused "$1" "intake gate: $(tail -n 1 <<<"$3" | clean 160)" "$2"
     DECLINED=$((DECLINED + 1)); return 3
   fi
-  say "$1: not filed now, the board's intake holds it ($(tail -n 1 <<<"$3" | clean 120)); it waits in the Inbox: $2"
+  say "$1: not filed now, the board's intake holds it ($(tail -n 1 <<<"${3:-exit 6}" | clean 120)); it waits in the Inbox: $2"
   KEPT=$((KEPT + 1)); return 3
 }
 

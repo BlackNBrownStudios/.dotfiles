@@ -8,7 +8,8 @@
 # rows and is dropped again when the board refuses them, so no epic is left with none.
 # Exit 6 is the evidence gate or the board's own refusal (a pause), told apart by notes' words:
 # a line the gate refuses is kept as an improvement, and one the board refuses waits in its inbox,
-# LEFT_WHY set (`paused: <board>:` for a pause, which record_seen asks again once the board reopens).
+# LEFT_WHY set (`paused: <board>:` for a pause, which record_seen asks again once the board reopens;
+# `the board refused it:` for any other, asked again the next day).
 # Returns 0 filed; 2 left, or kept as an improvement (QUEUE.md "Admission"); 3 left in the Inbox by
 # the board's door (DOOR_WHY, QUEUE.md "Board contract"); 1 not filed.
 file_routed() {
@@ -28,7 +29,7 @@ file_routed() {
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
   [ "$rc" = "$GATE_RC" ] || [ "$rc" = "$DOOR_RC" ] || { [ "$rc" = 0 ]; return; }
-  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "intake gate"): its rows were not filed" -- "$made" >/dev/null \
+  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "the board's intake"): its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the board refused them"
   [ "$rc" = "$GATE_RC" ] || return 3
   # The gate's words are gate.rs `GATE_MARK`, pinned by its test. Any other exit 6 is the board's

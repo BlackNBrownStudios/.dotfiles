@@ -65,19 +65,21 @@ setup() {
   [ -e "$LOG/epic" ] || fail "no epic was made"
 }
 
-# A paused line waits while its board stays paused and is asked again once it reopens; a line left for
-# another reason is asked again once the scripts change (ar-8223 counted the cap's held lines here).
-@test "record_seen keeps a paused line seen only while its board is paused" {
+# A paused line waits while its board stays paused and is asked again once it reopens; one the board
+# refused in other words waits out its day; a line left for another reason is asked again once the
+# scripts change (ar-8223 counted the cap's held lines here).
+@test "record_seen keeps a paused line seen only while its board is paused, and a refused one only on its day" {
   RECORD="$LOG/ingest.jsonl"
   printf '%s\n' \
     '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"paused: scratch: scratch is paused for intake","text":"fix(x): one #agent"}' \
     '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate (intake.daily_cap)","text":"fix(x): two #agent"}' \
-    '{"ts":"2099-01-01T00:00:00-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' >"$RECORD"
+    '{"ts":"2099-01-01T00:00:00-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' \
+    '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' >"$RECORD"
   script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
-  PAUSED=$'other\nscratch'
+  PAUSED=$'other\nscratch' TODAY=2099-01-02
   rec="$(record_seen "$script")"
-  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): one #agent","scratch\tfix(x): three #agent"]'
-  PAUSED="other"
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): four #agent","scratch\tfix(x): one #agent","scratch\tfix(x): three #agent"]'
+  PAUSED="other" TODAY=2099-01-03
   rec="$(record_seen "$script")"
   assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): three #agent"]'
 }
