@@ -36,8 +36,11 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             let before = c.word(0, "a time")?;
             let env = env()?;
             let cap = super::sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .ok_or("the precedents could not be read (runner.ask-judge.PRECEDENTS)")?;
+                .and_then(|v| v.trim().parse::<usize>().ok());
+            let Some(cap) = cap else {
+                eprintln!("agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)");
+                return Ok((String::new(), 1));
+            };
             Ok((lines(learn::precedents(&env, before, cap)), 0))
         }
         "standing" => Ok(learn::standing(&env()?, &rest(c))),
@@ -50,7 +53,10 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
         "expire" => match c.words.first().map(String::as_str) {
             None => Ok(due::expire(&env()?, false)),
             Some("--dry-run") => Ok(due::expire(&env()?, true)),
-            Some(_) => Ok((String::new(), 2)),
+            Some(a) => {
+                eprintln!("usage: agent-ask expire [--dry-run] (not '{a}')");
+                Ok((String::new(), 2))
+            }
         },
         "park" => Ok(due::park(&env()?, &rest(c))),
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
@@ -73,11 +79,11 @@ fn judge_record(c: &crate::call::Call) -> Result<Out, String> {
     let file = Path::new(c.word(0, "a file")?);
     let (rule, reason) = (c.word(2, "a rule")?, c.word(3, "a reason")?);
     let (judge_v, call) = (c.word(1, "a judge")?, c.word(4, "a call")?);
-    let more: Vec<(&str, &str)> = c.words[5.min(c.words.len())..]
-        .chunks(2)
-        .filter(|p| p.len() == 2)
-        .map(|p| (p[0].as_str(), p[1].as_str()))
-        .collect();
+    let pairs = &c.words[5.min(c.words.len())..];
+    if pairs.len() % 2 == 1 {
+        return Err("judge-record: a key without a value".into());
+    }
+    let more: Vec<(&str, &str)> = pairs.chunks(2).map(|p| (p[0].as_str(), p[1].as_str())).collect();
     judge::record(&env()?, file, judge_v, rule, reason, call, &more);
     Ok((String::new(), 0))
 }
@@ -120,7 +126,10 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
             let sids: Vec<&str> = c.words[1.min(c.words.len())..].iter().map(String::as_str).collect();
             let rc = match route::add_reopen(&env()?, file()?, &sids) {
                 Ok(()) => 0,
-                Err(_) => 1,
+                Err(e) => {
+                    eprintln!("agent-ask: add-reopen: {e}");
+                    1
+                }
             };
             Ok((String::new(), rc))
         }

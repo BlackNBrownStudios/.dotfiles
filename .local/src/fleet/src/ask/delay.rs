@@ -34,7 +34,7 @@ fn parse_row<'a>(row: &'a str, hard_stops: &[&str]) -> Result<(&'a str, &'a str,
     {
         return Err(bad());
     }
-    Ok((kind, level, minutes.parse().unwrap_or(i64::MAX)))
+    Ok((kind, level, minutes.parse().map_err(|_| bad())?))
 }
 
 /// The live cells of `rules` (DELAY_RULES, comma or space separated), one per level band a row
@@ -140,7 +140,7 @@ pub fn due(env: &Env, cells: &[Cell], file: &Path, ask: &Ask, ans: &str) -> bool
     if !ask.get("assume_at").is_empty() && ask.get("assume_answer") == ans {
         return false;
     }
-    let at = crate::clock::local_iso(env.now() + wait * 60);
+    let at = crate::clock::local_iso(env.now().saturating_add(wait.saturating_mul(60)));
     fm_set(file, &[("assume_answer", ans), ("assume_at", &at)]);
     env.changed();
     false

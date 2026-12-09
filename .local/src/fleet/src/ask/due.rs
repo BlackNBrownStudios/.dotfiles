@@ -219,10 +219,11 @@ pub fn assume_due(env: &Env) -> Out {
     }
     for (f, _) in open_files(env) {
         let ask = env.ask(&f);
-        if first(&ask, "assume_at").is_empty() {
+        let armed = first(&ask, "assume_at");
+        if armed.is_empty() {
             continue;
         }
-        let due = sys::epoch_of(ask.get("assume_at"));
+        let due = sys::epoch_of(armed);
         if !due.is_some_and(|d| d <= now) {
             continue;
         }

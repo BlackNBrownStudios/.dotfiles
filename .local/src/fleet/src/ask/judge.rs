@@ -462,7 +462,7 @@ pub fn guarded(env: &Env, file: &Path, reason: &str) -> i32 {
     }
     let id = env.ask(file).get("id").to_string();
     let exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
         .unwrap_or_else(|_| "agent-ask".into());
     let guard = env.ctx.s("AGENT_ASK_JUDGE_TIMEOUT");
     let r = sys::run(
