@@ -62,23 +62,6 @@ pub(crate) const ORIGIN_PLAN: &str = "plan";
 /// writes the tag, for a writer that vouched for the name; it is stripped from any text it is given.
 pub(super) const CARRIED_ORIGINS: [&str; 2] = [ORIGIN_PLAN, crate::ingest::ORIGIN_STORY];
 
-/// The origin of a row the board owes a landed epic: fleet-dispatch's verify row of it and the gaps
-/// its verify pass finds under it ([`Writer::owed`]). It passes the daily cap and leaves the count
-/// (`notes-cap-verify`; ask KTWlyo: a verify only checks merged work).
-pub(crate) const ORIGIN_VERIFY: &str = "verify";
-
-/// The origin of fleet-bench's red: its keyed row of a failing check at a reason of normal or
-/// above ([`Writer::owed`]). It passes the evidence gate (`notes-gate-red`; ask KTWlyo: a normal
-/// red kept as an improvement had no owner) and the daily cap holds it like any row.
-pub(crate) const ORIGIN_RED: &str = "red";
-
-/// The origins notes stamps on a row the board owes, by who wrote it and what it is, never by a
-/// name the writer gives: [`inbox_followup`] writes them as it writes [`CARRIED_ORIGINS`].
-const OWED_ORIGINS: [&str; 2] = [ORIGIN_VERIFY, ORIGIN_RED];
-
-/// The runner whose keyed rows are reds (`AGENTCTL_NAME=fleet-bench`, fleet-triage's board_upsert).
-const RED_FILER: &str = "fleet-bench";
-
 /// The carried or owed origin an inbox line names (`#origin/plan`, `#origin/verify`), if any.
 pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
     let tags = md::find_hashtags(text);
@@ -110,10 +93,6 @@ pub(crate) fn without_tags(text: &str, prefix: &str) -> String {
         .filter(|t| t.to_lowercase().starts_with(prefix))
         .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
 }
-
-/// The runner whose pass queues a landed epic's verify (`AGENTCTL_NAME=fleet-dispatch`,
-/// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
-const EPIC_VERIFIER: &str = "fleet-dispatch";
 
 /// The triage runner: its new epics, like a self-filing writer's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
@@ -313,43 +292,10 @@ impl Writer {
     }
 
     /// Whether `row` is fleet-dispatch's verify of a landed epic ([`crate::gate::verify_check`]),
-    /// which the evidence gate admits: only from that runner's own shell ([`EPIC_VERIFIER`]), so
+    /// which the evidence gate admits: only from that runner's own shell ([`super::EPIC_VERIFIER`]), so
     /// neither a session, another runner nor the row's title can claim it.
     pub(super) fn verifies_epic(&self, row: &str) -> bool {
         admission::exempt(admission::GATE_VERIFY_CHECK) && self.verify_row(row)
-    }
-
-    /// Whether `row` is fleet-dispatch's verify row of a landed epic, from that runner's own shell.
-    fn verify_row(&self, row: &str) -> bool {
-        self.runner && self.name.as_deref() == Some(EPIC_VERIFIER) && crate::gate::verify_check(row)
-    }
-
-    /// The origin the board owes `row` by ([`OWED_ORIGINS`]), else None: [`ORIGIN_VERIFY`] for
-    /// fleet-dispatch's verify row of a landed epic and for a gap its verify item files under that
-    /// epic, [`ORIGIN_RED`] for fleet-bench's keyed red at a reason of normal or above. A writer
-    /// `notes outbox file` rebuilt from a line's `#origin/` carries it as its name.
-    pub(super) fn owed(&self, p: &Profile, row: &str) -> Option<&'static str> {
-        if let Some(o) = OWED_ORIGINS
-            .into_iter()
-            .find(|o| self.name.as_deref() == Some(*o))
-        {
-            return Some(o);
-        }
-        let gap = self
-            .from
-            .as_deref()
-            .is_some_and(|f| crate::gate::verify_tie(p, f, row));
-        if self.verify_row(row) || gap {
-            Some(ORIGIN_VERIFY)
-        } else if self.runner
-            && self.key.is_some()
-            && self.name.as_deref() == Some(RED_FILER)
-            && crate::gate::red_reason(row)
-        {
-            Some(ORIGIN_RED)
-        } else {
-            None
-        }
     }
 
     /// The `why` of this writer's `added` event: a row filed while triage was off.
@@ -563,39 +509,6 @@ pub(super) fn followup_refusal(
         }
     }
     Ok(None)
-}
-
-/// The origin of `row`, filed from the outbox line `line`: the one notes stamped on it
-/// ([`carried_origin`]), else [`ORIGIN_VERIFY`] for a gap its `#from/` verify item files under its
-/// epic, as notes stamps it now (a line written before the stamp, or one typed into an inbox).
-pub(crate) fn line_origin(p: &Profile, line: &str, row: &str) -> Option<&'static str> {
-    carried_origin(line).or_else(|| {
-        origin_item(line)
-            .is_some_and(|f| crate::gate::verify_tie(p, &f, row))
-            .then_some(ORIGIN_VERIFY)
-    })
-}
-
-/// Whether an owed row is fleet-bench's red the gate admits (`notes-gate-red`).
-fn red_admitted(owed: Option<&str>) -> bool {
-    owed == Some(ORIGIN_RED) && admission::exempt(admission::GATE_RED)
-}
-
-/// The valve's verdict on `row`: a verify row passes the daily cap and leaves its count
-/// (`notes-cap-verify`, [`crate::gate::owed_refusal`]), a paused board still holds it; any other
-/// row meets the cap ([`crate::gate::cap_refusal`]).
-fn owed_or_cap(
-    p: &Profile,
-    canon: &str,
-    row: &str,
-    want: Option<&str>,
-    pending: usize,
-    owed: Option<&str>,
-) -> Result<Option<String>> {
-    if owed == Some(ORIGIN_VERIFY) && admission::exempt(admission::CAP_VERIFY) {
-        return crate::gate::owed_refusal(p, canon, row, pending);
-    }
-    crate::gate::cap_refusal(p, canon, row, want, pending)
 }
 
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as

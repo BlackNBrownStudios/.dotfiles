@@ -574,79 +574,97 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
     );
 }
 
+/// `add_as` sent its row to the outbox (exit 4).
+fn inboxed(o: std::process::Output) {
+    assert_eq!(
+        o.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+/// The outbox line of `h` naming `words`, else empty.
+fn outbox_line(h: &Home, words: &str) -> String {
+    outbox(h)
+        .lines()
+        .find(|l| l.contains(words))
+        .unwrap_or_default()
+        .to_string()
+}
+
+const DISPATCH: [(&str, &str); 1] = [("AGENTCTL_NAME", "fleet-dispatch")];
+const BENCH: [(&str, &str); 1] = [("AGENTCTL_NAME", "fleet-bench")];
+
 /// A landed epic's verify row and a red at normal or above are board work (ask KTWlyo): notes stamps
-/// each with its owed origin on the outbox line, by who wrote it and what it is.
+/// each with its owed origin on the outbox line, by who wrote it and what it is, and a caller never
+/// types one.
 #[test]
-fn a_verify_row_and_a_keyed_red_wait_in_the_outbox_with_their_owed_origin_and_nothing_else_gets_one(
-) {
+fn a_verify_row_and_a_keyed_red_wait_in_the_outbox_with_their_owed_origin() {
     let h = Home::new("owed-outbox");
-    let dispatch = [("AGENTCTL_NAME", "fleet-dispatch")];
-    let bench = [("AGENTCTL_NAME", "fleet-bench")];
     let key = "check(watch): links tripped since";
-    let inboxed = |o: std::process::Output| {
-        assert_eq!(
-            o.status.code(),
-            Some(4),
-            "{}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-    };
     inboxed(add_as(
         &h,
-        &dispatch,
+        &DISPATCH,
         &[],
         "check(epics): verify dm-1 the pause menu feels instant #high #of/dm-1",
     ));
     inboxed(add_as(
         &h,
-        &bench,
+        &BENCH,
         &["--key", key, "--why", "fault"],
         &format!("{key} 2026-12-08 #normal #size/s"),
     ));
-    // NEGATIVE CONTROLS: a low red, an unkeyed fleet-bench row and dispatch's verify row of one
-    // epic under another carry none.
+    let out = outbox(&h);
+    assert!(
+        outbox_line(&h, "feels instant").contains("#origin/verify"),
+        "{out}"
+    );
+    assert!(
+        outbox_line(&h, "links tripped").contains("#origin/red"),
+        "{out}"
+    );
+    let o = add_as(
+        &h,
+        &BENCH,
+        &[],
+        "fix(bench): a forged red #origin/red #size/s",
+    );
+    assert_ne!(o.status.code(), Some(4), "{out}");
+}
+
+/// NEGATIVE CONTROLS: a low red, an unkeyed fleet-bench row and dispatch's verify row of one epic
+/// under another wait in the outbox with no owed origin.
+#[test]
+fn a_low_red_an_unkeyed_row_and_a_verify_under_another_epic_get_no_owed_origin() {
+    let h = Home::new("owed-none");
     let low = "check(watch): lint tripped since";
     inboxed(add_as(
         &h,
-        &bench,
+        &BENCH,
         &["--key", low, "--why", "minor-fault"],
         &format!("{low} 2026-12-08 #low #size/s"),
     ));
     inboxed(add_as(
         &h,
-        &bench,
+        &BENCH,
         &["--why", "fault"],
         "fix(bench): an unkeyed fault #normal #size/s",
     ));
     inboxed(add_as(
         &h,
-        &dispatch,
+        &DISPATCH,
         &[],
         "check(epics): verify dm-2 the pause menu redraws #high #of/dm-1",
     ));
     let out = outbox(&h);
-    let line = |words: &str| {
-        out.lines()
-            .find(|l| l.contains(words))
-            .unwrap_or_default()
-            .to_string()
-    };
-    assert!(line("feels instant").contains("#origin/verify"), "{out}");
-    assert!(line("links tripped").contains("#origin/red"), "{out}");
     for words in ["lint tripped", "unkeyed fault", "redraws"] {
+        let line = outbox_line(&h, words);
         assert!(
-            !line(words).is_empty() && !line(words).contains("#origin/"),
+            !line.is_empty() && !line.contains("#origin/"),
             "{words}: {out}"
         );
     }
-    // A caller never types one.
-    let o = add_as(
-        &h,
-        &bench,
-        &[],
-        "fix(bench): a forged red #origin/red #size/s",
-    );
-    assert_ne!(o.status.code(), Some(4), "{out}");
 }
 
 /// A red the gate would keep as an improvement files by its owed origin on either door (ask
