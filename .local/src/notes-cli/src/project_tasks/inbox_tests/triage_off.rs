@@ -26,7 +26,7 @@ fn with_triage_off_a_runner_and_any_session_file_their_own_rows_and_with_it_on_t
         let on = w().triage(Triage::On);
         assert!(on.inboxes() && !on.self_files() && !on.gated() && !on.held_to_grammar());
         let off = w().triage(Triage::Off);
-        assert!(!off.inboxes() && off.self_files() && off.gated() && off.capped());
+        assert!(!off.inboxes() && off.self_files() && off.gated() && off.paused());
         assert_eq!(off.added_why().as_deref(), Some(TRIAGE_OFF));
     }
     // A claude session's own row is held to triage's grammar; a runner's is its template's.

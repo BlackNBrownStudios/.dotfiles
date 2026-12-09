@@ -1171,7 +1171,7 @@ OUT
   run "$AQ" add --project level --slug own --running "feat(menu): own row"
   assert_success
   assert_called "ptask level --agent add --detail=item: own --origin agent-queue -- feat(menu): own row"
-  # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the daily cap judges it by its writer
+  # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the pause judges it by its writer
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug later --from human "feat(menu): later row"
   assert_success

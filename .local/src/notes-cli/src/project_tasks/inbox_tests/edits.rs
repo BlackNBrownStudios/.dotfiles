@@ -595,17 +595,17 @@ fn the_humans_own_session_takes_the_one_path_whatever_it_runs_and_a_person_files
 }
 
 #[test]
-fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
+fn the_pause_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
     let run = |name: &str| Writer::of(None, None, Some(name.to_string()), None, &[], false);
     assert!(
-        !Writer::of(None, None, None, None, &[], false).capped(),
+        !Writer::of(None, None, None, None, &[], false).paused(),
         "a person"
     );
     // NEGATIVE CONTROLS: the intake runners, another runner and a hand session file new work, so
-    // they stay under the cap.
-    assert!(run("inbox-triage").capped());
-    assert!(run("fleet-bench").capped());
-    assert!(Writer::of(None, Some("c1".into()), None, None, &[], false).capped());
+    // a paused board holds them.
+    assert!(run("inbox-triage").paused());
+    assert!(run("fleet-bench").paused());
+    assert!(Writer::of(None, Some("c1".into()), None, None, &[], false).paused());
     let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let plan = Writer::of(
         None,
@@ -617,7 +617,7 @@ fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_b
     );
     assert_eq!(plan.name.as_deref(), Some(ORIGIN_PLAN));
     assert!(
-        !plan.capped(),
+        !plan.paused(),
         "a plan's phase is work already on the board"
     );
 }

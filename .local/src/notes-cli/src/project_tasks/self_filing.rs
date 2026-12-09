@@ -54,10 +54,9 @@ impl Writer {
 
     /// The writer of an automated outbox line `notes outbox file` files while inbox-triage is off:
     /// the writer that left it is gone, so it files as a runner filing its own row (gated and
-    /// capped), named by the line's carried origin (`#origin/`, written only by
+    /// paused), named by the line's carried origin (`#origin/`, written only by
     /// [`inbox_followup`] for a vouched writer), else its `#from/` writer, else [`OUTBOX_ORIGIN`]:
-    /// a named `added` is never read as the person's own add by the daily cap's count, whoever
-    /// runs the pass.
+    /// a named `added` is never read as the person's own add, whoever runs the pass.
     pub(crate) fn outbox_line(origin: Option<&str>, from: Option<&str>) -> Writer {
         Writer {
             automated: true,
@@ -95,8 +94,8 @@ impl Writer {
     }
 
     /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer
-    /// files it on its board itself, gated and capped as triage gates a follow-up
-    /// ([`Writer::gated`], [`Writer::capped`]), and a claude session's is held to triage's grammar
+    /// files it on its board itself, gated and paused as triage gates a follow-up
+    /// ([`Writer::gated`], [`Writer::paused`]), and a claude session's is held to triage's grammar
     /// ([`Writer::held_to_grammar`]).
     pub(super) fn self_files(&self) -> bool {
         self.triages() && !self.triage.on()
@@ -114,7 +113,7 @@ impl Writer {
 
     /// The writer vouched for a carried origin: a plan's phases (`--origin plan`) or agent-queue's
     /// story row (`--origin agent-queue`). It waits in the outbox carrying the origin
-    /// ([`CARRIED_ORIGINS`]) while triage reads it, and passes the gate and the cap by it either way.
+    /// ([`CARRIED_ORIGINS`]) while triage reads it, and passes the gate and the pause by it either way.
     pub(super) fn carried(&self) -> bool {
         self.name
             .as_deref()

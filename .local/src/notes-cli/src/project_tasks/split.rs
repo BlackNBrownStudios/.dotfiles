@@ -46,8 +46,8 @@ pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -
 ///
 /// Before anything is written each row must pass what any row on the board passes
 /// ([`checked_block`]). A split replaces work already on the board, so it is no new want: the
-/// per-project pause and the daily cap pass it by the admission row `notes-cap-split`, and with that row
-/// off they hold it as any new row. Refused before any write: a row with no id, an epic, and a row
+/// per-project pause passes it by the admission row `notes-pause-split`, and with that row off it
+/// holds it as any new row. Refused before any write: a row with no id, an epic, and a row
 /// with open children (file or drop them first). A started row is split too, so its shaping item
 /// can split the row it owns.
 pub fn split_row(
@@ -139,8 +139,8 @@ fn refuse_parent(dir: &Path, id: &str, parent: &str) -> Result<()> {
 /// each row passes what any row on the board passes: no epic on the agent board, no two rows the
 /// same, no twin of an open row other than the parent (exit 3), the grammar, the ready check
 /// ([`unready_block`]: typed, a brief, sized S or M, no `#plan`), an id for every row, and the
-/// valve ([`crate::gate::split_refusal`], exit 6), which passes them while `notes-cap-split` is
-/// on. `Err` is the exit code of a refusal already printed.
+/// pause ([`crate::gate::split_pause_refusal`], exit 6), which passes them while
+/// `notes-pause-split` is on. `Err` is the exit code of a refusal already printed.
 fn checked_block(
     p: &Profile,
     name: &str,
@@ -190,8 +190,8 @@ fn checked_block(
     }
     if lane == Lane::Agent {
         let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
-        for (i, row) in block.iter().filter(|l| md::is_open_task(l)).enumerate() {
-            if let Some(why) = crate::gate::split_refusal(p, &canon, row, i)? {
+        for row in block.iter().filter(|l| md::is_open_task(l)) {
+            if let Some(why) = crate::gate::split_pause_refusal(p, &canon, row) {
                 eprintln!("{why}");
                 return Ok(Err(crate::gate::EXIT_GATED));
             }

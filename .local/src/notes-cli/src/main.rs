@@ -30,6 +30,7 @@ mod improve;
 mod inbox;
 mod index;
 mod ingest;
+mod intake_ledger;
 mod knowledge;
 mod knowledge_gate;
 mod knowledge_hubs;
@@ -589,7 +590,8 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     prio: Option<String>,
     /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
-    /// (the daily cap at 0, only the person's own --want passes), --set open takes it back. Dispatch
+    /// (only the person's own --want, an urgent fault and work already on the board pass), --set
+    /// open takes it back. Dispatch
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
@@ -799,9 +801,9 @@ enum PtaskCmd {
         want: Option<String>,
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
         /// counted only when the process vouches for it: it labels the row's origin, and a plan's
-        /// phase or a story row passes the gate and the cap by it. It files nothing directly: any
+        /// phase or a story row passes the gate and the pause by it. It files nothing directly: any
         /// automated add but an intake runner's goes to the outbox for inbox-triage (exit 4), or,
-        /// while inbox-triage is off, files itself under triage's gate and cap
+        /// while inbox-triage is off, files itself under triage's gate and the pause
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
@@ -871,7 +873,7 @@ enum PtaskCmd {
     },
     /// Move the open row with this id to the other lane of the same project, keeping its id:
     /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the pause and cap do not gate it; `--agent` is not needed
+    /// can do it). Not intake, so the pause does not gate it; `--agent` is not needed
     Lane {
         /// The lane it goes to
         to: agent_sheet::Lane,
@@ -1022,7 +1024,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and the pause and cap pass them (`notes-cap-split`)
+    /// each must pass the ready check, and a paused board passes them (`notes-pause-split`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
@@ -1097,18 +1099,6 @@ enum IngestCmd {
     Import,
     /// Publish the inbox status page from the record and the outbox (the sweep runs it)
     Page,
-    /// The daily intake cap (the setting `intake.daily_cap`, QUEUE.md "Admission"): per local day and project
-    /// (every gated board, and any other the cap touched), the new agent rows admitted and the rows
-    /// the cap refused, oldest first and today last
-    /// (`--json`: one `{date, project, cap, admitted, refused}` object a line), the one reader
-    /// fleet-bench's churn KPIs use
-    Cap {
-        /// How many local days, today included
-        #[arg(long, default_value_t = 7)]
-        days: i64,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 /// `notes ingest record`: one chain event a shell writer made, appended to the record.
@@ -1147,7 +1137,7 @@ fn ingest_record(prof: &config::Profile, r: RecordArgs) -> i32 {
     0
 }
 
-/// `notes ingest <sub>`: the record, import, page and cap commands.
+/// `notes ingest <sub>`: the record, import and page commands.
 fn ingest_sub(
     prof: &config::Profile,
     log: &logging::Logger,
@@ -1157,26 +1147,7 @@ fn ingest_sub(
         IngestCmd::Record(r) => ingest_record(prof, *r),
         IngestCmd::Import => ingest_import(prof)?,
         IngestCmd::Page => daily::publish_inbox_page(prof, log)?,
-        IngestCmd::Cap { days, json } => ingest_cap(prof, days, json)?,
     })
-}
-
-/// `notes ingest cap`: the cap's admitted and refused rows a day ([`gate::cap_days`]).
-fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i32> {
-    if days < 1 {
-        anyhow::bail!("--days is a whole number of days, at least 1");
-    }
-    for d in gate::cap_days(prof, days)? {
-        if json {
-            println!("{}", serde_json::to_string(&d)?);
-        } else {
-            println!(
-                "{} {}: {} admitted, {} refused (cap {})",
-                d.date, d.project, d.admitted, d.refused, d.cap
-            );
-        }
-    }
-    Ok(0)
 }
 
 /// `notes ingest import`: a worker's record on stdin; prints where its next read starts.
