@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn the_park_lock_is_exclusive_and_a_wait_that_runs_out_is_refused() {
-        let s = Scratch::new("lock");
+        let s = Scratch::new("park-lock");
         let mut env = Env {
             proc: s.0.clone(),
             registry: s.0.clone(),
