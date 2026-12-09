@@ -30,6 +30,7 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 - [operations/github-app.md](operations/github-app.md): the GitHub App behind the fleet's `gh` reads.
 - [operations/local-llm.md](operations/local-llm.md): the local Qwen and d1-2B models on the workstation.
 - [operations/mkt.md](operations/mkt.md): `mkt`, the outbound ledger.
+- [operations/ops-visibility.md](operations/ops-visibility.md): every fact the ops site gathers, the hub TUI and agent-web view that draws it, and the facts no view shows.
 - [operations/release-state.md](operations/release-state.md): what is pinned and live on each deploy channel.
 - [operations/store-reviews.md](operations/store-reviews.md): store reviews and Sentry issues.
 - [operations/store-sales.md](operations/store-sales.md): yesterday's store and Steam sales.
