@@ -92,6 +92,7 @@ setup() {
   sandbox_init basic
   agent_conf_seed
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
+  export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
@@ -129,7 +130,7 @@ setup() {
   export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
   stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
-  stub store-sync 'exit 0'   # reap reads a peer host's items from origin (store_fresh); this one is current
+  stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'

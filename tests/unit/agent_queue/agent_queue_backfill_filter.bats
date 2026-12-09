@@ -18,9 +18,9 @@ stub_item() {
   jq -nc --arg s "$1" --arg f "$2" '{slug: $s, state: "queued", project: "game", queued: "2026-11-10T00:00:00Z", from: $f, tags: "", task: "body of \($s)", priority: "low"}'
 }
 
-# filter <outboxed json> [<board json>]: the kind and key of each record BRIEF_JQ prints for the stub items (an empty board by default).
+# filter [<board json>]: the kind and key of each record BRIEF_JQ prints for the stub items (an empty board by default).
 filter() {
-  jq -j -n --slurpfile i "$BATS_TEST_TMPDIR/items" --argjson board "${2:-{\"rows\": []\}}" --argjson outboxed "$1" \
+  jq -j -n --slurpfile i "$BATS_TEST_TMPDIR/items" --argjson board "${1:-{\"rows\": []\}}" \
     "\$i[0] as \$items | $BRIEF_JQ" | tr '\0' '\n' | paste -d' ' - - - - - - - - - | cut -d' ' -f1,2
 }
 
@@ -32,7 +32,7 @@ filter() {
     stub_item docs-pass auto:docs-cleanup
     stub_item plain human
   } | jq -sc . >"$BATS_TEST_TMPDIR/items"
-  run filter "[]"
+  run filter
   assert_success
   assert_line 'new docs-pass'
   assert_line 'new plain'
@@ -41,27 +41,18 @@ filter() {
   refute_line --partial 'probe'
 }
 
-# An automated add's row goes to the outbox with an `item: <slug>` line, and inbox-triage links it when
-# it files the line: until then the item is not row-less, so --check fails on nothing and a write files
-# no copy (ar-6518: the adopt item pr-kblack0610-dotfiles-private-1488 tripped chain-doctor_fail).
-@test "backfill-briefs filter: an item whose row waits in the outbox gets no story row" {
+# An add whose row went to the outbox records `intake:` (file_story exit 4, add_story): intake decides its row,
+# filed and linked, a dup, an improvement or dropped, so a second row would copy it or undo intake's call
+# (61 such items, 2026-12-08, read as row-less and tripped chain-doctor_fail).
+@test "backfill-briefs filter: an item that records intake: gets no story row; one with no intake: does" {
   {
-    stub_item adopt-pr auto:adopt
+    stub_item adopt-pr auto:adopt | jq -c '. + {intake: "2026-12-08T00:00:00Z"}'
     stub_item plain human
   } | jq -sc . >"$BATS_TEST_TMPDIR/items"
-  run filter '["adopt-pr"]'
+  run filter
   assert_success
-  assert_line 'outbox adopt-pr'
+  assert_line 'intake adopt-pr'
+  refute_line 'new adopt-pr'
+  # NEGATIVE CONTROL: the same item with no intake: is owed a row.
   assert_line 'new plain'
-  refute_line 'new adopt-pr'
-}
-
-# A row triage filed whose `agent-queue link` failed carries the item's line but the item has no row: a
-# second row would be a copy of it, so the item waits like an outboxed one.
-@test "backfill-briefs filter: an item named by a board row's item: line it is not linked to gets no story row" {
-  stub_item adopt-pr auto:adopt | jq -sc . >"$BATS_TEST_TMPDIR/items"
-  run filter '[]' '{"rows": [{"lane": "human", "details": ["item: adopt-pr"]}]}'
-  assert_success
-  assert_line 'outbox adopt-pr'
-  refute_line 'new adopt-pr'
 }

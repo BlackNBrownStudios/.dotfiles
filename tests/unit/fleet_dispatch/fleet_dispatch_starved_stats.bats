@@ -487,7 +487,7 @@ load 'main'
   run cmd_starved
   assert_success
   # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
-  BOARD_FRESH=no fill_held_record; BOARD_FRESH=no fill_held_record
+  FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
   read -r n first last < "$FILL_HELD_REC"
   assert_equal "$n" 2
   [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
@@ -503,13 +503,13 @@ load 'main'
   assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
   assert_equal "$(jq -c '[.starve_fill, .starve_low, .starve_item]' "$STARVED_REC")" '[1,0,0]'
   # A held pass carries that run on.
-  BOARD_FRESH=no fill_held_record
+  FRESH_BOARD=no fill_held_record
   read -r n first last < "$FILL_HELD_REC"
   assert_equal "$n $first" "6 $(( now - lim - 60 ))"
   # A pass that read no board (a promote hold) leaves the run as it is; one whose board was fresh ends it.
-  BOARD_FRESH='' fill_held_record
+  FRESH_BOARD='' fill_held_record
   assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
-  BOARD_FRESH=yes fill_held_record
+  FRESH_BOARD=yes fill_held_record
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
   run cmd_starved
   assert_success
@@ -517,7 +517,7 @@ load 'main'
   echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
   run cmd_starved
   assert_success
-  BOARD_FRESH=no fill_held_record
+  FRESH_BOARD=no fill_held_record
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
   # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
   echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"

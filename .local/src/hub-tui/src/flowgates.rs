@@ -291,6 +291,7 @@ mod tests {
                         value_text: "4".into(),
                         ..Item::default()
                     }],
+                    runners: vec![],
                 },
                 Group {
                     id: "queue".into(),
@@ -301,6 +302,7 @@ mod tests {
                         value_text: "7".into(),
                         ..Item::default()
                     }],
+                    runners: vec![],
                 },
             ],
             projects: ProjectsGroup {
