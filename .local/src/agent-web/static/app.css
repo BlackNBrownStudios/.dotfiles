@@ -392,6 +392,9 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tqf:empty { display: none; }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.stats { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 6px; }
+.kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+.kb-tiles.stats .ts1 { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .daynav b { margin: 0 6px; font-family: var(--mono); }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; }
