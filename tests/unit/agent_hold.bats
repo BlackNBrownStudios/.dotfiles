@@ -101,6 +101,20 @@ setup() {
   run "$HOLD" aged
   assert_success
   rm "$HOME/.notes/outbox.md"
+  # a row inbox-triage retitled carries the hold only on its was: line, and is still open
+  printf '%s\n' '- [ ] run(demo): plug in the drive #size/s <!-- id:dm-1 -->' \
+    '  was: #from/x chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) #high' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  assert_output ''
+  # negative controls: the retitled row ticked, and a was: line after a blank line is no row's
+  sed -i 's/- \[ \]/- [x]/' "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' '' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  printf '%s\n' '- [x] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
   # negative control: another setter's hold named on an open row still pages
   sed -i 's/- \[x\]/- [ ]/' "$sheet"
   "$HOLD" release human-Ab12
