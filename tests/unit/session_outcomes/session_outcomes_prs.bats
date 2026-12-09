@@ -124,13 +124,18 @@ EOF2
 {"type":"pr-link","sessionId":"sess-f","prNumber":40,"prUrl":"https://github.com/o/r/pull/40","prRepository":"o/r"}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"f2","name":"Bash","input":{"command":"gh pr view 40 -R o/r --json state"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f2","content":"{\"state\":\"MERGED\"}"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"f3","name":"Bash","input":{"command":"gh pr merge 11 --squash -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f3","content":"Squashed and merged pull request o/r#11 (feat: b)"}]}}
 EOF2
   mkdir -p "$TR/f/subagents"
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"read only, no PR"}]}}' > "$TR/f/subagents/agent-0.jsonl"
   cat > "$TR/f/subagents/agent-1.jsonl" <<'EOF2'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: f' --body x"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/40\n"}]}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"g2","name":"Bash","input":{"command":"gh pr view 99 -R o/r"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g2","content":"url: https://github.com/o/r/pull/99"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g3","name":"Bash","input":{"command":"gh pr merge 11 --squash -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g3","content":"Squashed and merged pull request o/r#11 (feat: b)"}]}}
 EOF2
   jq -cn --arg t "$TR/f.jsonl" --argjson u "$STOP" \
     '{session_id: "sess-f", project: "proj", transcript: $t, title: "title f", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
@@ -142,8 +147,19 @@ EOF2
  {"number":99,"state":"OPEN","title":"someone else","mergedAt":null}]
 EOF2
   "$SUBJECT" run
-  assert_equal "$(field f '[.prs[].number] | join(",")')" 40
-  assert_equal "$(field f .prs_merged)" 1
+  assert_equal "$(field f '[.prs[].number] | join(",")')" 11,40
+  assert_equal "$(field f .prs_merged)" 2
+  assert_equal "$(field b '[.prs[].number] | join(",")')" 11
+}
+
+@test "an unreadable subagent transcript fails the session's metrics and names the file, never a silent PR-less row (P1 ar-5419)" {
+  mkdir -p "$TR/a/subagents"
+  printf '%s\n' '{"type":"pr-link","prNumber":10,"prRepository":"o/r"}' > "$TR/a/subagents/agent-1.jsonl"
+  chmod 000 "$TR/a/subagents/agent-1.jsonl"
+  run "$SUBJECT" run
+  chmod 644 "$TR/a/subagents/agent-1.jsonl"
+  assert_output --partial "so_subagent_prs: $TR/a/subagents"
+  assert_equal "$(field a .transcript)" false
   assert_equal "$(field b '[.prs[].number] | join(",")')" 11
 }
 
