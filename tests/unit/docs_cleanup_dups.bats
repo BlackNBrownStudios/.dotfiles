@@ -263,6 +263,7 @@ stock_remote() {
   printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
   STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
   run grep -c '^over ' "$HOME/.agent/bench/stock.last"
   assert_output 1
   run head -1 "$HOME/.agent/bench/stock.last"

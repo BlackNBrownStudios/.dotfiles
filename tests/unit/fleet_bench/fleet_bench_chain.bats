@@ -1043,6 +1043,8 @@ lead_fixture() {
 
 @test "chain: copy_stock_over counts the over lines of the last night's stock.last; none reads ?" {
   chain_fixture
+  # the synced store's copy, whichever host ran the night; a reader of this host's own night dirs never sees it
+  export BENCH_STOCK_LAST="$SANDBOX/stock.last"
   printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
   printf '# scanned %s night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
