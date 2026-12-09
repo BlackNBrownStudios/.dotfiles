@@ -398,6 +398,7 @@ fn stats(rows: &[&Value]) -> Result<Vec<(&'static str, Value)>, String> {
         .collect();
     let gl = g.len() as f64;
     let first = g.iter().filter(|r| *r.at("gate_red") == n(0.0)).count();
+    let gate_min = total(&g, "gate_min")?;
     let tokens = match mean(rows, "tokens") {
         Value::Num(x) => n(x.round()),
         v => v,
@@ -411,8 +412,8 @@ fn stats(rows: &[&Value]) -> Result<Vec<(&'static str, Value)>, String> {
         ),
         ("first_try", ratio(first as f64, gl)),
         ("reds_per_pr", ratio(total(&g, "gate_red")?, gl)),
-        ("gate_min_per_pr", ratio(total(&g, "gate_min")?, gl)),
-        ("gate_h", n((total(&g, "gate_min")? / 60.0).round())),
+        ("gate_min_per_pr", ratio(gate_min, gl)),
+        ("gate_h", n((gate_min / 60.0).round())),
         ("green_lost", n(total(rows, "green_lost")?)),
         ("cost_per_pr", mean(rows, "cost")),
         ("tokens_per_pr", tokens),
@@ -445,6 +446,7 @@ fn shares(outcomes: &[Value]) -> Result<HashMap<String, Value>, String> {
                 ("tokens", per(s.at("tokens_total"), of)?),
                 ("work", per(s.at("time_use").at("work_min"), of)?),
             ]);
+            // built for every PR, as jq builds it, so a bad figure fails even on a PR already claimed
             out.entry(key(pr)?).or_insert(share);
         }
     }
@@ -484,13 +486,9 @@ pub fn sections(outcomes: &[Value], ci: &[Value], t: i64, days: i64) -> Result<V
         kv.extend(stats(&set)?);
         secs.push(obj(kv));
     }
-    let neg = |s: &Value, k: &str| -number(s.at(k)).unwrap_or(0.0);
+    // sort_by(-.gate_h, -.prs): both are numbers, so descending json order is the same sort
     secs.sort_by(|a, b| {
-        let (x, y) = (
-            [neg(a, "gate_h"), neg(a, "prs")],
-            [neg(b, "gate_h"), neg(b, "prs")],
-        );
-        x.partial_cmp(&y).unwrap_or(Ordering::Equal)
+        json::cmp(b.at("gate_h"), a.at("gate_h")).then_with(|| json::cmp(b.at("prs"), a.at("prs")))
     });
     let all: Vec<&Value> = rows.iter().collect();
     Ok(obj(vec![
@@ -598,11 +596,6 @@ fn owners(items: &[Value]) -> HashMap<String, (u8, Value)> {
         .iter()
         .filter(|i| i.at("pr").truthy() || i.at("open_pr").truthy())
     {
-        let refs = format!(
-            "{} {}",
-            i.or("pr", &empty).text(),
-            i.or("open_pr", &empty).text()
-        );
         let rank = match i.at("state").as_str() {
             Some("running") => 0,
             Some("queued") => 1,
@@ -613,9 +606,12 @@ fn owners(items: &[Value]) -> HashMap<String, (u8, Value)> {
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
-        for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
-            if own.get(r).is_none_or(|(k, _)| rank < *k) {
-                own.insert(r.to_owned(), (rank, who.clone()));
+        for f in ["pr", "open_pr"] {
+            let refs = i.or(f, &empty).text();
+            for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
+                if own.get(r).is_none_or(|(k, _)| rank < *k) {
+                    own.insert(r.to_owned(), (rank, who.clone()));
+                }
             }
         }
     }
