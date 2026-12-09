@@ -120,6 +120,8 @@ pub struct Step {
     #[serde(alias = "stage")]
     pub step: String,
     pub wip: Option<u64>,
+    /// The median age of what it holds now, in minutes (the strip's wait).
+    pub age_p50_min: Option<f64>,
     pub age_p90_min: Option<f64>,
     pub oldest_min: Option<f64>,
     pub in_24h: Option<u64>,
