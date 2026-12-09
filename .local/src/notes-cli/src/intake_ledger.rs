@@ -2,7 +2,8 @@
 //! `<host>/<local day>.jsonl` a day under `p.intake_ledger` (`~/.agent/intake`, in the agent store,
 //! which store-sync carries to every host). The chain event log is per machine, so `notes log` and
 //! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it the
-//! workstation's record missed every row razer's inbox-triage filed (2026-12-07).
+//! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
+//! verdicts that turned a proposal away, which the keyed outbox dedupe reads on every host.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -33,10 +34,13 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 }
 
 /// Append `e` to this host's ledger, `<host>/<local day>.jsonl`, when it is an agent row added or
-/// filed on a board. The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
+/// filed on a board, or a verdict that turned a proposal away ([`crate::outbox::turns_away`]): the
+/// keyed dedupe reads it on every host, so a row one host's triage dropped is not proposed again
+/// from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
 /// effort, like [`ingest::record`], which calls it.
 pub(crate) fn note(p: &Profile, e: &Event) {
-    if e.lane != "agent" || board_of(e).is_empty() {
+    let row = e.lane == "agent" && !board_of(e).is_empty();
+    if !row && !crate::outbox::turns_away(e) {
         return;
     }
     let Some(dir) = dir(p) else {
@@ -183,6 +187,31 @@ mod tests {
         assert_eq!(day.iter().filter(|e| e.text.contains("theirs")).count(), 1);
         // `--days 0` still reads nothing, theirs included.
         assert!(ingest::log_events(&p, None, Some(0)).0.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_verdict_that_turned_a_proposal_away_is_ledgered_and_other_events_are_not() {
+        let dir = std::env::temp_dir().join(format!("gate-ledger-turned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let line = "#from/x check(watch): bench-stale tripped since 2026-12-08";
+        let mut edited = Event::new("dropped", "outbox", "", line);
+        edited.why = Some(crate::outbox::PUT_WHY.into());
+        let mut inboxed = Event::new("moved", "outbox", "scratch", line);
+        inboxed.why = Some(crate::outbox::INBOXED_WHY.into());
+        let mut triaged = inboxed.clone();
+        triaged.why = Some("#p: tag".into());
+        // NEGATIVE CONTROLS: a page edit's drop, a triage move and an outbox add are no verdict.
+        for e in [&edited, &triaged, &Event::new("added", "outbox", "", line)] {
+            note(&p, e);
+        }
+        assert!(!super::dir(&p).unwrap().exists());
+        note(&p, &Event::new("dropped", "outbox", "", line));
+        note(&p, &inboxed);
+        let day = chrono::Local::now().date_naive();
+        let kept = std::fs::read_to_string(super::dir(&p).unwrap().join(format!("{day}.jsonl")));
+        assert_eq!(kept.unwrap().lines().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

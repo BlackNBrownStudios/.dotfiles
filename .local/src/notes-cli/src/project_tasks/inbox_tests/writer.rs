@@ -257,6 +257,52 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
 }
 
+/// ar-8529: triage on another host drops the line, and only that host's record held the drop, so
+/// this host proposed the key again. The drop reaches the synced intake ledger.
+#[test]
+fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
+    let v = vault("keyed-other-host", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let line = format!("#from/x {key} 2026-12-08");
+    let ledger = |host: &str, ev: &crate::ingest::Event| {
+        let dir = v.p.intake_ledger.join(host);
+        std::fs::create_dir_all(&dir).unwrap();
+        let day = chrono::Local::now().date_naive();
+        let mut text = serde_json::to_string(ev).unwrap();
+        text.push('\n');
+        std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
+    };
+    let dropped = |text: &str| crate::ingest::Event::new("dropped", "outbox", "", text);
+    // NEGATIVE CONTROL: this host's record alone holds nothing (the bug).
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    // A drop older than the window, a page edit's, another key's and a line this host's own
+    // record never held are no hold.
+    let mut old = dropped(&line);
+    old.ts = (chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS + 1)).to_rfc3339();
+    ledger("old-host", &old);
+    let mut edited = dropped(&line);
+    edited.why = Some(crate::outbox::PUT_WHY.into());
+    ledger("edit-host", &edited);
+    ledger(
+        "key-host",
+        &dropped("#from/x check(watch): bench tripped since"),
+    );
+    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    ledger("triage-host", &dropped(&line));
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
+    // A line another host's sweep left in a project's Inbox holds the key too.
+    let v = vault("keyed-other-host-inboxed", "", "");
+    let mut moved = crate::ingest::Event::new("moved", "outbox", "scratch", &line);
+    moved.why = Some(crate::outbox::INBOXED_WHY.into());
+    let dir = v.p.intake_ledger.join("sweep-host");
+    std::fs::create_dir_all(&dir).unwrap();
+    let day = chrono::Local::now().date_naive();
+    let text = serde_json::to_string(&moved).unwrap() + "\n";
+    std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
+    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+}
+
 /// A page edit's `dropped` is no triage verdict, so it does not hold a key; a line a sweep left
 /// waiting in the project's Inbox (`moved`) does, as its old `dropped` did.
 #[test]
