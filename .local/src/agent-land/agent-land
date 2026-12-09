@@ -375,7 +375,8 @@ if [ "$dry" -eq 1 ]; then
   # since a dry run reads no PR URL; with none of them it cannot tell the PR's repo and skips it.
   # An item with no PR yet has nothing to gate, so its dry run reads no remote. A subshell, so
   # pr_ref stays empty for the steps below, as the real run's is before pr_view. canon_item_refs
-  # first, as the real run does: a ref under a moved repo's old name is this repo (ar-8457).
+  # first, as the real run does: a ref under a moved repo's old name is this repo, so a ref naming
+  # another repo costs one gh repo view (30 s at most), and its notice line prints as it would (ar-8457).
   it_pr=$(jq -r '.pr // ""' <<<"$it")
   if [ -n "$it_pr" ] || [ "$(jq -r .state <<<"$it")" = done ]; then
     dry_repo=${repo:-${fj:+$fj_repo}}
