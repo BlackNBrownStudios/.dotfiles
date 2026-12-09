@@ -76,7 +76,7 @@ const TABS = [
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
   { tab: "projects", name: "projects-ladder", inner: "ladder", row: `#p-lstages tr.jr` },
   { tab: "projects", name: "projects-requirements", inner: "ladder", row: `#p-lreqs ${DATA_ROW}` },
-  { tab: "sessions", row: `#ov-sessions tr.click` },
+  { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#alerts tr.jr` },
   { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
