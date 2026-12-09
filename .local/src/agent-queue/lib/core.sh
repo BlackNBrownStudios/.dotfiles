@@ -160,19 +160,20 @@ hand_start() {
 # this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
 this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 
-# hand_host -> this machine's fleet name when it is a fleet worker (in the roster) and not the lease holder;
+# hand_host -> this machine's fleet name when it is a fleet worker (in the roster), whoever holds the lease;
 # else nothing. The item's run is on this machine, in a tmux session hand_start records or only as the Claude
-# ids it claims (a hub window, the main checkout), and the holder's fleet-dispatch reap reads an item with no
+# ids it claims (a hub window, the main checkout), and a holder's fleet-dispatch reap reads an item with no
 # `host:` as its own: a live session on a worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh
 # 2026-11-23), and one with no tmux session was read by the holder's own agent-panel and processes, so
 # razer-laptop settled four live workstation sessions on 2026-12-07 and started a second session on one
-# (ar-4935 P3). `fleet-lease held` exit 1 (another machine holds it, or this one never may) says non-holder;
-# 2, no holder known, records none. The roster test keeps a host the reap cannot reach (one not in the
-# roster) off the item, since reap reads an unlisted host as a gone session.
+# (ar-4935 P3). The holder records itself too: the lease moves, and an item its holder started with no `host:`
+# read as the next holder's own, so on 2026-12-08 the workstation, holder from 15:45, failed razer-laptop's
+# live plesa-wlak-me-through-expressive-p16 at 15:51 and 32 reaps in 7 days found no transcript to name an
+# end by (uncaused_close_share). A reader on the machine `host:` names reads it as its own (item_sessions).
+# The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since reap reads an
+# unlisted host as a gone session.
 hand_host() {
-  local rc=0 me
-  fleet-lease held >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ] || return 0
+  local me
   me="$(this_host)"
   # shellcheck source=../lib/fleet-hosts.sh
   declare -F fleet_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
