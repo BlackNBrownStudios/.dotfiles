@@ -568,7 +568,7 @@ load 'run'
   jq 'del(.fleet)' "$NOTES_FIXTURE/acct.json" > "$NOTES_FIXTURE/acct.tmp" && mv "$NOTES_FIXTURE/acct.tmp" "$NOTES_FIXTURE/acct.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'pace target: 3 of 3 live sessions (the live ones plus'
-  assert_output --partial 'held because claude-acct room gave no spare'
+  assert_output --partial 'held: account usage unreadable, so no spare'
 }
 
 @test "a missing or stale fleet state document holds every start: the live count is unknown" {

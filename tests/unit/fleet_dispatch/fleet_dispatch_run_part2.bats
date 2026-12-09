@@ -102,7 +102,8 @@ load 'run'
 
 # Plan ar-3741-takeover P6: a fleet held at its target by sessions that cannot move is a red (watch fleet-cap-mostly-idle).
 @test "idle-cap: at the target with under half its counted sessions busy trips and names the idle ones; under the target or half busy passes" {
-  export ACCT_FLEET_CAP=6
+  # The run floor holds the target at 6: only a floor-held target trips, a spare-set one does not.
+  export ACCT_FLEET_CAP=6 DISPATCH_RUN_FLOOR=6
   fleet_state 3
   # A waiting NEEDS and the parked, finished, shepherd, codex and opencode rows fleet_state adds are not counted.
   add_sessions '[{target: "lab/s1", bucket: "STALLED", reason: "PR #9 open, CI FAIL"}, {target: "lab/c1", bucket: "CHAT"}, {target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}]'
@@ -135,8 +136,8 @@ load 'run'
   assert_output --partial 'at the target and busy: 4 of 8 live Claude sessions'
 }
 
-@test "idle-cap: a target the accounts' spare set is not a trip, one the run floor or cap set is; a bad share is unreadable" {
-  export ACCT_FLEET_CAP=10
+@test "idle-cap: a target the accounts' spare set is not a trip, one the run floor set is; a bad share is unreadable" {
+  unset ACCT_FLEET_CAP
   fleet_state 2
   add_sessions '[range(4) | {target: "lab/s\(.)", bucket: "STALLED"}]'
   # 6 live, 2 busy, no spare: the target is the live count, and closing an idle one lowers it as much.
