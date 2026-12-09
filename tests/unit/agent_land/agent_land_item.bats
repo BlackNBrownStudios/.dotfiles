@@ -162,6 +162,11 @@ EOF
   # NEGATIVE CONTROL: with no canonical answer from gh, old/r#42 is another open PR and settle_prior says "land it first".
   item ship
   agent-queue set ship pr=old/r#42 open_pr=old/r#42 >/dev/null
+  # gh repo view answers from repo.canon.<owner>_<repo> (fails when absent); every other call goes to the shared stub
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  printf '#!/bin/bash\n[ "$1 $2" = "repo view" ] || exec %s "$@"\ncat "$NOTES_FIXTURE/repo.canon.${3//\\//_}" || exit 1\n' "$(command -v gh)" >"$BATS_TEST_TMPDIR/pre/gh"
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH"
   run "$LAND" 42 --item ship
   assert_failure
   assert_output --partial 'land it first'
