@@ -89,7 +89,7 @@ const B_DLG = "b-new";
 // sits beside New row: nothing watches the notes vault (dashboards.md rule 9), so a row another
 // session wrote shows only on a read.
 const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
-  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
+  `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row") + bWaveHead());
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
 // lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
@@ -119,7 +119,7 @@ function bDialog() {
     for (const ev of ["input", "change"]) dlg.addEventListener(ev, bSaveDraft);
     dlg.addEventListener("close", bDialog);
   }
-  const key = bst.draft.key + "|" + bProjKeys().join(",");
+  const key = bst.draft.key + "|" + bst.draft.to + "|" + bProjKeys().join(",");
   if (key === bst.controlsKey || dlg.open) return;
   bst.controlsKey = key;
   $(B_DLG + "-body").innerHTML = bFields();
@@ -194,7 +194,7 @@ function bLine(r, i) {
   const epic = bEpic(r, i) || `<span class="muted">no epic</span>`;
   const line = `<tr class="jr${open ? " sel" : ""}" data-row="${i}">` +
     `<td><b>${esc(r.label || "")}</b></td><td>${bDash(r.type)}</td><td>${bDash(r.area)}</td>` +
-    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${esc(shownFull(r.title))}</div>${sum}</td>` +
+    `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
     `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
@@ -238,6 +238,7 @@ function bBody() {
 }
 
 function renderBoard() {
+  bWaveSync();
   if (!$("b-tbl")) $("b-root").innerHTML = `<div id="b-tbl"></div>`;
   bDialog();
   bst.render();
@@ -297,6 +298,9 @@ $("b-root").addEventListener("click", (e) => {
   const t = e.target, rows = bst.feed ? bst.feed.rows : [];
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
+  if (t.id === "b-wave-dispatch") { bWaveDispatch(); return; }
+  if (t.id === "b-wave-clear") { if (!bWave.busy) { bWave.rows.clear(); bst.render(); } return; }
+  if (d.wave !== undefined) { bWaveSelect(rows[d.wave]); return; }
   const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen];
   if (!r) {
     if (t.closest("a")) return;
@@ -432,3 +436,57 @@ async function bFormGo() {
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 
+const bWave = { key: "", version: "", rows: new Map(), busy: false };
+const bWaveVersion = () => /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1] || "";
+
+function bWaveSync() {
+  const version = pst.open ? bWaveVersion() : "";
+  const key = version ? pst.open + "/" + version : "";
+  if (bWave.busy || key === bWave.key) return;
+  if (bst.draft.to === bWave.version) bst.draft.to = "";
+  bWave.key = key; bWave.version = version; bWave.rows.clear();
+  if (version) { bst.draft.key = pst.open; bst.draft.to = version; }
+}
+
+const bWaveHere = () => bWave.key && bWave.key === pst.open + "/" + bWaveVersion();
+
+function bWaveHead() {
+  if (!bWaveHere()) return "";
+  return `<span class="muted">Wave ${esc(bWave.version)}: ${bWave.rows.size} selected</span>` +
+    `<button type="button" class="btn" id="b-wave-clear"${!bWave.rows.size || bWave.busy ? " disabled" : ""}>Clear selection</button>` +
+    `<button type="button" class="btn" id="b-wave-dispatch"${!bWave.rows.size || bWave.busy ? " disabled" : ""}>Dispatch to AI</button>`;
+}
+
+const bWaveCan = (r) => bWaveHere() && bProjKey(r) === pst.open && r.version === bWave.version && r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
+
+function bWavePick(r, i) {
+  if (!bWaveCan(r)) return "";
+  return `<input type="checkbox" data-wave="${i}" aria-label="Select ${esc(shownFull(r.title))} for wave"${bWave.rows.has(bSel(r)) ? " checked" : ""}${bWave.busy ? " disabled" : ""}> `;
+}
+
+function bWaveSelect(r) {
+  if (!r || bWave.busy || !bWaveCan(r)) return;
+  const key = bSel(r);
+  if (bWave.rows.has(key)) bWave.rows.delete(key); else bWave.rows.set(key, { ...r });
+  bst.render();
+}
+
+async function bWaveDispatch() {
+  if (!bWaveHere() || bWave.busy || !bWave.rows.size) return;
+  bWave.busy = true;
+  bst.render();
+  let sent = 0;
+  try {
+    // Keep the exact lines selected: a changed task must be refused by promote.
+    for (const [key, r] of bWave.rows) {
+      const ok = await bMutate({ verb: "start", ...rowTarget(r) }, bSay, bPend("start", r));
+      if (!ok) return;
+      bWave.rows.delete(key);
+      sent++;
+    }
+    if (bWaveHere()) bSay(`Queued ${sent} tasks for AI in ${bWave.version}.`);
+  } finally {
+    bWave.busy = false;
+    renderBoard();
+  }
+}
