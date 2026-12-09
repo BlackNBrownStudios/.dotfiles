@@ -191,7 +191,9 @@ file_line() {
 # row and links nothing: the open row it joined may be another item's. A failed link says so and never fails
 # the filing; the row stands as filed. A row for an item that already works another row is a second copy of its
 # story (its outbox line came back after a store-sync merge), so it is dropped: left open it read as new work,
-# and dispatch promoted it after the item had closed (ar-8254 beside ar-8249, ar-8401).
+# and dispatch promoted it after the item had closed (ar-8254 beside ar-8249, ar-8401). As for a twin, the row
+# the item works then stands for it in file_line's FILED_ID (empty when on another board), and FILED_ROWS reads
+# none written, so regate_outbox and the daily cap never count the dropped row.
 link_item() {
   local p="$1" slug id prof out had
   slug="$(sed -n 's/^ \{4,\}item: \([a-z0-9][a-z0-9.-]*\)$/\1/p' <<<"$2" | tail -n 1)"
@@ -201,6 +203,8 @@ link_item() {
   if [ -n "$had" ] && [ "$had" != "$p:$id" ]; then
     if out="$(notes ptask "$p" --agent drop --why "a second story row of item $slug, which works $had" -- "$id" 2>&1 </dev/null)"; then
       say "$p: $id dropped, a second story row of item $slug, which works $had"
+      FILED_ROWS=0 FILED_ID=''
+      [ "${had%%:*}" != "$p" ] || FILED_ID="${had#*:}"
     else
       say "$p: $id is a second story row of item $slug, which works $had, and was not dropped ($(tail -n 1 <<<"$out")): notes ptask $p --agent drop --why \"a second story row of item $slug\" -- $id"
     fi

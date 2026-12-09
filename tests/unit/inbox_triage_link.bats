@@ -65,6 +65,24 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   assert_output --partial 'lv-9 dropped, a second story row of item menus, which works level:lv-4'
 }
 
+@test "file_line after a dropped second story row: the item's row stands for it, no row counts as written, and the gate moves to that row (ar-8401)" {
+  ROW=level:lv-4
+  notes() {
+    printf '%s\n' "$*" >>"$LOG/notes"
+    case " $* " in *" file "*) written menus ;; esac
+  }
+  file_line level '- [ ] #agent #from/menus feat(menu): menus' 'feat(menu): menus'
+  [ "$FILED_ID" = lv-4 ] || fail "FILED_ID=$FILED_ID"
+  [ "$FILED_ROWS" = 0 ] || fail "FILED_ROWS=$FILED_ROWS"
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed menus level:lv-4 profile=bnb'
+  : >"$LOG/aq"
+  ROW=other:ot-2
+  file_line level '- [ ] #agent #from/menus feat(menu): menus' 'feat(menu): menus'
+  [ -z "$FILED_ID" ] && [ "$FILED_ROWS" = 0 ] || fail "on another board: FILED_ID=$FILED_ID FILED_ROWS=$FILED_ROWS"
+  [ ! -s "$LOG/aq" ] || fail "regated: $(cat "$LOG/aq")"
+}
+
 @test "the item's own row filed again, or an item with no row, is linked and nothing is dropped (negative control, ar-8401)" {
   ROW=level:lv-9
   link_item level "$(written menus)"
