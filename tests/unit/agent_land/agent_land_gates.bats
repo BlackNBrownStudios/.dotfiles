@@ -666,6 +666,25 @@ EOF
   assert_output --partial 'landed #42'
 }
 
+# human.in_loop on stops land like a hold, and no grant lifts it: the human sets it off (ar-8564).
+@test "human in loop on: agent-land refuses before the checks and names the setting; off lands (ar-8564)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  item ship
+  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'agent-land: hold failed: land is held: land since - by human.in_loop: human in loop'
+  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  # NEGATIVE CONTROL: off, the same PR lands.
+  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   item ship

@@ -186,7 +186,7 @@ case "${1:-}" in
     CLAUDE_SESSION_RATE="$(settings_get pace.CLAUDE_SESSION_RATE)"
     ACTIVE_MIN="$(settings_get pace.ACTIVE_MIN)"
     # The allowance in force: a window or standing override set by `settings`, else the line in pace.conf
-    # (settings_get reads all three). Exported for jq: room and FLEET_JQ read it in OVER_JQ.
+    # (settings_get reads all three). Exported for the core: usage.rs's over_factor reads it for room and the fleet sum.
     export CLAUDE_ACCT_BURN_OVER_PCT="$(settings_get pace.BURN_OVER_PCT)"
     BURN_OVER_SRC="$(settings_source pace.BURN_OVER_PCT)"
     [[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
@@ -197,12 +197,6 @@ case "${1:-}" in
     SOURCE_ALERT="$(settings_get source.ALERT)"
     ;;
 esac
-# shellcheck source=../lib/fmt.sh
-. "$ACCT_BIN/../lib/fmt.sh"   # JQ_EPOCH: usage reads five_hour.resets_at with its offset
-# BURN_OVER_PCT as a factor: how far past what the week sustains the working sessions may burn
-# before room calls an account committed, and the allowance dispatch's spare reads. The one jq
-# prefix room and FLEET_JQ share.
-OVER_JQ='def over: 1 + ($ENV.CLAUDE_ACCT_BURN_OVER_PCT // "0" | tonumber) / 100;'
 RATE_TTL="${CLAUDE_ACCT_RATE_TTL:-3600}"
 # The one bash Prometheus reader (prom_q, PROM_URL from the hub's own env file). A dead endpoint
 # costs a start 5s at most, and only the spend paths ask.
@@ -212,48 +206,9 @@ PROM_TIMEOUT="${PROM_TIMEOUT:-5}" # mechanism: a guard on a dead endpoint
 # shellcheck source=../lib/prom-textfile.sh
 . "$ACCT_BIN/../lib/prom-textfile.sh"
 
-# The Claude fleet sum, one definition for the fleet line, check pace and the textfile's
-# claude_fleet_* series (hub-core burn.rs reads those and does not re-sum the rows). Claude accounts
-# only: the session rate is theirs, and a codex or Lazer point is a different budget. Burn sums the
-# readable paced rows; null when there is none, so an unread fleet publishes no figure rather than a
-# quiet one. `rows` is those rows, for the back-on-pace times; `rate` is the points one working Opus
-# session burns an hour, and `working_cost` the working sessions in Opus-equivalents (weight_of).
-# `unread` is each Claude account that could not be read, with its live sessions and when it was last
-# read: those sessions are in no burn figure, so the fleet line names it instead of reading low (bnb
-# was unread five hours on 2026-11-18, and the sum counted 3 of 4 weeks without a word).
-# The accounts are one pool, since a session moves to any of them (claude-acct move), and each one's
-# reset refills it. A step is the moment just before an account's reset: what the pool holds then is
-# every account's points left above its reserve (scaled by the machine-mode level, as in its room),
-# plus a full week (less the reserve) for each account that reset before it. `keeps` is the steadiest
-# burn the pool carries without going into the reserve: the lowest of each step's points over its
-# hours from now, and of what the weeks give an hour for good, the reserve kept. `runs_out` is when this burn empties the pool into the reserve, null when it
-# lasts to the last account's reset (the horizon: past it every week is fresh, and keeps says whether
-# the burn fits). `spare` is how many more working Opus sessions the pool carries on top of this
-# burn at the allowance ((keeps x over - burn) / rate, below 0 when the burn is past it):
-# fleet-dispatch's pace target, so a Sonnet or Haiku session, burning less, leaves room for more
-# (ar-3230). 2026-11-10: keeps was each account's points left over its own reset, which read 1.9/h
-# with no reset counted, while the four weeks carried 2.1/h (ar-1529).
-FLEET_JQ="$OVER_JQ"'
-def fleet($now): [.[] | select(.kind == "claude")] as $c
-    | [$c[] | select(.state == "ok" and .week_used != null and .paced)] as $a
-    | ([$a[] | select(.resets != null)
-        | ((.resets - $now) / 3600) as $at | (.window / 3600) as $h | (100 - .reserve) as $w
-        # a cached read from before its reset: the week is fresh, and the next reset a window on
-        | if $at > 0 then {left: ([$w - .week_used, 0] | max), week: $w, at: $at, hours: $h}
-          else {left: $w, week: $w, at: ($at + $h), hours: $h} end] | sort_by(.at)) as $p
-    | (if $a == [] then null else [$a[].burn] | add end) as $burn
-    | ([$p[].left] | add // 0) as $left
-    | [range(0; $p | length) as $k | {at: $p[$k].at, has: ($left + ([$p[0:$k][].week] | add // 0))}] as $steps
-    | (if $p == [] then null
-       else ([[$p[] | .week / .hours] | add] + [$steps[] | select(.at > 0) | .has / .at]) | min end) as $keeps
-    | ($c[0].rate // null) as $rate
-    | {live: ([$c[].live] | add // 0), working: ([$c[].working] | add // 0), working_cost: ([$c[].working_cost] | add // 0),
-       rows: $a, rate: $rate, burn: $burn, keeps: $keeps,
-       unread: [$c[] | select(.state == "unread") | {name, working, since: .read_at}],
-       allowed: (if $keeps == null then null else $keeps * over end),
-       spare: (if $keeps == null or $burn == null or ($rate // 0) <= 0 then null else ($keeps * over - $burn) / $rate | floor end),
-       runs_out: (if $p == [] or $burn == null or $burn <= 0 then null
-                  else first($steps[] | select(.has / $burn < .at) | $now + .has / $burn * 3600 | floor) // null end)};'
+# The Claude fleet sum (live, burn, keeps, spare, runs_out) is `store fleet` (acct/usage.rs, which
+# documents it): one definition for the fleet line, check pace, room --json and the textfile's
+# claude_fleet_* series (hub-core burn.rs reads those and does not re-sum the rows).
 
 # --- the process facts usage.sh reads ---------------------------------------------------
 # Park, unpark, move, cancel-ci and trust are the binary's own (.local/src/fleet/src/acct/park/),

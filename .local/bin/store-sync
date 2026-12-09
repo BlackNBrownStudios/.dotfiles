@@ -875,7 +875,7 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   ours, so its keep_ours fallback keeps the header that matches the new path and the edit goes to lost/.
 # - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
 #   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
-#   furthest state wins whole (done > running > queued), as a close does above; a waiting or review
+#   furthest state wins whole (done > review > running > queued), as a close does above; a waiting
 #   copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
@@ -961,7 +961,7 @@ move_winner() {
   if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
   elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
   else
-    # Both moves go forward from the base; a requeue (back from running, waiting or review) is a decision.
+    # Both moves go forward from the base (queued < running < review < done); a move back, or any waiting copy, is a decision.
     rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
     [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
     if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi
@@ -977,13 +977,14 @@ item_path() {
   [ -n "$hits" ] && [ "$(wc -l <<<"$hits")" = 1 ] && printf '%s\n' "$hits"
 }
 
-# state_rank <queue path> -> how far its state is along a run: queued 0, running 1, done 2; rc 1 for
-# waiting and review, which a move to a further state does not settle.
+# state_rank <queue path> -> queued 0, running 1, review 2 (the worker's move past dispatch's, ar-3439),
+# done 3; rc 1 for waiting, which has no order against running.
 state_rank() {
   case "$1" in
     queue/queued/*) echo 0 ;;
     queue/running/*) echo 1 ;;
-    queue/done/*) echo 2 ;;
+    queue/review/*) echo 2 ;;
+    queue/done/*) echo 3 ;;
     *) return 1 ;;
   esac
 }

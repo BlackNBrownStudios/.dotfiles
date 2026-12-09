@@ -19,6 +19,7 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 
 [operations/](operations/) holds the runbooks and the reference for each operated tool:
 
+- [operations/app-visibility.md](operations/app-visibility.md): where each app shows on the hub TUI, agent-web, the phone and the waybar, and what each surface lacks.
 - [operations/boot-cause.md](operations/boot-cause.md): how each boot records how the one before it ended.
 - [operations/claude-acct-tokens.md](operations/claude-acct-tokens.md): the long-lived token each Claude account holds.
 - [operations/claude-acct-usage.md](operations/claude-acct-usage.md): adding a `claude-acct` usage source, such as a LiteLLM route plus a `litellm-key` row.

@@ -219,8 +219,6 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # so_pr_view: the one forge rule pr_state reads a pr: hold's PR by.
 # shellcheck source=../lib/session-outcomes.sh
 . "$AQ_BIN/../lib/session-outcomes.sh"
-# shellcheck source=../lib/origin-repo.sh
-. "$AQ_BIN/../lib/origin-repo.sh"   # main_checkout, for project_of_cwd (session-outcomes.sh sources it too)
 # item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
 # shellcheck source=../lib/watch-item.sh
 . "$AQ_BIN/../lib/watch-item.sh"
@@ -729,7 +727,8 @@ case "${1:-}" in
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
-  add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
+  # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
+  add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
   list | next | show | mine | claim | cancel | drop | return | reclose | bump | place | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;

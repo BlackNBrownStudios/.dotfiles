@@ -62,6 +62,10 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
+  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
+  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/bin/fleet-sessions"
 }
@@ -81,7 +85,7 @@ r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","con
 # ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (a row's setupOnly
 # is the ledger's setup_only)
 ledger() {
-  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
+  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: ($r.id // (.key + 1)), attempt: ($r.attempt // 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
     status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt}
     + (if $r.setupOnly then {setup_only: true} else {} end))' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
