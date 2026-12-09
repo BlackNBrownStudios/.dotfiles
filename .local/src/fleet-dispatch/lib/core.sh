@@ -50,8 +50,11 @@ dispatch_conf_load() {
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
+# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call:
+# accounts -> "name US dir" per account (dir empty for the main one); name_of <dir> -> the account= a start
+# records (the dir itself, `default` for none).
+accounts() { agent-queue store accounts; }
+name_of() { agent-queue store account-name "$1"; }
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.

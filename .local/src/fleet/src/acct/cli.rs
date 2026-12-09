@@ -9,6 +9,9 @@
 //! - `config-dir PID`, `gateway PID`: one process's value, empty for none.
 //! - `norm-dir DIR`: DIR as `accounts` spells it.
 //! - `email [DIR]`: the address DIR (else home) is logged in as.
+//! - `accounts`: `name US dir` a line per account in the accounts file (agent-core's account.rs, the
+//!   one reader), dir empty for the main one and `~` made `--home`.
+//! - `accounts-file`: that file's path.
 
 use super::core;
 use crate::call::Call;
@@ -92,6 +95,21 @@ fn dispatch(c: &Call) -> Result<(), String> {
             let f = Path::new(dir.unwrap_or(home)).join(".claude.json");
             emit(core::email_of(&f).as_bytes());
         }
+        "accounts" => {
+            c.words_at_most(0)?;
+            let home = Path::new(c.take("--home")?);
+            let text = std::fs::read(agent_core::account::accounts_file()).unwrap_or_default();
+            let list = agent_core::account::parse(&String::from_utf8_lossy(&text), home);
+            print!("{}", super::accounts::accounts_lines(&list));
+        }
+        "accounts-file" => {
+            c.words_at_most(0)?;
+            emit(
+                agent_core::account::accounts_file()
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
+        }
         op => return Err(format!("no op {op}")),
     }
     Ok(())
@@ -139,6 +157,9 @@ mod tests {
             EX_USAGE
         );
         assert_eq!(run_args(&["norm-dir", "a", "b", "--home", "/h"]), EX_USAGE);
+        assert_eq!(run_args(&["accounts"]), EX_USAGE, "needs --home");
+        assert_eq!(run_args(&["accounts", "x", "--home", "/h"]), EX_USAGE);
+        assert_eq!(run_args(&["accounts-file", "x"]), EX_USAGE);
     }
 
     #[test]
@@ -156,5 +177,7 @@ mod tests {
             run_args(&["email", "/no/such/dir", "--home", "/no/such"]),
             0
         );
+        assert_eq!(run_args(&["accounts", "--home", "/no/such"]), 0);
+        assert_eq!(run_args(&["accounts-file", "--proc", "/p"]), 0);
     }
 }
