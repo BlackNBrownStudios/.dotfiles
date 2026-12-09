@@ -586,8 +586,6 @@ def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end
 def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
 def sids: (.sessions // "") | split(" ") | map(select(. != ""));
-# An item'"'"'s role (models --by role): the system on its sessions'"'"' outcome rows ($o), else the role its lane run logged ($rix), else _unscoped.
-def item_role($o; $rix): ([sids[] | $o[.].system // empty | select(. != "")] | first) // ($rix[.lane_run // ""].role // "" | select(. != "")) // "_unscoped";
 def rated: .outcome | IN("landed", "no-pr", "failed");
 # move($before; $after; $dir; $flat): improved or regressed when the value moved more than $flat
 # (relative) the way $dir says (-1 lower is better, 1 higher), flat inside that, - with no value.
@@ -607,16 +605,6 @@ def itemkey: "\(.repo // "" | split("/") | .[-2:] | join("/") | ascii_downcase)#
 # number names no repo, so it credits nothing: PR numbers repeat across repos.
 def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
   | [scan("([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)") | "\(.[0])#\(.[1])"];
-# escape($o): what the outcome rows ($o, outcomes_latest) of the sessions of an item read of the PRs it
-# names, merged PRs on a final row alone, whose observation came after the revert window
-def escape($o): prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(.state == "MERGED" and .final and (itemkey | IN($pk[])))] as $p
-  | {seen: ($p | length > 0), reverted: any($p[]; .reverted), fixed: any($p[]; .fixed)};
-# escaped_cells: the escaped fields of models, from the escape of the judged (seen) items of one pairing
-def escaped_cells: (map(select(.reverted or .fixed)) | length) as $e | length as $n
-  | {escaped: $e, escaped_n: $n, escaped_rate: (if $n > 0 then $e / $n | round2 else null end), escaped_ci: wilson($e; $n),
-     reverts: (map(select(.reverted)) | length), fixed: (map(select(.fixed)) | length)};
-# finished_since($t): a queue item finished at or after $t (the local day start agent-queue list --since reads from); one with no finished stamp is in every window
-def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
 # a board feed row on the agent boards of profile $p in a project with automation on: the unit

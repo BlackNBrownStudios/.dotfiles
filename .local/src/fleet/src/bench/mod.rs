@@ -6,5 +6,6 @@ pub mod churn;
 pub mod cli;
 pub mod kpi;
 pub mod live;
+pub mod models;
 pub mod outcomes;
 pub mod startup;

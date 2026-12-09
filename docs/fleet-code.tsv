@@ -1455,7 +1455,6 @@ fleet-bench	queue_line	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_queue	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_requests	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	queue_section	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	lane_runs	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	models_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	models_section	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	trainee_section	.local/src/fleet-bench/lib/kpi.sh
