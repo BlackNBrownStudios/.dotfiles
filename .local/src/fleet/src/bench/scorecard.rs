@@ -1043,9 +1043,13 @@ fn time_op(c: &Call) -> Result<String, Fail> {
     Ok(t.table())
 }
 
-/// One of `OPS`: its text, printed whole or not at all.
-pub(super) fn op(c: &Call) -> Result<(), Fail> {
-    print(&show_op(c)?)
+/// One of `OPS`: its text, printed whole or not at all; false for an op not in `OPS`.
+pub(super) fn op(c: &Call) -> Result<bool, Fail> {
+    if !OPS.contains(&c.op.as_str()) {
+        return Ok(false);
+    }
+    print(&show_op(c)?)?;
+    Ok(true)
 }
 
 #[cfg(test)]

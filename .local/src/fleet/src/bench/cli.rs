@@ -312,10 +312,9 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        op if super::scorecard::OPS.contains(&op) => super::scorecard::op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? => {}
+        _ if queue_requests_op(c)? || flow_op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
