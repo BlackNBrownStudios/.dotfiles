@@ -962,6 +962,12 @@ exec %q "$@"
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-y is running here"
   refute_line --partial "hc-x"
+  # So is a failed item's wording (item_failed_text, ar-8417).
+  jq -c '.sessions[0].blockers[1] = "its item hc-x failed: its PR o/r#5 closed without merging"' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
   rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
   # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
   git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
@@ -1360,4 +1366,42 @@ exec %q "$@"
   echo OK > "$SENTINEL_STATE/queue-age.state"
   run watch_wait_text own:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
+}
+
+@test "item_failed_text: a held own item whose recorded PR closed unmerged reads failed, never closed done (ar-8417)" {
+  # 2026-12-08: dotfiles-agent-49's land item ask-ktwlyo-2026-12-08-answered-take-all read STALLED "every phase done
+  # or queued" with its PR #5233 closed unmerged, and close_items_sample could move it done ok.
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  printf 'agent-49\t5233\tCLOSED\tPASS\tabc\t-\t\nold\t5100\tMERGED\tPASS\tdef\t-\t\nopen\t5300\tOPEN\tPASS\tghi\t-\t\n' > "$LEDGER_DIR/prs.tsv"
+  local s=ask-ktwlyo-2026-12-08-answered-take-all
+  local q="{\"slug\":\"$s\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}
+{\"slug\":\"train\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233 o/r#5100\"}
+{\"slug\":\"open\",\"state\":\"running\",\"sessions\":\"sidA\",\"open_pr\":\"o/r#5300\"}
+{\"slug\":\"nopr\",\"state\":\"running\",\"sessions\":\"sidA\"}
+{\"slug\":\"fresh\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\",\"open_pr\":\"o/r#5400\"}
+{\"slug\":\"gone\",\"state\":\"done\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}"
+  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
+  run item_closed_pr "$q" "$s"
+  assert_output 'o/r#5233'
+  run item_failed_text "own:$s" "$q" "STALLED clean, nothing on the branch, all 1 phases done, $(held "$s")"
+  assert_output "STALLED clean, nothing on the branch, all 1 phases done, its item $s failed: its PR o/r#5233 closed without merging"
+  # The close verdict keeps it as work left here: no items, so close_items_sample never moves it done.
+  run verdict "{bucket: \"STALLED\", finished: false, blockers: [\"its item $s failed: its PR o/r#5233 closed without merging\"]}"
+  assert_output "keep: work left here: its item $s failed: its PR o/r#5233 closed without merging"
+  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s failed: its PR o/r#5233 closed without merging"]} | '"$CLOSE_JQ"' | .close.items // []'
+  assert_output '[]'
+  # Negative control: the held reason alone is the only-item step, whose items close_items_sample moves done.
+  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s is still open with every phase done or queued"]} | '"$CLOSE_JQ"' | .close.items // []'
+  assert_output '["s"]'
+  # Negative controls: replaced by a merged PR (a train), an open PR, no PR, a recorded PR the store does not list yet,
+  # a done item, and a store that cannot answer.
+  for x in train open nopr fresh gone; do
+    run item_failed_text "own:$x" "$q" "$(held "$x")"
+    assert_output "$(held "$x")"
+  done
+  rm -rf "$CACHE"; mkdir -p "$CACHE"; touch "$LEDGER_DIR/PRS_FAIL"
+  run item_failed_text "own:$s" "$q" "$(held "$s")"
+  assert_output "$(held "$s")"
 }

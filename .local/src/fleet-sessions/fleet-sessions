@@ -364,7 +364,7 @@ CLOSE_JQ='
     | ((.blockers // []) | map(select(test("^(open ask |[0-9]+ open ask)") | not))) as $other
     | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
       as $unlanded
-    | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
+    | ($other | map(select(test("is running here$|^nightly red after PR|^its item [^ ]+ failed: ")))[0]) as $held
     | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
     | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
     | ($close_items + [$probe_items[].s]) as $open_items
