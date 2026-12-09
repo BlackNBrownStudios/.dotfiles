@@ -377,7 +377,11 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
 
 /// An area's detail lines, each one note.
 fn notes(lines: impl IntoIterator<Item = String>) -> Vec<Shown> {
-    lines.into_iter().map(|l| Shown::note(&l)).collect()
+    lines
+        .into_iter()
+        .map(|l| Shown::note(&l))
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 fn infra(i: &Inputs) -> Area {

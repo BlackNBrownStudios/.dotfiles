@@ -144,13 +144,14 @@ pub fn next_fix<'a>(n: &'a Night, fixes: &Fixes) -> Option<(&'static str, &'a Fi
     })
 }
 
-/// An area's WHAT cell: its line, its details after it.
+/// An area's WHAT cell: its line, its details after it; the table cuts it to the width, so the
+/// uncut words (`full`) go in, as the TUI has no hover.
 fn area_what(a: &briefing::Area) -> String {
     if a.details.is_empty() {
-        return a.line.text().to_string();
+        return a.line.full().to_string();
     }
-    let all: Vec<&str> = a.details.iter().map(|d| d.text()).collect();
-    format!("{} ({})", a.line, all.join("; "))
+    let all: Vec<&str> = a.details.iter().map(|d| d.full()).collect();
+    format!("{} ({})", a.line.full(), all.join("; "))
 }
 
 /// SINCE LAST NIGHT: the areas that are not ok, the ok ones in one dim line (dashboards rule 4).
