@@ -30,7 +30,7 @@ const VERDICTS_PRE = "v";
 
 // The runner page's lists, each a table under its own view keys in the Sessions URL beside
 // Runners' `r` and the verdicts' `v` (agent-web fleet.rs RUNNER_TABLES, which writes this line).
-const RUNNER_TABLES = { runs: "ur", activity: "ua", recent_calls: "uc", rules: "ue", cells: "uj" };
+const RUNNER_TABLES = { runs: "ur", activity: "ua", recent_calls: "uc", rules: "ue", cells: "uj", steps: "us" };
 
 // The open runner page: whose, what it read, the run whose log is shown, whether its conf's
 // "+N more" was pressed, and which folds are open (by data-k, kept on toggle).
@@ -217,6 +217,18 @@ const runAttrs = (j, i) => ` class="jr rr${jobKey(j) === rst.sel ? " sel" : ""}$
 // Its activity log, newest first (hub_core::fleet::Outcome).
 const ACT_COLS = { when: ["when", "n"], outcome: ["outcome"], text: ["text"] };
 const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => `<td class="${okClass(a.ok)}">${esc(a.word)}</td>`, text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
+// Its intake steps (hub_core::outbox::Step), the week's: the project column shows where the line
+// came from and went, a left or refused step is the warm row.
+const STEP_COLS = { when: ["when", "n"], action: ["action"], project: ["from -> to"], line: ["line"], why: ["why"], by: ["by"] };
+const STEP_CELLS = {
+  when: (t) => td("n", when(t.ts)),
+  action: (t) => td("", `${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}`),
+  project: (t) => td("muted", `${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}`),
+  by: (t) => td("muted", esc(t.by || "-")),
+  line: (t) => td("wrap", `${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}`),
+  why: (t) => td("wrap muted", cut(t.why || "")),
+};
+const stepAttrs = (t) => (t.action === "left" || t.action === "refused" ? ' class="warn"' : "");
 // Each list's columns, cells, what it says with no row on its view, and its rows' attributes.
 const RUNNER_LISTS = {
   runs: [RUNS_COLS, RUNS_CELLS, "No run in 14 days.", runAttrs],
@@ -224,6 +236,7 @@ const RUNNER_LISTS = {
   recent_calls: [CALL_COLS, CALL_CELLS, "No call in the tail read."],
   rules: [EVAL_COLS, EVAL_CELLS, "No verdicts under its current prompt."],
   cells: [CELL_COLS, CELL_CELLS, "No verdicts under its current prompt."],
+  steps: [STEP_COLS, STEP_CELLS, "No intake step in 7 days.", stepAttrs],
 };
 // The runner page's tables, read and drawn with the page (refreshRunner, renderRunner).
 const RUNNER_T = Object.fromEntries(Object.entries(RUNNER_LISTS).map(([name, [cols, cells, empty, attrs]]) => {
@@ -257,12 +270,10 @@ function runnerExtras(x) {
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
       const tiles = kinds.map((k) => tile(k, x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
-      const rows = firstRows(x.steps, rst.data.shown).map((t) => `<tr><td class="n">${when(t.ts)}</td><td>${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}</td><td class="muted">${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}</td><td class="muted">${esc(t.by || "-")}</td><td class="wrap">${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}</td><td class="wrap muted">${cut(t.why || "")}</td></tr>`).join("");
+      const steps = runnerList(rst.data, "steps", `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`);
       return secHead("", "Intake") +
-        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") +
-        (rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th data-role="glance">action</th><th data-role="glance">from -&gt; to</th><th>by</th><th data-role="lead">line</th><th>why</th></tr>', rows)
-          : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`) +
-        (x.steps.length > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
+        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") + steps +
+        (rst.data.tables.steps.table.total > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
     }
     case "sentinel-watches": {
       // Every watch, its state and owner are on Alerts; Runners keeps the count, and a tripped one
