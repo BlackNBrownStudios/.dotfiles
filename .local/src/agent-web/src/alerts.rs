@@ -242,7 +242,10 @@ impl Cache {
     /// reading at each one; this is the answer a kept read gives meanwhile, and the page reads
     /// again when the new one lands (`cache::ready`).
     pub(crate) fn latest(&self) -> Option<Arc<Alerts>> {
-        self.latest.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The joined read, or why it panicked. A failed fixes read is shown and not kept.

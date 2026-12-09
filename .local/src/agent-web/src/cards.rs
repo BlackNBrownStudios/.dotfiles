@@ -682,11 +682,18 @@ mod tests {
             all.into_iter().find(|c| c.tab == "alerts").unwrap().unit
         };
         assert_eq!(unit(or_last(None, None)), "reading", "no read yet says so");
-        assert_ne!(unit(or_last(None, last())), "reading", "the last read draws");
+        assert_ne!(
+            unit(or_last(None, last())),
+            "reading",
+            "the last read draws"
+        );
         // Negative control: a read that answered is drawn as it is, the last one never covers a failure.
         let failed = || Some(Ok(Err("fleet-bench reds: timed out".to_string())));
         let got = or_last(failed(), last());
-        assert!(matches!(got, Some(Ok(Err(_)))), "a failed read stays failed");
+        assert!(
+            matches!(got, Some(Ok(Err(_)))),
+            "a failed read stays failed"
+        );
     }
 
     #[test]
