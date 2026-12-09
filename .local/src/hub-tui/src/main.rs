@@ -184,6 +184,8 @@ const VERBS: [(&str, Verb); 12] = [
 ];
 
 fn main() {
+    // Before any thread: every read runs on a thread of its own (app/read.rs).
+    agent_core::heap::cap_arenas_or_say("hub");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut once = false;
     let mut popup = false;
