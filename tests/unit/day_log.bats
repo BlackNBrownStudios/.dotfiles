@@ -12,7 +12,7 @@ setup() {
   export DAYLOG_DIR="$HOME/.agent/daylog" DAYLOG_REFS_DIR="$HOME/refs"
   export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log"
   export DAYLOG_GROUPS="$SANDBOX/groups" DAYLOG_OUTCOMES_DIR="$HOME/.agent/outcomes"
-  export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
+  export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_AUTHORS="$SANDBOX/authors" DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
   export DAYLOG_HOLD_CMD=hold-stub DAYLOG_UNITY_CMD="echo 2" DAYLOG_NEEDS_CMD=needs-stub
   GHD="$SANDBOX/gh"; mkdir -p "$GHD"
   # ss-stub: the PR store, logging every call; `prs all --state merged` serves $GHD/merged and
@@ -26,7 +26,7 @@ setup() {
 echo "\$*" >> "$GHD/calls"
 [ -e "$GHD/fail" ] && exit 1
 case "\$*" in *"--state merged"*) f="$GHD/merged" st=MERGED ;; *"--state open"*) f="$GHD/open" st=OPEN ;; *) exit 2 ;; esac
-jq -c --arg st "\$st" 'map({forge: "github", repo: (.repository.nameWithOwner // "o/\(.repository.name)"), number, title, url,
+jq -c --arg st "\$st" 'map({forge: (.forge // "github"), repo: (.repo // .repository.nameWithOwner // "o/\(.repository.name)"), number, title, url,
   author: (.author // "kblack0610"), state: \$st, merged_at: (if \$st == "MERGED" then .closedAt else null end),
   created_at: .createdAt, updated_at: .updatedAt, draft: (.isDraft // false)})' "\$f"
 [ ! -e "$GHD/stale" ] || { echo "\$(cat "$GHD/stale"): PRs last synced 2026-10-28T09:00:00Z, older than 30m" >&2; exit 1; }
@@ -251,6 +251,17 @@ fleet_cost() {
   assert_success
   run rec -c '[.merged[].number]' 2026-10-28
   assert_output '[1]'
+}
+
+@test "a Forgejo PR by the human or a login in the authors file lists under its bare repo name; an unlisted author's does not" {
+  printf '%s\n' '# fleet logins' '' 'Fleet-Worker' > "$SANDBOX/authors"
+  fj() { pr "$1" "$2" "$3" 2026-10-28T20:00:00Z | jq -c --arg a "$4" '. + {forge: "forgejo", repo: "fj.test/o/\(.repository.name)", author: $a}'; }
+  { fj .dotfiles-private 1 'feat: by worker' fleet-worker; fj home-config 2 'fix: by human' kblack0610
+    fj home-config 3 'fix: by stranger' colleague; pr game 4 'feat: github' 2026-10-28T20:00:00Z; } | merged
+  run "$SUBJECT" snapshot --date 2026-10-28
+  assert_success
+  run rec -c '[.merged | sort_by(.number)[] | [.repo, .number]]' 2026-10-28
+  assert_output '[[".dotfiles-private",1],["home-config",2],["game",4]]'
 }
 
 @test "a repo the PR store is stale for is named, keeps the PRs the record had for it, and the rest still list" {
