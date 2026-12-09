@@ -62,6 +62,10 @@ SS
   chmod +x "$SANDBOX/bin/fleet-lease"
   : > "$SANDBOX/lease-held"
   export FLEET_LEASE="$SANDBOX/bin/fleet-lease"
+  # This machine is state, as in sandbox_fleet, never the host it runs on: sourced unpinned, fleet-hosts.sh
+  # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
+  # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/bin/fleet-sessions"
 }

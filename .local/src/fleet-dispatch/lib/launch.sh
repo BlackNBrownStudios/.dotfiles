@@ -127,6 +127,26 @@ claude_effort() {
   esac
 }
 
+# compact_arm <slug> -- set cmd_start's carm, the item's arm of the compaction A/B (plan
+# pasted-content-id-515a-efficiency-tidy-seal P3, ar-8580): DISPATCH_COMPACT_WINDOW for the items whose slug
+# cksum is odd, `control` for the rest, empty when the knob is 0 (the A/B is off). A window under 100000,
+# which claude ignores, is said and runs no arm. Only a fleet-dispatch start passes here, so the human's own
+# and `cl` sessions keep the autoCompactWindow setting. Why: compacting earlier lowers the context every
+# request re-reads; the arm goes on the item (compact_window) so cost and redo can be split by it.
+compact_arm() {
+  carm=''
+  if [[ "$DISPATCH_COMPACT_WINDOW" =~ ^[0-9]+$ ]]; then
+    (( 10#$DISPATCH_COMPACT_WINDOW != 0 )) || return 0
+    (( 10#$DISPATCH_COMPACT_WINDOW >= 100000 )) && { carm=$DISPATCH_COMPACT_WINDOW; carm=$((10#$carm)); }
+  fi
+  [ -n "$carm" ] || { say "start: DISPATCH_COMPACT_WINDOW=$DISPATCH_COMPACT_WINDOW is neither 0 nor a window of at least 100000 tokens, so $1 runs in no compaction arm"; return 0; }
+  (( $(printf '%s' "$1" | cksum | cut -d' ' -f1) % 2 )) || carm=control
+}
+
+# compact_env <arm> -> the launch-line assignment of a treated arm, nothing for control or none. claude reads
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW ahead of the autoCompactWindow setting, and its subagents run in its process.
+compact_env() { [[ "${1:-}" =~ ^[0-9]+$ ]] && printf 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=%s ' "$1"; return 0; }
+
 # claude_pin <item json> -> the model a claude item names before any start ran it (a canary lane's,
 # fleet-triage canary queue --model): a pin like --model, so the lane is the model it says. A model a
 # start recorded (the item has sessions) is not one, so a requeued item is picked afresh.

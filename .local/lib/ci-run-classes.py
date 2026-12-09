@@ -11,7 +11,8 @@ ClassRules, and the pass exits 2 before it writes a row.
 A job takes a runner `kind` from the first `[[kind]]` rule whose keys match: `forge`, `label` (any
 label of the job) and `runner` (the runner's name), globs as above; none matching is `unknown`. Its
 `billed_min` is the minutes GitHub bills (start to end, each job rounded up to a whole minute; 0 for a
-job that never started, none known for a job with no end time), and `cost_usd` is `billed_min` times the
+job no runner took, none known for a job with no end time; on GitHub, a skipped or cancelled job whose record
+names no runner and holds an empty step list, since the jobs API stamps `started_at` on a queued job), and `cost_usd` is `billed_min` times the
 kind's `[rate]` (USD a minute, list price: an upper bound, as a public repo's hosted minutes are free
 and a larger runner has its own rate), none when the minutes are unknown. A kind and its rate must be
 declared together, or the pass exits 2. A rate is
@@ -119,12 +120,17 @@ def read_class_rules(path):
     return rules, *read_kinds(doc, path), read_setup(doc, path)
 
 
-def seconds(job):
-    """-> the job's run time in seconds; 0 for a job skipped or cancelled before it started; None when
-    unknown: no start on a job not skipped, no end, or a time that does not parse (a bad row prices
-    as unknown, it never stops the pass)."""
+def seconds(job, forge=None):
+    """-> the job's run time in seconds; 0 for a job skipped or cancelled before a runner took it; None
+    when unknown: no start on a job not skipped, no end, or a time that does not parse (a bad row prices
+    as unknown, it never stops the pass). GitHub stamps `started_at` on a job still queued, so there a
+    skipped or cancelled job with no runner and no step never ran: its span is queue wait, which was
+    403 of 626 "cancelled" shell-test hours on 2026-12-09 (ar-8357). A Forgejo record names no runner."""
+    stop = job.get("conclusion") in ("skipped", "cancelled")
+    if stop and forge == "github" and not job.get("runner_name") and job.get("steps") == []:
+        return 0
     if not job.get("started_at"):
-        return 0 if job.get("conclusion") in ("skipped", "cancelled") else None
+        return 0 if stop else None
     if not job.get("completed_at"):
         return None
     try:
@@ -165,7 +171,7 @@ class RunClasses:
         """Put kind, billed_min and cost_usd on every job of a job record -> whether any changed."""
         changed = False
         for j in rec.get("jobs") or []:
-            kind, secs = self.kind(rec, j), seconds(j)
+            kind, secs = self.kind(rec, j), seconds(j, rec.get("forge"))
             mins = None if secs is None else math.ceil(secs / 60)
             rate = self.rates.get(kind)
             new = {"kind": kind, "billed_min": mins, "cost_usd": None if mins is None or rate is None else round(mins * rate, 4)}

@@ -18,6 +18,7 @@ units	item	the item needs more run units than are free
 login	item	the item needs a cluster login where it would be placed
 cluster	item	cluster work waits while the cluster is red or unreadable
 overlap	item	live work overlaps the item's row
+live	item	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused
 checkout	item	no checkout of the item's repo here, and no fleet worker with one takes it
 harness	item	the item's harness is not logged in here, and no fleet worker that runs it takes it
 sprint	item	a running sprint holds the slots
