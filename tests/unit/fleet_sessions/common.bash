@@ -388,7 +388,8 @@ main_change() {
 
 # verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
 # fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self).
+# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
+# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
 verdict() {
   jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
     '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
