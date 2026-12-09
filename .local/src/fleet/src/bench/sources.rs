@@ -360,6 +360,24 @@ fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<
     })
 }
 
+/// What a point of a source buys: dollars, landed items, and its points per landed item.
+fn per_point(d: Option<f64>, p: Option<f64>, l: f64) -> (Value, Value, Value) {
+    let positive = p.unwrap_or(0.0) > 0.0;
+    let usd = match (d, p) {
+        (Some(d), Some(p)) if positive => num(round2(d / p)),
+        _ => Value::Null,
+    };
+    let prs = match p {
+        Some(p) if positive => ratio(l, p),
+        _ => Value::Null,
+    };
+    let points = match p {
+        Some(p) if l != 0.0 => num(round2(p / l)),
+        _ => Value::Null,
+    };
+    (usd, prs, points)
+}
+
 /// One source's row: its points, dollars, landed count and what a point of it buys.
 fn source_row(
     i: &Inputs,
@@ -383,7 +401,7 @@ fn source_row(
     let days = i.days as f64;
     let span = lookup(&i.first, n)?.map(|f| ((i.now as f64 - f) / 86400.0).min(days));
     let short = span.is_some_and(|s| s < days - i.step as f64 / 1440.0);
-    let positive = p.unwrap_or(0.0) > 0.0;
+    let per = per_point(d, p, l);
     let hold = i.holds.as_ref().map(|h| h.at(n)).filter(|h| h.truthy());
     let usd_src = if *max != Value::Null {
         string("gateway")
@@ -404,27 +422,9 @@ fn source_row(
         ("usd", d.map_or(Value::Null, |d| num(round2(d)))),
         ("usd_src", usd_src),
         ("landed", num(l)),
-        (
-            "usd_per_point",
-            match (d, p) {
-                (Some(d), Some(p)) if positive => num(round2(d / p)),
-                _ => Value::Null,
-            },
-        ),
-        (
-            "prs_per_point",
-            match p {
-                Some(p) if positive => ratio(l, p),
-                _ => Value::Null,
-            },
-        ),
-        (
-            "points_per_pr",
-            match p {
-                Some(p) if l != 0.0 => num(round2(p / l)),
-                _ => Value::Null,
-            },
-        ),
+        ("usd_per_point", per.0),
+        ("prs_per_point", per.1),
+        ("points_per_pr", per.2),
     ]))
 }
 
