@@ -423,8 +423,8 @@ units_why() {
 # project while the other 40 waited on account pace, which the message never named.
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
-  local shold=0 sfirst='' shost='' swhy='' cwhy mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' sfull slhit=0 cause kind causes=''
-  share_state; sprint_rows_ready; sfull=$(sprint_slots_full)   # in this shell: one share count and the sprints a process, their live slots a pick
+  local HOST_AGENT_IT='' HOST_AGENT_IS='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 shold=0 sfirst='' shost='' swhy='' cwhy mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' sfull slhit=0 cause kind causes=''
+  share_state; sprint_rows_ready; sfull=$(sprint_slots_full); [ ${#HOST_PROBE[@]} -eq 0 ] || acct_room || ACCT_RC=$?   # in this shell: one share count and the sprints a process, their live slots and, with fleet workers, the account room each item's route reads (host_agent) a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
@@ -433,9 +433,9 @@ pick_item() {
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
-    host='' why='' uwait=0 cause='run units' kind=units
-    # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
-    # so a trainee start reads it here either way.
+    host='' why='' uwait=0 cause='run units' kind=units HOST_AGENT_IT=''
+    [ ${#HOST_PROBE[@]} -eq 0 ] || { HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it; }   # read once: with fleet workers place_ahead, place_host last and pick_holds each ask it
+    # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE), so a trainee start reads it here either way.
     if host=$(place_ahead "$it"); then :
     elif [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here

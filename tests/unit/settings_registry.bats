@@ -54,6 +54,14 @@ setup() {
   [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
+@test "human.in_loop is one who: human off/on row, off by default, with its reason (ar-8563)" {
+  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, (.description | test("Why it is human only"))] | join(" ")' "$REG"
+  assert_success
+  assert_output 'enum off/on human off settings-who-human true'
+  run jq -r '[.settings[] | select(.key | startswith("human."))] | length' "$REG"
+  assert_output 1
+}
+
 @test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
   local conf="$REPO_ROOT/$(jq -r '.confs.pace.path' "$REG")"
   run diff <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf" | sort) \

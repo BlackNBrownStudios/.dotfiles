@@ -611,6 +611,11 @@ test("Switches' Stages is one line to Flow, where each stage's switch and hold a
   assert.doesNotMatch(showLive(live()), /Held now/, "no stage held says none");
 });
 
+test("Switches' Stages line says human in loop while it is on (ar-8563)", () => {
+  assert.match(showLive(live({ holds: { ...live().holds, human_in_loop: true } })), /Human in loop: on\./);
+  assert.doesNotMatch(showLive(live()), /Human in loop/, "off says nothing");
+});
+
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
   let h = showLive(live());
   assert.doesNotMatch(h, /<button class="on" data-lk="mode" data-la="full"/, "one button is lit in the group: auto while the clock rules");

@@ -223,7 +223,8 @@ pub fn day_num(s: &str) -> Option<i64> {
 
 /// jq's `fromdateiso8601` as UTC seconds: glibc strptime of `%Y-%m-%dT%H:%M:%SZ`, where each
 /// number may follow whitespace and takes 1 to 2 digits (4 for the year), and what follows the `Z`
-/// must be nothing or start with whitespace; anything else fails.
+/// must be nothing or start with whitespace; anything else fails, and so do 1969-12-31T23:59:58Z
+/// and 23:59:59Z, which jq reads as timegm's -1 and -2 errors.
 pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let bad = || format!("date \"{s}\" does not match format \"%Y-%m-%dT%H:%M:%SZ\"");
     let b = s.as_bytes();
@@ -254,7 +255,12 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
         return Err(bad());
     }
     let day = day_num(&format!("{y:04}-{mo:02}-{dd:02}")).ok_or_else(bad)?;
-    Ok(day * 86400 + h * 3600 + mi * 60 + se)
+    // jq reads timegm's -1 and -2 as its own failures
+    match day * 86400 + h * 3600 + mi * 60 + se {
+        -1 => Err("invalid gmtime representation".into()),
+        -2 => Err("mktime not supported on this platform".into()),
+        t => Ok(t),
+    }
 }
 
 #[cfg(test)]
@@ -343,5 +349,9 @@ mod tests {
         assert!(from_utc_iso("2026-12-02T16:37:58Zjunk").is_err());
         assert!(from_utc_iso("02026-12-02T16:37:58Z").is_err());
         assert!(from_utc_iso("2026-12-02T16:37:62Z").is_err());
+        assert_eq!(from_utc_iso("1970-01-01T00:00:00Z"), Ok(0));
+        assert_eq!(from_utc_iso("1960-01-01T00:00:00Z"), Ok(-315_619_200));
+        assert!(from_utc_iso("1969-12-31T23:59:59Z").is_err());
+        assert!(from_utc_iso("1969-12-31T23:59:58Z").is_err());
     }
 }
