@@ -164,8 +164,9 @@ fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
     if env.ask(f).get("delivery") != "queued" {
         return false;
     }
-    // A delivery still queued goes out now, before the beside answer queues the next.
-    super::deliver::deliver_id(env, id);
+    // A delivery still queued goes out now, before the beside answer queues the next; quietly, as the
+    // bash's muted deliver_now ran it: the refusal below is the one line said.
+    super::deliver::deliver_one(env, f);
     let waiting = env.ask(f);
     if waiting.get("delivery") != "queued" {
         return false;
