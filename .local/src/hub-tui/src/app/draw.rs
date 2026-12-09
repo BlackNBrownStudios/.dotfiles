@@ -502,7 +502,13 @@ impl App {
                 let (mut l, at) = match &self.shepherd {
                     None => self.reading("the shepherd's ledger"),
                     Some(d) => (
-                        fleettab::shepherd_page(d, self.shepherd_pass.as_ref(), self.p, now, w),
+                        fleettab::shepherd_page(
+                            d,
+                            self.shepherd_pass.data.as_ref(),
+                            self.p,
+                            now,
+                            w,
+                        ),
                         vec![("shepherd", 1)],
                     ),
                 };

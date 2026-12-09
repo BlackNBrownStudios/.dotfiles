@@ -84,6 +84,7 @@ nudge_held_off() {
       t="$(date -d "$t" +%s 2>/dev/null)" && [ "$t" -gt "$at" ] && at="$t"
     done < <([ -r "$LEDGER/nudges.jsonl" ] && jq -R --arg s "$sid" 'fromjson? | select(.kind == "nudge" and .sid == $s) | .at' -r "$LEDGER/nudges.jsonl" 2>/dev/null)
     [ "$at" -gt 0 ] && [ $((now - at)) -lt $((FLEET_SHEPHERD_NUDGE_GAP_MIN * 60)) ] && held+="$sid"$'\n'
+  # bounded: a numeric setting
   done < <(jq -r --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'(.sessions // [])[]
     | select(kept | not) | select(close_nudge | not)
     | select(needs_nudge or ((finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not)
@@ -100,6 +101,7 @@ conversation() {
   local tp
   tp="$(session_transcript "$1")"
   [ -n "$tp" ] || return 0
+  # bounded: a number, flag or timestamp
   jq -rs --argjson since "$2" "$JQ_TURNS"'
     def at: (.timestamp? // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdate catch 0);
     map(select(human or (.type == "assistant" and (said != "")))) as $all
@@ -633,29 +635,30 @@ shepherd_stats() {
       if (cut <= now ? (k < cut || k > now) : (k < cut && k > now)) next
       v = $5; sub(/:$/, "", v); print v
     }' "$LEDGER/log.md"; } |
+    # bounded: a number, flag or timestamp; a number or flag with a null or zero default
     jq -Rsc --argjson now "$now" --argjson pstart "${start:-null}" --argjson lstart "${lstart:-null}" \
       --arg verdict "$lverdict" --arg lid "$lid" --arg id "$id" --arg st "$st" \
       --arg attach "tmux -L $SERVER attach -t ${where:-$SESSION:$WINDOW}" \
-      --argjson due "$(lines "$DUE_LAST")" \
+      --slurpfile due <(printf '%s\n' "$(lines "$DUE_LAST")") \
       --argjson unhandled "$(cut -f4 "$DUE_LAST" 2>/dev/null | grep -c '^unhandled: ')" \
       --argjson streak "$(cat "$UNHANDLED" 2>/dev/null | awk -F'\t' '$2 + 0 > m { m = $2 + 0 } END { print m + 0 }')" \
-      --argjson skipped "$(lines "$SKIPPED")" \
-      --argjson paged "$(lines "$PAGED")" \
-      --argjson passes "$(awk -F'\t' -v c="$(date -u -d '24 hours ago' '+%F %H:%M')" '$1 >= c' "$PASSES" 2>/dev/null | grep -c .)" \
+      --slurpfile skipped <(printf '%s\n' "$(lines "$SKIPPED")") \
+      --slurpfile paged <(printf '%s\n' "$(lines "$PAGED")") \
+      --slurpfile passes <(printf '%s\n' "$(awk -F'\t' -v c="$(date -u -d '24 hours ago' '+%F %H:%M')" '$1 >= c' "$PASSES" 2>/dev/null | grep -c .)") \
       --argjson stuckmin "$(stuck_min)" '
       (split("\n") | map(select(length > 0))) as $v
       | def n(w): $v | map(select(. == w)) | length;
       def nul: if . == "" then null else . end;
       ($pstart // $lstart) as $start
       | (if $start == null then null else $now - $start end) as $age
-      | (if $due > 0 and ($age == null or $age > $stuckmin * 60)
-           then "\($due) due and no pass started in \(if $age == null then "the ledger" else "\($age / 60 | floor)m" end)"
+      | (if $due[0] > 0 and ($age == null or $age > $stuckmin * 60)
+           then "\($due[0]) due and no pass started in \(if $age == null then "the ledger" else "\($age / 60 | floor)m" end)"
          elif $streak >= 2 then "an unhandled due line at \($streak) checks in a row"
          else null end) as $stuck
-      | {state: $due, due: $due, unhandled: $unhandled, unhandled_checks: $streak, skipped: $skipped, paged: $paged,
+      | {state: $due[0], due: $due[0], unhandled: $unhandled, unhandled_checks: $streak, skipped: $skipped[0], paged: $paged[0],
          nudges_24h: n("nudged"), escalations_24h: n("escalated"), skips_24h: n("skipped"),
          takeovers_24h: n("takeover"), takeovers_failed_24h: n("takeover-failed"),
-         passes_24h: $passes, pass_running: ($id != ""),
+         passes_24h: $passes[0], pass_running: ($id != ""),
          pass_id: ($id | nul), pass_status: ($st | nul),
          pass_age_s: (if $pstart == null then null else $now - $pstart end),
          attach: (if $id == "" then null else $attach end),

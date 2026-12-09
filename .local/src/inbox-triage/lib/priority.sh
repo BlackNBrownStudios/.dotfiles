@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # priority.sh - the --priority pass: priority_pass, priority_batch and the answer parser they share.
 # Sourced by agentctl-inbox-triage, whose board reads, ask, answered, budget seams and flags it uses,
-# and reason_priority (held.sh).
+# and reason_priority (seen.sh).
 
 # One --priority answer line -> n, priority, why (the reason slug), split by US.
 # shellcheck disable=SC2016 # jq source, not shell
@@ -76,9 +76,10 @@ priority_batch() {
   # A row whose priority --reasons keeps says so, with that priority's reasons, ahead of its text,
   # which carries no tags, and so does an untagged started row, which ranks as normal and is never
   # lowered: the model answers what this pass can write for it.
-  listing="$(jq -r --argjson reasons "$REASONS" --arg retag "$RETAG" --argjson lv "$levels" 'to_entries[]
+  # bounded: one row per end reason
+  listing="$(jq -r --argjson reasons "$REASONS" --arg retag "$RETAG" --slurpfile lv <(printf '%s\n' "$levels") 'to_entries[]
     | (if .value.untriaged then "" else .value.priority // "" end) as $cur
-    | "\(.key + 1). [\(.value.id // "-")] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur): \($lv[$cur] // "")) "
+    | "\(.key + 1). [\(.value.id // "-")] " + (if $reasons == 1 and $cur != "" and $cur != $retag then "(keeps #\($cur): \($lv[0][$cur] // "")) "
         elif .value.state == "doing" and $cur == "" then "(started, never below #normal) " else "" end)
       + .value.text' <<<"$batch" | cut -c1-300)"
   label="$p ($lane) priority${again:+, asked again}"
@@ -143,6 +144,7 @@ priority_pass() {
   read_board --later || return 1
   board="$(managed_board <<<"$BOARD")"
   # shellcheck disable=SC2016 # jq source, not shell
+  # bounded: one row per end reason
   rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '
     (.rows + (.later // [])) as $all
     | (reduce ($all[] | select(.id == null) | "\(.project)\u0000\(.lane)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins

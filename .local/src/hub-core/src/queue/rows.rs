@@ -320,10 +320,9 @@ impl crate::table::Row for QueueRow<'_> {
             "#" => self.start.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "priority" => match self.item.priority.trim() {
                 "" => Val::None,
-                p => Val::Num(
-                    crate::priority::rank(p)
-                        .map_or(0.5, |i| (crate::priority::words().len() - 1 - i) as f64),
-                ),
+                p => Val::Num(agent_core::priority::rank(p).map_or(0.5, |i| {
+                    (agent_core::priority::words().len() - 1 - i) as f64
+                })),
             },
             c => self.val(c),
         }

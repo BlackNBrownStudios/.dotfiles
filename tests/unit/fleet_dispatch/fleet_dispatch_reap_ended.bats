@@ -624,12 +624,29 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_called "autopull --now $pub --bg"
   # Under a unit the pull here starts in a scope that unloads if a stop kills systemd-run before the
   # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
-  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'
+  # The scope outlives the unit, so it keeps no TMPDIR inside the unit's RuntimeDirectory, which systemd
+  # removes on the stop (fleet-state's TMPDIR=%t/fleet-state failed every rustc of the pass, ar-8416).
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; echo "scope TMPDIR=${TMPDIR-unset} RUNTIME_DIRECTORY=${RUNTIME_DIRECTORY-unset}" >> "$NOTES_FIXTURE/calls.log"'
+  # Exported as globals, as systemd hands them over: unset on a prefix assignment drops only that
+  # layer and shows the sandbox's TMPDIR beneath it.
+  mkdir -p "$SANDBOX/run/other" "$SANDBOX/run/fleet-state" "$SANDBOX/tmp/own"
+  local sandbox_tmp=$TMPDIR
+  export RUNTIME_DIRECTORY="$SANDBOX/run/other:$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/run/fleet-state"
   : > "$NOTES_FIXTURE/calls.log"
   echo '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' >> "$NOTES_INGEST"
   INVOCATION_ID=abc run pull_live "$dir"
   assert_success
   assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
+  assert_called "scope TMPDIR=unset RUNTIME_DIRECTORY=unset"
+  # A TMPDIR of the unit's own choosing outside its runtime dir stays.
+  export RUNTIME_DIRECTORY="$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/tmp/own"
+  : > "$NOTES_FIXTURE/calls.log"
+  echo '{"ts":"2026-11-23T22:31:00-08:00","action":"done","pr":"Me/.dotfiles#9"}' >> "$NOTES_INGEST"
+  INVOCATION_ID=abc run pull_live "$dir"
+  assert_success
+  assert_called "scope TMPDIR=$SANDBOX/tmp/own RUNTIME_DIRECTORY=unset"
+  unset RUNTIME_DIRECTORY
+  export TMPDIR=$sandbox_tmp
 }
 
 # A headless gateway run's pane opens its transcript after its tail (gateway_launch); reap closes it

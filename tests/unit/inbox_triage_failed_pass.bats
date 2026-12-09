@@ -73,7 +73,6 @@ pages() {
     ['test($session)']='the outbox lines naming asks'
     ['capture($re).id), "\u001f"']='the outbox answers'
     ['.inbox > 0']="the board's inbox counts"
-    ['$rec[0].held']='the held lines'
     ['select(.from != "outbox"']='the lines naming a row'
     ['select(.typed and']='the typed lines'
   )
