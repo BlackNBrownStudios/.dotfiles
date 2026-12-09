@@ -1306,7 +1306,7 @@ test("a selected task that left the board can be cleared without dispatching it"
   ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
   vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask);
     bst.feed.rows = []; bst.render();`, ctx);
-  assert.match(read().rows, /id="b-wave-clear">Clear selection/);
+  assert.match(read().rows, /id="b-wave-clear"[^>]*>Clear selection/);
   ctx.sent = [];
   for (const f of box("b-root").on.click) f({ target: { id: "b-wave-clear" } });
   assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
@@ -1316,7 +1316,7 @@ test("a selected task that left the board can be cleared without dispatching it"
 test("dispatch cannot run twice while pending, and navigation hides the previous wave", async () => {
   await drawn(list(), "bnb/demo");
   ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
-  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask);`, ctx);
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask); bWaveSelect({ ...waveTask, id: "dm-9", raw: "- [ ] second task" });`, ctx);
   const was = ctx.fetch;
   let answer, posts = 0;
   ctx.fetch = (u, o) => o?.body ? (posts++, new Promise((resolve) => { answer = resolve; })) : was(u, o);
@@ -1324,12 +1324,17 @@ test("dispatch cannot run twice while pending, and navigation hides the previous
     const pending = vm.runInContext("bWaveDispatch()", ctx);
     await vm.runInContext("bWaveDispatch()", ctx);
     assert.equal(posts, 1);
-    assert.match(read().rows, /id="b-wave-dispatch" disabled/);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await settle();
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 2, "the next task holds the same pending control");
+    vm.runInContext("bst.render()", ctx);
+    assert.match(read().rows, /id="b-wave-dispatch"[^>]* disabled/);
     vm.runInContext(`pst.open = "personal/garden"; renderBoard();`, ctx);
     assert.doesNotMatch(read().rows, /id="b-wave-dispatch"|data-wave=/);
     answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
     await pending;
-    assert.equal(posts, 1);
+    assert.equal(posts, 2);
     assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
   } finally { ctx.fetch = was; }
 });

@@ -299,7 +299,7 @@ $("b-root").addEventListener("click", (e) => {
   if (t.id === "b-refresh") { bst.msg = ""; refreshBoard(); return; }
   const d = t.dataset;
   if (t.id === "b-wave-dispatch") { bWaveDispatch(); return; }
-  if (t.id === "b-wave-clear") { if (!bWave.busy) { bWave.rows.clear(); bst.render(); } return; }
+  if (t.id === "b-wave-clear") { if (!mutating(B_WAVE)) { bWave.rows.clear(); bst.render(); } return; }
   if (d.wave !== undefined) { bWaveSelect(rows[d.wave]); return; }
   const r = rows[d.start || d.done || d.drop || d.promote || d.demote || d.move || d.edit || d.prio || d.tag || d.reopen];
   if (!r) {
@@ -436,13 +436,14 @@ async function bFormGo() {
   if (done && bst.form === form) { bst.form = null; dialogClose(id); }
 }
 
-const bWave = { key: "", version: "", rows: new Map(), busy: false };
+const B_WAVE = "board:wave";
+const bWave = { key: "", version: "", rows: new Map() };
 const bWaveVersion = () => /^version:=(v[0-9]+\.[0-9]+\.[0-9]+)$/.exec(tblParams(st.views.projects).get("q") || "")?.[1] || "";
 
 function bWaveSync() {
   const version = pst.open ? bWaveVersion() : "";
   const key = version ? pst.open + "/" + version : "";
-  if (bWave.busy || key === bWave.key) return;
+  if (mutating(B_WAVE) || key === bWave.key) return;
   if (bst.draft.to === bWave.version) bst.draft.to = "";
   bWave.key = key; bWave.version = version; bWave.rows.clear();
   if (version) { bst.draft.key = pst.open; bst.draft.to = version; }
@@ -453,40 +454,37 @@ const bWaveHere = () => bWave.key && bWave.key === pst.open + "/" + bWaveVersion
 function bWaveHead() {
   if (!bWaveHere()) return "";
   return `<span class="muted">Wave ${esc(bWave.version)}: ${bWave.rows.size} selected</span>` +
-    `<button type="button" class="btn" id="b-wave-clear"${!bWave.rows.size || bWave.busy ? " disabled" : ""}>Clear selection</button>` +
-    `<button type="button" class="btn" id="b-wave-dispatch"${!bWave.rows.size || bWave.busy ? " disabled" : ""}>Dispatch to AI</button>`;
+    `<button type="button" class="btn" id="b-wave-clear"${pendingAttrs("board:wave-clear", { lock: B_WAVE, off: !bWave.rows.size })}>Clear selection</button>` +
+    `<button type="button" class="btn" id="b-wave-dispatch"${pendingAttrs(B_WAVE, { off: !bWave.rows.size })}>Dispatch to AI</button>`;
 }
 
 const bWaveCan = (r) => bWaveHere() && bProjKey(r) === pst.open && r.version === bWave.version && r.type !== "epic" && r.state === "open" && (r.actions || []).includes("start");
 
 function bWavePick(r, i) {
   if (!bWaveCan(r)) return "";
-  return `<input type="checkbox" data-wave="${i}" aria-label="Select ${esc(shownFull(r.title))} for wave"${bWave.rows.has(bSel(r)) ? " checked" : ""}${bWave.busy ? " disabled" : ""}> `;
+  return `<input type="checkbox" data-wave="${i}" aria-label="Select ${esc(shownFull(r.title))} for wave"${bWave.rows.has(bSel(r)) ? " checked" : ""}${pendingAttrs("board:wave-select:" + bSel(r), { lock: B_WAVE })}> `;
 }
 
 function bWaveSelect(r) {
-  if (!r || bWave.busy || !bWaveCan(r)) return;
+  if (!r || mutating(B_WAVE) || !bWaveCan(r)) return;
   const key = bSel(r);
   if (bWave.rows.has(key)) bWave.rows.delete(key); else bWave.rows.set(key, { ...r });
   bst.render();
 }
 
 async function bWaveDispatch() {
-  if (!bWaveHere() || bWave.busy || !bWave.rows.size) return;
-  bWave.busy = true;
-  bst.render();
+  if (!bWaveHere() || mutating(B_WAVE) || !bWave.rows.size) return;
   let sent = 0;
   try {
     // Keep the exact lines selected: a changed task must be refused by promote.
     for (const [key, r] of bWave.rows) {
-      const ok = await bMutate({ verb: "start", ...rowTarget(r) }, bSay, bPend("start", r));
+      const ok = await bMutate({ verb: "start", ...rowTarget(r) }, bSay, B_WAVE);
       if (!ok) return;
       bWave.rows.delete(key);
       sent++;
     }
     if (bWaveHere()) bSay(`Queued ${sent} tasks for AI in ${bWave.version}.`);
   } finally {
-    bWave.busy = false;
     renderBoard();
   }
 }
