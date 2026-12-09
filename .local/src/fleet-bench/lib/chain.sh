@@ -647,7 +647,7 @@ pipeline_json() {
        | (if $mb.m == null or $mb.b == null or $mb.b <= 0 then null else $mb.m / $mb.b * 100 | round / 100 end) as $score
        | {($kind): $s, wip: $w.n, age_p50_min: ($w.ages // [] | pct(50)), age_p90_min: $p90, oldest_min: ($w.ages // [] | max),
           in_1h: $f.in_1h, out_1h: $f.out_1h, in_24h: $f.in_24h, out_24h: $f.out_24h,
-          dwell_p50_min: $f.dwell_p50_min, dwell_p90_min: $f.dwell_p90_min, bound: $bound,
+          dwell_p50_min: $f.dwell_p50_min, dwell_p90_min: $f.dwell_p90_min, work_min_24h: (if $f.left_work_min_24h == null or $w.ages == null then null else $f.left_work_min_24h + ($w.ages | map([., 1440] | min) | add // 0) end), bound: $bound,
           ratio: (if $bound == null or $bound <= 0 or $p90 == null then null else $p90 / $bound * 100 | round / 100 end),
           measure: $mb.m, measure_bound: $mb.b, score: $score,
           verdict: (if ($s == "dispatch" and $stop != null) or ($s == "intake" and $in.held != null) then "stopped" elif $score == null then "-"
