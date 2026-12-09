@@ -22,9 +22,10 @@
 //! - `kpi-effect <rows> --at EPOCH --compare EPOCH --days N --now EPOCH --flat X --ref TEXT
 //!   [--text]`: effect's JSON, compact, or with `--text` its table.
 //!
-//! `<churn>` is `--events FILE`, agent-runtime's chain events (inflow_events), `--cap FILE`, the
-//! board's daily cap counts, and `--merges FILE`, the dotfiles merge dates; `--no-events`,
-//! `--no-cap` or `--no-merges` says that input could not be read, which leaves its KPIs null.
+//! `<churn>` is `--ingest FILE`, the chain event log (agent-runtime's rows are read from it; one
+//! that cannot be read leaves the KPIs null), `--cap FILE`, the board's daily cap counts, and
+//! `--merges FILE`, the dotfiles merge dates; `--no-cap` or `--no-merges` says that input could not
+//! be read, which leaves its KPIs null.
 //!
 //! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --parity FILE --asks FILE
 //!   [--no-asks] --starts FILE --calls FILE --pool FILE`: kpi_live's object, compact. comms,
@@ -35,8 +36,11 @@
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
+//! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
+//!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
+//!   a `rows` array).
 
-use super::{board, churn, kpi, live, outcomes, startup};
+use super::{board, churn, events, inflow, kpi, live, outcomes, startup};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -143,6 +147,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
+        "inflow" => inflow_op(c)?,
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(0)
@@ -212,14 +217,10 @@ fn kpi_effect(c: &Call) -> Result<(), Fail> {
     print(&text)
 }
 
-const CHURN: [&str; 6] = [
-    "--events",
-    "--cap",
-    "--merges",
-    "--no-events",
-    "--no-cap",
-    "--no-merges",
-];
+const CHURN: [&str; 5] = ["--ingest", "--cap", "--merges", "--no-cap", "--no-merges"];
+
+/// The project whose chain events churn counts.
+const CHURN_PROJECT: &str = "agent-runtime";
 
 /// A file's text, or `None` when its `--no-` switch says its reader failed.
 fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
@@ -230,13 +231,10 @@ fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
     Ok(Some(text))
 }
 
-/// The churn record over the `<churn>` flags; `None` with `--no-events`, or where churn_rows' jq
-/// failed on the events.
+/// The churn record over the `<churn>` flags; `None` where the chain event log cannot be read, or
+/// churn_rows' jq failed on the events.
 fn churn_in(c: &Call) -> Result<Option<churn::Churn>, Fail> {
-    if c.flag("--no-events").is_some() {
-        return Ok(None);
-    }
-    let Ok(ev) = board::values(Path::new(need(c, "--events")?)) else {
+    let Ok(ev) = events::read(Path::new(need(c, "--ingest")?), CHURN_PROJECT) else {
         return Ok(None);
     };
     let cap = text_flag(c, "--cap")?.and_then(|t| churn::cap(&t));
@@ -334,6 +332,43 @@ fn churn_op(c: &Call) -> Result<i32, Fail> {
     print(&out).map(|()| 0)
 }
 
+/// inflow: the census over the chain event log and the board feed, as a table or with `--json`.
+fn inflow_op(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--ingest",
+            "--board",
+            "--project",
+            "--days",
+            "--now",
+            "--json",
+        ],
+    )?;
+    let (days, now) = (whole::<i64>(c, "--days")?, whole::<i64>(c, "--now")?);
+    let project = need(c, "--project")?;
+    let feed = board::values(Path::new(need(c, "--board")?)).map_err(Fail::Read)?;
+    let Some(rows) = feed
+        .iter()
+        .find(|v| matches!(v.at("rows"), json::Value::Arr(_)))
+    else {
+        return Err(Fail::Read("inflow: the board feed cannot be read".into()));
+    };
+    let ev = events::read(Path::new(need(c, "--ingest")?), project).map_err(Fail::Read)?;
+    let input = inflow::Input {
+        events: &ev,
+        rows: rows.at("rows").items(),
+        project,
+        days,
+        now,
+    };
+    let census = inflow::census(&input).map_err(Fail::Read)?;
+    match c.flag("--json") {
+        Some(_) => print(&(census.to_pretty() + "\n")),
+        None => print(&inflow::table(&census)),
+    }
+}
+
 fn kpi_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "kpi-json" => kpi_json(c),
@@ -358,12 +393,11 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
-const SWITCHES: [&str; 7] = [
+const SWITCHES: [&str; 6] = [
     "--text",
     "--json",
     "--check",
     "--no-asks",
-    "--no-events",
     "--no-cap",
     "--no-merges",
 ];
@@ -452,7 +486,16 @@ mod tests {
     fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
         let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
         let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
-        let window = ["--at", "1765000000", "--days", "2"];
+        let window = [
+            "--at",
+            "1765000000",
+            "--days",
+            "2",
+            "--ingest",
+            &e,
+            "--no-cap",
+            "--no-merges",
+        ];
         assert_eq!(call("kpi-trend", &e, &window), 0);
         assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
         let extra = ["--at", "1", "--days", "2", "--live", "{}"];
@@ -498,6 +541,33 @@ mod tests {
             1,
             "--limits is not JSON"
         );
+    }
+
+    #[test]
+    fn inflow_needs_a_board_feed_with_rows_and_a_readable_log() {
+        let s = Scratch::new("bench-cli-inflow");
+        write(&s.0.join("log"), "");
+        write(&s.0.join("feed"), "{\"rows\":[]}\n");
+        write(&s.0.join("none"), "");
+        write(&s.0.join("bad"), "{");
+        let p = |f: &str| s.0.join(f).display().to_string();
+        let call = |log: &str, feed: &str, more: &[&str]| {
+            let mut a = vec!["inflow", "--ingest", log, "--board", feed, "--project", "g"];
+            a.extend(["--days", "3", "--now", "1765022400"]);
+            a.extend_from_slice(more);
+            run_args(&a)
+        };
+        assert_eq!(call(&p("log"), &p("feed"), &[]), 0);
+        assert_eq!(call(&p("log"), &p("feed"), &["--json"]), 0);
+        assert_eq!(call(&p("log"), &p("none"), &[]), 1, "no feed");
+        assert_eq!(
+            call(&p("log"), &p("bad"), &[]),
+            1,
+            "a feed that is not JSON"
+        );
+        assert_eq!(call(&p("nolog"), &p("feed"), &[]), 1, "no log");
+        assert_eq!(call(&p("log"), &p("feed"), &["--keep", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["inflow", "--days", "3"]), EX_USAGE);
     }
 
     #[test]
