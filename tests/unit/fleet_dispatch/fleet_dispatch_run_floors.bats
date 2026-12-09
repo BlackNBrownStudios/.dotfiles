@@ -336,6 +336,8 @@ load 'fleet_dispatch_run_floors'
 # 2026-12-08: razer-laptop held 7 to 10 run units against its holder cap of 6 for 245 of 1283 min, the floors' starts passing the cap.
 @test "memory room: with none here a sprint floor start places on a worker or waits, and a red no worker may run waits too (ar-7433 P6)" {
   full_fleet
+  # Preempt would take the urgent item first and place it on the worker with no floor named; this test is the sprint floor's.
+  export DISPATCH_PREEMPT=0
   # Half a session above the 20% floor.
   printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-urg", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
