@@ -512,14 +512,16 @@ case "$done_as" in
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
   found=0
   for i in "${!refs[@]}"; do
-    # A ref under the repo's old name (same_pr) is rewritten to the name the forge serves now.
+    # A ref under the repo's old name (same_pr) is rewritten to the name the forge serves now, once.
     if same_pr "${refs[i]}"; then
+      [ "$found" -eq 0 ] || { unset 'refs[i]' 'oids[i]'; continue; }
       refs[i]=$pr_ref oids[i]=$merged found=1
     else
       [ -n "${oids[i]:-}" ] || oids[i]=${prior_oid[${refs[i]}]:-}
       [ -n "${oids[i]}" ] || [ "$partial" -eq 1 ] || fail item "no merge recorded for ${refs[i]}; land it before finishing $item"
     fi
   done
+  refs=("${refs[@]}") oids=("${oids[@]}")
   if [ "$found" -eq 0 ]; then refs+=("$pr_ref"); oids+=("$merged"); fi
   # A ref still open (settle_prior lets a --partial landing pass one) has no merge to list,
   # and the lists stay in step, so merged: waits empty: the final landing takes each from gh.

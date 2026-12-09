@@ -8,14 +8,18 @@
 # now, and names this PR when its URL is this PR's: items that recorded Kblack0610/.dotfiles#N before the
 # repo moved read their own PR as a second, open one, and settle_prior refused #4906 and #4929
 # (2026-12-07/08, ar-8364). Never by case alone: Kblack0610/x#N on GitHub and kblack0610/x#N on Forgejo
-# are two PRs (so_ref_forgejo). Each forge answer is kept for the run.
+# are two PRs (so_ref_forgejo). Each answer is kept for the run (a subshell's for that subshell); a ref
+# its forge says does not exist is another PR (settle_prior names it closed), and a forge that does not
+# answer is rc 2, never kept, which reads as another PR to a caller that does not check for it.
 same_pr() {
+  local rc=0
   [ "$1" != "$pr_ref" ] || return 0
   [ "${1##*#}" = "$pr" ] || return 1
   [[ "$1" == */*#* && "$pr_ref" == */*#* ]] || return 0
   declare -p same_pr_url >/dev/null 2>&1 || declare -gA same_pr_url=()
-  [ -n "${same_pr_url[$1]+set}" ] ||
-    same_pr_url[$1]=$(so_pr_view "$1" "$(so_pr_dir "$1")" url .url 2>/dev/null) || same_pr_url[$1]=''
+  [ -n "${same_pr_url[$1]:-}" ] || same_pr_url[$1]=$(so_pr_view "$1" "$(so_pr_dir "$1")" url .url 2>/dev/null) || rc=$?
+  [ "$rc" -ne 3 ] || return 1
+  [ "$rc" -eq 0 ] || return 2
   [ -n "${url:-}" ] && [ "${same_pr_url[$1]}" = "$url" ]
 }
 
@@ -158,8 +162,8 @@ own_item() {
 }
 
 # own_merged: a MERGED PR skips own_head, which is what ties an open PR to this checkout. So it must
-# be the item's some other way: the item records it (a re-run, or a --pr-only item; same_pr), its body has "Item: <slug>" (one-shot writes it, and this script
-# stamps it before any merge), or its head commit is in this checkout's HEAD. Not the branch name:
+# be the item's some other way: the item records it (a re-run, or a --pr-only item; same_pr reads the
+# ref), its body has "Item: <slug>" (one-shot writes it, and this script stamps it before any merge), or its head commit is in this checkout's HEAD. Not the branch name:
 # recycled worktrees reuse agent-N names across tasks.
 own_merged() {
   local ref refs
@@ -644,7 +648,10 @@ settle_prior() {
   [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -ge "${#refs[@]}" ] ||
     die "queue item $item records pr:${refs[*]} with merged:${oids[*]}, out of step: set both lists (agent-queue set $item pr=... merged=...), then re-run"
   for i in "${!refs[@]}"; do
-    [ -z "${oids[i]:-}" ] && ! same_pr "${refs[i]}" || continue
+    [ -z "${oids[i]:-}" ] || continue
+    rc=0; same_pr "${refs[i]}" || rc=$?
+    [ "$rc" -ne 0 ] || continue
+    [ "$rc" -ne 2 ] || die "reading ${refs[i]} from its forge, to tell it from #$pr under a moved repo's old name, failed: re-run"
     [[ "${refs[i]}" == */*#* ]] || die "queue item $item records pr:${refs[i]} with no merge, and a bare number names no repo to look it up in"
     out=$(so_pr_view "${refs[i]}" "$(so_pr_dir "${refs[i]}")" state,mergeCommit '.mergeCommit.oid // .state') ||
       { rc=$?; [ "$rc" -eq 3 ] && out=CLOSED || die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run"; }
