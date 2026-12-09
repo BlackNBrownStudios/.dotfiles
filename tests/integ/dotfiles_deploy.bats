@@ -766,10 +766,15 @@ systemd_fold() {
 @test "a home link into a tracked crate link not built yet is kept, neither STALE nor MISSING (ar-8362)" {
   world
   track_symlink "$PUB" .local/bin/aq ../src/fleet/target/release/aq
+  mkdir -p "$PUB/.local/src/fleet" && : >"$PUB/.local/src/fleet/Cargo.toml"
   ln -s ../../.dotfiles/.local/bin/aq "$HOME/.local/bin/aq"
+  # The same name into somewhere else in the checkout is a stale link all the same.
+  ln -s ../../.dotfiles/.local/old/aq2 "$HOME/.local/bin/aq2"
+  track_symlink "$PUB" .local/bin/aq2 ../src/fleet/target/release/aq2
   run "$DEPLOY" --apply --missing
   assert_success
-  refute_output --partial 'aq'
+  assert_output --partial 'pruned    ~/.local/bin/aq2'
+  refute_output --partial 'pruned    ~/.local/bin/aq '
   [ -L "$HOME/.local/bin/aq" ] || fail 'the home link into an unbuilt crate link was pruned'
   mkdir -p "$PUB/.local/src/fleet/target/release"
   printf 'built\n' >"$PUB/.local/src/fleet/target/release/aq"

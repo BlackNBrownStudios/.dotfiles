@@ -664,6 +664,27 @@ STUB
   assert_output 'q runs'
 }
 
+@test "a crate link a pull added is linked into \$HOME in the pass whose build resolves it" {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
+  rm -rf "$PRIV"
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+STUB
+  chmod +x "$SANDBOX/bin/cargo"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt q (cargo build --release)'
+  run "$HOME/.local/bin/q"
+  assert_success
+  assert_output 'q runs'
+}
+
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
