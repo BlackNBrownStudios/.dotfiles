@@ -103,25 +103,32 @@ const settingsSections = (d, inner) => d.groups.filter((g) => g.inner === inner)
 // as setting rows, where a span, a window or the budget is set.
 const SETRUN_HEAD = `<tr><th data-role="lead">runner</th><th data-named>on</th><th data-named>call budget</th><th data-role="glance">changed</th></tr>`;
 function settingsRunners(g) {
-  const by = new Map(g.items.map((i) => [i.key, i]));
-  return setPanel(SETRUN_HEAD, g.runners.map((r) => settingsRunner(r, (k) => (k ? by.get(k) : undefined))));
+  const by = new Map(g.items.map((i) => [i.key, i])), named = new Set(g.runners.flatMap((r) => r.keys));
+  // a key of the section no runner names (no runner id in it) keeps its own setting row
+  const rest = g.items.filter((i) => !named.has(i.key));
+  return setPanel(SETRUN_HEAD, g.runners.map((r) => settingsRunner(r, (k) => (k ? by.get(k) : undefined)))) +
+    (rest.length ? setTable(rest, settingsRowOpts()) : "");
 }
 function settingsRunner(r, of) {
   const its = r.keys.map(of).filter(Boolean), on = of(r.on), budget = of(r.budget), open = !!sset.row[`runner:${r.id}`];
   const changed = its.filter((i) => i.overridden).length, sub = `${its.length} setting${its.length === 1 ? "" : "s"}`;
   const lead = rec2(`<button type="button" class="slab" data-so="runner:${esc(r.id)}" aria-expanded="${open}">${esc(r.id)}</button>` +
     (its.some((i) => i.stale) ? ` ${statePill("stale", "warn")}` : ""), r.id, esc(sub), sub);
-  const sw = on ? settingsRunnerSwitch(r.id, on) : `<span class="muted">-</span>`;
+  const sw = (on && settingsRunnerSwitch(r.id, on)) || `<span class="muted">-</span>`;
   const cells = [sw, budget ? esc(budget.value_text) : `<span class="muted">-</span>`, changed ? `${changed} changed` : `<span class="muted">default</span>`];
   const row = `<tr class="setrow${its.some((i) => i.level === "bad") ? " bad" : ""}" data-key="runner:${esc(r.id)}"><td>${lead}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
   const said = on && !open && sset.msg[on.key] ? `<tr class="wdet"><td colspan="4">${errPanel(sset.msg[on.key], { id: `set-msg-${esc(on.key)}` })}</td></tr>` : "";
   return row + said + (open ? `<tr class="wdet"><td colspan="4"><div class="sdet">${setTable(its, settingsRowOpts())}</div></td></tr>` : "");
 }
 // The switch posts the word that is not in force; the default is drawn plain, any other word marked.
+// Back to the default ends the standing override rather than setting one equal to it. A key with no
+// default or not two words draws none: its row opens to the typed editor.
 function settingsRunnerSwitch(id, on) {
-  const words = on.kind === "bool" ? ["true", "false"] : on.values, def = String(on.default);
-  const other = words.find((w) => w !== def) ?? def;
-  return setToggle(String(on.value), [def, other], { a: (v) => `data-qk="${esc(on.key)}" data-qv="${esc(v)}"`, pend: () => setPend(on.key, "set") }, `${id} on`);
+  const words = on.kind === "bool" ? ["true", "false"] : on.values;
+  if (on.default == null || words.length !== 2) return "";
+  const def = String(on.default), other = words.find((w) => w !== def), k = esc(on.key);
+  const a = (v) => (v === def && on.source === "override" ? `data-end="${k}"` : `data-qk="${k}" data-qv="${esc(v)}"`);
+  return setToggle(String(on.value), [def, other], { a, pend: () => setPend(on.key, on.source === "override" ? "end:" : "set") }, `${id} on`);
 }
 const settingsBody = (d) => settingsTally(d) + settingsSections(d, "fleet") + settingsRecent();
 const settingsBars = (d) => settingsSections(d, "bars");
