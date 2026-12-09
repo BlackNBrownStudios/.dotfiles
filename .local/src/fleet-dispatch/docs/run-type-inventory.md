@@ -150,7 +150,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet-bench/lib/core.sh` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `parity_kpi` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |
 | `.local/src/fleet-bench/lib/ledger.sh` | `rules_changed` | name | the canary config repos | item_match | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `source_attr` | branch | attributes a run to a claude account by its config dir | default | open |
+| `.local/src/fleet/src/bench/sources.rs` | `acct_key` | branch | attributes a run to a claude account by its config dir | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `sources_section` | name | the text names the claude-acct sources | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `trainee_section` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
 | `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |

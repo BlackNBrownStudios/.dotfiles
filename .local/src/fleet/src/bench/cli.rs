@@ -35,8 +35,19 @@
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
+//! - `source-attr --now EPOCH --days N --step MIN --sources FILE --pts FILE --first FILE --usd FILE
+//!   --holds FILE --harnesses FILE --outcomes-dir DIR --items FILE`: source_attr's object, compact.
+//!   Each of the five reads takes a `--no-` switch (`--no-sources`, `--no-pts`, `--no-first`,
+//!   `--no-usd`, `--no-holds`) for one that failed; a source list that did not read leaves the rest
+//!   null.
+//! - `sources-brief`: that object, read on stdin, without its per-session map; exit 1 when the
+//!   sources were unreadable. `sources-table`: the same, as the table.
+//! - `sizes --now EPOCH --days N --bands-days N --min N --items FILE --roadmap-cmd CMD
+//!   [--json|--check]`: the size table, or its JSON; `--check` prints the band row and exits 1 when
+//!   inverted, 2 when it is unreadable. The roadmaps are asked of CMD, once for each project the
+//!   items' `row:` names.
 
-use super::{board, churn, kpi, live, outcomes, startup};
+use super::{board, churn, kpi, live, outcomes, sizes, sources, startup};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -143,6 +154,13 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" => return churn_op(c),
+        "source-attr" => source_attr_op(c)?,
+        "sources-brief" => return sources_brief(c),
+        "sources-table" => {
+            flags_only(c, &[])?;
+            print(&sources::table(&stdin_value()?).map_err(Fail::Read)?)?;
+        }
+        "sizes" => return sizes_op(c),
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(0)
@@ -334,6 +352,111 @@ fn churn_op(c: &Call) -> Result<i32, Fail> {
     print(&out).map(|()| 0)
 }
 
+/// source-attr: the sources, what each spent and which landed on it, over what bash gathered.
+fn source_attr_op(c: &Call) -> Result<(), Fail> {
+    let reads = ["--sources", "--pts", "--first", "--usd", "--holds"];
+    let mut known = vec![
+        "--now",
+        "--days",
+        "--step",
+        "--harnesses",
+        "--outcomes-dir",
+        "--items",
+    ];
+    known.extend(reads);
+    known.extend([
+        "--no-sources",
+        "--no-pts",
+        "--no-first",
+        "--no-usd",
+        "--no-holds",
+    ]);
+    flags_only(c, &known)?;
+    let [rows, pts, first, usd, holds] = reads.map(|f| text_flag(c, f));
+    let rows = rows?.and_then(|t| sources::arrays(&t));
+    let [pts, first, usd, holds] =
+        [pts, first, usd, holds].map(|t| t.map(|t| t.and_then(|t| sources::object(&t))));
+    // the outcome store the jq read through outcomes_newest: a store it could not read left none
+    let outcomes = outcomes::files(Path::new(need(c, "--outcomes-dir")?))
+        .and_then(|f| outcomes::newest(&f, None))
+        .unwrap_or_default();
+    let i = sources::Inputs {
+        now: whole(c, "--now")?,
+        days: whole(c, "--days")?,
+        step: whole(c, "--step")?,
+        holds: if rows.is_some() { holds? } else { None },
+        rows,
+        pts: pts?,
+        first: first?,
+        usd: usd?,
+        harnesses: sources::harnesses(Path::new(need(c, "--harnesses")?)),
+        outcomes,
+        items: board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?,
+    };
+    print(&(sources::report(&i).map_err(Fail::Read)?.to_json() + "\n"))
+}
+
+/// sources-brief: source_attr without its sessions; exit 1, printing nothing, when the sources were
+/// unreadable.
+fn sources_brief(c: &Call) -> Result<i32, Fail> {
+    flags_only(c, &[])?;
+    match sources::brief(&stdin_value()?) {
+        Some(j) => print(&(j.to_json() + "\n")).map(|()| 0),
+        None => Ok(1),
+    }
+}
+
+/// sizes: the table, or with `--json` the object; `--check` prints the band row and exits on its status.
+fn sizes_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(
+        c,
+        &[
+            "--now",
+            "--days",
+            "--bands-days",
+            "--min",
+            "--items",
+            "--roadmap-cmd",
+            "--json",
+            "--check",
+        ],
+    )?;
+    let check = c.flag("--check").is_some();
+    let items = match board::values(Path::new(need(c, "--items")?)) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("fleet-bench: store: sizes: the done queue items are unreadable ({e})");
+            return Ok(if check { 2 } else { 1 });
+        }
+    };
+    let rows = sizes::fetch(need(c, "--roadmap-cmd")?, &items);
+    let i = sizes::Inputs {
+        now: whole(c, "--now")?,
+        days: whole(c, "--days")?,
+        bdays: whole(c, "--bands-days")?,
+        min: whole(c, "--min")?,
+        items,
+        rows,
+    };
+    let j = match sizes::report(&i) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("fleet-bench: store: sizes: {e}");
+            return Ok(if check { 2 } else { 1 });
+        }
+    };
+    if check {
+        print(&sizes::bands_line(&j))?;
+        return Ok(sizes::code(&j));
+    }
+    if c.flag("--json").is_some() {
+        print(&(j.to_json() + "\n"))?;
+    } else {
+        print(&sizes::tables(&j))?;
+    }
+    Ok(0)
+}
+
 fn kpi_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "kpi-json" => kpi_json(c),
@@ -358,7 +481,7 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
     }
 }
 
-const SWITCHES: [&str; 7] = [
+const SWITCHES: [&str; 12] = [
     "--text",
     "--json",
     "--check",
@@ -366,6 +489,11 @@ const SWITCHES: [&str; 7] = [
     "--no-events",
     "--no-cap",
     "--no-merges",
+    "--no-sources",
+    "--no-pts",
+    "--no-first",
+    "--no-usd",
+    "--no-holds",
 ];
 
 pub fn run(args: &[String]) -> i32 {
@@ -452,7 +580,7 @@ mod tests {
     fn kpi_trend_and_effect_read_their_rows_and_refuse_a_flag_they_do_not_know() {
         let (_s, e, b) = kpi_scratch("bench-cli-kpi-trend");
         let call = |op: &str, o: &str, more: &[&str]| kpi_call(op, o, &e, more);
-        let window = ["--at", "1765000000", "--days", "2"];
+        let window = ["--at", "1765000000", "--days", "2", "--no-events"];
         assert_eq!(call("kpi-trend", &e, &window), 0);
         assert_eq!(call("kpi-trend", &b, &window), 1, "not JSON");
         let extra = ["--at", "1", "--days", "2", "--live", "{}"];
@@ -519,5 +647,79 @@ mod tests {
             run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
             0
         );
+    }
+
+    #[test]
+    fn the_sources_and_sizes_ops_refuse_what_they_do_not_know_and_fail_with_nothing_printed() {
+        let s = Scratch::new("bench-cli-sources");
+        let (items, out) = (
+            s.0.join("items").display().to_string(),
+            s.0.join("o").display().to_string(),
+        );
+        write(&s.0.join("items"), "");
+        let base = [
+            "source-attr",
+            "--now",
+            "1800000000",
+            "--days",
+            "28",
+            "--step",
+            "15",
+            "--harnesses",
+            "/no/such",
+            "--outcomes-dir",
+            &out,
+            "--items",
+            &items,
+        ];
+        let reads = [
+            "--no-sources",
+            "--no-pts",
+            "--no-first",
+            "--no-usd",
+            "--no-holds",
+        ];
+        assert_eq!(
+            run_args(&[&base[..], &reads].concat()),
+            0,
+            "nothing read is still an object"
+        );
+        assert_eq!(run_args(&base), EX_USAGE, "no --sources file");
+        assert_eq!(
+            run_args(&[&base[..], &reads, &["--bogus", "x"]].concat()),
+            EX_USAGE
+        );
+        write(&s.0.join("items"), "{");
+        assert_eq!(
+            run_args(&[&base[..], &reads].concat()),
+            1,
+            "items that are not JSON"
+        );
+        assert_eq!(run_args(&["sources-brief", "x"]), EX_USAGE);
+        let sizes = |more: &[&str]| {
+            let a = [
+                "sizes",
+                "--now",
+                "1800000000",
+                "--days",
+                "28",
+                "--bands-days",
+                "7",
+                "--min",
+                "2",
+            ];
+            run_args(&[&a[..], &["--roadmap-cmd", "true", "--items", &items], more].concat())
+        };
+        assert_eq!(sizes(&[]), 1, "the items are unreadable");
+        assert_eq!(sizes(&["--check"]), 2);
+        write(&s.0.join("items"), "");
+        assert_eq!(sizes(&[]), 0);
+        assert_eq!(sizes(&["--json"]), 0);
+        assert_eq!(
+            sizes(&["--check"]),
+            0,
+            "no items leaves every band thin, which is not a trip"
+        );
+        assert_eq!(sizes(&["--bogus"]), EX_USAGE);
     }
 }

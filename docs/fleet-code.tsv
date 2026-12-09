@@ -1468,12 +1468,9 @@ fleet-bench	cmd_landed	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	source_attr	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	sources_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	sources_section	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	sources_table	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_sources	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	sizes_json	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	bands_line	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	sizes_run	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	sizes_section	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	sizes_tables	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_sizes	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_past	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_kpi	.local/src/fleet-bench/lib/kpi.sh

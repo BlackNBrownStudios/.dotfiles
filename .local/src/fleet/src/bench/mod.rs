@@ -7,4 +7,6 @@ pub mod cli;
 pub mod kpi;
 pub mod live;
 pub mod outcomes;
+pub mod sizes;
+pub mod sources;
 pub mod startup;

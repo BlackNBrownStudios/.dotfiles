@@ -69,6 +69,15 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     }
 }
 
+/// An object from its keys in the order written, as a jq object constructor makes one.
+pub(super) fn obj(kv: Vec<(&str, Value)>) -> Value {
+    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+pub(super) fn string(s: &str) -> Value {
+    Value::Str(s.into())
+}
+
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
 fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
