@@ -512,7 +512,7 @@ STUB
 }
 
 @test "room: the slack is the edge of the pace line" {
-  export CLAUDE_ACCT_NOW=$NOW   # pace.conf's 5 of slack
+  export CLAUDE_ACCT_NOW=$NOW   # the test conf's 5 of slack (common.bash)
   week main 55 84
   week alt 56 84
   run --separate-stderr "$ACCT" room
@@ -526,27 +526,28 @@ STUB
 @test "room: the machine-mode level scales slack and reserve; pick, which cl uses, does not move" {
   export CLAUDE_ACCT_NOW=$NOW TZ=UTC
   week main 96 50
-  week alt 15 152   # 1 point past mid's 5 of slack
+  week alt 13 152   # 1 point under mid's 5 of slack
   run --separate-stderr "$ACCT" pick
   local mid_pick="$output"
   run --separate-stderr "$ACCT" room
-  assert_failure 1
+  assert_success
+  assert_output "$ALT"
   mkdir -p "$HOME/.agent"
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # high: 10 of slack
+  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid: the same 5 of slack
   run --separate-stderr "$ACCT" room
   assert_success
   assert_output "$ALT"
-  run --separate-stderr "$ACCT" pick
-  assert_output "$mid_pick"
-  echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"   # low: 1 of slack, 7 kept back
+  echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"   # low: 1 of slack, 19 kept back
   run --separate-stderr "$ACCT" room
   assert_failure 1
-  [[ "$stderr" == *'5 points over its weekly pace (15% used, 9% of its week gone, 1 point of slack)'* ]] || fail "$stderr"
+  [[ "$stderr" == *'3 points over its weekly pace (13% used, 9% of its week gone, 1 point of slack)'* ]] || fail "$stderr"
+  run --separate-stderr "$ACCT" pick
+  assert_output "$mid_pick"
   week main 94 2
   week alt 97 100
   run --separate-stderr "$ACCT" room
   assert_failure 1
-  [[ "$stderr" == *'94% of its week used, inside the last 13% kept for the human'* ]] || fail "$stderr"
+  [[ "$stderr" == *'94% of its week used, inside the last 19% kept for the human'* ]] || fail "$stderr"
 }
 
 @test "room: the reserve holds late in the week, even under pace" {
@@ -905,16 +906,19 @@ STUB
 
 @test "room object: the machine-mode level scales what the published verdict says, and pick's rank does not" {
   export CLAUDE_ACCT_NOW=$NOW
-  week main 22 141   # 1 point past mid's 5 of slack
-  week alt 22 141
+  week main 20 141   # 1 point under mid's 5 of slack
+  week alt 20 141
   run "$ACCT" status --json
   [[ "$(field main .room.slack <<< "$output")" == 5 ]]
-  [[ "$(field main .room.ok <<< "$output")" == false ]]
-  mkdir -p "$HOME/.agent"
-  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # high: 10 of slack
-  run "$ACCT" status --json
-  [[ "$(field main .room.slack <<< "$output")" == 10 ]]
   [[ "$(field main .room.ok <<< "$output")" == true ]]
+  mkdir -p "$HOME/.agent"
+  echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"   # full runs mid
+  run "$ACCT" status --json
+  [[ "$(field main .room.slack <<< "$output")" == 5 ]]
+  echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"   # low: 1 of slack
+  run "$ACCT" status --json
+  [[ "$(field main .room.slack <<< "$output")" == 1 ]]
+  [[ "$(field main .room.ok <<< "$output")" == false ]]
 }
 
 @test "one verdict: room, status, the textfile and pick's hint all follow the same row" {
@@ -955,8 +959,8 @@ STUB
 }
 
 @test "pace.conf: a value with a trailing comment is refused, and room takes no unknown argument" {
-  sed 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5 # note/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" room
+  sed 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5 # note/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/bad.conf"
+  CLAUDE_ACCT_PACE_CONF="$SANDBOX/bad.conf" run --separate-stderr "$ACCT" room
   assert_failure 1
   [[ "$stderr" == *'pace.PACE_SLACK_PCT is not set to a whole number'* ]] || fail "$stderr"
   run --separate-stderr "$ACCT" room --jsn
