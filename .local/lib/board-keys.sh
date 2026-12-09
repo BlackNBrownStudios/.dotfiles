@@ -36,9 +36,10 @@
 #                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
-#   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
-#                   version column cut, and the text's leading #tags, a `#from/<writer>`, cut), so a keyed row aimed at a later release is still its key's
-#                   row. Read without --all it was missing, board_upsert's add of the key was refused
+#   board_key_rows <board>   the board's open agent rows on every version (path, line, text, raw; the
+#                   version column cut, and the text's leading #tags, as a writer's `#from/<writer>`,
+#                   cut so the key is the text's prefix), so a keyed row aimed at a later release is
+#                   still its key's row. Read without --all it was missing, board_upsert's add of the key was refused
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
