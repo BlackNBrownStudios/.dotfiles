@@ -372,7 +372,11 @@ fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
         session: r.key.clone(),
         tmux_session: r.session.clone(),
         server: r.server.clone(),
-        target: format!("{}/{}:{}", r.server, r.session, f.window),
+        target: if f.window.is_empty() {
+            format!("{}/{}", r.server, r.session)
+        } else {
+            format!("{}/{}:{}", r.server, r.session, f.window)
+        },
         pane: f.pane.clone(),
         direct: pl.direct,
         pid: f.pid.clone(),

@@ -28,6 +28,7 @@ use departments::get_project as project_departments;
 mod epics;
 mod feed;
 mod fleet;
+mod flow_lanes;
 mod focus;
 mod heap;
 mod hosts;
@@ -361,7 +362,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(tasks::rail))
+        .merge(flow_lanes::routes())
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -690,6 +691,9 @@ async fn session_options() -> Json<actions::Options> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendBody {
+    /// The session to type into. Defaulted so a body with none reaches `send`, which says what is
+    /// missing, in place of serde's "missing field" 422.
+    #[serde(default)]
     t: String,
     #[serde(default)]
     text: String,
@@ -699,6 +703,12 @@ struct SendBody {
 }
 
 async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
+    if b.t.trim().is_empty() {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            "send needs t, the session to type into",
+        ));
+    }
     if let Some(k) = b.key.as_deref() {
         if !KEYS.contains(&k) {
             return Err(bad(

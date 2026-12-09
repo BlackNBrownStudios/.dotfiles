@@ -105,6 +105,13 @@ set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/machine-role.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-role.sh"
+# A work machine carries only work-machine/manifest, which work-deploy links (docs/operations/work-machine.md).
+if is_work_machine; then
+  echo "dotfiles-deploy: this is a work machine; work-deploy deploys it" >&2
+  exit 2
+fi
 # shellcheck source=../lib/stat.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh"
 # shellcheck source=../lib/agent-merge-proof.sh

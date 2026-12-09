@@ -101,6 +101,35 @@ setup() {
   run "$HOLD" aged
   assert_success
   rm "$HOME/.notes/outbox.md"
+  # a row inbox-triage retitled carries the hold only on its was: line, and is still open
+  printf '%s\n' '- [ ] run(demo): plug in the drive #size/s <!-- id:dm-1 -->' \
+    '  was: #from/x chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) #high' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  assert_output ''
+  # negative control: the retitled row ticked
+  sed -i 's/- \[ \]/- [x]/' "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  # negative controls: a was: line after a blank or whitespace-only line, or an indented note
+  # that is no was: line, is no open row's
+  local gap note='  note: (agent-ask Ab12; when done: agent-hold release human-Ab12)'
+  for gap in '' '  '; do
+    printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' "$gap" '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+    run "$HOLD" aged
+    assert_failure 1
+  done
+  printf '%s\n' '- [ ] other row <!-- id:dm-2 -->' "$note" > "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  # a bare `- [ ]` is a row; `- [ ]text` is not
+  printf '%s\n' '- [ ]' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  printf '%s\n' '- [ ]x' '  was: (agent-ask Ab12; when done: agent-hold release human-Ab12)' > "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  printf '%s\n' '- [x] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
   # negative control: another setter's hold named on an open row still pages
   sed -i 's/- \[x\]/- [ ]/' "$sheet"
   "$HOLD" release human-Ab12

@@ -1,5 +1,6 @@
 //! The JSON the queue's logs hold, read and written without a dependency (CI builds offline).
-//! `parse` takes one value, as jq's `fromjson` does; `quote` writes a string as `jq -c` would.
+//! `parse` takes one value, as jq's `fromjson` does; `stream` reads every value in a text, as
+//! jq's `inputs` does; `quote` writes a string as `jq -c` would.
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -152,6 +153,48 @@ pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none
+/// between), each with the byte range of its text. The first text that is not a value yields
+/// `Err(offset)` and ends the stream.
+pub fn stream(s: &str) -> Stream<'_> {
+    Stream {
+        p: Parser {
+            b: s.as_bytes(),
+            i: 0,
+            depth: 0,
+        },
+        done: false,
+    }
+}
+
+pub struct Stream<'a> {
+    p: Parser<'a>,
+    done: bool,
+}
+
+impl Iterator for Stream<'_> {
+    type Item = Result<(Value, std::ops::Range<usize>), usize>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        self.p.ws();
+        if self.p.i == self.p.b.len() {
+            self.done = true;
+            return None;
+        }
+        let start = self.p.i;
+        Some(match self.p.value() {
+            Some(v) => Ok((v, start..self.p.i)),
+            None => {
+                self.done = true;
+                Err(start)
+            }
+        })
+    }
 }
 
 /// Arrays and objects nested deeper than this are no value: a corrupt line cannot recurse the stack away.
@@ -372,6 +415,30 @@ mod tests {
         for bad in ["[1]", "not json", "", "{\"a\":}"] {
             assert_eq!(set_top_key(bad, "k", "true"), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn stream_reads_values_as_jq_inputs_does_with_their_text() {
+        let s = "{\"a\":1}\n\n [2, 3]{}\"x\" 4\n";
+        let got: Vec<_> = stream(s).map(|r| r.map(|(_, r)| &s[r])).collect();
+        assert_eq!(
+            got,
+            [
+                Ok("{\"a\":1}"),
+                Ok("[2, 3]"),
+                Ok("{}"),
+                Ok("\"x\""),
+                Ok("4")
+            ]
+        );
+        assert_eq!(stream(" \n").count(), 0);
+        let bad: Vec<_> = stream("1\n{\"a\"\n2").collect();
+        assert_eq!(
+            bad.len(),
+            2,
+            "the stream ends at the first text that is no value"
+        );
+        assert_eq!(bad[1], Err(2));
     }
 
     #[test]

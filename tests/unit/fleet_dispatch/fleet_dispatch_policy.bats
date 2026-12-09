@@ -296,8 +296,16 @@ J
   run cat "$NOTES_FIXTURE/fb.log"
   assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
+  assert_output --partial 'came back after each earlier close: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item, the one owner of the loop'
   assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
+  refute_output --partial 'for an alert'
+  # an alert's cause item names its rule's for: and threshold as the check that may be wrong
+  : > "$NOTES_FIXTURE/cmds.log"
+  agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
+  cmd_start --item r4 >/dev/null || fail "start r4"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'what it counts; for an alert, its rule'
+  assert_output --partial 'for: duration or threshold), not the system'
   # ar-6929: a final item's brief carries what each earlier try recorded, and how to name a human-only step
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
