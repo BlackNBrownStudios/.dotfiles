@@ -231,27 +231,9 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         );
         return 1;
     }
-    let verdict_fields = list(env, "VERDICT_FIELDS");
-    if ask.get("kind") == "approval" {
-        fm_drop(&f, &strs(&verdict_fields));
-        record(env, &f, "human", "gate", "an approval is the human's by rule; not sent to the judge", "", &[]);
-        return 0;
+    if let Some(rc) = settled_without_call(env, &f, &ask, id) {
+        return rc;
     }
-    let policy = env.ctx.conf("PROMPT", "");
-    // A question or gate posted before a human_floor rule, judged again, is held to it all the same,
-    // and one that carries set: is the human's too.
-    if let Some(floor) = floor(&ask_text(&ask), &f) {
-        fm_drop(&f, &strs(&verdict_fields));
-        record(env, &f, "human", "gate", &format!("the ask {floor}; not sent to the judge"), "", &[]);
-        return 0;
-    }
-    // A switched-off judge makes no call: the verdict the ask already has stands, and nothing is
-    // dropped. The two rules above need no call and apply either way.
-    if env.runner_off("ask-judge") {
-        eprintln!("agent-ask: judge is off for {id} (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)");
-        return ex_budget(env);
-    }
-    fm_drop(&f, &strs(&verdict_fields));
     let mut said_in = said.unwrap_or_default();
     // An ask once judged with what the human already said is judged with it on every pass, in one call.
     if said_in.is_empty() && !ask.get("judge_human_said").is_empty() {
@@ -268,6 +250,64 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     // What can settle the ask with no human (policy, Settled already): the older asks still waiting,
     // one of which may be this same question.
     let older = older_asks(env, &ask).join("\n");
+    let prompt = prompt_of(&ask, &precedents, &older, &said_in);
+    let cid = sys::ok("judge_call_id", &[]).unwrap_or_default();
+    let out = match call_model(env, &f, id, &prompt, &cid) {
+        Ok(out) => out,
+        Err(rc) => return rc,
+    };
+    // The reply is the schema's one object (SCHEMA in the agent's conf); anything else is an error.
+    let derived = sys::bash(
+        "judge_derive",
+        &[],
+        &Opt {
+            stdin: Some(&format!("{out}\n")),
+            quiet: true,
+            ..Opt::default()
+        },
+    );
+    let Some(verdict) = json::parse(derived.out.trim()).filter(|v| v.get("rule").is_some()) else {
+        record(env, &f, "error", "", &format!("the reply had no verdict: {}", head(&out, 200)), &cid, &[]);
+        eprintln!("agent-ask: no judge verdict for {id}");
+        return 1;
+    };
+    let d = decide(env, &ask, &verdict, &said_in);
+    let more: Vec<(&str, &str)> = d.kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    record(env, &f, &d.call, &d.rule, &field(&verdict, "reason"), &cid, &more);
+    if said_in.is_empty() && d.call == "human" && d.kind == "human_fact" {
+        second_look(env, &f, id);
+    }
+    0
+}
+
+/// The asks the judge needs no model call for: an approval, a floor name, or a switched-off judge.
+/// Its exit when it ended the judge; None after it dropped the old verdict, to go on to the call.
+fn settled_without_call(env: &Env, f: &Path, ask: &Ask, id: &str) -> Option<i32> {
+    let verdict_fields = list(env, "VERDICT_FIELDS");
+    if ask.get("kind") == "approval" {
+        fm_drop(f, &strs(&verdict_fields));
+        record(env, f, "human", "gate", "an approval is the human's by rule; not sent to the judge", "", &[]);
+        return Some(0);
+    }
+    // A question or gate posted before a human_floor rule, judged again, is held to it all the same,
+    // and one that carries set: is the human's too.
+    if let Some(floor) = floor(&ask_text(ask), f) {
+        fm_drop(f, &strs(&verdict_fields));
+        record(env, f, "human", "gate", &format!("the ask {floor}; not sent to the judge"), "", &[]);
+        return Some(0);
+    }
+    // A switched-off judge makes no call: the verdict the ask already has stands, and nothing is
+    // dropped. The two rules above need no call and apply either way.
+    if env.runner_off("ask-judge") {
+        eprintln!("agent-ask: judge is off for {id} (runner.ask-judge.ENABLED is not yes); its verdict stands (agentctl enable ask-judge)");
+        return Some(ex_budget(env));
+    }
+    fm_drop(f, &strs(&verdict_fields));
+    None
+}
+
+/// The prompt the judge reads: the ask, then each of the sections that has a body.
+fn prompt_of(ask: &Ask, precedents: &str, older: &str, said_in: &str) -> String {
     let mut prompt = format!(
         "## The ask\n\nproject: {}\nagent: {}\ntask: {}\nquestion: {}\ncontext: {}\noptions: {}\noption_notes: {}\nrecommend: {}\nrecommend_why: {}\n",
         ask.get("project"),
@@ -281,64 +321,63 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         ask.get("recommend_why"),
     );
     for (title, body) in [
-        ("Past disagreements", &precedents),
-        ("Older pending asks", &older),
-        ("What the human already said", &said_in),
+        ("Past disagreements", precedents),
+        ("Older pending asks", older),
+        ("What the human already said", said_in),
     ] {
         if !body.is_empty() {
             prompt.push_str(&format!("\n## {title}\n\n{body}\n"));
         }
     }
     prompt.push_str("\n## Answer\n\nReturn the verdict in the structured output.");
-    // An empty directory: from inside a repo, that repo's Stop hook would answer instead.
+    prompt
+}
+
+/// The model call, in an empty directory (from inside a repo, that repo's Stop hook would answer
+/// instead). Its reply, or the exit the judge ends with: a budget stop is no verdict (the ask reads
+/// not judged, stays the human's, and the next sweep asks again; no error for judge_errors to
+/// count), and a failed call is an error verdict.
+fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<String, i32> {
     let wd = std::env::temp_dir().join(format!(
         "agent-ask-judge-{}-{}",
         std::process::id(),
         env.now()
     ));
     let _ = std::fs::create_dir_all(&wd);
-    let cid = sys::ok("judge_call_id", &[]).unwrap_or_default();
     let r = sys::run(
-        &sys::with(env.ctx.s("AGENT_ASK_JUDGE_CMD"), &["-p", &prompt]),
+        &sys::with(env.ctx.s("AGENT_ASK_JUDGE_CMD"), &["-p", prompt]),
         &Opt {
             cwd: Some(&wd),
             capture_err: true,
-            env: &[("AGENTCTL_CALL_ID", &cid)],
+            env: &[("AGENTCTL_CALL_ID", cid)],
             ..Opt::default()
         },
     );
     let _ = std::fs::remove_dir_all(&wd);
-    // A budget stop is no verdict: the ask reads not judged, stays the human's, and the next sweep asks
-    // again; it is no error for judge_errors to count.
     if r.code == ex_budget(env) {
-        fm_drop(&f, &["judge", "judge_reason", "judged_at"]);
+        fm_drop(f, &["judge", "judge_reason", "judged_at"]);
         env.changed();
         eprintln!("agent-ask: judge stopped at its budget for {id}");
-        return r.code;
+        return Err(r.code);
     }
     if r.code != 0 {
-        record(env, &f, "error", "", &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)), &cid, &[]);
+        record(env, f, "error", "", &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)), cid, &[]);
         eprintln!("agent-ask: judge call failed for {id}");
-        return 1;
+        return Err(1);
     }
-    // The reply is the schema's one object (SCHEMA in the agent's conf); anything else is an error.
-    let out = r.out.trim_end_matches('\n');
-    let derived = sys::bash(
-        "judge_derive",
-        &[],
-        &Opt {
-            stdin: Some(&format!("{out}\n")),
-            quiet: true,
-            ..Opt::default()
-        },
-    );
-    let verdict = json::parse(derived.out.trim());
-    let Some(verdict) = verdict.filter(|v| v.get("rule").is_some()) else {
-        record(env, &f, "error", "", &format!("the reply had no verdict: {}", head(out, 200)), &cid, &[]);
-        eprintln!("agent-ask: no judge verdict for {id}");
-        return 1;
-    };
-    let v = |k: &str| field(&verdict, k);
+    Ok(r.out.trim_end_matches('\n').to_string())
+}
+
+/// What the verdict decides: the call, the rule, the ask's type, and the fields it adds.
+struct Decided {
+    call: String,
+    rule: String,
+    kind: String,
+    kv: Vec<(&'static str, String)>,
+}
+
+fn decide(env: &Env, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
+    let v = |k: &str| field(verdict, k);
     let (mut rule, answer) = (v("rule"), v("answer"));
     let mut call = "human".to_string();
     if v("answerable") == "true" {
@@ -350,9 +389,8 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
             rule = "grounded".into(); // nothing to take: no recommendation and no answer of its own
         }
     }
-    let kind_of = v("type");
-    let mut kv: Vec<(&str, String)> = vec![
-        ("judge_type", oneline(&kind_of)),
+    let mut kv: Vec<(&'static str, String)> = vec![
+        ("judge_type", oneline(&v("type"))),
         ("judge_met", oneline(&v("met"))),
         ("judge_evidence", oneline(&v("evidence"))),
     ];
@@ -361,9 +399,10 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     // is the human-stop flag beside it (external, or not reversible), never a level.
     let (mut level, mut lev_ev, mut raised) = (v("level"), v("level_evidence"), false);
     if level == "self" || level == "repo" {
+        let policy = env.ctx.conf("PROMPT", "");
         if let Some(floor) = sys::ok(
             "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
-            &[&policy, &ask_text(&ask)],
+            &[&policy, &ask_text(ask)],
         ) {
             level = "fleet".into();
             lev_ev = format!("the ask names {floor}");
@@ -388,23 +427,22 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
             if said_in.is_empty() { String::new() } else { format!("{n} lines") },
         ));
     }
-    let more: Vec<(&str, &str)> = kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    record(env, &f, &call, &rule, &v("reason"), &cid, &more);
-    // A human fact the human may already have told: judged once more with what mem0 and the
-    // project's lessons hold on it. The second verdict replaces the first; a second call that fails,
-    // or that the guard ends, leaves the first as it was (`<file>.first`).
-    if said_in.is_empty() && call == "human" && kind_of == "human_fact" {
-        let said = human_said(env, &env.ask(&f));
-        if said.is_empty() {
-            return 0;
-        }
-        verdict_save(env, &f);
-        if judge(env, id, Some(said)) != 0 && env.ask(&f).get("status") == "pending" {
-            verdict_restore(env, &f);
-        }
-        let _ = std::fs::remove_file(first_of(&f));
+    Decided { call, rule, kind: v("type"), kv }
+}
+
+/// A human fact the human may already have told: judged once more with what mem0 and the
+/// project's lessons hold on it. The second verdict replaces the first; a second call that fails,
+/// or that the guard ends, leaves the first as it was (`<file>.first`).
+fn second_look(env: &Env, f: &Path, id: &str) {
+    let said = human_said(env, &env.ask(f));
+    if said.is_empty() {
+        return;
     }
-    0
+    verdict_save(env, f);
+    if judge(env, id, Some(said)) != 0 && env.ask(f).get("status") == "pending" {
+        verdict_restore(env, f);
+    }
+    let _ = std::fs::remove_file(first_of(f));
 }
 
 /// Judge the ask behind AGENT_ASK_JUDGE_TIMEOUT, as `timeout` runs it, and put the first verdict

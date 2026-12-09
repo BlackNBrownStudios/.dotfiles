@@ -225,26 +225,8 @@ pub fn standing_rows(
         .map(|o| o.rsplit_once('=').map_or(o.as_str(), |(k, _)| k))
         .collect();
     let bar = bar.max(1);
-    let mut groups: std::collections::BTreeMap<(String, String, String), Vec<(i64, String, String)>> =
-        std::collections::BTreeMap::new();
-    for a in asks {
-        let Some(t) = epoch(a.get("answered_at")).filter(|t| *t >= now - days * 86400) else {
-            continue;
-        };
-        let Some(pick) = picks.get(a.get("id")) else {
-            continue;
-        };
-        groups
-            .entry((
-                a.get("project").to_string(),
-                a.get("kind").to_string(),
-                shape(a.get("question")),
-            ))
-            .or_default()
-            .push((t, pick.clone(), a.get("id").to_string()));
-    }
     let mut out = Vec::new();
-    for ((project, kind, shape), mut g) in groups {
+    for ((project, kind, shape), mut g) in answer_groups(&asks, &picks, days, now) {
         g.sort_by_key(|r| r.0);
         if g.len() < bar {
             continue;
@@ -266,6 +248,37 @@ pub fn standing_rows(
         });
     }
     out
+}
+
+/// One group's answers, `(answered epoch, option picked, ask id)`.
+type Answers = Vec<(i64, String, String)>;
+
+/// The answers within `days` days that name one option, by `(project, kind, shape)`.
+fn answer_groups(
+    asks: &[&Ask],
+    picks: &HashMap<String, String>,
+    days: i64,
+    now: i64,
+) -> std::collections::BTreeMap<(String, String, String), Answers> {
+    let mut groups: std::collections::BTreeMap<(String, String, String), Answers> =
+        std::collections::BTreeMap::new();
+    for a in asks {
+        let Some(t) = epoch(a.get("answered_at")).filter(|t| *t >= now - days * 86400) else {
+            continue;
+        };
+        let Some(pick) = picks.get(a.get("id")) else {
+            continue;
+        };
+        groups
+            .entry((
+                a.get("project").to_string(),
+                a.get("kind").to_string(),
+                shape(a.get("question")),
+            ))
+            .or_default()
+            .push((t, pick.clone(), a.get("id").to_string()));
+    }
+    groups
 }
 
 /// `agent-ask standing [--propose]`: the shapes as TSV rows `project kind shape answer n ids`,
@@ -293,47 +306,52 @@ pub fn standing(env: &Env, words: &[String]) -> (String, i32) {
             ));
             continue;
         }
-        let sha = sys::run(
-            &["sha256sum"],
-            &sys::Opt {
-                stdin: Some(&r.shape),
-                quiet: true,
-                ..sys::Opt::default()
-            },
-        );
-        let key = format!(
-            "standing/{}/{}/{}",
-            r.project,
-            r.kind,
-            sha.out.chars().take(12).collect::<String>()
-        );
-        let row = format!("{}/{}/{}={}", r.project, r.kind, r.shape, r.answer);
-        let title = format!(
-            "Standing order: answer '{}' to {} {} asks like '{}'",
-            r.answer, r.project, r.kind, r.shape
-        );
-        let why = format!("The human answered the same way {} times running (asks {}). Accepting queues one PR adding the row to standing-orders.conf in the private repo; later asks of this shape then settle with '{}' at post, never one with a resume of its own, a critical one or one at the human floor. Delete the row to undo.", r.n, r.ids, r.answer);
-        let arg = format!("feat(asks): add the standing order `{row}` to standing-orders.conf in the private repo, .config/agentctl/agents (the human accepted it after {} same answers: asks {}) #size/s", r.n, r.ids);
-        let mut words = sys::words(env.ctx.s("AGENT_ASK_PROPOSE_CMD"));
-        words.extend([
-            "add", "--stream", "standing-orders", "--project", "agent-runtime", "--verb", "queue",
-            "--key", &key, "--why", &why, "--evidence", &r.ids, "--arg", &arg, &title,
-        ]);
-        let filed = sys::run(
-            &words,
-            &sys::Opt {
-                mute: true,
-                ..sys::Opt::default()
-            },
-        );
-        if !filed.ok() {
-            eprintln!(
-                "agent-ask standing: could not file the proposal for '{}/{}/{}'",
-                r.project, r.kind, r.shape
-            );
-        }
+        propose_row(env, &r);
     }
     (out, 0)
+}
+
+/// File one standing row as an agent-propose, verb queue.
+fn propose_row(env: &Env, r: &Standing) {
+    let sha = sys::run(
+        &["sha256sum"],
+        &sys::Opt {
+            stdin: Some(&r.shape),
+            quiet: true,
+            ..sys::Opt::default()
+        },
+    );
+    let key = format!(
+        "standing/{}/{}/{}",
+        r.project,
+        r.kind,
+        sha.out.chars().take(12).collect::<String>()
+    );
+    let row = format!("{}/{}/{}={}", r.project, r.kind, r.shape, r.answer);
+    let title = format!(
+        "Standing order: answer '{}' to {} {} asks like '{}'",
+        r.answer, r.project, r.kind, r.shape
+    );
+    let why = format!("The human answered the same way {} times running (asks {}). Accepting queues one PR adding the row to standing-orders.conf in the private repo; later asks of this shape then settle with '{}' at post, never one with a resume of its own, a critical one or one at the human floor. Delete the row to undo.", r.n, r.ids, r.answer);
+    let arg = format!("feat(asks): add the standing order `{row}` to standing-orders.conf in the private repo, .config/agentctl/agents (the human accepted it after {} same answers: asks {}) #size/s", r.n, r.ids);
+    let mut words = sys::words(env.ctx.s("AGENT_ASK_PROPOSE_CMD"));
+    words.extend([
+        "add", "--stream", "standing-orders", "--project", "agent-runtime", "--verb", "queue",
+        "--key", &key, "--why", &why, "--evidence", &r.ids, "--arg", &arg, &title,
+    ]);
+    let filed = sys::run(
+        &words,
+        &sys::Opt {
+            mute: true,
+            ..sys::Opt::default()
+        },
+    );
+    if !filed.ok() {
+        eprintln!(
+            "agent-ask standing: could not file the proposal for '{}/{}/{}'",
+            r.project, r.kind, r.shape
+        );
+    }
 }
 
 /// `standing --propose` at most once an hour, from each assume-due pass. It reads every ask file,
