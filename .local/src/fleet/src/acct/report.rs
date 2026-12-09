@@ -34,7 +34,7 @@ fn or_q(v: &Value) -> String {
     }
 }
 
-fn is_null(v: &Value) -> bool {
+pub(super) fn is_null(v: &Value) -> bool {
     matches!(v, Value::Null)
 }
 
@@ -43,11 +43,11 @@ fn strings(v: &Value) -> Vec<String> {
 }
 
 /// The reasons a row's room is refused for, none when it has none.
-fn reasons(r: &Value) -> Vec<String> {
+pub(super) fn reasons(r: &Value) -> Vec<String> {
     strings(r.at("room").at("reasons"))
 }
 
-fn room_ok(r: &Value) -> bool {
+pub(super) fn room_ok(r: &Value) -> bool {
     r.at("room").at("ok").truthy()
 }
 
@@ -55,7 +55,7 @@ fn is_claude(r: &Value) -> bool {
     r.at("kind").as_str() == Some("claude")
 }
 
-fn unread(r: &Value) -> bool {
+pub(super) fn unread(r: &Value) -> bool {
     r.at("state").as_str() == Some("unread")
 }
 
@@ -282,162 +282,6 @@ pub fn status_table(rows: &[Value], now: i64, over: f64, allow: &str) -> String 
     out + "\n"
 }
 
-/// The label set every `claude_account_*` series carries: the account and its kind, and the
-/// Anthropic email, so usage history follows the account and not the folder name.
-fn labels(r: &Value) -> String {
-    let mut s = format!(
-        "account=\"{}\",kind=\"{}\"",
-        r.at("name").text(),
-        r.at("kind").text()
-    );
-    let email = r.or("email", &Value::Str(String::new())).text();
-    if !email.is_empty() {
-        let e = email
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n");
-        s += &format!(",email=\"{e}\"");
-    }
-    s
-}
-
-/// One line per account that has a value for `metric`: `metric{labels} value`.
-fn series(out: &mut String, rows: &[Value], metric: &str, f: &dyn Fn(&Value) -> Value) {
-    for r in rows {
-        let v = f(r);
-        if !is_null(&v) {
-            *out += &format!("{metric}{{{}}} {}\n", labels(r), v.text());
-        }
-    }
-}
-
-/// `metric{labels} value` for one key of each row that has it.
-fn key_series(out: &mut String, rows: &[Value], metric: &str, key: &str) {
-    series(out, rows, metric, &|r| r.at(key).clone());
-}
-
-/// The fleet sums: a line per key that is set; no burn or sustain line when no Claude account was summed.
-fn fleet_sums(out: &mut String, fleet: &Value, keys: &[(&str, &str)]) {
-    for (metric, key) in keys {
-        let v = fleet.at(key);
-        if v.truthy() {
-            *out += &format!("{metric} {}\n", v.text());
-        }
-    }
-}
-
-/// The Prometheus text of `textfile`: a series per account and metric, then the fleet sum.
-pub fn textfile(rows: &[Value], fleet: &Value) -> String {
-    let mut out = String::new();
-    account_room_series(&mut out, rows);
-    for (metric, key) in [
-        ("claude_account_five_hour_percent", "five_hour"),
-        (
-            "claude_account_five_hour_resets_timestamp_seconds",
-            "five_hour_resets",
-        ),
-        ("claude_account_resets_timestamp_seconds", "resets"),
-        ("claude_account_run_out_timestamp_seconds", "run_out"),
-        ("claude_account_live_sessions", "live"),
-        ("claude_account_working_cost", "working_cost"),
-    ] {
-        key_series(&mut out, rows, metric, key);
-    }
-    series(
-        &mut out,
-        rows,
-        "claude_account_burn_points_per_hour",
-        &|r| {
-            if is_null(r.at("week_used")) {
-                Value::Null
-            } else {
-                r.at("burn").clone()
-            }
-        },
-    );
-    for (metric, key) in [
-        ("claude_account_sustain_points_per_hour", "sustain"),
-        (
-            "claude_account_on_pace_idle_timestamp_seconds",
-            "on_pace_idle",
-        ),
-        (
-            "claude_account_on_pace_burn_timestamp_seconds",
-            "on_pace_burn",
-        ),
-    ] {
-        key_series(&mut out, rows, metric, key);
-    }
-    fleet_sums(
-        &mut out,
-        fleet,
-        &[("claude_fleet_session_rate_points_per_hour", "rate")],
-    );
-    out += &format!("claude_fleet_live_sessions {}\n", fleet.at("live").text());
-    // the allowance in force times what the pool sustains, and the sessions more it carries
-    // (spare, the pace target of dispatch), so a surface shows them without a second formula
-    fleet_sums(
-        &mut out,
-        fleet,
-        &[
-            ("claude_fleet_burn_points_per_hour", "burn"),
-            ("claude_fleet_sustain_points_per_hour", "keeps"),
-            ("claude_fleet_allowed_points_per_hour", "allowed"),
-            ("claude_fleet_spare_sessions", "spare"),
-            ("claude_fleet_run_out_timestamp_seconds", "runs_out"),
-        ],
-    );
-    key_series(&mut out, rows, "claude_account_cost_24h_usd", "usd_24h");
-    key_series(&mut out, rows, "claude_account_usd_used", "usd_used");
-    key_series(&mut out, rows, "claude_account_usd_budget", "usd_max");
-    out
-}
-
-/// The first textfile series: whether each account was read, its week, its room and each refusal.
-fn account_room_series(out: &mut String, rows: &[Value]) {
-    let flag = |b: bool| Value::Num(if b { 1.0 } else { 0.0 });
-    series(out, rows, "claude_account_read_ok", &|r| flag(!unread(r)));
-    key_series(out, rows, "claude_account_week_used_percent", "week_used");
-    key_series(out, rows, "claude_account_week_gone_percent", "week_gone");
-    series(out, rows, "claude_account_room", &|r| {
-        if unread(r) {
-            Value::Null
-        } else {
-            flag(room_ok(r))
-        }
-    });
-    series(out, rows, "claude_account_room_headroom_points", &|r| {
-        r.at("room").at("headroom_points").clone()
-    });
-    series(out, rows, "claude_account_reserve_percent", &|r| {
-        r.at("room").at("reserve").clone()
-    });
-    // 0 for a dollar budget, which has no pace line: its burn, keeps and back-on-pace are not read
-    series(out, rows, "claude_account_paced", &|r| {
-        flag(*r.at("paced") != Value::Bool(false))
-    });
-    for r in rows.iter().filter(|r| !is_null(r.at("parent"))) {
-        *out += &format!(
-            "claude_account_parent{{{},parent=\"{}\"}} 1\n",
-            labels(r),
-            r.at("parent").text()
-        );
-    }
-    // each refusal as a label, 1 on every reason that holds the account now (ok when it has room)
-    for r in rows.iter().filter(|r| !unread(r)) {
-        let mut list = reasons(r);
-        if list.is_empty() {
-            list.push("ok".into());
-        }
-        for why in list {
-            *out += &format!(
-                "claude_account_room_reason{{{},reason=\"{why}\"}} 1\n",
-                labels(r)
-            );
-        }
-    }
-}
-
 /// The answer of `room`: where an automatic start may go.
 pub struct Pick {
     /// The account's name, empty when none has room.
@@ -583,65 +427,59 @@ fn carries(fleet: &Value) -> Value {
     }
 }
 
-/// `room --json`: the pick and why, every account's and source's room, and the fleet sum.
-pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
-    let text = null_if_empty;
-    let pick_of = |r: &Value, keys: &[&str]| {
+/// The keys of an account's row in `room --json`.
+const ACCOUNT_KEYS: [&str; 9] = [
+    "name",
+    "dir",
+    "state",
+    "rank",
+    "live",
+    "week_used",
+    "week_gone",
+    "five_hour",
+    "room",
+];
+
+/// The keys of a source's row in `room --json`.
+const SOURCE_KEYS: [&str; 11] = [
+    "name",
+    "kind",
+    "state",
+    "rank",
+    "live",
+    "max_live",
+    "max_live_basis",
+    "alert",
+    "week_used",
+    "week_gone",
+    "room",
+];
+
+/// The rows of one kind (Claude accounts or the other sources), each cut down to `keys`.
+fn rows_of(all: &[Value], claude: bool, keys: &[&str]) -> Value {
+    let row = |r: &Value| {
         Value::Obj(
             keys.iter()
                 .map(|k| (k.to_string(), r.at(k).clone()))
                 .collect(),
         )
     };
+    Value::Arr(
+        all.iter()
+            .filter(|r| is_claude(r) == claude)
+            .map(row)
+            .collect(),
+    )
+}
+
+/// `room --json`: the pick and why, every account's and source's room, and the fleet sum.
+pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
     let fleet = usage::fleet(all, now, over);
-    let carries = carries(&fleet);
-    let rows_of = |claude: bool, keys: &[&str]| {
-        Value::Arr(
-            all.iter()
-                .filter(|r| is_claude(r) == claude)
-                .map(|r| pick_of(r, keys))
-                .collect(),
-        )
-    };
     Value::obj(vec![
-        ("pick", text(&pick.name)),
-        ("why", text(&pick.why)),
-        (
-            "accounts",
-            rows_of(
-                true,
-                &[
-                    "name",
-                    "dir",
-                    "state",
-                    "rank",
-                    "live",
-                    "week_used",
-                    "week_gone",
-                    "five_hour",
-                    "room",
-                ],
-            ),
-        ),
-        (
-            "sources",
-            rows_of(
-                false,
-                &[
-                    "name",
-                    "kind",
-                    "state",
-                    "rank",
-                    "live",
-                    "max_live",
-                    "max_live_basis",
-                    "alert",
-                    "week_used",
-                    "week_gone",
-                    "room",
-                ],
-            ),
-        ),
+        ("pick", null_if_empty(&pick.name)),
+        ("why", null_if_empty(&pick.why)),
+        ("accounts", rows_of(all, true, &ACCOUNT_KEYS)),
+        ("sources", rows_of(all, false, &SOURCE_KEYS)),
         (
             "fleet",
             Value::obj(vec![
@@ -650,7 +488,7 @@ pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
                 ("burn", fleet.at("burn").clone()),
                 ("working_cost", fleet.at("working_cost").clone()),
                 ("spare", fleet.at("spare").clone()),
-                ("carries", carries),
+                ("carries", carries(&fleet)),
             ]),
         ),
     ])
@@ -1043,6 +881,7 @@ pub fn gateway_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acct::textfile::textfile;
 
     const NOW: i64 = 1_800_000_000;
 

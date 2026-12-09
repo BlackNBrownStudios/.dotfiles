@@ -35,6 +35,7 @@
 use super::core;
 use super::report::{self, Refused};
 use super::route::{self, Probe};
+use super::textfile;
 use super::usage::{self, Inputs};
 use crate::call::Call;
 use crate::json::{self, Value};
@@ -310,7 +311,7 @@ fn report_op(c: &Call) -> Result<i32, String> {
             c.flags_in(&["--now"])?;
             let (rows, now) = rows_at(c)?;
             let fleet = usage::fleet(&rows, now, usage::over_factor()?);
-            print!("{}", report::textfile(&rows, &fleet));
+            print!("{}", textfile::textfile(&rows, &fleet));
         }
         "room" | "room-source" => return room_op(c),
         "check-usage" | "check-pace" | "check-underuse" => return check_op(c),

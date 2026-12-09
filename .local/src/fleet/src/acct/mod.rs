@@ -14,5 +14,6 @@ pub mod park;
 pub mod report;
 pub mod route;
 pub mod setup;
+pub mod textfile;
 pub mod token;
 pub mod usage;
