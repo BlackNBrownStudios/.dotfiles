@@ -540,6 +540,16 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     }
 }
 
+/// How many Opus sessions the pool carries: what it keeps per hour over one session's rate; null with no rate.
+fn carries(fleet: &Value) -> Value {
+    let rate = fleet.or("rate", &Value::Num(0.0)).f();
+    if !is_null(fleet.at("keeps")) && rate > 0.0 {
+        Value::Num((fleet.at("keeps").f() / rate).floor())
+    } else {
+        Value::Null
+    }
+}
+
 /// `room --json`: the pick and why, every account's and source's room, and the fleet sum.
 pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
     let text = |s: &str| {
@@ -557,12 +567,7 @@ pub fn room_json(all: &[Value], pick: &Pick, now: i64, over: f64) -> Value {
         )
     };
     let fleet = usage::fleet(all, now, over);
-    let rate = fleet.or("rate", &Value::Num(0.0)).f();
-    let carries = if !is_null(fleet.at("keeps")) && rate > 0.0 {
-        Value::Num((fleet.at("keeps").f() / rate).floor())
-    } else {
-        Value::Null
-    };
+    let carries = carries(&fleet);
     let rows_of = |claude: bool, keys: &[&str]| {
         Value::Arr(
             all.iter()
