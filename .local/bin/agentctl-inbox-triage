@@ -285,8 +285,7 @@ pass() {
   leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
-  # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner). A
-  # fleet-bench keyed red line is no session's (KEYED_JQ): its key is its dedupe.
+  # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).
   # A line a dry run kept an answer for is filed by it, with no model (lib/intake.sh).
   intake_replayed "$all" "$board" || rc=1; all="$INTAKE_REST"
   while IFS=$'\x1f' read -r -d '' from raw text; do file_typed "$from" "$raw" "$text"; done < <(jq -j '.[] | select(.typed and (.session | not) and (.plan | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")
