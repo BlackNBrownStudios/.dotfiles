@@ -48,7 +48,7 @@ fn day_of(path: &Path) -> String {
 }
 
 /// How much of a file a heading search reads: a list is every file, so none is read whole.
-const HEAD_BYTES: u64 = 8192;
+const HEAD_BYTES: u64 = 8192; // mechanism: a read bound for a heading search, no operator choice
 
 /// The first `HEAD_BYTES` of a file as text, empty when it cannot be read.
 fn head_text(path: &Path) -> String {
