@@ -1,6 +1,6 @@
 # Ops visibility
 
-Every fact the ops site gathers, and the view that draws it. Read from the code on 2026-12-09 (ar-8633); no behavior changed. The ops site is `layout::SITES` id `ops` in `.local/src/hub-core/src/layout.rs`, and its tabs are Infra, Alerts, Ops, Releases and Schedules. The public repo's leak scan (`.githooks/sensitive-tokens.txt`) bans one app's name and the home domain, so this page names no app and no host. For what each app shows, see [app-visibility.md](app-visibility.md).
+Every fact the ops site gathers, and the view that draws it. Read from the code at `84bbb14cc5` on 2026-12-09 (ar-8633); no behavior changed, and a `file:line` here is that commit's, so find a symbol by the name in its cell if the line has moved. The ops site is `layout::SITES` id `ops` in `.local/src/hub-core/src/layout.rs`, and its tabs are Infra, Alerts, Ops, Releases and Schedules. The public repo's leak scan (`.githooks/sensitive-tokens.txt`) bans one app's name and the home domain, so this page names no app and no host. For what each app shows, see [app-visibility.md](app-visibility.md).
 
 A fact counts as shown only when a view reads it and draws it. A struct field that is gathered, searched or sorted on but never drawn is not shown. Each "Not shown" item below was checked with `rg -nw <field>` over `hub-tui/src`, `agent-web/static` and `agent-web/src`.
 
@@ -180,14 +180,5 @@ The audit read the hub TUI flag and p-apps code that app-visibility.md describes
 
 - F, flags, is not on the hub TUI app page or Releases > Flags. The TUI draws only a pointer to agent-web (`tui/releases.rs:750` `app_flags_line`, `:867` `flags_lines`). Only agent-web reads the Forgejo and cluster flag files.
 - The hub TUI `p-apps` table has no flags column (`tui/projtab/overview.rs` has APP, STATUS, DEPLOYED, RELEASED, LINE).
-- The S and A badges are project-head lines on both surfaces (`tui/projtab.rs:924-942`, `web/projects.js:262-274`) and sit outside the `p-apps` columns.
+- The R, S and A badges are project-head lines on both surfaces (`tui/projtab.rs:924-942`, `web/projects.js:262-274`) and sit outside the `p-apps` columns.
 - Gatus reaches the waybar by another module: `fleet_pulse.sh` and `config.base` poll the Gatus statuses API for the fleet and host dots. No per-app Gatus status reaches the phone or the waybar.
-
-## Counts
-
-- Facts shown: 92 rows across the five tabs: both surfaces 62, hub TUI only 8, agent-web only 22.
-- Facts not shown on any view: 14.
-
-## Gaps filed
-
-The 14 "Not shown" rows above are the fix rows, in the outbox under `#from/ar-8633`.

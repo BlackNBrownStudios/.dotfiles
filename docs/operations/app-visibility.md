@@ -19,7 +19,7 @@ The short answer: no, the apps do not share one view set. Every app with a proje
 | hub TUI | Releases tab, apps table (layout id `apps`, its `CHECKS` column in `hub-tui/src/releases.rs`) | R, S as a one-word badge |
 | hub TUI | App page: `detail` in `hub-tui/src/releases.rs`, with `status`, `build_lines` and `app_flags_line` | S, R, B and A by telemetry; F is a line pointing at agent-web, no flag data |
 | hub TUI | Releases > Flags (layout id `flags`, `flags_lines`) | a pointer to agent-web only, no flag directory |
-| hub TUI | Project page, Releases section `p-apps` (`open_lines` in `hub-tui/src/projtab.rs`) and the head badges in `hub-core/src/page.rs` | R and S in the `p-apps` table (no flags column); S and A as head badges |
+| hub TUI | Project page, Releases section `p-apps` (`open_lines` in `hub-tui/src/projtab.rs`) and the head badges in `hub-core/src/page.rs` | R and S in the `p-apps` table (no flags column); R, S and A as head lines |
 | agent-web | App page: `appDetail`, `appStatus`, `appFlags` in `agent-web/static/releases.js` (route `releases_app` in `agent-web/src/main.rs`) | S, R, B, F, A by telemetry |
 | agent-web | Project page, Releases section `p-apps` (`pReleases`, `pFlagCell` in `agent-web/static/projects.js`) | R, F, S and A badges |
 | agent-web | Alerts tab (`agent-web/static/alerts.js`, layout id `alerts`) | A by watch |
@@ -34,12 +34,12 @@ Hub TUI and agent-web carry the same set per app, except F, which only agent-web
 
 | App (project-map key) | Hub TUI | agent-web | Phone | Waybar |
 |---|---|---|---|---|
-| <pmp> | R B; S: groups `<pmp>` (2 checks), `<pmp>-preview` (3); F: `<pmp>-preview`; A: telemetry 5 watches, project 6 | same as hub TUI | R only while not calm; A as a count; S, B, F none | A by system; the rest none |
-| binks | R B; S: group `binks` (3); `binks-preview` has no check; F: `binks-api`, `binks-preview`; A: telemetry 2, project 6 | same | as above | as above |
+| <pmp> | R B; S: groups `<pmp>` (2 checks), `<pmp>-preview` (3); F (agent-web only): `<pmp>-preview`; A: telemetry 5 watches, project 6 | same, and F is drawn in full | R only while not calm; A as a count; S, B, F none | A by system; the rest none |
+| binks | R B; S: group `binks` (3); `binks-preview` has no check; F (agent-web only): `binks-api`, `binks-preview`; A: telemetry 2, project 6 | same, and F is drawn in full | as above | as above |
 | black-dev | R B; S: groups `black-dev` (2), `black-dev-preview` (1); F none; A: telemetry 2, project 2 | same | as above | as above |
 | kenneth-black-portfolio | R B; S: groups `kenneth-black-portfolio` (2), `kenneth-black-portfolio-preview` (1); F none; A: telemetry 0, project 1 | same | as above | as above |
 | bnb-studios | R B; S: group `bnb-studios` (2), the preview Ingress carries the same group and no check of its own; F none; A none | same | as above | as above |
-| unity-core-playground (game) | R B; S none (no group); F: `playground-server`; A: telemetry 0, project 13 | same | as above | as above |
+| unity-core-playground (game) | R B; S none (no group); F (agent-web only): `playground-server`; A: telemetry 0, project 13 | same, and F is drawn in full | as above | as above |
 | trader | R (implicit row); S none: trader's host on the home domain is in group `ingress`; F none; A: project 1 | same | as above | as above |
 | dodginballs (game) | R B; S none; F none; A none | same | as above | as above |
 | apociseum (game) | R B; S none; F none; A: project 1 | same | as above | as above |
