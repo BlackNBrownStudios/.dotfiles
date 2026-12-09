@@ -569,12 +569,17 @@ fn stage_json<T: serde::de::DeserializeOwned>(
 pub fn read(runner: &(dyn Runner + Sync), name: &str, stage: &str, now: i64) -> Page {
     std::thread::scope(|s| {
         let chain = s.spawn(|| epics::chain(runner, name));
-        read_with(runner, name, stage, now, move || {
-            chain
-                .join()
-                .unwrap_or_else(|_| Err("fleet-bench epics: the read panicked".into()))
-        })
+        read_with(runner, name, stage, now, move || joined(chain))
     })
+}
+
+/// A chain read's answer from its thread; a thread that panicked reads as a failed read.
+fn joined(
+    chain: std::thread::ScopedJoinHandle<'_, Result<Chain, String>>,
+) -> Result<Chain, String> {
+    chain
+        .join()
+        .unwrap_or_else(|_| Err("fleet-bench epics: the read panicked".into()))
 }
 
 /// As `read`, with the chain from `chain`, called once the page's own reads are done: agent-web
@@ -702,8 +707,22 @@ fn shipped_says(n: usize) -> String {
 /// The page for a name alone, as `hub projects --page` and agent-web read it: its stage from
 /// `notes projects --stats --json`. A name no lab project has is an error, never an empty page.
 pub fn named(runner: &(dyn Runner + Sync), name: &str, now: i64) -> Result<Page, String> {
-    let s = stats_of(runner, name)?;
-    Ok(read(runner, name, &s.stage, now))
+    staged(runner, name, now).map(|(_, p)| p)
+}
+
+/// The stats row of `name` and its page. The chain needs no stage, so it starts beside the stats
+/// read, not after it: in a row they put 1.1 s more on a cold page at load 10 (ar-8371).
+fn staged(
+    runner: &(dyn Runner + Sync),
+    name: &str,
+    now: i64,
+) -> Result<(crate::projects::Stats, Page), String> {
+    std::thread::scope(|s| {
+        let chain = s.spawn(|| epics::chain(runner, name));
+        let stats = stats_of(runner, name)?;
+        let p = read_with(runner, name, &stats.stage, now, move || joined(chain));
+        Ok((stats, p))
+    })
 }
 
 /// As `named`, with the chain from `chain` (see `read_with`).
@@ -797,8 +816,7 @@ fn status_in(
     now: i64,
     fleet: &Value,
 ) -> Result<String, String> {
-    let s = stats_of(runner, name)?;
-    let p = read(runner, name, &s.stage, now);
+    let (s, p) = staged(runner, name, now)?;
     let next_unread = p.gate.is_none() && p.next_says != NO_NEXT;
     if p.flow_line.is_none() || next_unread {
         return Err(p.errors.join("; "));
