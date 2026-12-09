@@ -126,7 +126,12 @@ fn stdin_rows() -> Result<Vec<Value>, String> {
 
 fn row_inputs(c: &Call) -> Result<Inputs, String> {
     c.flags_in(&ROW_FLAGS)?;
-    let usage = json::parse(&stdin_text()).filter(|v| matches!(v, Value::Obj(_)));
+    let text = stdin_text();
+    let usage = match json::parse(&text) {
+        Some(v @ Value::Obj(_)) => Some(v),
+        _ if text.trim().is_empty() => None,
+        _ => return Err("usage-row: stdin is not a JSON object".into()),
+    };
     let spend = match c.flag("--spend") {
         None | Some("") => Value::Null,
         Some(s) => json::parse(s).ok_or("usage-row: --spend is not JSON")?,
@@ -154,7 +159,7 @@ fn row_inputs(c: &Call) -> Result<Inputs, String> {
         slack: c.number("--slack")?,
         room_reserve: c.number("--room-reserve")?,
         week: c.number("--week")? as i64,
-        over: usage::over_factor(),
+        over: usage::over_factor()?,
         usage: usage.unwrap_or(Value::Obj(Vec::new())),
     })
 }
@@ -243,7 +248,7 @@ fn fleet(c: &Call) -> Result<(), String> {
     c.words_at_most(0)?;
     c.flags_in(&["--now"])?;
     let now = c.number("--now")? as i64;
-    let pool = usage::fleet(&stdin_rows()?, now, usage::over_factor());
+    let pool = usage::fleet(&stdin_rows()?, now, usage::over_factor()?);
     emit(pool.to_json().as_bytes());
     Ok(())
 }

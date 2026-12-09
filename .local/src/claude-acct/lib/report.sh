@@ -415,11 +415,12 @@ cmd_check() {
             alert_ready || return 2
             local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
             # bounded: a number, flag or timestamp
-            local all pool
-            all=$(all_json nospend)
-            pool=$(acct_store fleet --now "$now" <<< "$all" | jq -c .runs_out)
+            local all fleet pool
+            all=$(all_json nospend) || return 2
+            fleet=$(acct_store fleet --now "$now" <<< "$all") || return 2
+            pool=$(jq -c .runs_out <<< "$fleet") || return 2
             # bounded: the runs_out step, a few scalars or null
-            rows=$(jq -sc --argjson out "${pool:-null}" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
+            rows=$(jq -sc --argjson out "$pool" '{pool: $out, rows: [.[] | {name, unread: (.state == "unread" and .kind != "claude"),
                     over: (if .alert and .kind != "claude" then [(.room.reasons // [])[] | select(. == "pace" or . == "reserve" or . == "capped")] else [] end)}]}' <<< "$all")
             jq -r '.pool as $out | .rows | (map(select(.unread) | .name)) as $u | (map(select(.over != [])) | map("\(.name) \(.over | join("+"))")) as $o
                 | if length == 0 then "no sources read"

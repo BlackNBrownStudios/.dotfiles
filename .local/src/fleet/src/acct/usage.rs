@@ -50,15 +50,19 @@ pub struct Inputs {
 
 /// How much past what the week sustains the working sessions may burn, as a factor: the one place
 /// `CLAUDE_ACCT_BURN_OVER_PCT` becomes it (the entry exports the allowance in force).
-pub fn over_factor() -> f64 {
-    let pct = std::env::var("CLAUDE_ACCT_BURN_OVER_PCT")
-        .ok()
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .unwrap_or(0.0);
-    1.0 + pct / 100.0
+pub fn over_factor() -> Result<f64, String> {
+    let pct = match std::env::var("CLAUDE_ACCT_BURN_OVER_PCT") {
+        Ok(v) if !v.trim().is_empty() => v
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| format!("CLAUDE_ACCT_BURN_OVER_PCT is not a number: {v}"))?,
+        _ => 0.0,
+    };
+    Ok(1.0 + pct / 100.0)
 }
 
-/// A number rounded to the six significant digits awk's `print` shows (`%.6g`), read back.
+/// A number rounded to the six significant digits awk's `print` shows (`%.6g`), read back. Written for
+/// the 0..100 week-gone range; a value outside it is not covered by the tests.
 fn g6(x: f64) -> f64 {
     if x == 0.0 || !x.is_finite() {
         return x;
@@ -87,7 +91,7 @@ fn text_num(s: &str) -> Value {
     s.trim().parse().map_or(Value::Null, Value::Num)
 }
 
-/// What `date -d "$resets" +%s` read of an ISO time: its fractional seconds (the usage headers and
+/// What `date -d "$resets" +%s` read of an ISO time (only this form: `date -d`'s epoch and zone-name forms read null): its fractional seconds (the usage headers and
 /// Python's isoformat write them) are dropped, then the offset applies.
 pub fn date_epoch(s: &str) -> Option<i64> {
     let s = s.trim();
