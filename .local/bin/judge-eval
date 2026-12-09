@@ -245,8 +245,8 @@ JQ_EVAL="$JQ_EPOCH"'
       | map(last | {(.key): .e}) | add // {}) as $failed
    # A row can have two items: a shaping item (tag `shaping`, cancelled `shaped in place` when the row was
    # kept) and the work item queued after it. The verdict is labelled by the first non-shaping item queued
-   # at or after it (item_for); with none, the newest non-shaping item. A row with only shaping items labels
-   # a verdict only when one was queued at or after it: a shaping item from before it never ran the work.
+   # at or after it (item_for); with none, the newest non-shaping item. A shaping item never ran the work, so a
+   # row with only shaping items has no label yet and its verdict is pending.
    | ($queue | map(select((.from // "") | startswith("board:")))
       | map({key: (.from | ltrimstr("board:")), q: ((.queued // "") | epoch),
              shaping: ((.tags // "") | split(" ") | index("shaping") != null),
@@ -255,8 +255,7 @@ JQ_EVAL="$JQ_EPOCH"'
    | def item_for($row; $at):
        ($items[$row] // []) as $l
        | ([$l[] | select(.shaping | not) | select(.q != null and .q >= $at)] | sort_by(.q) | first
-         // ([$l[] | select(.shaping | not)] | last)
-         // ([$l[] | select(.shaping) | select(.q != null and .q >= $at)] | sort_by(.q) | last)).value // "";
+         // ([$l[] | select(.shaping | not)] | last)).value // "";
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
    ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
