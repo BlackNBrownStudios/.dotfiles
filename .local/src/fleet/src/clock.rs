@@ -284,7 +284,7 @@ pub fn local_iso_week(t: i64) -> String {
 }
 
 /// jq's `ep` on a string (fleet-bench's JQ_LIB, a queue or gh time): the first `.digits` cut, then
-/// `fromdateiso8601`. `None` where that fails, and for the second before the epoch.
+/// `fromdateiso8601`. `None` where that fails, and for the two seconds before the epoch.
 pub fn jq_epoch(s: &str) -> Option<i64> {
     let mut b = s.as_bytes().to_vec();
     let dot = (0..b.len()).find(|&i| b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
@@ -437,6 +437,7 @@ mod tests {
             ("2026-04-4T00:00:00Z", Some(1_775_260_800)),
             ("2026-04-40T00:00:00Z", None),
             ("1969-12-31T23:59:59Z", None),
+            ("1969-12-31T23:59:58Z", None),
             ("+2026-12-08T14:52:07Z", None),
             ("20260-12-08T14:52:07Z", None),
             ("2026-12-08T14:52:07z", None),

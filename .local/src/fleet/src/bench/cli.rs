@@ -797,7 +797,7 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
 fn startup_op(c: &Call) -> Result<i32, Fail> {
     flags_only(c, &["--now", "--limits", "--starts", "--json", "--check"])?;
     let t = whole(c, "--now")?;
-    let lim = json_flag(c, "--limits")?;
+    let lim = first_at(c, "--limits")?;
     let j = startup::report(&objects_flag(c, "--starts")?, &lim, t)
         .ok_or_else(|| Fail::Read("startup: a limit or an MCP name is not one jq reads".into()))?;
     if c.flag("--json").is_some() {
@@ -877,15 +877,12 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
 fn queue_op(c: &Call) -> Result<(), Fail> {
     if c.op == "queue-stats" {
         flags_only(c, &[])?;
-        let out: String = stdin_values()?
-            .iter()
-            .filter(|v| queue::is_stats(v))
-            .map(|v| v.to_json() + "\n")
-            .collect();
-        if out.is_empty() {
+        // the one answer agent-queue stats gives: queue-line and queue-section read one value too
+        let all = stdin_values()?;
+        let Some(stats) = all.iter().find(|v| queue::is_stats(v)) else {
             return Err(Fail::Read("no stats with both tables".into()));
-        }
-        return print(&out);
+        };
+        return print(&(stats.to_json() + "\n"));
     }
     flags_only(c, &["--days"])?;
     let days =
@@ -920,6 +917,9 @@ fn requests_first(c: &Call) -> Result<(), Fail> {
 
 /// The state document's session rows as `.sessions // []` leaves them to `.[]`.
 fn sessions_of(state: &json::Value) -> Option<Vec<json::Value>> {
+    if !matches!(state, json::Value::Obj(_)) {
+        return None;
+    }
     match state.or("sessions", &json::Value::Arr(Vec::new())) {
         json::Value::Arr(a) => Some(a.clone()),
         json::Value::Obj(kv) => Some(kv.iter().map(|(_, v)| v.clone()).collect()),
@@ -932,7 +932,7 @@ fn requests_op(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--items", "--state", "--etas", "--since", "--json"])?;
     let since = whole::<i64>(c, "--since")?;
     let items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
-    let etas = json_flag(c, "--etas")?;
+    let etas = first_at(c, "--etas")?;
     // no state file: no sessions; one jq cannot read leaves none to join, which fails a live request
     let sessions = match c.flag("--state") {
         None => Some(Vec::new()),
@@ -1172,6 +1172,19 @@ mod tests {
             EX_USAGE,
             "--flat is a number"
         );
+    }
+
+    #[test]
+    fn requests_and_startup_read_their_json_from_files_an_empty_one_reads_null() {
+        let (s, e, _) = kpi_scratch("bench-cli-requests-files");
+        write(&s.0.join("etas"), "{\"a\":\"1h\"}\n");
+        let etas = s.0.join("etas").display().to_string();
+        for f in [&e, &etas] {
+            let args = ["requests", "--items", &e, "--etas", f, "--since", "1"];
+            assert_eq!(run_args(&args), 0, "{f}");
+        }
+        let a = ["startup", "--now", "1", "--limits", &etas, "--starts", &e];
+        assert_eq!(run_args(&a), 0);
     }
 
     #[test]
