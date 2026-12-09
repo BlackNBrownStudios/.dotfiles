@@ -412,9 +412,11 @@ capability_unkeyed() {
 # The same action already routed to the same sheet, its hold still standing, is joined instead
 # (open_action_hold): the ask is cancelled naming that hold and no second hold or row is filed. Why:
 # reposts of one action left 40 holds and 20 rows for one keyboard test (2026-12-08). An ask with a
-# resume or a blocker never joins, as the open hold cannot carry a second ask to answer.
+# resume or a blocker never joins, as the open hold cannot carry a second ask to answer. A row the
+# sheet already holds for the action, whose hold is gone or whose words differ, is joined too
+# (join_open_row, from notes' exit 3 twin refusal): one action is one row (ar-8393).
 route_physical() {
-  local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0 carry=() then=""
+  local f="$1" when="${2:-post}" id project profile board q hold row rid rc=0 carry=() then="" err twin
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"
   board="$(ask_board "$project")"
   q="$(board_text "$(field "$f" question)")"
@@ -439,7 +441,13 @@ route_physical() {
     echo "agent-ask $when: an action, but hold $hold could not be set; the ask stays with the human" >&2
     return 1
   fi
-  row="$(notes ptask ${profile:+--profile "$profile"} "$board" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>/dev/null)" || rc=$?
+  err="$(mktemp)"
+  row="$(notes ptask ${profile:+--profile "$profile"} "$board" add "run($project): $q (agent-ask $id; when done: agent-hold release $hold) #high" 2>"$err")" || rc=$?
+  twin="$(cat "$err" 2>/dev/null)"; rm -f "$err"
+  # 3: an open row of the sheet already names the action (notes' own twin check), so the ask joins it.
+  if [ "$rc" = 3 ] && join_open_row "$f" "$when" "$hold" "$board" "$q" "$twin"; then
+    return 0
+  fi
   # 4: the sheet row waits in the outbox for inbox-triage; the hold stands and the ask is routed all the same.
   if [ "$rc" != 0 ] && [ "$rc" != 4 ]; then
     # shellcheck disable=SC2086 # a word list
@@ -459,6 +467,35 @@ route_physical() {
     return 1
   fi
   echo "agent-ask $when: no ask filed: this is an action for the human to do, not a decision. Filed sheet row ${rid:-on $board} and hold $hold; work that needs it waits on 'agent-hold check $hold', released when the human has done it.$then" >&2
+}
+
+# join_open_row <file> <when> <new hold> <board> <question> <twin>: `notes ptask add` refused the row
+# route_physical was filing (exit 3) because an open row on the sheet already names the action, and
+# <twin> is what it said on stderr: that row, whose `agent-hold release human-<old id>` names its
+# hold, and whose text carries this ask's own words (a near twin of other words is no
+# join). The new hold is taken back, the old one is set again when it no longer stands (the row is open,
+# so the human has not done the action), and the ask is cancelled naming it: no second row, and no
+# pending ask left beside the row. Fails, leaving the ask for the caller's own failure path, when the
+# twin names no hold (a row the human or triage wrote), the hold cannot be set, or the ask cannot be closed.
+# Why: a twin refused the row and the ask then stayed pending beside it, a second Needs you item for
+# one action (ar-8393).
+join_open_row() {
+  local f="$1" when="$2" new="$3" board="$4" q="$5" twin="$6" old
+  old="$(sed -n '/agent-hold release human-/{s/.*agent-hold release \(human-[A-Za-z0-9_-]*\)).*/\1/p;q;}' <<<"$twin")"
+  [ -n "$old" ] && [ "$old" != "$new" ] && [[ "$twin" == *"$q"* ]] || return 1
+  if ! hold_stands "$old"; then
+    # shellcheck disable=SC2086 # a word list
+    $AGENT_ASK_HOLD_CMD set "$old" --kind resource --by agent-ask \
+      "the human must: $q (agent-ask ${old#human-}, a row on the $board sheet); release when done" >/dev/null 2>&1 || return 1
+  fi
+  # shellcheck disable=SC2086 # a word list
+  $AGENT_ASK_HOLD_CMD release "$new" >/dev/null 2>&1 || true
+  if ! fm_set "$f" routed_hold "$old" ||
+      ! close_ask cancelled "$(field "$f" id)" "routed at $when: an action, not a decision, already on the $board sheet: joined row and hold $old" 2>/dev/null; then
+    echo "agent-ask $when: an action already on the $board sheet as $old, but the ask could not be closed; it stays with the human" >&2
+    return 1
+  fi
+  echo "agent-ask $when: no ask filed: this action is already on the $board sheet for the human, so no second row or hold was filed. Work that needs it waits on 'agent-hold check $old', released when the human has done it." >&2
 }
 
 # open_action_hold <question> <board>: print the oldest standing hold route_physical set for the
