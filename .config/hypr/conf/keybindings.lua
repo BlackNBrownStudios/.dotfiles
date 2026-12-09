@@ -82,11 +82,30 @@ for _, r in ipairs({ { "h", "narrower", -40, 0 }, { "l", "wider", 40, 0 }, { "k"
 end
 
 -- Workspaces
+-- Send a workspace (the active one when ws is nil) to the monitor after the one it is on, so
+-- with two screens the same chord moves it over and back. A static monitor = "+1" counts
+-- from the focused monitor, which is a no-op for a workspace already on the other screen.
+local function to_next_screen(ws)
+    return function()
+        local w = ws and hl.get_workspace(ws) or hl.get_active_workspace()
+        if not (w and w.monitor) then return end
+        local mons = hl.get_monitors()
+        for n, m in ipairs(mons) do
+            if m.id == w.monitor.id then
+                local to = mons[n % #mons + 1]
+                if to.id ~= m.id then hl.dispatch(dsp.workspace.move({ workspace = w.id, monitor = to.name })) end
+                return
+            end
+        end
+    end
+end
 for i = 1, 10 do
     local key = tostring(i % 10)
     k.bind(S .. key, "workspace " .. i, dsp.focus({ workspace = i }), "workspace " .. i)
     k.bind(S .. "SHIFT + " .. key, "send the window to workspace " .. i, win.move({ workspace = i }), "movetoworkspace " .. i)
+    k.bind(S .. "CTRL + " .. key, "send workspace " .. i .. " to the other screen", to_next_screen(i), "moveworkspacetomonitor " .. i .. " next")
 end
+k.bind(S .. "CTRL + period", "send this workspace to the other screen", to_next_screen(nil), "movecurrentworkspacetomonitor next")
 k.bind(S .. "S", "show or hide the scratchpad", dsp.workspace.toggle_special("magic"), "togglespecialworkspace magic")
 k.bind(S .. "SHIFT + S", "send the window to the scratchpad", win.move({ workspace = "special:magic" }), "movetoworkspace special:magic")
 k.bind(S .. "mouse_down", "next workspace", dsp.focus({ workspace = "e+1" }), "workspace e+1")
