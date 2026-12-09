@@ -7,7 +7,7 @@ load 'fleet_dispatch_run_gates'
 
 
 @test "run with the requested class at its min_live, or no min_live, promotes no requested row" {
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=1
+  export DISPATCH_LOW_WATER=1
   class_floors 2 0
   project game beta "$SANDBOX/repos/game"
   row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T"
@@ -37,7 +37,7 @@ load 'fleet_dispatch_run_gates'
 @test "committed rows: over the low water a pass still promotes an agent row whose gates cleared, with no verdict; a pending gate and a plain row do not" {
   # 2026-11-19: ar-2894 (#at/2026-11-18/1800) sat 10h past its time and #after/ rows past their closed
   # row, as no pass over the low water read the board for committed rows.
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=1
+  export DISPATCH_LOW_WATER=1
   project game beta "$SANDBOX/repos/game"
   # at/0000 is past at any hour; at/2099-01-01/0000 is ahead at every hour.
   row game agent ga-1 "- [ ] check(game): re-measure at its hour $T #urgent #at/0000 <!-- id:ga-1 -->"
@@ -61,7 +61,7 @@ load 'fleet_dispatch_run_gates'
 @test "committed rows: a timed release row the human asked for is promoted with the default registry (ar-7792)" {
   # The release kind is on by default: /release never cuts (release-guard.py; the cut lanes cut), so
   # CD ships an approved release row with no ask. The next test turns the switch off.
-  export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=1
+  export DISPATCH_LOW_WATER=1
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] release(steam): set the beta build live on default $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-1 -->"
   agent-queue add --project game --slug r1 "r1"
@@ -75,7 +75,7 @@ load 'fleet_dispatch_run_gates'
 @test "committed rows: a timed row (#requested #at/) of a kind that is off stays on the board; its kind's switch holds it, not the gate" {
   # The release kind is on by default (ar-7792: /release never cuts, the cut lanes do), so the switch is
   # turned off in a sandbox copy. A plain check row with the same gate is the negative control.
-  export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=1
+  export DISPATCH_LOW_WATER=1
   jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"; export DISPATCH_KINDS="$SANDBOX/kinds.json"
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] release(steam): the cut $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-1 -->"

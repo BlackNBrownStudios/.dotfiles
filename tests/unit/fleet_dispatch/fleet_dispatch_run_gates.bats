@@ -31,7 +31,7 @@ load 'fleet_dispatch_run_gates'
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
   stub fleet-presence 'echo "here 3 desktop"'
-  export DISPATCH_PER_PASS=3 ACCT_FLEET_CAP=6
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -48,7 +48,7 @@ load 'fleet_dispatch_run_gates'
 
 @test "run at or over DISPATCH_LOW_WATER, with the cleanup floor off, promotes no plain row, and 0 promotes one only for an empty queue" {
   game_ready
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_LOW_WATER=2
   agent-queue add --project game --slug one "one"
   agent-queue add --project game --slug two "two"
   agent-queue add --project game --slug three "three"

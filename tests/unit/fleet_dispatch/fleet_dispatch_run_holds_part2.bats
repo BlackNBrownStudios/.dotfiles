@@ -48,7 +48,7 @@ load 'fleet_dispatch_run_holds'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
-  DISPATCH_PER_PASS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-sound"

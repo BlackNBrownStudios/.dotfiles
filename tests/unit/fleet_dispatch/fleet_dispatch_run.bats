@@ -122,7 +122,7 @@ load 'run'
   game_ready
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=3
+  export DISPATCH_LOW_WATER=3
   agent-queue add --project game --slug mine "mine"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -136,7 +136,7 @@ load 'run'
 
 
 @test "run over DISPATCH_LOW_WATER queues an open sprint's dispatchable row before the queue pass, which starts it ahead of queued off-sprint items" {
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   row game human gm-9 "- [ ] fix(game): sprint crash #high $T <!-- id:gm-9 -->"
   row game human gm-5 "- [ ] fix(game): off-sprint polish #high $T <!-- id:gm-5 -->"
@@ -176,7 +176,7 @@ load 'run'
 
 
 @test "run over DISPATCH_LOW_WATER still tops cleanup rows up to the cleanup min_live, as high, and nothing else" {
-  export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_LOW_WATER=2
   class_floors 0 2
   project game beta "$SANDBOX/repos/game"
   row game human 'new map' "- [ ] feat(game): a new map #high $T"
@@ -197,7 +197,7 @@ load 'run'
 
 
 @test "run over DISPATCH_LOW_WATER still tops #requested rows up to the requested min_live, on any project, and nothing else" {
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_LOW_WATER=2
   class_floors 1 0
   project game beta "$SANDBOX/repos/game"
   row game human 'new map' "- [ ] feat(game): a new map #high $T"

@@ -92,7 +92,7 @@ pass_record() {
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
-# starts that fit a runnable item (room_fits: free units and workers, up to the target, before PER_PASS), live and target are the pace's
+# starts that fit a runnable item (room_fits: free units and workers, up to the target), live and target are the pace's
 # (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
 # null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
 # DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
@@ -197,9 +197,6 @@ pass_room() {
   [ "$room" -le "$gap" ] || room=$gap
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
     room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
-  # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
-  PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
-  [ "$PER_PASS" -gt 0 ] && [ "$room" -gt "$PER_PASS" ] && room=$PER_PASS
   return 0
 }
 
@@ -362,7 +359,7 @@ beside_shut() {
 # pass_wake_room <started> -- a pass's main start loop (start_items under its wake_loop, a local of cmd_run) that
 # has used its room reads it again when .wake moved past the read this pass noted (dispatch_wake_note, at
 # beside_shut), as the kick that stood down would have: the pace target, the sessions started since the fleet
-# state document (its own included) and the run units, at most DISPATCH_PER_PASS a pass. A re-read that starts one notes it; one that fits nothing leaves the wake to beside_reopen's kick. Not
+# state document (its own included) and the run units. A re-read that starts one notes it; one that fits nothing leaves the wake to beside_reopen's kick. Not
 # under a gate (RUN_GATED: its floors start past it) and not in a kick, which reads its own wakes. Sets the
 # caller's room to <started> plus what fits now; rc 0 when that is more than <started>. With the room read once
 # at the shut, a close during the starts and fill (33 to 324 s of a pass) waited for the next pass: from
@@ -370,14 +367,12 @@ beside_shut() {
 # 12-06 (ar-7893).
 pass_wake_room() {
   [ "${wake_loop:-}" = 1 ] && [ "${KICK:-}" != 1 ] && [ "$DRY" != 1 ] && [ "${RUN_GATED:-}" != 1 ] && dispatch_wake_unread "$DIR" "${INVOCATION_ID:--}" || return 1
-  (( PER_PASS <= 0 || STARTED < PER_PASS )) || return 1
   local words live gap seen
   seen=$(dispatch_wake_mtime "$DIR"); words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
   pace_target
   [ -n "$TOTAL_LIVE" ] || return 1
   fresh_starts
   pass_room
-  if (( PER_PASS > 0 && room > PER_PASS - STARTED )); then room=$(( PER_PASS - STARTED )); fi
   [ "$room" -gt 0 ] || { room=$1; return 1; }
   dispatch_wake_note "$DIR" "$seen"
   say "a wake landed during the pass's starts ($words): $room more fit ($TOTAL_LIVE of $TARGET live)"

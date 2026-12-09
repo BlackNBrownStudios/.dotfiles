@@ -8,7 +8,7 @@ load 'run'
 # Plan fleet-product-work-first P4: at 14:03 on 2026-11-23 the queue held 34 Unity items and no trader
 # one, so no floor could start trader work; the project class's min_live now reads the board for its rows.
 @test "run over DISPATCH_LOW_WATER still tops a project class under its min_live up from the board, its project's rows only, counting its items of any class" {
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   row game human 'new map' "- [ ] feat(game): a new map #high $T"
@@ -45,7 +45,7 @@ load 'run'
 
 
 @test "run: a project floor that promotes nothing says, with counts, why its project's open rows could not fill it" {
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   row game human 'big a' "- [ ] feat(game): big a #high #size/l $T"
   row game human 'big b' "- [ ] feat(game): big b #high #size/l $T"
@@ -61,7 +61,7 @@ load 'run'
 
 
 @test "run: a project floor its rows fill says nothing about a shortfall" {
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=2
+  export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   row game human 'new map' "- [ ] feat(game): a new map #high $T"
   verdict game human 'new map' dispatch S 1 maps
@@ -84,7 +84,7 @@ load 'run'
 
 
 @test "run with the cleanup class at its min_live does not read the board, so a fresh cleanup row waits" {
-  export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=1
+  export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_LOW_WATER=1
   class_floors 0 2
   project game beta "$SANDBOX/repos/game"
   row game human 'crash' "- [ ] fix(game): crash on load $T"
@@ -107,35 +107,11 @@ load 'run'
 }
 
 
-@test "run starts up to DISPATCH_PER_PASS queue items a pass, past the held ones" {
-  two_items
-  agent-queue add --project app --slug fix-app-2 "fix the app again"
-  agent-queue add --project app --slug fix-app-3 "fix the app once more"
-  export DISPATCH_PER_PASS=2
-  cluster_red game
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(grep -c 'started queue item fix-app' <<<"$output")" 2
-  [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
-  assert_equal "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" 2
-  assert_equal "$(outcome)" WORKED
-}
-
-
 @test "run --dry-run names every item a pass would start" {
   two_items
-  export DISPATCH_PER_PASS=3
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'would start queue item fix-game: game oneshot high'
   assert_output --partial 'would start queue item fix-app: app oneshot low'
   assert_not_called 'wt new'
 }
 
-
-@test "with DISPATCH_PER_PASS at 1 a pass starts only the head" {
-  two_items
-  export DISPATCH_PER_PASS=1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item fix-game'
-  refute_output --partial 'started queue item fix-app'
-}

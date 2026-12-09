@@ -7,7 +7,7 @@ load 'run'
 # Plan ar-3741-takeover P5: a session waiting on the human holds no slot; one carrying on past its ask is busy.
 @test "NEEDS sessions waiting on the human do not count toward the pace target, a STALLED or carrying-on one does" {
   two_items
-  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=6
+  export ACCT_FLEET_CAP=6
   fleet_state 4
   jq -c '.sessions += [{target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}, {target: "lab/n2", bucket: "NEEDS", reason: "plan awaiting approval"},
     {target: "lab/n3", bucket: "NEEDS", reason: "1 pending ask(s), carrying on"}, {target: "lab/s1", bucket: "STALLED"}]' \
@@ -25,7 +25,7 @@ load 'run'
 # ar-4662: a CHAT session idle in plan mode waits on the human, as a NEEDS one does, and holds no pace slot.
 @test "a CHAT session idle in plan mode past the idle line holds no pace slot; one under it, one not in plan mode, or no line still counts" {
   two_items
-  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=9
+  export ACCT_FLEET_CAP=9
   fleet_state 4
   jq -c '.vocab.idle_min = 20 | .sessions += [{target: "lab/pm", bucket: "CHAT", in_plan_mode: true, idle_min: 2655},
     {target: "lab/pm-new", bucket: "CHAT", in_plan_mode: true, idle_min: 5}, {target: "lab/chat", bucket: "CHAT", in_plan_mode: false, idle_min: 900}]' \
@@ -42,7 +42,7 @@ load 'run'
 # until it acts, as a NEEDS one does, and holds no pace slot; nothing closes it, so it would hold one for hours.
 @test "a STALLED session paged after a failed takeover holds no pace slot; one not paged, or a stale mark off STALLED, still counts (ar-8000)" {
   two_items
-  export DISPATCH_PER_PASS=0 ACCT_FLEET_CAP=9
+  export ACCT_FLEET_CAP=9
   . "$REPO_ROOT/.local/lib/fleet-live.sh"
   fleet_state 4
   jq -c '.sessions += [{target: "lab/paged", bucket: "STALLED", takeover_paged: true}, {target: "lab/stalled", bucket: "STALLED", takeover_paged: false}]' \
@@ -64,7 +64,6 @@ load 'run'
 @test "a runner-started session waiting on the human frees its run units too, one carrying on past its ask keeps them" {
   two_items
   five_of_six_units
-  export DISPATCH_PER_PASS=0
   fleet_state 3
   # fleet-sessions writes .item as {slug, is, row}: the shape the read must match (a bare string matched in tests only, ar-4554).
   add_sessions '[{target: "lab/h1", bucket: "NEEDS", reason: "1 pending ask(s)", item: {slug: "h1", is: "own", row: null}}]'
@@ -78,7 +77,6 @@ load 'run'
 @test "a runner-started session waiting its landing turn frees its run units, one at its gate keeps them" {
   two_items
   five_of_six_units
-  export DISPATCH_PER_PASS=0
   fleet_state 3
   add_sessions '[{target: "lab/h2", bucket: "WORKING", open_job: "queue", item: {slug: "h2", is: "own", row: null}},
     {target: "lab/l1", bucket: "WORKING", open_job: "gate", item: {slug: "l1", is: "own", row: null}}]'
@@ -312,7 +310,6 @@ load 'run'
   agent-queue add --project game --slug fix-next --priority high "Fix the next menu" >/dev/null
   srcs codex:ok:5
   : > "$NOTES_FIXTURE/calls.log"
-  export DISPATCH_PER_PASS=3   # gm-1 may wait ahead of it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-next'
   assert_equal "$(qfield "$(qitem running fix-next)" agent)" claude

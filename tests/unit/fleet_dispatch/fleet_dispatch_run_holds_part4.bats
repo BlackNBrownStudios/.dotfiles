@@ -37,7 +37,6 @@ load 'fleet_dispatch_run_holds'
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   share_history 1 1
-  export DISPATCH_PER_PASS=1
   # The chain's phase before closed ok; the queue files no phase behind an open one (it waits on its board row).
   agent-queue add --project game --slug pc-one --priority high --from session "pc phase one" >/dev/null
   agent-queue move pc-one running >/dev/null; agent-queue move pc-one done --status ok >/dev/null
@@ -166,7 +165,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "project share: a pass not under the low water that reads the board for committed rows alone never lets the cap go" {
   # The committed-rows read (ar-2911) reaches the board on every pass; the cap lets go only for a fill.
-  export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=0
+  export DISPATCH_LOW_WATER=0
   two_items
   agent-queue add --project game --slug fix-game-2 --priority high "fix the game again" >/dev/null
   share_history 1 1
@@ -269,7 +268,7 @@ load 'fleet_dispatch_run_holds'
   row app human 'fix app crash' "- [ ] fix app crash #low $T"
   verdict app human 'fix app crash' dispatch
   share_history 1 0
-  DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill   # up to the low water, every row
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill   # up to the low water, every row
   assert_success
   refute_output --partial "so the board fills from other projects"
   [ -n "$(grep -rl 'fix crash on load' "$AGENT_QUEUE_DIR" 2>/dev/null)" ] || fail "the #requested capped row was left out of the fill"

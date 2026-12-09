@@ -116,7 +116,7 @@ load 'fleet_dispatch_run_harness_part2'
 # today, an older feature and the human's newer ask queued. The pass takes agent-queue's order.
 @test "run starts the starved class first while the mix is on: the human's ask over an older feature; off, the older one (plan P4)" {
   project game beta "$SANDBOX/repos/game"
-  export DISPATCH_PER_PASS=1 DISPATCH_LOW_WATER=0 AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  export DISPATCH_LOW_WATER=0 AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
   mkdir -p "$AGENT_QUEUE_DIR/done/$today"
   for i in 1 2 3; do
