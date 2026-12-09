@@ -97,6 +97,8 @@
 //!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
 //!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
 
+mod eta;
+
 use super::{
     board, churn, findings, flow, forecast, kpi, live, outcomes, prom, queue, requests, review,
     routes, sample, startup,
@@ -313,7 +315,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? => {}
         _ if prom_op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
@@ -525,41 +527,6 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
             let e = rows_at(c, "--estimates")?;
             let p = values_of(c, "--progress")?;
             print_lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
-        }
-        "eta" => {
-            flags_only(c, &["--json", "--cells", "--report"])?;
-            let rows = stdin_values()?;
-            match (c.flag("--json"), c.flag("--cells")) {
-                (Some(_), _) => {
-                    print_lines(&rows.iter().map(sample::eta_json).collect::<Vec<_>>())?
-                }
-                (_, Some(_)) => print_lines(&[sample::eta_cells(&rows).map_err(Fail::Read)?])?,
-                _ => {
-                    let bucket = c.flag("--report").is_some();
-                    let out: String = rows
-                        .iter()
-                        .map(|r| sample::eta_line(r, bucket) + "\n")
-                        .collect();
-                    print(&out)?
-                }
-            }
-        }
-        "accuracy" => {
-            flags_only(
-                c,
-                &["--scores", "--cal-min-n", "--cal-lo", "--cal-hi", "--text"],
-            )?;
-            let cal = cal_of(c)?;
-            let acc = sample::accuracy(&rows_at(c, "--scores")?, &cal).map_err(Fail::Read)?;
-            match c.flag("--text") {
-                Some(_) => print(
-                    &sample::accuracy_lines(&acc)
-                        .iter()
-                        .map(|l| l.clone() + "\n")
-                        .collect::<String>(),
-                )?,
-                None => print_lines(&acc)?,
-            }
         }
         _ => return Ok(false),
     }
@@ -1033,11 +1000,6 @@ fn flow_op(c: &Call) -> Result<bool, Fail> {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
         "forecast-scores" => scores_cmd(c)?,
-        "forecast" => forecast_cmd(c)?,
-        "forecast-text" => {
-            flags_only(c, &[])?;
-            print(&forecast::text(&stdin_value()?).map_err(Fail::Read)?)?
-        }
         _ => return Ok(false),
     }
     Ok(true)
@@ -1079,65 +1041,6 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
         }
     }
     print(&out)
-}
-
-/// forecast: forecast_json's object over the live rows, the queue and the agent queue's items.
-fn forecast_cmd(c: &Call) -> Result<(), Fail> {
-    let f = [
-        "--now",
-        "--win",
-        "--names",
-        "--queue",
-        "--items",
-        "--no-items",
-        "--iphases",
-        "--slots",
-        "--flow",
-        "--default-min",
-        "--basis-min",
-        "--cal-min-n",
-        "--cal-lo",
-        "--cal-hi",
-        "--map",
-        "--live",
-        "--pace",
-        "--scores",
-    ];
-    flags_only(c, &f)?;
-    let (t, win) = (whole::<i64>(c, "--now")?, number(c, "--win")?);
-    let pace = sample::Pace {
-        default_min: real(c, "--default-min")?,
-        basis_min: real(c, "--basis-min")?,
-    };
-    let cal = cal_of(c)?;
-    let slots = need(c, "--slots")?;
-    let (names, iphases) = (first_at(c, "--names")?, first_at(c, "--iphases")?);
-    let (flow, map) = (first_at(c, "--flow")?, first_at(c, "--map")?);
-    let queue = text_of(Some(need(c, "--queue")?))?;
-    let items = match c.flag("--no-items") {
-        Some(_) => None,
-        None => Some(text_of(Some(need(c, "--items")?))?),
-    };
-    let (live, progress) = (values_of(c, "--live")?, values_of(c, "--pace")?);
-    let scores = rows_at(c, "--scores")?;
-    let fc = forecast::forecast(&forecast::Input {
-        t,
-        win,
-        names: &names,
-        queue: &queue,
-        items: items.as_deref(),
-        iphases: &iphases,
-        slots,
-        flow: &flow,
-        pace: &pace,
-        cal: &cal,
-        map: &map,
-        live: &live,
-        progress: &progress,
-        scores: &scores,
-    })
-    .map_err(Fail::Read)?;
-    print(&(fc.to_json() + "\n"))
 }
 
 const SWITCHES: [&str; 11] = [
@@ -1263,68 +1166,6 @@ mod tests {
             "needs --items"
         );
     }
-
-    #[test]
-    fn the_eta_forecast_and_accuracy_ops_check_their_settings() {
-        assert_eq!(run_args(&["eta", "x"]), EX_USAGE, "eta takes no word");
-        assert_eq!(
-            run_args(&["accuracy", "--scores", "/no/such"]),
-            EX_USAGE,
-            "needs --cal-*"
-        );
-        let sc = Scratch::new("cli-forecast-ops");
-        let none = sc.0.join("none");
-        let cal = ["--cal-min-n", "1", "--cal-lo", "0.5", "--cal-hi", "3"];
-        let acc = [&["accuracy", "--scores", none.to_str().unwrap()][..], &cal].concat();
-        assert_eq!(run_args(&acc), 0, "a missing score store reads empty");
-        assert_eq!(run_args(&["forecast-text", "x"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["forecast", "--now", "1"]),
-            EX_USAGE,
-            "needs the rest"
-        );
-        let (e, n) = (sc.0.join("e"), sc.0.join("n"));
-        write(&e, "{}");
-        write(&n, "");
-        let (ep, np) = (e.to_str().unwrap(), n.to_str().unwrap());
-        let mut f = vec![
-            "forecast",
-            "--now",
-            "100",
-            "--win",
-            "24",
-            "--names",
-            ep,
-            "--queue",
-            np,
-            "--no-items",
-            "--iphases",
-            ep,
-            "--slots",
-            "02",
-            "--flow",
-            ep,
-            "--default-min",
-            "30",
-            "--basis-min",
-            "2",
-            "--map",
-            ep,
-            "--live",
-            np,
-            "--pace",
-            np,
-            "--scores",
-            np,
-        ];
-        f.extend(cal);
-        assert_eq!(run_args(&f), 0);
-        f.splice(9..10, ["--items", np]);
-        assert_eq!(run_args(&f), 0, "no queued items");
-        f[14] = "x";
-        assert_eq!(run_args(&f), 1, "the items block needs a number of slots");
-    }
-
     #[test]
     fn a_missing_store_reads_empty_and_a_missing_input_exits_1() {
         let none = ["--progress", "/dev/null", "--estimates", "/no/such"];

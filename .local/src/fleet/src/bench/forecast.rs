@@ -288,6 +288,223 @@ fn pace_of(
     ]))
 }
 
+/// The repos' paces (each repo with basis_min progress rows) and the fleet's, from progress_pace.
+fn paces(i: &Input, slow: f64) -> Result<(Value, Value), String> {
+    let mut prog = Vec::with_capacity(i.progress.len());
+    for r in i.progress {
+        sample::key(r.at("project"))?;
+        prog.push(r);
+    }
+    let byp = sample::paces(
+        prog,
+        |r| r.at("project").clone(),
+        |r| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]),
+    );
+    let every: Vec<f64> = byp.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+    let acc = sample::accuracy(i.scores, i.cal)?;
+    let idx = sample::accuracy_index(&acc);
+    let (minb, def) = (i.pace.basis_min, i.pace.default_min);
+    let mut prp = Value::Obj(Vec::new());
+    for (repo, v) in &byp {
+        if v.len() as f64 >= minb {
+            let (m, b) = sample::pace_pick(minb, def, &[("project-median", v)])?;
+            prp.put(repo, pace_of(m, b, &idx, slow)?);
+        }
+    }
+    let (m, b) = sample::pace_pick(minb, def, &[("fleet-median", &every)])?;
+    Ok((prp, pace_of(m, b, &idx, slow)?))
+}
+
+/// The dispatcher's slots: 1 when unknown, else the number queue_slots printed (jq's tonumber:
+/// digits only, "02" among them).
+fn slots_of(s: &str) -> Result<Value, String> {
+    match s {
+        "" => Ok(Value::Num(1.0)),
+        s => s
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite())
+            .map(Value::Num)
+            .ok_or_else(|| format!("slots {s:?} is no number")),
+    }
+}
+
+/// An item's hold ("" for none) and the parents an `after <slug>...` hold names, up to " closed ".
+fn hold_of(x: &Value) -> Result<(&str, Vec<&str>), String> {
+    let h = match x.at("hold") {
+        v if !v.truthy() => "",
+        Value::Str(s) => s.as_str(),
+        v => return Err(format!("hold {} is no string", v.to_json())),
+    };
+    let rest = h.strip_prefix("after ").unwrap_or(h);
+    let rest = rest.find(" closed ").map_or(rest, |c| &rest[..c]);
+    let pars = match rest {
+        "" => Vec::new(),
+        r => r.split(' ').collect(),
+    };
+    Ok((h, pars))
+}
+
+/// What each item is placed against: the paces, the live sessions' finishes and the item slugs.
+struct Ctx<'a> {
+    t: f64,
+    iphases: &'a Value,
+    trackers: &'a Value,
+    /// The median phases a plan has, for a plan item that names none.
+    ppp: &'a Value,
+    prp: &'a Value,
+    flp: &'a Value,
+    /// tmux target without its pane -> its session's (p50, slow) finish on the schedule.
+    onsch: HashMap<&'a str, (Value, Value)>,
+    active: HashSet<&'a str>,
+}
+
+impl Ctx<'_> {
+    /// The pace an item runs at: its repo's (its tracker's repo, else its project), else the fleet's.
+    fn pace(&self, x: &Value) -> &Value {
+        let project = x.at("project");
+        let repo = match project {
+            Value::Str(p) if self.trackers.at(p).at("repo").truthy() => {
+                self.trackers.at(p).at("repo")
+            }
+            _ => project,
+        };
+        match repo {
+            Value::Str(r) if self.prp.at(r).truthy() => self.prp.at(r),
+            _ => self.flp,
+        }
+    }
+
+    /// The phases an item has: those it names, else its plan's open ones, else the median plan's
+    /// for a plan item, else 1.
+    fn phases(&self, x: &Value, slug: &str) -> Value {
+        let named = match x.at("phases") {
+            Value::Str(s) => s.split(' ').filter(|w| !w.is_empty()).count(),
+            _ => 0,
+        };
+        match named {
+            n if n > 0 => Value::Num(n as f64),
+            _ if self.iphases.at(slug).truthy() => self.iphases.at(slug).clone(),
+            _ if x.at("mode").as_str() == Some("plan") => match self.ppp {
+                Value::Null => Value::Num(1.0),
+                v => v.clone(),
+            },
+            _ => Value::Num(1.0),
+        }
+    }
+
+    /// A running item's finish on the schedule, by its session's tmux target.
+    fn live(&self, x: &Value) -> Result<Option<(Value, Value)>, String> {
+        if x.at("state").as_str() != Some("running") {
+            return Ok(None);
+        }
+        let s = match x.at("session") {
+            v if !v.truthy() => "",
+            Value::Str(s) => s.as_str(),
+            v => return Err(format!("session {} is no string", v.to_json())),
+        };
+        let at = match s.contains(':') {
+            true => s.replacen(':', "/", 1),
+            false => format!("lab/{s}"),
+        };
+        Ok(self.onsch.get(at.as_str()).cloned())
+    }
+
+    /// The queue item as qplace reads it.
+    fn item<'x>(&self, x: &'x Value) -> Result<Item<'x>, String> {
+        let pp = self.pace(x);
+        let (h, pars) = hold_of(x)?;
+        let slug = sample::key(x.at("slug"))?;
+        let start = match x.or("started", x.at("queued")) {
+            Value::Str(s) => clock::from_utc_iso(s).map_or(self.t, |v| v as f64),
+            _ => self.t,
+        };
+        let after_h = h.starts_with("after ");
+        let all_active = pars.iter().all(|p| self.active.contains(p));
+        let why = match x.at("state").as_str() {
+            Some("waiting") => Some("waiting on you".to_string()),
+            Some("review") => Some("on a PR".to_string()),
+            _ if after_h && !all_active => {
+                Some(format!("after {}, which did not finish ok", pars.join(" ")))
+            }
+            _ if !h.is_empty() && !after_h => Some(format!("held: {h}")),
+            _ => None,
+        };
+        Ok(Item {
+            src: x,
+            slug,
+            phases: self.phases(x, slug),
+            p: pp.at("P").f(),
+            s: pp.at("S").f(),
+            basis: pp.at("basis").clone(),
+            start,
+            live: self.live(x)?,
+            after: (after_h && all_active).then(|| pars.iter().map(|p| p.to_string()).collect()),
+            why,
+        })
+    }
+}
+
+fn slow_end(b: &Placed, slug: &str) -> Value {
+    b.at.get(slug).map_or(Value::Null, |x| Value::Num(x.1))
+}
+
+/// The placed items not already on the schedule as a live session, in queue order.
+fn placed(e: &[Item], a: &Placed, b: &Placed) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for x in e.iter().filter(|x| x.live.is_none()) {
+        if let Some(&(start, end)) = a.at.get(x.slug) {
+            rows.push(Value::obj(vec![
+                ("slug", Value::Str(x.slug.to_string())),
+                ("project", x.src.at("project").clone()),
+                ("state", x.state().clone()),
+                ("phases", x.phases.clone()),
+                ("basis", x.basis.clone()),
+                ("start", Value::Num(start)),
+                ("p50", Value::Num(end)),
+                ("slow", slow_end(b, x.slug)),
+            ]));
+        }
+    }
+    rows
+}
+
+/// The items left off: each with its own why, then those queued behind one.
+fn unplaced(e: &[Item], a: &Placed) -> Vec<Value> {
+    let row = |slug: &str, why: &str| {
+        Value::obj(vec![
+            ("slug", Value::Str(slug.to_string())),
+            ("why", Value::Str(why.to_string())),
+        ])
+    };
+    let mut out: Vec<Value> = e
+        .iter()
+        .filter_map(|x| x.why.as_ref().map(|w| row(x.slug, w)))
+        .collect();
+    out.extend(
+        a.behind
+            .iter()
+            .map(|s| row(s, "behind an item that is not scheduled")),
+    );
+    out
+}
+
+/// slug -> {p50, slow}: when each item ends, live or placed.
+fn ends(e: &[Item], a: &Placed, b: &Placed) -> Value {
+    let mut ends = Value::Obj(Vec::new());
+    for x in e {
+        let v = match (&x.live, a.at.get(x.slug)) {
+            (Some((p, s)), _) => vec![("p50", p.clone()), ("slow", s.clone())],
+            (None, Some(&(_, end))) => {
+                vec![("p50", Value::Num(end)), ("slow", slow_end(b, x.slug))]
+            }
+            (None, None) => continue,
+        };
+        ends.put(x.slug, Value::obj(v));
+    }
+    ends
+}
+
 /// The `.items` block: the agent queue's items placed behind the live work.
 fn items(
     i: &Input,
@@ -302,144 +519,30 @@ fn items(
     for x in &it {
         active.insert(sample::key(x.at("slug"))?);
     }
-    let mut prog = Vec::with_capacity(i.progress.len());
-    for r in i.progress {
-        sample::key(r.at("project"))?;
-        prog.push(r);
-    }
-    let byp = sample::paces(
-        prog,
-        |r| r.at("project").clone(),
-        |r| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]),
-    );
-    let every: Vec<f64> = byp.iter().flat_map(|(_, v)| v.iter().copied()).collect();
-    let acc = sample::accuracy(i.scores, i.cal)?;
-    let idx = sample::accuracy_index(&acc);
-    let mut onsch: HashMap<&str, (Value, Value)> = HashMap::new();
+    let (prp, flp) = paces(i, slow)?;
+    let mut onsch = HashMap::new();
     for r in sch {
         let target = sample::key(r.at("target"))?;
         let ends = (r.at("finish_p50").clone(), r.at("finish_slow").clone());
         onsch.insert(strip_pane(target), ends);
     }
-    let k = match i.slots {
-        "" => Value::Num(1.0),
-        // tonumber: queue_slots prints digits only, "02" among them
-        s => s
-            .parse::<f64>()
-            .ok()
-            .filter(|x| x.is_finite())
-            .map(Value::Num)
-            .ok_or_else(|| format!("slots {s:?} is no number"))?,
+    let k = slots_of(i.slots)?;
+    let c = Ctx {
+        t,
+        iphases: i.iphases,
+        trackers: i.map.at("trackers"),
+        ppp,
+        prp: &prp,
+        flp: &flp,
+        onsch,
+        active,
     };
-    let (minb, def) = (i.pace.basis_min, i.pace.default_min);
-    let mut prp = Value::Obj(Vec::new());
-    for (repo, v) in &byp {
-        if v.len() as f64 >= minb {
-            let (m, b) = sample::pace_pick(minb, def, &[("project-median", v)])?;
-            prp.put(repo, pace_of(m, b, &idx, slow)?);
-        }
-    }
-    let (m, b) = sample::pace_pick(minb, def, &[("fleet-median", &every)])?;
-    let flp = pace_of(m, b, &idx, slow)?;
-    let trackers = i.map.at("trackers");
-    let mut e = Vec::with_capacity(it.len());
-    for x in &it {
-        let project = x.at("project");
-        let repo = match project {
-            Value::Str(p) if trackers.at(p).at("repo").truthy() => trackers.at(p).at("repo"),
-            _ => project,
-        };
-        let pp = match repo {
-            Value::Str(r) if prp.at(r).truthy() => prp.at(r),
-            _ => &flp,
-        };
-        let h = match x.at("hold") {
-            v if !v.truthy() => "",
-            Value::Str(s) => s.as_str(),
-            v => return Err(format!("hold {} is no string", v.to_json())),
-        };
-        let rest = h.strip_prefix("after ").unwrap_or(h);
-        let rest = rest.find(" closed ").map_or(rest, |c| &rest[..c]);
-        let pars: Vec<&str> = match rest {
-            "" => Vec::new(),
-            r => r.split(' ').collect(),
-        };
-        let slug = sample::key(x.at("slug"))?;
-        let named = match x.at("phases") {
-            Value::Str(s) => s.split(' ').filter(|w| !w.is_empty()).count(),
-            _ => 0,
-        };
-        let phases = match named {
-            n if n > 0 => Value::Num(n as f64),
-            _ if i.iphases.at(slug).truthy() => i.iphases.at(slug).clone(),
-            _ if x.at("mode").as_str() == Some("plan") => match ppp {
-                Value::Null => Value::Num(1.0),
-                v => v.clone(),
-            },
-            _ => Value::Num(1.0),
-        };
-        let start = match x.or("started", x.at("queued")) {
-            Value::Str(s) => clock::from_utc_iso(s).map_or(t, |v| v as f64),
-            _ => t,
-        };
-        let live = match x.at("state").as_str() {
-            Some("running") => {
-                let s = match x.at("session") {
-                    v if !v.truthy() => "",
-                    Value::Str(s) => s.as_str(),
-                    v => return Err(format!("session {} is no string", v.to_json())),
-                };
-                let at = match s.contains(':') {
-                    true => s.replacen(':', "/", 1),
-                    false => format!("lab/{s}"),
-                };
-                onsch.get(at.as_str()).cloned()
-            }
-            _ => None,
-        };
-        let after_h = h.starts_with("after ");
-        let all_active = pars.iter().all(|p| active.contains(p));
-        let after = (after_h && all_active).then(|| pars.iter().map(|p| p.to_string()).collect());
-        let why = match x.at("state").as_str() {
-            Some("waiting") => Some("waiting on you".to_string()),
-            Some("review") => Some("on a PR".to_string()),
-            _ if after_h && !all_active => {
-                Some(format!("after {}, which did not finish ok", pars.join(" ")))
-            }
-            _ if !h.is_empty() && !after_h => Some(format!("held: {h}")),
-            _ => None,
-        };
-        e.push(Item {
-            src: x,
-            slug,
-            phases,
-            p: pp.at("P").f(),
-            s: pp.at("S").f(),
-            basis: pp.at("basis").clone(),
-            start,
-            live,
-            after,
-            why,
-        });
-    }
-    let kf = k.f();
-    let (a, b) = (qplace(&e, t, kf, false), qplace(&e, t, kf, true));
-    let slow_end = |slug: &str| b.at.get(slug).map_or(Value::Null, |x| Value::Num(x.1));
-    let mut rows = Vec::new();
-    for x in e.iter().filter(|x| x.live.is_none()) {
-        if let Some(&(start, end)) = a.at.get(x.slug) {
-            rows.push(Value::obj(vec![
-                ("slug", Value::Str(x.slug.to_string())),
-                ("project", x.src.at("project").clone()),
-                ("state", x.state().clone()),
-                ("phases", x.phases.clone()),
-                ("basis", x.basis.clone()),
-                ("start", Value::Num(start)),
-                ("p50", Value::Num(end)),
-                ("slow", slow_end(x.slug)),
-            ]));
-        }
-    }
+    let e = it
+        .iter()
+        .map(|x| c.item(x))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (a, b) = (qplace(&e, t, k.f(), false), qplace(&e, t, k.f(), true));
+    let rows = placed(&e, &a, &b);
     let count = |s: &str| {
         Value::Num(
             it.iter()
@@ -447,66 +550,35 @@ fn items(
                 .count() as f64,
         )
     };
-    let mut not_scheduled: Vec<Value> = e
-        .iter()
-        .filter_map(|x| {
-            x.why.as_ref().map(|w| {
-                Value::obj(vec![
-                    ("slug", Value::Str(x.slug.to_string())),
-                    ("why", Value::Str(w.clone())),
-                ])
-            })
-        })
-        .collect();
-    not_scheduled.extend(a.behind.iter().map(|s| {
-        Value::obj(vec![
-            ("slug", Value::Str(s.clone())),
-            (
-                "why",
-                Value::Str("behind an item that is not scheduled".into()),
-            ),
-        ])
-    }));
-    let mut ends = Value::Obj(Vec::new());
-    for x in &e {
-        let v = match (&x.live, a.at.get(x.slug)) {
-            (Some((p, s)), _) => vec![("p50", p.clone()), ("slow", s.clone())],
-            (None, Some(&(_, end))) => vec![("p50", Value::Num(end)), ("slow", slow_end(x.slug))],
-            (None, None) => continue,
-        };
-        ends.put(x.slug, Value::obj(v));
-    }
-    let phases: f64 = rows.iter().map(|r| r.at("phases").f()).sum();
-    let finish_p50 = max_of(rows.iter().map(|r| r.at("p50")));
-    let finish_slow = max_of(rows.iter().map(|r| r.at("slow")));
-    let schedule = json::sort_by(rows, |r| r.at("p50").clone());
-    Ok(Value::obj(vec![
-        ("count", Value::Num(it.len() as f64)),
-        ("running", count("running")),
-        ("queued", count("queued")),
-        ("review", count("review")),
-        ("waiting", count("waiting")),
+    let on = e.iter().filter(|x| x.live.is_some()).count();
+    let mut out = vec![("count", Value::Num(it.len() as f64))];
+    out.extend(["running", "queued", "review", "waiting"].map(|s| (s, count(s))));
+    out.extend([
         ("slots", k),
         ("slots_known", Value::Bool(!i.slots.is_empty())),
+        ("on_schedule", Value::Num(on as f64)),
         (
-            "on_schedule",
-            Value::Num(e.iter().filter(|x| x.live.is_some()).count() as f64),
+            "phases",
+            Value::Num(rows.iter().map(|r| r.at("phases").f()).sum()),
         ),
-        ("phases", Value::Num(phases)),
-        ("finish_p50", finish_p50),
-        ("finish_slow", finish_slow),
-        ("not_scheduled", Value::Arr(not_scheduled)),
-        ("schedule", Value::Arr(schedule)),
-        ("ends", ends),
-        ("pace", Value::obj(vec![("repos", prp), ("fleet", flp)])),
-    ]))
+        ("finish_p50", max_of(rows.iter().map(|r| r.at("p50")))),
+        ("finish_slow", max_of(rows.iter().map(|r| r.at("slow")))),
+        ("not_scheduled", Value::Arr(unplaced(&e, &a))),
+        (
+            "schedule",
+            Value::Arr(json::sort_by(rows, |r| r.at("p50").clone())),
+        ),
+        ("ends", ends(&e, &a, &b)),
+    ]);
+    drop(c);
+    out.push(("pace", Value::obj(vec![("repos", prp), ("fleet", flp)])));
+    Ok(Value::obj(out))
 }
 
-/// forecast_json: the one forecast object, keys in the order the jq built them.
-pub fn forecast(i: &Input) -> Result<Value, String> {
-    let t = i.t as f64;
-    let since = Value::Num(t - i.win * 3600.0);
-    let r24 = sample::median(
+/// The median slot of the scores done in the last window: how much slower than estimated.
+fn slow_ratio(i: &Input) -> Option<f64> {
+    let since = Value::Num(i.t as f64 - i.win * 3600.0);
+    sample::median(
         i.scores
             .iter()
             .filter(|s| json::cmp(s.at("done_epoch"), &since).is_ge())
@@ -514,7 +586,63 @@ pub fn forecast(i: &Input) -> Result<Value, String> {
             .filter(|r| r.truthy())
             .map(Value::f)
             .collect(),
-    );
+    )
+}
+
+/// When the open phases drain at the last window's net flow, null when they do not.
+fn drain(f: &Value, t: f64, open: f64) -> Value {
+    if *f == Value::Null {
+        return Value::Null;
+    }
+    let net = f.at("out_per_h").f() - f.at("net_in_per_h").f();
+    let epoch = match net > 0.0 {
+        true => Value::Num((t + open / net * 3600.0).floor()),
+        false => Value::Null,
+    };
+    Value::obj(vec![
+        ("out_per_h", f.at("out_per_h").clone()),
+        ("in_per_h", f.at("net_in_per_h").clone()),
+        ("epoch", epoch),
+    ])
+}
+
+/// The median of each plan's most phases on record: what a plan not yet read is taken to have.
+fn phases_per_plan(progress: &[Value]) -> Value {
+    let withp: Vec<&Value> = progress
+        .iter()
+        .filter(|r| *r.at("phases_total") != Value::Null)
+        .collect();
+    let plan = |r: &&Value| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]);
+    opt(sample::median(
+        json::group_by(withp, plan)
+            .into_iter()
+            .map(|g| max_of(g.iter().map(|r| r.at("phases_total"))).f())
+            .collect(),
+    ))
+}
+
+/// The board rows queued behind the live work, null when the queue was not asked for.
+fn queue_block(text: &str, ppp: &Value) -> Result<Value, String> {
+    if text.is_empty() {
+        return Ok(Value::Null);
+    }
+    let q = lines(text, "queue")?;
+    let ready = q
+        .iter()
+        .filter(|r| r.at("state").as_str() == Some("ready"))
+        .count();
+    Ok(Value::obj(vec![
+        ("rows", Value::Num(q.len() as f64)),
+        ("ready", Value::Num(ready as f64)),
+        ("phases_per_plan", ppp.clone()),
+        ("phases", Value::Num((q.len() as f64 * ppp.f()).floor())),
+    ]))
+}
+
+/// forecast_json: the one forecast object, keys in the order the jq built them.
+pub fn forecast(i: &Input) -> Result<Value, String> {
+    let t = i.t as f64;
+    let r24 = slow_ratio(i);
     let sch = schedule(i.live, i.t, r24.unwrap_or(1.0), i.names);
     let open: f64 = sch.iter().map(|r| r.at("left").f()).sum();
     let unscheduled = i
@@ -525,50 +653,8 @@ pub fn forecast(i: &Input) -> Result<Value, String> {
                 && (*r.at("phases_total") == Value::Null || *r.at("eta") == Value::Null)
         })
         .count();
-    let drain = match i.flow {
-        Value::Null => Value::Null,
-        f => {
-            let net = f.at("out_per_h").f() - f.at("net_in_per_h").f();
-            let epoch = match net > 0.0 {
-                true => Value::Num((t + open / net * 3600.0).floor()),
-                false => Value::Null,
-            };
-            Value::obj(vec![
-                ("out_per_h", f.at("out_per_h").clone()),
-                ("in_per_h", f.at("net_in_per_h").clone()),
-                ("epoch", epoch),
-            ])
-        }
-    };
-    let q = lines(i.queue, "queue")?;
-    let withp: Vec<&Value> = i
-        .progress
-        .iter()
-        .filter(|r| *r.at("phases_total") != Value::Null)
-        .collect();
-    let plan = |r: &&Value| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]);
-    let ppp = opt(sample::median(
-        json::group_by(withp, plan)
-            .into_iter()
-            .map(|g| max_of(g.iter().map(|r| r.at("phases_total"))).f())
-            .collect(),
-    ));
-    let queue = match i.queue {
-        "" => Value::Null,
-        _ => Value::obj(vec![
-            ("rows", Value::Num(q.len() as f64)),
-            (
-                "ready",
-                Value::Num(
-                    q.iter()
-                        .filter(|r| r.at("state").as_str() == Some("ready"))
-                        .count() as f64,
-                ),
-            ),
-            ("phases_per_plan", ppp.clone()),
-            ("phases", Value::Num((q.len() as f64 * ppp.f()).floor())),
-        ]),
-    };
+    let ppp = phases_per_plan(i.progress);
+    let queue = queue_block(i.queue, &ppp)?;
     let items = match i.items {
         None => Value::Null,
         Some(text) => items(i, text, &sch, r24, &ppp)?,
@@ -583,7 +669,7 @@ pub fn forecast(i: &Input) -> Result<Value, String> {
     ];
     out.extend(fleet_finish(&sch));
     out.extend([
-        ("drain", drain),
+        ("drain", drain(i.flow, t, open)),
         ("queue", queue),
         ("schedule", Value::Arr(sch)),
         ("items", items),
@@ -591,13 +677,13 @@ pub fn forecast(i: &Input) -> Result<Value, String> {
     Ok(Value::obj(out))
 }
 
-/// `fleet-bench forecast` as text: the header, the band, the drain, the agent queue, and the next
-/// ten phases in expected order.
-pub fn text(fc: &Value) -> Result<String, String> {
-    let hm = |v: &Value| flow::hm(v);
-    let zero = Value::Num(0.0);
-    let gt0 = |v: &Value| json::cmp(v, &zero).is_gt();
-    let mut out = Vec::new();
+fn gt0(v: &Value) -> bool {
+    json::cmp(v, &Value::Num(0.0)).is_gt()
+}
+
+/// The forecast's header, its band at both ends and the drain.
+fn head_lines(fc: &Value, out: &mut Vec<String>) {
+    let hm = flow::hm;
     let mut head = format!(
         "forecast {}: {} sessions with a plan, {} phases open",
         hm(fc.at("made_epoch")),
@@ -638,10 +724,14 @@ pub fn text(fc: &Value) -> Result<String, String> {
             d.at("in_per_h").text()
         ),
     });
+}
+
+/// The agent queue's line and what it left unscheduled, then the board rows queued after.
+fn queue_lines(fc: &Value, out: &mut Vec<String>) {
     let i = fc.at("items");
     if *i == Value::Null {
         out.push("  agent queue: unreadable".into());
-    } else if *i.at("count") == zero {
+    } else if *i.at("count") == Value::Num(0.0) {
         out.push("  agent queue: empty".into());
     } else {
         let mut l = format!(
@@ -657,8 +747,8 @@ pub fn text(fc: &Value) -> Result<String, String> {
         if !i.at("schedule").items().is_empty() {
             l += &format!(
                 ": all done by {}, slow {}",
-                hm(i.at("finish_p50")),
-                hm(i.at("finish_slow"))
+                flow::hm(i.at("finish_p50")),
+                flow::hm(i.at("finish_slow"))
             );
         }
         if gt0(i.at("on_schedule")) {
@@ -688,6 +778,10 @@ pub fn text(fc: &Value) -> Result<String, String> {
             q.or("phases_per_plan", &Value::Str("-".into())).text()
         ));
     }
+}
+
+/// What is due now, then the next ten phases and placed items in expected order.
+fn next_lines(fc: &Value, out: &mut Vec<String>) -> Result<(), String> {
     // (t, slow, target, name) of every scheduled phase and placed item
     let mut all: Vec<(&Value, &Value, Value, &Value)> = Vec::new();
     for s in fc.at("schedule").items() {
@@ -700,7 +794,7 @@ pub fn text(fc: &Value) -> Result<String, String> {
             ));
         }
     }
-    for r in i.at("schedule").items() {
+    for r in fc.at("items").at("schedule").items() {
         let target = Value::Str(format!("queue:{}", r.at("project").text()));
         all.push((r.at("p50"), r.at("slow"), target, r.at("slug")));
     }
@@ -729,10 +823,20 @@ pub fn text(fc: &Value) -> Result<String, String> {
         };
         out.push(format!(
             "    {}  (slow {})  {target}  {name}",
-            hm(t),
-            hm(slow)
+            flow::hm(t),
+            flow::hm(slow)
         ));
     }
+    Ok(())
+}
+
+/// `fleet-bench forecast` as text: the header, the band, the drain, the agent queue, and the next
+/// ten phases in expected order.
+pub fn text(fc: &Value) -> Result<String, String> {
+    let mut out = Vec::new();
+    head_lines(fc, &mut out);
+    queue_lines(fc, &mut out);
+    next_lines(fc, &mut out)?;
     Ok(out.iter().map(|l| format!("{l}\n")).collect())
 }
 

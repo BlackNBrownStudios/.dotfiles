@@ -310,11 +310,9 @@ epics_json() {
   jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile plans <(printf '%s\n' "$plans") \
      --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \
-     --slurpfile sc <(epic_scores) \
-     --slurpfile ac <(bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}") \
+     --slurpfile sc <(epic_scores) --slurpfile ac <(bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}") \
      "$JQ_LIB$PLAN_ITEMS_JQ$EPICS_JQ"'
-    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans[0] as $plans
-    | $fc[0] as $fc
+    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans[0] as $plans | $fc[0] as $fc
     | ($base | group_by([.project, .epic]) | map({key: "\(.[0].project)/\(.[0].epic)",
         value: (sort_by(.made_epoch) | last + {n: length})}) | from_entries) as $B
     | ($sc | map({key: "\(.project)/\(.epic)", value: .}) | from_entries) as $S
