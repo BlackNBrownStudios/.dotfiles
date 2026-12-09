@@ -154,7 +154,7 @@ cmd_starved() {
   # and human floors go past the target, so a red item, a standing
   # hold or low water still trips. On 11-11 this tripped 4h at 42 of 25 live sessions. Once the
   # fleet is under its target, a waiting item trips it at once.
-  if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ -z "$stopped$low" ] &&
+  if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ "$TARGET_BY" != unread ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
     echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
     starved_side "$dead" "$kpi"; return
