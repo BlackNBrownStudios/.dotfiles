@@ -594,6 +594,7 @@ def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then
 def hold_key: "fix(hold): \(.name) went red";
 def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end;   # 3 places, null over none
 # landed, rated: the stamped outcome of a done item (agent-queue OUTCOME_JQ); rated is what a landed rate is over
+# landed, rated, sids, prkeys, itemkey and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
 def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
 def sids: (.sessions // "") | split(" ") | map(select(. != ""));
@@ -646,6 +647,7 @@ def id_num: (capture("-(?<n>[0-9]+)$") | .n | tonumber) // null;
 # triage carried in (from its text, else $text, the text of the row); else self-check, the why a hand session row carried before ar-7422 removed that path; else
 # the human, a session (an 8-hex session id) or the writer. A row the record never saw is pre-log when
 # its id is below $logged, the first id the record minted for its project, else unrecorded.
+# src/bench/landed.rs row_source is the copy landed reads until inflow and prio-defaults are ported.
 def row_source($first; $text; $logged; $id):
   def from_class: if . == "" then "triage: no #from" elif . == "dream" or . == "ladder-scout" then "from: \(.)" else "from: item or session" end;
   ($id // "" | id_num) as $num
@@ -982,8 +984,6 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check: a chain watch probe's verdict and evidence
-# shellcheck source=../src/fleet-bench/landed-target.sh
-. "$BENCH_BIN/../src/fleet-bench/landed-target.sh"   # LANDED_JQ: ask_target, the target a landed item takes from its plan or its filer
 # shellcheck source=../src/fleet-bench/kept.sh
 . "$BENCH_BIN/../src/fleet-bench/kept.sh"   # kept: kpi, rules and ledger answered from their last run
 # shellcheck source=../src/fleet-bench/chain-plans.sh

@@ -547,49 +547,14 @@ cmd_models() {
 # skills_json <now>: per skill, the queue items finished in the last BENCH_QUEUE_DAYS days whose
 # sessions ran it (outcome rows' uses.skills, and uses.slash naming a dir in BENCH_SKILLS_DIR, so a
 # dispatched /one-shot counts), joined to what came of them. Landed, unrated and the CI columns read
-# as in models_json; the other columns and the two extra rows: the fleet-bench skill, `skills`.
+# as in models_json; the other columns and the two extra rows: the fleet-bench skill, `skills`. The
+# store op (src/bench/skills.rs) scores; this gathers what it reads.
 skills_json() {
-  local since reds read=true names REDS_DAYS=$BENCH_QUEUE_DAYS; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
-  reds=$(reds_json "$1") || read=false   # reds_json said why; the reds columns read ?, the rest stands
-  names=$(find -L "$BENCH_SKILLS_DIR" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null \
-    | awk -F/ '{print $(NF-1)}' | jq -Rsc 'split("\n") | map(select(. != ""))')
-  # bounded: a numeric setting; a number, flag or timestamp
-  jq -cn --argjson days "$BENCH_QUEUE_DAYS" --slurpfile names <(printf '%s\n' "$names") --argjson read "$read" \
-     --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
-     --slurpfile o <(outcomes_by_session '{uses, prs}') \
-     --slurpfile reds <(printf '%s\n' "$reds" | jq -cs 'map(select(.slug and (.cleanup | not)) | {key: .slug, value: .outcome}) | from_entries') \
-     --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) "$JQ_LIB"'
-    def bare: sub("^[^:]+:"; "");
-    ($o[0] // {}) as $o | ($reds[0] // {}) as $r | ($ci | INDEX(itemkey)) as $cix
-    | ($items | map(prkeys as $pk | (sids | map($o[.] // empty)) as $rows
-        | {outcome, landed: landed, pk: $pk,
-           skills: ([$rows[] | (.uses.skills // {} | keys[] | bare), (.uses.slash // {} | keys[] | bare | select(IN($names[0][])))] | unique),
-           reverted: any($rows[] | .prs // [] | .[]; .reverted == true and (itemkey | IN($pk[]))),
-           tried: ((.fix_tries // "") != ""), red: $r[.slug]})) as $done
-    | def score($name; $it):
-        ($it | map(select(.outcome != "cancelled"))) as $n
-        | ($n | map(select(.landed))) as $l
-        | ($n | map(select(rated)) | length) as $rated
-        | [$l | map(.pk[]) | unique[] | $cix[.] // empty] as $cr
-        | ($cr | map(select(ran_gate))) as $ran
-        | ($n | map(select(.tried))) as $tried
-        | ($n | map(select(.red == "fixed"))) as $rok
-        | ($n | map(select(.red | IN("still red", "came back")))) as $rbad
-        | {skill: $name, items: ($n | length), cancelled: (($it | length) - ($n | length)),
-           landed: ($l | length), rated: $rated, landed_rate: ratio($l | length; $rated),
-           failed: ($n | map(select(.outcome == "failed")) | length),
-           held: ($l | map(select(.reverted | not)) | length), held_rate: ratio($l | map(select(.reverted | not)) | length; $l | length),
-           ci_prs: ($cr | length), ci_red_per_pr: ratio($cr | map(.ci_red // 0) | add // 0; $cr | length),
-           gated: ($ran | length), first_pass: ($ran | map(select(first_try)) | length),
-           first_pass_share: ratio($ran | map(select(first_try)) | length; $ran | length),
-           fix_tried: ($tried | length), fixed: ($tried | map(select(.landed)) | length),
-           fixed_rate: ratio($tried | map(select(.landed)) | length; $tried | length),
-           reds: (if $read then ($rok + $rbad) | length else null end), reds_held: (if $read then $rok | length else null end),
-           reds_held_rate: (if $read then ratio($rok | length; ($rok + $rbad) | length) else null end)};
-      {days: $days,
-       skills: ([score("all items"; $done)]
-         + ($done | map(.skills[]) | unique | map(. as $s | score($s; $done | map(select(.skills | index($s))))) | sort_by(-.items, .skill))
-         + [score("none recorded"; $done | map(select(.skills == [])))])}'
+  local since reds nored= REDS_DAYS=$BENCH_QUEUE_DAYS; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
+  reds=$(reds_json "$1") || nored=1   # reds_json said why; the reds columns read ?, the rest stands
+  bench_store skills-json --days "$BENCH_QUEUE_DAYS" --skills-dir "$BENCH_SKILLS_DIR" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
+    --items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
+    --reds <(printf '%s\n' "$reds") ${nored:+--no-reds} --ci "$CI"
 }
 
 cmd_skills() {
@@ -604,20 +569,7 @@ cmd_skills() {
   done
   j=$(skills_json "$(now)") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
-  echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days, by each skill their sessions ran (outcome rows' Skill calls and skill slash commands). Each ratio carries its count: held is landed with its PR not reverted, CI red is red CI runs per landed PR with a pr-ci row, first pass the share of those green at the gate first time, fixed is landed after a fix-ci try, reds held is a red fix that \`fleet-bench reds\` reads fixed (? when it cannot be read). Counts, not a grade: skills ran different tasks."
-  echo
-  echo "| Skill | Items | Cancelled | Landed | Failed | Held | CI red | First pass | Fixed after fix-ci | Reds held |"
-  echo "|---|---|---|---|---|---|---|---|---|---|"
-  jq -r 'def c($r; $a; $b): if $b == 0 then "-" else "\($r) (\($a)/\($b))" end;
-    .skills[] | "| \(.skill) | \(.items) | \(.cancelled) | \(c(.landed_rate; .landed; .rated)) | \(.failed) | \(c(.held_rate; .held; .landed)) | \(if .ci_prs == 0 then "-" else "\(.ci_red_per_pr) (\(.ci_prs) PRs)" end) | \(c(.first_pass_share; .first_pass; .gated)) | \(c(.fixed_rate; .fixed; .fix_tried)) | \(if .reds == null then "?" else c(.reds_held_rate; .reds_held; .reds) end) |"' <<<"$j"
-}
-
-# landed_events -> the chain event log's events that say where a row came from or what it is for
-# (added, filed, tagged), one {action, from, id, ts, by, origin, why, text} a line; rc 1 unreadable
-landed_events() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  { grep -hE '"action":"(added|filed|tagged)"' "$BENCH_INGEST" || :; } \
-    | jq -Rc 'fromjson? | select((.id // "") != "" and (.from // "") != "") | {action, from, id, ts, by, origin, why, text}'
+  bench_store skills-table <<<"$j"
 }
 
 # landed_json <now> <project>: every queue item of the project finished ok with a PR in the last
@@ -626,78 +578,25 @@ landed_events() {
 # phase for an item of a plan chain, else untyped. source is its board row's (row_source, the rule inflow counts by; no row). target
 # is the first that holds: kpi (a claim in effect.jsonl names its row or item:<slug>, or the row carried
 # #kpi/), red (a red item: its red tag, a red( task, or a reds row), requested (#requested or
-# #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (ask_target in
-# landed-target.sh: its plan's other phases' rows, then what filed it: the human is requested, a board row or an item is
-# that one's target, a session is session, its own filing with no ask recorded), none. The row's tags are folded from
+# #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (its plan's other
+# phases' rows, then what filed it: the human is requested, a board row or an item is that one's target, a session is
+# session, its own filing with no ask recorded; ask_target in src/bench/landed.rs), none. The row's tags are folded from
 # its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#.
 # Per group: landed, share, dollars (gateway beats list, as in models_json) and their share, held (no
 # outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
-# ended (`reds`; null when reds cannot be read). Counted, never judged.
+# ended (`reds`; null when reds cannot be read). Counted, never judged. The store op (src/bench/landed.rs)
+# scores; this gathers what it reads.
 landed_json() {
-  local t="$1" p="$2" since items reds read=true REDS_DAYS=$LANDED_DAYS
+  local t="$1" p="$2" since items reds nored= REDS_DAYS=$LANDED_DAYS
   since=$(( t - LANDED_DAYS * 86400 ))
   [ -r "$BENCH_INGEST" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
     || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
   # reds_queue_lines reads the done items by the day they finished, the same days as above
-  reds=$(reds_json "$t") || read=false   # reds_json said why; the reds columns read null, the rest stands
-  # bounded: a numeric setting; a number, flag or timestamp
-  jq -cn --arg p "$p" --argjson days "$LANDED_DAYS" --argjson read "$read" --argjson since "$since" --argjson t "$t" \
-     --slurpfile items <(printf '%s\n' "$items") \
-     --slurpfile ev <(landed_events) \
-     --slurpfile o <(outcomes_by_session '.prs // []') \
-     --slurpfile eff <(effect_lines | jq -c 'select(.subject and .kpi)') \
-     --slurpfile reds <(printf '%s\n' "$reds" | jq -c 'select(.slug and (.cleanup | not)) | {slug, outcome}') "$JQ_LIB$LANDED_JQ"'
-    def sids: (.sessions // "") | split(" ") | map(select(. != ""));
-    def usd: [.gateway_cost_usd, .cost_usd] | map(select(. != null and . != "") | tonumber? ) | first;
-    ($o[0] // {}) as $o
-    | ($reds | map({key: .slug, value: .outcome}) | from_entries) as $red
-    | ($ev | group_by("\(.from):\(.id)") | map({key: "\(.[0].from):\(.[0].id)", value: .}) | from_entries) as $by
-    # the first id the record minted, per project and id prefix: a triage file can carry the id of another board
-    | def series: "\(.from):\(.id | sub("-[0-9]+$"; ""))";
-      ($ev | map(select(.action == "added" or .action == "filed")) | group_by(series)
-        | map({key: (.[0] | series), value: (map(.id | id_num | numbers) | min)}) | from_entries) as $logged
-    | ([$ev[] | .ts[0:10]] | min) as $began
-    | ($eff | map(select(.type == "claim"))) as $claims
-    | ($eff | map(select(.type == "verdict")) | group_by([.subject, .kpi]) | map({key: "\(.[0].subject) \(.[0].kpi)", value: (sort_by(.at) | last | .verdict)}) | from_entries) as $verdict
-    | [$items[] | select(.project == $p and landed)
-       | select(.finished | ep | . != null and . >= $since and . <= $t)
-       | . as $it | (rowkey // "") as $rk | ($rk | split(":")) as [$rp, $rid]
-       | ($by[$rk] // []) as $evs
-       | ($evs | map(select(.action == "added" or .action == "filed")) | sort_by(.ts) | first) as $first
-       | ($evs | fold) as $tags
-       | ([$claims[] | select(.subject == $rid or .subject == "item:\($it.slug)")] | unique_by(.kpi)
-          | map({kpi, verdict: ($verdict["\(.subject) \(.kpi)"] // "pending")})) as $kc
-       | ((.tags // "" | split(" ") | index("red")) != null or (.task // "" | test("^red\\(")) or $red[.slug] != null) as $isred
-       | ([$tags[] | select(startswith("why/"))] | last) as $why
-       | prkeys as $pk
-       | {slug, row: (if $rk == "" then null else $rk end), pr, finished,
-          kind: (if (.type // "") != "" then .type elif (.plan // "") != "" then "plan phase" else "untyped" end),
-          source: (if $rk == "" then "no row" else row_source($first; null; $logged[{from: $rp, id: $rid} | series] // 0; $rid) end),
-          target: (if ($kc | length) > 0 or any($tags[]; startswith("kpi/")) then "kpi"
-                   elif $isred then "red"
-                   elif ($tags | index("requested")) or $why == "why/requested" then "requested"
-                   elif $why != null then $why else (ask_target($it; 2; $items; $by; $claims) // "none") end),
-          cost_usd: usd, work_min: (.work_min // "" | tonumber? // null),
-          reverted: any(sids[] | $o[.] // [] | .[]; .reverted == true and (itemkey | IN($pk[]))),
-          kpis: $kc, red: (if $isred then $red[.slug] // "unread" else null end)}] as $rows
-    | ($rows | length) as $n | ($rows | map(.cost_usd // 0) | add // 0) as $usd
-    | def score($k): group_by(.[$k]) | map(. as $g | ($g | map(.cost_usd // 0) | add) as $c
-        | {($k): $g[0][$k], landed: length, share: ratio(length; $n), cost_usd: ($c | round2), cost_share: ratio($c; $usd),
-           priced: ($g | map(select(.cost_usd != null)) | length),
-           held: ($g | map(select(.reverted | not)) | length), reverted: ($g | map(select(.reverted)) | length),
-           kpi_claims: ($g | map(.kpis[]) | length),
-           kpi_improved: ($g | map(.kpis[] | select(.verdict == "improved")) | length),
-           kpi_regressed: ($g | map(.kpis[] | select(.verdict == "regressed")) | length),
-           kpi_pending: ($g | map(.kpis[] | select(.verdict == "pending")) | length),
-           reds: ($g | map(select(.red != null)) | length),
-           reds_fixed: (if $read then $g | map(select(.red == "fixed")) | length else null end),
-           reds_back: (if $read then $g | map(select(.red | IN("still red", "came back"))) | length else null end)})
-        | sort_by(-.landed, .[$k]);
-      {project: $p, days: $days, ingest_since: $began, landed: $n, cost_usd: ($usd | round2),
-       priced: ($rows | map(select(.cost_usd != null)) | length), reds_read: $read,
-       by_kind: ($rows | score("kind")), by_source: ($rows | score("source")), by_target: ($rows | score("target")),
-       rows: $rows}'
+  reds=$(reds_json "$t") || nored=1   # reds_json said why; the reds columns read null, the rest stands
+  bench_store landed-json --project "$p" --days "$LANDED_DAYS" --now "$t" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
+    --ingest "$BENCH_INGEST" --items <(printf '%s\n' "$items") --effect <(effect_lines) \
+    --reds <(printf '%s\n' "$reds") ${nored:+--no-reds}
 }
 
 # landed [--project P] [--days N] [--json]: what the work that landed was, where it came from, what it
@@ -715,16 +614,7 @@ cmd_landed() {
   done
   j=$(landed_json "$(now)" "$p") || return 1
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
-  jq -r 'def c($a; $b): if $b == 0 then "-" else "\($a)/\($b)" end;
-    def kpi: if .kpi_claims == 0 then "-" else "\(.kpi_claims) (\(.kpi_improved) improved, \(.kpi_regressed) regressed, \(.kpi_pending) pending)" end;
-    def reds: if .reds == 0 then "-" elif .reds_fixed == null then "\(.reds) (?)" else "\(.reds) (\(.reds_fixed) fixed, \(.reds_back) red again)" end;
-    def table($k; $name; $rows):
-      "", "By \($name):", "",
-      "| \($name | ascii_downcase) | Landed | Share | Cost | Cost share | Held | KPI claims | Reds |",
-      "|---|---|---|---|---|---|---|---|",
-      ($rows[] | "| \(.[$k]) | \(.landed) | \(.share // "-") | $\(.cost_usd) | \(.cost_share // "-") | \(c(.held; .landed)) | \(kpi) | \(reds) |");
-    "landed \(.project): \(.landed) items finished ok with a PR in the last \(.days) days, $\(.cost_usd) (\(.priced) priced). Source reads the chain event log, which starts \(.ingest_since // "nowhere"): a row filed before it is pre-log.",
-    table("kind"; "Kind"; .by_kind), table("source"; "Source"; .by_source), table("target"; "Target"; .by_target)' <<<"$j"
+  bench_store landed-table <<<"$j"
 }
 
 # source_attr <now> -> every claude-acct source over the last BENCH_QUEUE_DAYS, and which source each

@@ -1383,7 +1383,6 @@ fleet-bench	trainee_section	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_models	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	skills_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_skills	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	landed_events	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	landed_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_landed	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	source_attr	.local/src/fleet-bench/lib/kpi.sh
