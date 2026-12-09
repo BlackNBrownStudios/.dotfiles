@@ -3,15 +3,9 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # wants_stats <now> -> {total, unstamped, by_project: {<from>: {total, unstamped}}} over the last
-# CHAIN_DAYS of the notes ingest record; nothing and a failure when the record cannot be read.
-wants_stats() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  jq -Rnc --arg since "$(date -d "@$(( $1 - CHAIN_DAYS * 86400 ))" +%F)" --argjson fix "$FIX_SINCE" "$JQ_LIB"'
-    [inputs | fromjson? | ((.want // "") != "") as $want | select((.ts // "")[0:10] >= $since and ($fix == 0 or (((.ts | epoch) // $fix) >= $fix)) and .lane == "agent" and (.action | IN("added", "filed")) and (human_writer or $want))
-         | {from: (.from // "?"), stamped: ($want or ((.text // "") | test("#requested")))}] as $w
-    | {total: ($w | length), unstamped: ($w | map(select(.stamped | not)) | length),
-       by_project: ($w | group_by(.from) | map({key: .[0].from, value: {total: length, unstamped: map(select(.stamped | not)) | length}}) | from_entries)}' "$BENCH_INGEST"
-}
+# CHAIN_DAYS of the notes ingest record (`fleet-bench store wants-stats`, src/bench/wants.rs); nothing and
+# a failure when the record cannot be read (its caller says so, so the op's own message is not shown).
+wants_stats() { bench_store wants-stats --ingest "$BENCH_INGEST" --now "$1" --days "$CHAIN_DAYS" --fix-since "$FIX_SINCE" 2>/dev/null; }
 
 # lead_time_json <now> -> {hours, p50, at_merge, in_release, unreleased, unknown}: request to live
 # for the items the human asked for (from: human) with merge proof, finished in the last
@@ -23,61 +17,34 @@ wants_stats() {
 # CHAIN_DAYS; unreleased counts the merged ones no tag holds yet, unknown the ones whose commit
 # the checkout lacks (one of an item's merges in another repo makes it unknown too), both over
 # the whole BENCH_LEAD_DAYS. A failure when the queue or the
-# release graph cannot be read.
+# release graph cannot be read. The reads are gathered here and computed by `fleet-bench store
+# lead-time-json` (src/bench/lead.rs); `lead-queries` names the projects release-state is asked about.
 lead_time_json() {
-  local t=$1 items graph rel deployed p released=() shas
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" 2>/dev/null \
-    | jq -sc 'map(select(.from == "human" and (.merged // "") != "") | {project, merged, queued, finished})') || return 1
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads lead_time_json "$@"; return; }
+  local t=$1 d n=0 q
+  d=$(mktemp -d "$BENCH_READ_CACHE/lead.XXXXXX") && mkdir "$d/released" || return 1
+  # a failed read leaves what it printed: the op reads a snapshot that did not read as an error
+  bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" > "$d/items" 2>/dev/null || :
   # hub exits 1 on any fault, a channel not probed included, so its exit says nothing here: a read
-  # with no rows and an error is a snapshot that did not read.
-  graph=$(bench_read $BENCH_RELEASES_CMD 2>/dev/null)
-  rel=$(jq -ce 'if (.rows | length) == 0 and (.errors | length) > 0 then error("unread") else [.rows[].project] | unique end' <<<"$graph") || return 1
-  # {project: {tag: the first deploy's epoch, null when none is recorded}}
-  deployed=$(jq -c '[.apps[]? | {key: .project, value: ([.history[]? | {key: .tag, value: ([.reached[]?.at | values] | min)}] | from_entries)}] | from_entries' <<<"$graph") || return 1
-  for p in $(jq -r --argjson r "$rel" '[.[].project | select(IN($r[]))] | unique[]' <<<"$items"); do
-    mapfile -t shas < <(jq -r --arg p "$p" '.[] | select(.project == $p) | .merged | splits(" +") | select(. != "")' <<<"$items")
-    released+=("$($BENCH_RELEASED_CMD "$p" "${shas[@]}" 2>/dev/null | jq -sc .)")
-  done
-  jq -c --argjson t "$t" --argjson days "$CHAIN_DAYS" --argjson r "$rel" --argjson d "$deployed" \
-     --slurpfile x <(printf '%s\n' "${released[@]}" '[]') "$JQ_LIB"'
-    . as $a | ($x | add | map(select(.sha)) | INDEX(.sha)) as $tag
-    | [$a[] | [.merged | splits(" +") | select(. != "")] as $s | .project as $p
-       | (.queued | ep) as $q
-       | if (.project | IN($r[])) | not then {kind: "at_merge", at: (.finished | ep)}
-         elif any($s[]; $tag[.] == null or $tag[.].error != null) then {kind: "unknown"}
-         elif any($s[]; $tag[.].at == null) then {kind: "unreleased"}
-         else {kind: "in_release", at: ([$s[] | $tag[.] | $d[$p][.tag] // .at] | max)} end
-       | . + {q: $q}] as $rows
-    | ($rows | map(select(.at != null and .q != null and .at > $t - $days * 86400 and .at <= $t))) as $live
-    | ($live | map((.at - .q) / 3600 | round1)) as $h
-    | {hours: $h, p50: ($h | median | if . == null then null else round1 end),
-       at_merge: ($live | map(select(.kind == "at_merge")) | length),
-       in_release: ($live | map(select(.kind == "in_release")) | length),
-       unreleased: ($rows | map(select(.kind == "unreleased")) | length),
-       unknown: ($rows | map(select(.kind == "unknown")) | length)}' <<<"$items"
+  # with no rows and an error is a snapshot that did not read (the op says so).
+  bench_read $BENCH_RELEASES_CMD > "$d/graph" 2>/dev/null || :
+  bench_store lead-queries --items "$d/items" --graph "$d/graph" > "$d/queries" 2>/dev/null || return 1
+  while read -ra q; do
+    n=$((n + 1))
+    $BENCH_RELEASED_CMD "${q[@]}" > "$d/released/$(printf %04d "$n")" 2>/dev/null || :
+  done < "$d/queries"
+  bench_store lead-time-json --now "$t" --days "$CHAIN_DAYS" --items "$d/items" --graph "$d/graph" --released-dir "$d/released" 2>/dev/null
 }
 
 # lead_untrusted <key=value lines> -> one "<kpi> <value> (min <bound>)" line per BENCH_LEAD_TRUST
 # KPI that is unread, has no min in kpi-thresholds, or sits under it; nothing when all hold, and
 # request_to_live_h reads its value only then (a lead time over a ledger that misses half the
 # merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge.
-lead_untrusted() {
-  local kv=$1 k v min bars
-  bars=$(kpi_lines)
-  for k in $BENCH_LEAD_TRUST; do
-    v=$(sed -n "s/^$k=//p" <<<"$kv" | tail -1)
-    [ "$v" != - ] || continue
-    min=$(sed -n "s/^${k}_min=//p" <<<"$bars" | tail -1)
-    if [ -z "$min" ]; then echo "$k ${v:-?} (no min)"
-    elif ! awk -v v="$v" -v m="$min" 'BEGIN { exit !(v ~ /^[0-9.]+$/ && v + 0 >= m + 0) }'; then echo "$k ${v:-?} (min $min)"; fi
-  done
-}
+lead_untrusted() { bench_store lead-untrusted --kv <(printf '%s\n' "$1") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST"; }
 
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
-oldest_requested() {
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -c --argjson t "$1" "$JQ_LIB"'.rows // [] | oldest_request($t)' 2>/dev/null
-}
+oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldest-requested --now "$1" 2>/dev/null; }
 
 # chain_notes <now> <chain json>: the lines under the chain table that say which rows sit behind
 # its numbers, the lead time's raw value while its trust KPIs hold it at ? among them

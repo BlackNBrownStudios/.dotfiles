@@ -5,5 +5,7 @@ pub mod board;
 pub mod cli;
 pub mod flow;
 pub mod kpi;
+pub mod lead;
 pub mod outcomes;
 pub mod pipeline;
+pub mod wants;
