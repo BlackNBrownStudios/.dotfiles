@@ -112,6 +112,11 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.doesNotMatch(drawStrip(rail(), null, "inbox"), />open</, "the inbox's panel is its waiting lines on Flow, no link");
 });
 
+test("the page head says human in loop while human.in_loop is on, and nothing while it is off (ar-8563)", () => {
+  assert.doesNotMatch(drawStrip(rail()), /human in loop/, "off says nothing");
+  assert.match(drawStrip(rail({ human_in_loop: true })), /<span class="muted fnote"><span class="cchip state warn">Human in loop: on<\/span> as of 10:20/);
+});
+
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
   const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
