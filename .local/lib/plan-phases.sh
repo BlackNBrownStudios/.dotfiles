@@ -51,7 +51,7 @@ plan_phases() {
 }
 
 # plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
-# checklist (or no file) has none. The one test plans_loose and plans_orphaned share.
+# checklist (or no file) has none. plans_orphaned asks it; whether a plan is live work at all is plan_open.
 plan_has_open_phase() {
   plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
 }
@@ -512,8 +512,9 @@ plan_next_label() {
 # approved plan owns no phase for: a row tagged `#of/<its epic:>` while the plan still has an open phase, or one a
 # queue item naming the plan filed (`#from/<item>` in the chain event log), that no plan's phase takes
 # (plan_taken_rows). Found work a plan has not taken: dispatch files it a phase (reconcile_plans), and fleet-bench
-# counts it (plan_rows_loose). A plan with every phase landed claims no row of its epic: that row is the epic's own
-# work and already waits on the board, so a phase for it was a twin (2026-11-29: 96 filed, 92 dropped as dups). The plans are
+# counts it (plan_rows_loose). A finished plan (plan_open: every phase landed, or no checklist and a `## Results`)
+# claims no row of its epic: that row is the epic's own work and already waits on the board, so a phase for it was a
+# twin (2026-11-29: 96 filed, 92 dropped as dups). Nor does a plan claim the rows of a standing epic it names. The plans are
 # the newest approval of each file name within PLAN_LEDGER_DAYS, newest first, none superseded; a row goes to
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
 # (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
@@ -526,6 +527,17 @@ plans_loose() {
   _plans_loose "$tmp" "$@" || rc=$?
   rm -rf -- "$tmp"
   return "$rc"
+}
+
+# _board_standing_epics <board json file> -> a JSON array of the id of each system's standing epic, `epic(<system>):
+# <system> to standard` (notes-cli standing.rs). Every typed row with no feature epic is linked under one, so a plan
+# naming one (no feature epic fit its one change) claims only the rows its items filed, never the whole system's
+# (2026-12-08: 62 of 77 loose rows sat under six standing epics). Fails when the board does not parse.
+_board_standing_epics() {
+  jq -c '[.rows[] | select(.type == "epic" and (.id // "") != "")
+    | ((.text // "") | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "") | gsub("(^|\\s)#[^\\s]+"; "")
+       | capture("^epic\\((?<a>[^)]+)\\):\\s*(?<t>.*[^\\s])\\s*$")) as $c
+    | select(($c.t | ascii_downcase) == (($c.a | ascii_downcase) + " to standard")) | .id]' "$1"
 }
 
 _plans_loose() {
@@ -552,13 +564,14 @@ _plans_loose() {
     if grep -q '^epic:' "$p" 2>/dev/null; then epic="$(_epic_line epic "$p")"; fi
     [ -n "$epic" ] || jq -e --arg b "$base" '(.by_base[$b] // []) | length > 0' "$tmp/items" >/dev/null || continue
     plan_superseded "$p" && continue
-    # a finished plan owns no row of its epic: the epic's later rows are the epic's own work, already on the board
-    # (a plan with no `## Phases` checklist is not finished by that, so it keeps its claim)
-    open=true; ! grep -Eq '^## Phases([[:space:]]|$)' "$p" 2>/dev/null || plan_has_open_phase "$p" || open=false
-    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --slurpfile o <(printf '%s\n' "$open") '{plan: $p, base: $b, epic: $e, open: $o[0]}' >> "$tmp/plans"
+    # a finished plan (plan_open's one test) owns no row of its epic: the epic's later rows are its own work, already
+    # on the board (2026-12-08: one-change plans with Results held 58 of 113 loose rows)
+    open=true; plan_open "$p" || open=false
+    # bounded: a flag
+    jq -nc --arg p "$p" --arg b "$base" --arg e "$epic" --argjson o "$open" '{plan: $p, base: $b, epic: $e, open: $o}' >> "$tmp/plans"
   done < "$tmp/files"
   [ -s "$tmp/plans" ] || return 0
-  notes board --json > "$tmp/board" 2>/dev/null && [ -s "$tmp/board" ] || return 1
+  notes board --json > "$tmp/board" 2>/dev/null && [ -s "$tmp/board" ] && _board_standing_epics "$tmp/board" > "$tmp/standing" || return 1
   jq -c --arg phase_re "$_PLAN_PHASE_ROW_RE" '
     if (.rows | type) != "array" then error("no rows") else
     [.rows[] | select(.state == "open" and (.lane // "agent") == "agent" and .type != "epic" and (.id // "") != "")
@@ -573,12 +586,12 @@ _plans_loose() {
        elif $e.action == "filed" then [($e.text // "") | scan("(?:^|\\s)#from/([^\\s]+)") | .[0]] else [] end) as $by
       | reduce $by[] as $s (.; .[$s] += [$e.id]))' > "$tmp/filed"
   st=("${PIPESTATUS[@]}"); [ "${st[0]}" = 0 ] && [ "${st[1]}" = 0 ] || return 1
-  jq -c --slurpfile rows "$tmp/rows" --slurpfile filed "$tmp/filed" --slurpfile ix "$tmp/items" '
+  jq -c --slurpfile rows "$tmp/rows" --slurpfile filed "$tmp/filed" --slurpfile ix "$tmp/items" --slurpfile st "$tmp/standing" '
     ($ix[0].by_base[.base] // []) as $slugs
     | ([$slugs[] | ($ix[0].row[.] // "") | select(. != "")]) as $own
     | ([$slugs[] | ($filed[0][.] // [])[]] | unique) as $filedids
     | . as $pl | $rows[0][]
-    | select(((.parent == $pl.epic and $pl.epic != "" and $pl.open) or (.id | IN($filedids[]))) and (.id | IN($own[]) | not))
+    | select(((.parent == $pl.epic and $pl.epic != "" and $pl.open and ($pl.epic | IN($st[0][]) | not)) or (.id | IN($filedids[]))) and (.id | IN($own[]) | not))
     | {plan: $pl.plan, row: .id, project, title}' "$tmp/plans" > "$tmp/cand" || return 1
   [ -s "$tmp/cand" ] || return 0
   # a row any of these plans takes is owned, whichever plan found it loose

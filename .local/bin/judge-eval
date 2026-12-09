@@ -321,12 +321,15 @@ JQ_EVAL="$JQ_EPOCH"'
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
          answered_at: (if $t == null then null else $t.ts end), judge_call: "",
          outcome: (if ($now - $f.e) < $settle then "pending" elif $t != null then "fp" else "tp" end)};
-   # Triage: each row the triager filed (`by` its runner name, or no writer on events from before
-   # the record named the runner).
-   [$ev[] | select(.action == "filed" and ((.by // "human") | IN("", "human", "inbox-triage"))) | untouched("triage-untouched")] as $triagerows
    # Ask sweep: each row its model filed, known by the quote it carries (SWEEP_ROW_RE), whoever ran
    # it. Its plan rows carry none, since no model wrote them, and the planner wrote a row split from one.
-   | [$ev[] | select(.action == "added" and ((.text // "") | test($sweepre) and (contains("#of/") | not))) | untouched("sweep-untouched")] as $sweeprows
+   # A row it sends to the outbox comes back as a filed event by inbox-triage (file_row rc 4); the quote
+   # marks it a sweep row, never a triage row (3 of 7 sweep rows in the 28 days to 2026-12-08).
+   def sweep_row: (.text // "") | test($sweepre) and (contains("#of/") | not);
+   # Triage: each row the triager filed (`by` its runner name, or no writer on events from before
+   # the record named the runner).
+   [$ev[] | select(.action == "filed" and ((.by // "human") | IN("", "human", "inbox-triage")) and (sweep_row | not)) | untouched("triage-untouched")] as $triagerows
+   | [$ev[] | select((.action == "added" or .action == "filed") and sweep_row) | untouched("sweep-untouched")] as $sweeprows
    # Plan: each row the planner planned, right when it (or a row split from it in the same run)
    # starts before any re-split: a later plan, or a row split from it by someone else after it.
    | [$plans[] | min_by(.e) as $p
