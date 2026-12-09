@@ -223,7 +223,7 @@ const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
 // a cache that landed a refresh marks only the keys made from it stale.
 const QUERY_READY = {
   "/api/home": ["home", "infra", "queue"],
-  "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card"],
+  "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card", "flow-counts", "trader-card"],
   "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
   "/api/flow": FLOW_CACHES,
@@ -277,7 +277,7 @@ const QUERY_READY = {
   "/api/sprints/page": ["sprints-page", "queue", "queue-stats"],
   "/api/sprints/across": ["sprints-across", "queue", "queue-stats"],
   "/api/vitals": ["infra"],
-  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "home"],
+  "/api/overview": ["infra", "queue", "queue-stats", "queue-verdict", "session-table", "agents", "alerts", "costs", "schedules", "projects", "board", "releases-card", "flow-counts", "trader-card", "home"],
   "/api/home/waiting": ["home", "infra", "queue", "queue-stats", "board"],
   "/api/agents": ["agents"],
   "/api/queue/history": ["item-history"],

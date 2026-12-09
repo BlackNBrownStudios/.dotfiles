@@ -105,3 +105,30 @@ nudge() {
   assert_success
   assert_output ''
 }
+
+# sub_nudge ID INPUT AGENT: the hook's output for a subagent's Read: transcript_path names the main
+# session's file (empty here), and the calls are in subagents/agent-AGENT.jsonl beside it
+sub_nudge() {
+  jq -nc --arg t "$D/main.jsonl" --arg id "$1" --argjson i "$2" --arg a "$3" --arg d "$D" \
+    '{hook_event_name:"PostToolUse", transcript_path:$t, agent_id:$a, tool_use_id:$id, tool_name:"Read", tool_input:$i, cwd:$d}' \
+    | python3 "$HOOK" | jq -r '.hookSpecificOutput.additionalContext // empty'
+}
+
+@test "a subagent's pair is read from its own transcript, not the main session's" {
+  : > "$D/main.jsonl"
+  mkdir -p "$D/main/subagents"
+  T="$D/main/subagents/agent-a1.jsonl"
+  grep_hit m1
+  call m2 r1 Read "$R30"
+  run sub_nudge r1 "$R30" a1
+  assert_output --partial 'locate-read-nudge: '
+}
+
+@test "negative control: a subagent with no transcript of its own gets nothing, not the main session's pair" {
+  grep_hit m1
+  call m2 r1 Read "$R30"
+  cp "$T" "$D/main.jsonl"
+  run sub_nudge r1 "$R30" a2
+  assert_success
+  assert_output ''
+}
