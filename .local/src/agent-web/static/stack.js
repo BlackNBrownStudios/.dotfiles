@@ -136,7 +136,7 @@ function flowDetail(r) {
   return `<tr class="wdet"><td colspan="${Object.keys(FLOW_COLS).length}"><div class="sdet flowdoc">${flowHead(r)}${why}${body}</div></td></tr>`;
 }
 async function flowLoad(name) {
-  try { flowDocs[name] = await api(`/api/stack/flow?name=${encodeURIComponent(name)}`); }
+  try { flowDocs[name] = await query(`/api/stack/flow?name=${encodeURIComponent(name)}`); }
   catch (e) { flowDocs[name] = { err: e.message }; }
   stk.render();
 }
@@ -183,8 +183,4 @@ $("stack").addEventListener("click", (e) => {
   stk.render();
 });
 
-const pollStack = poll("stack", stk.refresh, STACK_REFRESH_MS);
-TABS.stack = {
-  show() { stk.render(); pollStack(); },
-  onEvent(ev) { if (ev.kind === "resync" && st.tab === "stack") stk.refresh(); },
-};
+TABS.stack = tblReads(stk, { ms: STACK_REFRESH_MS });

@@ -142,8 +142,6 @@
 .local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
 .local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
 .local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
-.local/src/agent-ask/lib/core.sh CARD_WIDTH
-.local/src/agent-ask/lib/deliver.sh AGENT_ASK_DELIVERY_STALE
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
 .local/src/agent-ask/lib/post.sh CLAUDE_CODE_SESSION_ATTENDED
@@ -247,7 +245,6 @@
 .local/src/agent-web/src/suites.rs LANE_SLOTS
 .local/src/agent-web/src/widget.rs IP_MAX
 .local/src/agent-web/src/widget.rs UA_MAX
-.local/src/agent-web/src/worklog.rs READ_FOR_SECS
 .local/src/claude-acct/claude-acct CLAUDE_ACCT_RATE_TTL
 .local/src/claude-acct/claude-acct CLAUDE_ACCT_TTL
 .local/src/claude-acct/lib/usage.sh CLAUDE_ACCT_AGY_TIMEOUT
@@ -341,7 +338,6 @@
 .local/src/fleet-dispatch/lib/pace.sh RED_WATCH
 .local/src/fleet-dispatch/lib/pace.sh SHORT_PASS
 .local/src/fleet-dispatch/lib/pace.sh SPRINT_PASS
-.local/src/fleet-dispatch/lib/pace.sh STARTED
 .local/src/fleet-dispatch/lib/pace.sh STARTED
 .local/src/fleet-dispatch/lib/pace.sh TRAINEE_GATE
 .local/src/fleet-dispatch/lib/pace.sh TRAINEE_PASS
@@ -545,7 +541,6 @@
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
 .local/src/hub-core/src/fleet.rs DAY
-.local/src/hub-core/src/fleet.rs LOG_TAIL
 .local/src/hub-core/src/fleet.rs OVERDUE_FLOOR_S
 .local/src/hub-core/src/fleet.rs RECENT_CALLS
 .local/src/hub-core/src/fleet.rs RECENT_VERDICTS
@@ -782,7 +777,6 @@
 .local/src/notes-cli/src/md/rows.rs FOCUS_DEFAULT_PRIORITY
 .local/src/notes-cli/src/outbox.rs EXIT_NO_PROJECT
 .local/src/notes-cli/src/phone.rs EXIT_NOT_FOUND
-.local/src/notes-cli/src/project_space.rs CAP
 .local/src/notes-cli/src/project_space.rs CHANGELOG_LINES
 .local/src/notes-cli/src/project_tasks/filing.rs EXIT_INBOXED
 .local/src/notes-cli/src/project_tasks/proposed.rs DROPPED_DAYS
