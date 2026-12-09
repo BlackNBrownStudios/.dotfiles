@@ -59,10 +59,10 @@ const BETTER: [(&str, i8); 26] = [
     ("rework_verified_30d", -1),
 ];
 
-type Obj = Vec<(String, Value)>;
+pub(super) type Obj = Vec<(String, Value)>;
 
 /// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-fn put(o: &mut Obj, k: &str, v: Value) {
+pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     match o.iter_mut().find(|(x, _)| x == k) {
         Some(slot) => slot.1 = v,
         None => o.push((k.to_string(), v)),
@@ -84,24 +84,30 @@ fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
 }
 
 /// The entry's `total(f)`: `map(f // 0) | add // 0`.
-fn tot(rows: &[&Value], path: &[&str]) -> f64 {
+pub(super) fn tot(rows: &[&Value], path: &[&str]) -> f64 {
     rows.iter()
         .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
         .fold(0.0, |a, b| a + b)
 }
 
 /// The entry's `ratio($a; $b)`: 3 places, null over none.
-fn ratio(a: f64, b: f64) -> Value {
+pub(super) fn ratio(a: f64, b: f64) -> Value {
     if b == 0.0 {
         Value::Null
     } else {
-        Value::Num((a / b * 1000.0).round() / 1000.0)
+        round_to(a / b, 3)
     }
+}
+
+/// `x` rounded to `places` decimals, as the jq `* 1000 | round / 1000` idiom does.
+pub(super) fn round_to(x: f64, places: i32) -> Value {
+    let k = 10f64.powi(places);
+    Value::Num((x * k).round() / k)
 }
 
 /// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
 /// middle numbers (null when either is not one, where the jq failed).
-fn median(mut v: Vec<&Value>) -> Value {
+pub(super) fn median(mut v: Vec<&Value>) -> Value {
     v.sort_by(|a, b| json::cmp(a, b));
     let len = v.len();
     match (len, len % 2) {
@@ -115,7 +121,7 @@ fn median(mut v: Vec<&Value>) -> Value {
 }
 
 /// `. > $since and . <= $t` in jq's order of values, so only a number in the window passes.
-fn in_win(v: &Value, since: i64, t: i64) -> bool {
+pub(super) fn in_win(v: &Value, since: i64, t: i64) -> bool {
     json::cmp(v, &Value::Num(since as f64)) == Ordering::Greater
         && json::cmp(v, &Value::Num(t as f64)) != Ordering::Greater
 }
@@ -626,17 +632,16 @@ pub fn table(kpis: &Value, days: i64) -> String {
 }
 
 /// kpi --trend: one row a day, oldest first, each its date, the 7d windows as of that day's end
-/// and `at`, that end, which the bash reads the churn KPIs at and drops.
-pub fn trend(rows: &Rows, t: i64, days: i64) -> Vec<Value> {
+/// and then `tail` of that end (the churn KPIs).
+pub fn trend(rows: &Rows, t: i64, days: i64, tail: impl Fn(i64) -> Obj) -> Vec<Value> {
     (0..days)
         .rev()
         .map(|i| {
             let at = t - i * 86400;
             let mut o: Obj = vec![("date".into(), Value::Str(clock::local_day(at)))];
-            for (k, v) in rows.win(at, 7) {
+            for (k, v) in rows.win(at, 7).into_iter().chain(tail(at)) {
                 put(&mut o, &k, v);
             }
-            put(&mut o, "at", Value::Num(at as f64));
             Value::Obj(o)
         })
         .collect()
@@ -979,13 +984,15 @@ mod tests {
     }
 
     #[test]
-    fn a_trend_is_one_row_a_day_oldest_first_ending_in_at() {
+    fn a_trend_is_one_row_a_day_oldest_first_ending_in_its_tail() {
         let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let t = trend(&rows, T, 3);
+        let t = trend(&rows, T, 3, |at| {
+            vec![("end".into(), Value::Num(at as f64))]
+        });
         assert_eq!(t.len(), 3);
-        assert_eq!(t[0].at("at"), &Value::Num((T - 2 * 86400) as f64));
+        assert_eq!(t[0].at("end"), &Value::Num((T - 2 * 86400) as f64));
         let Value::Obj(kv) = &t[2] else { panic!() };
         assert_eq!(kv[0].0, "date");
-        assert_eq!(kv.last().map(|x| x.0.as_str()), Some("at"));
+        assert_eq!(kv.last().map(|x| x.0.as_str()), Some("end"));
     }
 }

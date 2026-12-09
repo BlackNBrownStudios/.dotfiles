@@ -166,6 +166,55 @@ impl Value {
     }
 }
 
+impl Value {
+    /// An object of these keys in this order, as a jq object literal builds it.
+    pub fn obj(kv: Vec<(&str, Value)>) -> Value {
+        Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
+    /// a new one goes last. A non-object is left as it is.
+    pub fn put(&mut self, key: &str, v: Value) {
+        if let Value::Obj(kv) = self {
+            match kv.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = v,
+                None => kv.push((key.to_string(), v)),
+            }
+        }
+    }
+
+    /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
+    /// which are always numbers when present).
+    pub fn f(&self) -> f64 {
+        self.as_f64().unwrap_or(0.0)
+    }
+}
+
+/// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
+pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    keyed.into_iter().map(|(_, x)| x).collect()
+}
+
+/// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.
+pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
+    let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
+    keyed.sort_by(|a, b| cmp(&a.0, &b.0));
+    let mut out: Vec<Vec<T>> = Vec::new();
+    let mut last: Option<Value> = None;
+    for (k, x) in keyed {
+        match (&last, out.last_mut()) {
+            (Some(l), Some(g)) if cmp(l, &k).is_eq() => g.push(x),
+            _ => {
+                out.push(vec![x]);
+                last = Some(k);
+            }
+        }
+    }
+    out
+}
+
 /// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
 /// element), objects (by their sorted keys, then those keys' values).
 pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
@@ -214,9 +263,19 @@ pub fn head(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
 }
 
-/// A number as jq prints it: whole numbers without a fraction.
+/// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
+/// double, NaN as null.
 pub fn num(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e17 {
+    if n.is_nan() {
+        "null".into()
+    } else if n.is_infinite() {
+        let max = "1.7976931348623157e+308";
+        if n < 0.0 {
+            format!("-{max}")
+        } else {
+            max.into()
+        }
+    } else if n.fract() == 0.0 && n.abs() < 1e17 {
         format!("{}", n as i64)
     } else {
         format!("{n}")
@@ -265,6 +324,54 @@ pub fn parse(s: &str) -> Option<Value> {
     let v = p.value()?;
     p.ws();
     (p.i == p.b.len()).then_some(v)
+}
+
+/// `text` (one JSON object) with its top-level `key` set to the JSON value `raw`, every other byte
+/// kept, so a number jq would round or a layout a human chose survives. Each copy of a repeated key
+/// is set; a missing key goes after the last member. `None` when `text` is not one object.
+pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
+    if !matches!(parse(text)?, Value::Obj(_)) {
+        return None;
+    }
+    let mut p = Parser {
+        b: text.as_bytes(),
+        i: 0,
+        depth: 0,
+    };
+    p.ws();
+    p.eat("{");
+    let (mut spans, mut last_end) = (Vec::new(), None);
+    let close = loop {
+        p.ws();
+        if p.eat("}") {
+            break p.i - 1;
+        }
+        let k = p.string()?;
+        p.ws();
+        p.eat(":");
+        p.ws();
+        let start = p.i;
+        p.value()?;
+        if k == key {
+            spans.push((start, p.i));
+        }
+        last_end = Some(p.i);
+        p.ws();
+        p.eat(",");
+    };
+    let mut out = text.to_string();
+    if spans.is_empty() {
+        let member = format!("{}: {raw}", quote(key));
+        match last_end {
+            Some(end) => out.insert_str(end, &format!(", {member}")),
+            None => out.insert_str(close, &member),
+        }
+    } else {
+        for (start, end) in spans.into_iter().rev() {
+            out.replace_range(start..end, raw);
+        }
+    }
+    Some(out)
 }
 
 /// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none
@@ -519,6 +626,34 @@ mod tests {
         assert_eq!(quote("a\"\\\n\u{1}"), r#""a\"\\\n\u0001""#);
         assert_eq!(num(4242.0), "4242");
         assert_eq!(num(2.5), "2.5");
+        assert_eq!(
+            num(f64::INFINITY),
+            "1.7976931348623157e+308",
+            "jq prints infinite so"
+        );
+        assert_eq!(num(f64::NEG_INFINITY), "-1.7976931348623157e+308");
+        assert_eq!(num(f64::NAN), "null");
+    }
+
+    #[test]
+    fn set_top_key_keeps_every_other_byte() {
+        assert_eq!(
+            set_top_key("{\"n\": 1.50, \"k\": false}\n", "k", "true").unwrap(),
+            "{\"n\": 1.50, \"k\": true}\n"
+        );
+        assert_eq!(
+            set_top_key(r#"{"n":1}"#, "k", "true").unwrap(),
+            r#"{"n":1, "k": true}"#
+        );
+        assert_eq!(set_top_key("{ }", "k", "true").unwrap(), r#"{ "k": true}"#);
+        assert_eq!(
+            set_top_key(r#"{"k":1,"o":{"k":2},"k":3}"#, "k", "true").unwrap(),
+            r#"{"k":true,"o":{"k":2},"k":true}"#,
+            "every top-level copy, never a nested one"
+        );
+        for bad in ["[1]", "not json", "", "{\"a\":}"] {
+            assert_eq!(set_top_key(bad, "k", "true"), None, "{bad:?}");
+        }
     }
 
     #[test]

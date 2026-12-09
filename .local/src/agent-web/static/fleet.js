@@ -44,18 +44,15 @@ const moreButton = (n, key, word = "more") => (n > 0 ? `<button class="btn sm" d
 const pageMore = (list, key) => moreButton(list.length - pageRows(list, key).length, key);
 const onLog = (href, n) => `<div class="muted more"><a href="${esc(href)}">all${n == null ? "" : " " + n} on Log</a></div>`;
 
-const refreshRunner = coalesce(async () => {
+// The open runner page's path, with its verdict view (the Sessions URL's `v` keys); null on the table.
+function runnerPath() {
   const name = runnerName();
-  if (!name) return;
+  if (!name) return null;
   const v = tblViews(st.views.sessions, [...Object.values(RUNNER_TABLES), VERDICTS_PRE]);
-  try { rst.data = await api("/api/fleet/runner?name=" + encodeURIComponent(name) + (v ? "&" + v : "")); rst.err = null; } catch (e) { rst.data = null; rst.err = e.message; }
-  if (runnerName() === name) renderRunners();
-});
-
-// The rows re-read on their own events (runnersEvent); while Runners shows, they also re-read on
-// Infra's cadence, so the ages and a runner page's status move with no event. The timer lives
-// only while Runners shows (ui.js poll), so another inner tab has no tick to mark it behind.
-const pollFleet = poll("sessions", () => (runnerName() ? refreshRunner() : fst.refresh()), INFRA_REFRESH_MS, runnersShown);
+  return "/api/fleet/runner?name=" + encodeURIComponent(name) + (v ? "&" + v : "");
+}
+// Read again (after an action on the page, a verdict tile picked).
+const refreshRunner = () => fleetQ.refresh();
 
 const cut = (s, n = FLEET_CLIP) => (s.length > n ? `<span title="${esc(s)}">${esc(s.slice(0, n - 2))}..</span>` : esc(s));
 
@@ -290,7 +287,7 @@ function renderRunner(el) {
   if (!r) { paint(el, `<div class="bhead"><span>${esc(runnerName())}</span>${back}</div>${readPanel(rst.err, "Loading...")}`, rst.folds); return; }
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
-  h += errPanels(r.errors);
+  h += stalePanel(rst.err) + errPanels(r.errors);
   if (r.description) h += `<div class="muted">${esc(r.description)}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
   const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
@@ -393,18 +390,35 @@ $("scroll").addEventListener("click", (e) => {
   if (row) location.hash = row.dataset.href;
 });
 
-const logFleetFeed = pushed("log", ["fleet", "asks", "sessions"], vst.refresh, () => logShows("verdicts"));
-LOG_PARTS.push({ sec: "verdicts", show() { vst.render(); dspT.render(); logFleetFeed.show(!vst.data || vst.moved()); }, onEvent: logFleetFeed.onEvent });
+// Log's verdicts read while their section shows, again on a fleet, ask or session event.
+const verdQ = tblReads([vst, dspT], { shown: () => logShows("verdicts"), kinds: ["fleet", "asks", "sessions"] });
+LOG_PARTS.push({ sec: "verdicts", show: verdQ.show, onEvent: verdQ.onEvent });
+
+// Runners reads the table, or the runner page open, while it shows: again on their events, and on
+// Infra's cadence so the ages and a runner page's status move with no event (the tick lives only
+// while Runners shows). A failed re-read keeps the last page under why.
+const fleetQ = tblReads(fst, {
+  shown: runnersShown,
+  reads: () => [runnerName() ? runnerPath() : fst.path()],
+  keys: ["/api/fleet/runner"],
+  got(p) {
+    const want = runnerPath();
+    if (!want || (p.path !== want && p.errPath !== want)) return;
+    if (p.data !== undefined && p.path === want) rst.data = p.data;
+    rst.err = p.errPath === want ? p.err : null;
+  },
+  draw: renderRunners,
+  kinds: ["fleet", "asks", "sessions"],
+  ms: INFRA_REFRESH_MS,
+});
 // TABS.sessions (sessions.js) calls these for the Runners inner tab.
 function runnersShow() {
   const name = runnerName();
   if (rst.name !== name) Object.assign(rst, { name, data: null, err: null, log: null, sel: "", open: new Set(), folds: {} });
-  renderRunners();
-  pollFleet();
+  return fleetQ.show();
 }
 function runnersEvent(ev) {
-  if (!runnersShown()) return;
-  if (["fleet", "asks", "sessions", "resync"].includes(ev.kind)) (runnerName() ? refreshRunner() : fst.refresh());
+  fleetQ.onEvent(ev);
   // The chain event log pushes as the outbox's kind; only a runner page with the ingest table reads it.
-  else if (ev.kind === "outbox" && rst.data?.extras?.kind === "ingest") refreshRunner();
+  if (ev.kind === "outbox" && rst.data?.extras?.kind === "ingest") queryStale("/api/fleet/runner");
 }

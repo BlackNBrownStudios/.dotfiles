@@ -2,12 +2,23 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
+pub mod churn;
 pub mod cli;
+pub mod findings;
 pub mod flow;
 pub mod kpi;
 pub mod ledger;
+pub mod live;
 pub mod outcomes;
+pub mod prom;
+pub mod queue;
 pub mod reds;
+pub mod requests;
+pub mod review;
+pub mod routes;
+pub mod sample;
+pub mod scorecard;
+pub mod startup;
 
 /// A reader's result: its value, or why jq would have failed.
 pub(crate) type R<T> = Result<T, String>;

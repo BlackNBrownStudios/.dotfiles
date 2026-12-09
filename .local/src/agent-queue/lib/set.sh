@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names: editing an open item's fields, owners, priority, project and row.
+# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 cmd_bump() {
@@ -13,7 +13,6 @@ cmd_bump() {
   # The row is where the order reads it (row_prios); notes writes it, so the lock goes first.
   unlock
   row_prio_write "$f" "$prio"
-  front_sync "$slug"
   # Priority never overrides an after: (a dependency claim), so an urgent item it holds says so.
   local after hold
   after="$(fm_get "$f" after)"
@@ -24,6 +23,58 @@ cmd_bump() {
     "after "*" "*) echo "agent-queue: $slug is held $hold: it starts when those land; agent-queue set $slug after= runs it now" >&2 ;;
     "after "*) echo "agent-queue: $slug is held $hold: it starts when that lands; agent-queue set $slug after= runs it now" >&2 ;;
   esac
+}
+
+# place <slug> (--after <slug> | --first | --clear): the human's place in the queue, a `pos:` number on a queued item.
+# ORDER sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
+# the rest follows. A placed item sorts before every unplaced one, so a drop after an unplaced row pins each queued
+# item up to that row too (a red keeps its own first place and is never pinned): the table then reads as dropped.
+# pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
+# ahead of every placed one; --clear drops its place. The order is read before the lock (it asks notes), the writes
+# take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
+# (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
+cmd_place() {
+  local usage="usage: agent-queue place <slug> (--after <slug> | --first | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
+  local f snap plan s p
+  case "$mode" in
+    --after) [ -n "$target" ] && [ "$target" != "$slug" ] || die "--after needs another queued item's slug: $usage" ;;
+    --first | --clear) [ -z "$target" ] || die "$mode takes no slug: $usage" ;;
+    *) die "$usage" ;;
+  esac
+  if [ "$mode" = --clear ]; then
+    lock
+    f="$(find_item "$slug")"; [[ "$f" == */queued/* ]] || die "nothing queued with slug $slug"
+    if [ -n "$(fm_get "$f" pos)" ]; then
+      header_del "$f" pos
+      item_event item-set "$f" --why "pos cleared"
+    fi
+    echo "$slug -> no place"
+    return 0
+  fi
+  snap="$(collect queued)" || die "could not read the queue"
+  jq -e --arg s "$slug" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $slug"
+  jq -e --arg s "$slug" 'any(.[]; .slug == $s and ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null)' <<<"$snap" >/dev/null || die "$slug is red: a red item keeps its own place"
+  [ "$mode" = --first ] || jq -e --arg s "$target" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $target"
+  plan="$(jq -r --arg x "$slug" --arg a "$target" '
+    def red: ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) != null;
+    def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
+    def num: if placed then (.pos | tonumber) else 0 end;
+    . as $all | [.[] | select(.slug != $x)] as $rest
+    | (if $a == "" then -1 else ($rest | map(.slug) | index($a)) end) as $i
+    | [$rest | to_entries[] | select((.value | red | not) and ((.value | placed) or .key <= $i))] as $keep
+    | ($keep | map(select(.key <= $i)) | length) as $k
+    | ([$keep[:$k][].value.slug] + [$x] + [$keep[$k:][].value.slug]) as $order
+    | ($all | map({(.slug): num}) | add) as $cur
+    | $order | to_entries[] | select(.value as $sl | $cur[$sl] != (.key + 1)) | "\(.value) \(.key + 1)"' <<<"$snap")" || die "could not work out the place"
+  lock
+  while read -r s p; do
+    [ -n "$s" ] || continue
+    f="$(find_item "$s")" || f=""
+    if [[ "$f" != */queued/* ]]; then [ "$s" != "$slug" ] || die "$slug left the queued state"; continue; fi
+    fm_set "$f" pos "$p"
+    item_event item-set "$f" --why "pos=$p"
+  done <<<"$plan"
+  echo "$slug -> place $(fm_get "$(find_item "$slug")" pos)"
 }
 
 # check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
@@ -42,10 +93,13 @@ check_set_enum() {
   esac
 }
 
+# cmd_set <slug> [--file <done item file>] <key=value>... -- --file names one finished item of the slug by its file
+# (set_item): a slug reaches only its active item or its newest finished one, so an older run of a reused slug could
+# never take its own end_reason (ar-8502).
 cmd_set() {
-  local slug="${1:?usage: agent-queue set <slug> <key=value>...}" f kv k takes_set="" old_takes=""
-  shift
-  [ $# -gt 0 ] || die "usage: agent-queue set <slug> <key=value>..."
+  local slug="${1:?usage: agent-queue set <slug> [--file <done item file>] <key=value>...}" f kv k takes_set="" old_takes="" file=""
+  shift; [ "${1:-}" != --file ] || { file="${2:?usage: agent-queue set <slug> --file <done item file> <key=value>...}"; shift 2; set_file_keys "$@"; }
+  [ $# -gt 0 ] || die "usage: agent-queue set <slug> [--file <done item file>] <key=value>..."
   for kv in "$@"; do
     k="${kv%%=*}"
     [ "$k" != "$kv" ] || die "not key=value: $kv"
@@ -72,7 +126,7 @@ cmd_set() {
     fi
   done
   lock
-  f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
+  f="$(set_item "$slug" "$file")" || exit 1
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
   # The row it works before the set, with the profile and lane that row is on (item_row).
   local left_row="" left_prof="" left_lane="" set_kv=()
@@ -117,14 +171,13 @@ cmd_set() {
   item_event item-set "$f" --why "${set_kv[*]}"
   # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
-  if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && f="$cur"; fi
+  if [ -z "${AQ_LOCKED-}" ]; then unlock; [ -n "$file" ] || { cur="$(find_item "$slug" any)" && f="$cur"; }; fi
   echo "$slug: $*"
   # priority= goes on the row too, as bump writes it: the order reads the row (row_prios).
   for kv in "$@"; do
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
-  [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
@@ -157,7 +210,7 @@ check_pr_claim() {
 takes_owner() {
   local t own
   for t in $1; do
-    own="$(live_owner row "$t" "$2" 2>/dev/null)" || own=""
+    own="$(live_owner row "$t" "$2")"
     own="${own%%$'\t'*}"
     [ -z "$own" ] || die "takes ${t#*:}: $own already works that row; to take it over: agent-queue claim $own"
   done
@@ -319,7 +372,7 @@ unstart_takes() {
   command -v notes >/dev/null || return 0
   feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not un-started: notes board --json failed" >&2; return 1; }
   for t in "$@"; do
-    [ -z "$(live_owner row "$t" 2>/dev/null)" ] || continue
+    [ -z "$(live_owner row "$t")" ] || continue
     hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
     [ -n "$hit" ] || continue
     IFS=$'\x1f' read -r prof lane <<<"$hit"
@@ -416,14 +469,14 @@ credit_of() {
     | (if length > 1 and .[0].n == .[1].n then "" else .[0].key end) + "\t" + (map(.key) | sort | join(" "))'
 }
 
-# grant-names <slug> -> item_grant_names of that item, space-separated: what agent-land asks
+# grant-names <slug> -> the names an agent-hold grant can give that item (src/queue/hold.rs item_grant_names), space-separated: what agent-land asks
 # agent-hold covers --for, so a hold's grant reads the same names for a PR as for its item's start.
 cmd_grant_names() {
   # gate: none
   [ $# -eq 1 ] || die "usage: agent-queue grant-names <slug>"
   local f; f="$(find_item "$1")"
   [ -n "$f" ] || die "no item $1"
-  item_grant_names "$f"; echo
+  aq_store grant-names "$f" || store_rc $?
 }
 
 cmd_credit_of() {
@@ -434,3 +487,37 @@ cmd_credit_of() {
 
 # END_REASONS and UNRATED_ENDS: lib/end-reasons.sh.
 check_end() { case " $END_REASONS " in *" $1 "*) ;; *) die "end_reason is one of: $END_REASONS, not $1" ;; esac; }
+
+# set_item <slug> [file] -> the item set writes: with no file, the slug's active item, else its newest finished one;
+# a file only when it is a finished item of that slug (under done/, holding slug: <slug>). An active item is its
+# slug's one, which the slug itself names.
+set_item() {
+  if [ -z "$2" ]; then
+    find_item "$1" any | grep . || die "no item: $1"
+    return
+  fi
+  local f done
+  [[ "$2" == *.md ]] && f="$(realpath -e -- "$2" 2>/dev/null)" || die "--file $2: no such item file"
+  done="$(realpath -e -- "$AQ_DIR/done")" && [[ "$f" == "$done"/*/*.md ]] ||
+    die "--file $2 is no finished item: it names a file under $AQ_DIR/done/ (agent-queue list --json --state done gives .file)"
+  [ "$(fm_get "$f" slug)" = "$1" ] || die "--file $2 is not an item of $1 (its slug: is $(fm_get "$f" slug))"
+  printf '%s\n' "$f"
+}
+
+# set_file_keys <key=value>... -- refuse, with --file, a key whose check or row write reads the slug's own item
+# (check_pr_claim, check_tags, check_after, the plan owner, takes, repoint_row): it would judge the wrong run.
+set_file_keys() {
+  local kv
+  for kv in "$@"; do
+    case "${kv%%=*}" in pr | open_pr | tags | after | plan | phases | takes | row | from) die "--file writes a run's record fields; ${kv%%=*}= reads the slug's own item, so set it without --file" ;; esac
+  done
+}
+
+# client_set_guard <set args...> -- `set <slug> project=<p>` moves an item into a project: refused for a
+# client's project as an add is (`store client-refuse`, src/queue/additem.rs).
+client_set_guard() {
+  local a
+  for a in "$@"; do
+    case "$a" in project=?*) aq_store client-refuse --map "$AQ_MAP" --project "${a#project=}" || exit 1 ;; esac
+  done
+}

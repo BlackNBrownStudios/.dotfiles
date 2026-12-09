@@ -9,4 +9,4 @@
 # Schedule nightly work (runner SCHEDULE=, CI crons, `at:` items) inside `night`.
 
 day|06:00-01:00|open|your hours: board rows wait until you are away, queued items start
-night|01:00-06:00|full|unattended: nightly builds and tests, twice the starts
+night|01:00-06:00|full|unattended: nightly builds and tests

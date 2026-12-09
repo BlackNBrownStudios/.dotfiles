@@ -305,6 +305,7 @@ if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1;
   . "$FLEET_STATE_DOC_LIB" 2>/dev/null || echo "session-preflight: no $FLEET_STATE_DOC_LIB, so open sessions are not counted" >&2
 fi
 if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null; then
+  # bounded: an epoch second or a count
   SEC_OPEN=$(jq -r --arg cwd "$(realpath "$PROJECT_DIR" 2>/dev/null || printf '%s' "$PROJECT_DIR")" \
     --arg proj "$([ "$PROJECT_NAME" = _unscoped ] || printf '%s' "$PROJECT_NAME")" --arg me "$HOOK_SID" --argjson now "$(date +%s)" --argjson age "$(state_stale_secs)" '
     select($now - (.generated_epoch // 0) <= $age)

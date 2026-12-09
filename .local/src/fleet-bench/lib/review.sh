@@ -1,9 +1,7 @@
 # shellcheck shell=bash
 # fleet-bench lib/review.sh: CI history of merged PRs and open PRs: the review, sections and prs subcommands (failed runs before merge, per-section gate reds, the PR and branch store readers).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# ci_file -> the CI rows file, or /dev/null when there are none
-ci_file() { [ -s "$CI" ] && printf '%s' "$CI" || printf /dev/null; }
+# What these reads gather is counted in Rust: `fleet-bench store review-*` (src/fleet/src/bench/review.rs).
 
 # section_cfg -> the `sections` block of every tracker that has one, keyed by repo: {repo, gate,
 # roots}. Roots decide a path's section, gate names the workflow that first-try means.
@@ -23,32 +21,19 @@ section_cfg() {
 # `prs` refuses a store over 30 minutes old (ar-1090). A refresh that fails says why on stderr and
 # leaves that check to decide.
 merged_new() {
-  local repo prs listed='[]'
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads merged_new "$@"; return; }
+  local repo d stores=()
+  d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
   for repo in $(jq -r 'keys[]' <<<"$2"); do
     "$SCHEDULES_SYNC" sync-prs --wait "$repo" >&2 || true
-    prs=$(pr_store "$repo" --state merged --since "$(date -u -d "@$1" +%FT%TZ)") || return 1
-    listed=$(jq -c --argjson l "$listed" --arg r "$repo" --argjson since "$1" \
-      '$l + map(select(.merged_at and (.merged_at | fromdateiso8601) >= $since)
-                | {repo: $r, number, session_id: "", merged: (.merged_at | fromdateiso8601 | floor)})' <<<"$prs") || return 1
+    stores+=("$repo" "$d/store.${#stores[@]}")
+    pr_store "$repo" --state merged --since "$(date -u -d "@$1" +%FT%TZ)" > "${stores[-1]}" || return 1
   done
-  outcomes_newest | jq -rs --argjson since "$1" --argjson cfg "$2" --argjson listed "$listed" --slurpfile c "$(ci_file)" "$JQ_LIB"'
-    ($c | INDEX(key)) as $old
-    | ($c | map(select($cfg[.repo] == null or .sections != null)) | INDEX(key)) as $have
-    | [.[] | .session_id as $sid | (.prs // [])[]
-       | select(.state == "MERGED" and .merged_at != null)
-       | (.merged_at | fromdateiso8601 | floor) as $m | select($m >= $since)
-       | {repo, number, session_id: $sid, merged: $m}] + $listed
-    | unique_by(key)
-    | map(if claimed then . else .session_id = ($old[key].session_id // "") end)
-    | map(. as $pr | $have[key] as $row | select($row == null or (($row | claimed | not) and ($pr | claimed))))
-    | .[] | [.repo, .number, .merged, .session_id] | @tsv'
+  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
 }
 
 # ci_keep_newest -> the newest line per PR stays, so a recount replaces its row
-ci_keep_newest() {
-  [ -s "$CI" ] || return 0
-  jq -cs "$JQ_LIB"'group_by(key) | map(last) | sort_by(.merged_epoch) | .[]' "$CI" > "$CI.tmp" && mv "$CI.tmp" "$CI"
-}
+ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
 
 # pr_ci <repo> <number> <session> <cfg> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
@@ -71,31 +56,11 @@ pr_ci() {
   # exit 5, the ledger down for every repo (a rate limit), cannot count it now: 5 here is a gone PR
   runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$(jq -r .headRefName <<<"$pr")" --until "$(jq -r .mergedAt <<<"$pr")") \
     || { local rc=$?; [ "$rc" -ne 5 ] || return 1; return "$rc"; }
-  runs=$(jq -c 'map({conclusion, workflowName: .workflow, workflowPath: .path, headSha: .sha, createdAt: .created_at,
-    startedAt: (.started_at // .created_at), updatedAt: (.ended_at // .started_at // .created_at)})' <<<"$runs") || return 1
   if jq -e --arg r "$1" 'has($r)' <<<"$4" >/dev/null; then
     paths=$(commit_paths "$1" "$(jq -r .mergeCommit.oid <<<"$pr")") || return 1
   fi
-  jq -cn --argjson pr "$pr" --argjson runs "$runs" --arg repo "$1" --argjson n "$2" --arg sid "$3" \
-     --argjson cfg "$4" --arg paths "$paths" "$JQ_LIB"'
-    def red: .conclusion | IN("failure", "timed_out", "startup_failure");
-    def section($roots): split("/") as $c
-      | first($roots[] | split("/") as $r
-          | select(($c | length) > ($r | length) and ([range($r | length) as $i | $r[$i] == "*" or $r[$i] == $c[$i]] | all))
-          | $c[:$r | length] | join("/")) // "other";
-    ([$pr.createdAt, ($pr.commits // [])[].committedDate] | map(fromdateiso8601) | min) as $start
-    | ($pr.mergedAt | fromdateiso8601) as $merged
-    | ($runs | map(select((.createdAt | fromdateiso8601) as $c | $c >= $start and $c <= $merged))) as $r
-    | {repo: $repo, number: $n, session_id: $sid, merged_epoch: $merged, merged_at: ($merged | iso),
-       additions: ($pr.additions), deletions: ($pr.deletions), ci_runs: ($r | length),
-       ci_red: ($r | map(select(red)) | length)}
-      + ($cfg[$repo] as $s | if $s == null then {} else
-          ($r | map(select(.workflowPath == $s.gate))) as $g
-          | {sections: ($paths | split("\n") | map(select(. != "") | section($s.roots)) | unique),
-             gate_runs: ($g | length), gate_red: ($g | map(select(red)) | length),
-             gate_min: ($g | map((.updatedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) | add // 0 | . / 60 | round),
-             green_lost: ([0, ($g | map(select(.conclusion == "success") | .headSha) | unique | length) - 1] | max)}
-        end)'
+  bench_store review-row --repo "$1" --number "$2" --session "$3" --cfg "$4" \
+    --pr <(printf '%s' "$pr") --runs <(printf '%s' "$runs") --paths <(printf '%s' "$paths")
 }
 
 # forgejo_ready <host/owner/repo> -> the lib loaded and the token read in this shell, so the
@@ -184,44 +149,10 @@ cmd_review() {
 # sections; its session is whichever claims it in outcomes now (the row may predate the claim),
 # and takes an equal share of that session's cost, tokens and work minutes. A session with no
 # price stays out of the cost mean rather than counting as free.
-sections_json() {
-  # bounded: $1 is an epoch and $2 a day count
-  outcomes_newest "" '{cost_usd, tokens_total, time_use: {work_min: .time_use.work_min}, prs}' | jq -cs --argjson t "$1" --argjson days "$2" --slurpfile c "$(ci_file)" "$JQ_LIB"'
-    def gated: map(select(ran_gate));
-    def mean(f): map(f | numbers) | ratio(add // 0; length);
-    def stats: gated as $g | {prs: length, gated: ($g | length), with_session: (map(select(.share)) | length),
-      first_try: ratio($g | map(select(first_try)) | length; $g | length),
-      reds_per_pr: ratio($g | total(.gate_red); $g | length),
-      gate_min_per_pr: ratio($g | total(.gate_min); $g | length),
-      gate_h: ($g | total(.gate_min) / 60 | round), green_lost: total(.green_lost),
-      cost_per_pr: mean(.share.cost), tokens_per_pr: (mean(.share.tokens) | if . then round else . end),
-      work_min_per_pr: mean(.share.work)};
-    def per($n): if . then . / $n else null end;
-    ([.[] | . as $s | ((.prs // []) | map(select(.state == "MERGED"))) as $m | ($m | length) as $n | $m[]
-      | {key: key, share: {cost: ($s.cost_usd | per($n)), tokens: ($s.tokens_total | per($n)), work: ($s.time_use.work_min | per($n))}}]
-     | unique_by(.key) | INDEX(.key)) as $claimed
-    | ($c | map(select(.sections != null and .merged_epoch > $t - $days * 86400 and .merged_epoch <= $t)
-                | . + {share: $claimed[key].share})) as $rows
-    | {days: $days, all: ($rows | stats),
-       sections: ([$rows[] | .sections[] as $n | . + {section: $n}] | group_by(.section)
-                  | map({section: .[0].section} + stats) | sort_by(-.gate_h, -.prs))}'
-}
+sections_json() { bench_store review-sections --dir "$BENCH_OUTCOMES_DIR" --ci "$CI" --now "$1" --days "$2"; }
 
 # sections_table <json> <top, 0 for all>
-sections_table() {
-  jq -r --argjson top "$2" "$JQ_LIB"'def d: if . == null then "-" else tostring end;
-    def mins: if . == null then "-" else round | tostring end;
-    def usd: if . == null then "-" else "$\(round2)" end;
-    def mtok: if . == null then "-" else "\(. / 1000000 | round1)M" end;
-    def row($n): "| \($n) | \(.prs) | \(.first_try | d) | \(.reds_per_pr | d) | \(.gate_min_per_pr | mins) | \(.gate_h) | \(.green_lost) | \(.cost_per_pr | usd) | \(.tokens_per_pr | mtok) | \(.work_min_per_pr | mins) |";
-    "| Section | PRs | First try | Gate reds per PR | Gate min per PR | Gate h | Greens lost | Cost per PR | Tokens per PR | Work min per PR |",
-    "|---|---|---|---|---|---|---|---|---|---|",
-    (.all | row("All PRs")),
-    ((if $top > 0 then .sections[:$top] else .sections end)[] | row(.section)),
-    "",
-    "- A PR counts in every section it touches, so sections sum past All PRs. Greens lost is a green head a later commit replaced, for any reason. Gate columns cover the \(.all.gated) PRs that ran a gate, and cost, tokens and work the \(.all.with_session) of \(.all.prs) a session claims.",
-    (if $top > 0 and (.sections | length) > $top then "- \(.sections | length - $top) more: `fleet-bench sections`." else empty end)' <<<"$1"
-}
+sections_table() { bench_store review-sections-table --top "$2" <<<"$1"; }
 
 sections_section() {
   local j
@@ -326,39 +257,23 @@ prs_branches() {
 # branches: pushed branches no open PR names and no merged PR landed (prs_branches), idle past
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
-  local t=$1 prs items branches lim='{}' names=() offr='[]' off mapped repo p
-  prs=$($BENCH_PRS_CMD | jq -sc .) || return 1
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads prs_json "$@"; return; }
+  local d names=() off mapped repo p lim='{}'
+  d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
+  $BENCH_PRS_CMD > "$d/prs" || return 1
+  : > "$d/off"
   off=$(dispatch_off_list) || { warn "prs: the off projects (#dispatch/off) cannot be read, so none is classed off"; off=; }
   if [ -n "$off" ]; then
-    # the repo's name as adopt-prs resolves it: the last part of owner/repo
-    mapfile -t names < <(jq -r '.[].ref | split("#")[0] | split("/") | last' <<<"$prs" | sort -u)
+    mapfile -t names < <(bench_store review-pr-repos < "$d/prs")
     mapped=$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_of_repos_json "${names[@]}") ||
       { warn "prs: the PRs' repos cannot be mapped to projects ($BENCH_PROJECT_MAP)"; return 1; }
-    offr=$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$mapped" |
-      while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
+    jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$mapped" |
+      while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done > "$d/off"
   fi
-  branches=$($BENCH_BRANCHES_CMD | jq -sc .) || return 1
-  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc 'map(select(.pr or .open_pr) | {slug, state, refs: "\(.pr // "") \(.open_pr // "")"})') || return 1
+  $BENCH_BRANCHES_CMD > "$d/branches" || return 1
+  bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  jq -cn --argjson t "$t" --slurpfile p <(printf '%s' "$prs") --slurpfile i <(printf '%s' "$items") --slurpfile br <(printf '%s' "$branches") --argjson lim "$lim" --argjson offr "$offr" '
-    def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
-    $p[0] as $prs | $i[0] as $items
-    | {idle_h: ($lim.pr_idle_h_max // 24), blocked_h: ($lim.pr_blocked_h_max // 4), window_d: ($lim.pr_window_d // 30)} as $b
-    | ([$items[] | . as $i | .refs | splits("[ ,]+") | select(length > 0) | {ref: ., slug: $i.slug, state: $i.state}]
-       | group_by(.ref) | map({key: .[0].ref, value: (min_by(.state | {running: 0, queued: 1, waiting: 2}[.] // 3) | {slug, state})})
-       | from_entries) as $own
-    | {as_of: $t, bounds: $b,
-       prs: [$prs[] | . + {idle_h: (($t - ((.commit // .updated) | epoch)) / 3600 | floor), owner: $own[.ref]}
-         | (.owner == null or .owner.state == "review") as $orphan
-         | ((.owner.state // "") | IN("running", "queued")) as $worked
-         | ((.checks | IN("PENDING", "EXPECTED")) or ($worked | not) and ((.checks | IN("FAILURE", "ERROR")) or .mergeable == "CONFLICTING")) as $stuck
-         | (.draft or ($t - (.created | epoch)) > $b.window_d * 86400) as $old
-         | . + {class: (if (.ref | split("#")[0] | split("/") | last | IN($offr[])) then "off"
-                        elif $old then (if $worked then "none" else "aged" end)
-                        elif $orphan and .idle_h >= $b.idle_h then "stranded"
-                        elif $stuck and .idle_h >= $b.blocked_h then "blocked"
-                        else "none" end)}],
-       branches: [$br[0][] | . + {idle_h: (($t - (.commit | epoch)) / 3600 | floor)} | select(.idle_h >= $b.idle_h)]}'
+  bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off"
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:

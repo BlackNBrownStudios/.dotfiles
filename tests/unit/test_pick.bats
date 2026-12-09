@@ -163,7 +163,7 @@ setup() {
 @test "picker: a part of the inbox-triage lib picks the tests that name its entry" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local lib f
-  for lib in ask route backlog sizelink held priority; do
+  for lib in ask route backlog sizelink seen priority; do
     run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage/inbox_triage_sweep.bats <"$REPO_ROOT/tests/integ/inbox_triage/inbox_triage_sweep.bats"
     assert_success
   done
@@ -598,4 +598,100 @@ _file_change() {
   _file_change .local/src/tt/tt.sh 's/echo a/echo A/'
   run test_picked .local/src/tt/tt.sh tests/x.bats <<<'run "$REPO_ROOT/.local/bin/runner"'
   assert_success
+}
+
+# #4692 changed forge_marked in origin-repo.sh and picked 218 of 347 unit files (ar-8039). Three
+# causes: a name a script defines is read as one function across every script (two tools' `main`),
+# a word in a trailing comment is read as a call, and a lib 124 files source is followed through
+# every caller of every caller.
+@test "picker: a trailing comment that names a touched function is not a call; the same word as code is (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/q.sh '. "$D/l.sh"' 'q_note() {' '  echo hi   # same as l_two' '}'
+  _lib_add .local/bin/iota-tool '. "$D/../lib/q.sh"' 'q_note'
+  _lib_add .local/lib/u.sh '. "$D/l.sh"' 'u_call() {' '  echo hi && l_two' '}'
+  _lib_add .local/bin/kappa-tool '. "$D/../lib/u.sh"' 'u_call'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks iota-tool kappa-tool
+  assert_output 'kappa-tool'
+}
+
+@test "picker: two scripts that each define main are two functions; a call in one does not touch the other (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/bin/lam-tool '. "$D/../lib/l.sh"' 'main() {' '  l_two' '}' 'main'
+  _lib_add .local/bin/mu-tool '. "$D/../lib/l.sh"' 'main() {' '  echo plain' '}' 'main'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks lam-tool mu-tool
+  assert_output 'lam-tool'
+  run test_picked .local/lib/l.sh tests/x.bats <<<'run mu-tool'
+  assert_failure
+}
+
+# A lib more than _TEST_PICK_HOT files source is followed to its direct callers only: gamma-tool
+# reaches l_two through m_wrap, one hop further than beta-tool, and the same change with the limit
+# raised picks it (the ar-7129 case above).
+@test "picker: a lib many files source is followed to its direct callers, and a lib few files source to every depth (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/echo two/echo TWO/'
+  _TEST_PICK_HOT=1
+  run _lib_picks beta-tool gamma-tool
+  assert_output 'beta-tool'
+  _TEST_PICK_HOT=40
+  run _lib_picks beta-tool gamma-tool
+  assert_output $'beta-tool\ngamma-tool'
+}
+
+@test "picker: a tool lib of a lib many files source reaching a touched function picks that tool's own tests (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/src/my-tool/lib/w.sh '. "$D/../../../lib/l.sh"' 'w_run() {' '  l_two' '}'
+  _lib_add .local/src/my-tool/my-tool '. "$D/lib/w.sh"' 'w_run'
+  _lib_change 's/echo two/echo TWO/'
+  _TEST_PICK_HOT=1
+  run test_picked .local/lib/l.sh tests/unit/my_tool/x.bats <<<'run plain'
+  assert_success
+  run test_picked .local/lib/l.sh tests/unit/other_tool/x.bats <<<'run plain'
+  assert_failure
+  _TEST_PICK_HOT=40
+  run test_picked .local/lib/l.sh tests/unit/my_tool/x.bats <<<'run plain'
+  assert_failure
+}
+
+# nocomment() is hand-rolled: a `#` inside a quote, after a backslash, in `$#` or `${#a[@]}` is not a
+# comment, so the call after it is still a call.
+@test "picker: a '#' that is not a comment start does not hide the call after it (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/v.sh '. "$D/l.sh"' 'v_a() {' '  echo "a # b" && l_two' '}' 'v_b() {' '  echo $# ${#x[@]} \# && l_two' '}' 'v_c() {' '  echo "it'"'"'s" # l_two' '}'
+  _lib_add .local/bin/nu-tool '. "$D/../lib/v.sh"' 'v_a'
+  _lib_add .local/bin/xi-tool '. "$D/../lib/v.sh"' 'v_b'
+  _lib_add .local/bin/omi-tool '. "$D/../lib/v.sh"' 'v_c'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks nu-tool xi-tool omi-tool
+  assert_output $'nu-tool\nxi-tool'
+}
+
+# A lib in the change that few files source keeps the whole closure, even next to a hot one.
+@test "picker: one small lib among the changed libs keeps every depth (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/z.sh 'z_one() {' '  echo z' '}'
+  _lib_add .local/bin/pi-tool '. "$D/../lib/z.sh"' 'z_one'
+  TEST_PICK_BASE=$BASE
+  sed -i 's/echo two/echo TWO/' "$R/.local/lib/l.sh"
+  sed -i 's/echo z/echo Z/' "$R/.local/lib/z.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam change
+  _TEST_PICK_HOT=1
+  run test_picked $'.local/lib/l.sh\n.local/lib/z.sh' tests/x.bats <<<'run gamma-tool'
+  assert_success
+  run test_picked .local/lib/l.sh tests/x.bats <<<'run gamma-tool'
+  assert_failure
 }
