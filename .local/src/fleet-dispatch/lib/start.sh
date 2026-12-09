@@ -45,11 +45,11 @@ worker_plan_ready() {
   plan=$(jq -r '.plan // empty' <<<"$2")
   [ -n "$plan" ] && [ -f "$plan" ] && [[ "$plan" == "$HOME"/.agent/plans/* ]] || return 0
   rel=${plan#"$HOME"/}
-  fleet_host_run "$host" sh -c 'test -f "$HOME/$1"' sh "$rel"; rc=$?
+  fleet_host_run "$host" bash -c 'test -f "$HOME/$1"' bash "$rel"; rc=$?
   [ "$rc" -ne 1 ] || {
     fleet_host_run "$host" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 || prc=$?
     [ "$prc" -eq 0 ] || how="after its store sync failed (exit $prc)"
-    fleet_host_run "$host" sh -c 'test -f "$HOME/$1"' sh "$rel"; rc=$?
+    fleet_host_run "$host" bash -c 'test -f "$HOME/$1"' bash "$rel"; rc=$?
   }
   [ "$rc" -ne 1 ] || { say "start: $host does not hold the plan $rel $how, so $(jq -r .slug <<<"$2") would start with no plan to read; it stays queued"; return 1; }
   return 0
