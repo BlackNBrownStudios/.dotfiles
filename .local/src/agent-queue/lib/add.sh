@@ -1021,11 +1021,11 @@ own_plan_pointer() {
 }
 
 # own_phase_session <plan>: the calling session's item works a phase of <plan>: its plan: field (own_plan_item),
-# else a task line with add_plan's brief naming that file (a phase promoted from its row, plan_phase_task).
+# else a task line with add_plan's brief naming that file (a phase promoted from its row, plan_phase_task); running, as own_plan_item.
 own_phase_session() {
   local f
   own_plan_item "$1" && return 0
-  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [ -n "$f" ] && plan_phase_task "$(fm_body "$f")" &&
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [[ "$f" == */running/* ]] && plan_phase_task "$(fm_body "$f")" &&
     [ "$(realpath -m -- "${BASH_REMATCH[3]}")" = "$(realpath -m -- "$1")" ]
 }
 
