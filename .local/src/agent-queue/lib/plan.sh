@@ -272,7 +272,7 @@ add_plan_scan() {
   # Each open phase a live item already holds, under any slug (phases_holder), is kept on that item and the
   # rest are queued after it: an add that stopped part way (a lock it timed out on, ar-2922), the calling
   # session's own item, a phase promoted from its board row (ar-8087) and a phase queued again by hand
-  # (p7r). A chain slug in the queue that holds other phases than the plan gives it now refuses the add.
+  # (p7r). A chain slug in the queue whose phases: name other phases than the plan gives it now refuses the add; one that claims no phase is the phase its slug stands for.
   # --phase (picked) queues only the named phases; one that waits on an open phase no item holds and
   # --phase does not name refuses it, as that wait would be on a slug with no item.
   local p before='' deps
@@ -293,7 +293,11 @@ add_plan_scan() {
       # gate: none
       [ "${rowph[${rowof[$s]}]}" = "$ph" ] || die "row ${rowof[$s]} holds phases ${rowph[${rowof[$s]}]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
     elif [[ " $taken " == *" $s "* ]]; then
-      die "$s is queued with other phases than $planf gives it now (nothing was added)"
+      # The chain slug is the phase's own item: one that claims no phase at all (no phases:, the plan named
+      # in its task only) holds the phase its slug stands for. Only a phases: that names others refuses.
+      f="$(find_item "$s")"
+      [ -n "$f" ] && [ -z "$(fm_get "$f" phases)" ] || die "$s is queued with other phases than $planf gives it now (nothing was added)"
+      holder[$s]="$s"
     elif phase_picked "$ph"; then
       fresh+=("$s")
       case "$dep" in chain) deps="$before" ;; base) deps='' ;; *) deps=''; for d in ${dep//,/ }; do deps+=" $prefix-p$d"; done ;; esac
