@@ -1397,19 +1397,14 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
 }
 
 #[test]
-fn a_queue_count_is_its_stage_lists_total_and_done_inbox_and_backlog_the_shared_figures() {
+fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
     use crate::table::View;
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
     let (rows, items) = listed_tasks(today);
-    let counts = tasks::stage_counts(&rows, today);
-    for k in SNAPSHOT_COUNTED {
-        assert!(!counts.contains_key(k), "{k} has no list count: {counts:?}");
-    }
-    // The lists a snapshot's counts outgrew (ar-8423): the board holds 2 agent rows and the
-    // snapshot says 312, the bar's figure; `counts` hands a stale 99 and 217 to prove neither wins.
-    let mut handed = counts.clone();
-    handed.extend([("inbox", 99), ("backlog", 99), ("done", 217)].map(|(k, n)| (k.to_string(), n)));
+    let mut counts = tasks::stage_counts(&rows, today);
+    // Done's list (217 closes on 2026-12-08) is not its count: the bar's 127 shipped is (ar-8396).
+    counts.insert("done".into(), 217);
     let q = shipped(
         Queue {
             items,
@@ -1417,30 +1412,16 @@ fn a_queue_count_is_its_stage_lists_total_and_done_inbox_and_backlog_the_shared_
         },
         0,
     );
-    let p = pipe(1.0);
-    let read = Ok(Some(p.clone()));
-    let rail = Rail::build_counted(Some(&q), Some(&read), &stages(), 0, Some(&handed));
+    let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
     assert!(!rail.nodes.is_empty());
-    for n in rail
-        .nodes
-        .iter()
-        .filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str()))
-    {
+    // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
+    for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
-    assert_eq!(node_at(&rail, "backlog").count.as_deref(), Some("312"));
-    assert_eq!(node_at(&rail, "inbox").count.as_deref(), Some("4"));
-    // The same rail with no list counts reads the same two figures: one inbox, one backlog.
-    let bare = Rail::build(Some(&q), Some(&read), &stages(), 0);
-    for k in ["inbox", "backlog", "done"] {
-        assert_eq!(node_at(&rail, k).count, node_at(&bare, k).count, "{k}");
-    }
-    assert_eq!(backlog_count(Some(&p)), Some(312));
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
     assert_eq!(shipped_today, "1", "the fixture ships one item");
     assert_eq!(
@@ -1449,11 +1430,8 @@ fn a_queue_count_is_its_stage_lists_total_and_done_inbox_and_backlog_the_shared_
         "the bar's shipped count, not the 217 its table lists"
     );
     // The control: with the queue unread, done says it does not know, never the list's 217.
-    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&handed));
+    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
     assert_eq!(node_at(&unread, "done").count, None);
-    // And with no snapshot, the inbox and the backlog say `-`, never the list's 99.
-    assert_eq!(node_at(&unread, "inbox").count, None);
-    assert_eq!(node_at(&unread, "backlog").count, None);
     let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
     let waiting = format!("{} waiting", listed("waiting"));
     assert!(
@@ -1461,4 +1439,35 @@ fn a_queue_count_is_its_stage_lists_total_and_done_inbox_and_backlog_the_shared_
         "{:?}",
         running.subs
     );
+}
+
+#[test]
+fn the_inbox_and_backlog_read_the_snapshot_whatever_counts_the_lists_hand() {
+    use crate::tasks;
+    let today = "2026-12-07";
+    let (rows, items) = listed_tasks(today);
+    let counts = tasks::stage_counts(&rows, today);
+    for k in SNAPSHOT_COUNTED {
+        assert!(!counts.contains_key(k), "{k} has no list count: {counts:?}");
+    }
+    // The lists move after the snapshot (ar-8423): the board holds 2 agent rows, the snapshot
+    // says 312, the bar's figure; a stale 99 handed in must not win.
+    let mut handed = counts;
+    handed.extend([("inbox", 99), ("backlog", 99)].map(|(k, n)| (k.to_string(), n)));
+    let q = Queue {
+        items,
+        ..Queue::default()
+    };
+    let read = Ok(Some(pipe(1.0)));
+    let rail = Rail::build_counted(Some(&q), Some(&read), &stages(), 0, Some(&handed));
+    assert_eq!(node_at(&rail, "backlog").count.as_deref(), Some("312"));
+    assert_eq!(node_at(&rail, "inbox").count.as_deref(), Some("4"));
+    let bare = Rail::build(Some(&q), Some(&read), &stages(), 0);
+    for k in SNAPSHOT_COUNTED {
+        assert_eq!(node_at(&rail, k).count, node_at(&bare, k).count, "{k}");
+    }
+    // With no snapshot they say `-`, never the list's 99.
+    let none = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&handed));
+    assert_eq!(node_at(&none, "inbox").count, None);
+    assert_eq!(node_at(&none, "backlog").count, None);
 }
