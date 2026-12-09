@@ -168,6 +168,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read        # tests/hosted-busy.sh reads other runs' "hosted shards" notices
       pull-requests: read
     env:
       # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
@@ -273,6 +274,8 @@ jobs:
             matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          # Other runs' tests/hosted-busy.sh count these until this run's fast jobs exist.
+          echo "::notice title=hosted shards::$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
       # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
