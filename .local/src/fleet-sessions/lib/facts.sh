@@ -327,21 +327,23 @@ in_checkout() {
 # A worker's checkout passes its <head> and <upstream branch> (worker_git_facts); <dir> is then this
 # machine's clone of its repo, which may not have that head.
 pr_of_head() {
-  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit prs named
+  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit key named
   if [ -z "$head" ]; then
     head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
     up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; up="${up#*/}"
   fi
   # The PR store lists every PR of the repo (thousands of rows): awk picks the few rows a bash
-  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16).
-  prs="$(prs_for "$d")"
-  [ -n "$prs" ] || return 0
-  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' <<<"$prs")"
+  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16), from the
+  # pass file, not a copy through $(...) and here-strings (half of the lookup's 70 ms, ar-8333).
+  key="$(prs_key "$d")" || return 0
+  prs_for "$d" > /dev/null
+  [ -s "$key" ] || return 0
+  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' "$key")"
   [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
   # A branch cut from the default branch tracks it: that name is no PR of its own.
   if [ -n "$up" ]; then hit="$(default_base "$d")"; [ "$up" != "${hit#*/}" ] || up=""; fi
   # Names go in by ENVIRON, not -v, which would read a backslash in a branch name as an escape.
-  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' <<<"$prs")"
+  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' "$key")"
   [ -n "$named" ] || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
@@ -378,14 +380,21 @@ pr_for_head() {
 # branch built on it (ar-82: agent-51 feat/tourney-daily-cap inside #1674). pr_for_head asks only
 # when HEAD has files the base lacks, so a HEAD still on the base, held by every PR, never asks.
 # A worker's checkout passes its <head>, as pr_of_head.
+# One walk answers for every open PR: the heads this clone has (cat-file), then those that descend from HEAD
+# (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a merge-base call per PR cost
+# 230 ms on dotfiles' 57 open PRs (ar-8333).
 pr_holding_head() {
-  local d="$1" head="${2:-}" row o hit=""
-  [ -n "$head" ] || head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
-  while IFS= read -r row; do
-    IFS=$'\t' read -r _ _ _ _ o _ <<<"$row"
-    is_ancestor "$d" "$head" "$o" && hit="$row"
-  done < <(prs_for "$d" | awk -F'\t' '$3 == "OPEN"')   # newest first, so the last hit is the oldest
-  [ -z "$hit" ] || printf '%s\n' "$hit"
+  local d="$1" head key heads desc
+  head="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-parse -q --verify "${2:-HEAD}^{commit}" 2>/dev/null)" || return 0
+  key="$(prs_key "$d")" || return 0
+  prs_for "$d" > /dev/null
+  heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" 2>/dev/null \
+    | GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" { print $1 }')"
+  [ -n "$heads" ] || return 0
+  # shellcheck disable=SC2086  # one sha a word
+  desc="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-list --ancestry-path "^$head" $heads 2>/dev/null)" || return 0
+  # Rows are newest first, so the last hit is the oldest.
+  printf '%s\n%s\n' "$head" "$desc" | awk -F'\t' 'NR == FNR { if ($1 != "") held[$1]; next } $3 == "OPEN" && $5 in held { hit = $0 } END { if (hit != "") print hit }' - "$key"
 }
 
 # merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new: the PR is

@@ -115,6 +115,26 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
+@test "so_transcript_prs: the same .prs as so_transcript_metrics on every PR fixture, from the lines SO_PR_LINES keeps (ar-8333)" {
+  fj_setup
+  # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
+  cat > "$TR/t.jsonl" <<'EOF2'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd /x &&\tgh\tpr create --fill"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/31\n"}]}}
+{"type":"pr-link","sessionId":"sess-t","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 33 -R o/r"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
+EOF2
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  local f claimed=0
+  for f in "$TR"/*.jsonl; do
+    assert_equal "$(so_transcript_prs "$f")" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
+    [ "$(so_transcript_prs "$f" | jq '.prs | length')" = 0 ] || claimed=$((claimed + 1))
+  done
+  assert_equal "$claimed" 4
+  assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
+}
+
 @test "pr-link records: a PR the session only viewed or commented on is not claimed, one gh printed or one never named still is" {
   cat > "$TR/v.jsonl" <<'EOF2'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"Bash","input":{"command":"gh pr view 30 -R o/r --json state,title | head -c 500"}}]}}

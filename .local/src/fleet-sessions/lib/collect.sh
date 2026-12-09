@@ -313,8 +313,9 @@ collect_plan_items() {
     # A pointer stub ("Phase N of <plan>.md") reads through to that plan: its open phases are the
     # canonical plan's phase N on, and the items name the canonical file (2026-11-14).
     # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and
-    # a whole plan filed as one row holds all its phases (plan_whole_rows, ar-5445), read once a run.
-    pass_fill "$CACHE/plan_gated" plan_gated_fill
+    # a whole plan filed as one row holds all its phases (plan_whole_rows, ar-5445), read once a run, and the
+    # row reads only those of them that can hold a phase of any plan (plan_holders_fill).
+    pass_fill "$CACHE/plan_holders" plan_holders_fill
     local canon ptgt pbase=1 pn
     canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
     IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
@@ -341,7 +342,7 @@ collect_plan_items() {
             | (if ($first | length) > 0 and all($first[]; .st == "queued") then "1" else "-" end) as $wq
             | if ($holders | length) == 0 then empty
               elif ($free | length) == 0 then "queued:" + ($holders | map(.slug) | join(",")) + "\t" + $run + "\t" + $wq
-              else $free[0].name + "\t" + $run + "\t" + $wq end' <<<"$qjson$(printf '\n'; cat "$CACHE/plan_gated"; inflight_done)" 2>/dev/null)" ||
+              else $free[0].name + "\t" + $run + "\t" + $wq end' "$CACHE/plan_holders" 2>/dev/null)" ||
       { unreadable "plan phases of $plist"; blind_row; }
     [ -z "$qd" ] || IFS=$'\t' read -r pq prun pwq <<<"$qd"
   fi
@@ -495,6 +496,16 @@ collect_emit() {
 
 # plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), under pass_fill.
 plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_whole_rows "$bf"; }
+
+# plan_holders_fill: the live items ($qjson), gated board rows (plan_gated_fill) and in-flight done items
+# (inflight_done) that can hold a phase of any plan (holds_any_plan), under pass_fill, so each row's phase read
+# scans about a third of the queue (ar-8333). A line jq cannot read leaves one no row's read parses: each row is
+# named unreadable and blind, as when every row read the whole queue.
+plan_holders_fill() {
+  pass_fill "$CACHE/plan_gated" plan_gated_fill
+  { printf '%s\n' "$qjson"; cat "$CACHE/plan_gated"; inflight_done; } \
+    | jq -c "$PLAN_ITEMS_JQ"' select(holds_any_plan)' 2>/dev/null || echo unreadable
+}
 
 # collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS
 # shards at once, and print them in line order. Each shard takes the next line under a lock as it frees up, so

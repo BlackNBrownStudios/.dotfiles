@@ -50,6 +50,12 @@ SO_PR_JQ='
                  (scan("https?://([^/\\s\"]+)/([^/\\s\"]+)/([^/\\s\"]+)/pulls/([0-9]+)") | select(.[0] != "github.com")
                   | {repo: "\(.[0])/\(.[1])/\(.[2])", number: (.[3] | tonumber)}) ] | unique;
 '
+# SO_PR_LINES: an ERE (grep -E, LC_ALL=C) for the raw transcript lines a PR claim can come from, a superset of what
+# so_transcript_metrics' prs reads: a `gh ... pr` call (pr_cmd's gh form and looked_at; the space between may be
+# JSON-escaped or non-ASCII), `/pull` (pr_refs' URLs, pr_cmd's curl form), "merged pull request" (pr_refs) and a
+# pr-link record. A claim read from any other text must widen it, or so_transcript_prs drops that claim;
+# session_outcomes_prs.bats compares the two readers on every PR fixture.
+SO_PR_LINES='gh([[:space:]]|\\[a-z]|\\u[0-9a-fA-F]{4}|[^ -~])+pr|/pull|erged pull request|pr-link'
 
 # time_use_class: which command is a test run (`test`), a CI poll (`gate`: every gate line, so agent-land
 # and `gh pr view` count too) or a build, by the gate, test and build lines of time-use.conf
@@ -318,6 +324,13 @@ so_transcript_metrics() {
         uses, wrap }
   ' < "$1") || return 1
   so_wrapper_adjust <<<"$m"
+}
+
+# so_transcript_prs FILE - so_transcript_metrics' {prs} alone, from only the lines SO_PR_LINES keeps. The whole
+# reduce costs about 50 ms per MB of transcript, and fleet-sessions read every row's on every tick (ar-8333).
+# A grep that matches nothing (exit 1) is no claim, not a failure.
+so_transcript_prs() {
+  { LC_ALL=C grep -E -- "$SO_PR_LINES" "$1" || [ $? -eq 1 ]; } | so_transcript_metrics /dev/stdin | jq -c '{prs}'
 }
 
 # so_wrapper_adjust - stdin: so_transcript_metrics' object with its `wrap` (script paths of the commands that
