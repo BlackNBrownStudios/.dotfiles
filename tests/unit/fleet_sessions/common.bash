@@ -85,7 +85,7 @@ r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","con
 # ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (a row's setupOnly
 # is the ledger's setup_only)
 ledger() {
-  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
+  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: ($r.id // (.key + 1)), attempt: ($r.attempt // 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
     status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt}
     + (if $r.setupOnly then {setup_only: true} else {} end))' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
