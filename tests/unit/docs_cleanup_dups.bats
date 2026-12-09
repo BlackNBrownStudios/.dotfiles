@@ -129,15 +129,15 @@ STUB
   export ADD_ARGS="$BATS_TEST_TMPDIR/add.args"
 }
 
-@test "a pass carries no reason, meets the intake gate and says so" {
+# The human, 2026-12-08: only critical work reaches a board. A knowledge pass carried #why/sot, which
+# the gate admitted at any level; now no pass carries a reason, so the gate keeps it as an improvement.
+@test "a knowledge pass carries no #why/sot, meets the intake gate and says so" {
   gate_queue
-  skill_stub='#!/usr/bin/env bash
-case "$1" in --json) echo "{\"findings\":[{\"type\":\"DEADPATH\"}]}" ;; --docs) echo "{\"drift\":0}" ;; --dups) echo "{\"pairs\":0,\"max\":0,\"over\":0}" ;; esac'
-  printf '%s\n' "$skill_stub" > "$BIN/skill-drift"
-  run "$BIN/agentctl-docs-cleanup"
+  KNOWLEDGE_JSON='{"total":2}' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
-  assert_output --partial 'docs-cleanup-pass-skills refused by the board'"'"'s intake gate, not filed'
+  assert_output --partial 'docs-cleanup-pass-knowledge refused by the board'"'"'s intake gate, not filed'
   run cat "$ADD_ARGS"
+  assert_output --partial '--slug docs-cleanup-pass-knowledge '
   refute_output --partial '--why'
 }
 
