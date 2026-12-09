@@ -120,7 +120,8 @@ cg_kb() {
 # <pods kB|-> <slice max kB|-> <slice kB|-> <reserve kB>", then "s <kB> <age s>" for each dispatched session. Every
 # kB is a cgroup's non-reclaimable memory (cg_kb). pods is the k3s pods' (kubepods.slice, or kubepods under the
 # cgroupfs driver), - on a machine that is no node; slice is the login user's slice, whose MemoryMax (home-config
-# agent-host-budget, agent_mem) holds every pane and session, - when it has none. A session is an agent-*.scope
+# agent-host-budget, agent_mem) holds every pane and session, - when it has none; in a fleet-agent container, which has
+# no user slice, it is the container's own cgroup (its memory.max), not the host's MemAvailable. A session is an agent-*.scope
 # under the user manager's app.slice (launch), aged by its cgroup's mtime, which is its start. reserve is what the
 # fleet lease's singleton units (fleet-lease units) hold on the machine holding that lease, room kept for each to
 # double: sessions filled razer-laptop and agent-web was OOM-killed 20 times on 2026-12-07 (ar-7433); 0 elsewhere.
@@ -129,6 +130,9 @@ cmd_mem() {
   local cg=${DISPATCH_CGROUP:-/sys/fs/cgroup} u slice app pods=- smax=- sused=- res=0 now unit path kb
   u=$(id -u); slice=$cg/user.slice/user-$u.slice; app=$slice/user@$u.service/app.slice
   for path in "$cg/kubepods.slice" "$cg/kubepods"; do pods=$(cg_kb "$path") && break; pods=-; done
+  # A fleet-agent container has no user.slice: its cgroup namespace root is its own cgroup, so its memory.max is the
+  # limit (the host's root cgroup has no memory.max or memory.current, so this reads - there).
+  [ -d "$slice" ] || slice=$cg
   if sused=$(cg_kb "$slice"); then
     smax=$(cat "$slice/memory.max" 2>/dev/null); [[ "$smax" =~ ^[0-9]+$ ]] && smax=$(( smax / 1024 )) || smax=-
   else sused=-; fi
