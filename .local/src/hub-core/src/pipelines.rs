@@ -1258,8 +1258,8 @@ mod tests {
         old.conclusion = Some("success".into());
         old.started -= 20 * H;
         r.push(old);
-        let t = row(&pipelines(&at, &r), "Tests (all)");
-        assert_eq!(t.state, "amber");
+        let p = pipelines(&at, &r);
+        assert_eq!(row(&p, "Tests (all)").state, "amber");
         // A real red newer than that green is red again.
         r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
         assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");

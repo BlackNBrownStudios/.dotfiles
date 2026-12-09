@@ -275,7 +275,7 @@ runs_all() {
 # failed only in setup: ar-8046). A re-run is its own attempt, so an earlier attempt's setup red never covers a later real one.
 # A ledger the file does not hold is not: a red is never read as setup for want of it.
 run_setup_only() {
-  [ -s "$1" ] && jq -e --arg id "$2" --argjson at "${3:-1}" 'any(.[]; (.id | tostring) == $id and (.attempt // 1) == $at and .setupOnly)' "$1" >/dev/null 2>&1
+  [ -s "$1" ] && jq -e --arg id "$2" --arg at "${3:-1}" 'any(.[]; (.id | tostring) == $id and ((.attempt // 1) | tostring) == $at and .setupOnly)' "$1" >/dev/null 2>&1
 }
 
 # branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill, with its .down mark beside <file>.
