@@ -118,7 +118,7 @@ fn stuck() -> Pipeline {
     p
 }
 
-fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
+pub(crate) fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
     Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, 0)
 }
 
@@ -636,7 +636,8 @@ fn each_link_switch_says_what_a_click_does() {
         let l = link_at(&r, k);
         (l.state, l.switch, l.hold.as_str())
     };
-    assert_eq!(at("intake"), (LinkState::On, Toggle::Hold, "intake"));
+    // Intake names no hold, so it has no switch to click.
+    assert_eq!(at("intake"), (LinkState::On, Toggle::None, ""));
     assert_eq!(at("promote"), (LinkState::Held, Toggle::Release, "promote"));
     // A session's claim: only its holder lifts it.
     assert_eq!(at("land"), (LinkState::Held, Toggle::Locked, "land"));
@@ -699,7 +700,10 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert!(r
         .links
         .iter()
+        .filter(|l| !l.hold.is_empty())
         .all(|l| l.state == LinkState::Held && l.stop.is_some()));
+    // A stage with no hold has no switch to read, so unread holds do not stop it.
+    assert_eq!(link_at(&r, "intake").state, LinkState::On);
     let none = Stages::of(Err("gone".into()), &Holds::default());
     let r = build(None, None, &none);
     assert!(r.nodes.is_empty() && r.links.is_empty());

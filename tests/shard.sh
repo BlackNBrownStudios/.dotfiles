@@ -32,14 +32,16 @@
 #                                   predicted seconds, rounded up, at least 1 and at most <max>;
 #                                   with no table it gets <max>, since a test count predicts no time;
 #                                   each shard also names its runner, "pool" (the workflow's own
-#                                   choice) or "hosted" (GitHub-hosted): with $SHARD_POOL_MAX (N)
-#                                   set, hosted takes as many shards as a full run leaves it (the
-#                                   <max>es summed, less N) and only the shards past that go to the
-#                                   pool, at most N, each seat going to the tier with the most hosted
-#                                   shards left (the earlier tier on a tie) and taking that tier's
-#                                   last hosted shard, so a small pick runs all hosted; unset or
-#                                   empty, every shard is pool; with $SHARD_FORK non-empty, every
-#                                   shard is hosted (a fork's code never runs on the home pool);
+#                                   choice) or "hosted" (GitHub-hosted): the hosted room is
+#                                   $SHARD_HOSTED_FREE (H, the hosted slots free account-wide right
+#                                   now, tests/hosted-busy.sh) when set, else what a full pick leaves
+#                                   hosted (the <max>es summed, less N) with $SHARD_POOL_MAX (N) set,
+#                                   else none; hosted takes at most that room and the rest go to the
+#                                   pool, at most N of them (the rest hosted past its room), each
+#                                   seat going to the tier with the most hosted shards left (the
+#                                   earlier tier on a tie) and taking that tier's last hosted shard;
+#                                   with neither set, every shard is pool; with $SHARD_FORK non-empty,
+#                                   every shard is hosted (a fork's code never runs on the home pool);
 #                                   pool_shards is the tier's pool count, for the split above;
 #                                   with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets
 #                                   more of them until each carries at most B of its load at
@@ -57,7 +59,7 @@
 # (LPT; with every shard at one speed, the lightest so far), by the seconds in the table $SHARD_WEIGHTS names. Every main run's
 # gate job lays its JUnit times over the table the last one saved (--junit, then --merge; a full run starts it over) and saves it to
 # the Actions cache, and the weights job restores the newest (.github/workflows/tests.yml), so it never goes
-# stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's median,
+# stale the way a committed table did. A file the table does not list weighs the seconds it declares (`# shard-seconds: N` in its first lines), else its tier's p90,
 # and with no table each file weighs its @test count; both are said on stderr, so a skewed
 # split shows why. Every file is in exactly one shard whatever the weights are, as long as
 # every shard reads the same table. Why: on 2026-11-07 the unit tier took 8m45 of its 10-minute
@@ -116,7 +118,7 @@ junit() {
 # A cut line (--junit of a run stopped at its deadline) holds an estimate of the time a file ran
 # before the stop, so it only raises the file's seconds: the run that finishes the file measures it.
 # A 0 s cut line (a file still queued at the stop) adds nothing: listed at 0, the file would weigh
-# nothing and pull the tier median down (review, ar-7879).
+# nothing and pull the tier p90 down (review, ar-7879).
 merge() {
   [ $# -ge 1 ] || die "--merge needs at least one table"
   echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
@@ -179,31 +181,33 @@ unfinished() {
 
 # weigh <tier> <files>: each file with its weight, "<weight><TAB><file>": the table's seconds, else
 # the seconds the file declares in its first lines (`# shard-seconds: N`, for a file main's JUnit
-# has not measured yet, such as one just split off another), else the tier's median (1s when it
+# has not measured yet, such as one just split off another), else the tier's p90 (1s when it
 # lists none of the tier), or its @test count when there is no table. Why a declaration: a half
 # split off a 430 s file weighed the 2 s median in the run that adds it, so one shard took it on
 # top of a full load and ran past its guard (ar-5740). The table wins once it lists the file, and
-# the run says to delete the line.
+# the run says to delete the line. Why the p90, not the median: fleet_dispatch_reap_partial.bats
+# weighed the 8.6 s median while its five tests ran about 19 s each, and its shard was cancelled at
+# its 600 s timeout (run 46795942717, ar-8051); weighing an unmeasured file high costs balance, never a cancel.
 weigh() {
-  local tier=$1 files=$2 med decl p
+  local tier=$1 files=$2 p90 decl p
   p=$(pfx "$tier")
   if [ -n "$WEIGHTS" ]; then
     [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
-    med=$(awk -F'\t' -v tier="$p" '
+    p90=$(awk -F'\t' -v tier="$p" '
       !/^#/ && substr($2, 1, length(tier)) == tier { k[$2] = $1 } END { for (f in k) print k[f] }' "$WEIGHTS" | sort -g |
-      awk '{ v[NR] = $1 } END { print NR ? (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2) : 1 }')
+      awk '{ v[NR] = $1 } END { print NR ? v[int((NR * 9 + 9) / 10)] : 1 }')
     decl=$(cd "$DIR" && while read -r f; do
       d=$(awk 'NR > 15 { exit } match($0, /^# shard-seconds: [0-9.]+/) { sub(/^# shard-seconds: /, ""); print $1; exit }' "$f" 2>/dev/null)
       [ -z "$d" ] || printf '%s\t%s\n' "$d" "$f"
     done <<<"$files")
-    awk -F'\t' -v tier="$p" -v med="$med" '
+    awk -F'\t' -v tier="$p" -v p90="$p90" '
       # The table is keyed <tier>/<basename>, as --junit writes it; a file in a tool folder (<tier>/<tool>/x.bats) is x.bats there. The editors tier (empty prefix) is keyed by path.
       function key(f) { if (tier == "") return f; sub(/^.*\//, "", f); return tier f }
       FILENAME == ARGV[1] { if (!/^#/ && substr($2, 1, length(tier)) == tier) w[$2] = $1; next }
       FILENAME == ARGV[2] { if (NF) d[$2] = $1; next }
       (key($0) in w) { printf "%s\t%s\n", w[key($0)], $0; if ($0 in d) print "shard.sh: " $0 " declares shard-seconds and the table lists it: delete the declaration" > "/dev/stderr"; next }
       ($0 in d) { printf "%s\t%s\n", d[$0], $0; print "shard.sh: " $0 " is not in the table; it weighs its declared " d[$0] "s" > "/dev/stderr"; next }
-      { printf "%s\t%s\n", med, $0; print "shard.sh: " $0 " is not in the table; it weighs the median, " med "s" > "/dev/stderr" }
+      { printf "%s\t%s\n", p90, $0; print "shard.sh: " $0 " is not in the table; it weighs the p90, " p90 "s" > "/dev/stderr" }
     ' "$WEIGHTS" <(printf '%s\n' "$decl") <(printf '%s\n' "$files")
   else
     echo "shard.sh: no weights table (SHARD_WEIGHTS); each file weighs its @test count" >&2
@@ -216,7 +220,7 @@ weigh() {
 # the lowest such shard on a tie. The last $SHARD_POOL_SHARDS shards run at speed 1 and the rest at
 # $SHARD_HOSTED_SPEED, so with no pool count, every shard pool, or no speed, it is the plain LPT.
 # Why speeds: a pool shard runs bats on its pod's one core (tests/cpus.sh) behind a queue and an
-# image pull, a hosted one on four. With equal loads, the 8 pool shards of CI_POOL_SHARDS=8
+# image pull, a hosted one on four. With equal loads, a run's 8 pool shards
 # (2026-11-30 07:10Z) ran 180-466 s while the hosted ones ran 85-298 s, and big-pick walls went
 # from 291-480 s to 384-623 s (watch dotfiles-gate-budget, runs 46377873989 and 46386750753).
 #
@@ -244,6 +248,42 @@ lpt() {
         load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
 }
 
+# pool_seats <full> <run> -> "<hosted room> <pool seats>": the hosted room is $SHARD_HOSTED_FREE (the
+# live count) when set, else what a full pick of <full> shards leaves hosted past $SHARD_POOL_MAX
+# (N), else 0; the pool seats are this pick's <run> shards past that room, at most N. A fork has
+# no pool seat. Reads only those variables, so a case in tests/unit/shard.bats pins each branch.
+pool_seats() {
+  local full=$1 run=$2 fits=0 seats
+  if [ -n "${SHARD_FORK-}" ]; then
+    echo "0 0"
+    return
+  fi
+  if [ -n "${SHARD_HOSTED_FREE-}" ]; then
+    fits=$((10#$SHARD_HOSTED_FREE))
+  elif [ -n "${SHARD_POOL_MAX-}" ]; then
+    fits=$((full - 10#$SHARD_POOL_MAX))
+    ((fits >= 0)) || fits=0
+  fi
+  ((fits <= run)) || fits=$run
+  seats=$((run - fits))
+  [ -z "${SHARD_POOL_MAX-}" ] || ((seats <= 10#$SHARD_POOL_MAX)) || seats=$((10#$SHARD_POOL_MAX))
+  echo "$fits $seats"
+}
+
+# pool_ceiling <full> -> the most pool shards a run may hold after the pool budget's growth, or -1
+# for none: N capped at a full pick, or with a live hosted count and no N a full pick itself, since
+# hosted full puts every shard on the pool and growth past that broke the pod quota (ar-6373).
+pool_ceiling() {
+  if [ -n "${SHARD_POOL_MAX-}" ]; then
+    echo $((10#$SHARD_POOL_MAX < $1 ? 10#$SHARD_POOL_MAX : $1))
+  elif [ -n "${SHARD_HOSTED_FREE-}" ]; then
+    echo "$1"
+  else
+    echo -1
+  fi
+}
+
+
 # The matrix: one shard per SHARD_SECONDS of a tier's pick. Why: every PR run started all 16
 # shards, and of the 47 PR runs after #3053 (2026-11-21), 22 picked under 100 s of unit time yet
 # took 16 runners, each paying setup for a near-empty shard. At about 40 runs an hour that queued
@@ -253,6 +293,7 @@ matrix() {
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
   local picked arg tier max files total n i t sep="" seats best runner kind weighed heavy keep fits=0 run=0 full=0
   local -a tiers=() ns=() ks=() kinds=() totals=() maxes=() heavies=()
+  [[ ${SHARD_HOSTED_FREE-} =~ ^([0-9]+)?$ ]] || die "SHARD_HOSTED_FREE '$SHARD_HOSTED_FREE' is not a whole number of runners"
   [[ -z ${SHARD_POOL_SECONDS-} || $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
@@ -263,7 +304,7 @@ matrix() {
     tier=${BASH_REMATCH[1]} max=${BASH_REMATCH[2]}
     # A full pick is every tier named at its max, editors too: a run that picks no editors file
     # leaves that room to hosted, so it holds no more hosted seats than a full run would.
-    fits=$((fits + max))
+    full=$((full + max))
     [ "$tier" = editors ] || [ -d "$DIR/$tier" ] || die "no tier directory $DIR/$tier"
     files=$(tier_files "$tier" "$picked")
     # No editors file picked: no editors shard, so no pod pulls the larger image for nothing.
@@ -272,7 +313,7 @@ matrix() {
     [ "$tier" != editors ] || kind=editors
     total=0 n=1 heavy=0
     # No table, or one that lists no file of the tier (a header-only --junit), predicts no time:
-    # its 1 s median would size a full pick to a shard or two that run into the job's cap.
+    # its 1 s default would size a full pick to a shard or two that run into the job's cap.
     if [ -n "$files" ] && { [ -z "$WEIGHTS" ] || ! awk -F'\t' -v tier="$(pfx "$tier")" '!/^#/ && substr($2, 1, length(tier)) == tier { found = 1; exit } END { exit !found }' "$WEIGHTS"; }; then
       n=$max
     elif [ -n "$files" ]; then
@@ -287,26 +328,17 @@ matrix() {
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
     tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") totals+=("$total") maxes+=("$max") heavies+=("$heavy") run=$((run + n))
   done
-  # The pool seats: only the shards past what hosted fits, the hosted shards a full pick leaves
-  # it (every tier at its max, less N), so no run holds more hosted seats than a full one and a
-  # small pick runs all hosted. Why: a pool shard runs on one core behind the pool's queue, 2 to
-  # 3 times slower than a hosted one, and with N=8 every pick of 8 shards or fewer ran all pool,
-  # so a small pick finished no sooner than a full one (plan ar-7120 P5, from the watch
-  # dotfiles-gate-budget). Each seat goes to the tier with the most hosted shards left, so no tier
-  # is all pool while another has hosted shards to spare; the split then loads a tier's pool
-  # shards less.
-  if [ -n "${SHARD_FORK-}" ]; then
-    seats=0
-  elif [ -z "${SHARD_POOL_MAX-}" ]; then
-    for t in "${!tiers[@]}"; do ks[t]=${ns[t]}; done
-    seats=0
-  else
-    seats=$((10#$SHARD_POOL_MAX)) full=$fits
-    fits=$((fits - seats))
-    ((fits >= 0)) || fits=0
-    ((run - fits >= seats)) || seats=$((run - fits))
-    ((seats >= 0)) || seats=0
-  fi
+  # The pool seats: the shards past the hosted room, at most N. The room is the hosted slots free
+  # right now when the weights job read them (SHARD_HOSTED_FREE). Why: GitHub's hosted cap is one
+  # for the whole account, and a room fixed per run (a full pick less N) gave every run 36 hosted
+  # seats as if it ran alone; on 2026-12-07 at 18:47Z that queued 227 jobs for hosted (a one-shard
+  # pick waited 16 minutes) while the home pool sat 84% free. With no count the room is what a full
+  # pick leaves hosted, so a small pick runs all hosted (plan ar-7120 P5). N stays the ceiling on a
+  # run's pool pods whatever the room (the pod quota, ar-6373, below): with hosted full, a full pick
+  # puts N on the pool and queues the rest for hosted. Each seat goes to the tier with the most
+  # hosted shards left, so no tier is all pool while another has hosted shards to spare; the split
+  # then loads a tier's pool shards less.
+  read -r fits seats < <(pool_seats "$full" "$run")
   while ((seats > 0)); do
     best=0
     for t in "${!tiers[@]}"; do ((ns[t] - ks[t] > ns[best] - ks[best])) && best=$t; done
@@ -316,13 +348,13 @@ matrix() {
   # A file heavier than the pool budget runs hosted (lpt): a tier keeps one hosted shard for each
   # such file it picked, so the split has one to put it on; the pool seats that frees go to the
   # other tiers' growth below, inside the same ceiling.
-  # Only with the runner split on (N set): unset, every shard runs where &job-pod says. A kept
+  # Only with the runner split on (N or the hosted count set): unset, every shard runs where &job-pod says. A kept
   # shard is hosted past the room above, so a run can hold more hosted shards than a full pick
   # leaves it: that queue time is outside the guard, where a heavy file on the pool is a cut. Why: a
   # pick whose unit shards all went to the pool put tests/unit/pick.bats (383 s predicted) on a
   # one-core pod, where it ran about 600 s and hit the guard, and fleet_dispatch_run_holds_part2
   # (1,220 s) cannot finish on one core at all (fix-ci-pool-fast-shards-are-cut-at-the-1).
-  if [ -n "${SHARD_POOL_MAX-}" ] && [ -z "${SHARD_FORK-}" ]; then
+  if [ -n "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ] && [ -z "${SHARD_FORK-}" ]; then
     for t in "${!tiers[@]}"; do
       ((ks[t] > 0 && ns[t] - ks[t] < heavies[t])) || continue
       keep=$((ns[t] - heavies[t]))
@@ -347,10 +379,8 @@ matrix() {
     if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
       die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
     fi
-    if [ -n "${SHARD_POOL_MAX-}" ]; then
-      left=$((10#$SHARD_POOL_MAX < full ? 10#$SHARD_POOL_MAX : full))
-      for t in "${!tiers[@]}"; do left=$((left - ks[t])); done
-    fi
+    left=$(pool_ceiling "$full")
+    ((left < 0)) || for t in "${!tiers[@]}"; do left=$((left - ks[t])); done
     for t in "${!tiers[@]}"; do
       ((ks[t] > 0 && totals[t] > 0)) || continue
       want=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
@@ -368,10 +398,14 @@ matrix() {
       fi
     done
   fi
-  [ -z "${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] || {
+  [ -z "${SHARD_HOSTED_FREE-}${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] || {
     seats=0
     for t in "${!tiers[@]}"; do seats=$((seats + ks[t])); done
-    echo "shard.sh: a full pick is $full shards and N is $((10#$SHARD_POOL_MAX)), so hosted fits $fits; this pick has $run, $seats of them on the pool" >&2
+    if [ -n "${SHARD_HOSTED_FREE-}" ]; then
+      echo "shard.sh: hosted has $((10#$SHARD_HOSTED_FREE)) slots free; this pick has $run shards, $((run - seats)) hosted and $seats on the pool${SHARD_POOL_MAX:+, at most N=$((10#$SHARD_POOL_MAX)) there}" >&2
+    else
+      echo "shard.sh: a full pick is $full shards and N is $((10#$SHARD_POOL_MAX)), so hosted fits $fits; this pick has $run, $seats of them on the pool" >&2
+    fi
     for t in "${!tiers[@]}"; do echo "shard.sh: ${tiers[t]}: the last ${ks[t]} of ${ns[t]} shards on the pool, the rest hosted" >&2; done
   }
   printf '['

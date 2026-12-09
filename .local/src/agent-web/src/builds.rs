@@ -12,7 +12,6 @@ use hub_core::builds::{self, Builds, Paths, Run, RunKey, Scope, STALE_SECS};
 use hub_core::jobs::{self, now};
 use hub_core::layout;
 use hub_core::queue::Item;
-use hub_core::run_detail::RunDetail;
 use hub_core::session_actions::System;
 use hub_core::table::{self, Summary, View};
 use std::sync::Arc;
@@ -138,7 +137,8 @@ pub async fn log(key: RunKey) -> Result<String, String> {
 
 /// The run `key` names, opened: header, jobs and steps from the ledger and the job archive, and
 /// its page's sections. A GitHub run the archive has not finished is read once from GitHub
-/// (kept 30 s), and its Changes read the repo's clone; the joined read is the table's own.
+/// (kept 30 s), and its Changes read the repo's clone; the joined read is the table's own. Its jobs
+/// are cut to `view`: `jobs` is the page of rows, `jobs_table` the controls that drew them.
 pub async fn detail(
     key: RunKey,
     view: View,
@@ -151,22 +151,11 @@ pub async fn detail(
         builds::open_detail(&b, &Paths::from_env(), &cache, &key, now())
     })
     .await??;
-    detail_view(&d, &view, page)
+    table::detail_json(&d, &d.jobs, "jobs", &view, page, layout::page_rows("jobs"))
 }
 
 /// The view keys' prefix of an opened run's Jobs table (`jq`, `js`, `jsort`, `jdir`, `jpg`).
 pub const JOBS_PRE: &str = "j";
-
-/// The opened run with its jobs cut to `view`: `jobs` is the page of rows, `jobs_table` the
-/// controls that drew them.
-fn detail_view(d: &RunDetail, view: &View, page: usize) -> Result<String, String> {
-    let (mut rows, mut t) = view.summary(&d.jobs);
-    table::page(&mut rows, &mut t, page, layout::page_rows("jobs"));
-    let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
-    v["jobs"] = serde_json::json!(rows);
-    v["jobs_table"] = serde_json::json!(t);
-    serde_json::to_string(&v).map_err(|e| e.to_string())
-}
 
 /// The log of job `id` of the run `key` names, once the job has ended.
 pub async fn job_log(
@@ -332,7 +321,7 @@ mod tests {
             conclusion: "success".into(),
             ..Default::default()
         };
-        let d = RunDetail {
+        let d = hub_core::run_detail::RunDetail {
             jobs: vec![
                 job("lint", "light"),
                 job("unit", "pool"),
@@ -348,7 +337,15 @@ mod tests {
                 .unwrap();
         let k = table::Keys::of(&q, JOBS_PRE);
         let v: serde_json::Value = serde_json::from_str(
-            &detail_view(&d, &k.view::<hub_core::run_detail::JobRow>(), k.page()).unwrap(),
+            &table::detail_json(
+                &d,
+                &d.jobs,
+                "jobs",
+                &k.view::<hub_core::run_detail::JobRow>(),
+                k.page(),
+                layout::page_rows("jobs"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let names: Vec<&str> = v["jobs"]

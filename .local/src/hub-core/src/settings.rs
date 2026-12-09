@@ -50,6 +50,8 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
+    pub why: Option<String>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
     /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.
@@ -94,7 +96,15 @@ pub struct Settings {
 /// Read every setting. `settings` exits 1 when a value cannot be read yet still prints the list, so
 /// that list is parsed; a start failure or any other exit is the error.
 pub fn read(runner: &dyn Runner) -> Result<Settings, String> {
-    let argv = argv_of(&[CLI, "--json"]);
+    read_argv(runner, argv_of(&[CLI, "--json"]))
+}
+
+/// [`read`] for one registry group: the CLI reads that group's conf and overrides only.
+pub fn read_group(runner: &dyn Runner, group: &str) -> Result<Settings, String> {
+    read_argv(runner, argv_of(&[CLI, "--json", "--group", group]))
+}
+
+fn read_argv(runner: &dyn Runner, argv: Vec<String>) -> Result<Settings, String> {
     let (code, out) = runner.output(&argv)?;
     if !matches!(code, 0 | 1) {
         return Err(format!("{CLI} exited {code}"));

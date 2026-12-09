@@ -872,6 +872,37 @@ LIB
   assert_output 'null'
 }
 
+@test "chain: resolved chain-<key> watches with their own fix watermarks run no full chain count each, only the sections that read the watermark (ar-8221)" {
+  chain_fixture
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  local w k
+  for w in 60 120 180; do
+    for k in ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed; do
+      SENTINEL_SINCE=$((T0 - w)) run "$SUBJECT" chain --check --kpi "$k"
+      [ "$status" -le 2 ] || fail "$k: exit $status: $output"
+    done
+    # the watermark's file holds the sections that read it and nothing else: no lead-time, pipeline or local section ran
+    assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts")" "$T0"
+    grep -q '^ledger_coverage=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no ledger_coverage in the count for $w"
+    grep -q '^reds_unfixed=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no reds_unfixed in the count for $w"
+    ! grep -qE '^(request_to_live_h|doctor_fail|chain_drift)=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "a full count ran for the watermark $w"
+  done
+  [ ! -e "$FLEET_BENCH_DIR/chain.0.counts" ] || fail "a watermark probe of fix keys took the full count"
+  # a key no watermark changes still reads the one full count, taken once for any number of watermarks
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi doctor_fail
+  [ "$status" -le 2 ] || fail "doctor_fail: exit $status: $output"
+  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
+  # a probe naming a fix key and another key under a watermark grades both: the other from the full count, the fix key from its own
+  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 3600))" +%FT%TZ)\"}" > "$DONE"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" kpi --check '^(uncaused_close_share|merged_open_rows)$'
+  assert_failure 1
+  assert_output --partial 'uncaused_close_share 1 '
+  refute_output --partial 'unreadable'
+  grep -q '^uncaused_close_share=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
+}
+
 @test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
   # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
   local lib="$REPO_ROOT/.local/src/fleet-bench" readers
@@ -998,9 +1029,7 @@ lead_fixture() {
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'dup_pairs 61 (max 60)'
-  # a fix shows at once: a nightly dups.json from before it is not read (ar-6519)
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  echo '{"pairs":99}' > "$BENCH_DOCS_CLEANUP_DIR/20261106/dups.json"
+  # a fix shows at once: the count is taken live, never from a nightly dups.json (ar-6519)
   echo '{"pairs":60}' > "$SANDBOX/dups.json"
   run "$SUBJECT" chain --check
   assert_success
@@ -1012,41 +1041,46 @@ lead_fixture() {
   assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" null
 }
 
-@test "chain: copy_stock_over counts the over lines of the newest night's stock.txt; a night with none reads ?" {
+@test "chain: copy_stock_over counts the over lines of the last night's stock.last; none reads ?" {
   chain_fixture
+  # the synced store's copy, whichever host ran the night; a reader of this host's own night dirs never sees it
+  export BENCH_STOCK_LAST="$SANDBOX/stock.last"
   printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  printf 'a_sites=9\nover a_sites 9 (baseline 8)\nover b_sites 3 (no baseline line)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
-  printf 'a_sites=8\nlower b_sites to 2\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_sites=9\nover a_sites 9 (baseline 8)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261107 on razer-laptop\na_sites=9\nover a_sites 9 (baseline 8)\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'copy_stock_over 1 (max 0)'
-  # a newest night with no stock.txt is a scan that stopped: ?, never the older night's count
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  # a scan past BENCH_STOCK_MAX_AGE_H is a runner that stopped, and one with no scanned line cannot be dated: both ?
+  printf '# scanned %s night 20261104 on razer-laptop\nover a_sites 9 (baseline 8)\n' "$(( BENCH_NOW - 49 * 3600 ))" > "$BENCH_STOCK_LAST"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+  printf 'over a_sites 9 (baseline 8)\n' > "$BENCH_STOCK_LAST"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+  # a scan that could not run removed it: ?, never an older night's count
+  rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
 }
 
-@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of the newest night's stock.txt; a night with none reads ?" {
+@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last; a scan with none reads ?" {
   chain_fixture
   printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  printf 'a_fn_over_cap=40\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
-  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261106 on h\na_fn_over_cap=8\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'fn_over_cap 11 (max 10)'
-  # negative control: a night from before shape-grow printed the count is ?, never 0
-  printf 'a_sites=8\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  # negative control: a scan from before shape-grow printed the count is ?, never 0
+  printf '# scanned %s night 20261106 on h\na_sites=8\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"]' <<<"$output")" null
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"], .copy_stock_over["7d"]' <<<"$output" | tr '\n' ' ')" 'null null '
 }

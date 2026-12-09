@@ -88,6 +88,8 @@ pub struct Item {
     /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
     pub range: String,
     pub description: String,
+    /// The human's dated reason for its default, from its conf (`settings why`); empty when none.
+    pub why: String,
     pub reader: String,
     pub scope: String,
     /// Who may set it: `human` or `any`; empty on a locked row.
@@ -336,6 +338,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
         description: k.description.clone().unwrap_or_default(),
+        why: k.why.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
@@ -479,6 +482,56 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
         rows,
         focus_hours: crate::projects::FOCUS_HOURS.to_vec(),
     }
+}
+
+/// The registry as the page words it, with no projects group: the read the Fleet tab makes, which
+/// never pays for `notes projects --stats`.
+pub fn read_fleet(runner: &dyn Runner) -> Page {
+    page(crate::settings::read(runner))
+}
+
+/// The projects group alone, from its own read of `notes projects --stats --json`.
+pub fn read_projects(runner: &dyn Runner) -> ProjectsGroup {
+    projects_group(crate::projects::stats(runner))
+}
+
+/// One key's item as `settings --json --group <its group>` holds it now.
+fn fresh_item(runner: &dyn Runner, group: &str, key: &str) -> Result<Item, String> {
+    let p = page(crate::settings::read_group(runner, group));
+    if let Some(e) = p.error {
+        return Err(e);
+    }
+    p.groups
+        .into_iter()
+        .flat_map(|g| g.items)
+        .find(|i| i.key == key)
+        .ok_or_else(|| format!("{key} is not in the {group} group"))
+}
+
+fn group_of(s: &crate::settings::Settings, key: &str) -> Result<String, String> {
+    s.settings
+        .iter()
+        .find(|k| k.key == key)
+        .map(|k| k.group.clone())
+        .ok_or_else(|| format!("{key} is not a registry key"))
+}
+
+/// `settings set`, answered with the key's item as the store now holds it.
+pub fn set_item(runner: &dyn Runner, req: &crate::settings::Set) -> Result<Item, String> {
+    let s = crate::settings::read(runner)?;
+    let argv = crate::settings::set_argv(&s, req)?;
+    let group = group_of(&s, &req.key)?;
+    runner.run(&argv)?;
+    fresh_item(runner, &group, &req.key)
+}
+
+/// `settings end`, answered with the key's item as the store now holds it.
+pub fn end_item(runner: &dyn Runner, e: &crate::settings::End) -> Result<Item, String> {
+    let s = crate::settings::read(runner)?;
+    let argv = crate::settings::end_argv(&s, e)?;
+    let group = group_of(&s, &e.key)?;
+    runner.run(&argv)?;
+    fresh_item(runner, &group, &e.key)
 }
 
 /// Read the registry and the projects, and word the page. Today's intake cap counts are on Flow's
@@ -793,6 +846,65 @@ mod tests {
             self.0.borrow_mut().push(argv.join(" "));
             Ok(self.1.clone())
         }
+    }
+
+    /// A runner whose `settings --json` answers with the value the last `set` or `end` left.
+    struct Store(RefCell<Vec<String>>, RefCell<u32>);
+    impl Runner for Store {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.borrow_mut().push(argv.join(" "));
+            if argv.iter().any(|a| a == "--json") {
+                let v = *self.1.borrow();
+                return Ok(format!(
+                    r#"{{"now":{NOW},"settings":[
+                      {{"key":"pace.PACE_SLACK_PCT","group":"pace","type":"int","value":{v},"default":5,"source":"{}"}},
+                      {{"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default"}}],"schedule":[]}}"#,
+                    if v == 5 { "default" } else { "override" }
+                ));
+            }
+            *self.1.borrow_mut() = if argv.get(1).map(String::as_str) == Some("end") {
+                5
+            } else {
+                12
+            };
+            Ok("ok".into())
+        }
+    }
+
+    #[test]
+    fn set_and_end_answer_with_the_keys_item_as_the_store_now_holds_it() {
+        let r = Store(RefCell::new(vec![]), RefCell::new(5));
+        let req = crate::settings::Set {
+            key: "pace.PACE_SLACK_PCT".into(),
+            value: "12".into(),
+            ..Default::default()
+        };
+        let it = set_item(&r, &req).unwrap();
+        assert_eq!((it.value_text.as_str(), &*it.source), ("12", "override"));
+        let ran = r.0.borrow();
+        assert_eq!(
+            ran.last().unwrap(),
+            "settings --json --group pace",
+            "the answer reads the key's group alone, not every setting"
+        );
+        drop(ran);
+        let it = end_item(
+            &r,
+            &crate::settings::End {
+                key: "pace.PACE_SLACK_PCT".into(),
+                from: None,
+            },
+        )
+        .unwrap();
+        assert_eq!((it.value_text.as_str(), &*it.source), ("5", "default"));
+        assert!(set_item(
+            &r,
+            &crate::settings::Set {
+                key: "no.SUCH".into(),
+                ..req
+            }
+        )
+        .is_err());
     }
 
     #[test]

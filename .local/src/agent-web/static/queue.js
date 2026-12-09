@@ -313,11 +313,17 @@ function qCell(key, i, links) {
   }
 }
 
+// Whether a drop writes the queue order: the up-next table on its first page in its own order (no
+// search, no sort picked), where a row's neighbours are the items it starts between. A drop on
+// any other view would not read as what was dropped, and page 2's top is not the queue's first.
+const qDragOn = (t) => qst.state === "ready" && !qst.only && !(t.q || "").trim() && !t.sort && (t.pager?.page ?? 1) === 1;
+
 // A row, amber when stuck, and when it is the opened one its detail under it across every column.
 function qRow(cols, t) {
+  const drag = qDragOn(t);
   return (i, n) => {
     const open = i.slug === qst.sel, links = tblLinks(t, n);
-    return `<tr class="qr${i.stuck ? " warn" : ""}${open ? " sel" : ""}" data-slug="${esc(i.slug)}">${cols.map((c) => qCell(c.key, i, links)).join("")}</tr>` +
+    return `<tr class="qr${i.stuck ? " warn" : ""}${open ? " sel" : ""}" data-slug="${esc(i.slug)}"${drag && i.state === "queued" && i.start != null ? tblDragRow(i.slug) : ""}>${cols.map((c) => qCell(c.key, i, links)).join("")}</tr>` +
       (open ? `<tr class="wdet"><td colspan="${cols.length}">${qDetail(i)}</td></tr>` : "");
   };
 }
@@ -663,6 +669,33 @@ function qBump(sel) {
   });
 }
 
+// A queued row dropped between two others (tblDrag): its place in the queue, written by
+// agent-queue place through the action row item-place. The row moves at once and the order the
+// server gave replaces it when the table is read again; a refusal puts the table back and says why.
+function qPlace(slug, at) {
+  const key = queryKey(qPath());
+  const move = (d) => {
+    const rows = d?.rows, from = Array.isArray(rows) ? rows.findIndex((r) => r.detail?.slug === slug) : -1;
+    if (from < 0) return undefined;
+    // The start numbers stay where they are: the row now at a place takes that place's number.
+    const starts = rows.map((r) => r.detail?.start), [row] = rows.splice(from, 1);
+    const to = at.first ? 0 : rows.findIndex((r) => r.detail?.slug === at.after) + 1;
+    if (!at.first && to === 0) return undefined;
+    rows.splice(to, 0, row);
+    rows.forEach((r, n) => { if (r.detail) r.detail.start = starts[n]; });
+    return d;
+  };
+  qst.msg = "";
+  return mutate({
+    action: "item-place", params: { target: slug, ...(at.first ? { first: "1" } : { after: at.after }) }, pending: `place:${slug}`,
+    patch: { [key]: move },
+    invalidates: [...Q_KEYS, "/api/flow"],
+    after: () => { qst.msg = `Placed ${slug} ${at.first ? "first" : "after " + at.after}.`; qst.bad = false; renderQueue(); },
+    say: (m) => { qst.msg = m; qst.bad = true; renderQueue(); },
+  });
+}
+tblDrag($("flow"), qPlace);
+
 // A rail entry picked: one whose view is a state of the table sets that chip in the URL (the
 // stuck filter and page drop) and reads it; any other opens its panel; the open one again shuts.
 function qRailPick(key) {
@@ -737,8 +770,8 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/dispatch/now"],
+    qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
@@ -747,6 +780,7 @@ const flowQ = queryTab("flow", {
     if (p.key === TRI_API) return tri.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }
     if (p.key === "/api/settings") { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; }
+    if (p.key === "/api/settings/projects") { if (p.data !== undefined) sset.projects = p.data; sset.projectsErr = p.err; }
     if (p.key === "/api/dispatch/now") { if (p.data !== undefined) dnow.data = p.data; dnow.err = p.err; }
   },
   draw() {
@@ -758,7 +792,7 @@ const flowQ = queryTab("flow", {
   },
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch
   // writes the candidates' snapshot. Outbox lines move in bursts: the panels wait for quiet.
-  kinds: { queue: [...Q_KEYS, "/api/flow", "/api/dispatch/now"], candidates: [Q_CANDS], settings: ["/api/settings", "/api/dispatch/now"] },
+  kinds: { queue: [...Q_KEYS, "/api/flow", "/api/dispatch/now"], candidates: [Q_CANDS], settings: ["/api/settings", "/api/dispatch/now"], "settings-projects": ["/api/settings/projects"] },
   ms: FLOW_REFRESH_MS, every: ["/api/flow", "/api/dispatch/now"],
 });
 

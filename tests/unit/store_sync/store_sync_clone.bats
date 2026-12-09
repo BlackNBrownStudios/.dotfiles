@@ -862,6 +862,20 @@ EOF
   assert_equal "$(pages)" 1
 }
 
+@test "two hosts' renders of a generated status page merge with no conflict, keeping the local copy" {
+  notes_clone a; notes_clone b
+  mkdir -p "$SANDBOX/a/status" "$SANDBOX/b/status"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom a\n' > "$SANDBOX/a/status/inbox.md"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom b\n' > "$SANDBOX/b/status/inbox.md"
+  echo 'b note' > "$SANDBOX/b/today.md"
+  notes_on a >/dev/null
+  run notes_on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" today.md)" "b note"
+  grep -q 'from b' "$SANDBOX/b/status/inbox.md"
+  assert_equal "$(pages)" 0
+}
+
 @test "a dead backup pages once after an hour, not while offline, and once on recovery" {
   notes_clone n
   local fails="$SANDBOX/home-n/.local/state/notes-sync/backup-failures"
@@ -885,11 +899,32 @@ EOF
   assert_equal "$(pages)" 1
   grep -q 'agent-notify.*-p high.*has not taken a write.*for 6[0-9] minutes' "$NOTES_FIXTURE/calls.log"
   rm "$BACKUP/hooks/pre-receive"
+  touch -d '-31 minutes' "${fails%/*}/backup-tried"
   run notes_on n
   assert_output --partial "backup at"
   assert_equal "$(pages)" 2
   grep -q 'agent-notify.*-p normal.*took HEAD again' "$NOTES_FIXTURE/calls.log"
   [ ! -e "$fails" ]
+}
+
+@test "a backup that keeps refusing HEAD is retried once per half hour, and origin still syncs" {
+  notes_clone n
+  local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  # The sync that starts the streak tries backup; the next one already waits.
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  echo 3 > "$SANDBOX/n/today.md"
+  run notes_on n
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min"
+  assert_equal "$(show "$ORIGIN" today.md)" "3"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # Past the half hour the next sync tries backup again.
+  touch -d '-31 minutes' "$tried"
+  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a backup conflict pages once while origin keeps syncing" {

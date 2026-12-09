@@ -192,7 +192,13 @@ sandbox_split_tool() {
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    if [ "${2:-}" = shared ]; then
+    if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
+      # No built front (a run that is not CI's: the overlay gate and queue-doc.yml run registry suites that never call
+      # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
+      rm -f "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
+      chmod +x "$SANDBOX/bin/$1"
+    elif [ "${2:-}" = shared ]; then
       # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
       # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
       # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
