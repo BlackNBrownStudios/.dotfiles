@@ -348,6 +348,32 @@ load 'run'
   assert_equal "$(outcome)" WORKED
 }
 
+# ar-8533: an item back in the queue while a Claude conversation of its own still runs is not picked (runnable), and
+# one that goes live between the pick and the launch is refused there, no failed launch: the pass goes on to the next.
+@test "a pass leaves out an item still live in a Claude conversation of its own and starts the next; one live after the pick is no failed launch (ar-8533)" {
+  two_items
+  agent-queue bump fix-game urgent >/dev/null
+  export DISPATCH_PER_PASS=2
+  agent-queue claim fix-game --sid conv-idle >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-idle"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'fix-game'
+  assert_output --partial 'started queue item fix-app'
+  assert_equal "$(outcome)" WORKED
+  [ -n "$(qitem queued fix-game)" ] || fail "the live item left the queue"
+  # Live only after the pick: the model-lane stub runs just before the launch, and writes the conversation's record then.
+  rm "$HOME/.claude/sessions/$$.json"
+  agent-queue add --project app --slug fix-app-2 --priority low "fix the app again" >/dev/null
+  stub model-lane '[ "$1" = trainee ] || printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/'"$$"'.json"; echo "{}"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
+  refute_output --partial 'could not start'
+  [ -n "$(qitem queued fix-game)" ] || fail "the item refused at its launch left the queue"
+}
+
 # 2026-11-29 (ar-4554): from 00:46 to 03:28 every pass ended on one red item tmux would not take ("command
 # too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m (watch queue-age).
 @test "every failed launch drops its item and the pass starts the next; a pass where every launch fails ends FAILED" {

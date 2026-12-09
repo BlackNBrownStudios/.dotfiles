@@ -266,7 +266,11 @@ start_lock_item() {
 start_resume_check() {
   case "$st" in running | waiting | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
   rh=$(jq -r '.agent // "claude"' <<<"$it")
-  if [ "$rh" = claude ]; then rh=''
+  if [ "$rh" = claude ]; then
+    rh=''
+    # resume_item refused $resume itself running; another conversation of the item running is a second session on it.
+    hwhy=$(item_live_why "$it") && { say "start: $item $hwhy; end it before resuming $resume"; return 1; }
+    hwhy=''
   else
     # A harness that resumes takes up its last thread, the one id resume_thread names.
     resumes "$rh" || { say "start: $item ran on $rh, which cannot resume; --resume is for claude or a harness that resumes"; return 2; }
@@ -276,7 +280,7 @@ start_resume_check() {
   return 0
 }
 
-# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2 or 4 (the item was merged) with the reason
+# start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged) or 6 (a run of its own is still live, item_live_why) with the reason
 start_load_item() {
   # --points: a trainee row's points may live on its board row alone (item_points), as in runnable.
   it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
@@ -290,6 +294,8 @@ start_load_item() {
     # refused start leaves no session working an item still queued.
     hold=$(jq -r '.hold // empty' <<<"$it")
     [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; return 1; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
+    hwhy=$(item_live_why "$it") && { say "start: $item $hwhy; it stays queued until that run ends"; exec 7>&-; return 6; }
+    hwhy=''
   fi
   project=$(jq -r .project <<<"$it")
   [ -n "$area" ] || area=$(jq -r '.area // empty' <<<"$it")
@@ -1017,6 +1023,23 @@ start_jobs() {
   agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.hold == null and .mode == "job")' |
     while IFS= read -r it; do [ -z "$it" ] || start_job "$it"; done
   return 0
+}
+
+# item_live_why <item json> -> why the item is still live in a run of its own, rc 1 when it is not: a Claude process
+# holds one of the conversations its `sessions:` lists (live_session_ids), or, for a run type reap watches by its
+# process (codex), that run is live (process_run_live). A requeue drops `session:` but keeps `sessions:`, so a session
+# that went idle on the item still reads here: shoudl-we-put-some-resilient-dif-p7 sat idle in agent-19 while a pass
+# started agent-24 on it, which landed #3693 (2026-12-08, ar-8533). It reads this machine's processes only; an item
+# that ran on a fleet worker is reap's to settle there (host_item_gone) before it is queued again.
+item_live_why() {
+  local sid ag lv
+  sid=$(comm -12 <(jq -r '.sessions // "" | split(" ")[] | select(. != "")' <<<"$1" | sort -u) <(live_session_ids) | awk 'NR == 1')
+  [ -z "$sid" ] || { echo "is still live in Claude conversation $sid"; return 0; }
+  ag=$(jq -r '.agent // "claude"' <<<"$1")
+  [ "$ag" != claude ] || return 1
+  run_liveness "$ag" lv; [ "$lv" = process ] || return 1
+  process_run_live "$(jq -r .slug <<<"$1")" "$ag" || return 1
+  echo "is still live in its $ag run"
 }
 
 # resume_item -- cmd_start's --resume: sets its `item`. One writer per transcript, a second claude on a live conversation
