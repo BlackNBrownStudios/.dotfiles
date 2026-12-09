@@ -142,9 +142,9 @@ cmd_deliver() {
   deliver_one "$f" || { echo "agent-ask: $1 has no delivery waiting" >&2; return 0; }
 }
 
-# live_rows <file> <skip>: the agent-panel row of each live session waiting on the ask, one per line,
+# waiting_session_rows <file> <skip>: the agent-panel row of each live session waiting on the ask, one per line,
 # but <skip>. Status 2, naming the session on stderr, when the panel could not show one (live_row).
-live_rows() {
+waiting_session_rows() {
   local sid r rc
   while IFS= read -r sid; do
     [ "$sid" != "$2" ] || continue
@@ -183,7 +183,7 @@ deliver_one() {
   [ -n "$beside" ] || case "$by" in judge|hold) skip="$(field "$f" delivery_skip)" ;; esac
   # A session the panel could not show is not gone: a row or a resume now would double a live one's
   # work, so the claim goes back and the next pass tries again.
-  out="$(live_rows "$f" "$skip")" || { fm_set "$f" delivery queued; return 1; }
+  out="$(waiting_session_rows "$f" "$skip")" || { fm_set "$f" delivery queued; return 1; }
   [ -z "$out" ] || mapfile -t rows <<< "$out"
   row="${rows[0]:-}"
   # An answer that releases queue items held on the ask is their restart (start_held), so it files
