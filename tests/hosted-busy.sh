@@ -9,7 +9,7 @@
 #                                   hosted shards a run's weights job planned whose fast jobs do not
 #                                   exist yet (its "hosted shards" notice); reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
-#                                   budget is left; any failed call fails the script, never a guess of 0
+#                                   budget is left; a call that still fails after its retries fails the script, never a guess of 0
 #
 # Why: GitHub's hosted cap (60 jobs on the owning org's Team plan) is shared by every run on
 # the account, so a run that sized its hosted shards as if it were alone queued behind the others:
@@ -31,12 +31,20 @@
 # Why: run 48212092763 (2026-12-09) planned in the same minute as 48212213827, both read 15-16
 # slots free, and 9 of its hosted shards waited over two minutes; when the pool is saturated that
 # window is minutes and holds many runs.
+# A transient failure is retried, never guessed: a 5xx, 408 or 429 from the API, or a call curl
+# could not finish (a timeout, a reset, no route), waits 2, 4, 8, 16 then 32 s and asks again, so
+# the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
+# 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
+# every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
+# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout and
+# table steps run first); a retry that would pass it is not started. Any other status (401, 403,
+# 404, 422) fails at once, and a call that is still failing at the end fails the script.
 # Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and two weights
 # jobs counting at the same moment (each about 10 s) still read the same count, so a burst can
 # overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
-# workflow from before the notice plans unseen, as before it. Each call is capped at 20 s, so a stalled
-# API fails the count well inside the weights job's 3 minutes; tests.yml then runs that pick
-# wholly on the pool with a warning.
+# workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
+# whole count at DEADLINE_S, so a down API fails the count inside the weights job's 3 minutes;
+# tests.yml then runs that pick wholly on the pool with a warning.
 set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
@@ -45,11 +53,34 @@ skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# gh_get <path> [curl option...]: one GET; the URL goes last, where tests/unit/hosted_busy.bats's stub reads it.
+# Seconds from the script's start after which no retry begins; the weights job's budget is 180.
+DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-100}
+
+# gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
+# tests/unit/hosted_busy.bats's stub reads it. A transient failure waits and retries (the header
+# comment gives the schedule and why); the sleep is a backoff delay, GitHub signals no recovery.
 gh_get() {
-  local path=$1
+  local path=$1 out="$tmp/get.$BASHPID" code rc delay
   shift
-  curl -fsS --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" "$api/$path"
+  for delay in 2 4 8 16 32 stop; do
+    rc=0
+    code=$(curl -sS --max-time 20 -o "$out" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" "$api/$path") || rc=$?
+    if [ "$rc" = 0 ] && [[ $code == 2* ]]; then
+      cat "$out"
+      return 0
+    fi
+    # A status that is not transient (401, 403, 404, 422) will not change on a retry.
+    if [ "$rc" = 0 ] && ! [[ $code == 5* || $code == 408 || $code == 429 ]]; then
+      echo "hosted-busy.sh: GET $path returned $code" >&2
+      return 1
+    fi
+    if [ "$delay" = stop ] || ((SECONDS + delay >= DEADLINE_S)); then
+      echo "hosted-busy.sh: GET $path still failing (curl exit $rc, status $code), giving up" >&2
+      return 1
+    fi
+    echo "hosted-busy.sh: GET $path failed (curl exit $rc, status $code), retrying in ${delay}s" >&2
+    sleep "$delay"
+  done
 }
 
 gh_get "actions/workflows/tests.yml/runs?status=in_progress&per_page=100" -D "$tmp/headers" >"$tmp/runs"
