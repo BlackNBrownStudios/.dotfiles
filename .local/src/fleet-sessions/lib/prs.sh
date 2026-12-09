@@ -431,6 +431,7 @@ pr_made_here() {
   local repo n="$2" br="$3" t="$5" plan="$6" other re
   repo="$(origin_repo "$1")"
   phases_name "$plan" "$n" && return 0
+  # bounded: a number, flag or timestamp
   jq -e --arg r "${repo,,}" --argjson n "$n" 'any(.[]; (.repo | ascii_downcase | split("/")[-2:] | join("/")) == $r and .number == $n)' \
     <<<"$4" >/dev/null 2>&1 && return 0
   # The same plan under another account's plans dir is this plan, not another window's.
@@ -490,6 +491,7 @@ sibling_pr() {
     [ -f "$failed" ] || { : > "$failed"; unreadable "gh pr view $repo#$n"; }
     blind_row; printf '%s\t%s\t-\t-\n' "$repo" "$n"; return 0
   fi
+  # bounded: a number, flag or timestamp
   jq -r --arg r "$repo" --argjson n "$n" "$CI_JQ"' [$r, $n, ci, (.headRefOid // "-")] | @tsv' <<<"$view"
 }
 
@@ -541,14 +543,14 @@ merged_prs() {
 session_prs() {
   local f="$1" prs repo
   [ -f "$f" ] || { echo '[]'; return; }
-  prs="$(so_transcript_metrics "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+  prs="$(so_session_metrics "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
     || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
   [ -n "$prs" ] || { echo '[]'; return; }
   # a repo's whole PR list goes through a pipe, never argv: it outgrows an argument's 128 KB
   while IFS= read -r repo; do
     pr_states "$repo" | jq -c --arg r "$repo" '{($r): map({key: (.number | tostring), value: .}) | from_entries}' || :
   done < <(jq -r '.[].repo' <<<"$prs" | sort -u) |
-    jq -sc --argjson p "$prs" '(add // {}) as $s | $p | map(. + {state: $s[.repo][.number | tostring].state,
+    jq -sc --slurpfile p <(printf '%s\n' "$prs") '(add // {}) as $s | $p[0] | map(. + {state: $s[.repo][.number | tostring].state,
       merged_at: $s[.repo][.number | tostring].mergedAt})'
 }
 

@@ -84,7 +84,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
-# The board counts a session's PRs the way the nightly outcomes do (so_transcript_metrics).
+# The board counts a session's PRs the way the nightly outcomes do (so_session_metrics).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
@@ -364,7 +364,7 @@ CLOSE_JQ='
     | ((.blockers // []) | map(select(test("^(open ask |[0-9]+ open ask)") | not))) as $other
     | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
       as $unlanded
-    | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
+    | ($other | map(select(test("is running here$|^nightly red after PR|^its item [^ ]+ failed: ")))[0]) as $held
     | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
     | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
     | ($close_items + [$probe_items[].s]) as $open_items

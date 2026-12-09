@@ -163,7 +163,7 @@ setup() {
 @test "picker: a part of the inbox-triage lib picks the tests that name its entry" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local lib f
-  for lib in ask route backlog sizelink held priority; do
+  for lib in ask route backlog sizelink seen priority; do
     run test_picked ".local/src/inbox-triage/lib/$lib.sh" tests/integ/inbox_triage/inbox_triage_sweep.bats <"$REPO_ROOT/tests/integ/inbox_triage/inbox_triage_sweep.bats"
     assert_success
   done

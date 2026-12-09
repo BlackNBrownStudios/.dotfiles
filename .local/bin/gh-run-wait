@@ -56,6 +56,7 @@ run_read() {
     gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"'
     return
   fi
+  # bounded: a number, flag or timestamp
   so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" '.workflow_runs[0] // empty | select(.index_in_repo == $n)
     | if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
       else "\(.status) \(.html_url) " end'

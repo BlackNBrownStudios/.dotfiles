@@ -142,7 +142,6 @@
 .local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
 .local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
 .local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
-.local/src/agent-ask/lib/deliver.sh AGENT_ASK_DELIVERY_STALE
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
 .local/src/agent-ask/lib/deliver.sh AGENT_ASK_WAIT_TIMEOUT
 .local/src/agent-ask/lib/post.sh CLAUDE_CODE_SESSION_ATTENDED
@@ -339,7 +338,6 @@
 .local/src/fleet-dispatch/lib/pace.sh RED_WATCH
 .local/src/fleet-dispatch/lib/pace.sh SHORT_PASS
 .local/src/fleet-dispatch/lib/pace.sh SPRINT_PASS
-.local/src/fleet-dispatch/lib/pace.sh STARTED
 .local/src/fleet-dispatch/lib/pace.sh STARTED
 .local/src/fleet-dispatch/lib/pace.sh TRAINEE_GATE
 .local/src/fleet-dispatch/lib/pace.sh TRAINEE_PASS
