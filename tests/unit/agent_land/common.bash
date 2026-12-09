@@ -175,6 +175,8 @@ rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] |
   if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
+# origin.of.<dir's basename>: `git -C <dir> config --get remote.origin.url` (nothing when absent)
+config) cat "$NOTES_FIXTURE/origin.of.$(basename "$dir")" 2>/dev/null || true ;;
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
 # origin.url this checkout's origin (o/r over ssh by default)
 remote) case "$2" in

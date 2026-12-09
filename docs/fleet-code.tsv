@@ -236,6 +236,7 @@ agent-land	die	.local/src/agent-land/lib/core.sh
 agent-land	land_failed	.local/src/agent-land/lib/core.sh
 agent-land	fail	.local/src/agent-land/lib/core.sh
 agent-land	lastline	.local/src/agent-land/lib/core.sh
+agent-land	checkout_origin_owner	.local/src/agent-land/lib/core.sh
 agent-land	aq_retry	.local/src/agent-land/lib/core.sh
 agent-land	land_item_json	.local/src/agent-land/lib/core.sh
 agent-land	net_error	.local/src/agent-land/lib/core.sh
@@ -252,6 +253,7 @@ agent-land	gh_pr_files	.local/src/agent-land/lib/forge.sh
 agent-land	pr_statuses	.local/src/agent-land/lib/forge.sh
 agent-land	pr_post_status	.local/src/agent-land/lib/forge.sh
 agent-land	pr_open_naming	.local/src/agent-land/lib/forge.sh
+agent-land	pr_pair_owner	.local/src/agent-land/lib/forge.sh
 agent-land	fj_open_prs	.local/src/agent-land/lib/forge.sh
 agent-land	gh_open_prs	.local/src/agent-land/lib/forge.sh
 agent-land	pr_open_listed	.local/src/agent-land/lib/forge.sh
