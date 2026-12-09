@@ -115,7 +115,7 @@ room_record() {
 
 # room_fits <active items json> <room> -> room, capped at the starts the runnable items (RUNNABLE_JQ) make now: each
 # item takes its run units (weight_units) from the first place that takes it and has them left, a worker host_takers
-# names whose host_why is clear (its HOST_FREE), else this machine's UNITS_FREE for an item it runs (here_runs).
+# names whose host_why is clear (its host_free), else this machine's UNITS_FREE for an item it runs (here_runs).
 # A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or on
 # a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
 # every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). The places
@@ -127,7 +127,7 @@ room_fits() {
   rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project)"' <<<"$1" 2>/dev/null) ||
     { echo "$2"; return 0; }
   budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
-  for place in "${!HOST_FREE[@]}"; do budget[$place]=${HOST_FREE[$place]:-0}; left=$(( left + ${budget[$place]} )); done
+  for place in "${!HOST_ROOM[@]}"; do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
   while read -r slug w p; do
     [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
