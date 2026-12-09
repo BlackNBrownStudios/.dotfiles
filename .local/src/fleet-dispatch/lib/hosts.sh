@@ -486,12 +486,8 @@ host_agent() {
   echo "$agent"
 }
 
-# route_unplaced <item json> -> the harness route picks for the item with no host placed, from its cached verdict
-# (lane_cached: a start asks model-lane, and caches the verdict of an item it routed nowhere) and the account room the
-# caller read (ACCT_RC and ACCT_ROWS, as pick_item reads them once a pick), read now when it read none. When route picks
-# none no start takes the item now, and its own agent stands (claude when it names none). A worker is then placed only
-# for the harness its start runs: with no Claude account in room and codex in room, a claude-only worker (hp-victus) took
-# unpinned items and route refused codex there, 447 times to 2026-12-09 (whats-slowign-down-the-calm-russell P1).
+# route_unplaced <item json> -> the harness route picks with no host placed, from the item's cached verdict (lane_cached)
+# and the caller's account room (ACCT_RC, ACCT_ROWS), read now when it read none; the item's own agent when route picks none.
 route_unplaced() {
   local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
   local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
