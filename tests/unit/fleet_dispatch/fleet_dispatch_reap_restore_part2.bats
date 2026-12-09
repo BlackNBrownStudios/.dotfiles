@@ -132,7 +132,7 @@ claude_end_item() {
   agent-queue set cl agent=claude lane_run=r-cl >/dev/null; agent-queue claim cl --sid "$1" >/dev/null
 }
 
-@test "reap: a Claude run whose transcript ends on an API Error line is a provider end, filed unrated; one that ends any other way says nothing (negative control)" {
+@test "reap: a Claude run whose transcript ends on an API Error line is a provider end, filed unrated; one that ends any other way is stopped, and one with no transcript says nothing (negative controls)" {
   claude_end_item cl-prov '{"type":"user","timestamp":"2026-11-24T09:00:00.000Z","message":{"content":"go"}}' \
     '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
   run cmd_reap
@@ -142,12 +142,25 @@ claude_end_item() {
   assert_output 'model-lane outcome r-cl unrated --cause provider'
   rm -rf "$AGENT_QUEUE_DIR/queued"
   : > "$NOTES_FIXTURE/calls.log"
-  # a later message makes the error not the last one: no cause, so no end_reason
+  # a later message makes the error not the last one: the run stopped on its own, as codex, opencode and agy say
   claude_end_item cl-fine '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}' \
     '{"type":"assistant","timestamp":"2026-11-24T09:05:00.000Z","message":{"content":[{"type":"text","text":"done"}]}}'
   run item_end "$(agent-queue show cl --json)"
   assert_success
+  assert_output stopped
+  # no transcript of its sessions on this machine is no record, so no reason (2026-12-08: 32 reaps of runs whose
+  # transcript was on razer-laptop)
+  rm -f "$HOME/.claude-x/projects/-game/cl-fine.jsonl"
+  run item_end "$(agent-queue show cl --json)"
+  assert_success
   assert_output ''
+  # a host: naming this machine is read here, not asked of a worker
+  export FLEET_HOST=here-box
+  agent-queue set cl host=here-box >/dev/null
+  printf '%s\n' '{"type":"assistant","timestamp":"2026-11-24T09:05:00.000Z","message":{"content":[{"type":"text","text":"done"}]}}' > "$HOME/.claude-x/projects/-game/cl-fine.jsonl"
+  run item_end "$(agent-queue show cl --json)"
+  assert_success
+  assert_output stopped
   # and record-end writes what item-end says onto the item, the one record of why it ended
   claude_end_item cl-rec '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 503 unavailable"}]}}'
   run cmd_record_end cl claude cl-rec

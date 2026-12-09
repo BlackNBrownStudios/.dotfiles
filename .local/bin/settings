@@ -6,7 +6,7 @@
 #
 #   settings [--json] [--group G]                 every setting (of group G): value in force, source,
 #                                                 default, bounds; --json adds the schedule (each
-#                                                 override and window not ended)
+#                                                 override and window not ended) and each key's why
 #   settings get KEY                              the value in force, exit 1 when it cannot be read
 #   settings set KEY VALUE                        a standing override, in place of the key's last one
 #   settings set KEY VALUE [--from T] --until T   a window: VALUE from T (default now) until T, at most
@@ -16,10 +16,14 @@
 #                                                 (agent-ask answer, on the human's pick of an option)
 #   settings end KEY [FROM]                       end the key's window that starts at FROM (in force: it
 #                                                 ends now; ahead: it is removed); no FROM ends the
-#                                                 standing one
+#                                                 standing one. KEY may be one the registry no longer has
+#                                                 while the overrides file holds a row of it
 #   settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key
-#   settings stale                                the standing overrides older than stale_days (14): exit 1
+#   settings stale                                the standing overrides older than stale_days (14), and
+#                                                 each override of a key the registry no longer has: exit 1
 #                                                 when there is one, 0 when none, 2 when it cannot be read
+#   settings why KEY                              why KEY's default is what it is: the comment block above
+#                                                 its line in its conf, the human's dated reason
 #   settings promote KEY [--dry-run]              fold KEY's standing override into its default, in each
 #                                                 repo that holds it (a conf line, a json conf, the
 #                                                 registry row and its public fixture): a branch, a
@@ -100,13 +104,21 @@ known() {
     settings_has "$1" || die "'$1' is not a setting in $SETTINGS_REGISTRY (settings lists them)"
 }
 
-# list_line KEY -> KEY, value, source and default, US-separated, as cmd_list reads them; exit 1 when
-# the value is unreadable. A locked row has no value: it is shown, with its reason and file, never read.
+# orphan KEY -> exit 0 when the registry no longer has KEY but the overrides file still holds a live
+# row of it (settings_orphans, what stale lists), which only an end may touch
+orphan() {
+    ! settings_has "$1" && live_rows | awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}'
+}
+
+# list_line KEY [WHY] -> KEY, value, source and default, US-separated, as cmd_list reads them, and with
+# WHY its settings_why, each newline an RS; exit 1 when the value is unreadable. A locked row has no
+# value: it is shown, with its reason and file, never read.
 list_line() {
-    local US=$'\x1f' v src d
-    if settings_locked "$1"; then echo "$1${US}${US}locked$US"; return 0; fi
+    local US=$'\x1f' v src d w=""
+    if settings_locked "$1"; then echo "$1${US}${US}locked$US$US"; return 0; fi
     v=$(settings_get "$1") src=$(settings_source "$1") d=$(settings_default "$1")
-    echo "$1$US$v$US${src:-malformed}$US$d"
+    [[ -z "${2:-}" ]] || { w=$(settings_why "$1") || w=""; w=${w//$'\n'/$'\x1e'}; }
+    echo "$1$US$v$US${src:-malformed}$US$d$US$w"
     [[ -n "$v" ]]
 }
 
@@ -121,7 +133,7 @@ cmd_list() {
     done
     _settings_ready 2> /dev/null || die "cannot read the settings registry $SETTINGS_REGISTRY"
     while IFS= read -r k; do
-        line=$(list_line "$k") || rc=1
+        line=$(list_line "$k" "${json/0/}") || rc=1
         lines+="$line"$'\n'
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
@@ -140,7 +152,7 @@ cmd_list() {
                    value: ($f[1] | typed($m.type)), default: ($f[3] | typed($m.type)),
                    source: ($f[2] | split(" ")[0]), until: ($f[2] | split(" ")[1] // "" | num),
                    min: $m.min, max: $m.max, values: $m.values, scope: $m.scope, reader: $m.reader,
-                   description: $m.description, who: $m.who, rule: $m.rule, file: $m.file, reason: $m.reason}] as $settings
+                   description: $m.description, why: ($f[4] // "" | if . == "" then null else gsub("\u001e"; "\n") end), who: $m.who, rule: $m.rule, file: $m.file, reason: $m.reason}] as $settings
             | {now: $now, window_max_days: $reg[0].window_max_days, stale_days: $stale, overrides: $file, settings: $settings,
                schedule: [$rows | split("\n")[] | select(. != "") | split("|")
                  | select($group == "" or (.[0] | startswith($group + ".")))
@@ -153,7 +165,7 @@ cmd_list() {
                  | sort_by(.key, .from)}' <<< "${lines%$'\n'}"
     else
         printf '%-40s %-7s %-26s %-8s %s\n' KEY VALUE SOURCE DEFAULT RANGE
-        while IFS=$US read -r k v src d; do
+        while IFS=$US read -r k v src d _; do
             printf '%-40s %-7s %-26s %-8s %s\n' "$k" "${v:--}" "$(source_text "$src")" "${d:--}" "$(range_text "$k")"
         done <<< "${lines%$'\n'}"
         local r f u by
@@ -302,6 +314,14 @@ cmd_set() {
 cmd_end() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
     local key=$1 from="" by
+    # an override of a key the registry dropped is read by nothing: anyone may end it, so stale clears
+    if _settings_ready 2> /dev/null && orphan "$key"; then
+        [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
+        settings_write drop_row "$key" "$from" || exit 1
+        log_or_warn end "$key" "" "$from" "" "$(actor)"
+        echo "$key: ended; the registry has no such key, so nothing read it"
+        return
+    fi
     known "$key"
     by=$(actor)
     # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
@@ -344,18 +364,38 @@ cmd_history() {
     fi
 }
 
-# cmd_stale -> each stale standing override, its age and the two ways out; exit 1 when there is one
+# cmd_stale -> each stale standing override, its age and the two ways out, then each override of a key
+# the registry no longer has and the one way out; exit 1 when there is one
 cmd_stale() {
     [[ $# -eq 0 ]] || usage
-    local rows k v f d rc=0
+    local rows orphans k v f u d rc=0 noreg=0
     [[ ! -e "$SETTINGS_OVERRIDES" || -r "$SETTINGS_OVERRIDES" ]] || { echo "settings: cannot read $SETTINGS_OVERRIDES" >&2; exit 2; }
+    # with no registry the stale rows still print, and the exit is 2: no orphan could be told
+    orphans=$(settings_orphans "$NOW" 2> /dev/null) || { orphans="" noreg=1; }
     rows=$(settings_stale "$NOW")
     while IFS='|' read -r k v f d; do
-        [[ -n "$k" ]] || continue
+        # an orphan is listed below: promote has no default to fold it into
+        [[ -n "$k" && $'\n'"$orphans" != *$'\n'"$k|"* ]] || continue
         echo "$k $v: standing since $(at "$f") ($d days, over $SETTINGS_STALE_DAYS); settings promote $k folds it into its default, settings end $k drops it"
         rc=1
     done <<< "$rows"
+    while IFS='|' read -r k v f u; do
+        [[ -n "$k" ]] || continue
+        echo "$k $v: $([[ -z "$u" ]] && echo "standing since $(at "$f")" || echo "a window from $(at "$f") until $(at "$u")"), but $k is not in $SETTINGS_REGISTRY, so nothing reads it; settings end $k$([[ -z "$u" ]] || echo " @$f") drops it"
+        rc=1
+    done <<< "$orphans"
+    ((!noreg)) || { echo "settings: cannot read the settings registry $SETTINGS_REGISTRY, so no override of a key it dropped is listed" >&2; exit 2; }
     return "$rc"
+}
+
+# cmd_why KEY -> the comment block above KEY's line in its conf, or where none was found
+cmd_why() {
+    [[ $# -eq 1 ]] || usage
+    known "$1"
+    local file
+    settings_why "$1" && return 0
+    file=$(settings_conf_file "$1")
+    echo "$1: no reason recorded in ${file:-$SETTINGS_REGISTRY}"
 }
 
 # json_value KEY VALUE OLD -> VALUE as compact JSON of KEY's type: a list as an array when OLD (the
@@ -666,6 +706,7 @@ case "${1:-}" in
     end) shift; cmd_end "$@" ;;
     history) shift; cmd_history "$@" ;;
     stale) shift; cmd_stale "$@" ;;
+    why) shift; cmd_why "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     env) shift; cmd_env "$@" ;;
     kpi) shift; [[ $# == 1 ]] || usage; settings_kpi_lines "$1" ;;

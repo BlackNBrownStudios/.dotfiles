@@ -192,9 +192,10 @@ hosted_faults() {
   grep -qF -- "image: \${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
   grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
   # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
-  # sends every shard hosted whatever CI_POOL_SHARDS says.
+  # sends every shard hosted whatever the hosted-free count says.
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
-  grep -qxF '      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}' "$1" || echo "weights: SHARD_POOL_MAX is not the CI_POOL_SHARDS variable"
+  grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
+  grep -qF 'busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
 }
 
 @test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
@@ -214,6 +215,9 @@ hosted_faults() {
   sed "s/head.repo.full_name != github.repository/head.repo.fork == true/" "$WF" >"$BATS_TEST_TMPDIR/fork.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/fork.yml"
   assert_output --partial "weights: no fork test"
+  sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
+  assert_output --partial "weights: the hosted-free count does not read the live hosted load"
 }
 
 # front_faults <wf>: what a PR labeled ci-front (agent-queue's projection of an urgent item) still gets wrong: a runs-on

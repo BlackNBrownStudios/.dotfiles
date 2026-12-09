@@ -27,11 +27,13 @@ const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(s.text)}<
 const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
+// A state: its count and label, its sublines, then its strip (hub-core `strip`): 24h in and out,
+// wait p50 and p90, work held, top reasons.
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
     `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(n.label)}</span>` +
-    n.subs.map(railSub).join("") + `</button>`;
+    n.subs.map(railSub).join("") + (n.strip || []).map((t) => `<span class="rsub">${esc(t)}</span>`).join("") + `</button>`;
 }
 
 // A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
